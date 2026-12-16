@@ -165,7 +165,7 @@ func ParseHeader(raw []byte, signingKey []byte) (*RawHeader, error) {
 // subjectOf digs the data-channel subject out of a raw envelope, "" for a
 // non-data envelope or an undecodable payload. The subject says whether a
 // dropped message mattered (a lineside snapshot is superseded in 60 s, a lost
-// bin_uop_delta is a permanently wrong count), and it lives inside the
+// pile level only by the pile's next change), and it lives inside the
 // payload, not on RawHeader, which the two-phase decode leaves alone until
 // after the expiry and filter checks. So it is a second unmarshal on the drop
 // branch, rather than a json.RawMessage on RawHeader for each message.

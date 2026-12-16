@@ -12,18 +12,53 @@ import (
 
 	"shingo/protocol/testutil"
 	"shingoedge/config"
+	"shingoedge/store"
+	"shingoedge/store/counters"
+	"shingoedge/store/stationlog"
 )
 
 // mockEmitter records emitted events for test assertions.
 type mockEmitter struct {
 	mu     sync.Mutex
 	events []string
+	// db is the manager's database (newTestManager): CountRead writes the
+	// point's rows on it.
+	db *store.DB
 }
 
 func (e *mockEmitter) EmitCounterRead(rpID int64, plcName, tagName string, value int64) {}
-func (e *mockEmitter) EmitLineCounterDelta(int64, int64, int64, string, TickIdentity)   {}
-func (e *mockEmitter) EmitCounterDelta(rpID, processID, delta, newCount int64, anomaly string, id TickIdentity) {
+
+// CountLineRead writes the station counter's tags in a transaction of their
+// own and reports the commit, as CountRead does a point's.
+func (e *mockEmitter) CountLineRead(r CountedLineRead) bool {
+	return e.CountRead(CountedRead{Write: func(ex counters.DBTX, _ stationlog.Ref) (bool, error) { return r.Write(ex) }})
 }
+
+// CountRead writes the point's rows in a transaction of their own, as the
+// engine's count does with no seat behind them and no reading row (the
+// point's newest counted reading is the zero key), and reports the commit.
+func (e *mockEmitter) CountRead(r CountedRead) bool {
+	if e.db == nil {
+		return false
+	}
+	tx, err := e.db.Begin()
+	if err != nil {
+		return false
+	}
+	ok, err := r.Write(tx, stationlog.Ref{})
+	if err != nil || !ok {
+		_ = tx.Rollback()
+		return false
+	}
+	return tx.Commit() == nil
+}
+
+// useDB gives the emitter the manager's database (newTestManager).
+func (e *mockEmitter) useDB(db *store.DB) { e.db = db }
+
+// strokes reports whether a counted read carries strokes of a style: the
+// reads whose strokes the engine walks, the ones the poll once emitted.
+func strokes(r CountedRead) bool { return r.ID.StyleID != 0 && r.Delta > 0 }
 
 // AttributeTick attributes every tick to its point's style, as an Edge with no
 // CATID monitor does.
@@ -56,6 +91,8 @@ func (e *mockEmitter) EmitPLCHealthRecover(plcName string) {
 }
 
 func (e *mockEmitter) EmitCounterReadError(rpID int64, plcName, tagName, errMsg string) {}
+
+func (e *mockEmitter) EmitCounterSeeded(plcName, tagName string) {}
 
 func (e *mockEmitter) EmitWarLinkConnected() {
 	e.mu.Lock()

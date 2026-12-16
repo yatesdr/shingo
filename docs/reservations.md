@@ -1,6 +1,6 @@
 # Bin & Slot Reservations
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 **Source of truth:** `shingo-core/store/reservations/` (`reservations.go` for the
 bin/slot lifecycle, `mouth.go` for lane holds and occupancy, `blocking.go` and
@@ -213,7 +213,7 @@ run *inside* a caller's transaction, which is what makes reserve+confirm atomic.
 
 This table is the bin/slot substrate only. The package also carries, in
 `mouth.go`, `blocking.go` and `dig_exclusion.go`: the mouth and occupancy
-families (the `AcquireLanes`/`HandOffLaneToPicker`/`OccupantsOf` set), the
+families (the `AcquireLanes`/`ReleaseLane`/`OccupantsOf` set), the
 shared SQL predicate renderers (`BinSpokenForSQL`, `HeldByOwnerSQL`,
 `OnTheBooksSQL`, `DigExclusionSQL` — one spelling each, kept honest by drift
 tests), and the asker/exemption types (`DigAsker`, `StagedOutside`). `Acquire`
@@ -241,6 +241,15 @@ transaction starts with a DELETE or UPDATE puts the test in that statement
 writer carries it in its one statement. `OwnerLiveSQL`'s doc lists each writer's
 statements in order.
 
+One lock may come before the test: a transaction that declares a count at Core
+(a clear- or sync-and-claim, a hand's counted bin, a clear) takes the
+`station_log_applied` rows of the stations its count anchors at `FOR SHARE`
+before its first bins row (`audit.LockAnchorsTx`), the order a counted page
+apply keeps. That closes no cycle: a terminalize takes no station row, and the
+only transactions that lock one for update, a page apply and a heartbeat, take
+it before anything else and lock no order row or lane after it
+(`TestDeclaration_EveryDoorAtCoreWaitsForTheStationBeforeItHoldsTheCart`).
+
 No transaction holds an order row for update while taking this share lock on a
 different, existing order's row: a dig's issue's second order is its own new
 leg, a pair's hand takes its second leg's row with that leg's own CAS before
@@ -253,9 +262,6 @@ first. It can wait on a transaction updating that order row (a terminalize, a
 status transition). Those take the row and touch only that order's rows, take
 no lane advisory lock, and wait on nothing the inserter holds, since the
 inserter's uncommitted rows are invisible to their deletes.
-`HandOffLaneToPicker` takes the lane's advisory lock, deletes the dig owner's
-mouth row, then waits on the picker's order row; the picker's terminalize holds
-that row and waits on nothing the hand-off holds. No cycle.
 
 ## The claim seatbelt
 

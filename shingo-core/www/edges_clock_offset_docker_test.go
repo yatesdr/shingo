@@ -14,8 +14,8 @@ import (
 
 // TestEdgesPage_FlagsAClockOffsetAboveTheFlushWindow: the Edges page shows
 // each station's clock offset (from its last heartbeat) and flags one whose
-// size is above the Edge's flush window (5 s), the granularity the lift's time
-// rule judges a boundary tick at. A station with no reading shows none.
+// size is above protocol.InventoryDeltaFlushWindow (5 s). A station with no
+// reading shows none.
 func TestEdgesPage_FlagsAClockOffsetAboveTheFlushWindow(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)

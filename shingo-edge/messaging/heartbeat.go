@@ -54,11 +54,6 @@ type Heartbeater struct {
 	// captured: a cache replaced between ticks shows up on the next request.
 	// Nil, or an empty answer, asks Core for the full scene.
 	SceneRevisionFn func() string
-	// TickLagFn, when set, supplies the production tick shipper's lag (pending
-	// rows, age of the oldest in ms) stamped onto every heartbeat, so Core can
-	// flag a station whose feed has stalled without a message of its own. ok
-	// false leaves the fields off. Read at send time. Set post-construction.
-	TickLagFn func() (pending, oldestAgeMS int64, ok bool)
 	// FeedsFn, when set, supplies the digest of every Core feed this Edge holds,
 	// stamped onto every heartbeat so Core can answer them and send what
 	// differs. Read at send time. Nil leaves the field nil, which Core reads as
@@ -70,6 +65,16 @@ type Heartbeater struct {
 	// engine's cache. Nil leaves the field nil, which Core reads as an Edge
 	// that predates the owned map.
 	OwnedFn func() map[string]string
+	// PlacedSeqHighFn, when set, supplies the highest told stamp a seat holds
+	// (engine PlacedSeqHigh), from memory, stamped onto every heartbeat. Nil
+	// or 0 leaves the field off.
+	PlacedSeqHighFn func() int64
+	// LogFn, when set, calls use with the station log as the heartbeat names
+	// it: its era, head and start rows, which Core answers on the ack with the
+	// row it applied. It holds the log's pages until use returns
+	// (logship.Shipper.Beat), and the send is inside use. Nil, or a nil log,
+	// leaves the field off: Core then answers no log.
+	LogFn func(use func(*protocol.LogHead) error) error
 	// CoreSpeaksFeedsFn, when set, reports whether the last ack came from a
 	// Core that answers feed digests. While it does, the node list and catalog
 	// arrive as feeds and the two-minute re-ask is not sent. Nil keeps the
@@ -282,18 +287,22 @@ func (h *Heartbeater) sendCatalogRequest() {
 	}
 }
 
-// HeartbeatBody builds the periodic heartbeat, every field read at send time.
-// The one builder: the loop sends it, and so does the debug page, through the
-// engine (engine Engine.HeartbeatBody, wired in main.go).
+// HeartbeatBody is the periodic heartbeat as the loop would send it now, for
+// the debug page, through the engine (engine Engine.HeartbeatBody, wired in
+// main.go).
 func (h *Heartbeater) HeartbeatBody() *protocol.EdgeHeartbeat {
+	var out *protocol.EdgeHeartbeat
+	_ = h.withBody(func(b *protocol.EdgeHeartbeat) error { out = b; return nil })
+	return out
+}
+
+// withBody builds the periodic heartbeat, every field read at send time, and
+// calls use with it. The one builder: the loop sends it, and so does
+// HeartbeatBody.
+func (h *Heartbeater) withBody(use func(*protocol.EdgeHeartbeat) error) error {
 	b := &protocol.EdgeHeartbeat{}
 	if h.TimezoneFn != nil {
 		b.Timezone = h.TimezoneFn()
-	}
-	if h.TickLagFn != nil {
-		if pending, age, ok := h.TickLagFn(); ok {
-			b.TickPending, b.TickOldestUnsentAgeMS = &pending, &age
-		}
 	}
 	if h.FeedsFn != nil {
 		b.Feeds = h.FeedsFn()
@@ -301,27 +310,36 @@ func (h *Heartbeater) HeartbeatBody() *protocol.EdgeHeartbeat {
 	if h.OwnedFn != nil {
 		b.Owned = h.OwnedFn()
 	}
-	return b
+	if h.PlacedSeqHighFn != nil {
+		b.PlacedSeqHigh = h.PlacedSeqHighFn()
+	}
+	if h.LogFn == nil {
+		return use(b)
+	}
+	// The log last, and use inside its hold: no page above the head goes first.
+	// PIN: TestHeartbeater_TheHeartbeatLeavesInsideTheLogsHold
+	return h.LogFn(func(l *protocol.LogHead) error { b.Log = l; return use(b) })
 }
 
 func (h *Heartbeater) sendHeartbeat() {
-	body := h.HeartbeatBody()
-	env, err := protocol.NewDataEnvelope(
-		protocol.SubjectEdgeHeartbeat,
-		protocol.Address{Role: protocol.RoleEdge, Station: h.stationID},
-		protocol.Address{Role: protocol.RoleCore},
-		body,
-	)
-	if err != nil {
-		log.Printf("heartbeater: build heartbeat: %v", err)
-		h.heartbeatOut.Store(false)
-		return
-	}
-	err = h.sender.PublishEnvelope(env, "heartbeat")
+	err := h.withBody(func(body *protocol.EdgeHeartbeat) error {
+		env, err := protocol.NewDataEnvelope(
+			protocol.SubjectEdgeHeartbeat,
+			protocol.Address{Role: protocol.RoleEdge, Station: h.stationID},
+			protocol.Address{Role: protocol.RoleCore},
+			body,
+		)
+		if err != nil {
+			log.Printf("heartbeater: build heartbeat: %v", err)
+			return err
+		}
+		if err = h.sender.PublishEnvelope(env, "heartbeat"); err != nil {
+			log.Printf("heartbeater: send heartbeat failed after retries: %v", err)
+		}
+		return err
+	})
 	h.heartbeatOut.Store(err == nil)
-	if err != nil {
-		log.Printf("heartbeater: send heartbeat failed after retries: %v", err)
-	} else {
+	if err == nil {
 		h.DebugLog.Log("heartbeat sent station=%s", h.stationID)
 	}
 }

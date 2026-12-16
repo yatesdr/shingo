@@ -111,7 +111,7 @@ func TestWiden_ADigIsSummonedOnlyWhenNoLaneOfTheGroupCanTakeTheDrop(t *testing.T
 	testutil.MustNoErr(t, db.CreateNode(park), "create a parking child")
 	parkOnly := &payloads.Payload{Code: "WIDEN2-PARKONLY"}
 	testutil.MustNoErr(t, db.CreatePayload(parkOnly), "create the parking child's payload")
-	testutil.MustNoErr(t, db.SetNodePayloads(park.ID, []int64{parkOnly.ID}), "the parking child declares it")
+	testutil.MustNoErr(t, db.AssignPayloadToNode(park.ID, parkOnly.ID), "the parking child declares it")
 	press, press2 := lineNode(t, db, "WIDEN2-PRESS"), lineNode(t, db, "WIDEN2-PRESS2")
 	elsewhere := lineNode(t, db, "WIDEN2-EMPTYSRC")
 	testdb.CreateBinAtNode(t, db, "", elsewhere.ID, "WIDEN2-EMPTY")
@@ -341,7 +341,7 @@ func TestWiden_ACarriedEmptyIsAskedAsAnEmpty(t *testing.T) {
 	g := c2cTwoLaneGroup(t, db, "C2CP7A", 2, 2)
 	other := &payloads.Payload{Code: "C2CP7A-Q"}
 	testutil.MustNoErr(t, db.CreatePayload(other), "create the other payload")
-	testutil.MustNoErr(t, db.SetNodePayloads(g.laneB.ID, []int64{other.ID}), "declare lane B for Q")
+	testutil.MustNoErr(t, db.AssignPayloadToNode(g.laneB.ID, other.ID), "declare lane B for Q")
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, g.a[0].ID, "C2CP7A-A0")
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, g.a[1].ID, "C2CP7A-A1")
 	press, press2 := lineNode(t, db, "C2CP7A-PRESS"), lineNode(t, db, "C2CP7A-PRESS2")

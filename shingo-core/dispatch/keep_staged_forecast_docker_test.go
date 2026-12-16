@@ -12,7 +12,6 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
-	"shingocore/store/orders"
 )
 
 // TestKeepStaged_RefillBesideAForecastIsLiveDemand pins that a keep-staged refill
@@ -64,8 +63,8 @@ func TestKeepStaged_RefillBesideAForecastIsLiveDemand(t *testing.T) {
 		}
 	}
 
-	n, err := orders.CountLiveByDeliveryNode(db.DB, lineNode.Name)
-	testutil.MustNoErr(t, err, "CountLiveByDeliveryNode")
+	n, err := db.CountActiveOrdersByDeliveryNodeExcluding(lineNode.Name, 0)
+	testutil.MustNoErr(t, err, "count the live orders at the line")
 	if n != len(refills) {
 		t.Errorf("live orders at %s = %d, want %d: the refills are demand already open", lineNode.Name, n, len(refills))
 	}

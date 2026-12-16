@@ -31,12 +31,13 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
 	"shingo/protocol/router"
+	"shingo/protocol/types"
 	"shingoedge/backup"
 	"shingoedge/config"
 	"shingoedge/engine"
+	"shingoedge/logship"
 	"shingoedge/messaging"
 	"shingoedge/store"
-	"shingoedge/store/counters"
 	storemessaging "shingoedge/store/messaging"
 	"shingoedge/uop"
 	"shingoedge/www"
@@ -77,7 +78,7 @@ func parseFlags() edgeFlags {
 		fmt.Fprintf(flag.CommandLine.Output(), "  --log-debug[=FILTER]\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "        Enable debug log file. FILTER is optional comma-separated subsystems:\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "        edge_handler, engine, heartbeat, inventory_delta, kafka, orders,\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "        outbox, plant_claims, plc, production_ticks, protocol, release\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "        outbox, plant_claims, plc, protocol, release, station_log\n")
 	}
 	flag.Parse()
 	// The Edge takes flags only, and flag.Parse stops at the first argument
@@ -306,14 +307,6 @@ func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg 
 	// not as pre-runner.
 	hb.SchemaVersionFn = db.AppliedSchemaVersion
 
-	// The production tick shipper's lag on every heartbeat, so Core's Inventory
-	// page can flag a station whose tick feed has stalled — no message of its
-	// own. A failed read (or no shipper) leaves the fields off.
-	hb.TickLagFn = func() (int64, int64, bool) {
-		pending, age, err := eng.ProductionTickLag()
-		return pending, age, err == nil
-	}
-
 	// Quote the scene geometry the Edge already holds on every node-list
 	// request, so Core sends the geometry only when the map changed.
 	hb.SceneRevisionFn = eng.SceneRevision
@@ -325,6 +318,12 @@ func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg 
 	// watch list, its cell catalog), from the engine's cache; Core answers on
 	// the ack and the engine sends whichever differ.
 	hb.OwnedFn = eng.OwnedDigests
+	// The highest placement stamp a seat was told, from memory: a Core
+	// restored from a backup moves its placement sequence up to it.
+	hb.PlacedSeqHighFn = eng.PlacedSeqHigh
+	// The station log's era, head and start rows, once its shipper has read
+	// them: Core answers on the ack with the row it applied (logship).
+	hb.LogFn = eng.StationLogBeat
 	hb.CoreSpeaksFeedsFn = eng.CoreSpeaksFeeds
 	// The bins watch list rides the boot burst, so a restarted Edge has its
 	// bins one round trip after it starts.
@@ -350,9 +349,12 @@ func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg 
 		func(h *protocol.RawHeader) bool { return h.Dst.Station == stationID },
 		ephemeralRouter,
 	)})
-	ingestor.Dispatch = func(env *protocol.Envelope) {
+	// simInboundHook is this function itself in a production build
+	// (sim_disabled.go); a sim build puts the receive-side rigs in front of it
+	// (sim_enabled.go).
+	ingestor.Dispatch = simInboundHook(cfg, func(env *protocol.Envelope) {
 		protoRouter.Dispatch(env, env.Type)
-	}
+	})
 	if err := msgClient.Subscribe(cfg.Messaging.DispatchTopic, func(data []byte) {
 		eng.Inbound(func() { ingestor.HandleRaw(data) }) // inside the engine's stop wait
 	}); err != nil {
@@ -526,6 +528,8 @@ func main() {
 	plantClaims.CoreSpeaksFeeds = eng.CoreSpeaksFeeds
 	plantClaims.Reported = eng.ClaimsReported
 	plantClaims.ReportedAll = eng.ClaimsReportedAll
+	// Each report it enqueues lets the seats a claim write made ask behind it.
+	plantClaims.Sent = eng.ClaimsSent
 	// Publish it for the SubjectEdgeRegistered handler, registered in
 	// setupKafkaSubscribers, which cannot take it as a parameter.
 	plantClaimsPub.Store(plantClaims)
@@ -547,6 +551,7 @@ func main() {
 
 	// ── Backup service ─────────────────────────────────────────────────
 	backupSvc := backup.NewService(db, cfg, flags.configPath, "dev", log.Printf)
+	simBackupStorage(backupSvc, cfg) // sim_enabled.go: backups to a directory; sim_disabled.go: nothing
 	backupSvc.Start()
 	defer backupSvc.Stop()
 
@@ -593,27 +598,25 @@ func main() {
 	drainer.Start()
 	defer drainer.Stop()
 
-	// ── Production tick shipper ────────────────────────────────────────
-	// The heartbeat dashboards' feed (messaging.TickShipper). A shipper that
-	// cannot start (its cursor unreadable) leaves the feed off and says so on
-	// /status rather than stopping the Edge over a dashboard feed.
-	if tickShipper, err := messaging.NewTickShipper(db, func(b []byte) error {
+	// ── Station log shipper ────────────────────────────────────────────
+	// The station log (store/stationlog) to Core, rung by every row written,
+	// from the row Core names on each heartbeat ack (logship): the strokes, the
+	// dashboards' ticks and the counts reach Core as its rows. Before an ack
+	// naming the log it sends nothing.
+	logShipper := logship.New(db.DB, func(b []byte) error {
 		return msgClient.Publish(cfg.Messaging.OrdersTopic, b)
-	}, stationID); err != nil {
-		log.Printf("WARNING production tick shipper not started: %v — the heartbeat dashboards get no ticks from this edge", err)
-	} else {
-		tickShipper.DebugLog = messaging.DebugLogFunc(dbg.Func("production_ticks"))
-		tickShipper.Start()
-		defer tickShipper.Stop()
-		eng.SetProductionTickNotifier(tickShipper.Notify)
-		eng.SetProductionTickLagFunc(tickShipper.Lag)
-	}
+	}, stationID)
+	logShipper.DebugLog = types.DebugLogFunc(dbg.Func("station_log"))
+	logShipper.Start()
+	defer logShipper.Stop()
+	eng.SetStationLogShipper(logShipper)
+	eng.SetProductionTickLagFunc(logShipper.Lag)
 
 	// ── UOP mutator ────────────────────────────────────────────────────
-	// Accumulates per-bin UOP deltas and dirty lineside pile levels from the
-	// tick, release and pile paths, and flushes through the outbox every 5 s
-	// and at a release, a loader confirm or an A/B flip. Core applies the
-	// deltas to bins.uop_remaining and mirrors each pile level.
+	// Accumulates the dirty lineside pile levels from the tick, release and
+	// pile paths, and flushes through the outbox every 5 s and at a release, a
+	// loader confirm or an A/B flip; Core mirrors each pile level. A cart's
+	// count reaches Core as the station log's rows, not from here.
 	uopMutator := uop.New(db, stationID, db, db)
 	uopMutator.SetDebugLog(uop.DebugLogFunc(dbg.Func("inventory_delta")))
 	eng.SetInventoryDeltaSink(uopMutator)
@@ -682,8 +685,8 @@ func main() {
 	})
 
 	// ── Retention ticker ───────────────────────────────────────────────
-	// counter_snapshots ages out (counters.SnapshotRetention), then
-	// VacuumIfFragmented reclaims the freed pages (store.VacuumFreeFraction);
+	// The station log ages out (logship.Shipper.Purge), then
+	// VacuumIfFragmented reclaims the pages (store.VacuumFreeFraction);
 	// each step logs and continues. Its own ticker, not the drainer's cycle,
 	// so a drain interval does not set it; it fires on the tick, not at boot.
 	retentionStop := make(chan struct{})
@@ -699,10 +702,10 @@ func main() {
 			case <-retentionStop:
 				return
 			case <-ticker.C:
-				if n, err := counters.PurgeOldSnapshots(db.DB, counters.SnapshotRetention); err != nil {
-					log.Printf("retention: purge counter snapshots: %v", err)
+				if n, err := logShipper.Purge(time.Now()); err != nil {
+					log.Printf("retention: purge the station log: %v", err)
 				} else if n > 0 {
-					log.Printf("retention: purged %d counter snapshots older than %s", n, counters.SnapshotRetention)
+					log.Printf("retention: purged %d station log rows older than %s", n, logship.Keep)
 				}
 
 				vacuumed, err := db.VacuumIfFragmented(store.VacuumFreeFraction)
@@ -753,8 +756,8 @@ func main() {
 
 	// Stop the engine before the deferred stops run (defers run last in,
 	// first out, so the deferred eng.Stop would follow uopMutator.Stop, whose
-	// final flush would race the poll). Stop joins the poll goroutine, which
-	// hands each tick over synchronously, so the flush carries every tick.
+	// final flush would race the poll). Stop joins the poll goroutine, so no
+	// read is counted after it returns.
 	// PIN: TestStop_NoTickAfterReturn
 	eng.Stop()
 }
@@ -1176,6 +1179,9 @@ func buildInboundRouter(eng *engine.Engine, edgeHandler *messaging.EdgeHandler, 
 			log.Printf("edge_handler: order projection %s: %v", p.OrderUUID, err)
 		}
 	})
+	// Core's correction of a seat (design M8): written as a row of the log,
+	// a count set as of its row, a seat correction asking the seat repair.
+	router.RegisterSubject(subjectRouter, protocol.SubjectLogCorrection, eng.HandleLogCorrection)
 	for _, s := range protocol.EdgeInboundSubjects() {
 		if !subjectRouter.Has(s) {
 			log.Fatalf("shingoedge: subject router missing handler for %s — composition root is incomplete", s)

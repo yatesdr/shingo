@@ -61,7 +61,8 @@ func newC2bSwapDroppingAt(t *testing.T, drop func(db *store.DB, laneD int64, slo
 	press2 := lineNode(t, db, "C2BF-PRESS2")
 	sd := testdb.SetupStandardData(t, db)
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, mMouth.ID, "C2BF-WALL")
-	testdb.CreateBinAtNode(t, db, sd.Payload.Code, mDeep.ID, "C2BF-EMPTY")
+	empty := testdb.CreateBinAtNode(t, db, sd.Payload.Code, mDeep.ID, "C2BF-EMPTY")
+	full := testdb.CreateBinAtNode(t, db, sd.Payload.Code, press.ID, "C2BF-FULL")
 	dDrop := dSlots[0]
 	if drop != nil {
 		dDrop = drop(db, laneD, dSlots)
@@ -91,6 +92,12 @@ func newC2bSwapDroppingAt(t *testing.T, drop func(db *store.DB, laneD int64, slo
 	})
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(swap.ID, string(planJSON)), "persist the plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(swap.ID, "C2BF-V1", "WAITING", "AMR-1"), "set the vendor order")
+	// Its carts, as a swap holds them: the full bin it takes from the press to
+	// lane D, and the empty it fetches from lane M back to the press.
+	testutil.MustNoErr(t, db.ReplaceOrderBins(swap.ID, []orders.OrderBinRow{
+		{BinID: full.ID, PickStep: 1, DropStep: 3},
+		{BinID: empty.ID, PickStep: 5, DropStep: 6},
+	}), "hold the swap's carts")
 
 	return c2bSwap{db: db, d: d, backend: backend, swap: swap, laneD: laneD, dSlots: dSlots, press2: press2, dDrop: dDrop}
 }

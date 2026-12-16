@@ -16,8 +16,8 @@ import (
 // planChangeoverFrom, which takes them. The composer previews a DRAFT — claims
 // that exist only in memory — through the second door, and the whole point of
 // the seam is that the two doors lead to the same room: every gate, every
-// post-processor and the tooling decoration run identically whether the claims
-// came from the database or from a request body.
+// post-processor and the tool change's facts apply identically whether the
+// claims came from the database or from a request body.
 
 // seamScenario is one seeded changeover the seam must plan identically through
 // both doors. The seed functions live in the files that own the shape they
@@ -53,7 +53,7 @@ func seamScenarios() []seamScenario {
 			p, _, _, to := seedDropScenarioEvacuate(t, db)
 			return p, to
 		}},
-		{"marked press (tooling decoration)", func(t *testing.T, db *store.DB, eng *Engine) (int64, int64) {
+		{"marked press (tool change)", func(t *testing.T, db *store.DB, eng *Engine) (int64, int64) {
 			withCore(t, eng)
 			p, _, to := seedMarkedPressScenario(t, db)
 			return p, to

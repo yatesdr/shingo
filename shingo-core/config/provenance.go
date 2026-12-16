@@ -223,6 +223,18 @@ type DisplayConfig struct {
 	// multiples because 250-unit and 3,600-unit payloads share the page: −300 is
 	// more than a full carrier of one and a twelfth of the other.
 	OverpackBinloads float64 `yaml:"overpack_binloads"`
+
+	// ── Count marks (/inventory's doubt list) ────────────────────────────────
+
+	// FarBelowZeroPct is the far-below-zero mark, in percent of a cart's pack:
+	// a cart whose folded count is under minus this much of its pack is "far
+	// below zero" on /inventory's doubt list.
+	FarBelowZeroPct float64 `yaml:"far_below_zero_pct"`
+
+	// OverRangePct is the over-its-range mark, in percent of a cart's pack: a
+	// cart whose folded count is over its pack plus this much is "over its
+	// range" on /inventory's doubt list.
+	OverRangePct float64 `yaml:"over_range_pct"`
 }
 
 // displayProvenance is the registry. One entry per DisplayConfig field, no more
@@ -488,6 +500,24 @@ var displayProvenance = []ConstantProvenance{
 			"(deeper dunnage, a mis-set capacity) has its shallow mode on the other side of " +
 			"this line and every overpack would read as something worse.",
 	},
+	{
+		Path: "display.far_below_zero_pct",
+		Kind: ProvenanceSimDerived,
+		Note: "The owner's value for now (the counting build's rulings, over the design's proposed 10%). " +
+			"Reasoned, not measured: a bin a few parts overpacked folds a little below zero and stays above a " +
+			"fifth of its pack, a count drawn on well past zero goes under it. No plant's folded counts were read " +
+			"against it before it shipped; a plant re-derives it from how deep its own bins' folded counts run " +
+			"below zero.",
+	},
+	{
+		Path: "display.over_range_pct",
+		Kind: ProvenanceSimDerived,
+		Note: "The owner's value for now (the counting build's rulings, over the design's proposed 10%). The " +
+			"design proposed the pack plus the larger of the claim's tolerance and the mark; Core holds no " +
+			"tolerance (its claims mirror carries none), so this is the mark alone. Reasoned, not measured; a " +
+			"plant re-derives it from how far its own bins' folded counts run over the pack, and from its " +
+			"claims' tolerances.",
+	},
 }
 
 // DisplayProvenance returns every display constant's provenance record.
@@ -561,6 +591,9 @@ func DisplayDefaults() DisplayConfig {
 		RouteIndexMinRobotSamples: 10,
 		StaleBindingAfter:         72 * time.Hour,
 		OverpackBinloads:          1.0,
+
+		FarBelowZeroPct: 20,
+		OverRangePct:    20,
 	}
 }
 
@@ -624,6 +657,12 @@ func (c *Config) DisplayConstants() DisplayConfig {
 	}
 	if d.OverpackBinloads <= 0 {
 		d.OverpackBinloads = def.OverpackBinloads
+	}
+	if d.FarBelowZeroPct <= 0 {
+		d.FarBelowZeroPct = def.FarBelowZeroPct
+	}
+	if d.OverRangePct <= 0 {
+		d.OverRangePct = def.OverRangePct
 	}
 	return d
 }

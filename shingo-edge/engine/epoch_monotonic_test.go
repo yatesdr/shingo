@@ -105,7 +105,8 @@ func adjustmentEpoch(t *testing.T, eng *Engine, node int64, adj protocol.UOPAdju
 // TestUOPAdjustmentEpoch_BoundSiteNeverGoesBackward: an older Core's landing
 // (the Bound adjustment) names a bin already bound here at a newer
 // generation, bound through the landing verb: the stamp does not walk back,
-// and the same bin at an equal or newer generation keeps its count.
+// and a landing of an older load keeps the seat's count, though its placement
+// stamp is above the seat's told stamp (processes.LandingBind.Told).
 func TestUOPAdjustmentEpoch_BoundSiteNeverGoesBackward(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
@@ -213,21 +214,32 @@ func TestEmptySlotBind_ADifferentCarrierBindsAtItsOwnStamp(t *testing.T) {
 	}
 }
 
-// TestEmptySlotBind_TheSameCarrierAtItsCurrentStampBinds: the carrier that
-// left, corrected at the stamp the slot last held, binds. An equal stamp is
-// not older. Green before and after the guard.
-func TestEmptySlotBind_TheSameCarrierAtItsCurrentStampBinds(t *testing.T) {
+// TestEmptySlotBind_TheCarrierThatLeftIsNotBoundAtTheStampItLeftAt: the
+// carrier Core said left (its Released, at 5), counted at the stamp it left
+// at, is not bound again: the count was made in the stay the Released ended
+// (a copy redelivered after it, a late correction). Counted at a newer stamp,
+// Core's count for the cart's next life, it binds.
+func TestEmptySlotBind_TheCarrierThatLeftIsNotBoundAtTheStampItLeftAt(t *testing.T) {
 	t.Parallel()
-	eng := newCoverageEngine(t)
 	const binX = int64(7107)
-	node := departedSlotFixture(t, eng, "EPOCH-SITE-SAME", binX)
-
-	rt := adjustmentEpoch(t, eng, node, protocol.UOPAdjustment{
-		BinID: binX, CoreNodeName: "EPOCH-SITE-SAME", NewRemaining: 11, Epoch: 5,
-		Actor: "admin-under-test",
-	})
-	if rt.ActiveBinID == nil || *rt.ActiveBinID != binX || rt.ActiveBinEpoch != 5 {
-		t.Errorf("active bin = %v epoch = %d, want %d at 5", rt.ActiveBinID, rt.ActiveBinEpoch, binX)
+	for _, tc := range []struct {
+		epoch int64
+		bound bool
+	}{{5, false}, {6, true}} {
+		eng := newCoverageEngine(t)
+		node := departedSlotFixture(t, eng, "EPOCH-SITE-SAME", binX)
+		rt := adjustmentEpoch(t, eng, node, protocol.UOPAdjustment{
+			BinID: binX, CoreNodeName: "EPOCH-SITE-SAME", NewRemaining: 11, Epoch: tc.epoch,
+			Actor: "admin-under-test",
+		})
+		switch {
+		case tc.bound && (rt.ActiveBinID == nil || *rt.ActiveBinID != binX || rt.ActiveBinEpoch != tc.epoch):
+			t.Errorf("a count at %d: active bin = %s epoch = %d, want %d at %d", tc.epoch, binIDText(rt.ActiveBinID),
+				rt.ActiveBinEpoch, binX, tc.epoch)
+		case !tc.bound && (rt.ActiveBinID != nil || rt.RemainingUOPCached != 0):
+			t.Errorf("a count at %d, the stamp the cart left at: active bin = %s at %d, want none: the count "+
+				"re-bound a cart Core said left", tc.epoch, binIDText(rt.ActiveBinID), rt.RemainingUOPCached)
+		}
 	}
 }
 

@@ -96,7 +96,8 @@ func TestC2bPin_AGatedCreateTheValveRefusesSaysWhoItWaitsBehind(t *testing.T) {
 // leg ([pickup, wait]) is gate-staged from dispatch (IsGateStaged reads the
 // plan, not the robot), but until it lifts, its robot is driving to the blocker
 // inside the lane, so waitingAtLane leaves it out (digLegNotYetLifted). A leg
-// whose wait comes before its pickup stands at the mark and is counted.
+// whose wait comes before its pickup stands at the mark and is counted
+// (TestWaitingAtLane_ADigLegAtItsMarkBeforeItsPickupIsReleased).
 // Counting the unlifted leg would tell a dig on a sibling lane that its robot
 // is out of the way when it is not.
 //
@@ -139,6 +140,55 @@ func TestC2bPin_AnUnliftedDigLegIsNotStandingOutside(t *testing.T) {
 	if staged := stagedAtMarkByLane(db, laneID); staged[laneID][leg.ID] {
 		red = append(red, fmt.Sprintf("dig leg %d, its blocker still at %s, is counted as standing outside lane %d",
 			leg.ID, s0.Name, laneID))
+	}
+	if len(red) != 0 {
+		t.Fatalf("%v", red)
+	}
+}
+
+// TestWaitingAtLane_ADigLegAtItsMarkBeforeItsPickupIsReleased: a dig leg whose
+// lane wait comes before its pickup ([wait at the mark, pickup, dwell]) stands
+// at the mark with its blocker still in the slot, because nothing has sent it
+// in to lift it. It is a waiter: counted as standing outside, and released by
+// its group's pass, which appends the lift. The leg the pin above leaves out
+// has its pickup before its wait.
+func TestWaitingAtLane_ADigLegAtItsMarkBeforeItsPickupIsReleased(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+	groupID, laneID, s0 := gatedLane(t, db, "C2BM", "C2BM-WAIT")
+	sd := testdb.SetupStandardData(t, db)
+	blocker := testdb.CreateBinAtNode(t, db, sd.Payload.Code, s0.ID, "C2BM-BLK")
+	parent := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "c2bm-parent"; o.Status = StatusReshuffling })
+	plan := []resolvedStep{
+		{Action: protocol.ActionWait, Node: "C2BM-WAIT", WaitKind: WaitKindLane, WaitLane: laneID, WaitGroup: groupID},
+		{Action: protocol.ActionPickup, Node: s0.Name},
+		{Action: protocol.ActionWait, Node: s0.Name, WaitKind: WaitKindLane, WaitLane: laneID},
+	}
+	planJSON, err := json.Marshal(plan)
+	testutil.MustNoErr(t, err, "marshal the leg's plan")
+	leg := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID = "c2bm-leg"
+		o.OrderType = OrderTypeMove
+		o.ParentOrderID = &parent.ID
+		o.SourceNode = s0.Name
+		o.Status = StatusStaged
+		o.HoldFromBirth(blocker.ID)
+	})
+	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(leg.ID, string(planJSON)), "persist the leg's plan")
+	testutil.MustNoErr(t, db.UpdateOrderVendor(leg.ID, "C2BM-V1", "WAITING", "AMR-1"), "the leg's vendor order")
+
+	var red []string
+	if staged := stagedAtMarkByLane(db, laneID); !staged[laneID][leg.ID] {
+		red = append(red, fmt.Sprintf("dig leg %d, at its mark before its pickup, is not counted as standing "+
+			"outside lane %d", leg.ID, laneID))
+	}
+	d.EvaluateGroupReleases(groupID)
+	after, err := db.GetOrder(leg.ID)
+	testutil.MustNoErr(t, err, "reload the leg")
+	if after.WaitIndex != 1 {
+		red = append(red, fmt.Sprintf("the pass left dig leg %d at its mark (wait_index %d, cause %q): nothing "+
+			"else sends it in to lift its blocker", leg.ID, after.WaitIndex, after.QueueCause))
 	}
 	if len(red) != 0 {
 		t.Fatalf("%v", red)

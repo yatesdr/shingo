@@ -109,6 +109,9 @@ type zoneHeadroom struct {
 	freeGated   int
 	deepestDig  int // blockers a dig must relocate (max depth-1)
 	deepestLane string
+	// oneLane: the zone's only storage is one lane, which has nowhere to park a
+	// dig's blockers, so no dig is planned there and no headroom applies.
+	oneLane bool
 }
 
 func runCarriers(plant *plantspec.Plant, rate map[string]float64, transit, plantPath string, runMins, loaderCap, unloaderCap float64) {
@@ -181,9 +184,9 @@ func computeCarriers(plant *plantspec.Plant, rate map[string]float64, loaderCap,
 			}
 			p.totalSlots += len(l.Slots)
 		}
-		// Flat positions count too: a zone can hold its slots directly, the
-		// shape a kanban must be in, and walking only its lanes would count no
-		// capacity and attribute its seeded empties to no pool.
+		// Flat positions count too: a zone can hold its slots directly, as most
+		// kanbans do, and walking only its lanes would count no capacity and
+		// attribute its seeded empties to no pool.
 		// PIN: TestFlatPositionsAreCountedAsSlots
 		for _, s := range z.Positions {
 			slotZone[s.Name] = z.Name
@@ -428,9 +431,7 @@ func computeHeadroom(plant *plantspec.Plant) []zoneHeadroom {
 	var out []zoneHeadroom
 	for _, z := range plant.Zones {
 		zh := zoneHeadroom{name: z.Name}
-		// The zone's own wait points gate every lane in it; a lane's own
-		// gate_point is the legacy override and still wins for that lane.
-		// Reading only the lane key would score a group-gated plant ungated.
+		// The zone's wait points gate every lane in it; a lane has none of its own.
 		zoneGated := len(dispatch.ParseWaitPoints(strings.Join(z.WaitPoints, ","))) > 0
 		// Flat positions first (a kanban's shape): never gated, since a gate is
 		// a lane's admission, and never dug, since nothing stands in front of
@@ -444,7 +445,7 @@ func computeHeadroom(plant *plantspec.Plant) []zoneHeadroom {
 			}
 		}
 		for _, l := range z.Lanes {
-			gated := l.GatePoint != "" || zoneGated
+			gated := zoneGated
 			free := 0
 			for _, s := range l.Slots {
 				zh.slots++
@@ -465,6 +466,13 @@ func computeHeadroom(plant *plantspec.Plant) []zoneHeadroom {
 				zh.deepestDig = blockers
 				zh.deepestLane = l.Name
 			}
+		}
+		// One lane and nothing else: a dig never parks in the lane it digs, so
+		// this group has no parking and Core plans no dig in it (docs/lanes.md,
+		// "A kanban in a lane"). Free slots elsewhere could not help it.
+		// PIN: TestHeadroom_AOneLaneZoneIsHeldToNoDig
+		if len(z.Lanes) == 1 && len(z.Positions) == 0 {
+			zh.oneLane, zh.deepestDig, zh.deepestLane = true, 0, ""
 		}
 		out = append(out, zh)
 	}
@@ -643,6 +651,8 @@ func reportHeadroom(zones []zoneHeadroom) bool {
 		free := z.freeUngated + z.freeGated
 		verdict := "ok"
 		switch {
+		case z.oneLane:
+			verdict = "ok — one lane: nowhere to park a dig, so none is planned"
 		case z.deepestDig > free:
 			ok = false
 			verdict = fmt.Sprintf("SHORT — %s needs %d, has %d", z.deepestLane, z.deepestDig, free)

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"math/rand"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"shingocore/config"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
+	"shingocore/messaging"
+	"shingocore/simrig"
 )
 
 // simGuard enforces the SHINGO_ALLOW_SIM env gate and prints the loud
@@ -52,27 +55,8 @@ func newSimBackend(ctx context.Context, cfg *config.Config) (fleet.TrackingBacke
 			clock.AnchorEnv, simAnchor.Format(time.RFC3339))
 	}
 	clk, mode := clock.BuildSimClock(simEpoch, simAnchor, cfg.Sim.Speed, cfg.Sim.MaxSpeed)
-	switch mode {
-	case clock.SimRunning:
-		log.Printf("[sim] live clock: running %.1f× wall, per-process anchor (set sim.anchor_wall in BOTH "+
-			"core+edge to stop clock drift; set sim.speed in every process's config, never via POST /api/sim/speed)", clk.Speed())
-	case clock.SimSyncedRunning:
-		// The mode that sustains the multiplier: no clamp, so Now() and the
-		// tickers agree, and a shared anchor, so Core and Edge do too.
-		log.Printf("[sim] synced running clock: %.0f× wall, sustained (epoch=%s anchor=%s; no wall clamp, "+
-			"so Now() and every ticker run at the same speed) — Core/Edge in lockstep",
-			clk.Speed(), simEpoch.Format(time.RFC3339), simAnchor.Format(time.RFC3339))
-	case clock.SimSyncedFastForward:
-		// The banner names the catch-up, the one window this clock outruns the
-		// wall: past it, Now() clamps to 1× while tickers keep dividing by
-		// speed, so "speed=N×" alone would make a two-speed run look tuned.
-		log.Printf("[sim] fast-forward clock (synced): epoch=%s anchor=%s speed=%.0f× while catching up "+
-			"to wall, then Now() clamps to 1× (tickers stay at %.0f×) — Core/Edge in lockstep",
-			simEpoch.Format(time.RFC3339), simAnchor.Format(time.RFC3339), clk.Speed(), clk.Speed())
-	case clock.SimUnsyncedFastForward:
-		log.Printf("[sim] fast-forward clock (UNSYNCED — set sim.anchor_wall in BOTH core+edge to stop clock drift): "+
-			"epoch=%s speed=%.0f× while catching up to wall, then Now() clamps to 1× (tickers stay at %.0f×)",
-			simEpoch.Format(time.RFC3339), clk.Speed(), clk.Speed())
+	if banner := simClockBanner(mode, clk, simEpoch, simAnchor); banner != "" {
+		log.Print(banner)
 	}
 	if clk.RequestedSpeed() > clk.Speed() {
 		log.Printf("[sim] REQUESTED %.0f x BUT RUNNING %.0f x - capped at sim.max_speed (<= 0: clock.DefaultSimMaxSpeed).\n"+
@@ -96,4 +80,46 @@ func newSimBackend(ctx context.Context, cfg *config.Config) (fleet.TrackingBacke
 	// map stays empty. The capabilities the line names have no sim twin.
 	log.Printf("[sim] fleet capabilities unavailable: scene-sync, vendor-proxy, vendor-commander, fire-alarm, node-occupancy")
 	return sim, nil
+}
+
+// simClockBanner is the line newSimBackend logs naming the sim clock's mode
+// and speed. The Edge's (shingoedge simClockBanner) says the same of a
+// fast-forward clock: past the catch-up, Now() and every ticker run at 1×
+// (clock.SimClock.effectiveNowRate, pin TestClampedClockSlowsItsWaitsToo).
+// PIN: TestSimClockBanner_TheClampSlowsTheTickersToo
+func simClockBanner(mode clock.SimMode, clk *clock.SimClock, epoch, anchor time.Time) string {
+	switch mode {
+	case clock.SimRunning:
+		return fmt.Sprintf("[sim] live clock: running %.1f× wall, per-process anchor (set sim.anchor_wall in BOTH "+
+			"core+edge to stop clock drift; set sim.speed in every process's config, never via POST /api/sim/speed)", clk.Speed())
+	case clock.SimSyncedRunning:
+		// The mode that sustains the multiplier: no clamp, so Now() and the
+		// tickers agree, and a shared anchor, so Core and Edge do too.
+		return fmt.Sprintf("[sim] synced running clock: %.0f× wall, sustained (epoch=%s anchor=%s; no wall clamp, "+
+			"so Now() and every ticker run at the same speed) — Core/Edge in lockstep",
+			clk.Speed(), epoch.Format(time.RFC3339), anchor.Format(time.RFC3339))
+	case clock.SimSyncedFastForward:
+		// The banner names the catch-up, the one window this clock outruns the
+		// wall: past it, Now() and every ticker run at 1×, so "speed=N×" alone
+		// would make a run that has caught up look fast.
+		return fmt.Sprintf("[sim] fast-forward clock (synced): epoch=%s anchor=%s speed=%.0f× while catching up "+
+			"to wall, then Now() and every ticker clamp to 1× — Core/Edge in lockstep",
+			epoch.Format(time.RFC3339), anchor.Format(time.RFC3339), clk.Speed())
+	case clock.SimUnsyncedFastForward:
+		return fmt.Sprintf("[sim] fast-forward clock (UNSYNCED — set sim.anchor_wall in BOTH core+edge to stop clock drift): "+
+			"epoch=%s speed=%.0f× while catching up to wall, then Now() and every ticker clamp to 1×",
+			epoch.Format(time.RFC3339), clk.Speed())
+	}
+	return ""
+}
+
+// simLogPageFault is the page rig's fault (simrig.Pages) for
+// CoreDataService.SetLogPageFault when the sim runs, nil when it does not.
+// PIN: TestSimBuild_ThePageFaultIsThePageRig
+func simLogPageFault(cfg *config.Config) messaging.LogPageFault {
+	if !cfg.Sim.Enabled {
+		return nil
+	}
+	log.Printf("[sim] each log page passes the page rig before it commits (simrig; POST /api/sim/rig/log-page arms one)")
+	return simrig.Pages.Fault
 }

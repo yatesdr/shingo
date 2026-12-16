@@ -38,6 +38,8 @@ func connectSQLite(dsn string) (*sql.DB, error) { return sql.Open("sqlite", dsn)
 //     that is, and born on the baseline it would fail on "already exists".
 //   - A head above this build: refused. An older binary cannot know what the
 //     newer one's migrations did.
+//   - A head of v65 or v66 in a development build's numbering from before
+//     the v0.22.0 merge: refused, naming the rebuild (refusePreMergeNumbering).
 //   - Any version of 1..RetiredChain missing: refused, naming them and
 //     RetiredChainRelease, whose chain applies them. Holes, not the head
 //     alone. v1 is the exception in the remedy: that release records it only
@@ -82,6 +84,9 @@ func checkFile(path string, connect connector) (cur int, err error) {
 		return cur, refuse("the database is at v%d and this build knows v%d: install the release that wrote it, or a newer one",
 			cur, latest)
 	}
+	if err := refusePreMergeNumbering(q, cur); err != nil {
+		return cur, err
+	}
 	var missing []int
 	for v := 1; v <= RetiredChain; v++ {
 		if !recorded[v] {
@@ -98,6 +103,40 @@ func checkFile(path string, connect connector) (cur int, err error) {
 		return cur, refuse("the database is missing %s of v1–v%d: install %s, start it once, then this",
 			formatVersions(missing), RetiredChain, RetiredChainRelease)
 	}
+}
+
+// preMergeMarks is, by head version, the column a development build wrote at
+// that version before the v0.22.0 merge renumbered its two migrations: it
+// recorded process_nodes.derived as v65 and closed_bin_id as v66, where this
+// build records the loaders' hold as v65 (v0.22.0's), derived as v66 and
+// closed_bin_id as v67. schema_migrations holds only the version, so the
+// shape tells the two apart. No release wrote either numbering's v66, and
+// v0.22.0's v65 has no derived column.
+var preMergeMarks = map[int]struct{ table, column string }{
+	65: {"process_nodes", "derived"},
+	66: {"process_node_runtime_states", "closed_bin_id"},
+}
+
+// refusePreMergeNumbering refuses a file at a head preMergeMarks names whose
+// shape is the old numbering's: migrated, it would be read as this build's
+// version and its down steps would undo the wrong column. Such a file is a
+// rig's; it is rebuilt, not migrated.
+// PIN: TestBoot_TheFilesAStartTakes ("the pre-merge numbering")
+func refusePreMergeNumbering(q *sql.DB, cur int) error {
+	mark, ok := preMergeMarks[cur]
+	if !ok {
+		return nil
+	}
+	var n int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`,
+		mark.table, mark.column).Scan(&n); err != nil {
+		return fmt.Errorf("read the schema's shape at v%d: %w", cur, err)
+	}
+	if n == 0 {
+		return nil
+	}
+	return refuse("the database is at v%d with %s.%s, a development build's numbering from before v0.22.0: "+
+		"rebuild it (move the file aside and start; the Edge is born on this build's schema)", cur, mark.table, mark.column)
 }
 
 // openReadOnly opens path for reading alone, or returns nil for no database

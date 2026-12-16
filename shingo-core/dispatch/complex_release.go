@@ -8,6 +8,7 @@ import (
 	"maps"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingocore/service"
 	"shingocore/store/bins"
 	"shingocore/store/orders"
@@ -74,8 +75,7 @@ func (d *Dispatcher) HandleOrderRelease(env *protocol.Envelope, p *protocol.Orde
 	// and Core itself invites the release by writing staged when the robot parks.
 	// PIN: TestStationReleaseRefused_OnVacateWait
 	if CoreOwnsWaitAt(order.StepsJSON, order.WaitIndex) {
-		d.dbg("release refused: order %d is parked on a wait Core releases", order.ID)
-		d.sendError(env, p.OrderUUID, "invalid_state", coreHeldRefusal(order))
+		d.refuseCoreOwnedRelease(env, p.OrderUUID, order)
 		return
 	}
 
@@ -86,8 +86,7 @@ func (d *Dispatcher) HandleOrderRelease(env *protocol.Envelope, p *protocol.Orde
 		return
 	}
 
-	segment, moreWaits, blockOffset := splitSegment(steps, order.WaitIndex)
-	if segment == nil {
+	if segment, _, _ := splitSegment(steps, order.WaitIndex); segment == nil {
 		if order.Status == StatusInTransit {
 			// Past the final wait. A leg the station already released past one
 			// of its waits declares nothing again: that release carried the
@@ -109,6 +108,34 @@ func (d *Dispatcher) HandleOrderRelease(env *protocol.Envelope, p *protocol.Orde
 		return
 	}
 
+	// THE CLAIM, before the count is written or the carrier placed: from here
+	// on, the order is the one read under it (claimStationRelease).
+	claim, steps, ok := d.claimStationRelease(env, p.OrderUUID, order)
+	if !ok {
+		return
+	}
+	defer claim.release()
+	order = claim.order
+	claim.holdUnknown = p.HoldUnsettled
+
+	// SETTLED BEFORE ANYTHING IS WRITTEN, as a lane releaser settles: an earlier
+	// press may have put this segment on the robot. Held as cut, the row advances
+	// as on a sent release and this press writes no count and plans no drop.
+	// Held otherwise, or no answer: refused, with nothing written.
+	// PIN: TestSettle_ASecondPressAfterAnUnclearAppendWritesNothing
+	if landed, err := d.settleClaimed(claim, "station release", true); landed {
+		if p.RemainingUOP != nil {
+			log.Printf("dispatch: release for order %d: the fleet already held the segment an earlier press sent; "+
+				"this press's count (%d) is not applied", order.ID, *p.RemainingUOP)
+		}
+		d.evaluateLaneWaitAfterAppend(order)
+		return
+	} else if err != nil {
+		d.replyNotSent(env, claim, err)
+		return
+	}
+	segment, moreWaits, blockOffset := splitSegment(steps, order.WaitIndex)
+
 	// A drop that needs a bin gone first (a vacated-slot stamp, or a drop onto a
 	// bin this leg's staged, stamped sibling claimed), or a lift at a node whose
 	// table has not turned: the release is taken, its manifest sync written, and
@@ -117,7 +144,7 @@ func (d *Dispatcher) HandleOrderRelease(env *protocol.Envelope, p *protocol.Orde
 	holds := d.vacateHoldsAtRelease(order, steps)
 	turn := d.turnHoldAtRelease(order, steps)
 	if len(holds) > 0 || turn {
-		d.holdRelease(env, order, p, steps, holds, turn)
+		d.holdRelease(env, claim, p, steps, holds, turn)
 		return
 	}
 
@@ -135,7 +162,7 @@ func (d *Dispatcher) HandleOrderRelease(env *protocol.Envelope, p *protocol.Orde
 		if again, ok := decodeSteps(order.StepsJSON); ok {
 			steps = again
 			if holds, turn := d.vacateHoldsAtRelease(order, steps), d.turnHoldAtRelease(order, steps); len(holds) > 0 || turn {
-				d.markHeld(env, order, steps, holds, turn)
+				d.markHeld(env, claim, steps, holds, turn)
 				return
 			}
 			segment, moreWaits, blockOffset = splitSegment(steps, order.WaitIndex)
@@ -143,7 +170,44 @@ func (d *Dispatcher) HandleOrderRelease(env *protocol.Envelope, p *protocol.Orde
 	}
 
 	d.patchRedirectSegments(segment, order, moreWaits)
-	d.dispatchFleetRelease(env, order, segment, moreWaits, blockOffset)
+	d.dispatchFleetRelease(env, claim, segment, moreWaits, blockOffset)
+}
+
+// claimStationRelease takes the order's claim at its wait for a station release
+// (waitClaim) and returns it with the plan read under it. A second release at
+// this wait while the first holds it is refused, having written nothing; so is
+// one whose wait another releaser passed, or whose plan no longer reads or has
+// no segment there. ok false: the reply is sent and no claim is held. Only
+// Core's test-orders page puts two station releases at one wait (its direct tab
+// calls HandleOrderRelease on the request's goroutine): a plant Edge's releases
+// reach Core one at a time (messaging's readLoop), and the re-drivers claim
+// only waits Core owns, which the fence refuses a station.
+// PIN: TestRelease_ATurnedAwayClaimantWritesNothing
+// PIN: TestHandleOrderRelease_ASecondReleaseAtTheFleetIsRefused
+func (d *Dispatcher) claimStationRelease(env *protocol.Envelope, uuid string, peek *orders.Order) (*waitClaim, []resolvedStep, bool) {
+	claim, err := d.claimWait(peek.ID, peek.WaitIndex)
+	switch {
+	case errors.Is(err, errAppendInFlight):
+		d.sendError(env, uuid, "invalid_state", "another release of this order is at the fleet now: "+
+			"this one was not sent")
+		return nil, nil, false
+	case err != nil:
+		d.sendError(env, uuid, "invalid_state", "the release was not sent: "+err.Error())
+		return nil, nil, false
+	}
+	steps, ok := decodeSteps(claim.order.StepsJSON)
+	if !ok {
+		claim.release()
+		d.sendError(env, uuid, "invalid_state", "Core could not read this order's stored steps")
+		return nil, nil, false
+	}
+	if segment, _, _ := splitSegment(steps, claim.order.WaitIndex); segment == nil {
+		claim.release()
+		d.sendError(env, uuid, "invalid_state",
+			fmt.Sprintf("wait_index %d exceeds number of waits in order", claim.order.WaitIndex))
+		return nil, nil, false
+	}
+	return claim, steps, true
 }
 
 // echoMatches is the echo (OrderRelease.StationWait): a release applies only to
@@ -187,19 +251,41 @@ func describePoint(at *int, kind string) string {
 		return "a vacate wait (Core holds it until a bin leaves the node it drops on)"
 	case kind == protocol.WaitKindTurn:
 		return "a turn wait (Core holds it until the robot's table is turned)"
+	case kind == protocol.WaitKindSettle:
+		return "a settle wait (Core holds the station's release until the fleet says whether it took it)"
 	default:
 		return "no wait"
 	}
 }
 
+// refuseCoreOwnedRelease answers a station release of a wait Core owns
+// (coreOwnsWait) with invalid_state and coreHeldRefusal's sentence. The press
+// Core holds while it settles, delivered again (pressHeld), is answered with
+// nothing: Core has it, and the settle hold's re-driver answers for it.
+// PIN: TestRunTwice_HeldRelease
+func (d *Dispatcher) refuseCoreOwnedRelease(env *protocol.Envelope, uuid string, order *orders.Order) {
+	if pressHeld(order, env) {
+		log.Printf("dispatch: release ignored: order %d: Core holds this release while it settles — a repeat of "+
+			"the press it holds", order.ID)
+		return
+	}
+	d.dbg("release refused: order %d is parked on a wait Core releases", order.ID)
+	d.sendError(env, uuid, "invalid_state", coreHeldRefusal(order))
+}
+
 // coreHeldRefusal is the sentence the station gets when it releases a wait Core
-// owns (coreOwnsWait): a lane's, a vacate hold naming the bin and node, or a
-// turn naming the node whose table Core is turning.
+// owns (coreOwnsWait): a lane's, a vacate hold naming the bin and node, a turn
+// naming the node whose table Core is turning, or a release Core holds while it
+// settles.
 func coreHeldRefusal(order *orders.Order) string {
 	steps, ok := decodeSteps(order.StepsJSON)
 	if ok {
 		if w, at := waitAt(steps, order.WaitIndex); at && coreWaitKind(w) == WaitKindTurn {
 			return fmt.Sprintf("this order is held by Core until the table at %s is turned; Core releases it then", w.Node)
+		}
+		if w, at := waitAt(steps, order.WaitIndex); at && coreWaitKind(w) == WaitKindSettle {
+			return "this order's release was sent and the robot system has not said whether it took it; " +
+				"Core is asking it again, and a second release cannot send it twice"
 		}
 		if w, at := waitAt(steps, order.WaitIndex); at && coreWaitKind(w) == WaitKindVacate {
 			if st := heldVacateAfter(steps, order.WaitIndex); st != nil {
@@ -286,11 +372,16 @@ func (d *Dispatcher) syncManifestForRelease(env *protocol.Envelope, order *order
 	}
 
 	// The stream fence: the station whose delta scope it fences is the
-	// envelope's sender, not a field the message names. Nil from an Edge that
-	// predates it, which keeps the release-time bump.
+	// envelope's sender, not a field the message names. A release with no
+	// AsOf that names its RELEASE's row is fenced at that row (logRowFence);
+	// one with neither (an Edge that predates both, or one that could not
+	// fence its stream) keeps the release-time bump.
 	var fence *service.ReleaseFence
 	if p.AsOf != nil && env != nil {
-		fence = &service.ReleaseFence{Station: env.Src.Station, ReleaseFence: *p.AsOf}
+		fence = &service.ReleaseFence{Station: env.Src.Station, ReleaseFence: *p.AsOf, Log: releaseLogRow(env, p)}
+	}
+	if fence == nil {
+		fence = logRowFence(env, p)
 	}
 
 	if lineCart != nil {
@@ -342,13 +433,40 @@ func (d *Dispatcher) syncManifestForRelease(env *protocol.Envelope, order *order
 	return nil
 }
 
+// releaseLogRow is the RELEASE's row in the sending station's log, the anchor
+// of the count the release declares: UOPDisposition's LogEra and LogID, under
+// the envelope's sender. Nil when the release names no row.
+func releaseLogRow(env *protocol.Envelope, p *protocol.OrderRelease) *service.LogAnchor {
+	d := p.Disposition
+	if env == nil || d == nil || (d.LogEra == 0 && d.LogID == 0) {
+		return nil
+	}
+	return &service.LogAnchor{Station: env.Src.Station, Era: d.LogEra, ID: d.LogID}
+}
+
+// logRowFence is the fence of a release from a station on the log: the row
+// it names and no stream position, which the manifest service applies at the
+// row with no generation bump (BinManifestService.SyncOrClearForReleasedFenced).
+// Nil for a release with an AsOf or with no row; it keeps the stream's fence
+// or the release-time bump. syncManifestForRelease takes it for a release
+// with no AsOf.
+// PIN: TestLogRowFence_TheRowItNamesWithNoStreamPosition
+// PIN: TestHandleOrderRelease_ALogStationsReleaseWithNoAsOfIsAppliedAtItsRow
+func logRowFence(env *protocol.Envelope, p *protocol.OrderRelease) *service.ReleaseFence {
+	row := releaseLogRow(env, p)
+	if p.AsOf != nil || row == nil {
+		return nil
+	}
+	return &service.ReleaseFence{Station: row.Station, Log: row}
+}
+
 // patchRedirectSegments replaces the last dropoff node in the segment with
 // the order's current DeliveryNode when the order was redirected while staged.
 // Only the final segment is patched: intermediate segments have legitimate
 // dropoffs that differ from the final destination. It trusts delivery_node to
 // be the final drop; the gate's re-bind writes the column only for a last
 // drop, so an interior drop is not the target here.
-// PIN: TestC2aPin_ARedirectOverlayNeverReAimsTheSwapsReturnAtItsLaneDrop
+// PIN: TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination
 func (d *Dispatcher) patchRedirectSegments(segment []resolvedStep, order *orders.Order, moreWaits bool) {
 	if order.DeliveryNode == "" || moreWaits {
 		return
@@ -364,14 +482,17 @@ func (d *Dispatcher) patchRedirectSegments(segment []resolvedStep, order *orders
 	}
 }
 
-// HardReleaseStagedOrder advances a dwelling order's next segment whoever owns
-// its wait: the Core operator's escape hatch for a wait whose own mechanism is
-// wedged. It bypasses the ownership fence on purpose, and nothing else: it
-// appends through appendSegmentAndAdvance like both ordinary releasers (the
-// vehicle pin, success-before-advance, retries). It sits behind the protected
-// route group of the other "an engineer has decided" verbs, and its audit row
-// names the actor and the wait's owner.
-// PIN: TestVacate_HardReleaseOverridesAHold
+// HardReleaseStagedOrder is the engineer's release of an order parked at a wait
+// Core owns (coreOwnsWait; a station's wait is refused, for its board). It
+// decides nothing and books nothing: it asks that wait's own releaser to run
+// now (askWaitsReleaser) and reports what it answered, read off the row:
+// released, or still held with the cause and sentence the releaser left, which
+// names the holder where it has one. A lane's verdict, a hold on a bin that has
+// not left, a table that has not turned: each is respected, as for every
+// release. Its audit row (auditHardRelease) says who asked and the answer. A
+// held answer is a StillHeldError; any other error is a failure.
+// PIN: TestVacate_TheEngineersReleaseLeavesAHoldHeldAndSaysWhy
+// PIN: TestHardReleaseIsScopedToCoreOwnedWaits
 func (d *Dispatcher) HardReleaseStagedOrder(orderID int64, actor string) error {
 	order, err := d.db.GetOrder(orderID)
 	if err != nil || order == nil {
@@ -381,16 +502,10 @@ func (d *Dispatcher) HardReleaseStagedOrder(orderID int64, actor string) error {
 		return fmt.Errorf("hard release: order %d is %s — only a staged or in_transit order has a "+
 			"segment left to append", orderID, order.Status)
 	}
-	var steps []resolvedStep
-	if uErr := json.Unmarshal([]byte(order.StepsJSON), &steps); uErr != nil {
-		return fmt.Errorf("hard release: order %d has an unreadable plan: %w", orderID, uErr)
+	steps, ok := decodeSteps(order.StepsJSON)
+	if !ok {
+		return fmt.Errorf("hard release: order %d has an unreadable plan", orderID)
 	}
-	segment, moreWaits, blockOffset := splitSegment(steps, order.WaitIndex)
-	if segment == nil {
-		return fmt.Errorf("hard release: order %d has no segment at wait_index %d — it is past its "+
-			"final wait and there is nothing left to release", orderID, order.WaitIndex)
-	}
-
 	// Core-owned waits only, enforced here and not only in the UI: a station wait
 	// is released by the person who can see the cell, and an untagged wait reads
 	// as the station's and is refused. A station wait Core holds on a vacate
@@ -404,87 +519,100 @@ func (d *Dispatcher) HardReleaseStagedOrder(orderID int64, actor string) error {
 			"it from the station's board, where the operator can see whether the cell is clear. "+
 			"Core's hard release is for waits Core is responsible for advancing", orderID, w.Node)
 	}
-	owner := coreWaitKind(w)
+	owner, wait := coreWaitKind(w), order.WaitIndex
+	passWhy := d.askWaitsReleaser(order)
+	answer, held := d.releaserAnswer(orderID, wait, passWhy)
+	d.auditHardRelease(orderID, actor, owner, wait, answer)
+	return held
+}
 
-	// The physical verdict is read and recorded, not obeyed: refusing on a busy
-	// lane would remove the hatch where it is needed (a wedge in the lane
-	// machinery), so the lane's answer goes into the audit and the log, an
-	// informed override rather than a blind one.
-	physical := "not evaluated (no lane on this entry)"
-	if v, vErr := d.hardReleasePhysicalVerdict(order, steps); vErr != nil {
-		physical = "COULD NOT BE READ: " + vErr.Error()
-	} else if v != "" {
-		physical = "REFUSED BY: " + v
-	} else if v == "" {
-		physical = "clear"
+// askWaitsReleaser runs, now, the releaser that owns the order's wait: the
+// group's pass for a lane wait (every waiter of the group, ranked, under the
+// group's lock), else the vacate hold's re-driver, then the table turn's (which
+// sends the turn when one is owed and the robot can take it), then the settle
+// hold's (which sends the segment again only as its floor would). Each takes
+// the order's claim, so a releaser already at the wait answers for it. passWhy
+// is the pass's own word on an order it did not let in (groupPass.held),
+// naming the order it waits behind, the order inside the lane or the slot's
+// holder.
+func (d *Dispatcher) askWaitsReleaser(order *orders.Order) (passWhy error) {
+	if group := d.laneWaitGroup(order); group != 0 {
+		_, held := d.runGroupPass(group)
+		return held[order.ID]
 	}
-
-	// A vacate hold is overridden the same way, and said out loud: the bins its
-	// segment needs gone that have not been lifted off their nodes yet.
-	if holds := d.vacateHoldsAtRelease(order, steps); len(holds) > 0 {
-		for _, h := range holds {
-			physical += fmt.Sprintf("; VACATE HOLD BYPASSED: bin %d has not been lifted off %s", h.st.Bin, h.st.Node)
-		}
-		log.Printf("HARD RELEASE: order %d bypasses a vacate hold (%s)", orderID, physical)
+	if d.redriveVacateOrder(order, 0) {
+		return nil
 	}
-	// So is the table turn: a dead turntable is what this hatch is for. The
-	// angle read and the angle wanted go in the audit line.
-	if node, t, applies := d.turnApplies(steps, order.WaitIndex); applies && d.turnStillOwed(order, steps) {
-		physical += fmt.Sprintf("; TABLE TURN BYPASSED at %s: %s", node, d.describeTable(order, t))
-		log.Printf("HARD RELEASE: order %d bypasses a table turn (%s)", orderID, physical)
+	if fresh, err := d.db.GetOrder(order.ID); err == nil && fresh != nil {
+		d.redriveTurnOrder(fresh)
+		d.redriveUnsettledOrder(fresh, clock.Now().UTC())
 	}
-
-	d.db.AppendAudit("order", orderID, "hard_release", "",
-		fmt.Sprintf("HARD RELEASE by %s: advanced past a %s-owned wait at wait_index %d. Core's "+
-			"fence and the station's board were both bypassed. Physical state at the moment of "+
-			"release: %s — if this was a station wait, a cell may still have been occupied",
-			actor, owner, order.WaitIndex, physical), actor)
-	log.Printf("HARD RELEASE: order %d advanced past a %s-owned wait by %s (physical: %s) — the "+
-		"ordinary releaser for that wait did not run, which is itself worth investigating",
-		orderID, owner, actor, physical)
-
-	d.patchRedirectSegments(segment, order, moreWaits)
-	if err := d.appendSegment(order, segment, moreWaits, blockOffset, "hard release", true); err != nil {
-		return err
-	}
-	// The append may leave the order at a lane's wait: that lane's event.
-	d.evaluateLaneWaitAfterAppend(order)
 	return nil
 }
 
-// hardReleasePhysicalVerdict asks the ordinary admission question about the
-// entry this release is about to make, purely so the override can be recorded
-// against it. Returns the refusing cause (empty when the lane is clear), or an
-// error when the answer could not be read.
-//
-// It is READ-ONLY and its answer never blocks: see the note at the call site for
-// why a hatch that refuses on a busy lane is not a hatch. Deliberately reuses
-// the gate's own classifier rather than a second opinion — the point is to
-// record what the REAL fence would have said.
-func (d *Dispatcher) hardReleasePhysicalVerdict(order *orders.Order, steps []resolvedStep) (string, error) {
-	entry, _, isRetrieve, ok := laneEntryAfterWait(steps, order.WaitIndex)
-	if !ok || entry.Node == "" {
-		return "", nil // nothing lane-shaped after this wait
+// releaserAnswer is what the wait's releaser answered, read off the row:
+// released when it has moved past wait; turned away while another release of
+// the order holds the wait; else still held, under the row's cause, in the
+// pass's words (passWhy) or the sentence the row carries. held is the answer
+// the engineer is shown (StillHeldError), or a failure to read the row.
+func (d *Dispatcher) releaserAnswer(orderID int64, wait int, passWhy error) (answer string, held error) {
+	o, err := d.db.GetOrder(orderID)
+	if err != nil || o == nil {
+		answer = fmt.Sprintf("not known: the order did not read back (%v)", err)
+		return answer, fmt.Errorf("hard release: order %d: %s", orderID, answer)
 	}
-	node, err := d.db.GetNodeByDotName(entry.Node)
-	if err != nil || node == nil {
-		return "", fmt.Errorf("entry node %q does not resolve", entry.Node)
+	if o.WaitIndex > wait {
+		return "released: the robot has the segment after its wait", nil
 	}
-	lane, err := d.db.LaneOf(node)
-	if err != nil {
-		return "", err
+	if _, busy := d.appending.Load(appendKey{order: orderID, wait: wait}); busy {
+		answer = "turned away: another release of this order at this wait is at the fleet now"
+		return answer, StillHeldError{OrderID: orderID, Answer: answer, inFlight: true}
 	}
-	if lane == nil {
-		return "", nil // not a lane entry; nothing physical to override
+	why := o.QueueReason
+	switch {
+	case passWhy != nil:
+		why = passWhy.Error()
+	case why == "":
+		why = "its releaser left no reason on the order"
 	}
-	v, err := d.gateEntryVerdict(lane, order, node, isRetrieve)
-	if err != nil {
-		return "", err
+	answer = fmt.Sprintf("still held (%s): %s", o.QueueCause, why)
+	return answer, StillHeldError{OrderID: orderID, Cause: o.QueueCause, Answer: answer}
+}
+
+// StillHeldError is the engineer's release answered "not released": the wait's
+// releaser left the order held, in Answer's words under the row's Cause, or
+// another release of it at this wait is at the fleet now (no Cause; it matches
+// errAppendInFlight). It is an answer, not a fault: a door answers 200 with it
+// (www apiHardReleaseOrder).
+type StillHeldError struct {
+	OrderID  int64
+	Cause    string
+	Answer   string
+	inFlight bool
+}
+
+func (e StillHeldError) Error() string {
+	if e.inFlight {
+		return fmt.Sprintf("order %d: %s: %v", e.OrderID, e.Answer, errAppendInFlight)
 	}
-	if v.Admitted() {
-		return "", nil
+	return fmt.Sprintf("order %d was not released: it is %s", e.OrderID, e.Answer)
+}
+
+func (e StillHeldError) Unwrap() error {
+	if e.inFlight {
+		return errAppendInFlight
 	}
-	return fmt.Sprintf("%s at %s", v.Cause(), lane.Name), nil
+	return nil
+}
+
+// auditHardRelease is the engineer's release's one audit row and log line: who
+// asked, at which wait, and what that wait's own releaser answered.
+// PIN: TestHardRelease_TheAuditRowSaysWhoAskedAndWhatTheReleaserAnswered
+func (d *Dispatcher) auditHardRelease(orderID int64, actor, owner string, waitIndex int, answer string) {
+	msg := fmt.Sprintf("HARD RELEASE asked by %s at a %s-owned wait at wait_index %d; its releaser answered: %s",
+		actor, owner, waitIndex, answer)
+	d.db.AppendAudit("order", orderID, "hard_release", "", msg, actor)
+	log.Printf("HARD RELEASE: order %d: %s", orderID, msg)
 }
 
 // AppendLandedError marks a failure after the fleet took the blocks: the robot
@@ -508,29 +636,32 @@ func IsAppendLanded(err error) bool {
 
 func appendLanded(err error) error { return AppendLandedError{err: err} }
 
-// dispatchFleetRelease is the operator release's append, and its reply is chosen
-// by whether the fleet took the blocks:
+// dispatchFleetRelease is the operator release's append, and its reply says one
+// of three things, by what the fleet holds (appendSegmentAndAdvance settles a failed call):
 //
-//   - Not taken: the order is still where it was at Core (wait_index and status
-//     unmoved), so the Edge rolls its leg back to staged and the operator can
-//     press again. invalid_state is the code that does that on every Edge.
-//   - Taken (AppendLandedError): the robot has the segment and is driving it,
-//     and only Core's own write after the append failed. The Edge already has
-//     the leg in_transit, which is true, so nothing is sent; any code would
-//     roll back or fail a moving leg. It is logged and audited on the order,
-//     because the row now disagrees with the robot and someone should see why.
+//   - Sent, a segment settled as already held included: no reply. With Core's
+//     own write after it failing (AppendLandedError) the Edge has the leg
+//     in_transit, which is true; it is logged and audited.
+//   - Not sent: the order is where it was at Core, so invalid_state rolls the
+//     Edge's leg back to staged and the operator can press again.
+//   - Outcome not known yet (AppendUnknownError): the same code, saying so. The
+//     robot may be moving. A second press settles it before it writes
+//     (HandleOrderRelease): it cannot send the segment twice, nor write its
+//     count or plan its drop again over a release that went.
 //
 // A plan rewritten after the release read it (ErrPlanChanged) is re-cut once
 // from the stored plan, so the operator's press is not lost to the exchange.
-func (d *Dispatcher) dispatchFleetRelease(env *protocol.Envelope, order *orders.Order, segment []resolvedStep, moreWaits bool, blockOffset int) {
-	err := d.appendSegmentAndAdvance(order, segment, moreWaits, blockOffset, "complex release")
+// A second release at the same wait never reaches here: its claim refused it.
+func (d *Dispatcher) dispatchFleetRelease(env *protocol.Envelope, claim *waitClaim, segment []resolvedStep, moreWaits bool, blockOffset int) {
+	order := claim.order
+	err := d.appendSegmentAndAdvance(claim, segment, moreWaits, blockOffset, "complex release")
 	if errors.Is(err, ErrPlanChanged) {
 		if fresh, rErr := d.db.GetOrder(order.ID); rErr == nil && fresh != nil {
 			if steps, ok := decodeSteps(fresh.StepsJSON); ok {
 				*order = *fresh
 				segment, moreWaits, blockOffset = splitSegment(steps, order.WaitIndex)
 				d.patchRedirectSegments(segment, order, moreWaits)
-				err = d.appendSegmentAndAdvance(order, segment, moreWaits, blockOffset, "complex release")
+				err = d.appendSegmentAndAdvance(claim, segment, moreWaits, blockOffset, "complex release")
 			}
 		}
 	}
@@ -540,7 +671,8 @@ func (d *Dispatcher) dispatchFleetRelease(env *protocol.Envelope, order *orders.
 	if errors.Is(err, ErrTurnNotDone) {
 		if fresh, rErr := d.db.GetOrder(order.ID); rErr == nil && fresh != nil {
 			if steps, ok := decodeSteps(fresh.StepsJSON); ok {
-				d.markHeld(env, fresh, steps, nil, true)
+				*order = *fresh
+				d.markHeld(env, claim, steps, nil, true)
 				return
 			}
 		}
@@ -558,14 +690,111 @@ func (d *Dispatcher) dispatchFleetRelease(env *protocol.Envelope, order *orders.
 			fmt.Sprintf("release appended to the fleet, then Core's own write failed: %v", err), "system")
 		return
 	}
-	d.sendError(env, order.EdgeUUID, "invalid_state", "the fleet did not take the release: "+err.Error())
+	d.replyNotSent(env, claim, err)
 }
 
-// ErrAppendNotOwed is an append refused because the order has ended, or its tail
-// at this wait was appended by another pass. Nothing went to the fleet and
-// nothing is owed: callers stop, writing no wait on the row and proposing
-// nothing.
+// replyNotSent is the station's reply to a release that did not go, sent
+// under invalid_state so the Edge rolls its leg back to staged. Outcome not
+// known yet (AppendUnknownError) is not "did not take": the robot may be
+// driving the segment, and the next press settles it under its claim before
+// it writes anything (HandleOrderRelease), so it can send neither the segment
+// nor its count twice. To an Edge that keeps a release Core holds
+// (waitClaim.holdUnknown), Core takes it instead (markSettle). Otherwise the
+// fleet refused it (it answered no) or it was not sent (a disagreement, a
+// release not owed, a failure before the call).
+// PIN: TestSettle_AnUnansweredStationReleaseSaysOutcomeNotKnown,
+// TestSettle_AStationReleaseTheFleetRefusedSaysSo, TestSettle_ARecutSegmentHeldElsewhereIsRefused
+func (d *Dispatcher) replyNotSent(env *protocol.Envelope, claim *waitClaim, err error) {
+	order := claim.order
+	if IsAppendUnknown(err) {
+		if claim.holdUnknown && d.markSettle(env, claim, err) {
+			return
+		}
+		log.Printf("dispatch: complex release: order %d: %v", order.ID, err)
+		d.db.AppendAudit("order", order.ID, "release_unsettled", "", err.Error(), "system")
+		d.sendError(env, order.EdgeUUID, "invalid_state", "the fleet did not answer whether it took the release: "+
+			"outcome not known yet. The next press asks the fleet what it holds first, so it cannot send the release twice")
+		return
+	}
+	if ans := FleetAnswer(err); ans != "" {
+		d.sendError(env, order.EdgeUUID, "invalid_state", "the fleet refused the release: "+ans)
+		return
+	}
+	d.sendError(env, order.EdgeUUID, "invalid_state", "the release was not sent: "+err.Error())
+}
+
+// ErrAppendNotOwed is an append this caller does not owe: the order has ended,
+// its tail at this wait was appended by another pass, or another pass's append
+// of it is at the fleet now (errAppendInFlight, which matches it). Nothing went
+// to the fleet from this caller: callers stop, writing no wait on the row and
+// proposing nothing. The pass that appended, or is appending, answers for the
+// tail.
 var ErrAppendNotOwed = errors.New("the order has ended or its tail was already appended")
+
+// errAppendInFlight is a releaser turned away at its claim (claimWait): another
+// releaser of this order at this wait holds it now. Nothing was taken. It
+// matches ErrAppendNotOwed under errors.Is, so every caller that stops quietly
+// on that stops on this; the operator's release says so in a sentence
+// (HandleOrderRelease).
+var errAppendInFlight error = appendInFlightError{}
+
+type appendInFlightError struct{}
+
+func (appendInFlightError) Error() string {
+	return "another releaser of this order at this wait holds it now"
+}
+
+func (appendInFlightError) Is(target error) bool { return target == ErrAppendNotOwed }
+
+// appendKey is one claim's place: an order at one wait.
+type appendKey struct {
+	order int64
+	wait  int
+}
+
+// waitClaim is one releaser's hold of an order at one wait, taken at the top of
+// the releaser, before the reads its choices and writes come from, and given up
+// when it returns (release). Nobody waits on it: a second releaser at the same
+// wait is turned away at once (errAppendInFlight) having taken nothing. order
+// is the row, read once under the claim; appendSegmentAndAdvance takes a claim, so no
+// append runs unclaimed, and makes one append per claim.
+// PIN: TestC2cPin_ATurnedAwayPassTakesNothing
+// PIN: TestRelease_ATurnedAwayClaimantWritesNothing
+type waitClaim struct {
+	d     *Dispatcher
+	key   appendKey
+	order *orders.Order
+	// holdUnknown: a station release under this claim came from an Edge that
+	// keeps a release Core holds (protocol.OrderRelease.HoldUnsettled).
+	holdUnknown bool
+}
+
+// claimWait takes the claim on orderID at wait and reads the row under it. A
+// row past wait (another releaser's append landed) is not owed
+// (ErrAppendNotOwed). What the row's status allows is each releaser's own
+// question.
+func (d *Dispatcher) claimWait(orderID int64, wait int) (*waitClaim, error) {
+	key := appendKey{order: orderID, wait: wait}
+	if _, held := d.appending.LoadOrStore(key, struct{}{}); held {
+		log.Printf("dispatch: order %d: another releaser holds wait %d now; this one is turned away and took nothing",
+			orderID, wait)
+		return nil, fmt.Errorf("order %d: %w", orderID, errAppendInFlight)
+	}
+	fresh, err := d.db.GetOrder(orderID)
+	switch {
+	case err != nil || fresh == nil:
+		d.appending.Delete(key)
+		return nil, fmt.Errorf("read order %d under its claim: %v", orderID, err)
+	case fresh.WaitIndex != wait:
+		d.appending.Delete(key)
+		return nil, fmt.Errorf("order %d is past wait %d: its tail was appended by another releaser: %w",
+			orderID, wait, ErrAppendNotOwed)
+	}
+	return &waitClaim{d: d, key: key, order: fresh}, nil
+}
+
+// release gives the claim up.
+func (c *waitClaim) release() { c.d.appending.Delete(c.key) }
 
 // ErrPlanChanged is an append refused because the order's stored plan is no
 // longer the one the segment was cut from: a claim exchange re-pointed a later
@@ -573,33 +802,22 @@ var ErrAppendNotOwed = errors.New("the order has ended or its tail was already a
 // the tail is still owed; the caller re-cuts it from the stored plan.
 var ErrPlanChanged = errors.New("the order's plan changed since its segment was cut")
 
-// errTailAppendedElsewhere narrows ErrAppendNotOwed to the reload's answer: the
-// order is live and another pass appended its tail. Unlike the claim's refusal,
-// which a cancel also produces, the robot is moving under that pass's append.
-var errTailAppendedElsewhere = errors.New("its tail was appended by another pass")
-
 // appendSegmentAndAdvance is the one fleet-append path: convert a segment to
 // blocks, append them to the order's live waybill, and only on success advance
-// wait_index and take staged→in_transit. Both releasers use it, the operator's
-// (dispatchFleetRelease) and the lane gate's, so the vehicle pin (seerrds
-// Adapter.ReleaseOrder), success-before-advance and the IsIllegalTransition
-// tolerance live once. On a failed append the order keeps wait_index and
-// staged so the caller can retry; an append that landed with a witness that
-// did not advance returns AppendLandedError. A lift at a turn node whose table
-// has not turned is refused first (turnBackstop, ErrTurnNotDone); only the
-// hard release bypasses it (appendSegment).
-func (d *Dispatcher) appendSegmentAndAdvance(order *orders.Order, segment []resolvedStep, moreWaits bool, blockOffset int, what string) error {
-	return d.appendSegment(order, segment, moreWaits, blockOffset, what, false)
-}
-
-// appendSegment is appendSegmentAndAdvance with the table turn's door made
-// explicit: turnBypass is the hard release's audited override, and nothing
-// else passes true.
-func (d *Dispatcher) appendSegment(order *orders.Order, segment []resolvedStep, moreWaits bool, blockOffset int, what string, turnBypass bool) error {
-	if !turnBypass {
-		if err := d.turnBackstop(order, what); err != nil {
-			return err
-		}
+// wait_index and take staged→in_transit, so the vehicle pin, success before
+// advance and the IsIllegalTransition tolerance live once. A failed call is
+// settled against the fleet (settleFailedAppend): sent, or AppendUnknownError,
+// SegmentMismatchError or the refusal, with wait_index and staged kept for a
+// retry. A landed append whose witness did not advance is AppendLandedError.
+// A lift at a turn node whose table has not turned is refused first, whoever
+// calls (turnBackstop, ErrTurnNotDone).
+func (d *Dispatcher) appendSegmentAndAdvance(c *waitClaim, segment []resolvedStep, moreWaits bool, blockOffset int, what string) error {
+	order := c.order
+	if order.WaitIndex != c.key.wait {
+		return fmt.Errorf("%s: order %d: this claim's append already advanced it: %w", what, order.ID, ErrAppendNotOwed)
+	}
+	if err := d.turnBackstop(order, what); err != nil {
+		return err
 	}
 	blocks := d.orderBlocks(order, order.VendorOrderID, d.appendRun(order, segment, blockOffset), nil)
 	complete := !moreWaits
@@ -607,11 +825,17 @@ func (d *Dispatcher) appendSegment(order *orders.Order, segment []resolvedStep, 
 	d.dbg("%s: order=%d vendor=%s wait_index=%d adding %d blocks complete=%v",
 		what, order.ID, order.VendorOrderID, order.WaitIndex, len(blocks), complete)
 
-	// The append is claimed on the row, not read and then made: the
-	// compare-and-set touches the row only while it is non-terminal and at this
-	// wait index, so a cancel or a second appender that wrote first refuses this
-	// one; a cancel in the gap before the fleet call meets a terminated order at
-	// the fleet. The claim records the blocks' actions (orders.block_actions).
+	// ONE APPEND PER ORDER AND WAIT. The row's claim below changes nothing its
+	// own WHERE reads and wait_index advances after the fleet call, so two
+	// callers at one wait would both pass it; the caller's waitClaim is what
+	// turns the second away, before it decided anything.
+	// PIN: TestAppendSegment_ASecondAppendAtOneWaitIsTurnedAway
+
+	// The append is claimed on the row, not read and then made: the CAS touches
+	// the row only while it is non-terminal, at this wait and on this plan, so a
+	// cancel, a rewritten plan or an append that advanced the wait refuses this
+	// one; a cancel after the claim meets a terminated order at the fleet. The
+	// claim records the blocks' actions (orders.block_actions).
 	actions := blockActions(blocks)
 	if owed, err := d.db.ClaimAppend(order.ID, order.WaitIndex, order.StepsJSON, actions); err != nil {
 		return fmt.Errorf("%s: claim the append for order %d: %w", what, order.ID, err)
@@ -625,9 +849,17 @@ func (d *Dispatcher) appendSegment(order *orders.Order, segment []resolvedStep, 
 			what, order.ID, order.WaitIndex)
 		return fmt.Errorf("%s: order %d: %w", what, order.ID, ErrAppendNotOwed)
 	}
+	// A FAILED CALL IS SETTLED, NOT GUESSED (settleFailedAppend): the fleet
+	// holding the segment as sent is landed, and the row advances below as on
+	// success; a clear refusal, a disagreement or no answer returns.
+	settled := ""
 	if err := d.backend.ReleaseOrder(order.VendorOrderID, blocks, complete); err != nil {
-		log.Printf("dispatch: %s: fleet append for order %d failed: %v", what, order.ID, err)
-		return err
+		landed, out := d.settleFailedAppend(order, blocks, err)
+		if out != nil {
+			log.Printf("dispatch: %s: fleet append for order %d failed: %v", what, order.ID, out)
+			return out
+		}
+		settled = landed
 	}
 
 	// PAST THIS LINE THE ROBOT HAS THE SEGMENT. Nothing below can be undone.
@@ -635,10 +867,13 @@ func (d *Dispatcher) appendSegment(order *orders.Order, segment []resolvedStep, 
 		maps.Copy(order.BlockActions, actions)
 	}
 	newWaitIndex := order.WaitIndex + 1
-	if err := d.db.UpdateOrderWaitIndex(order.ID, newWaitIndex); err != nil {
+	if err := d.db.UpdateOrderWaitIndex(order.ID, order.WaitIndex, newWaitIndex); err != nil {
 		log.Printf("dispatch: update order %d wait_index to %d: %v", order.ID, newWaitIndex, err)
 		return appendLanded(fmt.Errorf("%s: order %d: the fleet took the segment but wait_index did not advance to %d — the row still says a tail is owed: %w",
 			what, order.ID, newWaitIndex, err))
+	}
+	if settled != "" {
+		d.noteSettled(order, order.WaitIndex, what, settled)
 	}
 
 	// Release BEFORE the in-memory wait_index bump: its audit reason renders

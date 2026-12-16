@@ -11,16 +11,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// Tooling is a decorator over the changeover plan. A press whose leaving claim
-// marks positions is going down for a tool change: the marked positions are
-// cleared, the new material waits out of the cell until the operator marks the
-// tool change done, and then moves in. Shingo owes the tool change floor space
-// and timing, not a destination: a marked position's bin goes by normal routing,
-// the leaving claim's outbound. The pass runs last, over the finished plan,
-// reading the original claims rather than what an earlier pass rewrote, so no
-// changeover shape escapes it (a press both marked and changing bin type is
-// the common case). A marked press never indexes: it is planned position by
-// position, and this pass replaces the marked legs (docs/changeover-rules.md).
+// A tool change is a fact on a position. A press whose leaving claim marks
+// positions is going down for a tool change: the marked positions are cleared,
+// the new material waits out of the cell until the operator marks the tool
+// change done, and then moves in. Shingo owes the tool change floor space and
+// timing, not a destination: a marked position's bin goes by normal routing,
+// the leaving claim's outbound. This file holds the facts (the marks, where each
+// incoming carrier is held, the carried-over round trips), read from the
+// original claims rather than the diffs an earlier pass rewrote, so a press both
+// marked and changing bin type is read as marked. The planner reads them at a
+// position before it asks the swap type (toolingAt, planNodeActionIn).
 // PIN: TestToolingBeatsRelabel
 
 // toolingPress is one marked press in a changeover.
@@ -33,15 +33,10 @@ type toolingPress struct {
 	// roundTrip is the subset of positions whose part carries over and whose cell
 	// chose outbound_staging, mapped to the spot their bin waits at.
 	roundTrip map[string]string
-	// incoming is the incoming claim on one position as the changeover's legs
-	// decided it (toolingChangeover.decided), set per position by the
-	// decorator: its kept spot stays where the spare is the leg's to take
-	// (legDiffs). Nil: the leg reads to, synthesized for a press position.
-	incoming *processes.NodeClaim
 }
 
-// toolingChangeover is the tooling decoration for ONE changeover. The zero
-// value is "not a tooling changeover" and decorates nothing.
+// toolingChangeover is the tool change's facts for ONE changeover. The zero
+// value is no tool change.
 type toolingChangeover struct {
 	presses []toolingPress
 	// stageAt maps a held position's core node to the staging node its INCOMING
@@ -131,6 +126,44 @@ func (t toolingChangeover) incomingAt(position string) *processes.NodeClaim {
 
 func (t toolingChangeover) active() bool { return len(t.presses) > 0 }
 
+// toolingAt is the tool change at one position, as the planner reads it before
+// it asks the swap type (planNodeActionIn). The zero value is no tool change.
+type toolingAt struct {
+	// marked: a leaving claim marks the position and does not keep its bin
+	// there (planToolingChangeover's positions).
+	marked bool
+	// clears: an incoming claim refills the marking press (expandsPositions),
+	// so the tool change's trip clears and refills the position.
+	clears bool
+	// roundTrip is the staging a carried-over bin waits at, "" for none.
+	roundTrip string
+	// held: the incoming carrier waits for Tooling done, at holdAt, "" for its
+	// source (toolChangeHolds).
+	held   bool
+	holdAt string
+	// incoming is the decided incoming claim standing on the position
+	// (incomingAt), nil for none.
+	incoming *processes.NodeClaim
+}
+
+// at is the tool change's facts at position. Where two presses mark it, the
+// last that refills it gives its trip.
+func (t toolingChangeover) at(position string) toolingAt {
+	var at toolingAt
+	for _, p := range t.presses {
+		if !slices.Contains(p.positions, position) {
+			continue
+		}
+		at.marked = true
+		if p.expandsPositions() {
+			at.clears, at.roundTrip = true, p.roundTrip[position]
+		}
+	}
+	at.holdAt, at.held = t.stageAt[position]
+	at.incoming = t.incomingAt(position)
+	return at
+}
+
 // planToolingChangeover reads the original claim lists, not the diffs (which
 // earlier passes rewrote), and answers which positions hold their incoming
 // material at staging. Its scope is the changeover's cell: the staging set is
@@ -168,7 +201,7 @@ func planToolingChangeover(fromClaims, toClaims []processes.NodeClaim) toolingCh
 			positions = append(positions, position)
 		}
 		if len(positions) == 0 {
-			continue // every marked position keeps its part; nothing to decorate
+			continue // every marked position keeps its part; nothing to clear
 		}
 		t.presses = append(t.presses, toolingPress{
 			from:      fc,
@@ -297,14 +330,18 @@ func outgoingPositions(fromClaims []processes.NodeClaim) map[string]bool {
 	return out
 }
 
-// resolveToolingNodes makes sure every marked position is a node this plan can
-// name: a marked position has no claim row, so its process_nodes row is made by
-// ChangeoverService.Create, after the plan. materialize splits the callers:
-// Start writes the rows here, before planning, and re-reads for real ids;
-// Preview writes nothing and carries the positions as unsaved nodes. A node
-// this cannot resolve is a loud refusal, since its work would otherwise not
-// happen.
+// resolveToolingNodes makes sure every position the changeover acts on is a
+// node this plan can name. materialize splits the callers: Start writes here,
+// before planning, and re-reads for real ids; Preview writes nothing and
+// carries a missing position as an unsaved node. Start's writes: a derived
+// seat it acts on reads as a position on no screen from here on
+// (processes.PromoteNode), as the row a mint leaves always has; a position
+// with no row at all (no derivation ran for its claims, or another process
+// holds it) gets one through the seat door (processes.InsertSeat), and the seat
+// repair is asked about it at once (askMadeSeats). A node this cannot resolve
+// is a loud refusal, since its work would otherwise not happen.
 // PIN: TestToolingFirstChangeoverGivesEveryPositionAnOrder, TestToolingFirstChangeoverPreviewsEveryPosition
+// PIN: TestStart_TheSeatItTouchesReadsAsAPosition, TestSeatRepair_EveryDoorThatMakesASeatAsksForIt
 func (e *Engine) resolveToolingNodes(processID int64, t toolingChangeover,
 	participants []domain.ParticipantInput, nodes []processes.Node,
 	materialize bool) ([]processes.Node, error) {
@@ -313,16 +350,22 @@ func (e *Engine) resolveToolingNodes(processID int64, t toolingChangeover,
 	if len(positions) == 0 {
 		return nodes, nil
 	}
-	have := make(map[string]bool, len(nodes))
+	have := make(map[string]*processes.Node, len(nodes))
 	for i := range nodes {
-		have[nodes[i].CoreNodeName] = true
+		have[nodes[i].CoreNodeName] = &nodes[i]
 	}
 	created := false
 	for _, position := range positions {
-		if have[position] {
+		if n, ok := have[position]; ok {
+			if materialize && n != nil && n.Derived {
+				if err := processes.PromoteNode(e.db.DB, n.ID); err != nil {
+					return nil, fmt.Errorf("cannot start changeover: node %s: %w", position, err)
+				}
+				created = true
+			}
 			continue
 		}
-		have[position] = true
+		have[position] = nil
 		if !materialize {
 			nodes = append(nodes, processes.Node{
 				ProcessID:    processID,
@@ -333,16 +376,13 @@ func (e *Engine) resolveToolingNodes(processID int64, t toolingChangeover,
 			})
 			continue
 		}
-		if _, err := e.db.CreateProcessNode(processes.NodeInput{
-			ProcessID:    processID,
-			CoreNodeName: position,
-			Code:         position,
-			Name:         position,
-			Enabled:      true,
-		}); err != nil {
+		id, err := processes.InsertSeat(e.db.DB, processID, position, false, false)
+		if err != nil {
 			return nil, fmt.Errorf("cannot start changeover: this changeover acts on node %s, "+
 				"which this process does not have and which could not be created: %w", position, err)
 		}
+		processes.BumpNodeGeneration()
+		e.askMadeSeats([]int64{id})
 		created = true
 	}
 	if created {
@@ -362,8 +402,8 @@ func (p toolingPress) expandsPositions() bool { return p.to != nil }
 // changeoverTouchedNodes is every node this changeover acts on, deduped: the
 // participants the diffs produced (an Add PlanPressPositions synthesized has no
 // mark and, on a disjoint changeover, no row), plus the marked nodes, added
-// explicitly because this pass may expand an action for a marked node whatever
-// the diffs did with it.
+// explicitly so each position the tool change clears has a node to plan its
+// trip at, whatever the diffs did with it.
 func changeoverTouchedNodes(t toolingChangeover, participants []domain.ParticipantInput) []string {
 	var out []string
 	seen := make(map[string]bool)
@@ -383,71 +423,6 @@ func changeoverTouchedNodes(t toolingChangeover, participants []domain.Participa
 		}
 	}
 	return out
-}
-
-// applyToolingChangeover is the decorator, run last over the finished plan, in
-// which a marked press is planned position by position (shouldFanOutPressIndex).
-// Every marked position whose action lifts the old carrier and brings the new
-// gets the tool change's leg (toolingPositionAction: lift at START, out to the
-// leaving claim's outbound, fetch, hold at staging until Tooling done, set
-// down), or the carry-over round trip (setCarryoverRoundTrip); every leg that
-// delivers to a held position (toolChangeHolds) gains a wait at its staging. A
-// marked position the incoming style does not use is a drop cleared at START
-// (clearDropAtStart). An unmarked position keeps its ordinary changeover.
-// PIN: TestToolingDoneReleasesEveryStagedLeg, TestToolingSameBinTypeKeepsTheProvenShape
-func applyToolingChangeover(p changeover.Plan, nodes []processes.Node, t toolingChangeover, fallbackAutoConfirm bool) changeover.Plan {
-	if !t.active() {
-		return p
-	}
-	cleared := map[string]toolingPress{}
-	marked := map[string]bool{}
-	for _, press := range t.presses {
-		for _, position := range press.positions {
-			marked[position] = true
-		}
-		if !press.expandsPositions() {
-			continue // a teardown: nothing comes back, its drops stand as planned
-		}
-		for _, position := range press.positions {
-			cleared[position] = press
-		}
-	}
-	actions := append([]changeover.NodeAction(nil), p.Actions...)
-	carried := map[string]bool{}
-	for i := range actions {
-		a := &actions[i]
-		if press, ok := cleared[a.CoreNodeName]; ok && liftsAndRefills(a) {
-			if node := findNodeByCoreName(nodes, a.CoreNodeName); node != nil {
-				// Each position's leg holds where that position holds
-				// (toolChangeHoldAt), not where the press's own node does, and
-				// takes the incoming claim as its leg was decided (withSpots):
-				// the entering style's kept spare is the incoming bin where the
-				// spare is right.
-				if stage, ok := t.stageAt[a.CoreNodeName]; ok {
-					press.staging = stage
-				}
-				press.incoming = t.incomingAt(a.CoreNodeName)
-				*a = toolingPositionAction(press, a.CoreNodeName, node)
-				if staging := press.roundTrip[a.CoreNodeName]; staging != "" {
-					setCarryoverRoundTrip(a, staging)
-				}
-				t.carryOutFirst(a, carried)
-			}
-			continue
-		}
-		if marked[a.CoreNodeName] && a.Situation == string(SituationDrop) {
-			clearDropAtStart(a)
-		}
-		if stage, ok := t.stageAt[a.CoreNodeName]; ok {
-			if c := t.incomingAt(a.CoreNodeName); stage != "" && c != nil && spotNode(c) == stage {
-				holdSpareInbound(a, c)
-			} else {
-				holdInbound(a, stage, fallbackAutoConfirm)
-			}
-			t.carryOutFirst(a, carried)
-		}
-	}
-	return changeover.Plan{Actions: actions}
 }
 
 // carryOutFirst gives the leg holding on a carryOut node the leaving style's
@@ -525,83 +500,6 @@ func holdSpareInbound(a *changeover.NodeAction, c *processes.NodeClaim) {
 	a.SupplyOrder = complexSpecWithPayload(delivery, a.CoreNodeName, steps, autoConfirm, payload)
 }
 
-// liftsAndRefills reports whether the pipeline planned this node as a carrier
-// out and a carrier in: a swap or an evacuation. An Add only brings one (it is
-// held, never cleared), a Drop only takes one away, and an errored action is
-// left to report its error.
-func liftsAndRefills(a *changeover.NodeAction) bool {
-	if a.Err != nil {
-		return false
-	}
-	return a.Situation == string(SituationSwap) || a.Situation == string(SituationEvacuate)
-}
-
-// toolingPositionAction is one marked position's clearance: one robot lifts the
-// bin off the position, takes it wherever this cell's bins go (the leaving
-// claim's outbound), fetches the replacement, holds it at staging until the
-// operator marks the change done, and sets it down on the position.
-// PIN: TestToolingPositionAction_Shape
-func toolingPositionAction(press toolingPress, position string, node *processes.Node) changeover.NodeAction {
-	// A press position has no claim of its own: it is synthesized from the
-	// press's, as the per-position fan-out does. Any other mode marks its own
-	// node, whose claims are the leg's as they stand (a keep-staged incoming
-	// claim keeps the spot its refill lifts from).
-	fromPosition, toPosition := press.from, press.to
-	if press.from.WorksSecondPosition() {
-		fromPosition = domain.SynthesizePositionClaim(press.from, position)
-		toPosition = domain.SynthesizePositionClaim(press.to, position)
-	}
-	// The incoming claim standing on the position, as its leg was decided
-	// (withSpots), keeps its kept spot where the spare is the leg's to take:
-	// the tool change's incoming bin is then that spare.
-	if press.incoming != nil {
-		toPosition = press.incoming
-	}
-
-	// The replacement leg is a fresh EMPTY carrier for a produce position, and
-	// names the incoming style when the carrier type changes — refillPickup owns
-	// both, inside buildToolingEvacSteps.
-	steps := buildToolingEvacSteps(position, press.from.OutboundDestination, fromPosition, toPosition, press.staging)
-	// The order OPENS by lifting the old bin off the position, so it carries the
-	// from-style payload; without it the pickup filters for the new payload and
-	// finds no bin (the ALN_001 shape).
-	supply := complexSpecWithPayload(position, position, steps, true, fromPosition.PayloadCode)
-	// THE LIFT GOES AT START, with no Ready press in front of it, so START
-	// does what that press does elsewhere: a position behind a live light
-	// curtain gets its curtain wait before the lift (CurtainWaits, S7), and the
-	// departing produce count is locked when the leg is created
-	// (ClearsAtStart; the applier's lockClearingCount).
-	supply.Complex.CurtainWaits = true
-	return changeover.NodeAction{
-		NodeID:        node.ID,
-		NodeName:      node.Name,
-		CoreNodeName:  position,
-		Situation:     string(SituationEvacuate),
-		SupplyOrder:   supply,
-		NextState:     domain.NodeTaskStagingRequested,
-		LogTag:        "evacuate_staged_position",
-		ClearsAtStart: true,
-	}
-}
-
-// clearDropAtStart is a marked drop's clearance: the position leaves the
-// style, so nothing comes back, and its lift goes at START as the clearing
-// leg's does. The Ready wait in front of the lift goes; START does what that
-// press does elsewhere, as for the clearing leg: a live light curtain holds
-// the lift (CurtainWaits) and the departing produce count is locked when the
-// leg is created (ClearsAtStart, on the drop's evac leg).
-func clearDropAtStart(a *changeover.NodeAction) {
-	if a.Err != nil || a.EvacOrder == nil || a.EvacOrder.Complex == nil {
-		return
-	}
-	c := a.EvacOrder.Complex
-	c.Steps = slices.DeleteFunc(slices.Clone(c.Steps), func(s protocol.ComplexOrderStep) bool {
-		return s.Action == protocol.ActionWait && s.Node == a.CoreNodeName && s.Purpose == string(release.PurposeReady)
-	})
-	c.CurtainWaits = true
-	a.ClearsAtStart = true
-}
-
 // pressRoundTrips narrows the changeover-wide round-trip map to one press's
 // positions, so the expansion does not have to reach back out to the changeover.
 func pressRoundTrips(all map[string]string, positions []string) map[string]string {
@@ -620,20 +518,16 @@ func pressRoundTrips(all map[string]string, positions []string) map[string]strin
 	return out
 }
 
-// setCarryoverRoundTrip rewrites one position's action into the carry-over
-// shape: the same bin out to staging, held there through the setup, and back
-// on the tooling-done release.
+// setCarryoverRoundTrip gives a carried-over position its trip
+// (planClearingAction): the same bin, naming payload, out to staging, held there
+// through the setup, and back on the tooling-done release.
 //
 //	pickup(position) -> dropoff(staging) -> wait(staging) -> pickup(staging) -> dropoff(position)
 //
-// It replaces the action's orders (no outbound, no refill, no extra hold), and
-// drops any evac order: one robot makes the whole trip. The wait is a station
-// wait at the staging spot, on the same release as every inbound leg of the
-// press.
-func setCarryoverRoundTrip(a *changeover.NodeAction, staging string) {
-	if a == nil || staging == "" {
-		return
-	}
+// One robot makes the whole trip: no outbound, no refill, no second order. The
+// wait is a station wait at the staging spot, on the same release as every
+// inbound leg of the press.
+func setCarryoverRoundTrip(a *changeover.NodeAction, staging, payload string) {
 	position := a.CoreNodeName
 	steps := []protocol.ComplexOrderStep{
 		{Action: protocol.ActionPickup, Node: position},
@@ -642,20 +536,27 @@ func setCarryoverRoundTrip(a *changeover.NodeAction, staging string) {
 		{Action: protocol.ActionPickup, Node: staging},
 		{Action: protocol.ActionDropoff, Node: position},
 	}
-	payload := ""
-	if a.SupplyOrder != nil && a.SupplyOrder.Complex != nil {
-		payload = a.SupplyOrder.Complex.PayloadCode
-	}
 	a.SupplyOrder = complexSpecWithPayload(position, position, steps, true, payload)
 	// It lifts at START too, so a live light curtain holds it as it holds the
 	// clearing leg. Its count is not locked there: the bin that leaves is the
 	// bin that comes back, its count carrying on.
 	a.SupplyOrder.Complex.CurtainWaits = true
-	a.ClearsAtStart = false
-	a.EvacOrder = nil
-	a.Situation = string(SituationEvacuate)
-	a.NextState = domain.NodeTaskStagingRequested
 	a.LogTag = "carryover_outbound_staging"
+}
+
+// holdIncoming is the tool change's hold on an action that is not its trip: a
+// position the new style adds, or one a press torn down beside it holds
+// (toolChangeHolds). The leg that sets the incoming carrier down waits for
+// Tooling done at holdAt, holding the spare it lifted where holdAt is the
+// incoming claim's own kept spot (holdSpareInbound).
+func (at toolingAt) holdIncoming(a *changeover.NodeAction) {
+	switch {
+	case !at.held:
+	case at.holdAt != "" && at.incoming != nil && spotNode(at.incoming) == at.holdAt:
+		holdSpareInbound(a, at.incoming)
+	default:
+		holdInbound(a, at.holdAt)
+	}
 }
 
 // holdInbound makes the leg that delivers to this position wait at `staging` first.
@@ -668,7 +569,7 @@ func setCarryoverRoundTrip(a *changeover.NodeAction, staging string) {
 // and no way to express a hold — a retrieve's StagingNode is a record, not a
 // gate. It becomes the equivalent complex order so the changeover's release can
 // reach it.
-func holdInbound(a *changeover.NodeAction, staging string, fallbackAutoConfirm bool) {
+func holdInbound(a *changeover.NodeAction, staging string) {
 	if a.SupplyOrder != nil && a.SupplyOrder.Retrieve != nil {
 		r := a.SupplyOrder.Retrieve
 		steps := []protocol.ComplexOrderStep{
@@ -691,7 +592,6 @@ func holdInbound(a *changeover.NodeAction, staging string, fallbackAutoConfirm b
 		}
 		a.SupplyOrder = complexSpecWithPayload(
 			r.DeliveryNode, a.CoreNodeName, steps, r.AutoConfirm, r.PayloadCode)
-		_ = fallbackAutoConfirm
 		return
 	}
 	holdComplexInbound(a.SupplyOrder, a.CoreNodeName, staging)
@@ -701,8 +601,7 @@ func holdInbound(a *changeover.NodeAction, staging string, fallbackAutoConfirm b
 // holdComplexAtSource is holdComplexInbound for a position held at its source
 // (toolChangeHoldAt): the wait goes in front of the pickup that lifts the
 // carrier the leg then sets down at step last, at that pickup's node, so the
-// robot waits under the bin where it sits and lifts it on the release. A wait
-// already there is left as it is.
+// robot waits under the bin where it sits and lifts it on the release.
 func holdComplexAtSource(spec *changeover.OrderSpec, last int) {
 	steps := spec.Complex.Steps
 	pick := -1
@@ -715,10 +614,6 @@ func holdComplexAtSource(spec *changeover.OrderSpec, last int) {
 	if pick < 0 || steps[pick].Node == "" {
 		return
 	}
-	if pick > 0 && steps[pick-1].Action == protocol.ActionWait && steps[pick-1].Node == steps[pick].Node &&
-		steps[pick-1].Purpose == string(release.PurposeToolingDone) {
-		return
-	}
 	out := make([]protocol.ComplexOrderStep, 0, len(steps)+1)
 	out = append(out, steps[:pick]...)
 	out = append(out, stationWait(steps[pick].Node, release.PurposeToolingDone))
@@ -728,12 +623,9 @@ func holdComplexAtSource(spec *changeover.OrderSpec, last int) {
 
 // holdComplexInbound inserts the staging wait immediately before the LAST
 // dropoff at this position — the step that actually sets the new bin down on it.
-//
-// A leg whose step before that dropoff is already a Tooling done wait is
-// retargeted rather than given a second one: the clearing leg this pass builds
-// arrives already held, and a pass that is not idempotent is one nobody can
-// re-run. Any other wait there (a Ready, the release of another decision) is
-// never overwritten: the hold is inserted after it.
+// A wait already there (a Ready, the release of another decision) is never
+// overwritten: the hold is inserted after it. It holds a leg the swap builders
+// made, which writes no Tooling done wait (TestToolChange_TheTable), once.
 func holdComplexInbound(spec *changeover.OrderSpec, node, staging string) {
 	if spec == nil || spec.Complex == nil {
 		return
@@ -750,10 +642,6 @@ func holdComplexInbound(spec *changeover.OrderSpec, node, staging string) {
 	}
 	if staging == "" {
 		holdComplexAtSource(spec, last)
-		return
-	}
-	if last > 0 && steps[last-1].Action == protocol.ActionWait && steps[last-1].Purpose == string(release.PurposeToolingDone) {
-		steps[last-1] = stationWait(staging, release.PurposeToolingDone)
 		return
 	}
 	out := make([]protocol.ComplexOrderStep, 0, len(steps)+1)

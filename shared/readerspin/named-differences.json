@@ -1,0 +1,333 @@
+[
+  {
+    "keys": [
+      "edge/*/seat/*",
+      "edge/*/production/*/*",
+      "edge/*/slot-watch/*/*",
+      "edge/*/record/*/last_counted",
+      "edge/*/record/CELL-C/snapshots",
+      "edge/*/point/*",
+      "edge/*/style-impact/STYLE-1",
+      "edge/*/style-impact/STYLE-2",
+      "edge/*/station-counter/*/*",
+      "edge/*/status/production_ticks_*",
+      "edge/*/catid-health/CELL-P/*"
+    ],
+    "class": "same",
+    "change": "None. K10 re-points CATID health, the slot watch, the repoint catch-up, the style-delete impact counts and the status page's lag to the log and demands these values from it. hourly_counts stays (production, and style impact's parts). No seat in the script holds, at a checkpoint, a cart a ruling or a correction would change. The fifth morning's person's count at the count door (C-A, 30 at 06:10) and the Material page's RELEASE with 22 typed (C-A) and with none (P-1) read the same on the seat, record and production pages: D34's rebase of the count door's reply runs over no row here, as the stub Core answers within the request."
+  },
+  {
+    "keys": [
+      "edge/*/record/CELL-P/snapshots",
+      "edge/*/style-impact/STYLE-P"
+    ],
+    "class": "named",
+    "ruling": "Final-fixes brief step 2 (round 23, obsidian N1): a stop ends at the first read after it. An unchanged read with a stop open is counted, 0 strokes: it writes its reading row with the stop's catch-up reason and no draw, and the stop ends there, not at the next stroke.",
+    "change": "CELL-P is idle when the log begins: its first read, in CELL-C's run at 06:01 on 2026-03-04, unchanged at 7042, is now a 0-part reading with catch-up start, and its first stroke at 06:59 is an ordinary reading, no longer the start's catch-up carrying the told stamp from before an hour of idle tail. The point's readings in the log (the rig's count) and the style delete impact's counter_snapshots (an API answer no page calls) read one more from slot-lead on; their strokes, hourly_counts and every Core value read the same."
+  },
+  {
+    "keys": ["edge/*/status/outbox_depth"],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins", "slot-lead", "repoint", "day3", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "same",
+    "change": "None: nothing waits on the outbox while Core is reachable."
+  },
+  {
+    "keys": ["edge/*/status/outbox_depth"],
+    "checkpoints": ["outage"],
+    "class": "named",
+    "ruling": "D27 (K12's shape): the flip is the behaviour switch, from which the Edge ships its log and sends no production.ticks; the old stream goes in this release (owner 12-11 night, ruling 1: \"The deletions ship in this release\").",
+    "change": "The status page's outbox depth during the outage reads 0, not 25. The release before queued its 25 production.ticks messages on the outbox while Core was away; the log ships its pages without the outbox, and its backlog reads as the log's lag (status/production_ticks_pending: 25 on both sides)."
+  },
+  {
+    "keys": [
+      "edge/*/production/*/*/*",
+      "edge/*/style-impact/*/hourly_counts"
+    ],
+    "class": "same",
+    "change": "None. hourly_counts stays (K10), bucketed by the process clock (D6), so production by line and hour and each style's count of hourly rows keep their values. The rulings move where a stroke is charged or flagged, not whether it was produced: the no-cart, late-lift and outage strokes stay in their hours. K9 records a wrong-part stroke under the PLC's part, which is where hourly_counts already puts it: the ten strokes at 13:01 to 13:10 on day 4 count under STYLE-2, not STYLE-1."
+  },
+  {
+    "keys": [
+      "edge/*/catid-health/CELL-C/items"
+    ],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins"],
+    "class": "same",
+    "change": "None: nothing is held before the log begins."
+  },
+  {
+    "keys": [
+      "edge/*/catid-health/CELL-C/wrong_part@2026-03-05T13:01:00Z",
+      "edge/*/catid-health/CELL-C/held@2026-03-05T13:01:00Z",
+      "edge/*/held-list/CELL-C/C-A/off-plan/*"
+    ],
+    "class": "named",
+    "ruling": "K9: draws under another style's part are recorded under the PLC's part with outcome wrong part, and the wrong-part item becomes standing (DESIGN-counting M10). K12: the Edge holds no stroke once it counts from the log (D27 (1)).",
+    "change": "The ten strokes at 13:01 to 13:10 (CATID 1002 while STYLE-1 is active) are wrong-part rows under PART-2 (K9). Since K12 none is held: the held off-plan row and its item go, and the standing item counts the wrong-part rows, not held strokes. The five after the switch to STYLE-2, with CART-107 (PART-1) still at C-A, are K1's counting rule's to class; no ruling moves them."
+  },
+  {
+    "keys": [
+      "edge/*/catid-health/CELL-C/items",
+      "edge/*/catid-health/CELL-C/held@2026-03-04T*",
+      "edge/*/held-list/CELL-C/C-A/no-cart/*"
+    ],
+    "checkpoints": ["slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "K12: the Edge holds no stroke once it counts from the log (D27 (1)); K9: the row above. Owner 12-07 (DESIGN-counting M6 rows 5 and 6) and owner 12-09 (M6 rows 7 and 8) place the no-cart strokes at Core, not in an Edge row.",
+    "change": "No held item: CELL-C's CATID items are the standing wrong-part item alone (1 at wrong-part, 0 elsewhere); the held rows' count is the next row's. Of the no-cart strokes the held rows listed, the five at C-A after CART-104's unheard landing (06:11 to 06:15) are charged to CART-104 and the five before stay 'no cart'; the two at 14:00:10 and 14:00:20 stay on CART-105; the twelve after CART-106's lift during the outage (09:22 to 09:55) are flagged on Needs a look."
+  },
+  {
+    "keys": ["edge/*/held-list/*/rows"],
+    "class": "named",
+    "ruling": "K12: the Edge holds no stroke once it counts from the log (D27 (1)); the flip took Charge, Write off and the Edge's held lists (PLAN-k12 item 8), and catid_holds goes with its test door ListOpenCatidHolds (brief K12 X2 item 6, Edge v73).",
+    "change": "The held list is not recorded: no page has listed held strokes since the flip, and v73 drops catid_holds, the table this pin read the list from. The release before read 0 rows for CELL-P at every checkpoint and for CELL-C when the log began; CELL-C's rows after that are the strokes the row above places at Core."
+  },
+  {
+    "keys": ["edge/*/heartbeat/*"],
+    "class": "named",
+    "ruling": "D28 (the owner, CS27: \"remove them (this is the ask)\"): the hold-dropped wire message and the tick-lag protocol fields are removed after the flip; EdgeHeartbeat.TickPending and TickOldestUnsentAgeMS leave protocol (brief K12 X2 item 5).",
+    "change": "The heartbeat carries no tick lag, so neither key is recorded. The release before sent the old feed's lag on every heartbeat: 0 and 0, but 25 pending, the oldest 2970000 ms, during the outage. Core's columns for it went in its v211 (k12x1), and the Edge's status page still shows the log's lag (status/production_ticks_*, the first row)."
+  },
+  {
+    "keys": [
+      "core/*/bin/*/place",
+      "core/*/threshold/*",
+      "core/*/footprint",
+      "core/*/cells/list",
+      "core/*/cells/dashboard",
+      "core/*/cells/*/heartbeat",
+      "core/*/cells/*/stops",
+      "core/*/cells/*/state",
+      "core/count/*"
+    ],
+    "class": "same",
+    "change": "None. Where each cart is, the threshold episodes, footprint, and the cells pages and dashboard (which read readings, not draws) keep their values. K10 re-points them to the copy and demands these values. A person's count at Core answers as today (M7). The person's count at C-A (core/count/111) answers expected 27, actual 30 on both sides. A restore (CS40, a named gap: not in this script) would reach footprint (store/footprint on stationlog.CountsSQL) and the cells pages' heartbeat and stops (heartbeat's logTicks, the one reader left on stationlog.BelowCloseSQL)."
+  },
+  {
+    "keys": [
+      "core/*/bin/10[1-3]/count",
+      "core/*/bin/10[6-7]/count",
+      "core/*/bin/11[12]/count",
+      "core/*/bin/20[1-3]/count"
+    ],
+    "class": "same",
+    "change": "None: these carts' draws are charged as today (M6 rows 3 and 6). CART-106's outage strokes are dropped today and unplaced tomorrow, and neither moves the cart (M7). CART-111 reads the person's counts on both sides: 25 at counted (30 counted at the count door at 06:10, then five strokes) and 22 at released (22 typed at the Material page's RELEASE); CART-203 reads its seat's own 20 at released (the RELEASE with none typed). A restore (CS40, a named gap: not in this script) would reach every count here through the fold (stationlog.Fold on CountsSQL) and the cutover (cutoverAt)."
+  },
+  {
+    "keys": ["core/*/bin/104/count"],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins"],
+    "class": "same",
+    "change": "None: before CART-104's landing."
+  },
+  {
+    "keys": [
+      "core/*/bin/104/count",
+      "core/*/timeline/104/*"
+    ],
+    "checkpoints": ["slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "Owner 12-07: strokes logged with no cart while the Edge had missed a cart are charged to that cart (DESIGN-counting M6 row 5).",
+    "change": "CART-104's count goes from 40 to 35, from the five strokes after its unheard landing. Its timeline gains those five charges before its lift row, whose count becomes 35. A restore (CS40, a named gap: not in this script) would reach CART-104's count and timeline through the fold and CartRowsSQL's log arm, both on CountsSQL."
+  },
+  {
+    "keys": ["core/*/bin/105/count"],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins", "slot-lead", "repoint"],
+    "class": "same",
+    "change": "None: before CART-105's late-heard lift."
+  },
+  {
+    "keys": [
+      "core/*/bin/105/count",
+      "core/*/timeline/105/00[67]"
+    ],
+    "checkpoints": ["day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "Owner 12-09: a stroke on a cart being emptied, written between Core recording the lift and the Edge hearing it, stays on that cart (DESIGN-counting M6 row 7).",
+    "change": "CART-105's count goes from 35 to 33. Today the two strokes at 14:00:10 and 14:00:20 are refused as after the lift (timeline rows 006 and 007, after_lift, 35->35). Under the ruling they stand on CART-105: its own pickup word followed, with no start row or 'Core not heard' row between. A restore (CS40, a named gap: not in this script) would reach CART-105's count and timeline through the fold and CartRowsSQL's log arm, both on CountsSQL."
+  },
+  {
+    "keys": ["core/*/threshold/total/PART-1"],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins"],
+    "class": "same",
+    "change": "None: totals before the log begins."
+  },
+  {
+    "keys": ["core/*/threshold/total/PART-1"],
+    "checkpoints": ["slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "Owner 12-07 (from slot-lead) and owner 12-09 (from day3): the CART-104 and CART-105 rows above.",
+    "change": "PART-1's total falls by CART-104's five from slot-lead (216 to 211) and by CART-105's two more from day3 (211 to 204; 206 to 199 from after-outage). Nothing else moves it."
+  },
+  {
+    "keys": [
+      "core/*/bin/106/anomaly",
+      "core/*/discrepancies",
+      "core/*/discrepancy/*",
+      "core/*/timeline/106/00[7-9]",
+      "core/*/timeline/106/01[0-9]",
+      "core/*/timeline/106/02[0-5]",
+      "core/*/flagged/*"
+    ],
+    "checkpoints": ["after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "DESIGN-counting M6 rows 7 and 8, with M14 (owner 12-10): at a log station the stale drop goes. Strokes on a cart Core moved while the Edge could not hear are unplaced and flagged on Needs a look. D39: /inventory's doubt line names a bin's strokes Core did not place, counted on the cart since its latest declared count.",
+    "change": "The nineteen strokes the Edge charged to CART-106 during the outage (09:01 to 09:55) are not dropped as stale. Several readers change with that. CART-106 gets no anomaly mark. There are no stale_epoch_dropped ledger rows (timeline rows 007 to 025, the discrepancy rows and their count). The strokes are flagged instead: Core's verdicts hold the nineteen as flagged, M6 row 8, charged on the Edge to CART-106, and /inventory's doubt line counts them on the cart (flagged/106 reads 19 from after-outage on: stationlog.Folded.Flagged, through store's LoopFolds). It counts all nineteen: none precedes a later count declared for CART-106, none is a first count since a close (m6_row 9), and each names its cart, so none of the four ways that count falls below the verdicts' own is reached here. A restore (CS40, a named gap: not in this script) would reach the timeline rows and flagged/106 here, through CartRowsSQL's log arm and stationlog.FoldCarts, both on CountsSQL."
+  },
+  {
+    "keys": [
+      "core/*/bin/10[1-5]/anomaly",
+      "core/*/bin/107/anomaly",
+      "core/*/bin/11[12]/anomaly",
+      "core/*/bin/20[1-3]/anomaly",
+      "core/*/timeline/10[1-3]/*",
+      "core/*/timeline/105/005",
+      "core/*/timeline/106/00[56]",
+      "core/*/timeline/107/005",
+      "core/*/timeline/20[12]/*",
+      "core/*/timeline/203/00[0-3]",
+      "core/*/timeline/203/00[6-9]",
+      "core/*/timeline/203/01[0-3]",
+      "core/*/timeline/111/013",
+      "core/*/timeline/111/020",
+      "core/*/timeline/203/01[56]"
+    ],
+    "class": "same",
+    "change": "None. The per-bin timeline of every cart and row no ruling moves keeps its rows and values: the rows the release before made (the carried ledger) and those whose stamp the old stream's window did not move. CART-112 has none. On the fifth morning the person's count at the count door (111/013, cycle_count 27->30 at 06:10), the Material page's RELEASE with none typed (203/015, sync_uop_and_claim 20->20) and the lifts after both releases (111/020, 203/016) read the same. A restore (CS40, a named gap: not in this script) would reach every row here through CartRowsSQL's log arm on CountsSQL."
+  },
+  {
+    "keys": [
+      "core/*/timeline/105/00[0-4]",
+      "core/*/timeline/106/00[0-4]",
+      "core/*/timeline/107/00[0-4]",
+      "core/*/timeline/111/00?",
+      "core/*/timeline/111/01[0-24-8]",
+      "core/*/timeline/203/00[45]",
+      "core/*/timeline/203/014"
+    ],
+    "checkpoints": ["day4", "counted", "released"],
+    "class": "pending",
+    "ruling": "STOP for the owner (lane k12rpin): no ruling names a stroke's timeline row moving to an earlier second. The lane recommends naming it under D27, as the outbox depth is.",
+    "change": "Each stroke's row keeps its cart, op, counts, station and reason, and is stamped up to 5 s earlier (36 rows at released, 25 of them by day4; each 5 s: e.g. 105/004 at 06:26:05 becomes 06:26:00). The old stream gathered deltas into 5-second windows and Core stamped each at its window's apply; the log ships a page as a row is appended (logship.Shipper.Start) and Core stamps the verdict at the page's apply (stationlog.CartRowsSQL). A person reads it in the cart's timeline, /api/audit/bin/{id}, linked from /material-flags. A restore (CS40, a named gap: not in this script) would reach every row here through CartRowsSQL's log arm on CountsSQL."
+  },
+  {
+    "keys": [
+      "core/*/bin/106/anomaly",
+      "core/*/discrepancies"
+    ],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins", "slot-lead", "repoint", "day3", "outage"],
+    "class": "same",
+    "change": "None: nothing is stale before the outage's words arrive."
+  },
+  {
+    "keys": [
+      "core/*/bin/101/generation",
+      "core/*/bin/112/generation",
+      "core/*/bin/20[12]/generation"
+    ],
+    "class": "same",
+    "change": "None: never lifted after the log begins (CART-101, CART-201 and CART-202 were lifted before it; a retire does not bump)."
+  },
+  {
+    "keys": ["core/*/bin/10[34]/generation"],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins"],
+    "class": "same",
+    "change": "None: before their lifts."
+  },
+  {
+    "keys": ["core/*/bin/10[34]/generation"],
+    "checkpoints": ["slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "DESIGN-counting M14 (owner 12-10): the lift's generation bump at log-only nodes is removed, behind a census.",
+    "change": "CART-103 and CART-104, lifted at C-A after the log begins, keep generation 1."
+  },
+  {
+    "keys": ["core/*/bin/105/generation"],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins", "slot-lead", "repoint"],
+    "class": "same",
+    "change": "None: before its lift."
+  },
+  {
+    "keys": ["core/*/bin/105/generation"],
+    "checkpoints": ["day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "DESIGN-counting M14 (owner 12-10): the lift's generation bump at log-only nodes is removed, behind a census.",
+    "change": "CART-105, lifted at C-A, keeps generation 1."
+  },
+  {
+    "keys": ["core/*/bin/106/generation"],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins", "slot-lead", "repoint", "day3"],
+    "class": "same",
+    "change": "None: before its lifts."
+  },
+  {
+    "keys": ["core/*/bin/106/generation"],
+    "checkpoints": ["outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "DESIGN-counting M14 (owner 12-10): the lift's generation bump at log-only nodes is removed, behind a census.",
+    "change": "CART-106, lifted twice at C-A during the outage, keeps generation 1 (today 2, then 3)."
+  },
+  {
+    "keys": ["core/*/bin/10[27]/generation"],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins", "slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part"],
+    "class": "same",
+    "change": "None: before their lifts."
+  },
+  {
+    "keys": ["core/*/bin/10[27]/generation"],
+    "checkpoints": ["day4", "counted", "released"],
+    "class": "named",
+    "ruling": "DESIGN-counting M14 (owner 12-10): the lift's generation bump at log-only nodes is removed, behind a census.",
+    "change": "CART-102 (lifted at C-B) and CART-107 (lifted at C-A) keep generation 1."
+  },
+  {
+    "keys": [
+      "core/*/cycle-time/events",
+      "core/*/cycle-time/*/*/*",
+      "core/*/rate/*/*"
+    ],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins"],
+    "class": "same",
+    "change": "None. Before the log begins, cycle time and rates read the converted ledger rows (K10's history era for draws), so a reader that loses its history fails here. At log-begins both trees read the release before's ledger: 24 cycle events, both series and the rates, the same on both sides."
+  },
+  {
+    "keys": ["core/*/rate/*/*"],
+    "checkpoints": ["slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "same",
+    "change": "None in this script. K10 re-points each node's rate to the log's polls, each stroke in the window when Core applied its page; the release before summed a ledger window's deltas, stamped when Core applied them. A stroke moves by at most the old window's 5 s, and none in this script is that near a rate window's edge but C-A's first stroke of the fifth morning, at the released window's start (06:00:00 here, 06:00:05 in the release before), which the window holds on both sides (applied_at >= NOW() - window; corePin.atNow). So every rate reads the same on both sides (P-1's 0.000556 at slot-lead, 0.003889 at repoint, 0.004444 and C-A's 0.002778 at after-outage; C-A's 0.005556 for PART-2 and P-1's 0.000556 at counted and released). A restore (CS40, a named gap: not in this script) would reach every rate through DrawsSQL, which reads the log through CartRowsSQL's log arm on CountsSQL."
+  },
+  {
+    "keys": [
+      "core/*/cycle-time/events",
+      "core/*/cycle-time/*/*/*"
+    ],
+    "checkpoints": ["slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "K10: cycle time, consumption rate and sourcing read the log's polls instead of the ledger's 5-second windows. CS33: \"the reading's own `at`. Differences on one Edge's clock decide no cart. Name it in the readers pin as a difference.\"",
+    "change": "Each series' events, samples, gaps and quantiles are recomputed from polls, each stroke at its reading's own at, on the Edge's clock; a stroke no reading made (a capture, a hold carried, a hold's charge) at its page's apply. Today a cycle event is a ledger window's delta (consume_tick, produce_tick), stamped when Core applied it. The strokes of one page keep their own gaps, a page sent after an outage puts its strokes over the outage, and the gap into a station's first stroke on its log runs from Core's apply to the Edge's clock. A restore (CS40, a named gap: not in this script) would reach every series through DrawsSQL, as the rates."
+  },
+  {
+    "keys": [
+      "core/*/bin/111/generation",
+      "core/*/bin/203/generation"
+    ],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins", "slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted"],
+    "class": "same",
+    "change": "None: before the Material page's RELEASE of CART-111 and CART-203 (06:20 and 06:21 on the fifth morning), neither lifted after the log begins."
+  },
+  {
+    "keys": [
+      "core/*/bin/111/generation",
+      "core/*/bin/203/generation"
+    ],
+    "checkpoints": ["released"],
+    "class": "named",
+    "ruling": "CS26 (owner): \"Door 3's count is written as a log row at the Edge and applied at that row by Core, same fold, no bump.\" D35: declared at the row where the station counts from its log at that row (countsAtLogRowTx).",
+    "change": "CART-111 and CART-203 read generation 1, not 3. Before the flip the Material page's RELEASE claimed each with a bump (ConfirmClaimTx) and the lift bumped again. Now the claim stands at the request's row and bumps nothing (ConfirmClaimAtLogRowTx, by dispatch's countRowOf), typed count or none, and the lift ends no generation (LiftToTransitTx; the M14 rows above)."
+  },
+  {
+    "keys": ["core/*/timeline/111/019"],
+    "checkpoints": ["released"],
+    "class": "named",
+    "ruling": "CS39 (c): Core applies a person's count row from the log at its row (page.Persons, stationlog/persons.go), apart from any claim. CS26's one rule for a person's count (k12era D-f): an OpCycleCount declaration.",
+    "change": "CART-111's row for the count typed at the Material page's RELEASE (25->22 at 06:20) reads cycle_count, not sync_uop_and_claim, with the same counts and stamp. Core declares the person's count at its row as the page applies it (DeclarePersonsCountTx), and the claim at that row writes none (ConfirmClaimAtLogRowTx: stationlog.DeclaredAtRow). Before the flip the claim wrote the count (ConfirmClaimTx). A person reads it in the cart's timeline, /api/audit/bin/{id}. A restore (CS40, a named gap: not in this script) would reach this row through CartRowsSQL."
+  }
+]

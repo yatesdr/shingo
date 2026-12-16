@@ -228,7 +228,7 @@ func GetTypeByCode(db *sql.DB, code string) (*BinType, error) {
 }
 
 // ListTypes returns every bin type ordered by code.
-func ListTypes(db *sql.DB) ([]*BinType, error) {
+func ListTypes(db helpers.RowsQuerier) ([]*BinType, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM bin_types ORDER BY code`, BinTypeSelectCols))
 	if err != nil {
 		return nil, err

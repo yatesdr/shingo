@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingoedge/release"
 	"shingoedge/store/catalog"
 )
 
@@ -16,6 +17,11 @@ import (
 // the remainder goes to the lineside pile through the operator's capture door
 // and the bin is released empty; above it, a count release as before. The
 // machine keeps cycling on the pile while its seat's carrier is at 0 or gone.
+
+// steadyOffer is the offer of a steady consume release with parts left
+// (release.OfferFor): PULL PARTS, and a count on RELEASE PARTIAL or BIN EMPTY.
+var steadyOffer = release.Offer{Header: release.HeaderSteady, Pull: true, Count: true,
+	Buttons: []release.Button{release.ButtonReleasePartial, release.ButtonBinEmpty}, Asks: true}
 
 // pullFixture is machineFixture's consume node (ALN_003, PANEL-B, pack 30)
 // with a fake Core reporting `tracked` on the carrier and the sim operator set
@@ -43,7 +49,7 @@ func TestSimOperator_PullsTheLastFivePercentLineside(t *testing.T) {
 	// ceil(5% of 30) = 2: a count of 1 or 2 is pulled; 3 is released with its count.
 	for _, tracked := range []int{1, 2} {
 		op, f := pullFixture(t, tracked, 5)
-		disp, ok := op.consumeDisposition(f.consumeID)
+		disp, ok := op.consumeDisposition(f.consumeID, steadyOffer)
 		if !ok {
 			t.Fatalf("tracked %d: not a consume node", tracked)
 		}
@@ -61,7 +67,7 @@ func TestSimOperator_PullsTheLastFivePercentLineside(t *testing.T) {
 func TestSimOperator_AboveThePullReleasesWithItsCount(t *testing.T) {
 	t.Parallel()
 	op, f := pullFixture(t, 3, 5)
-	if disp, _ := op.consumeDisposition(f.consumeID); disp.Mode != DispositionSendPartialBack {
+	if disp, _ := op.consumeDisposition(f.consumeID, steadyOffer); disp.Mode != DispositionSendPartialBack {
 		t.Errorf("tracked 3 of 30 at 5%%: mode %q, want %q", disp.Mode, DispositionSendPartialBack)
 	}
 }
@@ -69,39 +75,46 @@ func TestSimOperator_AboveThePullReleasesWithItsCount(t *testing.T) {
 func TestSimOperator_NoPullWhenTheKnobIsZero(t *testing.T) {
 	t.Parallel()
 	op, f := pullFixture(t, 1, 0)
-	if disp, _ := op.consumeDisposition(f.consumeID); disp.Mode != DispositionSendPartialBack {
+	if disp, _ := op.consumeDisposition(f.consumeID, steadyOffer); disp.Mode != DispositionSendPartialBack {
 		t.Errorf("tracked 1 with no pull configured: mode %q, want %q (today's count release)",
 			disp.Mode, DispositionSendPartialBack)
 	}
 }
 
-// At a node whose part is changing, the cart goes back with its count: the
-// release refuses a pull there (gate G9), and a sim that pulled would be
-// refused on every pass.
+// At a changeover the cart goes back with its count: the release's offer has
+// no PULL PARTS there (release.OfferFor; gate G9 refuses a pull), and a sim
+// that pulled would be refused on every pass.
 func TestSimOperator_AChangeoverCartGoesBackWithItsParts(t *testing.T) {
 	t.Parallel()
 	op, f := pullFixture(t, 2, 5)
-	if disp, _ := op.consumeDisposition(f.consumeID); disp.Mode != DispositionCaptureLineside {
-		t.Fatalf("control: tracked 2 of 30 at 5%% with no changeover: mode %q, want %q", disp.Mode, DispositionCaptureLineside)
+	if disp, _ := op.consumeDisposition(f.consumeID, steadyOffer); disp.Mode != DispositionCaptureLineside {
+		t.Fatalf("control: tracked 2 of 30 at 5%% on a steady release: mode %q, want %q", disp.Mode, DispositionCaptureLineside)
 	}
-	res, err := f.db.DB.Exec(`INSERT INTO process_changeovers (process_id, from_style_id, to_style_id) VALUES (?, ?, ?)`,
-		f.processID, f.styleID, f.styleID)
-	testutil.MustNoErr(t, err, "insert changeover")
-	coID, err := res.LastInsertId()
-	testutil.MustNoErr(t, err, "changeover id")
-	_, err = f.db.DB.Exec(`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id, situation) VALUES (?, ?, 'swap')`,
-		coID, f.consumeID)
-	testutil.MustNoErr(t, err, "insert node task")
-	if disp, _ := op.consumeDisposition(f.consumeID); disp.Mode != DispositionSendPartialBack {
-		t.Errorf("tracked 2 at a node changing over: mode %q, want %q (the cart goes back with its parts)",
+	returns := steadyOffer
+	returns.Header, returns.Pull = release.HeaderReturns, false
+	if disp, _ := op.consumeDisposition(f.consumeID, returns); disp.Mode != DispositionSendPartialBack {
+		t.Errorf("tracked 2 on a changeover's release: mode %q, want %q (the cart goes back with its parts)",
 			disp.Mode, DispositionSendPartialBack)
+	}
+}
+
+// A release whose offer takes no count (a TOOLING DONE: it sets the waiting
+// bin down and lifts nothing) gets none from the sim, as from the station:
+// the door would not apply it.
+func TestSimOperator_AReleaseThatTakesNoCountSendsNone(t *testing.T) {
+	t.Parallel()
+	op, f := pullFixture(t, 2, 5)
+	setsDown := release.Offer{Header: release.HeaderSetsDown, Buttons: []release.Button{release.ButtonRelease}, Asks: true}
+	disp, ok := op.consumeDisposition(f.consumeID, setsDown)
+	if !ok || disp.Mode != "" || len(disp.LinesideCapture) != 0 || disp.CalledBy != "sim-operator" {
+		t.Errorf("a release that takes no count: %+v (consume %v), want the sim operator's name and no mode", disp, ok)
 	}
 }
 
 func TestSimOperator_AnEmptyCarrierIsStillReleasedUnderpack(t *testing.T) {
 	t.Parallel()
 	op, f := pullFixture(t, 0, 5)
-	if disp, _ := op.consumeDisposition(f.consumeID); disp.Mode != DispositionReleaseUnderpack {
+	if disp, _ := op.consumeDisposition(f.consumeID, steadyOffer); disp.Mode != DispositionReleaseUnderpack {
 		t.Errorf("tracked 0: mode %q, want %q", disp.Mode, DispositionReleaseUnderpack)
 	}
 }

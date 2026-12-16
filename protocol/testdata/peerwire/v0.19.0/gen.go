@@ -7,7 +7,9 @@
 //	git archive v0.19.0 protocol | tar -x -C <dir>
 //	cp gen.go <dir>/protocol/ && cd <dir>/protocol && GOWORK=off go run gen.go <out-dir>
 //
-// They are that release's bytes: never regenerate them from this tree.
+// They are that release's bytes: never regenerate them from this tree. The
+// v0.19.0 Edge's bodies (EdgeRegister, EdgeHeartbeat, RobotWatch,
+// LinesideLevelReport) went with their goldens when FloorEdge passed v0.19.0.
 package main
 
 import (
@@ -25,22 +27,11 @@ func main() {
 	const station = "stn-0e0e0e0e0e0e0e0e"
 	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	t1 := time.Date(2026, 1, 2, 3, 5, 6, 0, time.UTC)
-	pending, age := int64(3), int64(1500)
 	name, watch := "SYN / EDGE", "d-watch"
 	binID, asOfNet, asOfSeq := int64(31), int64(41), int64(12)
 	uop, code := 40, "SYN-PART-A"
 
 	bodies := map[string]any{
-		"EdgeRegister": protocol.EdgeRegister{
-			StationID: station, Hostname: "syn-edge", Instance: "inst-1", Version: "v0.19.0",
-			Timezone: "America/Chicago", SchemaVersion: 59,
-			Catalog: []protocol.CellCatalogEntry{{CellLabel: "SYN-CELL", Processes: []protocol.CellProcessBinding{
-				{ProcessID: 1, StyleID: 2, PLCName: "SYN-PLC", TagName: "SYN-TAG"}}}},
-		},
-		"EdgeHeartbeat": protocol.EdgeHeartbeat{
-			StationID: station, Timezone: "America/Chicago", TickPending: &pending, TickOldestUnsentAgeMS: &age,
-			Feeds: map[string]string{"bins": "d-bins"}, Owned: map[string]string{"claims": "d-owned"},
-		},
 		"EdgeRegistered": protocol.EdgeRegistered{
 			StationID: station, Message: "registered", EphemeralTopic: "syn.ephemeral",
 		},
@@ -50,14 +41,6 @@ func main() {
 			Owned:    map[string]protocol.OwnedAnswer{"claims": {Digest: "d-owned", Members: map[string]string{"SYN-PROC": "d-claims"}}},
 			Claims:   map[string]string{"SYN-PROC": "d-claims"},
 			BinWatch: &watch, Asks: []string{"bin.count"}, EphemeralTopic: "syn.ephemeral",
-		},
-		"RobotWatch": protocol.RobotWatch{
-			StationID: station, OrderUUIDs: []string{"00000000-0000-4000-8000-000000000001"},
-		},
-		"LinesideLevelReport": protocol.LinesideLevelReport{
-			Station: station, ReportedAt: t0,
-			Entries: []protocol.LinesideLevelEntry{{CoreNodeName: "SYN-LINE", PayloadCode: "SYN-PART-A",
-				BinCount: 40, BinUOP: 5, BucketQty: 2, BinID: &binID, BinEpoch: 4, FlushedSeq: 12}},
 		},
 		"OrderDelivered": protocol.OrderDelivered{
 			OrderUUID: "00000000-0000-4000-8000-000000000002", DeliveredAt: t0, StagedExpireAt: &t1,

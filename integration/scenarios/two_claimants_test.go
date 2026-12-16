@@ -1,24 +1,25 @@
-// One seat claimed by two stations, both sides real. The state is flagged,
-// greyed and corrected, never refused or arbitrated, and two paths follow from
-// it, each run here as it behaves:
+// One seat claimed by two stations, both sides real: a double claim made
+// before one node, one station, which Core keeps. The state is flagged, greyed
+// and corrected, never arbitrated; two paths follow, each run as it behaves:
 //
-//   - DOUBLE COUNT: the second Edge binds the carrier the first holds (its own
-//     record count, or a reseat after a cancelled changeover), and Core applies
-//     the counts of each station, its cursor being per station
-//     (shingocore uop applier).
+//   - DOUBLE COUNT, closed: neither door binds the second Edge to the carrier
+//     the first holds. Its count at the line leaves the pointer, and Core
+//     answers the seat repair a cancelled changeover asks as not yours, the
+//     landing's rule addressing neither station (BinService.Reseat).
 //   - TWO ORDERS: each level keeper reads only the orders of its own Edge, so
 //     both ask for the one seat. Core refuses neither.
 //
 // Real: the Core engine over Postgres and the fleet simulator, two Edge engines
 // over SQLite with their level keepers (the test fires each ticker), claim
-// publishers and count accumulators; the Bus carries every message, each
-// Edge's bins on Core's own feed. Stood in for: the broker.
+// publishers, inventory sinks and station log shippers; the Bus carries every
+// message, each Edge's bins on Core's own feed. Stood in for: the broker.
 //
 //go:build docker
 
 package scenarios
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -36,6 +37,7 @@ import (
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
+	"shingoedge/logship"
 	edgemessaging "shingoedge/messaging"
 	"shingoedge/store/catalog"
 	"shingoedge/store/processes"
@@ -60,6 +62,7 @@ type claimantEdge struct {
 	uid     string
 	edge    *edgeharness.Edge
 	acc     *edgeuop.Mutator
+	ship    *logship.Shipper // its station log's shipper (shipLog), which pump ships
 	kick    *kickTicker
 	adjust  *protocol.Ingestor
 	bus     *harness.Bus
@@ -113,12 +116,12 @@ func newTwoClaimants(t *testing.T) *twoClaimants {
 	}
 
 	// Core's tables as main builds them, less what this cell leaves out: the
-	// five order types, the claims and count subjects, the asks, the watch list
-	// and the heartbeat, and every hook but the bins feed's (FeedHooks): each
-	// Edge's bins come on Core's own feed.
+	// five order types, the claims and the station log (which Core counts the
+	// carts from), the asks, the watch list and the heartbeat, and every hook
+	// but the bins feed's (FeedHooks): each Edge's bins come on Core's own feed.
 	coreSide := coreharness.NewCore(t, c.core.eng,
 		coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
-			protocol.TypeOrderReceipt, protocol.TypeOrderRelease, protocol.SubjectPlantClaims, protocol.SubjectBinUOPDelta,
+			protocol.TypeOrderReceipt, protocol.TypeOrderRelease, protocol.SubjectPlantClaims, protocol.SubjectLogPage,
 			protocol.SubjectEdgeAsk, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),
 		coreharness.HooksOnly(coreharness.FeedHooks...))
 	in := coreSide.Ingestor
@@ -142,11 +145,14 @@ func newTwoClaimants(t *testing.T) *twoClaimants {
 	for _, e := range []*claimantEdge{c.a, c.b} {
 		harness.StartBinsFeed(t, e.bus, coreSide.Data, e.edge)
 	}
-	// The claims of each station, as its boot publishes them.
-	for _, e := range []*claimantEdge{c.a, c.b} {
+	// The claims of each station, as its boot publishes them: B's mirrored as
+	// Core mirrored them before one node, one station.
+	publish := func(e *claimantEdge) {
 		mustNil(t, edgemessaging.NewPlantClaimsPublisher(e.edge.DB, e.uid, 0).PublishAll(), "publish claims of "+e.uid)
+		c.settle()
 	}
-	c.settle()
+	publish(c.a)
+	coreharness.MirrorBeforeOneStation(t, db, c.a.uid, func() { publish(c.b) })
 	sts, err := db.StationsClaimingNode(tcSeat)
 	mustNil(t, err, "claimants")
 	if !slices.Equal(sts, []string{c.a.uid, c.b.uid}) {
@@ -178,6 +184,7 @@ func (c *twoClaimants) claimant(uid, process string) *claimantEdge {
 	edb := e.edge.DB
 	e.acc = edgeuop.New(edb, uid, edb, edb)
 	e.edge.Engine.SetInventoryDeltaSink(e.acc)
+	e.ship = shipLog(t, e.edge.Engine, edb, uid)
 	var err error
 	for i, code := range []string{tcPart, tcPartB} {
 		mustNil(t, edb.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: int64(i + 1), Name: code, Code: code, UOPCapacity: tcPack}), "catalog")
@@ -209,7 +216,13 @@ func (c *twoClaimants) claimant(uid, process string) *claimantEdge {
 		}
 	}
 	mustNil(t, edb.SetActiveStyle(e.process, &e.style), "active style")
-	mustNil(t, edb.SetProcessNodeRuntime(e.node, &claim, 0), "an empty seat")
+	empty, err := edb.GetProcessNodeRuntime(e.node)
+	mustNil(t, err, "read the empty seat")
+	seated, err := edb.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(empty), &claim, 0, 0, empty.ActiveBinEpoch, "")
+	mustNil(t, err, "an empty seat")
+	if !seated {
+		t.Fatal("fixture: Core's count at the empty seat did not land")
+	}
 
 	// The two count subjects the Edge harness router does not carry, as
 	// cmd/shingoedge main.go routes them.
@@ -229,7 +242,14 @@ func (c *twoClaimants) claimant(uid, process string) *claimantEdge {
 	return e
 }
 
-func (c *twoClaimants) pump() int { return c.b.bus.PumpEdgeOutbox() + c.a.bus.PumpAll() }
+// pump is one pass of each station's log shipper, as a row written rings it
+// in a plant, then each Edge's outbox drained and Core's answers carried.
+func (c *twoClaimants) pump() int {
+	for _, e := range []*claimantEdge{c.a, c.b} {
+		mustNil(c.t, e.ship.ShipPending(), "ship the station log of "+e.uid)
+	}
+	return c.b.bus.PumpEdgeOutbox() + c.a.bus.PumpAll()
+}
 
 func (c *twoClaimants) settle() {
 	for i := 0; i < 100; i++ {
@@ -410,14 +430,10 @@ func (c *twoClaimants) whilePumping(what string, act func() error) {
 }
 
 // TestScenario_TwoClaimants_DoubleCountPath: A holds the delivered bin, and a
-// person's count of it on the bins page binds nobody. Of the two doors for B
-// to bind the same bin, one does and one does not:
-//   - its own count at the line does not bind (setSeatCountLocked writes the
-//     count and leaves the pointer), so only A draws the bin;
-//   - the reseat a cancelled changeover asks binds it, and the two stations
-//     each count five parts of the one line: Core takes ten off for five made.
-//
-// Both corrections reach A, as lifecycle.
+// person's count of it on the bins page binds nobody. Neither door binds B to
+// it, so only A draws it: B's count at the line (setSeatCountLocked leaves the
+// pointer), and the seat repair a cancelled changeover asks, answered not
+// yours (BinService.Reseat). Both corrections reach A, as lifecycle.
 //
 // Scar: neither correction reached A, which kept a count nobody believed.
 func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
@@ -439,9 +455,13 @@ func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 		})
 		c.wantBooks("counted 30 at the line of B", seatBooks{bin, 30, bin, 30, 0, 30})
 
+		// D36, the owner: "Two Edges (stations) must not claim the same
+		// process / Core node"; "Do not design a shared-node keeper rule ...
+		// fix the cause". Core's fold orders A's draws after B's count by stay
+		// before stamp (stationlog.Declaration.precedes): Core keeps B's 30.
 		c.strokes(c.a, 5)
 		c.strokes(c.b, 5)
-		c.wantBooks("five parts, drawn by A alone", seatBooks{bin, 25, bin, 25, 0, 30})
+		c.wantBooks("five parts, drawn by A alone", seatBooks{bin, 30, bin, 25, 0, 30})
 
 		rt, err := c.b.edge.DB.GetProcessNodeRuntime(c.b.node)
 		mustNil(t, err, "runtime of B")
@@ -459,19 +479,57 @@ func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 			return err
 		})
 		c.whilePumping("the cancel at B", func() error { return c.b.edge.Engine.CancelProcessChangeover(c.b.process) })
-		c.eventually("B bound by the reseat", func() bool { b, _ := c.seat(c.b); return b != 0 })
-		c.wantBooks("B reseated", seatBooks{bin, 40, bin, 40, bin, 40})
+		// Core's answers to the seat repairs of B, as Core's outbox holds them
+		// (an answer is a reply there: ReplyAnswer).
+		answered := func() []protocol.SeatRepairAnswer {
+			rows, err := c.core.eng.DB().Query(`SELECT payload FROM outbox WHERE msg_type = $1 AND dst_station = $2 ORDER BY id`,
+				"data.reply."+protocol.SubjectEdgeAnswer, c.b.uid)
+			mustNil(t, err, "Core's answers to B")
+			defer rows.Close()
+			var out []protocol.SeatRepairAnswer
+			for rows.Next() {
+				var raw []byte
+				mustNil(t, rows.Scan(&raw), "an answer to B")
+				var env protocol.Envelope
+				mustNil(t, json.Unmarshal(raw, &env), "the answer's envelope")
+				var data protocol.Data
+				mustNil(t, env.DecodePayload(&data), "the answer's data")
+				var a protocol.EdgeAnswer
+				mustNil(t, json.Unmarshal(data.Body, &a), "the answer")
+				if a.Kind != protocol.AskSeatRepair {
+					continue
+				}
+				if !a.OK() {
+					t.Fatalf("Core refused the seat repair of B: %d %s", a.Status, a.Sentence)
+				}
+				var r protocol.SeatRepairAnswer
+				mustNil(t, json.Unmarshal(a.Body, &r), "the seat repair's answer")
+				out = append(out, r)
+			}
+			mustNil(t, rows.Err(), "Core's answers to B")
+			return out
+		}
+		var repairs []protocol.SeatRepairAnswer
+		c.eventually("Core's answer to the seat repair of B", func() bool { repairs = answered(); return len(repairs) > 0 })
+		if len(repairs) != 1 || repairs[0].Node != tcSeat || repairs[0].BinID != bin || !repairs[0].NotYours {
+			t.Fatalf("Core's seat repair answers to B: %+v; want one, at %s, naming bin %d, not yours: the landing's "+
+				"rule addresses neither station at a node both claim (BinService.Reseat)", repairs, tcSeat, bin)
+		}
+		c.wantBooks("B answered not yours", seatBooks{bin, 40, bin, 40, 0, 0})
 
 		c.strokes(c.a, 5)
 		c.strokes(c.b, 5)
-		c.wantBooks("five parts, counted by both", seatBooks{bin, 30, bin, 35, bin, 35})
+		c.wantBooks("five parts at each line, drawn by A alone", seatBooks{bin, 35, bin, 35, 0, 0})
 	})
 }
 
 // TestScenario_TwoClaimants_TwoOrderPath: the level keeper of each station
 // reads its own orders only. Asked together at a bare seat, both ask; asked
 // after the delivery to A, the unbound seat of B still reads 0 and asks for a
-// swap of a full bin.
+// swap of a full bin. A's no-cart draws after the swap go to the cart that
+// landed for B (whoseParts), so Core reads both stations' draws and B its own:
+// D36, the owner's "Two Edges (stations) must not claim the same process /
+// Core node" and "Do not design a shared-node keeper rule ... fix the cause".
 func TestScenario_TwoClaimants_TwoOrderPath(t *testing.T) {
 	t.Parallel()
 	t.Run("both ask at a bare seat", func(t *testing.T) {
@@ -537,12 +595,12 @@ func TestScenario_TwoClaimants_TwoOrderPath(t *testing.T) {
 		if second == bin || second == 0 {
 			t.Fatalf("the seat holds bin %d after the swap, want a second carrier (the first was %d)", second, bin)
 		}
-		c.wantBooks("the swap of B finished", seatBooks{second, tcPack, bin, tcPack, second, tcPack})
+		c.wantBooks("the swap of B finished", seatBooks{second, tcPack, 0, 0, second, tcPack})
 
-		// A was told nothing of the lift (the pickup goes to the station of the
-		// order): it goes on counting the carrier that left, and its tile and its
-		// level follow that carrier. Core drops every window of it as stale: the
-		// epoch refresh names the node the carrier went to, which A does not have.
+		// A is told of the lift (every claimant is) and lets go of its seat,
+		// though the order is B's: the cart left the node A claims. A holds no
+		// cart until a landing addressed to it, so its strokes are logged as no
+		// cart and nothing is charged to the carrier that left.
 		goneCount := func() int {
 			gone, err := c.core.eng.DB().GetBin(bin)
 			mustNil(t, err, "the carrier that left")
@@ -550,14 +608,20 @@ func TestScenario_TwoClaimants_TwoOrderPath(t *testing.T) {
 		}
 		c.strokes(c.a, 5)
 		c.strokes(c.b, 5)
-		c.wantBooks("five parts after the swap", seatBooks{second, 35, bin, 35, second, 35})
+		c.wantBooks("five parts after the swap", seatBooks{second, 30, 0, 0, second, 35})
 		if got := goneCount(); got != tcPack {
-			t.Fatalf("the carrier that left reads %d after the stale window, want %d", got, tcPack)
+			t.Fatalf("the carrier that left reads %d after five strokes at A, want %d: A let go of it", got, tcPack)
 		}
 		c.strokes(c.a, 5)
-		c.wantBooks("five more at A", seatBooks{second, 35, bin, 30, second, 35})
+		c.wantBooks("five more at A", seatBooks{second, 25, 0, 0, second, 35})
 		if got := goneCount(); got != tcPack {
-			t.Fatalf("the carrier that left reads %d after the second stale window, want %d", got, tcPack)
+			t.Fatalf("the carrier that left reads %d after ten strokes at A, want %d: A let go of it", got, tcPack)
+		}
+		rt, err := c.a.edge.DB.GetProcessNodeRuntime(c.a.node)
+		mustNil(t, err, "runtime of A")
+		if rt.LinesideSource != string(domain.CarrierDeparted) || rt.PendingUOPDelta != 0 {
+			t.Fatalf("A's seat says its cart from %q with a pile of %d, want the departure and no pile: the lift "+
+				"ended A's stay, and an unbound consume seat logs its strokes as no cart", rt.LinesideSource, rt.PendingUOPDelta)
 		}
 	})
 	t.Run("both ask at a low bin", func(t *testing.T) {

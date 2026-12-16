@@ -97,6 +97,7 @@ func (e *Engine) catchUpHeld(plcName, tagName string) bool {
 		return false
 	}
 	if clock.Now().Before(c.until) {
+		e.noteCountStop(plcName, tagName)
 		return true
 	}
 	if e.catchUps.CompareAndDelete(key, v) {
@@ -118,8 +119,10 @@ func (e *Engine) identityReadOn(processID int64, tag string) bool {
 	return !ok || (snap.tag == tag && !snap.lastOK.IsZero())
 }
 
-// lastCountedAt is when the process's latest counted row was read, zero when
-// it has none or the read failed.
+// lastCountedAt is when the process's latest counted read was read, zero
+// when it has none or the read failed: the log's point readings, the
+// readings history included (store.DB.LastCountedAt). CATID health's slot
+// item and the slot watch read it too.
 func (e *Engine) lastCountedAt(processID int64) time.Time {
 	t, err := e.db.LastCountedAt(processID)
 	if err != nil {

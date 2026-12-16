@@ -13,10 +13,10 @@ import (
 )
 
 // TestRightOfWay_NamesTheKindOfHolderItWasRefusedBy: a dig must not plan into a
-// lane another dig holds, and a demand's source lock removes the lane the same
-// way. The refusal is unchanged for both kinds (both sub-tests assert the dig
-// is refused), and DigParkingHeldError names them apart by their releaser: a
-// reshuffle finishes; a demand's dispatched robot carries one bin out.
+// lane another dig holds, and a dig row that is not an excavation's (an in-lane
+// move's from before moves held the shared row) removes the lane the same way.
+// Both sub-tests assert the dig is refused; DigParkingHeldError names the two
+// apart, since a reshuffle finishes and the other row goes with its own order.
 //
 // MUTATION: hardcode HolderIsExcavation to true in digHeldParking; the
 // source-lock sub-test fails on the rendered sentence.

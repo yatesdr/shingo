@@ -7,6 +7,7 @@ package store
 
 import (
 	"shingocore/store/bins"
+	"shingocore/store/nodes"
 )
 
 // SetNodeBinTypes replaces all bin type assignments for a node.
@@ -28,14 +29,19 @@ func (db *DB) ListBinTypesForNode(nodeID int64) ([]*bins.BinType, error) {
 // Cross-aggregate because the mode is a node property and the result is a
 // bin-types list.
 func (db *DB) GetEffectiveBinTypes(nodeID int64) ([]*bins.BinType, error) {
-	mode := db.GetNodeProperty(nodeID, "bin_type_mode")
-	switch mode {
+	return effectiveBinTypes(db.DB, nodeID)
+}
+
+// effectiveBinTypes is GetEffectiveBinTypes through any querier, a caller's
+// transaction included (KanbanTxReads).
+func effectiveBinTypes(q querier, nodeID int64) ([]*bins.BinType, error) {
+	switch nodes.GetProperty(q, nodeID, "bin_type_mode") {
 	case "all":
 		return nil, nil
 	case "specific":
-		return bins.ListTypesForNode(db.DB, nodeID)
+		return bins.ListTypesForNode(q, nodeID)
 	default: // "" or "inherit"
-		return bins.ListEffectiveTypesInherited(db.DB, nodeID)
+		return bins.ListEffectiveTypesInherited(q, nodeID)
 	}
 }
 

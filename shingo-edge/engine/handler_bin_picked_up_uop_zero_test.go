@@ -7,11 +7,12 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/orders"
+	"shingoedge/store/processes"
 )
 
 // The pickup's UOP zero, and the reader that saw the ghost.
 //
-// ClearActiveBin used to leave remaining_uop_cached holding the DEPARTED
+// The pickup's clear used to leave remaining_uop_cached holding the DEPARTED
 // bin's count. Every reader in the pickup→delivery window then saw material
 // that was no longer at the slot. This file pins the departure write itself
 // and the one exposed reader named when the change was made:
@@ -86,18 +87,18 @@ func TestBinPickedUp_FlipReadinessReadsTheZeroedCount(t *testing.T) {
 	// count. The new carrier has not landed. Pre-fix the row still carried the
 	// old carrier's count and the arm could read phantom material.
 	markOrderTerminal(db, ctx.order.ID)
-	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &fromClaimID, 47), "seed the pre-pickup ghost")
+	testutil.MustNoErr(t, seatClaimCount(db, nodeID, &fromClaimID, 47), "seed the pre-pickup ghost")
 
 	// Reproduce the pickup's effect through the production door: the handler
 	// gated on bin identity, so bind the bin first, then pick it up.
 	const binID int64 = 4600
 	bid := binID
-	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, &bid), "bind the departing bin")
+	testutil.MustNoErr(t, seatCart(db, nodeID, &bid), "bind the departing bin")
 	orderUUID := ctx.order.UUID
 	_ = orderUUID
-	// Drive ClearActiveBin through the inventory sink exactly as the handler
-	// does (handler_bin_picked_up.go), which is the write under test.
-	if _, err := eng.deltaSink().ClearActiveBin(nodeID); err != nil {
+	// Drive the leave through the inventory sink exactly as the handler does
+	// (handler_bin_picked_up.go), which is the write under test.
+	if _, _, err := eng.deltaSink().LeaveSeat(eng.db.DB, nodeID, processes.Leave{BinID: &bid}); err != nil {
 		t.Fatalf("clear active bin: %v", err)
 	}
 

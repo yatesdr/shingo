@@ -1,11 +1,12 @@
 // catid_holds_test.go — a counted stroke Shingo cannot place by the PLC's
-// part has its cart draw held in a ledger; its production record still ships.
+// part draws no cart, its draw row its record; its production record still
+// ships.
 package engine
 
 import (
-	"errors"
+	"encoding/json"
 	"fmt"
-	"sync"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 	"shingoedge/store"
 	"shingoedge/store/counters"
 	"shingoedge/store/processes"
-	"shingoedge/uop"
+	"shingoedge/store/stationlog"
 )
 
 // holdRig is attributeRig with A proven (1001 observed), the event handlers
@@ -49,7 +50,7 @@ func cartNode(t *testing.T, eng *Engine, pid, styleID int64, name, part, cartPar
 	testutil.MustNoErr(t, err, "claim "+name)
 	_, err = eng.db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "runtime "+name)
-	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, binPtr(bin), 40), "cart "+name)
+	testutil.MustNoErr(t, seatBind(eng.db, nodeID, &claimID, binPtr(bin), 40), "cart "+name)
 	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeLinesidePayload(nodeID, cartPart, true, "test"), "cart part "+name)
 	return nodeID
 }
@@ -63,11 +64,36 @@ func pinnedStyle(t *testing.T, eng *Engine, pid int64, name, catid string) int64
 	return id
 }
 
-func openHolds(t *testing.T, eng *Engine, pid int64) []store.CatidHold {
+// ledgerLine is one draw no cart took: its position ("cell" for the cell's
+// whole draw), its arm, the strokes' parts (Ledger, the wrong part, or Logged,
+// no cart of its part), the stroke's part and the PLC's part's place.
+type ledgerLine struct {
+	node string
+	kind protocol.StrokeKind
+	qty  int
+	part string
+	plc  protocol.PLCPart
+}
+
+// ledgerLines is every draw no cart took, oldest first.
+func ledgerLines(t *testing.T, db *store.DB) []ledgerLine {
 	t.Helper()
-	hs, err := eng.db.ListOpenCatidHolds(pid)
-	testutil.MustNoErr(t, err, "open holds")
-	return hs
+	var out []ledgerLine
+	for _, row := range logRows(t, db) {
+		if row.Kind != string(stationlog.KindDraw) {
+			continue
+		}
+		var d stationlog.Draw
+		testutil.MustNoErr(t, json.Unmarshal([]byte(row.Body), &d), "decode a draw")
+		if q := d.Out.Ledger + d.Out.Logged; q > 0 {
+			node := d.Node
+			if d.Seat == 0 {
+				node = "cell"
+			}
+			out = append(out, ledgerLine{node: node, kind: d.Out.Kind, qty: q, part: d.In.Part, plc: d.In.PLCPart})
+		}
+	}
+	return out
 }
 
 func hourlyUnder(t *testing.T, eng *Engine, pid, styleID int64) int64 {
@@ -95,8 +121,8 @@ func landOn(t *testing.T, eng *Engine, pid, from, to int64) int64 {
 
 // TestHold_HeldTickStillShipsUnderTodaysStyle: a stroke on a CATID no style
 // runs counts the hour under the running style, draws no cart and writes no
-// seat hold; its draw opens a hold, grown stroke by stroke. Before, the walk
-// charged it to the running style's seat.
+// seat hold; each stroke's draw is the cell's whole draw (seat 0), its draw
+// row its record. Before, the walk charged it to the running style's seat.
 func TestHold_HeldTickStillShipsUnderTodaysStyle(t *testing.T) {
 	t.Parallel()
 	eng, pid, a, _, pn := holdRig(t, "1007")
@@ -110,22 +136,18 @@ func TestHold_HeldTickStillShipsUnderTodaysStyle(t *testing.T) {
 	if rt := runtimeOf(t, eng, pn); rt.PendingUOPDelta != 0 || rt.RemainingUOPCached != 50 {
 		t.Errorf("seat after held strokes: pending %d, count %d, want 0 and 50", rt.PendingUOPDelta, rt.RemainingUOPCached)
 	}
-	hs := openHolds(t, eng, pid)
-	if len(hs) != 1 || hs[0].CATID != "1007" || hs[0].ProcessNodeID != 0 || hs[0].Qty != 4 || hs[0].Strokes != 2 || hs[0].Reason != holdReasonHeld {
-		t.Fatalf("holds = %+v, want one held draw of 4 over 2 strokes on 1007", hs)
-	}
-	// Info, not red (the strip): a share is a ledger row, a count
-	// a person clears; it was red while a landing was to clear it, and
-	// nothing lands it now.
-	if it, ok := healthKinds(t, eng, pid)[catidKindHeld]; !ok || it.Severity != CatidHealthInfo {
-		t.Errorf("health: %+v, want an info held item", it)
+	want := []ledgerLine{{"cell", protocol.StrokeWrongPart, 3, "", protocol.PLCPartUnplaced},
+		{"cell", protocol.StrokeWrongPart, 1, "", protocol.PLCPartUnplaced}}
+	if got := ledgerLines(t, eng.db); !slices.Equal(got, want) {
+		t.Fatalf("draws no cart took = %+v, want the cell's two held draws of 3 and 1", got)
 	}
 }
 
-// TestHold_OffPlanChargesMatchingCartsHoldsTheRest: a stroke on one other
-// style's part charges that style's carts of its part and holds its share at
-// the nodes whose cart is another part.
-func TestHold_OffPlanChargesMatchingCartsHoldsTheRest(t *testing.T) {
+// TestHold_OffPlanChargesNoCartHoldsEveryShare: a stroke on one other style's
+// part charges none of that style's carts, of its part or another, and its
+// share at each of its nodes is a draw row of the wrong part. Before, the
+// carts of its part were charged.
+func TestHold_OffPlanChargesNoCartHoldsEveryShare(t *testing.T) {
 	t.Parallel()
 	eng, pid, a, _, _ := holdRig(t, "1003")
 	s := pinnedStyle(t, eng, pid, "STYLE-S", "1003")
@@ -139,24 +161,18 @@ func TestHold_OffPlanChargesMatchingCartsHoldsTheRest(t *testing.T) {
 	if id := strokeAt(eng, pid, a, 2); id.Kind != plc.TickOffPlan || id.StyleID != s {
 		t.Fatalf("attribution = %+v, want off-plan on S", id)
 	}
-	for _, n := range same {
-		if got := runtimeOf(t, eng, n).RemainingUOPCached; got != 38 {
-			t.Errorf("S's cart of its part at node %d = %d, want 38", n, got)
-		}
-	}
-	for _, n := range other {
+	every := append(append([]int64{}, same...), other...)
+	for _, n := range every {
 		if got := runtimeOf(t, eng, n).RemainingUOPCached; got != 40 {
-			t.Errorf("the other part's cart at node %d = %d, want 40 (held)", n, got)
+			t.Errorf("S's cart at node %d = %d, want 40 (held)", n, got)
 		}
 	}
-	hs := openHolds(t, eng, pid)
-	if len(hs) != 2 {
-		t.Fatalf("holds = %+v, want the two other-part nodes' shares", hs)
+	var want []ledgerLine
+	for _, name := range []string{"S-SAME-0", "S-SAME-1", "S-SAME-2", "S-OTHER-0", "S-OTHER-1"} {
+		want = append(want, ledgerLine{name, protocol.StrokeWrongPart, 2, "PART-S", protocol.PLCPartOther})
 	}
-	for i, h := range hs {
-		if h.ProcessNodeID != other[i] || h.PayloadCode != "PART-S" || h.Qty != 2 || h.Reason != holdReasonOffPlan {
-			t.Errorf("hold %d = %+v, want node %d's share of 2 PART-S", i, h, other[i])
-		}
+	if got := ledgerLines(t, eng.db); !slices.Equal(got, want) {
+		t.Fatalf("draws no cart took = %+v, want the five nodes' shares of 2 PART-S", got)
 	}
 	if n := hourlyUnder(t, eng, pid, s); n != 2 {
 		t.Errorf("hourly under S = %d, want 2", n)
@@ -176,16 +192,16 @@ func TestHold_UnprovenActiveSetNeverHolds(t *testing.T) {
 	if id := strokeAt(eng, pid, a, 1); id.Kind != plc.TickToday || id.StyleID != a {
 		t.Fatalf("attribution = %+v, want today on A", id)
 	}
-	if hs := openHolds(t, eng, pid); len(hs) != 0 {
-		t.Errorf("holds = %+v, want none", hs)
+	if got := ledgerLines(t, eng.db); len(got) != 0 {
+		t.Errorf("draws no cart took = %+v, want none", got)
 	}
 	// And the 'no part' value: a -1 stroke is today's, never held.
 	setLive(cm, pid, "-1")
 	if id := strokeAt(eng, pid, a, 1); id.Kind != plc.TickToday {
 		t.Errorf("-1 attribution = %+v, want today", id)
 	}
-	if hs := openHolds(t, eng, pid); len(hs) != 0 {
-		t.Errorf("holds after -1 = %+v, want none", hs)
+	if got := ledgerLines(t, eng.db); len(got) != 0 {
+		t.Errorf("draws no cart took after -1 = %+v, want none", got)
 	}
 }
 
@@ -216,318 +232,21 @@ func TestHold_NeverWritesTheSeatHold(t *testing.T) {
 			t.Errorf("node %d seat hold = %d %q, want none", n, rt.PendingUOPDelta, rt.PendingUOPPayload)
 		}
 	}
-	if hs := openHolds(t, eng, pid); len(hs) != 2 || hs[1].ProcessNodeID != empty || hs[1].Qty != 3 {
-		t.Errorf("holds = %+v, want the held draw and the empty seat's off-plan share in the ledger", hs)
-	}
-}
-
-// TestHold_ChargeLatchesOnce: a person's Charge charges under the CATID's one
-// style, once; a second Charge or a Write off after it is refused and moves
-// nothing.
-func TestHold_ChargeLatchesOnce(t *testing.T) {
-	t.Parallel()
-	eng, pid, a, _, _ := holdRig(t, "1003")
-	strokeAt(eng, pid, a, 2)
-	c := pinnedStyle(t, eng, pid, "STYLE-C", "1003")
-	cNode := cartNode(t, eng, pid, c, "C-NODE", "PART-C", "PART-C", 9804)
-	id := mustOneHold(t, eng.db, pid).ID
-	p, err := eng.PreviewCatidHold(id)
-	testutil.MustNoErr(t, err, "preview")
-	if p.Refusal != "" || p.StyleID != c || len(p.Rows) != 1 || p.Rows[0].BinID != 9804 || p.Rows[0].Qty != 2 {
-		t.Fatalf("preview = %+v, want C, the one cart, 2", p)
-	}
-	testutil.MustNoErr(t, eng.ChargeCatidHold(id, "engineer"), "charge")
-	if err := eng.ChargeCatidHold(id, "engineer"); !errors.Is(err, ErrHoldResolved) {
-		t.Errorf("second charge = %v, want ErrHoldResolved", err)
-	}
-	if err := eng.WriteOffCatidHold(id, "engineer"); !errors.Is(err, ErrHoldResolved) {
-		t.Errorf("write-off after a charge = %v, want ErrHoldResolved", err)
-	}
-	if got := runtimeOf(t, eng, cNode).RemainingUOPCached; got != 38 {
-		t.Errorf("C's cart = %d, want 38: charged once", got)
-	}
-	h, err := eng.db.GetCatidHold(id)
-	testutil.MustNoErr(t, err, "hold")
-	if h.Resolution != holdCharged || h.ResolvedBy != "engineer" {
-		t.Errorf("hold = %+v, want charged by engineer", h)
-	}
-}
-
-// TestHold_WriteOffChargesNothing: the Write off closes the hold and draws
-// from no cart.
-func TestHold_WriteOffChargesNothing(t *testing.T) {
-	t.Parallel()
-	eng, pid, a, _, _ := holdRig(t, "1003")
-	strokeAt(eng, pid, a, 2)
-	c := pinnedStyle(t, eng, pid, "STYLE-C", "1003")
-	cNode := cartNode(t, eng, pid, c, "C-NODE", "PART-C", "PART-C", 9805)
-	id := mustOneHold(t, eng.db, pid).ID
-	testutil.MustNoErr(t, eng.WriteOffCatidHold(id, "engineer"), "write off")
-	if got := runtimeOf(t, eng, cNode).RemainingUOPCached; got != 40 {
-		t.Errorf("C's cart = %d, want 40", got)
-	}
-	h, err := eng.db.GetCatidHold(id)
-	testutil.MustNoErr(t, err, "hold")
-	if h == nil || h.Resolution != holdWrittenOff {
-		t.Errorf("hold = %+v, want written off", h)
-	}
-}
-
-// TestHold_ChargeRefusedOntoAWrongPartCarrier: a Charge never draws a cart of
-// another part; the preview names it and the hold stays open.
-func TestHold_ChargeRefusedOntoAWrongPartCarrier(t *testing.T) {
-	t.Parallel()
-	eng, pid, a, _, _ := holdRig(t, "1003")
-	s := pinnedStyle(t, eng, pid, "STYLE-S", "1003")
-	n := cartNode(t, eng, pid, s, "S-OTHER", "PART-S", "PART-A", 9901)
-	strokeAt(eng, pid, a, 2)
-	hs := openHolds(t, eng, pid)
-	if len(hs) != 1 {
-		t.Fatalf("holds = %+v, want the share at S-OTHER", hs)
-	}
-	p, err := eng.PreviewCatidHold(hs[0].ID)
-	testutil.MustNoErr(t, err, "preview")
-	if p.Refusal == "" || len(p.Rows) != 1 || !p.Rows[0].WrongPart || p.Rows[0].CarrierPart != "PART-A" {
-		t.Errorf("preview = %+v, want a refusal naming the PART-A cart", p)
-	}
-	if err := eng.ChargeCatidHold(hs[0].ID, "engineer"); err == nil {
-		t.Error("charge onto another part's cart succeeded")
-	}
-	if got := runtimeOf(t, eng, n).RemainingUOPCached; got != 40 {
-		t.Errorf("the cart = %d, want 40", got)
-	}
-	if len(openHolds(t, eng, pid)) != 1 {
-		t.Error("a refused Charge closed the hold")
-	}
-}
-
-// TestHold_ChargeRefusedOnAnUnmappedOrSharedCATID: the Charge is under the
-// one style that runs the CATID; none or several is a refusal.
-func TestHold_ChargeRefusedOnAnUnmappedOrSharedCATID(t *testing.T) {
-	t.Parallel()
-	eng, pid, a, _, _ := holdRig(t, "1003")
-	strokeAt(eng, pid, a, 1)
-	id := mustOneHold(t, eng.db, pid).ID
-	if err := eng.ChargeCatidHold(id, "engineer"); err == nil {
-		t.Error("charge of an unmapped CATID succeeded")
-	}
-	pinnedStyle(t, eng, pid, "STYLE-C", "1003")
-	pinnedStyle(t, eng, pid, "STYLE-D", "1003")
-	if err := eng.ChargeCatidHold(id, "engineer"); err == nil {
-		t.Error("charge of a CATID two styles run succeeded")
-	}
-	if len(openHolds(t, eng, pid)) != 1 {
-		t.Error("a refused Charge closed the hold")
-	}
-}
-
-// TestHold_ReleaseNeverReemitsTheDelta: a release charges carts through the
-// walk; no counter delta is emitted, so the hour, the snapshot rows and Core
-// see the stroke once.
-func TestHold_ReleaseNeverReemitsTheDelta(t *testing.T) {
-	t.Parallel()
-	eng, pid, a, _, _ := holdRig(t, "1003")
-	strokeAt(eng, pid, a, 2)
-	c := pinnedStyle(t, eng, pid, "STYLE-C", "1003")
-	cartNode(t, eng, pid, c, "C-NODE", "PART-C", "PART-C", 9806)
-	deltas := 0
-	eng.Events.SubscribeTypes(func(Event) { deltas++ }, EventCounterDelta)
-	testutil.MustNoErr(t, eng.ChargeCatidHold(mustOneHold(t, eng.db, pid).ID, "engineer"), "charge")
-	if deltas != 0 {
-		t.Errorf("the charge emitted %d counter deltas, want 0", deltas)
-	}
-	if n := hourlyUnder(t, eng, pid, c); n != 0 {
-		t.Errorf("hourly under C = %d, want 0: the stroke was counted under A when it was made", n)
-	}
-}
-
-// TestHold_AResolvedHoldTakesNoMoreStrokes: a stroke after a release opens a
-// new hold; the released row is the record of what was released.
-func TestHold_AResolvedHoldTakesNoMoreStrokes(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	pid, err := db.CreateProcess("HOLD-PROC", "", "", "", false)
-	testutil.MustNoErr(t, err, "process")
-	opened, err := db.HoldCatidDraw(pid, "1003", 0, "", holdReasonHeld, 2, time.Now())
-	testutil.MustNoErr(t, err, "hold")
-	if !opened {
-		t.Error("the first stroke did not report opening the hold")
-	}
-	first := mustOneHold(t, db, pid)
-	qty, ok, err := db.ResolveCatidHold(first.ID, holdWrittenOff, "engineer", time.Now())
-	testutil.MustNoErr(t, err, "resolve")
-	if !ok || qty != 2 {
-		t.Fatalf("resolve = %d, %t; want the 2 it latched", qty, ok)
-	}
-	_, ok, err = db.ResolveCatidHold(first.ID, holdCharged, "engineer", time.Now())
-	testutil.MustNoErr(t, err, "second resolve")
-	if ok {
-		t.Error("a second resolve wrote")
-	}
-	opened, err = db.HoldCatidDraw(pid, "1003", 0, "", holdReasonHeld, 5, time.Now())
-	testutil.MustNoErr(t, err, "stroke after")
-	if !opened {
-		t.Error("the stroke after the release did not open a new hold")
-	}
-	if h := mustOneHold(t, db, pid); h.ID == first.ID || h.Qty != 5 {
-		t.Errorf("open hold = %+v, want a new one of 5", h)
-	}
-	released, err := db.GetCatidHold(first.ID)
-	testutil.MustNoErr(t, err, "released row")
-	if released.Qty != 2 || released.Resolution != holdWrittenOff {
-		t.Errorf("released row = %+v, want 2, written off", released)
-	}
-}
-
-// TestHold_ChargeWalkNeverDrawsAWrongPartCart: the release's walk reads each
-// cart itself: a cart of another part bound since the preview read it is not
-// charged, and its share stays open. Before, the walk charged whatever cart
-// was bound.
-func TestHold_ChargeWalkNeverDrawsAWrongPartCart(t *testing.T) {
-	t.Parallel()
-	eng, pid, _, b, _ := holdRig(t, "1001")
-	n := cartNode(t, eng, pid, b, "B-NODE", "PART-B", "PART-B", 9751)
-	_, err := eng.db.HoldCatidDraw(pid, "1002", 0, "", holdReasonHeld, 2, time.Now())
-	testutil.MustNoErr(t, err, "a held draw on 1002")
-	h := mustOneHold(t, eng.db, pid)
-	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeLinesidePayload(n, "PART-A", true, "test"), "another part's cart")
-	eng.chargeHold(&h, b)
-	if got := runtimeOf(t, eng, n).RemainingUOPCached; got != 40 {
-		t.Errorf("the other part's cart = %d, want 40", got)
-	}
-	shares := 0
-	for _, o := range openHolds(t, eng, pid) {
-		if o.ProcessNodeID == n && o.Qty == 2 && o.PayloadCode == "PART-B" {
-			shares++
-		}
-	}
-	if shares != 1 {
-		t.Errorf("open holds = %+v, want the share of 2 at B-NODE left for a person", openHolds(t, eng, pid))
-	}
-}
-
-// offPlanShareAt takes one off-plan stroke of 2 on 1003, S's part, with S's
-// position X holding another part's cart: one share at X. Returns the share.
-func offPlanShareAt(t *testing.T, eng *Engine, pid, a int64) (s, x int64, share store.CatidHold) {
-	t.Helper()
-	s = pinnedStyle(t, eng, pid, "STYLE-S", "1003")
-	x = cartNode(t, eng, pid, s, "S-OTHER", "PART-S", "PART-A", 9761)
-	if id := strokeAt(eng, pid, a, 2); id.Kind != plc.TickOffPlan {
-		t.Fatalf("attribution = %+v, want off-plan", id)
-	}
-	share = mustOneHold(t, eng.db, pid)
-	if share.ProcessNodeID != x {
-		t.Fatalf("hold = %+v, want the share at S-OTHER", share)
-	}
-	return s, x, share
-}
-
-// TestHold_ShareTheChargeStyleDoesNotClaimStaysOpen: the CATID's share was
-// taken at S's position; the CATID is then pinned to C, which does not claim
-// it. The preview refuses naming the position, the Charge is refused and a
-// landing on C leaves the share open. Before, both resolved it with nothing
-// drawn.
-func TestHold_ShareTheChargeStyleDoesNotClaimStaysOpen(t *testing.T) {
-	t.Parallel()
-	eng, pid, a, _, _ := holdRig(t, "1003")
-	s, _, share := offPlanShareAt(t, eng, pid, a)
-	testutil.MustNoErr(t, eng.db.SetStyleExpectedCATID(s, ""), "unpin S")
-	c := pinnedStyle(t, eng, pid, "STYLE-C", "1003")
-	cartNode(t, eng, pid, c, "C-NODE", "PART-C", "PART-C", 9762)
-	p, err := eng.PreviewCatidHold(share.ID)
-	testutil.MustNoErr(t, err, "preview")
-	if p.Refusal == "" {
-		t.Errorf("preview = %+v, want a refusal naming the position C does not claim", p)
-	}
-	if err := eng.ChargeCatidHold(share.ID, "engineer"); err == nil {
-		t.Error("a Charge drawing nothing succeeded")
-	}
-	landOn(t, eng, pid, a, c)
-	h, err := eng.db.GetCatidHold(share.ID)
-	testutil.MustNoErr(t, err, "hold")
-	if h.ResolvedAt != nil {
-		t.Errorf("hold = %+v, want it open: nothing landed", h)
-	}
-}
-
-// TestHold_ShareAtADeletedPositionIsRefused: a share whose position was
-// deleted is refused in the preview and by the Charge; Write off is the way
-// out. Before, the preview showed nothing and the Charge resolved it with
-// nothing drawn.
-func TestHold_ShareAtADeletedPositionIsRefused(t *testing.T) {
-	t.Parallel()
-	eng, pid, a, _, _ := holdRig(t, "1003")
-	_, x, share := offPlanShareAt(t, eng, pid, a)
-	testutil.MustNoErr(t, eng.db.DeleteProcessNode(x), "delete the position")
-	p, err := eng.PreviewCatidHold(share.ID)
-	testutil.MustNoErr(t, err, "preview")
-	if p.Refusal == "" {
-		t.Errorf("preview = %+v, want a refusal naming the deleted position", p)
-	}
-	if err := eng.ChargeCatidHold(share.ID, "engineer"); err == nil {
-		t.Error("a Charge of a deleted position's share succeeded")
-	}
-	if len(openHolds(t, eng, pid)) != 1 {
-		t.Error("a refused Charge closed the hold")
-	}
-}
-
-// strokeOnConsume is the test's counter sink with one stroke's draw arriving
-// the first time a walk charges a cart: a poll stroke landing between a
-// release's read of a hold and its latch.
-type strokeOnConsume struct {
-	*fakeDeltaSink
-	once   sync.Once
-	stroke func()
-}
-
-func (s *strokeOnConsume) Consumed(ev uop.TickEvent) error {
-	s.once.Do(s.stroke)
-	return s.fakeDeltaSink.Consumed(ev)
-}
-
-// TestHold_ReleaseChargesWhatItLatched: two holds a person Charges in turn; a
-// stroke grows the second while the first is charged, after the Charge's
-// preview read it. The second is charged the quantity its latch resolved, and
-// the stroke's own draw opens a row of its own.
-func TestHold_ReleaseChargesWhatItLatched(t *testing.T) {
-	t.Parallel()
-	eng, pid, _, _, _ := holdRig(t, "1003")
-	c := pinnedStyle(t, eng, pid, "STYLE-C", "1003,1004")
-	cNode := cartNode(t, eng, pid, c, "C-NODE", "PART-C", "PART-C", 9781)
-	at := time.Now().Add(-time.Minute)
-	for _, v := range []string{"1003", "1004"} {
-		_, err := eng.db.HoldCatidDraw(pid, v, 0, "", holdReasonHeld, 2, at)
-		testutil.MustNoErr(t, err, "hold "+v)
-	}
-	holds := openHolds(t, eng, pid)
-	eng.SetInventoryDeltaSink(&strokeOnConsume{fakeDeltaSink: eng.deltaSink().(*fakeDeltaSink), stroke: func() {
-		_, err := eng.db.HoldCatidDraw(pid, "1004", 0, "", holdReasonHeld, 2, time.Now())
-		testutil.MustNoErr(t, err, "a stroke on 1004")
-	}})
-	var resolved int64
-	for _, h := range holds {
-		testutil.MustNoErr(t, eng.ChargeCatidHold(h.ID, "engineer"), "a person's Charge")
-		got, err := eng.db.GetCatidHold(h.ID)
-		testutil.MustNoErr(t, err, "hold")
-		if got.ResolvedAt == nil {
-			t.Fatalf("hold %+v was not released", got)
-		}
-		resolved += got.Qty
-	}
-	if got := runtimeOf(t, eng, cNode).RemainingUOPCached; got != 40-int(resolved) {
-		t.Errorf("C's cart = %d, want %d: every resolved unit charged", got, 40-int(resolved))
+	want := []ledgerLine{{"cell", protocol.StrokeWrongPart, 2, "", protocol.PLCPartUnplaced},
+		{"S-EMPTY", protocol.StrokeWrongPart, 3, "PART-S", protocol.PLCPartOther}}
+	if got := ledgerLines(t, eng.db); !slices.Equal(got, want) {
+		t.Errorf("draws no cart took = %+v, want the held draw and the empty seat's off-plan share", got)
 	}
 }
 
 // TestHold_OffPlanStrokeAtAnABPairHoldsOneShare: an off-plan stroke at an A/B
-// pair whose carts are not its style's part holds one share, the lit side's:
+// pair whose carts are not its style's part draws one share, the lit side's:
 // the dark side is skipped first, as for any stroke. Before, both sides held
 // one.
 func TestHold_OffPlanStrokeAtAnABPairHoldsOneShare(t *testing.T) {
 	t.Parallel()
 	r := newPairRig(t)
-	lit := r.consume("O-A", "O-B", protocol.SwapModeSequential, true)
+	r.consume("O-A", "O-B", protocol.SwapModeSequential, true)
 	r.consume("O-B", "O-A", protocol.SwapModeSequential, false)
 	s, err := r.db.CreateStyle("OFF-STYLE", "", r.pid)
 	testutil.MustNoErr(t, err, "style")
@@ -538,17 +257,197 @@ func TestHold_OffPlanStrokeAtAnABPairHoldsOneShare(t *testing.T) {
 		testutil.MustNoErr(t, err, "claim "+side[0])
 	}
 	r.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: r.pid, StyleID: s, Delta: 2, CATID: "1003", Kind: plc.TickOffPlan})
-	if hs := openHolds(t, r.eng, r.pid); len(hs) != 1 || hs[0].ProcessNodeID != lit || hs[0].Qty != 2 {
-		t.Errorf("holds = %+v, want one share of 2 at the lit side", hs)
+	want := []ledgerLine{{"O-A", protocol.StrokeWrongPart, 2, "PART-S", protocol.PLCPartOther}}
+	if got := ledgerLines(t, r.db); !slices.Equal(got, want) {
+		t.Errorf("draws no cart took = %+v, want one share of 2 at the lit side", got)
 	}
 }
 
-func mustOneHold(t *testing.T, db *store.DB, pid int64) store.CatidHold {
+// wrongPartBands are the strokes the wrong-part pins take, 1, 5, 10, 25 and
+// 50% of the pack (100) of the position they take them at.
+var wrongPartBands = []int64{1, 5, 10, 25, 50}
+
+// emptyNode adds a consume position the style claims for part, pack 100,
+// with the claim's seat and no cart.
+func emptyNode(t *testing.T, eng *Engine, pid, styleID int64, name, part string) int64 {
 	t.Helper()
-	hs, err := db.ListOpenCatidHolds(pid)
-	testutil.MustNoErr(t, err, "holds")
-	if len(hs) != 1 {
-		t.Fatalf("open holds = %+v, want one", hs)
+	nodeID, err := eng.db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: name, Code: name, Name: name, Enabled: true})
+	testutil.MustNoErr(t, err, "node "+name)
+	claimID, err := upsertClaimRetiredMode(eng.db, processes.NodeClaimInput{StyleID: styleID, CoreNodeName: name, Role: "consume",
+		SwapMode: "simple", PayloadCode: part, UOPCapacity: 100, InboundSource: "SRC"})
+	testutil.MustNoErr(t, err, "claim "+name)
+	_, err = eng.db.EnsureProcessNodeRuntime(nodeID)
+	testutil.MustNoErr(t, err, "runtime "+name)
+	testutil.MustNoErr(t, seatBind(eng.db, nodeID, &claimID, nil, 0), "an empty seat "+name)
+	return nodeID
+}
+
+// TestNoCart_AStrokeOnASeatChangedSinceItsReadReReadsIt: a consume stroke read
+// the seat empty, and a cart of its part landed before the count wrote it. The
+// no-cart write refuses the changed seat (processes.SeatStillAsRead), and the
+// stroke re-reads it and charges the cart that stands there now: one charged
+// draw, no no-cart draw.
+func TestNoCart_AStrokeOnASeatChangedSinceItsReadReReadsIt(t *testing.T) {
+	t.Parallel()
+	eng, pid, a, _, _ := holdRig(t, "1001")
+	nodeID := emptyNode(t, eng, pid, a, "NC-RACE", "PART-A")
+	node, err := eng.db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "node")
+	claim, err := eng.db.GetStyleNodeClaimByNode(a, "NC-RACE")
+	testutil.MustNoErr(t, err, "claim")
+	stale := runtimeOf(t, eng, nodeID)
+	testutil.MustNoErr(t, seatBind(eng.db, nodeID, &claim.ID, binPtr(9981), 40), "a cart lands")
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-A", true, "landing"), "its part")
+
+	var charged int
+	testutil.MustNoErr(t, eng.inCountTx(func() error {
+		_, charged = eng.chargeOrLog(node, stale, claim, tickScope{processID: pid, styleID: a}, 2)
+		return nil
+	}), "the count")
+	if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; charged != 2 || got != 38 {
+		t.Errorf("charged %d, cart %d; want 2 and 38: the stroke re-reads the seat and charges the cart there", charged, got)
 	}
-	return hs[0]
+	if got := ledgerLines(t, eng.db); len(got) != 0 {
+		t.Errorf("draws no cart took = %+v, want none: a cart stood there when the stroke was written", got)
+	}
+}
+
+// drawsAt is the log's draws at the seat of node, oldest first.
+func drawsAt(t *testing.T, db *store.DB, node int64) []stationlog.Draw {
+	t.Helper()
+	var out []stationlog.Draw
+	for _, row := range logRows(t, db) {
+		if row.Kind != string(stationlog.KindDraw) {
+			continue
+		}
+		var d stationlog.Draw
+		testutil.MustNoErr(t, json.Unmarshal([]byte(row.Body), &d), "decode a draw")
+		if d.Seat == node {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// drawnAt is the strokes no cart took at the position, as its draw rows record
+// them: each draw's Logged (no cart of its part) and Ledger (the wrong part).
+func drawnAt(t *testing.T, db *store.DB, node int64) int64 {
+	t.Helper()
+	n := int64(0)
+	for _, d := range drawsAt(t, db, node) {
+		n += int64(d.Out.Logged + d.Out.Ledger)
+	}
+	return n
+}
+
+// seatDrawn is a position's cart, hold and logged strokes, the last read from
+// its draw rows (drawnAt).
+func seatDrawn(t *testing.T, eng *Engine, nodeID int64) seat55 {
+	t.Helper()
+	rt := runtimeOf(t, eng, nodeID)
+	return seat55{cart: rt.RemainingUOPCached, hold: rt.PendingUOPDelta, logged: drawnAt(t, eng.db, nodeID)}
+}
+
+// wantWrongPartRecord fails unless the seat's one draw is n strokes of part,
+// the PLC's part there, with the outcome wrong part and no cart charged, and
+// no other draw went uncharged.
+func wantWrongPartRecord(t *testing.T, eng *Engine, node int64, part string, n int64) {
+	t.Helper()
+	ds := drawsAt(t, eng.db, node)
+	if len(ds) != 1 {
+		t.Fatalf("%d strokes: %d draws at the seat, want 1: %+v", n, len(ds), ds)
+	}
+	d := ds[0]
+	if d.In.Part != part || d.In.PLCPart != protocol.PLCPartOther || d.Out.Kind != protocol.StrokeWrongPart ||
+		int64(d.Out.Ledger) != n || d.Out.Charge != 0 {
+		t.Errorf("%d strokes: draw in %+v out %+v, want %d of %s, the PLC's part, wrong part, no cart charged",
+			n, d.In, d.Out, n, part)
+	}
+	if got := ledgerLines(t, eng.db); len(got) != 1 {
+		t.Errorf("%d strokes: draws no cart took = %+v, want the seat's one", n, got)
+	}
+}
+
+// TestWrongPart_NoCartIsRecordedUnderThePLCsPart: an off-plan stroke at a
+// position the PLC's style claims, with no cart there, charges no cart and is
+// recorded under the PLC's part: the draw names the part with the outcome
+// wrong part, and the hour's row is the PLC's style's, not the running
+// style's.
+func TestWrongPart_NoCartIsRecordedUnderThePLCsPart(t *testing.T) {
+	t.Parallel()
+	for _, n := range wrongPartBands {
+		eng, pid, a, _, _ := holdRig(t, "1003")
+		s := pinnedStyle(t, eng, pid, "STYLE-S", "1003")
+		node := emptyNode(t, eng, pid, s, "S-EMPTY", "PART-S")
+		if id := strokeAt(eng, pid, a, n); id.Kind != plc.TickOffPlan || id.StyleID != s {
+			t.Fatalf("%d strokes: attribution = %+v, want off-plan on S", n, id)
+		}
+		if rt := runtimeOf(t, eng, node); rt.ActiveBinID != nil || rt.RemainingUOPCached != 0 || rt.PendingUOPDelta != 0 {
+			t.Errorf("%d strokes: the seat %+v, want no cart, no count and no seat hold", n, rt)
+		}
+		wantWrongPartRecord(t, eng, node, "PART-S", n)
+		if got, gotA := hourlyUnder(t, eng, pid, s), hourlyUnder(t, eng, pid, a); got != n || gotA != 0 {
+			t.Errorf("%d strokes: hourly under S %d and under A %d, want %d and 0", n, got, gotA, n)
+		}
+	}
+}
+
+// TestWrongPart_ACartAtTheSeatIsNotCharged: an off-plan stroke at a position
+// the PLC's style claims, with a cart of its part there, charges no cart and is
+// recorded under the PLC's part, as with none: the cart keeps its count, the
+// draw names the part with the outcome wrong part, and the hour's row is the
+// PLC's style's. Before, the cart was charged: a guess at which cart the PLC
+// draws while another style's part runs.
+func TestWrongPart_ACartAtTheSeatIsNotCharged(t *testing.T) {
+	t.Parallel()
+	for _, n := range wrongPartBands {
+		eng, pid, a, _, _ := holdRig(t, "1003")
+		s := pinnedStyle(t, eng, pid, "STYLE-S", "1003")
+		node := cartNode(t, eng, pid, s, "S-CART", "PART-S", "PART-S", 9801)
+		if id := strokeAt(eng, pid, a, n); id.Kind != plc.TickOffPlan || id.StyleID != s {
+			t.Fatalf("%d strokes: attribution = %+v, want off-plan on S", n, id)
+		}
+		if got := runtimeOf(t, eng, node).RemainingUOPCached; got != 40 {
+			t.Errorf("%d strokes: the cart of the PLC's part = %d, want 40: no cart is charged by guess", n, got)
+		}
+		wantWrongPartRecord(t, eng, node, "PART-S", n)
+		if got, gotA := hourlyUnder(t, eng, pid, s), hourlyUnder(t, eng, pid, a); got != n || gotA != 0 {
+			t.Errorf("%d strokes: hourly under S %d and under A %d, want %d and 0", n, got, gotA, n)
+		}
+	}
+}
+
+// TestWrongPart_ACommonPositionsCartIsCharged: an off-plan stroke at a position
+// whose claim names the same part under the running style and the PLC's style
+// charges the cart of that part there, as a planned stroke would: the part
+// drawn there is not in doubt whichever style the PLC runs, so the charge is
+// no guess. The cart counts down, the draw is charged, no draw goes
+// uncharged, and the hour's row is the PLC's style's.
+func TestWrongPart_ACommonPositionsCartIsCharged(t *testing.T) {
+	t.Parallel()
+	for _, n := range wrongPartBands {
+		eng, pid, a, _, _ := holdRig(t, "1003")
+		s := pinnedStyle(t, eng, pid, "STYLE-S", "1003")
+		node := cartNode(t, eng, pid, s, "COMMON", "PART-C", "PART-C", 9901)
+		_, err := upsertClaimRetiredMode(eng.db, processes.NodeClaimInput{StyleID: a, CoreNodeName: "COMMON", Role: "consume",
+			SwapMode: "simple", PayloadCode: "PART-C", UOPCapacity: 100, InboundSource: "SRC"})
+		testutil.MustNoErr(t, err, "A's claim of the common part")
+		if id := strokeAt(eng, pid, a, n); id.Kind != plc.TickOffPlan || id.StyleID != s {
+			t.Fatalf("%d strokes: attribution = %+v, want off-plan on S", n, id)
+		}
+		if got := int64(runtimeOf(t, eng, node).RemainingUOPCached); got != 40-n {
+			t.Errorf("%d strokes: the common position's cart = %d, want %d: its part is drawn there either way", n, got, 40-n)
+		}
+		if got := ledgerLines(t, eng.db); len(got) != 0 {
+			t.Errorf("%d strokes: draws no cart took = %+v, want none", n, got)
+		}
+		ds := drawsAt(t, eng.db, node)
+		if len(ds) != 1 || ds[0].In.Part != "PART-C" || ds[0].Out.Kind != protocol.StrokeCharged ||
+			int64(ds[0].Out.Charge) != n || ds[0].Out.Ledger != 0 {
+			t.Errorf("%d strokes: draws %+v, want one charging %d of PART-C to the cart", n, ds, n)
+		}
+		if got := hourlyUnder(t, eng, pid, s); got != n {
+			t.Errorf("%d strokes: hourly under S %d, want %d", n, got, n)
+		}
+	}
 }

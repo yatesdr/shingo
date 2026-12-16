@@ -1221,7 +1221,7 @@ func pinRedirect(t *testing.T) *pinRig {
 func pinMaintenanceDoor(t *testing.T) *pinRig {
 	db := testDB(t)
 	r := newPinSim(t, db)
-	if _, err := r.eng.dispatchMaintenance("AMR-C1", "KNIFE-1", time.Now()); err != nil {
+	if _, err := r.eng.dispatchMaintenance("AMR-C1", "KNIFE-1"); err != nil {
 		t.Fatalf("send the call-over order: %v", err)
 	}
 	ids := r.sim.VendorOrderIDs()

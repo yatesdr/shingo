@@ -317,20 +317,43 @@ func SetDisplayName(db *sql.DB, uid, displayName string) (bool, error) {
 // read back by the same statement so the ack names the station with no second
 // read ("" when it has none). UPDATE only: found is false, and nothing is
 // written, when no station carries the uid; the caller answers with
-// edge.register_request. lag (the production tick shipper's backlog) and
-// clockOffsetMS (the Edge's clock minus Core's) ride the same statement; a nil
-// Pending or offset leaves the stored reading alone.
+// edge.register_request. clockOffsetMS (nil leaves the stored reading),
+// placedSeqHigh (kept in placed_seq_high when above it; 0
+// leaves it) and the log (lb; nil, none named, sets its columns NULL) ride
+// the same statement. log_stood_acks counts the acks running at which the
+// Edge's era and the era and applied row recorded (LogBeat) stayed, with rows
+// unapplied: above the applied row, or the Edge in another era; 0 with none.
 // PIN: TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing
-func UpdateHeartbeat(db *sql.DB, uid, timezone string, lag TickLag, clockOffsetMS *int64) (displayName string, found bool, err error) {
+// PIN: TestLogHeartbeat_RowsNotArrivingCountsTheAcksTheOldestRowStood
+// PIN: TestHeartbeat_AStampPastTheSequenceMovesItUp
+func UpdateHeartbeat(db *sql.DB, uid, timezone string, clockOffsetMS *int64, placedSeqHigh int64,
+	lb *LogBeat) (displayName string, found bool, err error) {
+	var era, head, coreEra, applied *int64
+	if lb != nil {
+		era, head = &lb.Era, &lb.Head
+		if lb.Answered {
+			coreEra, applied = &lb.CoreEra, &lb.Applied
+		}
+	}
 	err = db.QueryRow(`
 		UPDATE edge_registry SET last_heartbeat = NOW(), status = 'active', timezone = $2,
-			tick_pending              = COALESCE($3, tick_pending),
-			tick_oldest_unsent_age_ms = COALESCE($4, tick_oldest_unsent_age_ms),
-			tick_reported_at          = CASE WHEN $3::BIGINT IS NULL THEN tick_reported_at ELSE NOW() END,
-			clock_offset_ms           = COALESCE($5, clock_offset_ms)
+			clock_offset_ms           = COALESCE($3, clock_offset_ms),
+			placed_seq_high           = CASE WHEN $8::BIGINT > 0
+				THEN GREATEST(COALESCE(placed_seq_high, 0), $8::BIGINT) ELSE placed_seq_high END,
+			log_era                   = $4::BIGINT,
+			log_head                  = $5::BIGINT,
+			log_core_era              = CASE WHEN $4::BIGINT IS NULL THEN NULL ELSE COALESCE($6::BIGINT, log_core_era) END,
+			log_applied               = CASE WHEN $4::BIGINT IS NULL THEN NULL ELSE COALESCE($7::BIGINT, log_applied) END,
+			log_stood_acks            = CASE
+				WHEN $4::BIGINT IS NULL THEN 0
+				WHEN $6::BIGINT IS NULL THEN log_stood_acks
+				WHEN $4::BIGINT = $6::BIGINT AND $5::BIGINT <= $7::BIGINT THEN 0
+				WHEN log_stood_acks > 0 AND log_era = $4::BIGINT AND log_core_era = $6::BIGINT
+					AND log_applied = $7::BIGINT THEN log_stood_acks + 1
+				ELSE 1 END
 		WHERE station_uid = $1
 		RETURNING display_name
-	`, uid, timezone, lag.Pending, lag.OldestUnsentAgeMS, clockOffsetMS).Scan(&displayName)
+	`, uid, timezone, clockOffsetMS, era, head, coreEra, applied, placedSeqHigh).Scan(&displayName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -340,20 +363,27 @@ func UpdateHeartbeat(db *sql.DB, uid, timezone string, lag TickLag, clockOffsetM
 	return displayName, true, nil
 }
 
-// AddTickRejected adds n to a station's count of production ticks Core could
-// not store (edge_registry.tick_rejected); the caller runs it for a page of
-// ticks with a refusal in it. A station with no registry row counts nowhere,
-// and the caller's per-tick log line is the record then.
-func AddTickRejected(db *sql.DB, uid string, n int) error {
-	_, err := db.Exec(`UPDATE edge_registry SET tick_rejected = tick_rejected + $2 WHERE station_uid = $1`, uid, n)
-	return err
+// LogBeat is a station's log on its heartbeat (the Edge's era and head) and
+// Core's answer on the ack, for UpdateHeartbeat: CoreEra and Applied are
+// Core's era and applied row, or, while Core holds the Edge's era open below
+// its own, that era and the row Core applied there. Answered false is a
+// heartbeat Core could not answer: the Edge's era and head are written, and
+// Core's answer and the count stay.
+// PIN: TestLogHeartbeat_AnEdgeBelowCoresEraShipsThere
+type LogBeat struct {
+	Era, Head        int64
+	Answered         bool
+	CoreEra, Applied int64
 }
 
-// TickLag is the production tick shipper's lag an edge reports on its
-// heartbeat. Both nil means the heartbeat carried no report.
-type TickLag struct {
-	Pending           *int64
-	OldestUnsentAgeMS *int64
+// HighestPlacedSeq is the highest placement stamp any station's heartbeat has
+// named (edge_registry.placed_seq_high), 0 for none. One statement.
+func HighestPlacedSeq(db *sql.DB) (int64, error) {
+	var high int64
+	if err := db.QueryRow(`SELECT COALESCE(max(placed_seq_high), 0) FROM edge_registry`).Scan(&high); err != nil {
+		return 0, fmt.Errorf("read the stations' highest told placement stamp: %w", err)
+	}
+	return high, nil
 }
 
 const edgeColumns = `id, station_uid, display_name, hostname, version,
@@ -361,8 +391,8 @@ const edgeColumns = `id, station_uid, display_name, hostname, version,
 	       bound_hostname, bound_instance, prev_instance, bound_at, claimed_at,
 	       conflict_hostname, conflict_count, conflict_at,
 	       timezone,
-	       tick_pending, tick_oldest_unsent_age_ms, tick_reported_at, tick_rejected,
-	       schema_version, clock_offset_ms`
+	       schema_version, clock_offset_ms,
+	       log_era, log_head, log_core_era, log_applied, log_stood_acks`
 
 func scanEdge(sc interface{ Scan(...any) error }) (Edge, error) {
 	var e Edge
@@ -371,8 +401,8 @@ func scanEdge(sc interface{ Scan(...any) error }) (Edge, error) {
 		&e.BoundHostname, &e.BoundInstance, &e.PrevInstance, &e.BoundAt, &e.ClaimedAt,
 		&e.ConflictHostname, &e.ConflictCount, &e.ConflictAt,
 		&e.Timezone,
-		&e.TickPending, &e.TickOldestUnsentAgeMS, &e.TickReportedAt, &e.TickRejected,
-		&e.SchemaVersion, &e.ClockOffsetMS)
+		&e.SchemaVersion, &e.ClockOffsetMS,
+		&e.LogEra, &e.LogHead, &e.LogCoreEra, &e.LogApplied, &e.LogStoodAcks)
 	return e, err
 }
 

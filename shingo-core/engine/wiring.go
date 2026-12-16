@@ -375,7 +375,7 @@ func (e *Engine) wireEventHandlers() {
 	// bin to _TRANSIT frees its source slot, which can unblock a queued order
 	// that drops there, without waiting for the lifting order to complete.
 	e.Events.SubscribeTypes(triggerFulfillment, EventBinEnteredTransit)
-	// NOTE: a sixth trigger — EventBlockCompleted — is deliberately registered
+	// NOTE: a seventh trigger — EventBlockCompleted — is deliberately registered
 	// further down, immediately after the handleBlockCompleted subscription,
 	// because it must observe the mouth row that handler releases. See there.
 
@@ -395,7 +395,9 @@ func (e *Engine) wireEventHandlers() {
 	e.Events.SubscribeTypes(triggerFulfillment, EventBlockCompleted)
 
 	// Lane mouth gate: release the order's hold on the lane its bin just left,
-	// as soon as the bin physically clears it (a no-op when the gate is off).
+	// at the lift, when the bin leaves its slot: the robot carrying it is still
+	// in the lane (HandleTransitForLaneGate says why; a no-op when no rows are
+	// held). PIN: TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, BinEnteredTransitEvent]) {
 		if e.dispatcher == nil {
 			return

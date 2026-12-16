@@ -1,38 +1,77 @@
 # Core Nodes, supermarket drag (census #70, C15; kept as layout editing, so the bodies only).
-# static/pages/nodes-supermarket.js onDrop / onDropGrid -> reparentNode / reorderLane, as served.
-# Node identity travels as tile ids; success reloads the page.
+# static/pages/nodes-supermarket.js onDrop / onDropGrid -> moveInLayout, as served: it reads the
+# group dropped into and posts that group's whole layout to the layout door against the version
+# read; the cards are then drawn again from a fresh read (refreshGroup). No reload.
 
 -- drop SPOT-9 into lane GRP-A-L1, before its first slot
-  POST /api/nodes/reparent {"node_id":9,"parent_id":2,"position":1}
-  location.reload() x1
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  GET /api/nodegroup/layout?id=1
 -- drop SPOT-9 into lane GRP-A-L1, after its last slot
-  POST /api/nodes/reparent {"node_id":9,"parent_id":2,"position":3}
-  location.reload() x1
--- drop SPOT-9 into GRP-B (the group's direct section)
-  POST /api/nodes/reparent {"node_id":9,"parent_id":5,"position":0}
-  location.reload() x1
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[3,4,9]}],"wait_points":["WAIT-A"]}
+  GET /api/nodegroup/layout?id=1
+-- drop SPOT-9 into GRP-B (the group's separate spots)
+  GET /api/nodegroup/layout?id=5
+  POST /api/nodegroup/layout {"group_id":5,"was":"b1","direct":[6,7,9],"lanes":[],"wait_points":[]}
+  GET /api/nodegroup/layout?id=5
 -- drop GRP-A-L1-S2 within its own lane, to the front
-  POST /api/nodegroup/reorder-lane {"lane_id":2,"ordered_ids":[4,3]}
-  location.reload() x1
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[4,3]}],"wait_points":["WAIT-A"]}
+  GET /api/nodegroup/layout?id=1
+-- drop SPOT-6 from GRP-B into lane GRP-A-L1, at the back
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[3,4,6]}],"wait_points":["WAIT-A"]}
+  GET /api/nodegroup/layout?id=1
+  GET /api/nodegroup/layout?id=5
 -- drop the GRP-B header onto lane GRP-A-L1
   (no request)
--- drop GRP-A-L1-S1 on the grid (out of its lane)
-  POST /api/nodes/reparent {"node_id":3,"parent_id":null,"position":0}
-  location.reload() x1
+-- drop GRP-A-L1-S1 on the grid (out of its group)
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[4]}],"wait_points":["WAIT-A"]}
+  GET /api/nodegroup/layout?id=1
 
-== refusals: SPOT-9 into lane GRP-A-L1
--- nodes.reparent.409: 409 "{\"error\":\"cannot reparent: 1 active order(s) reference group \\\"GRP-A\\\" as source\",\"order_ids\":[41]}"
-  POST /api/nodes/reparent {"node_id":9,"parent_id":2,"position":1}
-  toast error: Reparent error: cannot reparent: 1 active order(s) reference group "GRP-A" as source (order 41)
--- nodes.reparent.400: 400 "{\"error\":\"node_id is required\"}"
-  POST /api/nodes/reparent {"node_id":9,"parent_id":2,"position":1}
-  toast error: Reparent error: node_id is required
+== refusals: SPOT-9 into lane GRP-A-L1 (the door's sentence; nothing on the page moved)
+-- layout.409.changed: 409 "{\"changed\":true,\"error\":\"Changed since you opened it.\"}"
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  toast error: Changed since you opened it.
+-- layout.409.bound: 409 "{\"error\":\"Order 41 at SPOT-2: let them finish or cancel them, then move the slot.\",\"order_ids\":[41]}"
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  toast error: Order 41 at SPOT-2: let them finish or cancel them, then move the slot.
+-- layout.400.spot: 400 "{\"error\":\"P-IN is lane LAN-01's way in.\"}"
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  toast error: P-IN is lane LAN-01's way in.
+-- layout.400: 400 "{\"error\":\"group_id is required\"}"
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  toast error: group_id is required
+-- json.400: 400 "{\"error\":\"refused: the service's sentence\"}"
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  toast error: refused: the service's sentence
+-- auth.401: 401 "{\"error\":\"unauthorized\"}"
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  toast error (sticky): Signed out
 -- json.500: 500 "{\"error\":\"failed: the store's error\"}"
-  POST /api/nodes/reparent {"node_id":9,"parent_id":2,"position":1}
-  toast error: Reparent error: failed: the store's error
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  toast error: failed: the store's error
 -- proxy.502: 502 "<html><body>502 Bad Gateway</body></html>"
-  POST /api/nodes/reparent {"node_id":9,"parent_id":2,"position":1}
-  toast error: Reparent error: Server error (502)
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  toast error: Server error (502)
 -- fetch rejects (TypeError: Failed to fetch)
-  POST /api/nodes/reparent {"node_id":9,"parent_id":2,"position":1}
-  toast error: Reparent error: No answer from the server
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  toast error: No answer from the server
+
+== saved, naming an order issued while it saved: SPOT-9 into lane GRP-A-L1
+-- layout.200.issued: 200 "{\"issued\":\"Saved. Order 41 was issued to a changed slot while this saved.\",\"lanes_made\":[],\"ok\":true,\"version\":\"v2\"}"
+  GET /api/nodegroup/layout?id=1
+  POST /api/nodegroup/layout {"group_id":1,"was":"a1","direct":[],"lanes":[{"id":2,"name":"GRP-A-L1","slots":[9,3,4]}],"wait_points":["WAIT-A"]}
+  GET /api/nodegroup/layout?id=1
+  toast warning (sticky): Saved. Order 41 was issued to a changed slot while this saved.

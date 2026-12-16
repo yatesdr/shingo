@@ -221,11 +221,14 @@ func produceForecast(t *testing.T, prefix string) (int, *time.Time) {
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, line.ID, prefix+"-B1")
 	_, err := db.Exec(`UPDATE bins SET uop_remaining = 4 WHERE id = $1`, bin.ID)
 	testutil.MustNoErr(t, err, "the bin at the line holds 4")
-	_, err = db.Exec(`INSERT INTO bin_uop_ledger
-		(bin_id, before_uop, after_uop, op, source, payload_code, actor, metadata, node_id, reason, applied_at)
-		VALUES ($1, 0, 60, 'bin_uop_delta', 'test', $2, 'test', '{}'::jsonb, $3, 'produce_tick', NOW() - interval '60 seconds')`,
-		bin.ID, sd.Payload.Code, line.ID)
+	var made int64
+	err = db.QueryRow(`INSERT INTO bin_uop_ledger
+		(bin_id, before_uop, after_uop, op, source, payload_code, actor, station_uid, metadata, node_id, reason, applied_at)
+		VALUES ($1, 0, 60, 'bin_uop_delta', 'test', $2, 'test', 'line-1', '{}'::jsonb, $3, 'produce_tick', NOW() - interval '60 seconds')
+		RETURNING id`,
+		bin.ID, sd.Payload.Code, line.ID).Scan(&made)
 	testutil.MustNoErr(t, err, "the line made 60 in the window")
+	testdb.CopyDrawToHistory(t, db.DB, made)
 	process := prefix + "-PROC"
 	_, err = db.ReplacePlantClaimsFromStation(process, "line-1",
 		[]plantclaims.StyleRow{{ProcessID: process, StyleID: "S", IsActive: true}},

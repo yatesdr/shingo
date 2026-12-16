@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store/processes"
 )
@@ -319,9 +322,111 @@ func TestRegression_AbortedEvacPickupClearsActiveBinByIdentity(t *testing.T) {
 		t.Errorf("post-tick RemainingUOPCached = %d, want 0 (pickup zeroed the departed bin's count; the tick is held in pending, not charged)",
 			after.RemainingUOPCached)
 	}
-	if s := readSeat55(t, eng, processID, nodeID); after.PendingUOPDelta != 0 || s.logged != 5 {
+	if s := seatDrawn(t, eng, nodeID); after.PendingUOPDelta != 0 || s.logged != 5 {
 		t.Errorf("post-tick hold %d, logged %d; want no hold and 5 logged (no cart stands there, decision 55)",
 			after.PendingUOPDelta, s.logged)
+	}
+}
+
+// landOnPickupFlush is the fake sink with a cart landing at the seat during
+// the pickup's flush: after leaveSeatAtLift's read of the seat, before its
+// leave.
+type landOnPickupFlush struct {
+	*fakeDeltaSink
+	land func() error
+}
+
+func (s *landOnPickupFlush) OnBinPickedUp(nodeID *int64) error {
+	if err := s.land(); err != nil {
+		return err
+	}
+	return s.fakeDeltaSink.OnBinPickedUp(nodeID)
+}
+
+// TestBinPickedUp_ACartLandedSinceTheReadIsNotLeft: the pickup lets go only
+// of the cart it read bound and Core lifted. The seat read 1818; 1819 lands
+// at 40 during the pickup's flush. The leave writes nothing: 1819 keeps its
+// seat and count, and the seat records no departure.
+func TestBinPickedUp_ACartLandedSinceTheReadIsNotLeft(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	_, nodeID, _, claimID := seedConsumeNode(t, db, consumeNodeConfig{
+		Prefix: "LIFT-LAND", PayloadCode: "PART-LL", UOPCapacity: 120, InitialUOP: 60})
+	const lifted, landed int64 = 1818, 1819
+	bid := lifted
+	testutil.MustNoErr(t, seatBind(db, nodeID, &claimID, &bid, 60), "seat the lifted cart")
+	const evac = "uuid-lift-land"
+	evacID, err := db.CreateOrder(evac, orders.TypeRetrieve,
+		&nodeID, false, 1, "LIFT-LAND-NODE", "", "", protocol.Height{}, false, "PART-LL", "", "")
+	testutil.MustNoErr(t, err, "create the evac")
+	testutil.MustNoErr(t, db.UpdateOrderBinID(evacID, &bid), "the evac carries the lifted cart")
+
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+	eng.SetInventoryDeltaSink(&landOnPickupFlush{fakeDeltaSink: &fakeDeltaSink{db: db}, land: func() error {
+		b := landed
+		return db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &b, 1, 40)
+	}})
+	beforeRt, errRt := db.GetProcessNodeRuntime(nodeID)
+	before := testutil.Must(t, beforeRt, errRt, "read the seat")
+
+	eng.HandleBinPickedUp(evac, lifted, "LIFT-LAND-NODE")
+
+	afterRt, errRt := db.GetProcessNodeRuntime(nodeID)
+	after := testutil.Must(t, afterRt, errRt, "read the seat")
+	if after.ActiveBinID == nil || *after.ActiveBinID != landed || after.RemainingUOPCached != 40 {
+		t.Errorf("the seat holds %s at %d, want %d at 40: the pickup was for %d",
+			binIDText(after.ActiveBinID), after.RemainingUOPCached, landed, lifted)
+	}
+	if after.LinesideSource != before.LinesideSource {
+		t.Errorf("the seat's identity source moved from %q to %q: a refused leave records no departure",
+			before.LinesideSource, after.LinesideSource)
+	}
+}
+
+// TestBinPickedUp_ALatePickupDoesNotClearAReturnedCart: a pickup ends only the
+// stay its lift ended. Bin 1830 lands at stamp 100, is lifted (stamp 101,
+// generation 2) and lands back at the same seat at 35 (stamp 102) before the
+// lift's pickup arrives. The seat keeps the returned cart, its count and its
+// stamp, and the refusal is one line naming the cart still seated. Both
+// landings go through the real door, so placed_seq is what a landing wrote.
+func TestBinPickedUp_ALatePickupDoesNotClearAReturnedCart(t *testing.T) {
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	_, nodeID, _, _ := emptySeat(t, eng, "LATE", "PART-LATE", 100)
+	const bin = int64(1830)
+	const uuid = "uuid-late-lift"
+	_, err := db.CreateOrder(uuid, orders.TypeRetrieve, &nodeID, false, 1, "LATE-NODE", "", "",
+		protocol.Height{}, false, "PART-LATE", "", "")
+	testutil.MustNoErr(t, err, "the order that lifts the cart")
+	land := func(count int, epoch, seq int64) {
+		eng.HandleBinLanded(protocol.BinLanded{BinID: bin, CoreNodeName: "LATE-NODE", Count: count, Epoch: epoch,
+			PayloadCode: "PART-LATE", PayloadKnown: true, PlacedSeq: seq})
+	}
+	land(40, 1, 100)
+	land(35, 2, 102) // the return, its landing ahead of the lift's pickup
+	buf := captureLog(t)
+
+	eng.HandleBinPickedUpMessage(protocol.BinPickedUp{OrderUUID: uuid, BinID: bin, Location: "LATE-NODE",
+		PickedUpAt: time.Now(), Epoch: 2, PlacedSeq: 101})
+
+	rt := runtimeOf(t, eng, nodeID)
+	if rt.ActiveBinID == nil || *rt.ActiveBinID != bin || rt.RemainingUOPCached != 35 || rt.ActiveBinEpoch != 2 {
+		t.Errorf("the seat holds %s at %d (generation %d), want bin %d at 35 (generation 2): "+
+			"the pickup was for the lift before the cart came back", binIDText(rt.ActiveBinID),
+			rt.RemainingUOPCached, rt.ActiveBinEpoch, bin)
+	}
+	var seq int64
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT placed_seq FROM process_node_runtime_states WHERE process_node_id=?`,
+		nodeID).Scan(&seq), "read the seat's stamp")
+	if seq != 102 {
+		t.Errorf("the seat's stamp is %d, want 102, the return's landing", seq)
+	}
+	got := buf.String()
+	want := "cart write refused: pickup's leave at node LATE-NODE was for bin 1830 placed at or before 101; " +
+		"the seat holds bin 1830 epoch 2"
+	if strings.Count(got, "cart write refused:") != 1 || !strings.Contains(got, want) {
+		t.Errorf("the late pickup logged %q, want one refused-write line containing %q", got, want)
 	}
 }
 
@@ -540,7 +645,7 @@ func TestBinPickedUp_LeavesTheSeatWhereTheCarrierWasLifted(t *testing.T) {
 			b := backBin
 			_, err := db.EnsureProcessNodeRuntime(backID)
 			testutil.MustNoErr(t, err, "the back position's runtime")
-			testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(backID, &b), "the empty waiting at the back position")
+			testutil.MustNoErr(t, seatCart(db, backID, &b), "the empty waiting at the back position")
 
 			nodeID := &lineID
 			if row.noNode {
@@ -565,6 +670,74 @@ func TestBinPickedUp_LeavesTheSeatWhereTheCarrierWasLifted(t *testing.T) {
 				case seat.want != 0 && (rt.ActiveBinID == nil || *rt.ActiveBinID != seat.want):
 					t.Errorf("%s holds %v after the lift, want bin %d: %s", seat.name, rt.ActiveBinID, seat.want, row.rationale)
 				}
+			}
+		})
+	}
+}
+
+// TestBinPickedUp_AClaimantWithoutTheOrderLeavesItsSeatByPlace: Core tells
+// every station claiming the seat a cart left, and most do not hold the
+// lifting order. Such a station lets go of its seat at the place of the lift
+// only while it holds the lifted cart bound at a stamp not newer than the
+// lift's; anything else writes only the seats' told stamp, one write statement
+// (tellSeats). A pickup with no stamp comes from an older Core, which
+// tells the order's station alone: a station without the order drops it, as it
+// always has. Each row lands one cart at the seat through the real landing door
+// (stamp seatedAt), then hands this station a pickup for an order it does not
+// hold.
+func TestBinPickedUp_AClaimantWithoutTheOrderLeavesItsSeatByPlace(t *testing.T) {
+	t.Parallel()
+	const lifted, other int64 = 1840, 1841
+	generationAt := map[int64]int64{100: 1, 102: 2} // the lift (stamp 101) began generation 2
+	for _, row := range []struct {
+		name      string
+		seated    int64
+		seatedAt  int64 // the landing's stamp: 100 before the lift (generation 1), 102 after it (generation 2)
+		at        string
+		stamp     int64 // the pickup's PlacedSeq; 0 is an older Core's
+		leaves    bool
+		rationale string
+	}{
+		{name: "the seat holds the lifted cart", seated: lifted, seatedAt: 100, at: "CLM-NODE", stamp: 101, leaves: true,
+			rationale: "the cart left this station's seat, whoever's order lifted it"},
+		{name: "the seat holds another cart", seated: other, seatedAt: 100, at: "CLM-NODE", stamp: 101,
+			rationale: "a seat lets go only of the cart lifted from it"},
+		{name: "the lifted cart came back since", seated: lifted, seatedAt: 102, at: "CLM-NODE", stamp: 101,
+			rationale: "the seat was bound after the lift: the return's stay is not the one the lift ended"},
+		{name: "a lift at another place", seated: lifted, seatedAt: 100, at: "MARKET", stamp: 101,
+			rationale: "the seat at the lift's place is the only one a pickup ends"},
+		{name: "an older Core's pickup, with no stamp", seated: lifted, seatedAt: 100, at: "CLM-NODE",
+			rationale: "an older Core addresses the pickup to the order's station; a station without the order drops it"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			db, counter := testEngineDBCounting(t)
+			eng := testEngine(t, db)
+			_, nodeID, _, _ := emptySeat(t, eng, "CLM", "PART-CLM", 100)
+			eng.HandleBinLanded(protocol.BinLanded{BinID: row.seated, CoreNodeName: "CLM-NODE", Count: 40,
+				Epoch: generationAt[row.seatedAt], PayloadCode: "PART-CLM", PayloadKnown: true, PlacedSeq: row.seatedAt})
+			before := runtimeOf(t, eng, nodeID)
+			counter.Reset()
+
+			eng.HandleBinPickedUpMessage(protocol.BinPickedUp{OrderUUID: "uuid-of-another-station", BinID: lifted,
+				Location: row.at, PickedUpAt: time.Now(), Epoch: 2, PlacedSeq: row.stamp})
+
+			writes := counter.Writes()
+			rt := runtimeOf(t, eng, nodeID)
+			switch {
+			case row.leaves && (rt.ActiveBinID != nil || rt.RemainingUOPCached != 0 ||
+				rt.LinesideSource != string(domain.CarrierDeparted)):
+				t.Errorf("the seat holds %s at %d (identity from %q), want none, its count zeroed and the cart "+
+					"recorded as departed: %s", binIDText(rt.ActiveBinID), rt.RemainingUOPCached, rt.LinesideSource, row.rationale)
+			case !row.leaves && (rt.ActiveBinID == nil || *rt.ActiveBinID != row.seated || rt.RemainingUOPCached != 40 ||
+				rt.LinesideSource != before.LinesideSource):
+				t.Errorf("the seat holds %s at %d (identity from %q), want bin %d at 40 as it stood (from %q): %s",
+					binIDText(rt.ActiveBinID), rt.RemainingUOPCached, rt.LinesideSource, row.seated,
+					before.LinesideSource, row.rationale)
+			}
+			if !row.leaves && row.seated != lifted && writes != 1 {
+				t.Errorf("the pickup sent %d write statements to a station whose seat holds another cart, want one: "+
+					"the told stamp of the seats at the lift's place", writes)
 			}
 		})
 	}

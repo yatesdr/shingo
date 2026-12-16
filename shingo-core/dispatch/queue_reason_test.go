@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingocore/dispatch/plan"
 	"shingocore/rds"
 	"shingocore/store/orders"
 )
@@ -214,9 +215,29 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			want:   "Rearranging lane L12 to reach SYN-PART06A.06",
 		},
 		{
-			// The scanner's reshuffle-congestion site has no lane NAME available
-			// (BuriedError carries only LaneID), so it degrades to this rather
-			// than printing a raw lane ID at an operator.
+			// A lane that is its group's only storage: no dig can park, so the wait
+			// is for the carts in front to leave.
+			name:   "a one-lane group's buried wait names lane and payload",
+			code:   protocol.QueueStorageRearranging,
+			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06", CartsInFront: true},
+			want:   "Waiting for the carts in front of SYN-PART06A.06 in lane L12 to leave",
+		},
+		{
+			name:   "a one-lane group's buried wait with no payload",
+			code:   protocol.QueueStorageRearranging,
+			params: QueueParams{Lane: "L12", CartsInFront: true},
+			want:   "Waiting for the carts in front of this material in lane L12 to leave",
+		},
+		{
+			// With no lane named there is no lane to say the carts are in.
+			name:   "a one-lane wait with no lane keeps the storage sentence",
+			code:   protocol.QueueStorageRearranging,
+			params: QueueParams{Payload: "SYN-PART06A.06", CartsInFront: true},
+			want:   "Rearranging storage to reach SYN-PART06A.06",
+		},
+		{
+			// A wait whose lane name could not be read (buriedWaitParams) degrades
+			// to this rather than printing a raw lane ID at an operator.
 			name:   "storage rearranging without a lane still names the payload",
 			code:   protocol.QueueStorageRearranging,
 			params: QueueParams{Payload: "SYN-PART06A.06"},
@@ -321,6 +342,52 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 				FleetReason: "RDS error 60009: Cannot find path to new block target [PLN_05]"},
 			want: "Fleet refused: RDS error 60009: Cannot find path to new block target [PLN_05] — retrying",
 		},
+		{
+			// An append the fleet did not settle (a timeout): no refusal.
+			name:   "release whose outcome is not known",
+			code:   protocol.QueueFleetUnavailable,
+			params: QueueParams{Destination: "PLN_04", FleetUnanswered: true},
+			want:   "Not known yet whether the fleet took the release — retrying",
+		},
+		{
+			name:   "held release whose outcome is not known",
+			code:   protocol.QueueWaitingForSlot,
+			params: QueueParams{VacateBin: "CARRIER-0005", Destination: "PLN_04", FleetUnanswered: true},
+			want:   "Not known yet whether the fleet took the release — retrying",
+		},
+		{
+			// An empty pull waits for an empty bin, not for its part: the part
+			// names what the empty is for, not what stands in the lane.
+			name:   "storage rearranging for an empty names an empty bin, not the part",
+			code:   protocol.QueueStorageRearranging,
+			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06", Kind: plan.KindEmpty},
+			want:   "Rearranging lane L12 to reach an empty bin",
+		},
+		{
+			name:   "a one-lane group's buried wait for an empty names an empty bin",
+			code:   protocol.QueueStorageRearranging,
+			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06", Kind: plan.KindEmpty, CartsInFront: true},
+			want:   "Waiting for the carts in front of an empty bin in lane L12 to leave",
+		},
+		{
+			name:   "storage rearranging for tops & bottoms names them",
+			code:   protocol.QueueStorageRearranging,
+			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06", Kind: plan.KindTopsAndBottoms},
+			want:   "Rearranging lane L12 to reach tops & bottoms",
+		},
+		{
+			name:   "storage rearranging for an empty with no lane",
+			code:   protocol.QueueStorageRearranging,
+			params: QueueParams{Payload: "SYN-PART06A.06", Kind: plan.KindEmpty},
+			want:   "Rearranging storage to reach an empty bin",
+		},
+		{
+			// Another order holds the lane: nothing is rearranging it for this one.
+			name:   "a lane another order is using",
+			code:   protocol.QueueStorageRearranging,
+			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06", LaneInUse: true},
+			want:   "Waiting for lane L12 — another order is using it",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -407,6 +474,26 @@ func TestQueueParamsForCapacity_LocationRule(t *testing.T) {
 			t.Errorf("unclassified sentence = %q, want the unspecific form", got)
 		}
 	})
+}
+
+// TestSettleCause_AnUnknownOutcomeIsNoRefusal: an append whose outcome is not
+// known (a timeout, AppendUnknownError) says that on the order, never "Fleet
+// refused"; a segment the fleet holds otherwise keeps the fleet's answer.
+func TestSettleCause_AnUnknownOutcomeIsNoRefusal(t *testing.T) {
+	t.Parallel()
+	cause, p, ok := settleCause(AppendUnknownError{err: errors.New("append timed out")})
+	if !ok || cause != CauseSegmentUnsettled {
+		t.Fatalf("settleCause(unknown) = %q, %v; want %q", cause, ok, CauseSegmentUnsettled)
+	}
+	for _, code := range []protocol.QueueCode{protocol.QueueFleetUnavailable, protocol.QueueWaitingForSlot} {
+		if got, want := FormatQueueSentence(code, p), "Not known yet whether the fleet took the release — retrying"; got != want {
+			t.Errorf("%s: %q, want %q", code, got, want)
+		}
+	}
+	_, p, _ = settleCause(SegmentMismatchError{err: errors.New("held elsewhere")})
+	if got := FormatQueueSentence(protocol.QueueFleetUnavailable, p); !strings.HasPrefix(got, "Fleet refused: ") {
+		t.Errorf("mismatch: %q, want the fleet's answer", got)
+	}
 }
 
 // TestFleetRefusalCause_CarriesTheFleetsAnswer pins the split between a fleet
@@ -507,5 +594,104 @@ func TestRestartRow_NamesTheLegThatEndedTheChapter(t *testing.T) {
 		if got := words(c.children); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// TestHandRefusal_ALaneConflictSaysTheLaneIsInUse: a hand refused at its lane
+// leg because another order holds the lane's mouth (an excavation, a pull's
+// or a move's source hold, any other traffic, or a row that could not be read)
+// waits for that order, not for a dig of its own. Its sentence says the lane
+// is in use, in any group, and names no part.
+func TestHandRefusal_ALaneConflictSaysTheLaneIsInUse(t *testing.T) {
+	t.Parallel()
+	order := &orders.Order{ID: 9, PayloadCode: "SYN-PART06A.06"}
+	for _, cause := range []QueueCause{CauseLaneHeldDig, CauseLaneHeldSource, CauseLaneHeldTraffic, CauseLaneHeldUnreadable} {
+		r := &HandRefusal{OrderID: order.ID, Leg: HandLegLane, Code: protocol.QueueStorageRearranging,
+			Cause: cause, Lane: "L12"}
+		got := FormatQueueSentence(r.Code, r.ParkParams(order))
+		if want := "Waiting for lane L12 — another order is using it"; got != want {
+			t.Errorf("a hand refused at its lane leg (%s) reads %q, want %q: another order holds the lane, "+
+				"and nothing is rearranging it for this one", cause, got, want)
+		}
+	}
+}
+
+// queueDetailRecorder is a QueueDetailStore that keeps the last sentence.
+type queueDetailRecorder struct{ reason string }
+
+func (r *queueDetailRecorder) SetOrderQueueDetail(_ int64, reason string, _ protocol.QueueCode, _ string) error {
+	r.reason = reason
+	return nil
+}
+
+// TestWriteQueueDetail_AnEmptyPullsWaitNamesNoPart: whichever site parks an
+// empty pull, and whatever it passed, its wait names the empty bin (or tops &
+// bottoms) it wants, not the part the empty is for. A full pull's names its
+// part.
+func TestWriteQueueDetail_AnEmptyPullsWaitNamesNoPart(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, intent string
+		want         protocol.Height
+		code         protocol.QueueCode
+		says         string
+	}{
+		{"an empty pull's buried wait", SourceIntentEmpty, protocol.Layers(5), protocol.QueueStorageRearranging,
+			"Rearranging lane L12 to reach an empty bin"},
+		{"tops & bottoms' buried wait", SourceIntentEmpty, protocol.TopsAndBottomsOnly, protocol.QueueStorageRearranging,
+			"Rearranging lane L12 to reach tops & bottoms"},
+		{"an empty pull's material wait", SourceIntentEmpty, protocol.Layers(5), protocol.QueueWaitingForMaterial,
+			"Waiting for an empty bin"},
+		{"a full pull's buried wait", SourceIntentFull, protocol.Height{}, protocol.QueueStorageRearranging,
+			"Rearranging lane L12 to reach SYN-PART06A.06"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			o := &orders.Order{ID: 9, PayloadCode: "SYN-PART06A.06", SourceIntent: c.intent, Want: c.want}
+			rec := &queueDetailRecorder{}
+			params := QueueParams{Payload: o.PayloadCode}
+			if c.code == protocol.QueueStorageRearranging {
+				params.Lane = "L12"
+			}
+			WriteQueueDetail(rec, func(string, ...any) {}, "test", o, c.code, CauseNoShuffleSlot, params)
+			if rec.reason != c.says {
+				t.Errorf("the wait reads %q, want %q", rec.reason, c.says)
+			}
+		})
+	}
+}
+
+// TestWriteQueueDetail_ABinBehindOthersCartsWaitsForThemWhereNoDigIsPlanned:
+// a pull whose cart stands behind carts other orders are collecting, where the
+// dig was refused on their claim or promise, waits for those carts to leave;
+// it reads the one-lane words in a group of any size. A wait a dig is planned
+// for, or one is working, keeps "Rearranging".
+func TestWriteQueueDetail_ABinBehindOthersCartsWaitsForThemWhereNoDigIsPlanned(t *testing.T) {
+	t.Parallel()
+	const waits = "Waiting for the carts in front of SYN-PART06A.06 in lane L12 to leave"
+	const rearranging = "Rearranging lane L12 to reach SYN-PART06A.06"
+	for _, c := range []struct {
+		cause QueueCause
+		p     QueueParams
+		says  string
+	}{
+		{CauseDigBlockerPromised, QueueParams{HolderOrderID: 7}, waits + " — order 7 is ahead of it on that bin"},
+		{CauseDigBlockerClaimed, QueueParams{}, waits},
+		{CauseNoShuffleSlot, QueueParams{}, rearranging},
+		{CauseLaneLocked, QueueParams{DigOrderID: 5}, rearranging + " — dig 5 is working this lane"},
+		{CauseStagedOwnDig, QueueParams{DigOrderID: 5}, rearranging + " — dig 5 is working this lane"},
+		{CauseDigHoldsParking, QueueParams{DigOrderID: 5}, rearranging + " — dig 5 is working this lane"},
+	} {
+		t.Run(string(c.cause), func(t *testing.T) {
+			t.Parallel()
+			o := &orders.Order{ID: 9, PayloadCode: "SYN-PART06A.06", SourceIntent: SourceIntentFull}
+			rec := &queueDetailRecorder{}
+			p := c.p
+			p.Lane, p.Payload = "L12", o.PayloadCode
+			WriteQueueDetail(rec, func(string, ...any) {}, "test", o, protocol.QueueStorageRearranging, c.cause, p)
+			if rec.reason != c.says {
+				t.Errorf("the wait reads %q, want %q", rec.reason, c.says)
+			}
+		})
 	}
 }

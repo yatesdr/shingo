@@ -28,6 +28,7 @@ import (
 	storemsg "shingoedge/store/messaging"
 	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 	"shingoedge/uop"
 )
 
@@ -75,11 +76,19 @@ func (e *Engine) commitLeg(act *releaseAct, p release.LegPlan, ll *legLoad) (rel
 		e.emitLogs(failed.Logs)
 		return false, failed.Refusal
 	}
+	if p.CountNotApplied != "" {
+		e.noteRelease(ll.order.ID, p.CountNotApplied)
+	}
 	return true, nil
 }
 
+// applyLeg releases the leg as its plan says. A count the plan did not apply
+// (LegPlan.CountNotApplied) is dropped here, so the leg goes with none.
 func (e *Engine) applyLeg(act *releaseAct, p release.LegPlan, ll *legLoad) error {
 	order, disp := ll.order, ll.disp
+	if p.CountNotApplied != "" {
+		disp = ReleaseDisposition{CalledBy: disp.CalledBy}
+	}
 	if p.Arm == release.ArmPlain {
 		// Orders without a process node (threshold replenishment, generic moves) skip the
 		// lineside path: Core gets nil remaining_uop and leaves the bin alone.
@@ -153,11 +162,7 @@ func (e *Engine) commitFlip(ll *legLoad) error {
 			return fmt.Errorf("attribution boundary flush failed: %w", err)
 		}
 	}
-	var orderUUID string
-	if ll.order != nil {
-		orderUUID = ll.order.UUID
-	}
-	e.carryFlipBucket(node, partner, orderUUID)
+	e.carryFlipBucket(node, partner)
 	err := e.writePullSide(partner.ID, node.ID)
 	e.countMu.Unlock()
 	if err != nil {
@@ -180,10 +185,10 @@ func (e *Engine) commitFlip(ll *legLoad) error {
 // Core so the returning bin's manifest reflects the partial count instead of
 // arriving empty. finalized: a produce bin's count went to Core as its ingest,
 // so the release carries none (the slot's count is already cleared and would
-// wipe it). The count write fences the stream as the lineside release's does
-// (declareReleaseCount): the generation ends at the lift, not the release, and
-// a release declaring 0 marks the seat released-empty in the same statement.
-// PIN: TestPinDropRelease_IsFencedAndChargesTheBinUntilTheLift, TestPinDropRelease_EmptyIsNotChargedAfter
+// wipe it). The count is written as the lineside release's is
+// (declareReleaseCount), at its RELEASE row: the cart is charged until its
+// lift.
+// PIN: TestPinDropRelease_IsFencedAndChargesTheBinUntilTheLift
 func (e *Engine) releaseOrderDropFastPath(orderID int64, node *processes.Node, runtime *processes.RuntimeState, disp ReleaseDisposition, finalized bool, echo *int) error {
 	// No CaptureToLineside here (no to-style claim to fill buckets against),
 	// so resolvedBinID=0: a PULL PARTS LINESIDE shape falls through to the
@@ -193,13 +198,12 @@ func (e *Engine) releaseOrderDropFastPath(orderID int64, node *processes.Node, r
 		manifestUOP = nil
 	}
 	wireDisposition := buildProtocolDisposition(disp, runtime)
-	var fence *protocol.ReleaseFence
 	if manifestUOP != nil {
-		manifestUOP, fence = e.declareReleaseCount(node, runtime, 0, *manifestUOP, disp, wireDisposition)
+		manifestUOP = e.declareReleaseCount(node, runtime, 0, *manifestUOP, disp, wireDisposition)
 	}
 	e.logRelease("order=%d node=%s disposition=%q — drop release: passing manifest sync through, skipping toClaim-dependent bookkeeping",
 		orderID, node.Name, string(disp.Mode))
-	return e.orderMgr.ReleaseOrderWithDisposition(orderID, manifestUOP, wireDisposition, disp.CalledBy, echo, fence)
+	return e.orderMgr.ReleaseOrderWithDisposition(orderID, manifestUOP, wireDisposition, disp.CalledBy, echo)
 }
 
 // releaseOrderWithFullLineside is the lineside release: the capture of parts
@@ -216,17 +220,28 @@ func (e *Engine) releaseOrderWithFullLineside(order *storeorders.Order, node *pr
 	orderID := order.ID
 
 	// The bin the capture_reduction emit and the manifest-sync fallback name:
-	// order.BinID, usually set by Core's OrderDelivered reply; else, for PULL
-	// PARTS LINESIDE, the bin the bins table holds at this slot. When neither
-	// says, resolvedBinID stays 0 and the legacy-&0 fallback fires, so the bin
-	// does not return with its original UOP intact.
+	// order.BinID (Core's OrderDelivered); else, for PULL PARTS LINESIDE, the
+	// bin the bins table holds at this slot, or the one this release's capture
+	// recorded while the table cannot answer (recordedCart). When none says,
+	// the legacy-&0 fallback fires, so the bin does not return full.
 	var resolvedBinID int64
+	var recorded *store.ReleaseCaptureRecord
 	if order.BinID != nil {
 		resolvedBinID = *order.BinID
 	} else if disp.Mode == uop.DispositionCaptureLineside && len(disp.LinesideCapture) > 0 {
 		row, err := e.binsRowAt(node.CoreNodeName)
 		switch {
 		case err != nil:
+			rec, rerr := e.recordedCart(orderID, isSupply)
+			if rerr != nil {
+				return rerr
+			}
+			if rec != nil {
+				recorded, resolvedBinID = rec, rec.BinID
+				e.logRelease("order=%d node=%s — no bin from the bins table (%s); naming bin %d, the cart this release captured against",
+					orderID, node.Name, binsWhy(err), rec.BinID)
+				break
+			}
 			e.logRelease("order=%d node=%s — no bin from the bins table (%s); capture_reduction will skip and manifest-sync fallback will fire",
 				orderID, node.Name, binsWhy(err))
 		case row.Occupied:
@@ -252,7 +267,10 @@ func (e *Engine) releaseOrderWithFullLineside(order *storeorders.Order, node *pr
 	// verb, against the ORDER's payload (the bin's), not the target claim's.
 	if sink := e.deltaSink(); sink != nil {
 		var binEpoch int64
-		if runtime != nil && runtime.ActiveBinID != nil && *runtime.ActiveBinID == resolvedBinID {
+		switch {
+		case recorded != nil:
+			binEpoch = recorded.Epoch
+		case runtime != nil && runtime.ActiveBinID != nil && *runtime.ActiveBinID == resolvedBinID:
 			binEpoch = runtime.ActiveBinEpoch
 		}
 		// Capture once per order: the capture is the one additive piece of
@@ -288,14 +306,12 @@ func (e *Engine) releaseOrderWithFullLineside(order *storeorders.Order, node *pr
 	}
 
 	// The old bin's count follows what Core was told (declareReleaseCount): a
-	// count release charges the bin until the lift, one declaring 0 marks it
-	// released-empty in the same statement, and a PULL PARTS LINESIDE that
-	// captures the whole bin runs no seat statement (Core zeroes the bin from
-	// the capture_reduction), so that bin is charged until the lift.
-	// PIN: TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged
-	var fence *protocol.ReleaseFence
+	// release, at any count, charges the bin until the lift, and a PULL PARTS
+	// LINESIDE that captures the whole bin runs no seat statement (Core zeroes
+	// the bin from the release's capture row), so that bin is charged until
+	// the lift too.
 	if manifestUOP != nil {
-		manifestUOP, fence = e.declareReleaseCount(node, runtime, resolvedBinID, *manifestUOP, disp, wireDisposition)
+		manifestUOP = e.declareReleaseCount(node, runtime, resolvedBinID, *manifestUOP, disp, wireDisposition)
 	}
 	if nodeTask != nil {
 		if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskReleased); err != nil {
@@ -303,12 +319,12 @@ func (e *Engine) releaseOrderWithFullLineside(order *storeorders.Order, node *pr
 		}
 	}
 
-	// Flush boundary: the accumulated deltas and pile levels reach the outbox
-	// before the OrderRelease envelope.
+	// Flush boundary: the pile levels reach the outbox before the
+	// OrderRelease envelope.
 	if sink := e.deltaSink(); sink != nil {
 		sink.Flush()
 	}
-	return e.orderMgr.ReleaseOrderWithDisposition(orderID, manifestUOP, wireDisposition, disp.CalledBy, echo, fence)
+	return e.orderMgr.ReleaseOrderWithDisposition(orderID, manifestUOP, wireDisposition, disp.CalledBy, echo)
 }
 
 func computeReleaseRemainingUOP(disp ReleaseDisposition, runtime *processes.RuntimeState, resolvedBinID int64) *int {
@@ -320,6 +336,28 @@ func buildProtocolDisposition(disp ReleaseDisposition, runtime *processes.Runtim
 }
 
 // ── The ledger: capture ───────────────────────────────────────────────────
+
+// recordedCart is the cart a release names while the bins table cannot answer
+// for its slot (an Edge restarted before Core's snapshot, for one) and Core's
+// word names none: the bin its own capture recorded when it was first sent,
+// the cart it was meant for. So a release re-sent (Core staged its leg again
+// at the same wait) declares what its first send declared, writes no count to
+// the seat, and its paperwork keeps naming that cart. nil when the release has
+// captured nothing yet or captured against no bin: it takes the legacy &0.
+// PIN: TestVersionedRelease_ARestageAfterARestartResendsForTheCartItCaptured
+func (e *Engine) recordedCart(orderID int64, isSupply bool) (*store.ReleaseCaptureRecord, error) {
+	if isSupply {
+		return nil, nil
+	}
+	rec, err := e.db.GetReleaseCapture(orderID)
+	if err != nil {
+		return nil, fmt.Errorf("order %d: could not read the cart this release captured against (%w)", orderID, err)
+	}
+	if rec == nil || rec.BinID == 0 {
+		return nil, nil
+	}
+	return rec, nil
+}
 
 // captureOnce returns the disposition the capture step should apply for this
 // order: the operator's per-part quantities less what an earlier attempt at
@@ -406,18 +444,22 @@ func (e *Engine) logCapture(orderID int64, requested, applied ReleaseDisposition
 // through a Core refusal; a zero count ships nothing. In order, under countMu:
 //   - flush the accumulator, so the last window's ticks reach Core before the
 //     ingest bumps the bin's epoch;
-//   - queue the ingest: the count, the bin and its epoch, and the departing
+//   - in one transaction, close the seat (closeSeatIn): the pointer and the
+//     count go, so later ticks hold and replay onto the next bin, and the
+//     seat keeps the cart closed until it leaves;
+//   - and queue the ingest: the count, the bin and its epoch, the departing
 //     ORDER's payload (for a changeover evac, the outgoing style's), with no
-//     manifest lines; a short strict bin may also declare its pack
-//     (declaredFull), but the count itself is not clamped;
-//   - clear the slot (carrierLeft), so later ticks hold and replay onto the
-//     next bin.
+//     manifest lines, and the station log's head after the close as the row
+//     the count was read at; a short strict bin may also declare its pack
+//     (declaredFull), but the count itself is not clamped.
 //
 // The count is read from the seat under the lock that clears it, not from the
 // act's earlier read, so a tick ships or is held for the next bin. Lock order:
 // countMu, then the flush lock; the caller holds neither. Once per departing
 // order, through the ledger (release_paperwork, kind ingest).
 // PIN: TestFinalize_ATickRacingTheReleaseIsCountedOnce, TestReleaseStagedOrders_RetrySkipsSecondIngest
+// PIN: TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
+// PIN: TestFinalize_TheIngestIsAnchoredAtTheRowThatClosedTheSeat
 func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *storeorders.Order, by finalizeBy) error {
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
@@ -451,7 +493,8 @@ func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *store
 		binID = *runtime.ActiveBinID
 	}
 	var declared ordermgr.IngestDeclaration
-	if pack := e.declaredFull(node, runtime, by); pack > 0 {
+	row := e.declaredFull(node, runtime, by)
+	if pack := row.Declared; pack > 0 {
 		declared = ordermgr.IngestDeclaration{Qty: int64(pack), CalledBy: by.calledBy, OrderID: departing.UUID}
 		how := "within the pack tolerance"
 		if by.declareFull {
@@ -465,15 +508,31 @@ func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *store
 	}
 	// Quantity is the bin's count: Core writes it to uop_remaining, and what
 	// that is in pieces is protocol.ManifestItem's count rule (a bin of one
-	// part counts its pieces). The outbox row and its ledger row commit
-	// together: a crash between them leaves neither, and the release is
-	// retried.
-	envelope, msgType, err := e.orderMgr.IngestEnvelope(payload, "", binID, runtime.ActiveBinEpoch, node.CoreNodeName, qty,
-		time.Now().UTC().Format(time.RFC3339), declared)
-	if err != nil {
-		return fmt.Errorf("queue release-time ingest for node %s: %w", node.Name, err)
-	}
+	// part counts its pieces). The seat's close, the outbox row and its
+	// ledger row commit together: a crash between them leaves none, and the
+	// release is retried.
+	producedAt := time.Now().UTC().Format(time.RFC3339)
+	refused := false
 	if err := e.db.InTx(func(tx *sql.Tx) error {
+		// The count now belongs to the departing bin: the seat closes it. Its
+		// hold stays: parts set aside before the release carry to the next
+		// cart, and the strokes from here join them, up to one pack
+		// (throwAwayPile). A seat that bound another cart since keeps it.
+		var err error
+		if refused, err = e.closeSeatIn(tx, node.ID, runtime.ActiveBinID, row); err != nil {
+			return fmt.Errorf("close the seat of node %s: %w", node.Name, err)
+		}
+		// The count was read under countMu, which every draw is written
+		// under: the log's head after the close is the row it was read at.
+		at, err := stationlog.Head(tx)
+		if err != nil {
+			return fmt.Errorf("the row node %s's count was read at: %w", node.Name, err)
+		}
+		envelope, msgType, err := e.orderMgr.IngestEnvelope(payload, "", binID, runtime.ActiveBinEpoch, node.CoreNodeName, qty,
+			producedAt, declared, at)
+		if err != nil {
+			return fmt.Errorf("queue release-time ingest for node %s: %w", node.Name, err)
+		}
 		if _, err := store.EnqueueOutboxIn(tx, envelope, msgType); err != nil {
 			return fmt.Errorf("queue release-time ingest for node %s: %w", node.Name, err)
 		}
@@ -482,13 +541,9 @@ func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *store
 		return err
 	}
 	storemsg.NotifyEnqueued()
-	// The count now belongs to the departing bin: clear the slot. The seat's
-	// hold is not touched: parts set aside beside the full bin before the
-	// release carry to the next delivered cart, and the strokes from here join
-	// them, up to one pack (throwAwayPile). Log-only on failure: the ingest
-	// already shipped.
-	if err := e.carrierLeft(node.ID, node.CoreNodeName); err != nil {
-		log.Printf("produce release: clear active bin for node %d: %v", node.ID, err)
+	if refused {
+		e.logRefusedCartWrite("produce release's leave", node.ID, node.CoreNodeName,
+			leavePlanned(processes.Leave{BinID: runtime.ActiveBinID}), "")
 	}
 	return nil
 }
@@ -506,7 +561,7 @@ type finalizeBy struct {
 	// when the door read it (the pair door's). nil: declaredFull reads it.
 	claim *processes.NodeClaim
 	// declareFull: the press was RELEASE FULL, the person declaring the bin
-	// full however short its count (NodeClaim.ReleaseFullAt).
+	// full however short its count (protocol.ReleaseOutcome.DeclaredAt).
 	declareFull bool
 }
 
@@ -516,16 +571,16 @@ func byLeg(act *releaseAct, ll *legLoad) finalizeBy {
 		changeover: ll.nodeTask != nil || ll.snap.Drop, declareFull: act.declareFull}
 }
 
-// declaredFull is the pack a release declares the departing bin full at, or
-// 0 for none (the count ships alone). It declares for a station's RELEASE
-// (doors 1 and 2, the sim's auto-operator among them) that is not a
-// changeover's evac: RELEASE FULL as domain.NodeClaim.ReleaseFullAt says, any
-// other as domain.NodeClaim.DeclaresFullAt says, each against the node's claim
-// as a tick resolves it and the seat's count as the finalize read it.
-func (e *Engine) declaredFull(node *processes.Node, rt *processes.RuntimeState, by finalizeBy) int {
-	if (by.origin != release.OriginStationPair && by.origin != release.OriginStationOrder) || by.changeover {
-		return 0
-	}
+// declaredFull is the produce RELEASE's row (stationlog.Release): the count
+// rule's outcome (protocol.Release) for the seat's count as the finalize read
+// it (seatInput), against the node's claim as a tick resolves it, and the pack
+// the release declares the departing bin full at (Declared; 0: none, the count
+// ships alone). It declares for a station's RELEASE (doors 1 and 2, the sim's
+// auto-operator among them) that is not a changeover's evac, as the rule says:
+// RELEASE FULL any short strict cart, any other inside the tolerance.
+// closeSeatIn writes the row with the seat's close.
+// PIN: TestProduceRelease_TheReleaseRowReachesCoreWhenTheReleaseRings
+func (e *Engine) declaredFull(node *processes.Node, rt *processes.RuntimeState, by finalizeBy) stationlog.Release {
 	claim := by.claim
 	if claim == nil {
 		// The door's own claim (the per-order door's toClaim, the seat
@@ -533,10 +588,16 @@ func (e *Engine) declaredFull(node *processes.Node, rt *processes.RuntimeState, 
 		// claim whatever the seat names, so that is the one read.
 		claim = requestedClaimAtNode(e.db, node)
 	}
-	if by.declareFull {
-		return claim.ReleaseFullAt(rt.RemainingUOPCached)
+	row := stationlog.Release{Node: node.CoreNodeName, Count: seatInput(rt).Count, Settings: claim.CountSettings(),
+		ReleaseFull: by.declareFull, Rule: protocol.CountRuleVersion}
+	if rt != nil {
+		row.Gen = rt.ActiveBinEpoch
 	}
-	return claim.DeclaresFullAt(rt.RemainingUOPCached)
+	row.Out = protocol.Release(row.Settings, row.Count)
+	if (by.origin == release.OriginStationPair || by.origin == release.OriginStationOrder) && !by.changeover {
+		row.Declared = row.Out.DeclaredAt(by.declareFull)
+	}
+	return row
 }
 
 // runtimeRemaining is a nil-safe read for log lines.
@@ -562,40 +623,39 @@ func (e *Engine) commitPairPaperwork(act *releaseAct, p release.PairPlan, pl *pa
 	return nil
 }
 
-// noteReleaseHeld puts a curtain hold's sentence (the robot goes when the
-// curtain clears) on the order, for the board's chip.
+// noteRelease records a count the release did not apply in the order's history
+// (orders.Manager.NoteRelease), so it is never dropped in silence.
+func (e *Engine) noteRelease(orderID int64, sentence string) {
+	if err := e.orderMgr.NoteRelease(orderID, sentence); err != nil {
+		e.logFn("order %d released (%s) but the note could not be written: %v", orderID, sentence, err)
+	}
+}
+
+// noteReleaseHeld records a curtain hold's sentence (the robot goes when the
+// curtain clears) in the order's history (orders.Manager.NoteReleaseHeld). The
+// board's chip reads orders.release_held, which setReleaseHeld writes.
 func (e *Engine) noteReleaseHeld(orderID int64, sentence string) {
 	if err := e.orderMgr.NoteReleaseHeld(orderID, sentence); err != nil {
 		e.logFn("release held for order %d (%s) but the note could not be written: %v", orderID, sentence, err)
 	}
 }
 
-// ── Doors 3 and 4: the creation ───────────────────────────────────────────
+// ── Door 3: the creation ──────────────────────────────────────────────────
 
 // commitMaterial creates the move that carries the node's bin to its outbound
 // destination, for a plan that let it go.
-func (e *Engine) commitMaterial(p release.MaterialPlan, ml *materialLoad, qty int64, overrideRemainingUOP *int) (*storeorders.Order, error) {
+func (e *Engine) commitMaterial(p release.MaterialPlan, ml *materialLoad, qty int64, overrideRemainingUOP *int, actor string) (*storeorders.Order, error) {
 	if p.Verdict == release.Refuse {
 		return nil, p.Refusal
 	}
 	nodeID, node, runtime, claim := ml.nodeID, ml.node, ml.runtime, ml.claim
 	// The move is aimed at the claim's outbound and carries the carrier's own
-	// part: Core holds the bin and sends a carrier of another part to its own
-	// claim's outbound (dispatch's by-contents choice).
-	// The operator's count (the Material page's prompt) supersedes the cache.
-	var remainingUOP *int
-	if overrideRemainingUOP != nil {
-		v := *overrideRemainingUOP
-		remainingUOP = &v
-	} else if runtime.RemainingUOPCached >= 0 {
-		v := runtime.RemainingUOPCached
-		remainingUOP = &v
-	}
-	// The release is the return leg of the circle the inbound delivery opened:
-	// it joins that cell's episode (cellEpisodeOrigin) rather than minting
-	// one. The carrier's OWN payload, when Core has told us what it is.
+	// part as Core told it (Core's by-contents choice may send it to its own
+	// claim's outbound), joins the cell's episode the inbound delivery opened
+	// (cellEpisodeOrigin) and carries its count as a row of the log written
+	// with it (materialCount).
 	order, err := e.orderMgr.CreateMoveOrderWithUOP(&nodeID, qty, claim.CoreNodeName, claim.OutboundDestination,
-		string(runtime.LinesidePayloadCode), remainingUOP, claim.AutoConfirm || e.cfg.AutoConfirm(),
+		string(runtime.LinesidePayloadCode), e.materialCount(node, overrideRemainingUOP, actor), claim.AutoConfirm || e.cfg.AutoConfirm(),
 		e.cellEpisodeOrigin(node, claim))
 	if err != nil {
 		return nil, err
@@ -609,4 +669,114 @@ func (e *Engine) commitMaterial(p release.MaterialPlan, ml *materialLoad, qty in
 		return order, nil
 	}
 	return refreshed, nil
+}
+
+// materialCount is the count the Material page's move carries for the cart on
+// the seat node, written as a count row about the seat in the transaction that
+// creates the move (orders.CountRow), naming the seat's cart and generation:
+//   - typed, a person's count by actor, as the count door's: at a seat holding
+//     a cart it sets the seat's count at the cart's generation, with no new
+//     one, before the row, so the row's after carries it
+//     (processes.SetCountAtRow), then drops the seat's hold and lifts its stop
+//     by edge:recount (writeCountClearingHold), all under the count lock, taken
+//     before the create's transaction; after the commit the screens hear of it
+//     (EventUOPAdjusted). At a seat holding no cart it sets nothing and names
+//     no one: the move lifts the cart away, so it binds nothing.
+//   - else the seat's own count as it stands in that transaction, so it holds
+//     every stroke at or below the row, naming no one and setting nothing;
+//     none, and no row, for a seat counted at no number (below 0).
+//
+// Pre-flip the claim at Core still sets the cart's count with a new
+// generation and announces it back.
+// PIN: TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames
+func (e *Engine) materialCount(node *processes.Node, typed *int, actor string) *ordermgr.CountRow {
+	var person *int
+	if typed != nil {
+		v := *typed
+		person = &v
+	}
+	var (
+		after []func()
+		heard *UOPAdjustedEvent
+	)
+	return &ordermgr.CountRow{
+		Write: func(tx *sql.Tx) (*int, stationlog.Ref, error) {
+			rt, err := processes.GetRuntime(tx, node.ID)
+			if err != nil {
+				return nil, stationlog.Ref{}, fmt.Errorf("read seat %d: %w", node.ID, err)
+			}
+			if person != nil && rt.ActiveBinID != nil {
+				at, deferred, told, err := e.personsMaterialCount(tx, node, rt, *person, actor)
+				if err != nil {
+					return nil, stationlog.Ref{}, err
+				}
+				after, heard = deferred, told
+				return person, at, nil
+			}
+			count := person
+			if count == nil {
+				if rt.RemainingUOPCached < 0 {
+					return nil, stationlog.Ref{}, nil
+				}
+				v := rt.RemainingUOPCached
+				count = &v
+			}
+			var cart int64
+			if rt.ActiveBinID != nil {
+				cart = *rt.ActiveBinID
+			}
+			at, err := stationlog.AppendSeat(tx, stationlog.KindCount, node.ID, stationlog.Change{Seat: node.ID, Cart: cart,
+				Gen: rt.ActiveBinEpoch, Count: count, Reason: "material_page"})
+			if err != nil {
+				return nil, stationlog.Ref{}, err
+			}
+			return count, at, nil
+		},
+		Under: func(create func() error) error {
+			err := func() error {
+				e.countMu.Lock()
+				defer e.countMu.Unlock()
+				if err := create(); err != nil {
+					return err
+				}
+				for _, f := range after {
+					f()
+				}
+				return nil
+			}()
+			if err == nil && heard != nil {
+				e.Events.Emit(Event{Type: EventUOPAdjusted, Payload: *heard})
+			}
+			return err
+		},
+	}
+}
+
+// personsMaterialCount is materialCount's person's count at a seat holding a
+// cart (rt, as read in tx), a count inside tx (countInTx): the seat's count
+// set at the cart's generation with its row by actor (processes.SetCountAtRow),
+// then its hold dropped and its stop lifted (writeCountClearingHold). It
+// answers the row, the memory changes to run after tx commits, and what the
+// screens should hear then. A seat that no longer holds the cart in tx is an
+// error, which rolls the create back. Caller holds countMu (CountRow.Under).
+func (e *Engine) personsMaterialCount(tx *sql.Tx, node *processes.Node, rt *processes.RuntimeState, count int, actor string) (stationlog.Ref, []func(), *UOPAdjustedEvent, error) {
+	cart, gen := *rt.ActiveBinID, rt.ActiveBinEpoch
+	var at stationlog.Ref
+	after, err := e.countInTx(tx, func() error {
+		landed, err := e.writeCountClearingHold(node, true, func(ex processes.DBTX) (bool, error) {
+			var landed bool
+			var err error
+			at, landed, err = processes.SetCountAtRow(ex, node.ID, cart, gen, count, "material_page", actor)
+			return landed, err
+		})
+		if err == nil && !landed {
+			err = fmt.Errorf("seat %d no longer holds cart %d at generation %d", node.ID, cart, gen)
+		}
+		return err
+	})
+	if err != nil {
+		return stationlog.Ref{}, nil, nil, err
+	}
+	return at, after, &UOPAdjustedEvent{ProcessNodeID: node.ID, CoreNodeName: node.CoreNodeName, BinID: cart,
+		NewRemaining: count, Actor: actor}, nil
 }

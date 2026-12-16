@@ -26,6 +26,7 @@ let searchTerm = '';
 let flashKey = '';        // the row saved last, flashed once on the next render
 let pendingRender = false; // a read landed while a row was being edited
 let thrPopOpen = false;   // the UoP threshold column's ⓘ is open
+let doubtOpen = false;    // the doubt chip's list is open
 const authenticated = (document.querySelector('.inv-page') || { dataset: {} }).dataset.authenticated === 'true';
 
 // The fold, per table: open shows the healthy rows too. Remembered for the
@@ -46,6 +47,7 @@ const HELP = {
   left: 'Consume: until the bin at the line is empty. Produce: until it is full. At the line\'s rate over the last 30 minutes; ? when it has not run. Red past the cell reorder point.',
   rp: 'The cell calls its swap at this count: consume at or under it, produce at or over it (0 = when full). Set on the station\'s Edge.',
   lineway: 'Bins on their way to the line: fulls to a consume spot, empties to a produce spot.',
+  nocart: 'Parts counted at the spot with no bin there and no bin of any part on its way to it, since a bin last came or went. Blank otherwise.',
 };
 
 // ── data loading ─────────────────────────────────────────────────────────
@@ -166,20 +168,81 @@ function thrTitle(r) {
   return parts.join('\n');
 }
 
-// doubtHtml is the line above the tables: each bin whose count makes its
-// part's sum untrustworthy, linking to its recount door. '' when there are none.
-function doubtHtml(doubt) {
+// DOUBT is the doubt list's Reason cell for each reason (service.DoubtBin),
+// lower case but for Core and the Edge. The page says bin, never cart; the
+// reason codes keep the wire's spelling. A catch-up's three (late_on_bin,
+// late_on_none, left_unread) and unplaced name their parts (doubtReason); the
+// phrase here is the rest of the cell.
+const DOUBT = {
+  below_zero: 'below zero',
+  unconfirmed: 'not confirmed',
+  far_below_zero: 'far below zero',
+  over_range: 'over its range',
+  retired: 'Core retired the bin',
+  no_cart_here: 'Core holds no bin here',
+  another_cart: 'Core holds another bin',
+  empty_seat: 'the Edge holds no bin here',
+  station_restored: 'station restored',
+  late_on_bin: 'read late put on this bin',
+  late_on_none: 'read late put on no bin',
+  left_unread: 'read late',
+};
+
+// doubtReason is a doubt row's Reason cell: the reason's phrase, naming the
+// bin Core holds there when it holds another, how many parts a station
+// charged the bin that Core placed on no bin, and how many parts a catch-up
+// read late. A bin that left inside the stretch left before the catch-up read
+// its parts, some of them made after it left: "left before", never "while".
+function doubtReason(d) {
+  const parts = num(d.parts) + (d.parts === 1 ? ' part' : ' parts');
+  if (d.reason === 'another_cart' && d.core_cart_label) return 'Core holds ' + d.core_cart_label + ' here';
+  if (d.reason === 'unplaced') return parts + ' not placed';
+  if (d.reason === 'late_on_bin' || d.reason === 'late_on_none') return parts + ' ' + DOUBT[d.reason];
+  if (d.reason === 'left_unread') return 'left before ' + parts + (d.parts === 1 ? ' was ' : ' were ') + DOUBT.left_unread;
+  return DOUBT[d.reason] || d.reason;
+}
+
+// doubtReads is a doubt row's Reads / Pack cell: the count its reason is
+// about (the fold past a mark, else Core's count: a catch-up's bins read
+// Core's) against its pack, as In bin / pack reads; a dash for a pack not
+// known, and for a seat's reason, a station's restore or parts not placed,
+// which read no count.
+function doubtReads(d) {
+  const n = d.reason === 'far_below_zero' || d.reason === 'over_range' ? d.count
+    : ['below_zero', 'unconfirmed', 'late_on_bin', 'late_on_none', 'left_unread'].includes(d.reason) ? d.uop : null;
+  if (n == null) return '—';
+  return d.pack ? inBinPack({ payload_code: d.payload_code, in_bin: n, pack: d.pack }) : counted(d.payload_code, n) + ' / —';
+}
+
+// doubtHelp is the Reads / Pack column's ⓘ: the marks the counts were read
+// against.
+function doubtHelp(marks) {
+  if (!marks) return '';
+  return ' <span class="loop-help" tabindex="0" title="' + escapeHtml('Far below zero: under -' + marks.far_below_zero_pct
+    + '% of its pack. Over its range: over its pack + ' + marks.over_range_pct + '%.') + '">ⓘ</span>';
+}
+
+// doubtHtml is the chip above the tables, "N doubtful": the bins whose count
+// makes their part's sum untrustworthy, that a station holds where Core does
+// not, that Core holds where the station holds none, that a station's
+// restore touched and no person has counted since, that a station charged
+// parts Core placed on no bin since its latest count, or that a catch-up's
+// parts read late leave in doubt. It opens a short list
+// in a card like the tables', Bin | Spot | Reason | Reads / Pack, each row
+// linking to its bin's recount door. '' when there are none.
+// PIN: TestInventoryLoopJS (inventory.loop.test.js, the doubt chip)
+function doubtHtml(doubt, marks) {
   if (!doubt || !doubt.length) return '';
-  const items = doubt.map((d) => {
-    const r = countReading(d.uop, ratioOf(d.payload_code));
-    // Above a ratio of 1 the reading says its UoP and parts.
-    const what = d.reason === 'below_zero' ? 'reads ' + (r.split ? num(r.big) + ' ' + UOP_WORD + ', ' + r.small : num(d.uop)) : 'not confirmed';
-    return '<a href="/bins?open=' + encodeURIComponent(d.bin_id) + '">' + escapeHtml(d.label || ('bin ' + d.bin_id))
-      + (d.node ? ' at ' + escapeHtml(d.node) : '') + '</a> ' + escapeHtml(what);
-  });
-  return '<div class="loop-doubt" role="note">'
-    + '<span class="badge badge-warn">' + doubt.length + ' doubtful</span> '
-    + items.join(' · ') + '</div>';
+  const rows = doubt.map((d) => '<tr><td><a href="/bins?open=' + encodeURIComponent(d.bin_id) + '">'
+    + escapeHtml(d.label || ('bin ' + d.bin_id)) + '</a></td><td>' + escapeHtml(d.node || '—') + '</td><td>'
+    + escapeHtml(doubtReason(d)) + '</td><td class="loop-r tnum">' + doubtReads(d) + '</td></tr>').join('');
+  return '<div class="loop-doubt">'
+    + '<button type="button" class="badge badge-warn loop-doubt-chip" data-action="toggleDoubt" aria-expanded="' + doubtOpen
+    + '" aria-controls="loop-doubt-list">' + doubt.length + ' doubtful</button>'
+    + '<div class="card mb-2 loop-section loop-doubt-list" id="loop-doubt-list"' + (doubtOpen ? '' : ' hidden') + '>'
+    + '<div class="loop-scroll"><table class="loop-table"><thead><tr>'
+    + '<th>Bin</th><th>Spot</th><th>Reason</th><th class="loop-r">Reads / Pack' + doubtHelp(marks) + '</th>'
+    + '</tr></thead><tbody>' + rows + '</tbody></table></div></div></div>';
 }
 
 // hl wraps the current search term in a highlight mark, escaping each piece.
@@ -293,6 +356,7 @@ function lineHeadHtml() {
     + '<th class="loop-r">Time left' + help('left') + '</th>'
     + '<th class="loop-r">Cell reorder point' + help('rp') + '</th>'
     + '<th class="loop-r">On the way' + help('lineway') + '</th>'
+    + '<th class="loop-r">Parts with no bin' + help('nocart') + '</th>'
     + '</tr>';
 }
 
@@ -307,19 +371,23 @@ function inBinPack(r) {
 }
 
 // lineRowHtml is one claim at a line. A line with two spots for one part names
-// the spot beside the line, so its rows are told apart.
+// the spot beside the line, so its rows are told apart; a row with parts with
+// no bin names its spot too, linked to the node's pop-up (/nodes?open=).
 function lineRowHtml(r, twoSpots) {
   const inBin = r.in_bin == null || !r.pack ? '—' : inBinPack(r);
   const left = r.cover_seconds != null ? dur(r.cover_seconds) : r.in_bin == null ? '—' : '?';
   const where = (r.station ? r.station + '\'s' : 'its') + ' Edge';
+  const spot = r.no_cart > 0 ? ' <a href="/nodes?open=' + encodeURIComponent(r.node) + '">' + hl(r.node) + '</a>'
+    : twoSpots ? ' <span class="text-muted">' + hl(r.node) + '</span>' : '';
   return '<tr class="loop-row" data-key="' + escapeHtml(r.key) + '">'
-    + '<td>' + hl(r.group || r.node) + (twoSpots ? ' <span class="text-muted">' + hl(r.node) + '</span>' : '') + '</td>'
+    + '<td>' + hl(r.group || r.node) + spot + '</td>'
     + '<td><code>' + hl(r.payload_code) + '</code></td>'
     + '<td class="loop-role">' + escapeHtml(r.role) + '</td>'
     + '<td class="loop-r tnum"' + (r.in_bin == null ? ' title="no bin at the line"' : '') + '>' + inBin + '</td>'
     + '<td class="loop-r tnum' + (r.beyond && r.cover_seconds != null ? ' loop-short' : '') + '">' + left + '</td>'
     + '<td class="loop-r tnum" title="' + escapeHtml('Set on ' + where) + '">' + counted(r.payload_code, r.reorder_point) + '</td>'
     + '<td class="loop-r tnum">' + coming(r.coming) + '</td>'
+    + '<td class="loop-r tnum">' + (r.no_cart > 0 ? '<span class="badge badge-warn">' + counted(r.payload_code, r.no_cart) + '</span>' : '') + '</td>'
     + '</tr>';
 }
 
@@ -328,7 +396,7 @@ function lineBodyHtml(rows) {
   const spots = {};
   const at = (r) => r.group + '|' + r.payload_code + '|' + r.role;
   rows.forEach((r) => { spots[at(r)] = (spots[at(r)] || 0) + 1; });
-  return foldedBodyHtml(rows, 'lines', 7, ['line', 'lines'], (r) => lineRowHtml(r, spots[at(r)] > 1));
+  return foldedBodyHtml(rows, 'lines', 8, ['line', 'lines'], (r) => lineRowHtml(r, spots[at(r)] > 1));
 }
 
 function matches(r) {
@@ -359,7 +427,7 @@ function renderAll() {
   if (lines) lines.hidden = !lineRows.length;
   document.getElementById('line-head').innerHTML = lineHeadHtml();
   if (lineBody) lineBody.innerHTML = lineBodyHtml(lineRows);
-  if (doubt) doubt.innerHTML = doubtHtml(view.doubt);
+  if (doubt) doubt.innerHTML = doubtHtml(view.doubt, view.marks);
   const asof = document.getElementById('inv-asof');
   if (asof) asof.textContent = 'as of ' + formatClock(serverNow());
   flashKey = '';
@@ -422,6 +490,12 @@ async function saveThreshold(key, value, source) {
   } catch (e) {
     toast('Save failed: ' + (e.message || e), 'error', { sticky: true });
   }
+}
+
+// toggleDoubt opens or closes the doubt chip's list.
+function toggleDoubt() {
+  doubtOpen = !doubtOpen;
+  renderAll();
 }
 
 // toggleThrPop opens or closes the UoP threshold column's ⓘ.
@@ -554,7 +628,7 @@ function toggleFold(el) {
 function exportInventory() { window.location = '/api/inventory/export'; }
 
 delegateActions(document.body, {
-  onSearch, refresh, toggleFold, exportInventory, thrKey, thrInput, toggleThrPop, openCalcPicker, pickCalcRow,
+  onSearch, refresh, toggleFold, exportInventory, thrKey, thrInput, toggleThrPop, toggleDoubt, openCalcPicker, pickCalcRow,
   runCalc, confirmCalc, closeCalc,
 }, { events: ['click', 'input', 'keydown'] });
 

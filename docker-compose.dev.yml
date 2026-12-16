@@ -64,6 +64,12 @@ services:
       # boot-skew x speed and cross-process messages expire. Empty is legal and
       # falls back to the config file; see clock.ResolveAnchor.
       SHINGO_SIM_ANCHOR: "${SHINGO_SIM_ANCHOR:-}"
+      # The simulator's append-timeout rate (simulator.AppendTimeoutEnv), from
+      # the shell that brings the stack up; empty or 0 is off.
+      SHINGO_SIM_APPEND_TIMEOUT_RATE: "${SHINGO_SIM_APPEND_TIMEOUT_RATE:-}"
+      # Whether the simulated fleet takes a segment repeating a block id the
+      # order holds (simulator.AcceptHeldEnv); empty or false refuses it.
+      SHINGO_SIM_ACCEPT_HELD_BLOCKS: "${SHINGO_SIM_ACCEPT_HELD_BLOCKS:-}"
     ports:
       - "${SHINGO_BIND:-127.0.0.1}:8083:8083"
     mem_limit: 256m
@@ -160,6 +166,13 @@ services:
       # boot-skew x speed and cross-process messages expire. Empty is legal and
       # falls back to the config file; see clock.ResolveAnchor.
       SHINGO_SIM_ANCHOR: "${SHINGO_SIM_ANCHOR:-}"
+      # The processes whose paired back positions the Edge seed leaves unmade
+      # (seeddev's unseededPairedEnv), from the shell that runs the seed;
+      # empty seeds every position.
+      SHINGO_SEED_UNSEEDED_PAIRED: "${SHINGO_SEED_UNSEEDED_PAIRED:-}"
+      # The processes the Edge seed gives no claims (seeddev's noClaimsEnv),
+      # from the shell that runs the seed; empty seeds every claim.
+      SHINGO_SEED_NO_CLAIMS: "${SHINGO_SEED_NO_CLAIMS:-}"
     volumes:
       - edge2-data:/data
       - ./plants:/plants:ro
@@ -194,6 +207,13 @@ services:
       # boot-skew x speed and cross-process messages expire. Empty is legal and
       # falls back to the config file; see clock.ResolveAnchor.
       SHINGO_SIM_ANCHOR: "${SHINGO_SIM_ANCHOR:-}"
+      # The processes whose paired back positions the Edge seed leaves unmade
+      # (seeddev's unseededPairedEnv), from the shell that runs the seed;
+      # empty seeds every position.
+      SHINGO_SEED_UNSEEDED_PAIRED: "${SHINGO_SEED_UNSEEDED_PAIRED:-}"
+      # The processes the Edge seed gives no claims (seeddev's noClaimsEnv),
+      # from the shell that runs the seed; empty seeds every claim.
+      SHINGO_SEED_NO_CLAIMS: "${SHINGO_SEED_NO_CLAIMS:-}"
     volumes:
       - edge-data:/data
       - ./plants:/plants:ro

@@ -30,6 +30,15 @@ func (f *Finder) WantedBinType(need Need) string {
 	return ""
 }
 
+// WantedHeight is the height the empty finders rank need's empties by
+// (wantedEmpty): the stated want, else the height wanted where the carrier is
+// set down, the zero Height for none. Its reader is the re-aim of a waiting
+// empty pull (dispatch's finderTakesFront), which ranks two carts by it.
+func (f *Finder) WantedHeight(need Need) domain.Height {
+	_, h := f.wantedEmpty(need)
+	return h
+}
+
 // oneType is a single derived code as a set: "" (nothing said) is nil, any.
 func oneType(code string) []string {
 	if code == "" {
@@ -171,7 +180,7 @@ func (f *Finder) derivedEmpty(need Need) (types []string, height domain.Height) 
 // waits on a shortage; every other plan is returned as it came. A rule that
 // cannot be read leaves the shortage as it was.
 func (f *Finder) NoToteCarrier(need Need, p Plan) Plan {
-	if p.Outcome != OutcomeWait || parkKind(need) != KindTopsAndBottoms || need.PayloadCode == "" {
+	if p.Outcome != OutcomeWait || ParkKind(need) != KindTopsAndBottoms || need.PayloadCode == "" {
 		return p
 	}
 	switch p.Cause {

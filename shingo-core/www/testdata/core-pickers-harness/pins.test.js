@@ -521,6 +521,26 @@ async function binsPins() {
         flush(L, t.net, t.rec);
     }
 
+    // --- Load payload's count box, and Record Count's blank box ----------
+    // PART-N is a part with no standard pack, added for these lines only.
+    L.push('', '== Load payload\'s count box: its words for the part picked (loadCountWords)');
+    t.p.run('var fixturePayloads = PAGE_PAYLOADS; PAGE_PAYLOADS = PAGE_PAYLOADS.concat(' +
+        JSON.stringify([{ id: 9, code: 'PART-N', description: 'Part N, no standard pack', uop_capacity: 0 }]) +
+        '); binParts.set(PAGE_PAYLOADS)');
+    t.p.run('renderContents(' + JSON.stringify({ bin: binAt(3, 1), manifest: null }) + ')');
+    for (const code of ['PART-A', 'PART-N']) {
+        val('bd-load-payload', code);
+        L.push('-- ' + code + ': label ' + JSON.stringify(t.doc.getElementById('bd-load-uop-label').textContent) +
+            ', placeholder ' + JSON.stringify(t.doc.getElementById('bd-load-uop').placeholder));
+    }
+    t.p.run('PAGE_PAYLOADS = fixturePayloads; binParts.set(PAGE_PAYLOADS)');
+    L.push('', '== Record Count, the box blank (recordCount)');
+    await t.p.run('renderActions(' + JSON.stringify({ bin: binAt(3, 1) }) + ')');
+    val('bd-count-uop', '');
+    t.p.run('recordCount()');
+    await D.settle();
+    flush(L, t.net, t.rec);
+
     // --- Create bin's submit gate --------------------------------------
     L.push('', '== Create bin: confirmBinCreate, the label checked against PAGE_NODES (every node)');
     for (const c of [['LINE-1', '1'], ['OLD-SLOT', '1'], ['_TRANSIT', '1'], ['GRP-A', '1'], ['CART-7', '1'], ['CART-', '3']]) {
@@ -538,6 +558,30 @@ async function binsPins() {
             '; default prevented ' + prevented + ', form.submit() x' + form.submitted);
         flush(L, t.net, t.rec);
     }
+
+    // --- Retire Bin: the Actions tab's danger button, pressed as the page's
+    // delegated handler runs a data-action; a form is the browser's own post,
+    // which nothing here can send, so it is named instead ------------------
+    L.push('', '== Retire Bin (renderActions), pressed: the bin at GRP-A-L1-S1, the answer carrying a warning');
+    await t.p.run('renderActions(' + JSON.stringify({ bin: binAt(3, 1) }) + ')');
+    t.p.run('currentBinId = 50; currentBinData = ' + JSON.stringify({ bin: binAt(3, 1) }));
+    t.net.on('POST', '/api/bins/action', { json: { status: 'ok',
+        warning: 'Bin is at GRP-A-L1-S1. Remove it from the floor before the next delivery.',
+        bin: binAt(null, 1, { status: 'retired' }) } });
+    const acts = t.doc.getElementById('bd-actions').innerHTML;
+    const retireForm = /<form\b[^>]*>(?:(?!<\/form>)[\s\S])*?>Retire Bin<\/button>/.exec(acts);
+    const retireBtn = /<button\b[^>]*>Retire Bin<\/button>/.exec(acts);
+    if (retireForm) {
+        L.push('  a form, posted by the browser: ' + D.normal(/<form\b[^>]*>/.exec(retireForm[0])[0]));
+    } else if (retireBtn && /data-action="(\w+):(\w+)"/.test(retireBtn[0])) {
+        const a = /data-action="(\w+):(\w+)"/.exec(retireBtn[0]);
+        L.push('  data-action ' + a[1] + ':' + a[2]);
+        t.p.run(a[1] + '(' + JSON.stringify(a[2]) + ')');
+        await D.settle();
+    } else {
+        L.push('  no Retire Bin button');
+    }
+    flush(L, t.net, t.rec);
 
     goldens['bins-page.txt'] = L.join('\n') + '\n';
 }
@@ -579,17 +623,21 @@ const KANBAN_CFG = {
     sources: [{ source_node_id: 5, source_node_name: 'GRP-B' }], levels: [], layer_wants: [], supports: [],
 };
 
+// openKanban opens the group's editor, and keeps the Overflow the group's
+// read answers stored; kanbanShown prints the groups the group pop-up's
+// General offers under its Overflow button (nodes-kanban.js overflowRows,
+// after the pop-up's own "No overflow").
 async function openKanban(t, groupID, cfg) {
     t.net.on('GET', '/api/nodes/kanban?id=', { json: cfg })
         .on('GET', '/api/nodes/process-options', { json: { processes: [] } });
     t.p.run('renderKanbanSection(true, ' + groupID + ')');
     await D.settle();
+    t.overflow = { groupID, stored: cfg.overflow_destination || '' };
 }
 
 function kanbanShown(L, t) {
-    const ov = t.p.pickers['nf-kanban-overflow'];
-    L.push('  Overflow (C9) value ' + JSON.stringify(ov.value()) + ':');
-    D.rowLines(ov.rows(), '    ').forEach((l) => L.push(l));
+    L.push('  Overflow (C9) value ' + JSON.stringify(t.overflow.stored) + ':');
+    D.rowLines(t.p.run('overflowRows(' + t.overflow.groupID + ')'), '    ').forEach((l) => L.push(l));
     const host = t.doc.getElementById('nf-kanban-sources').innerHTML;
     const chips = (host.match(/<span class="loader-chip">([^<]*)<\/span>/g) || []).map((s) => D.unesc(s.replace(/<[^>]+>/g, '')));
     L.push('  Sources (C10), ranked: ' + (chips.length ? chips.join(', ') : '(none) ' +
@@ -601,10 +649,12 @@ function kanbanShown(L, t) {
 
 async function kanbanPins() {
     const L = [
-        '# Core Nodes, node pop-up, kanban section (census #63 Overflow C9, #64 Sources C10).',
+        '# Core Nodes, group pop-up: General\'s Overflow (census #63, C9) and the kanban editor\'s Sources (#64, C10).',
         '# static/pages/nodes-kanban.js run as served. Its one node list is the page\'s tiles (every node',
-        '# but _TRANSIT, as nodes.html draws them), read per open; both fields are the shared node picker',
-        '# over it, universe = NGRP groups, rule: this group, disabled (and, for a source, already listed).',
+        '# but _TRANSIT, as nodes.html draws them), read per open; both fields are the node adapter\'s rows',
+        '# over it (Overflow: overflowRows, in the pop-up\'s picker; a source: the node picker), universe =',
+        '# NGRP groups, rule: this group, disabled (and, for a source, already listed).',
+        '# The editor saves in one post, only what changed (POST /api/nodes/kanban/save, service.KanbanSave).',
         '',
     ];
     let t = kanbanPage();
@@ -620,11 +670,16 @@ async function kanbanPins() {
     t.p.run('addKanbanSource()');
     kanbanShown(L, t);
 
-    t.net.on('POST', '/api/nodes/kanban/', { json: { status: 'ok', warnings: [] } });
-    L.push('', '== Save (saveKanban, an answer of 200 to each post): returns ' + await t.p.run('saveKanban()'));
+    // The save door's answer (handlers_kanban.go apiKanbanSave): ok, warnings and drain when any.
+    t.net.on('POST', '/api/nodes/kanban/save', { json: { ok: true } });
+    L.push('', '== Save, nothing changed (saveKanban): returns ' + await t.p.run('saveKanban()'));
     await D.settle();
     flush(L, t.net, t.rec);
-    L.push('  The stale overflow GRP-GONE is written back as it was shown.');
+    t.doc.getElementById('nf-kanban-strict').checked = true;
+    L.push('', '== Save, Strict ticked (an answer of 200): returns ' + await t.p.run('saveKanban()'));
+    await D.settle();
+    flush(L, t.net, t.rec);
+    L.push('  One post: the supports read as was_supports, and only the part changed.');
 
     L.push('', '== open GRP-B (no stored overflow, no sources)');
     t = kanbanPage();
@@ -644,29 +699,22 @@ async function kanbanPins() {
     flush(L, t.net, t.rec);
 
     // --- refusals -------------------------------------------------------
-    // Settings and supports go through postConfirmable (its own fetch,
-    // rawPost); the level and the sources through apiPost.
-    const runs = [
-        ['sources', ['kanban.409', 'kanban.sources.400'].concat(REFUSALS)],
-        ['settings', ['kanban.409', 'kanban.409.needs_force', 'kanban.settings.400', 'proxy.502', 'reject']],
-    ];
-    for (const r of runs) {
-        L.push('', '== refusals: Save, the ' + r[0] + ' post refused (the others answer 200)');
-        for (const key of r[1]) {
-            for (const yes of key === 'kanban.409.needs_force' ? [true, false] : [true]) {
-                t = kanbanPage();
-                await openKanban(t, 1, KANBAN_CFG);
-                t.net.clear();
-                t.rec.confirmAnswer = yes;
-                t.net.on('POST', '/api/nodes/kanban/', { json: { status: 'ok', warnings: [] } })
-                    .on('POST', '/api/nodes/kanban/' + r[0], (method, url, body) =>
-                        (JSON.parse(body).force ? { json: { status: 'ok', warnings: [] } } : answer(key)));
-                const ok = await t.p.run('saveKanban()');
-                await D.settle();
-                L.push('-- ' + refusalTitle(key) + (key === 'kanban.409.needs_force' ? (yes ? ', answered yes' : ', answered no') : '') +
-                    ': saveKanban returns ' + ok);
-                flush(L, t.net, t.rec);
-            }
+    // The one post goes through postConfirmable (shared/http.js send).
+    L.push('', '== refusals: Save, Strict ticked, the post refused');
+    for (const key of ['kanban.save.400', 'kanban.save.409', 'kanban.409', 'kanban.409.needs_force'].concat(REFUSALS)) {
+        for (const yes of key === 'kanban.409.needs_force' ? [true, false] : [true]) {
+            t = kanbanPage();
+            await openKanban(t, 1, KANBAN_CFG);
+            t.net.clear();
+            t.rec.confirmAnswer = yes;
+            t.doc.getElementById('nf-kanban-strict').checked = true;
+            t.net.on('POST', '/api/nodes/kanban/save', (method, url, body) =>
+                (JSON.parse(body).force ? { json: { ok: true } } : answer(key)));
+            const ok = await t.p.run('saveKanban()');
+            await D.settle();
+            L.push('-- ' + refusalTitle(key) + (key === 'kanban.409.needs_force' ? (yes ? ', answered yes' : ', answered no') : '') +
+                ': saveKanban returns ' + ok);
+            flush(L, t.net, t.rec);
         }
     }
 
@@ -1018,10 +1066,11 @@ function supermarketPage() {
 
 // laneSlots is a lane's (or a group's direct section's) slot container with
 // its tiles laid out 100 px apart, as onDrop reads them.
-function laneSlots(t, laneID, direct, tileIDs) {
+function laneSlots(t, groupID, laneID, direct, tileIDs) {
     const section = D.makeEl('div');
     section.className = 'smkt-lane' + (direct ? ' ngrp-direct' : '');
     section.dataset.laneId = String(laneID);
+    section.dataset.groupId = String(groupID);
     const slots = D.makeEl('div');
     slots.className = 'smkt-lane-slots';
     slots.closestMap = { '.smkt-lane': section };
@@ -1036,22 +1085,39 @@ function laneSlots(t, laneID, direct, tileIDs) {
     return slots;
 }
 
+// GROUP_READS are the two groups' layout reads (GET /api/nodegroup/layout):
+// GRP-A (1) is one lane, GRP-A-L1 (2), of GRP-A-L1-S1 (3) and -S2 (4); GRP-B
+// (5) holds 6 and 7 as separate spots.
+const GROUP_READS = {
+    1: { version: 'a1', direct: [], wait_points: ['WAIT-A'],
+        lanes: [{ id: 2, name: 'GRP-A-L1', slots: [{ id: 3, name: 'GRP-A-L1-S1' }, { id: 4, name: 'GRP-A-L1-S2' }] }] },
+    5: { version: 'b1', direct: [{ id: 6, name: 'SPOT-6' }, { id: 7, name: 'SPOT-7' }], wait_points: [], lanes: [] },
+};
+
+function answerGroupReads(t) {
+    t.net.on('GET', '/api/nodegroup/layout?id=', (method, url) => ({ json: GROUP_READS[/id=(\d+)/.exec(url)[1]] }));
+}
+
 async function supermarketPins() {
     const L = [
         '# Core Nodes, supermarket drag (census #70, C15; kept as layout editing, so the bodies only).',
-        '# static/pages/nodes-supermarket.js onDrop / onDropGrid -> reparentNode / reorderLane, as served.',
-        '# Node identity travels as tile ids; success reloads the page.',
+        '# static/pages/nodes-supermarket.js onDrop / onDropGrid -> moveInLayout, as served: it reads the',
+        '# group dropped into and posts that group\'s whole layout to the layout door against the version',
+        '# read; the cards are then drawn again from a fresh read (refreshGroup). No reload.',
         '',
     ];
     let t = supermarketPage();
     t.tiles[9] = Object.assign(D.makeEl('div'), { dataset: { id: '9', parentId: '' } });
-    t.net.on('POST', '/api/', { json: { status: 'ok' } });
+    answerGroupReads(t);
+    t.net.on('POST', '/api/nodegroup/layout', { json: { ok: true, version: 'next', lanes_made: [] } });
+    t.p.run('_groupOf[3] = 1; _groupOf[4] = 1; _groupOf[6] = 5; _groupOf[7] = 5;');
     const drops = [
-        ['SPOT-9 into lane GRP-A-L1, before its first slot', () => laneSlots(t, 2, false, [3, 4]), { 'text/plain': '9' }, 10],
-        ['SPOT-9 into lane GRP-A-L1, after its last slot', () => laneSlots(t, 2, false, [3, 4]), { 'text/plain': '9' }, 500],
-        ['SPOT-9 into GRP-B (the group\'s direct section)', () => laneSlots(t, 5, true, [6, 7]), { 'text/plain': '9' }, 10],
-        ['GRP-A-L1-S2 within its own lane, to the front', () => laneSlots(t, 2, false, [3, 4]), { 'text/plain': '4' }, 10],
-        ['the GRP-B header onto lane GRP-A-L1', () => laneSlots(t, 2, false, [3, 4]), { 'application/x-node-group': 'GRP-B' }, 10],
+        ['SPOT-9 into lane GRP-A-L1, before its first slot', () => laneSlots(t, 1, 2, false, [3, 4]), { 'text/plain': '9' }, 10],
+        ['SPOT-9 into lane GRP-A-L1, after its last slot', () => laneSlots(t, 1, 2, false, [3, 4]), { 'text/plain': '9' }, 500],
+        ['SPOT-9 into GRP-B (the group\'s separate spots)', () => laneSlots(t, 5, 5, true, [6, 7]), { 'text/plain': '9' }, 10],
+        ['GRP-A-L1-S2 within its own lane, to the front', () => laneSlots(t, 1, 2, false, [3, 4]), { 'text/plain': '4' }, 10],
+        ['SPOT-6 from GRP-B into lane GRP-A-L1, at the back', () => laneSlots(t, 1, 2, false, [3, 4]), { 'text/plain': '6' }, 500],
+        ['the GRP-B header onto lane GRP-A-L1', () => laneSlots(t, 1, 2, false, [3, 4]), { 'application/x-node-group': 'GRP-B' }, 10],
     ];
     for (const d of drops) {
         const slots = d[1]();
@@ -1063,20 +1129,36 @@ async function supermarketPins() {
     const grid = D.makeEl('div');
     t.p.ctx.onDropGrid.call(grid, dragEvent({ 'text/plain': '3' }, grid));
     await D.settle();
-    L.push('-- drop GRP-A-L1-S1 on the grid (out of its lane)');
+    L.push('-- drop GRP-A-L1-S1 on the grid (out of its group)');
     flush(L, t.net, t.rec);
 
-    L.push('', '== refusals: SPOT-9 into lane GRP-A-L1');
-    for (const key of ['nodes.reparent.409', 'nodes.reparent.400', 'json.500', 'proxy.502', 'reject']) {
+    // The layout door's own refusals (apiWriteGroupLayout): changed since
+    // read, an order bound to what moves, a body the rules refuse, no group.
+    L.push('', '== refusals: SPOT-9 into lane GRP-A-L1 (the door\'s sentence; nothing on the page moved)');
+    for (const key of ['layout.409.changed', 'layout.409.bound', 'layout.400.spot', 'layout.400'].concat(REFUSALS)) {
         t = supermarketPage();
         t.tiles[9] = Object.assign(D.makeEl('div'), { dataset: { id: '9', parentId: '' } });
-        t.net.on('POST', '/api/nodes/reparent', answer(key));
-        const slots = laneSlots(t, 2, false, [3, 4]);
+        answerGroupReads(t);
+        t.net.on('POST', '/api/nodegroup/layout', answer(key));
+        const slots = laneSlots(t, 1, 2, false, [3, 4]);
         t.p.ctx.onDrop.call(slots, dragEvent({ 'text/plain': '9' }, slots, 10));
         await D.settle();
         L.push('-- ' + refusalTitle(key));
         flush(L, t.net, t.rec);
     }
+
+    // A save that wrote, naming an order issued to a changed slot while it
+    // saved (the door's issued): said once, kept up, and the card redrawn.
+    L.push('', '== saved, naming an order issued while it saved: SPOT-9 into lane GRP-A-L1');
+    t = supermarketPage();
+    t.tiles[9] = Object.assign(D.makeEl('div'), { dataset: { id: '9', parentId: '' } });
+    answerGroupReads(t);
+    t.net.on('POST', '/api/nodegroup/layout', answer('layout.200.issued'));
+    const into = laneSlots(t, 1, 2, false, [3, 4]);
+    t.p.ctx.onDrop.call(into, dragEvent({ 'text/plain': '9' }, into, 10));
+    await D.settle();
+    L.push('-- ' + refusalTitle('layout.200.issued'));
+    flush(L, t.net, t.rec);
     goldens['supermarket-page.txt'] = L.join('\n') + '\n';
 }
 

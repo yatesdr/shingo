@@ -40,9 +40,13 @@ var stationViewTables = map[string]string{
 	"process_node_runtime_states": "the process-node verbs; inbound transit.bin_landed, inventory.uop_adjustment, transit.bin_picked_up; the PLC count",
 	"process_nodes":               "/api/process-nodes (POST, PUT, curtain-setting), PUT .../claimed-nodes, POST /api/loader-boards",
 	"processes":                   "/api/processes (POST, PUT, PATCH, DELETE, active-style, group)",
-	"style_node_claims":           "/api/style-node-claims, POST /api/styles/{id}/claims/copy-to, clone, generate, flow/save",
-	"styles":                      "/api/styles (POST, PUT, DELETE, restore, clone, generate)",
-	"supply_refusals_open":        "/api/process-nodes/{id}/supply-refusal (POST, DELETE, ack); inbound supply.refusal_state, supply.refusal_snapshot",
+	// Read only when a position's first runtime row is made: its seat-created
+	// row is numbered from the log's head (stationlog.AppendSeat). The board
+	// draws nothing from it.
+	"station_log":          "every writer of a seat (seat_log_census_test.go); the PLC count",
+	"style_node_claims":    "/api/style-node-claims, POST /api/styles/{id}/claims/copy-to, clone, generate, flow/save",
+	"styles":               "/api/styles (POST, PUT, DELETE, restore, clone, generate)",
+	"supply_refusals_open": "/api/process-nodes/{id}/supply-refusal (POST, DELETE, ack); inbound supply.refusal_state, supply.refusal_snapshot",
 }
 
 var sqlTable = regexp.MustCompile(`(?i)\b(?:FROM|JOIN)\s+([a-z_][a-z0-9_]*)`)

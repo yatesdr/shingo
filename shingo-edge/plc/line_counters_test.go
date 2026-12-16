@@ -6,6 +6,8 @@ package plc
 // two tags emits their sum, each tag seeding and resetting on its own.
 
 import (
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,16 +26,26 @@ type lineDelta struct {
 	id                      TickIdentity
 }
 
+// lineRecorder is mockEmitter plus a record of every committed station read
+// with strokes (lines), and of every committed station read (reads).
 type lineRecorder struct {
 	mockEmitter
 	lmu   sync.Mutex
 	lines []lineDelta
+	reads []CountedLineRead
 }
 
-func (r *lineRecorder) EmitLineCounterDelta(counterID, processID, delta int64, _ string, id TickIdentity) {
+func (r *lineRecorder) CountLineRead(c CountedLineRead) bool {
+	if !r.mockEmitter.CountLineRead(c) {
+		return false
+	}
 	r.lmu.Lock()
-	r.lines = append(r.lines, lineDelta{counterID, processID, delta, id})
-	r.lmu.Unlock()
+	defer r.lmu.Unlock()
+	r.reads = append(r.reads, c)
+	if c.Delta > 0 {
+		r.lines = append(r.lines, lineDelta{c.CounterID, c.ProcessID, c.Delta, c.ID})
+	}
+	return true
 }
 
 func (r *lineRecorder) emitted() []lineDelta {
@@ -138,6 +150,33 @@ func TestLinePoll_FirstReadSeedsThenCounts(t *testing.T) {
 	got := r.em.emitted()
 	if len(got) != 1 || got[0].counter != r.lc || got[0].process != r.pid || got[0].delta != 3 {
 		t.Fatalf("emitted %+v, want one of 3 for station counter %d", got, r.lc)
+	}
+}
+
+// TestLinePoll_AStopEndsAtTheFirstReadAfterIt: a station counter's stop ends
+// at the first read after it, moved or not, as a point's does. A read that
+// failed, then an unchanged read, then one click: the unchanged read is
+// counted, 0 clicks, as the stop's catch-up, and the click's read is none.
+func TestLinePoll_AStopEndsAtTheFirstReadAfterIt(t *testing.T) {
+	t.Parallel()
+	r := newLineRig(t, true)
+	r.pass(10, 500)
+	r.pass(11, 503)
+	r.stationOut()
+	r.pass(12, 0)
+	r.stationBack()
+	r.pass(13, 503)
+	r.pass(14, 504)
+	r.em.lmu.Lock()
+	reads := append([]CountedLineRead(nil), r.em.reads...)
+	r.em.lmu.Unlock()
+	var got []string
+	for _, c := range reads {
+		got = append(got, fmt.Sprintf("%d %q", c.Delta, c.CatchUp))
+	}
+	want := []string{`3 ""`, `0 "read_failed"`, `1 ""`}
+	if strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("committed station reads (clicks, catch-up): %s, want %s", strings.Join(got, ", "), strings.Join(want, ", "))
 	}
 }
 

@@ -33,16 +33,14 @@ import (
 // the bump inside one door body.
 
 // bumpSites is every function that bumps a bin's generation, with how many
-// times: the s.bumpEpoch call sites in service/bin_manifest.go, and the lift,
-// whose own UPDATE carries the bump (store/audit TestTheLiftIsTheOneUnannouncedBump).
+// times: the s.bumpEpoch call sites in service/bin_manifest.go. A lift bumps
+// nothing (store/audit TestEveryBumpIsBumpEpochRaws).
 var bumpSites = map[string]int{
-	"service:BinManifestService.ClearForReuseTx":           1,
-	"service:BinManifestService.RebaseAfterEdgeRollbackTx": 1,
-	"service:BinManifestService.writeProductionTx":         1,
-	"service:BinManifestService.clearAndClaimTx":           1,
-	"service:BinManifestService.syncUOPAndClaimTx":         1,
-	"service:BinManifestService.syncOrClearForReleased":    2, // released-empty and released-partial, unfenced only
-	"store/bins:LiftToTransitTx":                           1,
+	"service:BinManifestService.ClearForReuseAtTx":      1,
+	"service:BinManifestService.writeProductionTx":      1,
+	"service:BinManifestService.clearAndClaimTx":        1,
+	"service:BinManifestService.syncUOPAndClaimTx":      1,
+	"service:BinManifestService.syncOrClearForReleased": 2, // released-empty and released-partial, unfenced only
 }
 
 // censusNode is one function on a path from a bump to its end. Exactly one of
@@ -57,22 +55,35 @@ type censusNode struct {
 
 var bumpPushCensus = map[string]censusNode{
 	// Clear for reuse.
+	"service:BinManifestService.ClearForReuseAtTx": {callers: []string{
+		"service:BinManifestService.ClearForReuseTx", "uop:InventoryDeltaService.clearCaptured"}},
 	"service:BinManifestService.ClearForReuseTx": {callers: []string{
 		"engine:Engine.ClearForReuseStampAndBookDeparture", "engine:Engine.issueClear",
-		"service:BinManifestService.ClearForReuseResolved", "service:BinManifestService.ReplaceAtLine",
-		"uop:InventoryDeltaService.ApplyBinUOPDelta"}},
+		"service:BinManifestService.ClearForReuseResolved", "service:BinManifestService.ReplaceAtLine"}},
+	"uop:InventoryDeltaService.clearCaptured": {callers: []string{"uop:InventoryDeltaService.CountedTx"}},
+	// The count from a station's log clears a capture's cart in the page's
+	// transaction (the page's Effects, a carry's or a draw's); its push is the
+	// page caller's, after the commit, for each change marked
+	// stationlog.Counted.Cleared (emitCounted).
+	"uop:InventoryDeltaService.CountedTx":              {callers: []string{"store/stationlog:carry", "store/stationlog:runEffects"}},
+	"store/stationlog:carry":                           {callers: []string{"store/stationlog:applyCutover"}},
+	"store/stationlog:applyCutover":                    {callers: []string{"store/stationlog:judgeAndCount"}},
+	"store/stationlog:runEffects":                      {callers: []string{"store/stationlog:chargeCarts"}},
+	"store/stationlog:chargeCarts":                     {callers: []string{"store/stationlog:countInto"}},
+	"store/stationlog:countInto":                       {callers: []string{"store/stationlog:countDraws"}},
+	"store/stationlog:countDraws":                      {callers: []string{"store/stationlog:judgeAndCount"}},
+	"store/stationlog:judgeAndCount":                   {callers: []string{"store/stationlog:applyOnce"}},
+	"store/stationlog:applyOnce":                       {callers: []string{"store/stationlog:ApplyPage"}},
+	"store/stationlog:ApplyPage":                       {callers: []string{"store:DB.ApplyLogPage"}},
+	"store:DB.ApplyLogPage":                            {callers: []string{"messaging:CoreDataService.HandleLogPage"}},
+	"messaging:CoreDataService.HandleLogPage":          {push: pushBinsChanged, via: "messaging:CoreDataService.emitCounted"},
 	"engine:Engine.ClearForReuseStampAndBookDeparture": {push: pushBinsChanged},
 	"engine:Engine.issueClear":                         {callers: []string{"engine:Engine.clearLoaderHomeLocked"}},
 	"engine:Engine.clearLoaderHomeLocked":              {push: pushBinsChanged},
 	"service:BinManifestService.ClearForReuseResolved": {callers: []string{
 		"engine:Engine.ClearForReuseStampAndBookDeparture", "service:BinManifestService.ClearForReuse"}},
-	"service:BinManifestService.ClearForReuse":   {callers: []string{"www:Handlers.binClear"}},
-	"www:Handlers.binClear":                      {push: pushBinUpdated, via: "www:Handlers.emitBinUpdate"},
-	"uop:InventoryDeltaService.ApplyBinUOPDelta": {push: pushBinsChanged},
-
-	// The rebase after an Edge's count stream went backward.
-	"service:BinManifestService.RebaseAfterEdgeRollbackTx": {callers: []string{"uop:InventoryDeltaService.recordEdgeRollback"}},
-	"uop:InventoryDeltaService.recordEdgeRollback":         {push: pushBinsChanged},
+	"service:BinManifestService.ClearForReuse": {callers: []string{"www:Handlers.binClear"}},
+	"www:Handlers.binClear":                    {push: pushBinUpdated, via: "www:Handlers.emitBinUpdate"},
 
 	// Contents written: the Edge's LOAD, the admin Load Payload, an ingest.
 	"service:BinManifestService.writeProductionTx": {callers: []string{
@@ -97,9 +108,11 @@ var bumpPushCensus = map[string]censusNode{
 		"service:BinManifestService.SyncUOPAndClaim", "service:BinManifestService.claimUnderReservationTx"}},
 	"service:BinManifestService.ClearAndClaim":           {unreach: "tests only"},
 	"service:BinManifestService.SyncUOPAndClaim":         {unreach: "tests only"},
-	"service:BinManifestService.claimUnderReservationTx": {callers: []string{"service:BinManifestService.ConfirmClaimTx"}},
-	"service:BinManifestService.ConfirmClaimTx": {callers: []string{
-		"dispatch:Dispatcher.takeHandTx", "service:BinManifestService.claimAndConfirm"}},
+	"service:BinManifestService.claimUnderReservationTx": {callers: []string{"service:BinManifestService.ConfirmClaimAtLogRowTx"}},
+	// At a log row it bumps nothing; with no row it is ConfirmClaimTx's path.
+	"service:BinManifestService.ConfirmClaimAtLogRowTx": {callers: []string{
+		"dispatch:Dispatcher.takeHandTx", "service:BinManifestService.ConfirmClaimTx"}},
+	"service:BinManifestService.ConfirmClaimTx": {callers: []string{"service:BinManifestService.claimAndConfirm"}},
 	"service:BinManifestService.claimAndConfirm": {callers: []string{
 		"service:BinManifestService.ClaimForDispatch", "service:BinManifestService.ConfirmClaim"}},
 	"service:BinManifestService.ClaimForDispatch": {unreach: "tests only"},
@@ -121,13 +134,6 @@ var bumpPushCensus = map[string]censusNode{
 
 	// The release of a carrier from an Edge that sends no stream fence.
 	"service:BinManifestService.syncOrClearForReleased": {push: pushBinsChanged},
-
-	// The lift: the pickup ends a streamed bin's generation.
-	"store/bins:LiftToTransitTx":                  {callers: []string{"store:DB.LiftBinToTransitTx"}},
-	"store:DB.LiftBinToTransitTx":                 {callers: []string{"service:BinService.Lift"}},
-	"service:BinService.Lift":                     {callers: []string{"engine:Engine.handlePickupBlockCompletedFor", "service:BinService.MoveToTransit"}},
-	"service:BinService.MoveToTransit":            {unreach: "tests only"},
-	"engine:Engine.handlePickupBlockCompletedFor": {push: pushBinEnteredTransit},
 }
 
 const (

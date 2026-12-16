@@ -5169,6 +5169,257 @@ No assertion read any of the twelve.
 - citations rewritten: none (`git grep` finds the name only here)
 - verified at: the commit that adds this row
 
+### DEAD — `TestOperatorStations_ReleaseNodePartial_Success`
+- test: `TestOperatorStations_ReleaseNodePartial_Success` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_ReleaseNodePartial_Success$'` · `shingo-edge/www/handlers_operator_stations_test.go:1165` @ `ab4ba649` · tags `none`
+- code: DEAD (the route `POST /api/process-nodes/{id}/release-partial` and `apiReleaseNodePartial` are deleted: nothing sent to them; the keypad's no-callback arm, reached only through `ACTION_HANDLERS.keypad`, which no action named, was the one sender)
+- assertion map: a 200 from the route against a stub engine → nothing: the route is gone. The engine's `ReleaseNodePartial` stays, read by `ReleaseNodeEmpty`, whose route keeps `TestOperatorStations_ReleaseNodeEmpty_Success`
+- mutation: none to run: the handler is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestOperatorStations_ReleaseNodePartial_InvalidJSON`
+- test: `TestOperatorStations_ReleaseNodePartial_InvalidJSON` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_ReleaseNodePartial_InvalidJSON$'` · `shingo-edge/www/handlers_operator_stations_test.go:1174` @ `ab4ba649` · tags `none`
+- code: DEAD (as the row above: the route and its handler are deleted)
+- assertion map: a 400 on a body whose qty is not a number → nothing: the route is gone
+- mutation: none to run: the handler is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### STALE — `TestApiBinLoad_DeclaredZeroIsHonoured`
+- test: `TestApiBinLoad_DeclaredZeroIsHonoured` · pkg `shingocore/www` · run `-run '^TestApiBinLoad_DeclaredZeroIsHonoured$'` · `shingo-core/www/handlers_telemetry_test.go:206` @ `ab4ba649` · tags `docker`
+- code: STALE (the owner ruled that a LOAD of 0 is refused at every LOAD door: a carrier holding nothing is an empty bin, which CLEAR records; the test pinned the declared 0 being written)
+- assertion map: a declared 0 at bin.load answers 200 and writes uop 0 → inverted: `TestBinLoadDoor_Arms` "a declared 0 is refused" (400, the sentence, nothing written) and "a replace declaring 0 is refused, its clear with it", each also through the ask
+- mutation: none run for this row; the new arms were red before the refusal (status 200 where 400 was wanted)
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### STALE — `TestLoadBin_DeclaredZeroIsNotAbsence`
+- test: `TestLoadBin_DeclaredZeroIsNotAbsence` · pkg `shingoedge/engine` · run `-run '^TestLoadBin_DeclaredZeroIsNotAbsence$'` · `shingo-edge/engine/operator_bin_ops_epoch_test.go:264` @ `ab4ba649` · tags `none`
+- code: STALE (as the row above: a LOAD of 0 is refused; the test pinned a declared 0 travelling to Core)
+- assertion map: a declared 0 reaches Core as a pointer to 0 → inverted: `TestLoadBin_DeclaredZeroIsRefused` (the sentence, and Core is not asked), on a bare carrier and on a partial of its part (the replace). Absence still travels as absence: `TestLoadBin_UndeclaredCountTravelsAsAbsence`, unchanged
+- mutation: none run for this row; the renamed test was red before the refusal (LoadBin answered nil and the bin-load was sent)
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### STALE — `TestFlipCarry_PastOnePackTheExcessIsDropped`
+- test: `TestFlipCarry_PastOnePackTheExcessIsDropped` · pkg `shingoedge/engine` · run `-run '^TestFlipCarry_PastOnePackTheExcessIsDropped$'` · `shingo-edge/engine/sequential_release_flip_test.go:309` @ the v0.21.1 release · tags `none`
+- code: STALE
+- assertion map: renamed `TestFlipCarry_PastOnePackThePileIsThrownAwayAndThePartnerStops` (`shingo-edge/engine/sequential_release_flip_test.go`) and flipped by the owner's rule that past the hold limit the whole pile is thrown away and the seat stops, which the sequential flip had not reached: the same fixture (pack 132, A at the pack with 5 held, B bound at the pack with 130 held); B held one pack and one `flip_carry_overflow` row of 3 was written (flipped: B holds 0 and is stopped, one `hold_cap` row of 135 by `edge:flip` naming the releasing order); A's bucket to 0 and no delta (kept); added: A's unheld episode ends, and B's next cart counts from 0 with no second row. Commit: "fix(edge): throw the whole pile away when a flip carry passes one pack".
+- mutation: the past arm's row stamped as the tick's with no order, and A's unheld episode left open, each fail it; the renamed test was seen red at the v0.21.1 release (the B3 build evidence in the work folder: "hold 132 of \"WIDGET-C\"; want count 132, hold 0", "B is not stopped after its pile was thrown away")
+- coverage Δ: not measured for this row (the same carry runs under the new name)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row
+
+### STALE — `TestDigParent_TakesTheLaneInItsHandAndRestsHoldingNothing`
+- test: `TestDigParent_TakesTheLaneInItsHandAndRestsHoldingNothing` · pkg `shingocore/dispatch` · run `-run '^TestDigParent_TakesTheLaneInItsHandAndRestsHoldingNothing$'` · `shingo-core/dispatch/dig_lock_at_rest_docker_test.go:21` @ `ab4ba649` · tags `docker`
+- code: STALE
+- assertion map: renamed `TestDigParent_TakesTheLaneInItsHandAndKeepsItUntilItsPickup` (same file) and flipped by the owner's rule that a dig's lane stays with its order until the pickup: the same fixture (a complex demand buried behind one blocker, its own dig driven to completion); at plan time one dig-mode `lanelock` row for the demand (kept); after the dig the demand rests `pending` (kept), holding no dig lock and no mouth row on its lane (flipped: the lane holds exactly the demand's own dig row, and `orders.ListDigLocksAtRest` reads the demand on its one lane); its one pending row on the target (kept); `AssertNoHoldsAtRest` (kept: a dig row is not a hard hold at rest). Commit: "fix(dispatch): keep a dig's lane for its order until its bin leaves".
+- mutation: the old test at the tip → `dig_lock_at_rest_docker_test.go:77: the demand waits holding its dug lane: [order 1 is pending holding a dig lock on 1 lane(s) the resumed demand holds a dig mouth row on its dug lane, tagged lanelock]`; the renamed test at `af884ac83` (the tip's parent) → `dig_lock_at_rest_docker_test.go:67: lane GRP-TEST-L1 holds [] after the dig, want the demand 1's own dig row still: a dig's lane stays with its order until the pickup`
+- coverage Δ: not measured for this row (the same dig runs under the new name)
+- citations rewritten: `shingo-core/store/orders/holds_at_rest.go` (`DigLocksAtRestSQL`'s PIN)
+- verified at: the commit that adds this row
+
+### DEAD — `TestHandMeetsHandOff_NeitherSideAborts`
+- test: `TestHandMeetsHandOff_NeitherSideAborts` · pkg `shingocore/dispatch` · run `-run '^TestHandMeetsHandOff_NeitherSideAborts$'` · `shingo-core/dispatch/hand_handoff_meeting_docker_test.go:28` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: a hand and a hand-off to the same picker commit without 40P01, one outbound row → nothing: `reservations.HandOffLaneToPicker` is deleted with the conversion; the hand's lock order (every lane first, then the order row) stays on `acquireHands`' comment beside `store.OpenCompoundTx`, the other writer that keeps it
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: `shingo-core/dispatch/hand.go` (`acquireHands`' PIN)
+- verified at: the commit that adds this row
+
+### DEAD — `TestSelfHandoff_ACoordinatedDemandKeepsItsOwnCorridorAsOutbound`
+- test: `TestSelfHandoff_ACoordinatedDemandKeepsItsOwnCorridorAsOutbound` · pkg `shingocore/dispatch` · run `-run '^TestSelfHandoff_ACoordinatedDemandKeepsItsOwnCorridorAsOutbound$'` · `shingo-core/dispatch/dig_self_handoff_docker_test.go:30` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: gate-staged sub-test (the dig row becomes the picker's outbound row) → nothing: the dig row's conversion to its holder's outbound row (handOffDugLane) is deleted: no status holds a holder it could convert (`TestCensus_NoOrderTheFleetHasIsStillAPlan`); its fixture, `acknowledged` with a vendor order id, is not a state production reaches. Pending sub-test (the dig row stays, the soft hold covers the bin) → `TestDugLane_ASentRobotIsRefusedUntilThePlanHasItsBin`. Plain sub-test (no conversion for a plain demand) → nothing
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger (`handOffDugLane`'s PIN went with it)
+- verified at: the commit that adds this row
+
+### DEAD — `TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated`
+- test: `TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated` · pkg `shingocore/dispatch` · run `-run '^TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated$'` · `shingo-core/dispatch/dig_self_handoff_docker_test.go:245` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: a second pass keeps the outbound row the first converted → nothing: the dig row's conversion to its holder's outbound row (handOffDugLane) is deleted: no status holds a holder it could convert (`TestCensus_NoOrderTheFleetHasIsStillAPlan`)
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestStrandedHandoff_ACollectedOwnerReleases`
+- test: `TestStrandedHandoff_ACollectedOwnerReleases` · pkg `shingocore/dispatch` · run `-run '^TestStrandedHandoff_ACollectedOwnerReleases$'` · `shingo-core/dispatch/dig_stranded_handoff_docker_test.go:106` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: the stranded walk releases a converted row whose owner has collected → the dig row itself is released for a holder that collected: `TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting`
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger (`maybeReleaseStrandedHandoff`'s PIN went with it)
+- verified at: the commit that adds this row
+
+### DEAD — `TestStrandedHandoff_AFaultedOwnerReleases`
+- test: `TestStrandedHandoff_AFaultedOwnerReleases` · pkg `shingocore/dispatch` · run `-run '^TestStrandedHandoff_AFaultedOwnerReleases$'` · `shingo-core/dispatch/dig_stranded_handoff_docker_test.go:158` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: the stranded walk releases a converted row whose owner is faulted → the faulted case of `TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting` (the dig row)
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestStrandedHandoff_AReshufflingOwnerKeepsIt`
+- test: `TestStrandedHandoff_AReshufflingOwnerKeepsIt` · pkg `shingocore/dispatch` · run `-run '^TestStrandedHandoff_AReshufflingOwnerKeepsIt$'` · `shingo-core/dispatch/dig_stranded_handoff_docker_test.go:81` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: the stranded walk keeps a converted row whose owner is reshuffling → nothing: no row is converted any more, so the walk (`maybeReleaseStrandedHandoff`) and its floor sweep are deleted (TestCensus_NoOrderTheFleetHasIsStillAPlan)
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestStrandedHandoff_AnOwnerStillOwingThisLaneADropKeepsIt`
+- test: `TestStrandedHandoff_AnOwnerStillOwingThisLaneADropKeepsIt` · pkg `shingocore/dispatch` · run `-run '^TestStrandedHandoff_AnOwnerStillOwingThisLaneADropKeepsIt$'` · `shingo-core/dispatch/dig_stranded_handoff_docker_test.go:128` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: the stranded walk keeps a converted row whose owner still drops in the lane → the dig row's walk asks the same question (`holderStillOwesTheLane`): `TestSelfHandoff_ARelayHolderKeepsItsDugLaneUntilItsDrop`
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestStrandedHandoff_TheFloorReleasesAQuiescedLane`
+- test: `TestStrandedHandoff_TheFloorReleasesAQuiescedLane` · pkg `shingocore/dispatch` · run `-run '^TestStrandedHandoff_TheFloorReleasesAQuiescedLane$'` · `shingo-core/dispatch/dig_stranded_handoff_docker_test.go:181` @ `ab4ba649` · tags `docker`
+- code: DEAD
+- assertion map: the floor releases a stranded converted row with no event → the floor's sweep over dig rows: `TestDugLane_AnOrderThatResolvedElsewhereLetsGoOnTheFloor`
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger (`reservations.LanesHeldByHandoff`'s PIN went with it)
+- verified at: the commit that adds this row
+
+### DEAD — `TestSwapLegCommittedToFleet_CoversEveryStatusDeliberately`
+- test: `TestSwapLegCommittedToFleet_CoversEveryStatusDeliberately` · pkg `shingocore/dispatch` · run `-run '^TestSwapLegCommittedToFleet_CoversEveryStatusDeliberately$'` · `shingo-core/dispatch/committed_to_fleet_reshuffling_test.go:42` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: every status classified committed or not by `swapLegCommittedToFleet` → nothing: the function is deleted with its three callers (the conversion's gate 3 and the stranded walk); the committed set it named is the census's (`TestCensus_NoOrderTheFleetHasIsStillAPlan`)
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger (`swapLegCommittedToFleet`'s PIN went with it)
+- verified at: the commit that adds this row
+
+### DEAD — `TestSwapLegCommittedToFleet_ReshufflingIsNotCommitted`
+- test: `TestSwapLegCommittedToFleet_ReshufflingIsNotCommitted` · pkg `shingocore/dispatch` · run `-run '^TestSwapLegCommittedToFleet_ReshufflingIsNotCommitted$'` · `shingo-core/dispatch/committed_to_fleet_reshuffling_test.go:19` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: `reshuffling` reads not committed → nothing, as the row above
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### STALE — `TestTableTurn_HardReleaseOffAngle`
+- test: `TestTableTurn_HardReleaseOffAngle` · pkg `shingocore/dispatch` · run `-run '^TestTableTurn_HardReleaseOffAngle$'` · `shingo-core/dispatch/table_turn_hold_docker_test.go:391` @ `ab4ba649` · tags `docker`
+- code: STALE
+- assertion map: renamed `TestTableTurn_TheEngineersReleaseOffAngleStaysHeldAndSaysWhy` (same file) and flipped by the owner's rule that the engineer's release respects every hold: the same fixture (a lift held for a table reading 2.9°, wanted 90°); the old test's append off angle and its "TABLE TURN BYPASSED" audit row are gone with the bypass; the new one asserts the release is held, naming the turn's cause and the node, nothing appended, the audit row naming who asked, and, once the table reads the angle, the lift appended once
+- mutation: the old test at the tip → `hard release: order 1 was not released: it is still held (table-turning): Turning the table at TT8-LINE to 90°`; the renamed test at `ec69cd2fd` (the tip's parent) → `table_turn_hold_docker_test.go:460: the engineer's release off angle: err <nil>, 1 appends; want it held, naming the turn's cause and TT8-LINE, nothing appended`
+- coverage Δ: not measured for this row (the same turn hold runs under the new name; the bypass branch it reached is deleted)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### STALE — `TestVacate_HardReleaseOverridesAHold`
+- test: `TestVacate_HardReleaseOverridesAHold` · pkg `shingocore/dispatch` · run `-run '^TestVacate_HardReleaseOverridesAHold$'` · `shingo-core/dispatch/vacate_hold_docker_test.go:309` @ `ab4ba649` · tags `docker`
+- code: STALE
+- assertion map: renamed `TestVacate_TheEngineersReleaseLeavesAHoldHeldAndSaysWhy` (same file) and flipped by the owner's rule that the engineer's release respects every hold: the same fixture (a return held for a bin that has not left); the old test's one append past the hold is now none, with the release held, naming the hold's cause and the bin; after the bin lifts, the same release appends once and a second press is told the order is past its wait
+- mutation: the old test at the tip → `hard release of a held leg: order 2 was not released: it is still held (vacate-waiting-lift): Waiting for VHH-PARTIAL to leave VHH-B1`; the renamed test at `ec69cd2fd` (the tip's parent) → `vacate_hold_docker_test.go:368: the engineer's release before the lift: err <nil>, 1 appends; want it held, naming vacate-waiting-lift and VHH-PARTIAL, nothing appended`
+- coverage Δ: not measured for this row (the same hold runs under the new name)
+- citations rewritten: `shingo-core/dispatch/complex_release.go` (`HardReleaseStagedOrder`'s PIN)
+- verified at: the commit that adds this row
+
+### STALE — `TestToolingPositionAction_Shape`
+- test: `TestToolingPositionAction_Shape` · pkg `shingoedge/engine` · run `-run '^TestToolingPositionAction_Shape$'` · `shingo-edge/engine/changeover_position_builder_test.go:68` @ `ab4ba649` · tags `none`
+- code: STALE
+- assertion map: renamed `TestToolChangeTrip_Shape` (`shingo-edge/engine/changeover_position_builder_test.go`): the function it named, `toolingPositionAction`, is deleted with the decorator; the planner builds a marked position's trip itself (`planClearingAction`). Every assertion kept, through the planner (`clearingAction`): the five steps held at staging, no evac order, the leaving payload on the order, the `evacuate_staged_position` tag.
+- mutation: none run for this row (the same assertions, on the trip the planner builds)
+- coverage Δ: not measured for this row
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestToolingPositionAction_ProduceFetchesAnEmpty`
+- test: `TestToolingPositionAction_ProduceFetchesAnEmpty` · pkg `shingoedge/engine` · run `-run '^TestToolingPositionAction_ProduceFetchesAnEmpty$'` · `shingo-edge/engine/changeover_position_builder_test.go:93` @ `ab4ba649` · tags `none`
+- code: STALE
+- assertion map: renamed `TestToolChangeTrip_ProduceFetchesAnEmpty` (`shingo-edge/engine/changeover_position_builder_test.go`), as the row above: a produce position's refill is Empty, a consume position's is not, through the planner's trip.
+- mutation: none run for this row
+- coverage Δ: not measured for this row
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyReuseCompatibleBinsShortcut_SkipsWhenAllConditionsMet`
+- test: `TestApplyReuseCompatibleBinsShortcut_SkipsWhenAllConditionsMet` · pkg `shingoedge/engine` · run `-run '^TestApplyReuseCompatibleBinsShortcut_SkipsWhenAllConditionsMet$'` · `shingo-edge/engine/changeover_diff_test.go:350` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: a drained same-part press-index produce Swap reads Unchanged → nothing: the planner cannot build the state it was fed (a Swap diff for a position keeping its part and role; `domain.ChangeoverSituation` answers Unchanged or Evacuate there, `TestChangeoverSituation_EveryArm`), and the shortcut is deleted
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyReuseCompatibleBinsShortcut_BinNotDrainedStillSwaps`
+- test: `TestApplyReuseCompatibleBinsShortcut_BinNotDrainedStillSwaps` · pkg `shingoedge/engine` · run `-run '^TestApplyReuseCompatibleBinsShortcut_BinNotDrainedStillSwaps$'` · `shingo-edge/engine/changeover_diff_test.go:365` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: a not-drained bin keeps its Swap → nothing: the planner cannot build the state it was fed (a Swap diff for a position keeping its part and role; `domain.ChangeoverSituation` answers Unchanged or Evacuate there, `TestChangeoverSituation_EveryArm`), and the shortcut is deleted
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyReuseCompatibleBinsShortcut_NonPressIndexIgnored`
+- test: `TestApplyReuseCompatibleBinsShortcut_NonPressIndexIgnored` · pkg `shingoedge/engine` · run `-run '^TestApplyReuseCompatibleBinsShortcut_NonPressIndexIgnored$'` · `shingo-edge/engine/changeover_diff_test.go:380` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: a two_robot position keeps its Swap → nothing: the planner cannot build the state it was fed (a Swap diff for a position keeping its part and role; `domain.ChangeoverSituation` answers Unchanged or Evacuate there, `TestChangeoverSituation_EveryArm`), and the shortcut is deleted
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyReuseCompatibleBinsShortcut_DifferentPayloadStillSwaps`
+- test: `TestApplyReuseCompatibleBinsShortcut_DifferentPayloadStillSwaps` · pkg `shingoedge/engine` · run `-run '^TestApplyReuseCompatibleBinsShortcut_DifferentPayloadStillSwaps$'` · `shingo-edge/engine/changeover_diff_test.go:395` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: a changed part keeps its Swap → nothing: a changed part is a Swap the planner builds and no pass undoes now (the shortcut was the one that could)
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyReuseCompatibleBinsShortcut_NilAccessorPreservesSwap`
+- test: `TestApplyReuseCompatibleBinsShortcut_NilAccessorPreservesSwap` · pkg `shingoedge/engine` · run `-run '^TestApplyReuseCompatibleBinsShortcut_NilAccessorPreservesSwap$'` · `shingo-edge/engine/changeover_diff_test.go:410` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: a nil drain reader keeps its Swap → nothing: the reader parameter is deleted with the shortcut
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyReuseCompatibleBinsShortcut_SkipsWithoutAnOptIn`
+- test: `TestApplyReuseCompatibleBinsShortcut_SkipsWithoutAnOptIn` · pkg `shingoedge/engine` · run `-run '^TestApplyReuseCompatibleBinsShortcut_SkipsWithoutAnOptIn$'` · `shingo-edge/engine/changeover_diff_test.go:960` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: the shortcut runs without `reuse_compatible_bins` → nothing, as the first row; the field's doc no longer cites this test (`domain.NodeClaim.ReuseCompatibleBins`)
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: `shingo-edge/domain/process.go` (`ReuseCompatibleBins`'s PIN)
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyReuseCompatibleBinsShortcut_ConsumeNeverSkips`
+- test: `TestApplyReuseCompatibleBinsShortcut_ConsumeNeverSkips` · pkg `shingoedge/engine` · run `-run '^TestApplyReuseCompatibleBinsShortcut_ConsumeNeverSkips$'` · `shingo-edge/engine/changeover_diff_test.go:981` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: a drained consume Swap stays a Swap → nothing: the planner cannot build the state it was fed (a Swap diff for a position keeping its part and role; `domain.ChangeoverSituation` answers Unchanged or Evacuate there, `TestChangeoverSituation_EveryArm`), and the shortcut is deleted
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyReuseCompatibleBinsShortcut_UnknownDrainStateNeverSkips`
+- test: `TestApplyReuseCompatibleBinsShortcut_UnknownDrainStateNeverSkips` · pkg `shingoedge/engine` · run `-run '^TestApplyReuseCompatibleBinsShortcut_UnknownDrainStateNeverSkips$'` · `shingo-edge/engine/changeover_diff_test.go:998` @ `ab4ba649` · tags `none`
+- code: DEAD
+- assertion map: unknown and not-drained keep their Swap → nothing: the planner cannot build the state it was fed (a Swap diff for a position keeping its part and role; `domain.ChangeoverSituation` answers Unchanged or Evacuate there, `TestChangeoverSituation_EveryArm`), and the shortcut is deleted; its zero-value assertion (the zero `DrainState` is `DrainUnknown`) moved to `TestBinDrainState_UnwiredCounterIsUnknownNotDrained`, since the planner still reads `NodeState.Drain` (`holdsTheIncomingPart`)
+- mutation: none to run: the code it pins is deleted, so the test no longer compiles
+- coverage Δ: not measured for this branch (no before/after profile was taken)
+- citations rewritten: none outside this ledger
+- verified at: the commit that adds this row
 ### FOLD — `TestCleanRefusal_EveryGuard`
 - test: `TestCleanRefusal_EveryGuard` · pkg `shingocore/engine` · run `-run '^TestCleanRefusal_EveryGuard$'` · `shingo-core/engine/cleaning_test.go:22` @ `ab4ba649` · tags `none`
 - code: FOLD
@@ -5301,6 +5552,1608 @@ No assertion read any of the twelve.
 - assertion map: the page-refusal-is-the-POST's-words agreement is pinned by `TestMaintenance_CallOverAndRelease_Doors` and the kiosk-key refusals by `TestMaintenance_KioskKey`
 - mutation:
 - coverage Δ: none - the replacement pins the same surface
+
+### STALE — `TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder`
+- test: `TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder` · pkg `shingocore/fleet/seerrds` · run `-run '^TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder$'` · `shingo-core/fleet/seerrds/adapter_release_honesty_test.go:170` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: it pinned the adapter turning any RDS error on the blockless mark-complete into `fleet.ErrOrderEnded`, the reclassification that let an RDS 503 close a maintenance call while RDS still held the robot. The reclassification is reverted (the mark-complete returns RDS's error as it came, `fleet.VendorError` in its chain) and `ErrOrderEnded` is gone. Whether the call closes is now decided in the engine by the order's state: `TestReleaseMaintenance_TheCallClosesOnlyWhenTheOrderIsOver` (engine, docker), which runs this adapter against an RDS that refuses the mark; RDS's "no such order" is pinned by `TestGetVendorOrderDetail_NoSuchOrderIsItsOwnAnswer`.
+- mutation: none run for this row; the engine test was seen red at the reclassifying tree (an RDS 503 with the order WAITING closed the call)
+- coverage Δ: not measured for this row
+- citations rewritten: `fleet/vendor_error.go` (`ErrOrderEnded` replaced by `ErrNoSuchOrder`)
+- verified at: the commit that adds this row
+
+### STALE — `TestReleaseOrder_MarkCompleteTransportFailureIsNotEnded`
+- test: `TestReleaseOrder_MarkCompleteTransportFailureIsNotEnded` · pkg `shingocore/fleet/seerrds` · run `-run '^TestReleaseOrder_MarkCompleteTransportFailureIsNotEnded$'` · `shingo-core/fleet/seerrds/adapter_release_honesty_test.go:198` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: the other half of the row above: a transport failure was not `fleet.ErrOrderEnded`. With the sentinel gone the question is the engine's: a release that failed, whatever its error, closes the call only when the fleet then says the order is over (`TestReleaseMaintenance_TheCallClosesOnlyWhenTheOrderIsOver`, its "no answer, the order STOPPED" and "RDS 503" cases).
+- mutation: none run for this row
+- coverage Δ: not measured for this row
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestHold_OffPlanChargesMatchingCartsHoldsTheRest`
+- test: `TestHold_OffPlanChargesMatchingCartsHoldsTheRest` · pkg `shingoedge/engine` · run `-run '^TestHold_OffPlanChargesMatchingCartsHoldsTheRest$'` · `shingo-edge/engine/catid_holds_test.go:128` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: renamed `TestHold_OffPlanChargesNoCartHoldsEveryShare` (`shingo-edge/engine/catid_holds_test.go`): the attribution (off-plan on S), the hour's row under S and the other part's carts left at 40 with their shares held off-plan (kept); S's carts of its part are no longer charged, so they stay at 40 too (38 -> 40) and their shares are held beside the others' (2 holds -> 5, each 2 of PART-S, off-plan). Flipped by the wrong-part ruling (an off-plan stroke at a seat whose part differs under the running style is recorded under the PLC's part with outcome wrong part, with or without a cart at the seat, and charges no cart; the test's five nodes are claimed by S alone); `TestWrongPart_ACartAtTheSeatIsNotCharged` pins it at one seat across bands, `TestWrongPart_ACommonPositionsCartIsCharged` the common seat that still charges.
+- mutation: the source of this commit before the rule's off-plan arm moved (`protocol.PLCPartOther` decided as a person's Charge): the renamed test fails there on the flipped assertions (`catid_holds_test.go:147: S's cart at node 2 = 38, want 40 (held)`, and the same at nodes 3 and 4; `holds = [...two rows...], want the five nodes' shares`)
+- coverage Δ: not measured for this row (the same paths run under the new name)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestEmptySlotBind_TheSameCarrierAtItsCurrentStampBinds`
+- test: `TestEmptySlotBind_TheSameCarrierAtItsCurrentStampBinds` · pkg `shingoedge/engine` · run `-run '^TestEmptySlotBind_TheSameCarrierAtItsCurrentStampBinds$'` · `shingo-edge/engine/epoch_monotonic_test.go:219` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: it pinned a person's count at an empty seat re-binding the cart Core's Released took off, at the stamp the cart left at ("an equal stamp is not older"). The ruling is the reverse: a count at an empty seat does not re-bind a cart Core has said left, so the same count is refused, and `TestRunTwice_EveryInboundKey`'s row "a person's count at an empty seat, then the cart leaves" no longer lets the copy's bind and the pickup's copy's leave through. Replaced by `TestEmptySlotBind_TheCarrierThatLeftIsNotBoundAtTheStampItLeftAt` (same fixture, `departedSlotFixture`): at the stamp it left at the count binds nothing; at a newer stamp it binds, as this test's bind did.
+- mutation: the guard as it was (`last_bin_epoch > ?` in `writeBindEmptySlotUnlessDeparted`) · replacement red: `epoch_monotonic_test.go:239: a count at 5, the stamp the cart left at: active bin = 7107 at 11, want none: the count re-bound a cart Core said left`
+- coverage Δ: not measured for this row
+- citations rewritten: `writeBindEmptySlotUnlessDeparted`'s PIN line
+- verified at: the commit that adds this row
+
+### DEAD — `TestAnomalySummary_CountsCarriersTheRuleRefuses`
+- test: `TestAnomalySummary_CountsCarriersTheRuleRefuses` · pkg `shingocore/uop` · run `-run '^TestAnomalySummary_CountsCarriersTheRuleRefuses$'` · `shingo-core/uop/undeclared_carrier_docker_test.go:89` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the anomaly summary's undeclared-carrier count died with the tab: the Count history tab and what only it read went (owner, CS27). The stamp it counted stays pinned at the produce door (`TestProduceFinalize_UndescribedPayloadConstrainsNothing`, the sparse arm), at the rebind (`TestProduceTickRebind_FlagsAnUndeclaredCarrier`), on a retype (`TestBinEdit_ReTypeOfALoadedBinRecomputesUndeclaredCarrier`) and in the /material-flags read (`TestCarrierBindings_CarriesTheCarrierRuleFinding`)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestApiInventoryLedgerExceptions_CarriesRatiosAboveOne`
+- test: `TestApiInventoryLedgerExceptions_CarriesRatiosAboveOne` · pkg `shingocore/www` · run `-run '^TestApiInventoryLedgerExceptions_CarriesRatiosAboveOne$'` · `shingo-core/www/handlers_inventory_test.go:328` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: /api/inventory/ledger-exceptions died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestApiInventoryLedgerExceptions_HoldDropsAtALineRunningFull`
+- test: `TestApiInventoryLedgerExceptions_HoldDropsAtALineRunningFull` · pkg `shingocore/www` · run `-run '^TestApiInventoryLedgerExceptions_HoldDropsAtALineRunningFull$'` · `shingo-core/www/handlers_inventory_test.go:361` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: /api/inventory/ledger-exceptions died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestApiInventoryLedgerExceptions_ListsHoldDropsAndStamps`
+- test: `TestApiInventoryLedgerExceptions_ListsHoldDropsAndStamps` · pkg `shingocore/www` · run `-run '^TestApiInventoryLedgerExceptions_ListsHoldDropsAndStamps$'` · `shingo-core/www/handlers_inventory_test.go:413` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: /api/inventory/ledger-exceptions died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### FOLD — `TestApiInventoryLedgerExceptions_ListsOpenReportDivergences`
+- test: `TestApiInventoryLedgerExceptions_ListsOpenReportDivergences` · pkg `shingocore/www` · run `-run '^TestApiInventoryLedgerExceptions_ListsOpenReportDivergences$'` · `shingo-core/www/handlers_inventory_test.go:280` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: every assertion kept, through InventoryService.OpenReportDivergences, the read the dashboard's count anomalies make, as `TestOpenReportDivergences_ListsOnlyTheOpenEpisodes` (handlers_inventory_test.go); the route it went through died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### DEAD — `TestClassifyTickFeed`
+- test: `TestClassifyTickFeed` · pkg `shingocore/service` · run `-run '^TestClassifyTickFeed$'` · `shingo-core/service/tick_feed_test.go:17` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the tick feed panel's classification (ClassifyTickFeed) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestCloseout_3_RefusedThenLandedDeltaIsRecovered`
+- test: `TestCloseout_3_RefusedThenLandedDeltaIsRecovered` · pkg `shingocore/messaging` · run `-run '^TestCloseout_3_RefusedThenLandedDeltaIsRecovered$'` · `shingo-core/messaging/delta_integrity_heal_test.go:26` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta-integrity panel's recovered strokes (DeltaIntegrityByPayload) died with the tab: the Count history tab and what only it read went (owner, CS27). A refused delta's anomaly flag stays pinned by `TestInventoryDelta_C6_AnomalyObservability`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestDeltaIntegrity_NetIsSignedTowardTheLedger`
+- test: `TestDeltaIntegrity_NetIsSignedTowardTheLedger` · pkg `shingocore/store` · run `-run '^TestDeltaIntegrity_NetIsSignedTowardTheLedger$'` · `shingo-core/store/delta_integrity_test.go:101` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta-integrity panel's read (DeltaIntegrityByPayload) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestDeltaIntegrity_ReboundIsNotALoss`
+- test: `TestDeltaIntegrity_ReboundIsNotALoss` · pkg `shingocore/store` · run `-run '^TestDeltaIntegrity_ReboundIsNotALoss$'` · `shingo-core/store/delta_integrity_test.go:55` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta-integrity panel's read (DeltaIntegrityByPayload) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestDeltaIntegrity_RespectsTheWindow`
+- test: `TestDeltaIntegrity_RespectsTheWindow` · pkg `shingocore/store` · run `-run '^TestDeltaIntegrity_RespectsTheWindow$'` · `shingo-core/store/delta_integrity_test.go:164` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta-integrity panel's read (DeltaIntegrityByPayload) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestDeltaIntegrity_SilentWhenNothingDropped`
+- test: `TestDeltaIntegrity_SilentWhenNothingDropped` · pkg `shingocore/store` · run `-run '^TestDeltaIntegrity_SilentWhenNothingDropped$'` · `shingo-core/store/delta_integrity_test.go:145` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta-integrity panel's read (DeltaIntegrityByPayload) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHandleInventory_TickFeedPanel`
+- test: `TestHandleInventory_TickFeedPanel` · pkg `shingocore/www` · run `-run '^TestHandleInventory_TickFeedPanel$'` · `shingo-core/www/handlers_inventory_tick_feed_test.go:15` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the tick feed panel died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHoldDropped_PinARunNamesItsStation`
+- test: `TestHoldDropped_PinARunNamesItsStation` · pkg `shingocore/messaging` · run `-run '^TestHoldDropped_PinARunNamesItsStation$'` · `shingo-core/messaging/hold_dropped_handler_test.go:130` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the hold-drop runs read (ListHoldDropRuns) died with the tab: the Count history tab and what only it read went (owner, CS27). The envelope's station on Core's hold_dropped row stays pinned by `TestHoldDropped_WritesOneRowWithNoBin`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### FOLD — `TestInventoryLedgerPanelsJS`
+- test: `TestInventoryLedgerPanelsJS` · pkg `shingocore/www` · run `-run '^TestInventoryLedgerPanelsJS$'` · `shingo-core/www/inventory_ledger_panels_test.go:18` @ `e5a7b37b` · tags `none`
+- code: FOLD
+- assertion map: its Nodes kanban checks (21) and Bins lineside checks (3) run unchanged under `TestJSUnits` as nodes-kanban.keeper.test.js and bins-lineside.buckets.test.js; its Count history checks died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the replacement pins the same surface
+
+### DEAD — `TestInventoryPageHasTheReportDivergencePanel`
+- test: `TestInventoryPageHasTheReportDivergencePanel` · pkg `shingocore/www` · run `-run '^TestInventoryPageHasTheReportDivergencePanel$'` · `shingo-core/www/report_divergence_panel_test.go:16` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the tab's report-divergence panel died with it: the Count history tab and what only it read went (owner, CS27). The list it drew stays pinned by `TestOpenReportDivergences_ListsOnlyTheOpenEpisodes`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestInventoryPageReadsTheUndeclaredCarrierCount`
+- test: `TestInventoryPageReadsTheUndeclaredCarrierCount` · pkg `shingocore/www` · run `-run '^TestInventoryPageReadsTheUndeclaredCarrierCount$'` · `shingo-core/www/undeclared_carrier_watcher_drift_test.go:19` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the tab's half of the carrier-rule watcher died with it: the Count history tab and what only it read went (owner, CS27). /material-flags lists the carriers
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestInventory_RejectedAndDroppedCountDifferentPopulations`
+- test: `TestInventory_RejectedAndDroppedCountDifferentPopulations` · pkg `shingocore/www` · run `-run '^TestInventory_RejectedAndDroppedCountDifferentPopulations$'` · `shingo-core/www/handlers_inventory_test.go:538` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the anomaly summary's two counts died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestNegativeExcursions_FindsCrossingNotContinuation`
+- test: `TestNegativeExcursions_FindsCrossingNotContinuation` · pkg `shingocore/store/bins` · run `-run '^TestNegativeExcursions_FindsCrossingNotContinuation$'` · `shingo-core/store/bins/ledger_integrity_test.go:20` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the excursions list (NegativeExcursions) died with the tab: the Count history tab and what only it read went (owner, CS27). The negative_crossing rows stay read by the discrepancies list (ListBinUOPDiscrepancies); the unclamped negative count stays pinned by `TestThresholdMonitor_NegativeTotal_StillEmitsSignal`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestNegativeExcursions_OpenExcursionHasNoRecovery`
+- test: `TestNegativeExcursions_OpenExcursionHasNoRecovery` · pkg `shingocore/store/bins` · run `-run '^TestNegativeExcursions_OpenExcursionHasNoRecovery$'` · `shingo-core/store/bins/ledger_integrity_test.go:55` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the excursions list (NegativeExcursions) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestNegativeExcursions_PrecededByRelease`
+- test: `TestNegativeExcursions_PrecededByRelease` · pkg `shingocore/store/bins` · run `-run '^TestNegativeExcursions_PrecededByRelease$'` · `shingo-core/store/bins/ledger_integrity_test.go:79` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the excursions list (NegativeExcursions) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestOpenNegativeBins_AndNegativePayloads`
+- test: `TestOpenNegativeBins_AndNegativePayloads` · pkg `shingocore/store/bins` · run `-run '^TestOpenNegativeBins_AndNegativePayloads$'` · `shingo-core/store/bins/ledger_integrity_test.go:105` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the open-negatives lists (OpenNegativeBins, NegativePayloads) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestOpenNegativeBins_DatesTheBinByItsExceptionRow`
+- test: `TestOpenNegativeBins_DatesTheBinByItsExceptionRow` · pkg `shingocore/store/bins` · run `-run '^TestOpenNegativeBins_DatesTheBinByItsExceptionRow$'` · `shingo-core/store/bins/ledger_integrity_test.go:164` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the open-negatives list (OpenNegativeBins) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestOpenNegativeBins_EmptyWhenHealthy`
+- test: `TestOpenNegativeBins_EmptyWhenHealthy` · pkg `shingocore/store/bins` · run `-run '^TestOpenNegativeBins_EmptyWhenHealthy$'` · `shingo-core/store/bins/ledger_integrity_test.go:139` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the open-negatives list (OpenNegativeBins) died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTickFeedOldestUnsentAgeText`
+- test: `TestTickFeedOldestUnsentAgeText` · pkg `shingocore/service` · run `-run '^TestTickFeedOldestUnsentAgeText$'` · `shingo-core/service/tick_feed_test.go:53` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the tick feed panel's age text died with the tab: the Count history tab and what only it read went (owner, CS27)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestApiInventoryInvariant_EmptyDB`
+- test: `TestApiInventoryInvariant_EmptyDB` · pkg `shingocore/www` · run `-run '^TestApiInventoryInvariant_EmptyDB$'` · `shingo-core/www/handlers_inventory_test.go:123` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: GET /api/inventory/invariant and the sums behind it (SumInvariant, SumBinUOP, SumLinesideBuckets) went with the Count history tab (owner, CS27: the invariant API goes too); no page or tool fetched it
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestApiInventoryInvariant_ReflectsBinAndBucketSums`
+- test: `TestApiInventoryInvariant_ReflectsBinAndBucketSums` · pkg `shingocore/www` · run `-run '^TestApiInventoryInvariant_ReflectsBinAndBucketSums$'` · `shingo-core/www/handlers_inventory_test.go:144` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: GET /api/inventory/invariant and the sums behind it (SumInvariant, SumBinUOP, SumLinesideBuckets) went with the Count history tab (owner, CS27: the invariant API goes too); no page or tool fetched it
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestApiInventoryInvariant_ReportsNegativeBinSum`
+- test: `TestApiInventoryInvariant_ReportsNegativeBinSum` · pkg `shingocore/www` · run `-run '^TestApiInventoryInvariant_ReportsNegativeBinSum$'` · `shingo-core/www/handlers_inventory_test.go:188` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: GET /api/inventory/invariant and the sums behind it (SumInvariant, SumBinUOP, SumLinesideBuckets) went with the Count history tab (owner, CS27: the invariant API goes too); no page or tool fetched it. The unclamped negative count stays pinned by `TestThresholdMonitor_NegativeTotal_StillEmitsSignal`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestFence_AdjustmentsRacingTicksAndFlushesKeepTheInvariant`
+- test: `TestFence_AdjustmentsRacingTicksAndFlushesKeepTheInvariant` · pkg `shingoedge/engine` · run `-run '^TestFence_AdjustmentsRacingTicksAndFlushesKeepTheInvariant$'` · `shingo-edge/engine/count_fence_pins_test.go:259` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's cart half went at the flip (D27 (1)): an Edge on the station log flushes no bin delta and holds no cart's tick unflushed, so the fenced count's drift reads a stream the upgrade stopped (store migration v72) and nothing races it. The fenced count on the stopped stream stays pinned by `TestP0f_EdgeRebasesOnCoresCursor` and `TestFence_Statements`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestFence_UnflushedTicksStayOnTheEdge`
+- test: `TestFence_UnflushedTicksStayOnTheEdge` · pkg `shingoedge/engine` · run `-run '^TestFence_UnflushedTicksStayOnTheEdge$'` · `shingo-edge/engine/count_fence_pins_test.go:83` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's cart half went at the flip (D27 (1)): an Edge on the station log flushes no bin delta and holds no cart's tick unflushed, so the fenced count's drift reads a stream the upgrade stopped (store migration v72) and nothing races it: no tick is unflushed for a cart. The fenced count on the stopped stream stays pinned by `TestP0f_EdgeRebasesOnCoresCursor`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestPinDropRelease_EmptyIsNotChargedAfter`
+- test: `TestPinDropRelease_EmptyIsNotChargedAfter` · pkg `shingoedge/engine` · run `-run '^TestPinDropRelease_EmptyIsNotChargedAfter$'` · `shingo-edge/engine/drop_release_fence_pins_test.go:68` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: released_empty went at the flip (owner: a cart being emptied is charged until the robot lifts it); a cart released at 0 is now charged like any release, pinned by `TestPinNoCart_ACartReleasedAtZeroIsChargedUntilItsLift`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STALE — `TestPinNoCart_ACartReleasedAtZeroThenStrokedIsLoggedTheCartStaysZero`
+- test: `TestPinNoCart_ACartReleasedAtZeroThenStrokedIsLoggedTheCartStaysZero` · pkg `shingoedge/engine` · run `-run '^TestPinNoCart_ACartReleasedAtZeroThenStrokedIsLoggedTheCartStaysZero$'` · `shingo-edge/engine/stroke_charged_or_logged_test.go:154` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: it pinned a cart released at 0 staying at 0 while the strokes after the release were logged with no cart (released_empty). The ruling is the reverse (owner: charged until the lift), and released_empty went at the flip. Replaced by `TestPinNoCart_ACartReleasedAtZeroIsChargedUntilItsLift` (same fixture, `fenceFixture`): the two strokes after the release draw the released cart to -2 and its draw rows charge it -2
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged`
+- test: `TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged` · pkg `shingoedge/engine` · run `-run '^TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged$'` · `shingo-edge/engine/carrier_handoff_pins_test.go:186` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: released_empty went at the flip (owner: a cart being emptied is charged until the robot lifts it); pinned the other way by `TestPinNoCart_ACartReleasedAtZeroIsChargedUntilItsLift` and `TestPinRuling55`'s "a cart released at 0 is charged until its lift, after the pile"
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STALE — `TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing`
+- test: `TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing` · pkg `shingoedge/engine` · run `-run '^TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing$'` · `shingo-edge/engine/lineside_reporter_test.go:273` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: it pinned the report stating each count as of its flushed seq, less the accumulator's unflushed ticks, without flushing. Since the flip the Edge states each count at its log head (LogEra, LogID) and flushes no bin delta. Replaced by `TestReportLinesideLevels_CountIsAtTheLogHeadWithoutFlushing` (same fixture): the count is the seat's, the row names the log head and no flushed seq, and the pile's pending level is still not flushed by the report
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it
+- verified at: the commit that adds this row
+
+### DEAD — `TestReportLinesideLevels_FlushesRacingReportsStateTheNetAtFlushedSeq`
+- test: `TestReportLinesideLevels_FlushesRacingReportsStateTheNetAtFlushedSeq` · pkg `shingoedge/engine` · run `-run '^TestReportLinesideLevels_FlushesRacingReportsStateTheNetAtFlushedSeq$'` · `shingo-edge/engine/lineside_reporter_test.go:396` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: no bin flush races a report since the flip (the accumulator's cart half went, D27 (1)); a report racing strokes is pinned at the log head by `TestReportLinesideLevels_TicksRacingReportsNeverMoveTheStatedCount`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTickShipper_Lag`
+- test: `TestTickShipper_Lag` · pkg `shingoedge/messaging` · run `-run '^TestTickShipper_Lag$'` · `shingo-edge/messaging/tick_shipper_test.go:314` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: TickShipper.Lag went with the tick shipper's last reader (PLAN 24): the Edge sends no production.ticks since the flip, and the station log's lag is the shipper's (`TestLogShip_TheLagIsTheTickShippersOnOneInput`)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STRENGTHEN — `TestLineCount_TicksAfterTheReplyAreNotLost`
+- test: `TestLineCount_TicksAfterTheReplyAreNotLost` · pkg `shingoedge/engine` · run `-run '^TestLineCount_TicksAfterTheReplyAreNotLost$'` · `shingo-edge/engine/count_fence_pins_test.go:178` @ `e5a7b37b` · tags `none`
+- code: STRENGTHEN
+- assertion map: rewritten as `TestLineCount_TheCountIsRebasedByTheDrawsAfterItsRow` (same fixture, `fenceFixture`). Since the flip Core declares the line count at the log row the ask names and states it with no stream fence, so the rebase is the log's (D34, `countAtRow`), not the fence's. Old assertions kept: after the reply the seat holds Core's number (`count_fence_pins_test.go:197-199` → the "after the count" check, at k = 0); 3 parts drawn after the reply survive Core's announcement (`:208-211` → "after 3 more and both copies"). Added: k = 1 and 5 strokes drawn while the count is out stay on top of Core's number; the announcement landing before the reply, and a reply never heard (the announcement alone sets the seat at the row); 1 stroke after both counts once.
+- mutation: `countAtRow` writes Core's number with nothing on top (`remaining = n`) · rewritten red at tip: `count_fence_pins_test.go:182: after the count = 50, want 45: Core's 50 at the row with the 5 drawn since on top` (6 of 9 cases); the announcement written as is (`takeCountAsk`'s branch off) · red: `count_fence_pins_test.go:182: after 3 more and both copies = 50, want 47: the second copy moves nothing`
+- coverage Δ: not measured for this row
+- citations rewritten: `countAtRow`'s and `RecordBinCount`'s PIN lines name the new test; its gate-skips line (the flip's known red) is gone
+- verified at: the commit that adds this row
+
+### DEAD — `TestConsume_ALedgerRowReleasesInItsOwnUnit`
+- test: `TestConsume_ALedgerRowReleasesInItsOwnUnit` · pkg `shingoedge/engine` · run `-run '^TestConsume_ALedgerRowReleasesInItsOwnUnit$'` · `shingo-edge/engine/wiring_counter_delta_test.go:741` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the ledger release is gone (K12, D27 (1)): nothing on the Edge releases a ledger row, so no unit is converted at a release
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestEngineStop_TheLastFlushCarriesEveryCount`
+- test: `TestEngineStop_TheLastFlushCarriesEveryCount` · pkg `shingoedge/engine` · run `-run '^TestEngineStop_TheLastFlushCarriesEveryCount$'` · `shingo-edge/engine/release_s5_test.go:357` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's final flush went with its cart half (K12, D27 (1)); Stop's no-count-after-return is pinned by `TestStop_NoTickAfterReturn`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_AResolvedHoldTakesNoMoreStrokes`
+- test: `TestHold_AResolvedHoldTakesNoMoreStrokes` · pkg `shingoedge/engine` · run `-run '^TestHold_AResolvedHoldTakesNoMoreStrokes$'` · `shingo-edge/engine/catid_holds_test.go:346` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): no row resolves, and no stroke grows a row
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_ChargeLatchesOnce`
+- test: `TestHold_ChargeLatchesOnce` · pkg `shingoedge/engine` · run `-run '^TestHold_ChargeLatchesOnce$'` · `shingo-edge/engine/catid_holds_test.go:227` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no Charge to latch
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_ChargeReachesAStationCountedPosition`
+- test: `TestHold_ChargeReachesAStationCountedPosition` · pkg `shingoedge/engine` · run `-run '^TestHold_ChargeReachesAStationCountedPosition$'` · `shingo-edge/engine/station_holds_test.go:115` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no Charge to route
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_ChargeRefusedOnAnUnmappedOrSharedCATID`
+- test: `TestHold_ChargeRefusedOnAnUnmappedOrSharedCATID` · pkg `shingoedge/engine` · run `-run '^TestHold_ChargeRefusedOnAnUnmappedOrSharedCATID$'` · `shingo-edge/engine/catid_holds_test.go:306` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no Charge to refuse
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_ChargeRefusedOntoAWrongPartCarrier`
+- test: `TestHold_ChargeRefusedOntoAWrongPartCarrier` · pkg `shingoedge/engine` · run `-run '^TestHold_ChargeRefusedOntoAWrongPartCarrier$'` · `shingo-edge/engine/catid_holds_test.go:278` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no Charge to refuse
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_ChargeWalkNeverDrawsAWrongPartCart`
+- test: `TestHold_ChargeWalkNeverDrawsAWrongPartCart` · pkg `shingoedge/engine` · run `-run '^TestHold_ChargeWalkNeverDrawsAWrongPartCart$'` · `shingo-edge/engine/catid_holds_test.go:386` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no Charge walk; a wrong-part stroke is its draw row (`wantWrongPartRecord`)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_ReleaseChargesWhatItLatched`
+- test: `TestHold_ReleaseChargesWhatItLatched` · pkg `shingoedge/engine` · run `-run '^TestHold_ReleaseChargesWhatItLatched$'` · `shingo-edge/engine/catid_holds_test.go:493` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no release of a row
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_ReleaseNeverReemitsTheDelta`
+- test: `TestHold_ReleaseNeverReemitsTheDelta` · pkg `shingoedge/engine` · run `-run '^TestHold_ReleaseNeverReemitsTheDelta$'` · `shingo-edge/engine/catid_holds_test.go:327` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no release, and the Edge sends no bin delta
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_ShareAtADeletedPositionIsRefused`
+- test: `TestHold_ShareAtADeletedPositionIsRefused` · pkg `shingoedge/engine` · run `-run '^TestHold_ShareAtADeletedPositionIsRefused$'` · `shingo-edge/engine/catid_holds_test.go:457` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no share to charge
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_ShareTheChargeStyleDoesNotClaimStaysOpen`
+- test: `TestHold_ShareTheChargeStyleDoesNotClaimStaysOpen` · pkg `shingoedge/engine` · run `-run '^TestHold_ShareTheChargeStyleDoesNotClaimStaysOpen$'` · `shingo-edge/engine/catid_holds_test.go:430` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no share to charge
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_StationShareTheChargeStyleDoesNotClaimStaysOpen`
+- test: `TestHold_StationShareTheChargeStyleDoesNotClaimStaysOpen` · pkg `shingoedge/engine` · run `-run '^TestHold_StationShareTheChargeStyleDoesNotClaimStaysOpen$'` · `shingo-edge/engine/station_holds_test.go:180` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no share to charge
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHold_WriteOffChargesNothing`
+- test: `TestHold_WriteOffChargesNothing` · pkg `shingoedge/engine` · run `-run '^TestHold_WriteOffChargesNothing$'` · `shingo-edge/engine/catid_holds_test.go:258` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): there is no hold Write off (KindWriteOff stays for piles and seats)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestPinNoCart_ChargeAndWriteOffActOnALoggedRow`
+- test: `TestPinNoCart_ChargeAndWriteOffActOnALoggedRow` · pkg `shingoedge/engine` · run `-run '^TestPinNoCart_ChargeAndWriteOffActOnALoggedRow$'` · `shingo-edge/engine/stroke_charged_or_logged_test.go:218` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): a logged stroke is a draw row nothing on the Edge acts on
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STALE — `TestPinStrip_TheLedgersItemsAreInfoTheWrongPartStaysRed`
+- test: `TestPinStrip_TheLedgersItemsAreInfoTheWrongPartStaysRed` · pkg `shingoedge/engine` · run `-run '^TestPinStrip_TheLedgersItemsAreInfoTheWrongPartStaysRed$'` · `shingo-edge/engine/ledger_items_one_colour_test.go:16` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: the strip lists no ledger item since K12 (the hold items went, D27 (1)); the wrong-part item's colour is kept by the renamed `TestPinStrip_TheWrongPartItemIsRed` (same file)
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it
+- verified at: the commit that adds this row
+
+### DEAD — `TestPin_P0j_AbandonedAccumulatorMovedTheRuntimeAndWroteNoRow`
+- test: `TestPin_P0j_AbandonedAccumulatorMovedTheRuntimeAndWroteNoRow` · pkg `shingoedge/engine` · run `-run '^TestPin_P0j_AbandonedAccumulatorMovedTheRuntimeAndWroteNoRow$'` · `shingo-edge/engine/accumulator_abandoned_test.go:20` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's cart half is gone (K12, D27 (1)): no abandoned accumulator moves a seat
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestPreview_TheRefusalSaysWhatTheCartIsRecordedAs`
+- test: `TestPreview_TheRefusalSaysWhatTheCartIsRecordedAs` · pkg `shingoedge/engine` · run `-run '^TestPreview_TheRefusalSaysWhatTheCartIsRecordedAs$'` · `shingo-edge/engine/tick_other_part_test.go:260` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): the Charge preview and its wrong-part refusal (wrongPartRefusal, carrierRecordSaid) went with it
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestProduceHoldSweep_ClosesANoBinEpisodeOnABoundSeat`
+- test: `TestProduceHoldSweep_ClosesANoBinEpisodeOnABoundSeat` · pkg `shingoedge/engine` · run `-run '^TestProduceHoldSweep_ClosesANoBinEpisodeOnABoundSeat$'` · `shingo-edge/engine/uop_stranded_monitor_test.go:54` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The no-cart stretch's sends went (K12, D27 (1)): a stroke no cart took is its draw row (StrokeOutcome.Stretch/Logged), Core places it; the no-bin episode is not sent
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestShutdown_AnOpenNoCartStretchIsWritten`
+- test: `TestShutdown_AnOpenNoCartStretchIsWritten` · pkg `shingoedge/engine` · run `-run '^TestShutdown_AnOpenNoCartStretchIsWritten$'` · `shingo-edge/engine/produce_between_bins_test.go:856` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The no-cart stretch's sends went (K12, D27 (1)): a stroke no cart took is its draw row (StrokeOutcome.Stretch/Logged), Core places it; there is no open stretch to write at shutdown
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestShutdown_TheStretchIsWrittenAfterThePollJoins`
+- test: `TestShutdown_TheStretchIsWrittenAfterThePollJoins` · pkg `shingoedge/engine` · run `-run '^TestShutdown_TheStretchIsWrittenAfterThePollJoins$'` · `shingo-edge/engine/produce_between_bins_test.go:879` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The no-cart stretch's sends went (K12, D27 (1)): a stroke no cart took is its draw row (StrokeOutcome.Stretch/Logged), Core places it; there is no stretch to write after the poll joins
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestThrowAway_TheSweepLeavesAStoppedSeatsStretchOpen`
+- test: `TestThrowAway_TheSweepLeavesAStoppedSeatsStretchOpen` · pkg `shingoedge/engine` · run `-run '^TestThrowAway_TheSweepLeavesAStoppedSeatsStretchOpen$'` · `shingo-edge/engine/produce_between_bins_test.go:479` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The no-cart stretch's sends went (K12, D27 (1)): a stroke no cart took is its draw row (StrokeOutcome.Stretch/Logged), Core places it; there is no stretch for the sweep to leave
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestUnboundProduceTick_StrokesWithNoBinAreOneRowAtTheNextBind`
+- test: `TestUnboundProduceTick_StrokesWithNoBinAreOneRowAtTheNextBind` · pkg `shingoedge/engine` · run `-run '^TestUnboundProduceTick_StrokesWithNoBinAreOneRowAtTheNextBind$'` · `shingo-edge/engine/wiring_counter_delta_holdreplay_test.go:917` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The no-cart stretch's sends went (K12, D27 (1)): a stroke no cart took is its draw row (StrokeOutcome.Stretch/Logged), Core places it; no row is written at the next bind
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestUnboundProduceTick_StrokesWithNoBinEndWhenACarrierIsComing`
+- test: `TestUnboundProduceTick_StrokesWithNoBinEndWhenACarrierIsComing` · pkg `shingoedge/engine` · run `-run '^TestUnboundProduceTick_StrokesWithNoBinEndWhenACarrierIsComing$'` · `shingo-edge/engine/wiring_counter_delta_holdreplay_test.go:947` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The no-cart stretch's sends went (K12, D27 (1)): a stroke no cart took is its draw row (StrokeOutcome.Stretch/Logged), Core places it; no stretch ends
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STALE — `TestPLCTruth_ResetShipsAsATick`
+- test: `TestPLCTruth_ResetShipsAsATick` · pkg `shingoedge/plc` · run `-run '^TestPLCTruth_ResetShipsAsATick$'` · `shingo-edge/plc/plc_truth_test.go:67` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: The Edge writes no counter_snapshots and ships no production.ticks since the flip (K12, D27 (1)): the reset is counted, not shipped; renamed `TestPLCTruth_ResetIsCountedAsATick`, asserting the counted read's NewCount
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it
+- verified at: the commit that adds this row
+
+### DEAD — `TestProductionTick_PreservesPerTickAcrossBinSwapGap`
+- test: `TestProductionTick_PreservesPerTickAcrossBinSwapGap` · pkg `shingoedge/plc` · run `-run '^TestProductionTick_PreservesPerTickAcrossBinSwapGap$'` · `shingo-edge/plc/manager_production_tick_test.go:20` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The Edge writes no counter_snapshots and ships no production.ticks since the flip (K12, D27 (1)): there is no tick to ship across a swap
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestProductionTick_ReachesTransportWithinThePass`
+- test: `TestProductionTick_ReachesTransportWithinThePass` · pkg `shingoedge/plc` · run `-run '^TestProductionTick_ReachesTransportWithinThePass$'` · `shingo-edge/plc/manager_production_tick_test.go:126` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The Edge writes no counter_snapshots and ships no production.ticks since the flip (K12, D27 (1)): no tick reaches the transport
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestProductionTick_ShipFilter`
+- test: `TestProductionTick_ShipFilter` · pkg `shingoedge/plc` · run `-run '^TestProductionTick_ShipFilter$'` · `shingo-edge/plc/manager_production_tick_test.go:97` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The Edge writes no counter_snapshots and ships no production.ticks since the flip (K12, D27 (1)): the ship filter went with the shipper's last reader
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestProductionTick_SnapshotRowCarriesTheTick`
+- test: `TestProductionTick_SnapshotRowCarriesTheTick` · pkg `shingoedge/plc` · run `-run '^TestProductionTick_SnapshotRowCarriesTheTick$'` · `shingo-edge/plc/production_tick_store_test.go:19` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The Edge writes no counter_snapshots and ships no production.ticks since the flip (K12, D27 (1)): no snapshot row is written; the poll's reading row carries the stroke
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STALE — `TestShipper_RowShipsUnderTheAttributedStyle`
+- test: `TestShipper_RowShipsUnderTheAttributedStyle` · pkg `shingoedge/plc` · run `-run '^TestShipper_RowShipsUnderTheAttributedStyle$'` · `shingo-edge/plc/attribution_test.go:39` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: The Edge writes no counter_snapshots and ships no production.ticks since the flip (K12, D27 (1)): replaced by `TestPoll_TheCountedReadCarriesTheAttributedIdentity` (same file): the counted read carries the attributed identity
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it
+- verified at: the commit that adds this row
+
+### DEAD — `TestSnapshot_RowCarriesTheCATID`
+- test: `TestSnapshot_RowCarriesTheCATID` · pkg `shingoedge/plc` · run `-run '^TestSnapshot_RowCarriesTheCATID$'` · `shingo-edge/plc/attribution_test.go:23` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The Edge writes no counter_snapshots and ships no production.ticks since the flip (K12, D27 (1)): no snapshot row is written; the counted read's identity is pinned by `TestPoll_TheCountedReadCarriesTheAttributedIdentity`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STALE — `TestCaptureToLineside_FreshCaptureSendsLevelAndBinDelta`
+- test: `TestCaptureToLineside_FreshCaptureSendsLevelAndBinDelta` · pkg `shingoedge/uop` · run `-run '^TestCaptureToLineside_FreshCaptureSendsLevelAndBinDelta$'` · `shingo-edge/uop/capture_pins_test.go:76` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: the Edge sends no bin delta since the flip (K12, D27 (1)): a capture's level still ships and its parts are the log's capture row; renamed in the same file to drop the delta's half
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it
+- verified at: the commit that adds this row
+
+### DEAD — `TestCatidHoldRoutes`
+- test: `TestCatidHoldRoutes` · pkg `shingoedge/www` · run `-run '^TestCatidHoldRoutes$'` · `shingo-edge/www/handlers_catid_health_test.go:74` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: The hold ledger's Charge and Write off went with the ledger (K12, D27 (1): the Edge writes no catid_holds; Charge, Write off and the Edge's lists go): the hold routes (Charge, Write off, the Edge's lists) are gone
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge`
+- test: `TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge$'` · `integration/scenarios/carrier_handoff_late_seat_test.go:33` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: a delta-wire subject the census (CS9) rules deleted: the window an Edge flushes at a lift (bin_uop_delta), applied late at Core after the cart landed at the next seat, reaching that seat's Edge as Core's late-draw announcement. Under the flip the Edge sends no bin delta or window (K12, D27 (1)), and Core places a late lift's draws by the log's verdicts (M6 row 7); AnnounceLateDrawTx keeps its Core pin, `TestCountsCoreStates_AreFencedPerAddressedStation`
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN line of `shingo-core/service/late_draw_announce.go` names `TestCountsCoreStates_AreFencedPerAddressedStation`
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh`
+- test: `TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh$'` · `integration/scenarios/carrier_handoff_pending_test.go:65` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: a delta-wire subject the census (CS9) rules deleted: Core refusing the windows that start after a lift (after_lift) and the Edge taking the same windows out of its books at the pickup (uop.Mutator.TakeAfterLift), so the next bin lands fresh at both ends. Under the flip the Edge sends no bin delta or window (K12, D27 (1)), and Core places a late lift's draws by the log's verdicts (M6 row 7); the Edge's half keeps `TestTakeTicksAfterLift_AProduceHoldCarriesTheClaimsPart`
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the two PIN lines of `shingo-edge/engine/handler_bin_picked_up.go` drop its name
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_H_R1_CountReleaseTicksBeforeTheLiftLandInBothBooks`
+- test: `TestScenario_H_R1_CountReleaseTicksBeforeTheLiftLandInBothBooks` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_H_R1_CountReleaseTicksBeforeTheLiftLandInBothBooks$'` · `integration/scenarios/carrier_handoff_test.go:218` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): its ticks reached Core as bin deltas through the applier and its release passed a stream fence (CS9 census items 1 and 2: delete, or rewrite at the log row). Held on the log: the Edge's `TestPinDropRelease_IsFencedAndChargesTheBinUntilTheLift` and Core's `TestRelease_AtItsLogRowTheCountStandsThereAndNothingBumps`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_H_R5_ReleaseAtOneThenATickLeavesLabelledAtZero`
+- test: `TestScenario_H_R5_ReleaseAtOneThenATickLeavesLabelledAtZero` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_H_R5_ReleaseAtOneThenATickLeavesLabelledAtZero$'` · `integration/scenarios/carrier_handoff_test.go:258` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): its tick reached Core as a bin delta through the applier (CS9 census items 1 and 2: delete, or rewrite at the log row). Held on the log: Core's `TestPin_ReleaseAtOneThenATickLeavesTheCarrierLabelledAtZero` and the Edge's `TestPinNoCart_ACartReleasedAtZeroIsChargedUntilItsLift`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease`
+- test: `TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_StaleEpochDeltaDroppedAndRecordedAfterRelease$'` · `integration/scenarios/swap_ingest_and_epoch_test.go:173` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the stale-epoch drop end to end (CS9 census item 1: delete)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestIsProductionReason`
+- test: `TestIsProductionReason` · pkg `shingocore/messaging` · run `-run '^TestIsProductionReason$'` · `shingo-core/messaging/core_data_service_tick_test.go:13` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): isProductionReason, whose only caller was HandleBinUOPDelta's debug line
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLinesideDivergence_EpisodeOpenedShortClosesWhenTheHealLands`
+- test: `TestLinesideDivergence_EpisodeOpenedShortClosesWhenTheHealLands` · pkg `shingocore/messaging` · run `-run '^TestLinesideDivergence_EpisodeOpenedShortClosesWhenTheHealLands$'` · `shingo-core/messaging/lineside_divergence_test.go:387` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`); an episode's close on an agreeing report is `TestLinesideDivergence_AgreementClosesTheEpisode`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLinesideDivergence_FencedCountAgreesAtTheSameSeq`
+- test: `TestLinesideDivergence_FencedCountAgreesAtTheSameSeq` · pkg `shingocore/messaging` · run `-run '^TestLinesideDivergence_FencedCountAgreesAtTheSameSeq$'` · `shingo-core/messaging/count_fence_divergence_test.go:23` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): Core's count moved by bin deltas behind a fenced count; CS9 census item 2 deletes count_fence_divergence_test.go whole
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLinesideDivergence_LostMiddleDeltaHealsAndOpensNothing`
+- test: `TestLinesideDivergence_LostMiddleDeltaHealsAndOpensNothing` · pkg `shingocore/messaging` · run `-run '^TestLinesideDivergence_LostMiddleDeltaHealsAndOpensNothing$'` · `shingo-core/messaging/lineside_divergence_test.go:357` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`); the report's gate on a log station is `TestLinesideDivergence_ACountAtTheLogHeadIsJudgedAtCoresAppliedRow`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplier_ALateDrawIsBookedAtTheLiftsNode`
+- test: `TestApplier_ALateDrawIsBookedAtTheLiftsNode` · pkg `shingocore/service` · run `-run '^TestApplier_ALateDrawIsBookedAtTheLiftsNode$'` · `shingo-core/service/lane_h_lift_pins_test.go:390` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): a late window's draw booked at the lift's node and announced (AnnounceLateDrawTx, brief item 7: its only caller was the applier)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplier_APreLiftWindowAppliesAfterTheLanding`
+- test: `TestApplier_APreLiftWindowAppliesAfterTheLanding` · pkg `shingocore/service` · run `-run '^TestApplier_APreLiftWindowAppliesAfterTheLanding$'` · `shingo-core/service/lane_h_lift_pins_test.go:338` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): a pre-lift window applied after the landing; a late lift's draws are placed by the log's verdicts (M6 row 7)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplier_AfterAResetAtTheNextSeatALateWindowDrops`
+- test: `TestApplier_AfterAResetAtTheNextSeatALateWindowDrops` · pkg `shingocore/service` · run `-run '^TestApplier_AfterAResetAtTheNextSeatALateWindowDrops$'` · `shingo-core/service/lane_h_lift_pins_test.go:439` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): a late window dropped after a reset at the next seat
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplier_AfterTheLiftATimeRule`
+- test: `TestApplier_AfterTheLiftATimeRule` · pkg `shingocore/service` · run `-run '^TestApplier_AfterTheLiftATimeRule$'` · `shingo-core/service/lane_h_lift_pins_test.go:229` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the after-lift rule (refuseAfterLift) on a bin delta's window; a late lift's draws are placed by the log's verdicts at the seat (M6 row 7). GEN's clean (PLAN 28) skips the rule
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### STALE — `TestRecordCount_SameEpochDeltaAfterTheCountAppliesOnTop`
+- test: `TestRecordCount_SameEpochDeltaAfterTheCountAppliesOnTop` · pkg `shingocore/service` · run `-run '^TestRecordCount_SameEpochDeltaAfterTheCountAppliesOnTop$'` · `shingo-core/service/core_writer_epoch_pins_test.go:63` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the delta applied on top of the count goes; renamed `TestRecordCount_WritesTheCountInItsGenerationAndAnnouncesIt` (same file), the count written in its generation and announced
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### STALE — `TestRelease_ADeltaWaitingBehindAFencedRelease`
+- test: `TestRelease_ADeltaWaitingBehindAFencedRelease` · pkg `shingocore/service` · run `-run '^TestRelease_ADeltaWaitingBehindAFencedRelease$'` · `shingo-core/service/lane_h_lift_pins_test.go:101` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the delta's half goes; the fence's half is `TestRelease_AFencedReleaseBumpsNothingAndMovesTheCursor` (same file); its gate-skips.txt line (B18) goes
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it sat on the deleted code and went with it; scripts/gate-skips.txt drops its line
+- verified at: the commit that adds this row
+
+### STALE — `TestRelease_FencedReleaseSkipsALatePreReleaseDelta`
+- test: `TestRelease_FencedReleaseSkipsALatePreReleaseDelta` · pkg `shingocore/service` · run `-run '^TestRelease_FencedReleaseSkipsALatePreReleaseDelta$'` · `shingo-core/service/lane_h_lift_pins_test.go:44` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the delta's half goes; the fence's half (no bump, the station's cursor moved to the fence) is `TestRelease_AFencedReleaseBumpsNothingAndMovesTheCursor` (same file)
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### STALE — `TestSystemUOPForPayload_StagedCarrierTakesAcceptedDeltas`
+- test: `TestSystemUOPForPayload_StagedCarrierTakesAcceptedDeltas` · pkg `shingocore/service` · run `-run '^TestSystemUOPForPayload_StagedCarrierTakesAcceptedDeltas$'` · `shingo-core/service/inventory_staged_bin_onhand_test.go:70` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): renamed `TestSystemUOPForPayload_StagedCarrierTakesItsStrokes` (same file): the staged carrier's count taken from ten draws counted from the log, 140 on hand
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestCycleOpMatchesTheApplier`
+- test: `TestCycleOpMatchesTheApplier` · pkg `shingocore/store/audit` · run `-run '^TestCycleOpMatchesTheApplier$'` · `shingo-core/store/audit/cycle_time_test.go:38` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): a source pin on uop/applier.go's ledger INSERT literal, which is gone; cycle time reads stationlog.DrawsSQL (`TestDraws_TheReadersReadTheSameBeforeAndAfterTheFlip`, `TestCycleTime_PinACycleIsTheSendingStations`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: shingo-core/store/audit/cycle_time.go drops its PIN line
+- verified at: the commit that adds this row
+
+### DEAD — `TestCycleSurfaceAwaitsTheNodeRegrain`
+- test: `TestCycleSurfaceAwaitsTheNodeRegrain` · pkg `shingocore/store/audit` · run `-run '^TestCycleSurfaceAwaitsTheNodeRegrain$'` · `shingo-core/store/audit/cycle_time_test.go:58` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): a source pin on uop/applier.go's ledger INSERT columns, which are gone; cycle time reads stationlog.DrawsSQL
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: shingo-core/store/audit/cycle_time.go drops its PIN line
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_APullPartsClearBelowZeroIsAnOverpack`
+- test: `TestApplyBinUOPDelta_APullPartsClearBelowZeroIsAnOverpack` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_APullPartsClearBelowZeroIsAnOverpack$'` · `shingo-core/uop/applier_test.go:399` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a capture below zero"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_CaptureReductionFromOneToZeroBoundary`
+- test: `TestApplyBinUOPDelta_CaptureReductionFromOneToZeroBoundary` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_CaptureReductionFromOneToZeroBoundary$'` · `shingo-core/uop/applier_test.go:517` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a capture to zero"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_CaptureReductionLargerNegativeFiresClear`
+- test: `TestApplyBinUOPDelta_CaptureReductionLargerNegativeFiresClear` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_CaptureReductionLargerNegativeFiresClear$'` · `shingo-core/uop/applier_test.go:456` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a capture below zero"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear`
+- test: `TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear$'` · `shingo-core/uop/applier_test.go:342` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a capture below zero"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyBinUOPDelta_CaptureReductionReplayShortCircuits`
+- test: `TestApplyBinUOPDelta_CaptureReductionReplayShortCircuits` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_CaptureReductionReplayShortCircuits$'` · `shingo-core/uop/applier_test.go:539` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse`
+- test: `TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse$'` · `shingo-core/uop/applier_test.go:256` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a capture to zero"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: shingo-edge/engine/operator_release_uop_test.go names `TestCountFromLog_EachEffectWritesTheApplierRows`
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyBinUOPDelta_CaptureReductionZeroOnEmptyBinIsIdempotent`
+- test: `TestApplyBinUOPDelta_CaptureReductionZeroOnEmptyBinIsIdempotent` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_CaptureReductionZeroOnEmptyBinIsIdempotent$'` · `shingo-core/uop/applier_test.go:576` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): a capture of nothing from an empty bin; the log counts no change for it, so no effect runs
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyBinUOPDelta_ConsumeMismatchStillRejectsButLoudly`
+- test: `TestApplyBinUOPDelta_ConsumeMismatchStillRejectsButLoudly` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_ConsumeMismatchStillRejectsButLoudly$'` · `shingo-core/uop/applier_test.go:736` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the refusal of a delta naming another part; on the log the stroke rule decides a wrong part at the Edge (protocol.Stroke, StrokeWrongPart)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_ConsumeTickNeverBindsBlankBin`
+- test: `TestApplyBinUOPDelta_ConsumeTickNeverBindsBlankBin` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_ConsumeTickNeverBindsBlankBin$'` · `shingo-core/uop/applier_test.go:790` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a consume stroke onto a blank cart"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_ConsumeTickThenCaptureReductionClears`
+- test: `TestApplyBinUOPDelta_ConsumeTickThenCaptureReductionClears` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_ConsumeTickThenCaptureReductionClears$'` · `shingo-core/uop/applier_test.go:480` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a consume, then a capture to zero"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_ConsumeTickToZeroDoesNotFireClearForReuse`
+- test: `TestApplyBinUOPDelta_ConsumeTickToZeroDoesNotFireClearForReuse` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_ConsumeTickToZeroDoesNotFireClearForReuse$'` · `shingo-core/uop/applier_test.go:301` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a consume stroke to zero"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### STALE — `TestApplyBinUOPDelta_FirstDeltaBindWritesTheManifest`
+- test: `TestApplyBinUOPDelta_FirstDeltaBindWritesTheManifest` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_FirstDeltaBindWritesTheManifest$'` · `shingo-core/uop/produce_bind_manifest_docker_test.go:72` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): renamed `TestCountFromLog_AFirstBindWritesTheManifest` (same file), the bind's manifest written for a stroke counted from the log
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_FirstDeltaBindsBlankProduceBin`
+- test: `TestApplyBinUOPDelta_FirstDeltaBindsBlankProduceBin` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_FirstDeltaBindsBlankProduceBin$'` · `shingo-core/uop/applier_test.go:608` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a bind at zero onto a blank cart"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_FirstDeltaRebindsStaleLabelAtZero`
+- test: `TestApplyBinUOPDelta_FirstDeltaRebindsStaleLabelAtZero` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_FirstDeltaRebindsStaleLabelAtZero$'` · `shingo-core/uop/applier_test.go:649` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a bind at zero over a stale label"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyBinUOPDelta_NoNodeStampsNull`
+- test: `TestApplyBinUOPDelta_NoNodeStampsNull` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_NoNodeStampsNull$'` · `shingo-core/uop/applier_test.go:994` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the node stamp of the ledger's stroke row; a log stroke writes no ledger row and the timeline places it by its verdict's node (`TestCartRows_TheSameRowsBeforeAndAfterTheFlip`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyBinUOPDelta_ProduceRebindWithInventoryKeepsCounting`
+- test: `TestApplyBinUOPDelta_ProduceRebindWithInventoryKeepsCounting` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_ProduceRebindWithInventoryKeepsCounting$'` · `shingo-core/uop/applier_test.go:681` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): its effect is run by CountedTx for a stroke counted from the log; folded into its case of `TestCountFromLog_EachEffectWritesTheApplierRows` (shingo-core/uop/applier_test.go), whose want is the applier's rows for the case, read from the applier at 81117af56: case "a rebind with parts aboard"
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### STALE — `TestApplyBinUOPDelta_RebindWithInventoryWritesTheManifest`
+- test: `TestApplyBinUOPDelta_RebindWithInventoryWritesTheManifest` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_RebindWithInventoryWritesTheManifest$'` · `shingo-core/uop/produce_bind_manifest_docker_test.go:93` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1): renamed `TestCountFromLog_ARebindWithPartsAboardWritesTheManifest` (same file), on the log
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyBinUOPDelta_StampsTheBinsNodeOnTheLedgerRow`
+- test: `TestApplyBinUOPDelta_StampsTheBinsNodeOnTheLedgerRow` · pkg `shingocore/uop` · run `-run '^TestApplyBinUOPDelta_StampsTheBinsNodeOnTheLedgerRow$'` · `shingo-core/uop/applier_test.go:963` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the node stamp of the ledger's stroke row; a log stroke writes no ledger row and the timeline places it by its verdict's node (`TestCartRows_TheSameRowsBeforeAndAfterTheFlip`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestExceptionLedger_PayloadMismatchDropWritesException`
+- test: `TestExceptionLedger_PayloadMismatchDropWritesException` · pkg `shingocore/uop` · run `-run '^TestExceptionLedger_PayloadMismatchDropWritesException$'` · `shingo-core/uop/applier_exception_test.go:108` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the payload_mismatch exception of a refused delta; the kind stays for its rows on disk
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestExceptionLedger_StaleEpochDropWritesException`
+- test: `TestExceptionLedger_StaleEpochDropWritesException` · pkg `shingocore/uop` · run `-run '^TestExceptionLedger_StaleEpochDropWritesException$'` · `shingo-core/uop/applier_exception_test.go:82` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the stale_epoch exception of a dropped delta; the kind stays for its rows on disk
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestInventoryDelta_AppliedDeltaRecordsItsEpoch`
+- test: `TestInventoryDelta_AppliedDeltaRecordsItsEpoch` · pkg `shingocore/uop` · run `-run '^TestInventoryDelta_AppliedDeltaRecordsItsEpoch$'` · `shingo-core/uop/applier_test.go:919` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestInventoryDelta_BinUOPDelta_AppliesToAuthoritative`
+- test: `TestInventoryDelta_BinUOPDelta_AppliesToAuthoritative` · pkg `shingocore/uop` · run `-run '^TestInventoryDelta_BinUOPDelta_AppliesToAuthoritative$'` · `shingo-core/uop/applier_test.go:56` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestInventoryDelta_BinUOPDelta_BootstrapEpochZeroApplies`
+- test: `TestInventoryDelta_BinUOPDelta_BootstrapEpochZeroApplies` · pkg `shingocore/uop` · run `-run '^TestInventoryDelta_BinUOPDelta_BootstrapEpochZeroApplies$'` · `shingo-core/uop/applier_test.go:166` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestInventoryDelta_BinUOPDelta_DedupesReplay`
+- test: `TestInventoryDelta_BinUOPDelta_DedupesReplay` · pkg `shingocore/uop` · run `-run '^TestInventoryDelta_BinUOPDelta_DedupesReplay$'` · `shingo-core/uop/applier_test.go:89` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestInventoryDelta_BinUOPDelta_OutOfOrderRejectsLowerSeq`
+- test: `TestInventoryDelta_BinUOPDelta_OutOfOrderRejectsLowerSeq` · pkg `shingocore/uop` · run `-run '^TestInventoryDelta_BinUOPDelta_OutOfOrderRejectsLowerSeq$'` · `shingo-core/uop/applier_test.go:188` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestInventoryDelta_BinUOPDelta_RejectsMismatchedPayload`
+- test: `TestInventoryDelta_BinUOPDelta_RejectsMismatchedPayload` · pkg `shingocore/uop` · run `-run '^TestInventoryDelta_BinUOPDelta_RejectsMismatchedPayload$'` · `shingo-core/uop/applier_test.go:213` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the payload-mismatch refusal
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: shingo-edge/engine/wiring_release_test.go drops its name
+- verified at: the commit that adds this row
+
+### DEAD — `TestInventoryDelta_BinUOPDelta_RejectsUnknownBin`
+- test: `TestInventoryDelta_BinUOPDelta_RejectsUnknownBin` · pkg `shingocore/uop` · run `-run '^TestInventoryDelta_BinUOPDelta_RejectsUnknownBin$'` · `shingo-core/uop/applier_test.go:236` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestInventoryDelta_BinUOPDelta_StaleEpochDroppedAndAudited`
+- test: `TestInventoryDelta_BinUOPDelta_StaleEpochDroppedAndAudited` · pkg `shingocore/uop` · run `-run '^TestInventoryDelta_BinUOPDelta_StaleEpochDroppedAndAudited$'` · `shingo-core/uop/applier_test.go:121` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the stale-epoch drop and its observation row
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestInventoryDelta_C6_AnomalyObservability`
+- test: `TestInventoryDelta_C6_AnomalyObservability` · pkg `shingocore/uop` · run `-run '^TestInventoryDelta_C6_AnomalyObservability$'` · `shingo-core/uop/applier_test.go:816` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the drop counters and anomaly stamp of a refused delta (droppedStaleEpoch, droppedPayloadMismatch, item 4)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild`
+- test: `TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild` · pkg `shingocore/uop` · run `-run '^TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild$'` · `shingo-core/uop/epoch_refresh_addressing_pin_test.go:107` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): repairEpoch's epoch refresh answering a stale drop; Core sends no SubjectBinEpochRefresh since, and a door's refusal carries the refresh as its body (`TestBinCountDoor_Arms`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: shingo-core/store/internal/helpers/place_bin.go drops the PIN line naming it
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinH_EpochRefreshIsAddressedToTheDroppingStation`
+- test: `TestPinH_EpochRefreshIsAddressedToTheDroppingStation` · pkg `shingocore/uop` · run `-run '^TestPinH_EpochRefreshIsAddressedToTheDroppingStation$'` · `shingo-core/uop/epoch_refresh_addressing_pin_test.go:83` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): repairEpoch's epoch refresh answering a stale drop; Core sends no SubjectBinEpochRefresh since, and a door's refusal carries the refresh as its body (`TestBinCountDoor_Arms`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinH_EpochRefreshIsNotSentForABinAtStorage`
+- test: `TestPinH_EpochRefreshIsNotSentForABinAtStorage` · pkg `shingocore/uop` · run `-run '^TestPinH_EpochRefreshIsNotSentForABinAtStorage$'` · `shingo-core/uop/epoch_refresh_addressing_pin_test.go:67` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): repairEpoch's epoch refresh answering a stale drop; Core sends no SubjectBinEpochRefresh since, and a door's refusal carries the refresh as its body (`TestBinCountDoor_Arms`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestQuietPlant_TheDropAnswers`
+- test: `TestQuietPlant_TheDropAnswers` · pkg `shingocore/uop` · run `-run '^TestQuietPlant_TheDropAnswers$'` · `shingo-core/uop/epoch_repair_test.go:63` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): repairEpoch's epoch refresh answering a stale drop; Core sends no SubjectBinEpochRefresh since, and a door's refusal carries the refresh as its body (`TestBinCountDoor_Arms`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: protocol/payloads.go BinEpochRefresh names `TestBinCountDoor_Arms`
+- verified at: the commit that adds this row
+
+### DEAD — `TestQuietPlant_TheRepairDoesNotStorm`
+- test: `TestQuietPlant_TheRepairDoesNotStorm` · pkg `shingocore/uop` · run `-run '^TestQuietPlant_TheRepairDoesNotStorm$'` · `shingo-core/uop/epoch_repair_test.go:119` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): repairEpoch's epoch refresh answering a stale drop; Core sends no SubjectBinEpochRefresh since, and a door's refusal carries the refresh as its body (`TestBinCountDoor_Arms`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestQuietPlant_TheRepairIsResentAfterTheWindow`
+- test: `TestQuietPlant_TheRepairIsResentAfterTheWindow` · pkg `shingocore/uop` · run `-run '^TestQuietPlant_TheRepairIsResentAfterTheWindow$'` · `shingo-core/uop/epoch_repair_test.go:194` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): repairEpoch's epoch refresh answering a stale drop; Core sends no SubjectBinEpochRefresh since, and a door's refusal carries the refresh as its body (`TestBinCountDoor_Arms`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRedelivery_CaptureToZeroRedeliveredIsADuplicate`
+- test: `TestRedelivery_CaptureToZeroRedeliveredIsADuplicate` · pkg `shingocore/uop` · run `-run '^TestRedelivery_CaptureToZeroRedeliveredIsADuplicate$'` · `shingo-core/uop/redelivery_test.go:39` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRedelivery_NeverAppliedOldEpochIsStillStaleDropped`
+- test: `TestRedelivery_NeverAppliedOldEpochIsStillStaleDropped` · pkg `shingocore/uop` · run `-run '^TestRedelivery_NeverAppliedOldEpochIsStillStaleDropped$'` · `shingo-core/uop/redelivery_test.go:77` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRepairIsOncePerGenerationPerMinute`
+- test: `TestRepairIsOncePerGenerationPerMinute` · pkg `shingocore/uop` · run `-run '^TestRepairIsOncePerGenerationPerMinute$'` · `shingo-core/uop/repair_window_test.go:30` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): repairEpoch's epoch refresh answering a stale drop; Core sends no SubjectBinEpochRefresh since, and a door's refusal carries the refresh as its body (`TestBinCountDoor_Arms`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRepairMapIsBounded`
+- test: `TestRepairMapIsBounded` · pkg `shingocore/uop` · run `-run '^TestRepairMapIsBounded$'` · `shingo-core/uop/repair_window_test.go:61` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): repairEpoch's epoch refresh answering a stale drop; Core sends no SubjectBinEpochRefresh since, and a door's refusal carries the refresh as its body (`TestBinCountDoor_Arms`); its lock-order entry (lockorder.UOPRepaired) goes with it
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRepairNotSentForACarrierAtNoNode`
+- test: `TestRepairNotSentForACarrierAtNoNode` · pkg `shingocore/uop` · run `-run '^TestRepairNotSentForACarrierAtNoNode$'` · `shingo-core/uop/epoch_repair_test.go:163` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): repairEpoch's epoch refresh answering a stale drop; Core sends no SubjectBinEpochRefresh since, and a door's refusal carries the refresh as its body (`TestBinCountDoor_Arms`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_AbsentRowAppliesTheNet`
+- test: `TestRunningNet_AbsentRowAppliesTheNet` · pkg `shingocore/uop` · run `-run '^TestRunningNet_AbsentRowAppliesTheNet$'` · `shingo-core/uop/running_net_heal_test.go:155` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_BinDeltaCursor`
+- test: `TestRunningNet_BinDeltaCursor` · pkg `shingocore/uop` · run `-run '^TestRunningNet_BinDeltaCursor$'` · `shingo-core/uop/running_net_heal_test.go:222` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): inventory.BinDeltaCursor, which had no production caller (CS9 census item 2), deleted with its pin
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### STALE — `TestRunningNet_CoreStatementsPerDelta`
+- test: `TestRunningNet_CoreStatementsPerDelta` · pkg `shingocore/uop` · run `-run '^TestRunningNet_CoreStatementsPerDelta$'` · `shingo-core/uop/running_net_test.go:255` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the bin half's statement count goes; the pile level's half moves to `TestBucketLevel_CoreStatementsPerLevel` (bucket_level_test.go), the same count (wantBucketLevelStatements)
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: the PIN lines naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_DeadLetteredMiddleHealsOnTheNext`
+- test: `TestRunningNet_DeadLetteredMiddleHealsOnTheNext` · pkg `shingocore/uop` · run `-run '^TestRunningNet_DeadLetteredMiddleHealsOnTheNext$'` · `shingo-core/uop/running_net_heal_test.go:94` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`); a pile level's lost middle is `TestBucketLevel_LostMiddleLevelCostsNothing`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_DuplicateIsANoOp`
+- test: `TestRunningNet_DuplicateIsANoOp` · pkg `shingocore/uop` · run `-run '^TestRunningNet_DuplicateIsANoOp$'` · `shingo-core/uop/running_net_heal_test.go:63` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: shingo-core/domain/cycle_time.go names `TestApplyPage_ARepeatedPageIsANoOp` alone
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_NilNetAppliesTheDeltaAndLeavesNoAnchor`
+- test: `TestRunningNet_NilNetAppliesTheDeltaAndLeavesNoAnchor` · pkg `shingocore/uop` · run `-run '^TestRunningNet_NilNetAppliesTheDeltaAndLeavesNoAnchor$'` · `shingo-core/uop/running_net_heal_test.go:170` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_NullAnchorAppliesDeltaThenNet`
+- test: `TestRunningNet_NullAnchorAppliesDeltaThenNet` · pkg `shingocore/uop` · run `-run '^TestRunningNet_NullAnchorAppliesDeltaThenNet$'` · `shingo-core/uop/running_net_heal_test.go:128` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_P0a_RequeueAfterLaterSeqIsHarmless`
+- test: `TestRunningNet_P0a_RequeueAfterLaterSeqIsHarmless` · pkg `shingocore/uop` · run `-run '^TestRunningNet_P0a_RequeueAfterLaterSeqIsHarmless$'` · `shingo-core/uop/running_net_test.go:83` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_P0b_ReorderAppliesTheTotal`
+- test: `TestRunningNet_P0b_ReorderAppliesTheTotal` · pkg `shingocore/uop` · run `-run '^TestRunningNet_P0b_ReorderAppliesTheTotal$'` · `shingo-core/uop/running_net_test.go:118` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_P0d_RestoreIsDetectedAndBumps`
+- test: `TestRunningNet_P0d_RestoreIsDetectedAndBumps` · pkg `shingocore/uop` · run `-run '^TestRunningNet_P0d_RestoreIsDetectedAndBumps$'` · `shingo-core/uop/running_net_test.go:159` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): a restored Edge's bin stream detected and bumped (recordEdgeRollback, RebaseAfterEdgeRollbackTx); a restored Edge on the log re-keys its era (`TestScenario_StationLog_ARestoredEdgeRekeysAndShips`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### STALE — `TestRunningNet_P0g_TwoEdgeStreamsOnOneCoreBucketKey`
+- test: `TestRunningNet_P0g_TwoEdgeStreamsOnOneCoreBucketKey` · pkg `shingocore/uop` · run `-run '^TestRunningNet_P0g_TwoEdgeStreamsOnOneCoreBucketKey$'` · `shingo-core/uop/running_net_test.go:213` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: the pile level's half of a running-net file deleted under CS9 (K12 X1 item 1): moved to bucket_level_test.go as `TestBucketLevel_TwoEdgeStreamsOnOneCoreName`, unchanged
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRunningNet_RefusedLabelThenAcceptedLabelLandsBoth`
+- test: `TestRunningNet_RefusedLabelThenAcceptedLabelLandsBoth` · pkg `shingocore/uop` · run `-run '^TestRunningNet_RefusedLabelThenAcceptedLabelLandsBoth$'` · `shingo-core/uop/running_net_heal_test.go:197` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the running net and the per-scope seq of a bin delta, which a log station never sends; a stroke is a row of its station's log, counted once (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestS1bTail_FlushBeforeIngestDropsNothing`
+- test: `TestS1bTail_FlushBeforeIngestDropsNothing` · pkg `shingocore/uop` · run `-run '^TestS1bTail_FlushBeforeIngestDropsNothing$'` · `shingo-core/uop/produce_ingest_tail_docker_test.go:31` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the order of an old Edge's last flush window and its produce ingest at Core; a log station sends no window
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestDeclaration_ACaptureClearWaitsForTheStationBeforeItHoldsTheCart`
+- test: `TestDeclaration_ACaptureClearWaitsForTheStationBeforeItHoldsTheCart` · pkg `shingocore/uop` · run `-run '^TestDeclaration_ACaptureClearWaitsForTheStationBeforeItHoldsTheCart$'` · `shingo-core/uop/applier_test.go:401` @ `81117af56` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): a capture clear made by the applier, waiting for the station's page apply; on the log the clear runs inside the page's own transaction (CountedTx), which holds the station's applied row. Added after e5a7b37b, so the ledger check does not require this row
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestDeclaration_AnEdgeRollbackWaitsForTheStationBeforeItHoldsTheCart`
+- test: `TestDeclaration_AnEdgeRollbackWaitsForTheStationBeforeItHoldsTheCart` · pkg `shingocore/uop` · run `-run '^TestDeclaration_AnEdgeRollbackWaitsForTheStationBeforeItHoldsTheCart$'` · `shingo-core/uop/applier_test.go:427` @ `81117af56` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the edge_rollback rebase (RebaseAfterEdgeRollbackTx, deleted: its only caller was the applier). Added after e5a7b37b
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestDeclaration_AnEdgeRollbackIsJudgedAgainOnceItHoldsTheStation`
+- test: `TestDeclaration_AnEdgeRollbackIsJudgedAgainOnceItHoldsTheStation` · pkg `shingocore/uop` · run `-run '^TestDeclaration_AnEdgeRollbackIsJudgedAgainOnceItHoldsTheStation$'` · `shingo-core/uop/applier_test.go:467` @ `81117af56` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the edge_rollback rebase (RebaseAfterEdgeRollbackTx, deleted). Added after e5a7b37b
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRedelivery_AnOldEdgesResentDeltasAreCopiedOnce`
+- test: `TestRedelivery_AnOldEdgesResentDeltasAreCopiedOnce` · pkg `shingocore/uop` · run `-run '^TestRedelivery_AnOldEdgesResentDeltasAreCopiedOnce$'` · `shingo-core/uop/redelivery_test.go:107` @ `81117af56` · tags `docker`
+- code: DEAD
+- assertion map: the delta applier's bin path, deleted under CS9 (K12 X1 item 1; CS9 Part 4: "Core's TestRunningNet_* and the applier's bin-path pins go with the code"): the dual write's draws half (store.WithDrawCopiedSQL, CopyDrawToHistory, helpers.HistoryDrawsSQL), deleted; the draws history's rows on disk are read by stationlog.DrawsSQL, and tests seed them with testdb.CopyDrawToHistory. Added after e5a7b37b
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestProductionTick_ProjectsEveryColumn`
+- test: `TestProductionTick_ProjectsEveryColumn` · pkg `shingocore/messaging` · run `-run '^TestProductionTick_ProjectsEveryColumn$'` · `shingo-core/messaging/production_tick_docker_test.go:107` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned a tick's projection into cell_part_events column by column, a table nothing writes now (v209 drops it)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestProductionTick_ReusedIDAfterRestore`
+- test: `TestProductionTick_ReusedIDAfterRestore` · pkg `shingocore/messaging` · run `-run '^TestProductionTick_ReusedIDAfterRestore$'` · `shingo-core/messaging/production_tick_docker_test.go:186` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned cell_part_events' dedup key for a restored Edge's reused id; a restored Edge on the log re-keys its era (`TestScenario_StationLog_ARestoredEdgeRekeysAndShips`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestProductionTick_SameIDTwoStationsIsTwoRows`
+- test: `TestProductionTick_SameIDTwoStationsIsTwoRows` · pkg `shingocore/messaging` · run `-run '^TestProductionTick_SameIDTwoStationsIsTwoRows$'` · `shingo-core/messaging/production_tick_docker_test.go:164` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned cell_part_events' dedup key across stations; the copy is keyed (station, era, id)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestProductionTick_SameTickTwiceIsOneRow`
+- test: `TestProductionTick_SameTickTwiceIsOneRow` · pkg `shingocore/messaging` · run `-run '^TestProductionTick_SameTickTwiceIsOneRow$'` · `shingo-core/messaging/production_tick_docker_test.go:144` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned cell_part_events' dedup of a re-sent tick; a repeated log page writes nothing (`TestApplyPage_ARepeatedPageIsANoOp`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestProductionTicks_BadRowDoesNotSinkThePage`
+- test: `TestProductionTicks_BadRowDoesNotSinkThePage` · pkg `shingocore/messaging` · run `-run '^TestProductionTicks_BadRowDoesNotSinkThePage$'` · `shingo-core/messaging/production_ticks_docker_test.go:129` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned the row-by-row retry of a refused tick page and its edge_registry.tick_rejected count (AddTickRejected, deleted; the column goes in v209, D28); a bad log row is set aside (`TestScenario_StationLog_ABadRowIsSetAsideAndTheRestGoOn`)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestProductionTicks_BatchProjectsSynchronously`
+- test: `TestProductionTicks_BatchProjectsSynchronously` · pkg `shingocore/messaging` · run `-run '^TestProductionTicks_BatchProjectsSynchronously$'` · `shingo-core/messaging/production_ticks_docker_test.go:28` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned the synchronous projection and its emits
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestProductionTicks_OneStatementPerMessage`
+- test: `TestProductionTicks_OneStatementPerMessage` · pkg `shingocore/messaging` · run `-run '^TestProductionTicks_OneStatementPerMessage$'` · `shingo-core/messaging/production_ticks_docker_test.go:69` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned the projection's one statement per message
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestCellPulse_OneReadingPulsesTheCellsOnce`
+- test: `TestCellPulse_OneReadingPulsesTheCellsOnce` · pkg `shingocore/messaging` · run `-run '^TestCellPulse_OneReadingPulsesTheCellsOnce$'` · `shingo-core/messaging/log_page_docker_test.go:498` @ `81117af56` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned one pulse a reading when a log Edge sent it both ways; with one way left, `TestHandleLogPage_AStoredTickPulsesTheCells` holds the pulse. Added after e5a7b37b
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestDualWrite_MatchesWhatV200Copies`
+- test: `TestDualWrite_MatchesWhatV200Copies` · pkg `shingocore/store` · run `-run '^TestDualWrite_MatchesWhatV200Copies$'` · `shingo-core/store/migrations_docker_test.go:1027` @ `81117af56` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned the dual write's readings half (helpers.HistoryReadingsSQL, deleted) against v200's copy; v200's copy keeps `TestV200_CopiesTheLastNinetyDaysOnceAndDownRemovesThem`. Added after e5a7b37b
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestProductionTicks_AnOldEdgesResentMinuteIsCopiedOnce`
+- test: `TestProductionTicks_AnOldEdgesResentMinuteIsCopiedOnce` · pkg `shingocore/messaging` · run `-run '^TestProductionTicks_AnOldEdgesResentMinuteIsCopiedOnce$'` · `shingo-core/messaging/production_ticks_docker_test.go:164` @ `81117af56` · tags `docker`
+- code: DEAD
+- assertion map: the production.ticks handler, deleted under CS9 (K12 X1 item 1: "the production.ticks handler"): a log station's readings reach Core on its log pages, stored in Core's copy and pulsed once (`TestHandleLogPage_AStoredTickPulsesTheCells`); the cells pages read the copy (`TestListEvents_ReadsTheCopyAsTheTicks`). Core routes the subject to a no-op until k12x2 removes it. This pinned the dual write's copy of a re-sent minute into the readings history. Added after e5a7b37b
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestEdgeHeartbeat_RecordsTickLag`
+- test: `TestEdgeHeartbeat_RecordsTickLag` · pkg `shingocore/messaging` · run `-run '^TestEdgeHeartbeat_RecordsTickLag$'` · `shingo-core/messaging/production_ticks_docker_test.go:96` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: D28 (K12 X1 item 3; owner, CS27: "remove them (this is the ask)"): registry.UpdateHeartbeat's tick columns (tick_pending, tick_oldest_unsent_age_ms, tick_reported_at) had no reader but /api/edges JSON, which no JS reads; the write is deleted and v209 drops the columns. The heartbeat's registry write keeps `TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing` and the feed pin's status, zone and stamp
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestHoldDropped_IncompleteMessageIsStillWritten`
+- test: `TestHoldDropped_IncompleteMessageIsStillWritten` · pkg `shingocore/messaging` · run `-run '^TestHoldDropped_IncompleteMessageIsStillWritten$'` · `shingo-core/messaging/hold_dropped_handler_test.go:109` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: D28 (K12 X1 item 3; owner, CS27: "remove them (this is the ask)"): Core's hold-dropped handler and audit.AppendHoldDropped are deleted: nothing read the bin_uop_exception hold_dropped rows (k12hist, item 4). Core routes the subject to a no-op until k12x2 removes it
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestHoldDropped_WritesOneRowWithNoBin`
+- test: `TestHoldDropped_WritesOneRowWithNoBin` · pkg `shingocore/messaging` · run `-run '^TestHoldDropped_WritesOneRowWithNoBin$'` · `shingo-core/messaging/hold_dropped_handler_test.go:32` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: D28 (K12 X1 item 3; owner, CS27: "remove them (this is the ask)"): Core's hold-dropped handler and audit.AppendHoldDropped are deleted: nothing read the bin_uop_exception hold_dropped rows (k12hist, item 4). Core routes the subject to a no-op until k12x2 removes it
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestRollupBinUOPDeltaDay_AggregatesAtTheReviewedGrain`
+- test: `TestRollupBinUOPDeltaDay_AggregatesAtTheReviewedGrain` · pkg `shingocore/store/audit` · run `-run '^TestRollupBinUOPDeltaDay_AggregatesAtTheReviewedGrain$'` · `shingo-core/store/audit/bin_uop_purge_test.go:127` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: v209 drops bin_uop_delta_daily with its roll-up (K12 X1 item 2: "drop bin_uop_delta_daily with its roll-up call"): nothing read the table; audit.RollupBinUOPDeltaDay, its store wrapper and the daily pass's call are deleted. TestV209_UpAndDown pins the drop and the down step's empty table. This pin held the roll-up's grain
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: none; the PIN lines sat on the deleted code
+- verified at: the commit that adds this row
+
+### DEAD — `TestRollupBinUOPDeltaDay_IsIdempotentPerDay`
+- test: `TestRollupBinUOPDeltaDay_IsIdempotentPerDay` · pkg `shingocore/store/audit` · run `-run '^TestRollupBinUOPDeltaDay_IsIdempotentPerDay$'` · `shingo-core/store/audit/bin_uop_purge_test.go:218` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: v209 drops bin_uop_delta_daily with its roll-up (K12 X1 item 2: "drop bin_uop_delta_daily with its roll-up call"): nothing read the table; audit.RollupBinUOPDeltaDay, its store wrapper and the daily pass's call are deleted. TestV209_UpAndDown pins the drop and the down step's empty table. This pin held the roll-up's per-day idempotency
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: none; the PIN lines sat on the deleted code
+- verified at: the commit that adds this row
+
+### DEAD — `TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays`
+- test: `TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays` · pkg `shingocore/store/audit` · run `-run '^TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays$'` · `shingo-core/store/audit/bin_uop_purge_test.go:175` @ `e5a7b37b` · tags `docker`
+- code: DEAD
+- assertion map: v209 drops bin_uop_delta_daily with its roll-up (K12 X1 item 2: "drop bin_uop_delta_daily with its roll-up call"): nothing read the table; audit.RollupBinUOPDeltaDay, its store wrapper and the daily pass's call are deleted. TestV209_UpAndDown pins the drop and the down step's empty table. This pin held the roll-up's epoch window
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: none; the PIN lines sat on the deleted code
+- verified at: the commit that adds this row
+
+### FOLD — `TestCoverage_HeartbeatStore`
+- test: `TestCoverage_HeartbeatStore` · pkg `shingocore/store/heartbeat` · run `-run '^TestCoverage_HeartbeatStore$'` · `shingo-core/store/heartbeat/store_docker_test.go:18` @ `e5a7b37b` · tags `docker`
+- code: FOLD
+- assertion map: v209 drops cell_part_events with its partitions and upkeep (K12 X1 item 2: "drop cell_part_events with its partitions and upkeep"): heartbeat.EnsurePartitions and DropOldPartitions, their store wrappers and the daily pass's calls are deleted, so the partition half is DEAD. Its other half, ListEvents' ascending read, is held by `TestListEvents_ReadsTheCopyAsTheTicks` (its reflect.DeepEqual against ticksIn, sorted by time, over 12 ticks)
+- mutation:
+- coverage Δ: not measured for this row
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestHoldDroppedEnvelope_IsAnOutboxRowForCore`
+- test: `TestHoldDroppedEnvelope_IsAnOutboxRowForCore` · pkg `shingoedge/orders` · run `-run '^TestHoldDroppedEnvelope_IsAnOutboxRowForCore$'` · `shingo-edge/orders/manager_test.go:242` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the Edge's hold_dropped message goes with its sender (D28, owner, CS27: "remove them"): orders.Manager.HoldDroppedEnvelope is gone, and each drop is a hold_dropped row of the station log, pinned through the engine's drop pins (`holdDropsAfter`, the rule pin's `dropsSince`)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTickShipper_OneMessagePerPass`
+- test: `TestTickShipper_OneMessagePerPass` · pkg `shingoedge/messaging` · run `-run '^TestTickShipper_OneMessagePerPass$'` · `shingo-edge/messaging/tick_shipper_test.go:108` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the production tick shipper goes (K12, CS9: the old stream is deleted in this release; brief K12 X2: `TickShipper` goes): no production caller started it since the flip, and the readings it shipped go to Core as the station log's pages (logship)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTickShipper_CursorMovesOnlyOnSuccess`
+- test: `TestTickShipper_CursorMovesOnlyOnSuccess` · pkg `shingoedge/messaging` · run `-run '^TestTickShipper_CursorMovesOnlyOnSuccess$'` · `shingo-edge/messaging/tick_shipper_test.go:155` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the production tick shipper goes (K12, CS9: the old stream is deleted in this release; brief K12 X2: `TickShipper` goes): no production caller started it since the flip, and the readings it shipped go to Core as the station log's pages (logship)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTickShipper_PagesUntilCaughtUp`
+- test: `TestTickShipper_PagesUntilCaughtUp` · pkg `shingoedge/messaging` · run `-run '^TestTickShipper_PagesUntilCaughtUp$'` · `shingo-edge/messaging/tick_shipper_test.go:186` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the production tick shipper goes (K12, CS9: the old stream is deleted in this release; brief K12 X2: `TickShipper` goes): no production caller started it since the flip, and the readings it shipped go to Core as the station log's pages (logship)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTickShipper_StatementBudget`
+- test: `TestTickShipper_StatementBudget` · pkg `shingoedge/messaging` · run `-run '^TestTickShipper_StatementBudget$'` · `shingo-edge/messaging/tick_shipper_test.go:213` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the production tick shipper goes (K12, CS9: the old stream is deleted in this release; brief K12 X2: `TickShipper` goes): no production caller started it since the flip, and the readings it shipped go to Core as the station log's pages (logship)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTickShipper_FirstBootStartsAfterTheOutboxEra`
+- test: `TestTickShipper_FirstBootStartsAfterTheOutboxEra` · pkg `shingoedge/messaging` · run `-run '^TestTickShipper_FirstBootStartsAfterTheOutboxEra$'` · `shingo-edge/messaging/tick_shipper_test.go:250` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the production tick shipper goes (K12, CS9: the old stream is deleted in this release; brief K12 X2: `TickShipper` goes): no production caller started it since the flip, and the readings it shipped go to Core as the station log's pages (logship)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTickShipper_StopPersistsAndExits`
+- test: `TestTickShipper_StopPersistsAndExits` · pkg `shingoedge/messaging` · run `-run '^TestTickShipper_StopPersistsAndExits$'` · `shingo-edge/messaging/tick_shipper_test.go:286` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the production tick shipper goes (K12, CS9: the old stream is deleted in this release; brief K12 X2: `TickShipper` goes): no production caller started it since the flip, and the readings it shipped go to Core as the station log's pages (logship)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestProductionTick_NotifiesOncePerShippablePass`
+- test: `TestProductionTick_NotifiesOncePerShippablePass` · pkg `shingoedge/plc` · run `-run '^TestProductionTick_NotifiesOncePerShippablePass$'` · `shingo-edge/plc/production_tick_notify_test.go:12` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the poll pass's ring to the tick shipper goes with the shipper (K12, CS9; brief K12 X2: `TickShipper` goes): nothing set the ring since the flip (Engine.SetProductionTickNotifier had no caller); the station log rings its own shipper on each row (stationlog.Append)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestPurgeOldCounterSnapshots_KeepsTheWindowOnly`
+- test: `TestPurgeOldCounterSnapshots_KeepsTheWindowOnly` · pkg `shingoedge/store` · run `-run '^TestPurgeOldCounterSnapshots_KeepsTheWindowOnly$'` · `shingo-edge/store/retention_test.go:52` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: counter_snapshots' retention goes with the table (brief K12 X2: `counter_snapshots` goes; the Edge writes no snapshot since the flip, D27 (1)); the retention ticker keeps the station log's purge (logship.Shipper.Purge), and `TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt` now fills and deletes station_log rows
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTakeTicksAfterLift_AProduceHoldCarriesTheClaimsPart`
+- test: `TestTakeTicksAfterLift_AProduceHoldCarriesTheClaimsPart` · pkg `shingoedge/engine` · run `-run '^TestTakeTicksAfterLift_AProduceHoldCarriesTheClaimsPart$'` · `shingo-edge/engine/wiring_counter_delta_holdreplay_test.go:997` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the take-back goes with the accumulator's cart half (brief K12 X2 item 6, from the flip's hand-back: "Delete it with the accumulator's cart half (`recordBin`, `takeAfterLift`) if nothing else reaches them"): no window is recorded since the flip, so the in-memory sum is always 0, and its outbox fallback read only the pre-upgrade bin deltas, which v72's cutover row already carries to Core; the pickup now leaves the seat with nothing held (`TestCartWord_AKillBetweenAnyTwoStatementsLosesNothing` keeps the pickup's word)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestThrowAway_AfterLiftTicksPastOnePack`
+- test: `TestThrowAway_AfterLiftTicksPastOnePack` · pkg `shingoedge/engine` · run `-run '^TestThrowAway_AfterLiftTicksPastOnePack$'` · `shingo-edge/engine/produce_between_bins_test.go:171` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the take-back goes with the accumulator's cart half (brief K12 X2 item 6, from the flip's hand-back: "Delete it with the accumulator's cart half (`recordBin`, `takeAfterLift`) if nothing else reaches them"): no window is recorded since the flip, so the in-memory sum is always 0, and its outbox fallback read only the pre-upgrade bin deltas, which v72's cutover row already carries to Core; the pickup now leaves the seat with nothing held (`TestCartWord_AKillBetweenAnyTwoStatementsLosesNothing` keeps the pickup's word); the throw-away past one pack keeps its tick-path pins (`TestStrictPack_PastOnePackThrowsThePileAwayAndStops`)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestAccumulator_EvictDoesNotLoseRacingDelta`
+- test: `TestAccumulator_EvictDoesNotLoseRacingDelta` · pkg `shingoedge/uop` · run `-run '^TestAccumulator_EvictDoesNotLoseRacingDelta$'` · `shingo-edge/uop/accumulator_evict_race_test.go:42` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log; the pile half's eviction keeps its own retry (bucketLevelEntry.evicted)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestInventoryDeltaReporter_BinAccumulationAndFlush`
+- test: `TestInventoryDeltaReporter_BinAccumulationAndFlush` · pkg `shingoedge/uop` · run `-run '^TestInventoryDeltaReporter_BinAccumulationAndFlush$'` · `shingo-edge/uop/accumulator_test.go:46` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log; the accumulator's send-then-sweep, concurrency and stop-flush pins now mark a pile key (`TestInventoryDeltaReporter_FailedEnqueueLeavesEntryIntact`, `_ConcurrentRecordsThenFlush`, `_StopFlushesPending`)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestInventoryDeltaReporter_ScopeKeysIndependent`
+- test: `TestInventoryDeltaReporter_ScopeKeysIndependent` · pkg `shingoedge/uop` · run `-run '^TestInventoryDeltaReporter_ScopeKeysIndependent$'` · `shingo-edge/uop/accumulator_test.go:106` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log; the accumulator's send-then-sweep, concurrency and stop-flush pins now mark a pile key (`TestInventoryDeltaReporter_FailedEnqueueLeavesEntryIntact`, `_ConcurrentRecordsThenFlush`, `_StopFlushesPending`)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestInventoryDeltaReporter_ZeroDeltaNoFlush`
+- test: `TestInventoryDeltaReporter_ZeroDeltaNoFlush` · pkg `shingoedge/uop` · run `-run '^TestInventoryDeltaReporter_ZeroDeltaNoFlush$'` · `shingo-edge/uop/accumulator_test.go:81` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log; the accumulator's send-then-sweep, concurrency and stop-flush pins now mark a pile key (`TestInventoryDeltaReporter_FailedEnqueueLeavesEntryIntact`, `_ConcurrentRecordsThenFlush`, `_StopFlushesPending`)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestPin_CaptureSurvivesSeveralTicks`
+- test: `TestPin_CaptureSurvivesSeveralTicks` · pkg `shingoedge/uop` · run `-run '^TestPin_CaptureSurvivesSeveralTicks$'` · `shingo-edge/uop/capture_reason_pin_test.go:55` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log; the capture's reduction is the release's capture row in the log, with no window to label
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestPin_CaptureThenTickInOneWindowKeepsTheCapture`
+- test: `TestPin_CaptureThenTickInOneWindowKeepsTheCapture` · pkg `shingoedge/uop` · run `-run '^TestPin_CaptureThenTickInOneWindowKeepsTheCapture$'` · `shingo-edge/uop/capture_reason_pin_test.go:19` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log; the capture's reduction is the release's capture row in the log, with no window to label
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestPin_TickThenCaptureInOneWindowKeepsTheCapture`
+- test: `TestPin_TickThenCaptureInOneWindowKeepsTheCapture` · pkg `shingoedge/uop` · run `-run '^TestPin_TickThenCaptureInOneWindowKeepsTheCapture$'` · `shingo-edge/uop/capture_reason_pin_test.go:34` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log; the capture's reduction is the release's capture row in the log, with no window to label
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestRunningNet_AllocateSeqIsOneStatement`
+- test: `TestRunningNet_AllocateSeqIsOneStatement` · pkg `shingoedge/uop` · run `-run '^TestRunningNet_AllocateSeqIsOneStatement$'` · `shingo-edge/uop/running_net_test.go:27` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log; `AllocateInventoryDeltaSeq` goes with it (the bin scopes' rows stay, read by the record-count fence)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestRunningNet_FailedEnqueueDoesNotDoubleTheNet`
+- test: `TestRunningNet_FailedEnqueueDoesNotDoubleTheNet` · pkg `shingoedge/uop` · run `-run '^TestRunningNet_FailedEnqueueDoesNotDoubleTheNet$'` · `shingo-edge/uop/running_net_test.go:80` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestRunningNet_FlushStampsTheRunningNet`
+- test: `TestRunningNet_FlushStampsTheRunningNet` · pkg `shingoedge/uop` · run `-run '^TestRunningNet_FlushStampsTheRunningNet$'` · `shingo-edge/uop/running_net_test.go:54` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the accumulator's bin half goes (brief K12 X2: "The accumulator's bin half and the take-back"; CS9: the old stream is deleted in this release): `recordBin` has had no production caller since the flip, so no bin window is recorded, flushed or numbered; a stroke reaches Core as its draw row in the station log
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestTakeAfterLift_TheWindowsAfterTheLiftComeOutOfTheBooks`
+- test: `TestTakeAfterLift_TheWindowsAfterTheLiftComeOutOfTheBooks` · pkg `shingoedge/uop` · run `-run '^TestTakeAfterLift_TheWindowsAfterTheLiftComeOutOfTheBooks$'` · `shingo-edge/uop/accumulator_test.go:241` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the take-back goes with the accumulator's cart half (brief K12 X2 item 6, from the flip's hand-back: "Delete it with the accumulator's cart half (`recordBin`, `takeAfterLift`) if nothing else reaches them"): no window is recorded since the flip, so the in-memory sum is always 0, and its outbox fallback read only the pre-upgrade bin deltas, which v72's cutover row already carries to Core; the pickup now leaves the seat with nothing held (`TestCartWord_AKillBetweenAnyTwoStatementsLosesNothing` keeps the pickup's word)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord`
+- test: `TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord` · pkg `shingoedge/store` · run `-run '^TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord$'` · `shingo-edge/store/store_test.go:564` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: counter_snapshots goes in Edge migration v73 (brief K12 X2 item 1: "`counter_snapshots`, `production_tick_cursor` and `TickShipper`"; CS9: the old stream is deleted in this release), and `counters.InsertSnapshot`, the test-only door it pinned, goes with the table (brief item 6: "The test-only doors `InsertSnapshot`, `ListOpenCatidHolds` and `HoldCatidDraw` go with their tables"); a counted read's record is its reading row in the station log, whose anomaly `TestCountedReads_TheLastCountIsTheSnapshotsOnOneInput`'s input carries
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STALE — `TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement`
+- test: `TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement` · pkg `shingoedge/store` · run `-run '^TestReleaseCount_WritesTheDeclaredCount$'` · `shingo-edge/store/count_fence_test.go:17` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: renamed `TestReleaseCount_WritesTheDeclaredCount`. The release's statement no longer reads the cart's stream position (next_seq and net of its bin scope; no caller used them since the flip) and no longer writes `released_bin_id`, `released_count` and `released_at`, which v73 drops (brief K12 X2 item 6: "Delete the three SET lines in `releaseCountWithCursor` with them, and flip the pins the flip named"; the flip's hand-back: the `released_*` columns and `released_empty` have no reader). The cursor assertions go; the count assertions (7, then 0) stay, and the test now asserts the write leaves every other column of the seat as it was
+- mutation: drop the `remaining_uop_cached` SET: "a release of 7: found=true written=25 seat 25"
+- coverage Δ: none beyond the deleted statement terms
+
+### DEAD — `TestBinUOPDelta_RoundTrip`
+- test: `TestBinUOPDelta_RoundTrip` · pkg `shingo/protocol` · run `-run '^TestBinUOPDelta_RoundTrip$'` · `protocol/inventory_delta_test.go:14` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: protocol.BinUOPDelta leaves protocol with its last sender, the Edge's accumulator bin half (brief K12 X2 item 5: "the old-stream subjects (`production.ticks`, bin-scope `BinUOPDelta`), as far as CS9 deletes them"; CS9: the subject and the type go, the reason constants stay). The reason constants stay (CS9 blocks them), and no wire carries them now; the round trip's check that a reason went on the wire as its constant's string goes with the message
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestRunningNet_WireShape`
+- test: `TestRunningNet_WireShape` · pkg `shingo/protocol` · run `-run '^TestRunningNet_WireShape$'` · `protocol/running_net_test.go:30` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the running net was BinUOPDelta.Net, which goes with the type (brief K12 X2 item 5; CS9)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestProductionTicks_SubjectIsCoreInboundAndNoExpiry`
+- test: `TestProductionTicks_SubjectIsCoreInboundAndNoExpiry` · pkg `shingo/protocol` · run `-run '^TestProductionTicks_SubjectIsCoreInboundAndNoExpiry$'` · `protocol/production_ticks_subject_test.go:11` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: SubjectProductionTicks leaves protocol (brief K12 X2 item 5; CS9 names this file deleted). Core still drops a floor Edge's production.ticks without a word, pinned by `TestSubjectRouter_TheFloorsOldStreamIsDroppedSilently`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestProductionTickFeed_LateDelivery`
+- test: `TestProductionTickFeed_LateDelivery` · pkg `shingo/protocol` · run `-run '^TestProductionTickFeed_LateDelivery$'` · `protocol/production_tick_expiry_test.go:51` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: the feed's late delivery goes with the subject (CS9 names this file deleted); its two helpers, `agedEnvelope` and `dispatchedAfter`, move to `expiry_feedspin_test.go`, whose heartbeat pin still calls them
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestHeartbeater_CarriesTickLag`
+- test: `TestHeartbeater_CarriesTickLag` · pkg `shingoedge/messaging` · run `-run '^TestHeartbeater_CarriesTickLag$'` · `shingo-edge/messaging/heartbeat_test.go:59` @ `e5a7b37b` · tags `none`
+- code: DEAD
+- assertion map: EdgeHeartbeat.TickPending and TickOldestUnsentAgeMS leave protocol, and with them Heartbeater.TickLagFn (D28, owner, CS27: "remove them"; brief K12 X2 item 5). Core dropped its columns in v209 (k12x1). The status page keeps the lag (`ProductionTickLag`, `TestStatus_ReportsProductionTickLag`)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STALE — `TestS1bIngest_OneGenerationBehindAppliesOnlyWhenTheLiftWasTheLastBump`
+- test: `TestS1bIngest_OneGenerationBehindAppliesOnlyWhenTheLiftWasTheLastBump` · pkg `shingocore/dispatch` · run `-run '^TestS1bIngest_AnIngestAfterTheLiftAppliesAndOneAGenerationBehindIsRefused$'` · `shingo-core/dispatch/produce_ingest_s1b_docker_test.go:210` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: renamed `TestS1bIngest_AnIngestAfterTheLiftAppliesAndOneAGenerationBehindIsRefused`. A lift ends no generation (DESIGN-counting M14; brief K12, GEN), so the ingest's one-behind allowance (`bins.LiftedAt`) goes: the ingest after the lift and the landing is at the bin's generation and applies (31, confirmed), and one a reset's generation behind is refused, both kept
+- mutation: the lift's UPDATE bumps `delta_epoch` again: "an ingest after the lift and the landing: uop=0 confirmed=false, want 31 true"
+- coverage Δ: none beyond the deleted allowance
+
+### STALE — `TestLift_AStorageLiftEndsNoGeneration`
+- test: `TestLift_AStorageLiftEndsNoGeneration` · pkg `shingocore/service` · run `-run '^TestLift_EndsNoGenerationOffASeatOrStorage$'` · `shingo-core/service/lane_h_lift_pins_test.go:522` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: folded into `TestLift_EndsNoGenerationOffASeatOrStorage`: the storage lift's case is kept (delta_epoch and the pickup's Epoch unchanged, no `lifted` row) beside a seat lift by the station's order and by Core, which no longer end the generation (M14)
+- mutation: the lift's UPDATE bumps `delta_epoch`: "BIN-ENG-SEAT: the lift left delta_epoch 1 -> 2 (the pickup carries 2); a lift ends no generation", and the same for BIN-ENG-CORE and BIN-ENG-STOR
+- coverage Δ: none beyond the deleted bump
+
+### STALE — `TestLift_OffAGroupsChildEndsTheGenerationOnlyWhereAStationPublishesIt`
+- test: `TestLift_OffAGroupsChildEndsTheGenerationOnlyWhereAStationPublishesIt` · pkg `shingocore/service` · run `-run '^TestLift_OffAGroupsChildIsASeatLiftOnlyWhereAStationPublishesIt$'` · `shingo-core/service/lane_h_lift_pins_test.go:496` @ `e5a7b37b` · tags `docker`
+- code: STALE
+- assertion map: renamed `TestLift_OffAGroupsChildIsASeatLiftOnlyWhereAStationPublishesIt`. The seat judgement it pinned through the bump is read through the `lifted` row now (1 at the published child, 0 at the child nobody claims), with delta_epoch unchanged at both and the statement budgets kept
+- mutation: the lift's UPDATE bumps `delta_epoch`: "published child syn-seat-lift-W1: the lift moved delta_epoch 1 -> 2; a lift ends no generation"
+- coverage Δ: none beyond the deleted bump
+
+### STALE — `TestTheLiftIsTheOneUnannouncedBump`
+- test: `TestTheLiftIsTheOneUnannouncedBump` · pkg `shingocore/store/audit` · run `-run '^TestEveryBumpIsBumpEpochRaws$'` · `shingo-core/store/audit/epoch_bump_ops_test.go:194` @ `e5a7b37b` · tags `none`
+- code: STALE
+- assertion map: renamed `TestEveryBumpIsBumpEpochRaws`. The named exception is gone with the lift's bump, so the table holds one statement, bumpEpochRaw; the scan is unchanged
+- mutation: the lift's UPDATE carries `delta_epoch = delta_epoch + 1`: "store/bins/bins.go carries 1 generation bump(s) (delta_epoch=delta_epoch+…), want 0"
+- coverage Δ: none - a source scan
+
 ### STRENGTHEN — `TestLatestPullsReturnsNewestPerVehicle`
 - test: `TestLatestPullsReturnsNewestPerVehicle` · pkg `shingocore/store/deviceconfig` · run `-run '^TestLatestPullsReturnsNewestPerVehicle$'` · `shingo-core/store/deviceconfig/deviceconfig_docker_test.go:23` @ `b7a0a9dc` · tags `docker`
 - code: STRENGTHEN (rewritten under the owner's 2026-12-11 no-history ruling: the pull stores keep ONE row per robot, the latest pull, so the append the old pin assumed is now a contract violation)
@@ -5308,4 +7161,449 @@ No assertion read any of the twelve.
 - mutation: the upsert's conflict arm removed (`SavePull` a plain INSERT again) · survivor red at tip: `go test -count=1 -tags docker -run '^TestSavePullKeepsLatestOnly$' ./store/deviceconfig/` in `shingo-core` → `deviceconfig_docker_test.go:36: save new AMR-01: deviceconfig pull save: ERROR: duplicate key value violates unique constraint "idx_robot_deviceconfig_pulls_vehicle" (SQLSTATE 23505)` — the unique index and the count pin refuse the append together.
 - coverage Δ: not measured for this branch (no before/after profile was taken)
 - citations rewritten: none — the old name was cited nowhere outside this ledger
+- verified at: the commit that adds this row
+
+### DEAD — `TestP0f_EdgeRebasesOnCoresCursor`
+- test: `TestP0f_EdgeRebasesOnCoresCursor` · pkg `shingoedge/engine` · run `-run '^TestP0f_EdgeRebasesOnCoresCursor$'` · `shingo-edge/engine/count_fence_pins_test.go:82` @ `18268cec` · tags `none`
+- code: DEAD
+- assertion map: the Edge's record-count fence goes at log stations (CS41, owner: "delete the count fence at log stations ... the Edge's `fencedCount` and `SetCountFenced`"): a count Core states with no row of the station's log is written as stated, pinned by `TestCount_ACountWithNoRowIsWrittenAsStated` (the same stopped stream, 50 where the fence rebased to 45); one naming its row is applied there, pinned by `TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestFence_OlderAdjustmentIsIgnored`
+- test: `TestFence_OlderAdjustmentIsIgnored` · pkg `shingoedge/engine` · run `-run '^TestFence_OlderAdjustmentIsIgnored$'` · `shingo-edge/engine/count_fence_pins_test.go:99` @ `18268cec` · tags `none`
+- code: DEAD
+- assertion map: the fence's seq refusal goes with `processes.SetCountFenced` and the seat's `adj_*` columns (CS41; Edge v74 drops them): nothing on the seat remembers a count's place in a stream the upgrade stopped. `TestCount_ACountWithNoRowIsWrittenAsStated` pins that a count fenced at an older seq, delivered after, lands as stated
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestFence_AnotherStationsCursorIsNotRebasedOn`
+- test: `TestFence_AnotherStationsCursorIsNotRebasedOn` · pkg `shingoedge/engine` · run `-run '^TestFence_AnotherStationsCursorIsNotRebasedOn$'` · `shingo-edge/engine/count_fence_pins_test.go:134` @ `18268cec` · tags `none`
+- code: DEAD
+- assertion map: a fence for another station's stream: with the fence gone (CS41) no fence is rebased on, the station's own included; the absolute write it fell back to is `TestFence_OldCoreKeepsTheAbsoluteWrite`'s and `TestCount_ACountWithNoRowIsWrittenAsStated`'s
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestFence_Statements`
+- test: `TestFence_Statements` · pkg `shingoedge/engine` · run `-run '^TestFence_Statements$'` · `shingo-edge/engine/count_fence_pins_test.go:255` @ `18268cec` · tags `none`
+- code: DEAD
+- assertion map: the fence's statement count on the Pi (5 unfenced, 6 fenced, 5 refused): its subject, the flushed-net read and the seq column, goes (CS41). A fenced copy now takes the as-stated write's 5; a copy naming its row costs 4 (superseded) to 6 (a person's, applied), measured for the lane's hand-back, with no cost-only test (the Edge's rule)
+- mutation:
+- coverage Δ: none - the code is gone
+
+### DEAD — `TestControlH_TheFencedCountRebases`
+- test: `TestControlH_TheFencedCountRebases` · pkg `shingoedge/engine` · run `-run '^TestControlH_TheFencedCountRebases$'` · `shingo-edge/engine/carrier_handoff_pins_test.go:596` @ `18268cec` · tags `none`
+- code: DEAD
+- assertion map: lane H's control on the fence's rebase (A5): the rebase goes (CS41), and the inverted property, a fenced count written as stated, is `TestCount_ACountWithNoRowIsWrittenAsStated`
+- mutation:
+- coverage Δ: none - the code is gone
+
+### STALE — `TestKanban_RefusesNonFlatGroup`
+- test: `TestKanban_RefusesNonFlatGroup` · pkg `shingocore/service` · run `-run '^TestKanban_RefusesNonFlatGroup$'` · `shingo-core/service/node_service_kanban_test.go:114` @ `e5a7b37b2` · tags `docker`
+- code: STALE (the rule it pinned, a kanban holds its level in direct positions only, is deleted: a kanban may hold its level in a lane)
+- assertion map: its one assertion (a station on a group with a LANE child is refused, naming the lane) is reversed and pinned by `TestKanban_ALaneKanbansLevelCheck` (same file): the same settings on a lane group are accepted, a level no lane slot admits is refused naming its type, and no refusal names the LANE node
+- mutation: restoring the flat-rule block in `ValidateKanban` fails `TestKanban_ALaneKanbansLevelCheck` (the lane group's station refused)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none (`git grep` finds the old name only here)
+### DEAD — `TestAuditLaneGeometry`
+- test: `TestAuditLaneGeometry` · pkg `shingocore/store/reservations` · run `-run '^TestAuditLaneGeometry$'` · `shingo-core/store/reservations/mouth_test.go:357` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`nodes.AuditLaneGeometry`, its `store.DB` delegate and its boot log are deleted: the log had no reader, and a group whose spots the map shows as a row is marked on its Nodes page card, `service.GroupMapMarks`, pinned by `TestApiGetGroupLayout_TheGroupAsThePopUpDrawsIt`)
+- assertion map: both assertions go with the function they read: a depth other than 1 under a non-LANE parent is flagged, and a LANE nested under a LANE is flagged. Neither shape is reported anywhere now; the node writes keep a depth directly under a group at 1 (`nodes.flattenOffLaneSQL`).
+- mutation: none; the function is gone
+- coverage Δ: the deleted function's statements only
+- citations rewritten: `dispatch/plan/finder.go` and `store/nodes/lanes.go` (`LaneForNode`) no longer name the audit
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReparentNode_NonForceBlocked`
+- test: `TestApiReparentNode_NonForceBlocked` · pkg `shingocore/www` · run `-run '^TestApiReparentNode_NonForceBlocked$'` · `shingo-core/www/handlers_nodegroup_test.go:444` @ `e5a7b37b` · tags `docker`
+- code: DEAD (plan row L2: the reparent's guard on pending orders that name the node's old group as their source is deleted; an order naming only the group is not bound to the node and passes. The door now refuses a move a live order is bound to, `service.NodeService.OrdersBoundTo`)
+- assertion map: the 409 with `order_ids` and zero writes (`:444-480`) → `TestApiReparentNode_AnOrderBoundToTheNodeIsRefused` (an order whose source names the node) and `TestApiReparentNode_AnOrderHoldingACartThereIsRefused` (an order naming only the group that has claimed the cart at the node): both assert 409, `order_ids` naming the order, the node's parent unchanged. The trigger it used, a pending order naming the group, now passes: `TestApiReparentNode_AnOrderNamingOnlyTheGroupPasses`.
+- mutation: the base handler (`git show HEAD:shingo-core/www/handlers_nodegroup.go`) with the new tests: `go test -tags docker -p 1 -count=1 -run 'TestApiReparentNode_' ./www/` → `handlers_nodegroup_test.go:507: got 200 {"status":"ok"}` (bound by name), `:547: got 200` (bound by a claimed cart), `:580: order 1 was failed by the reparent` (group-only order); both cart clauses of `boundOrdersSQL` dropped → `:547: got 200 {"status":"ok"}`
+- coverage Δ: the deleted guard's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReparentNode_ForceFailsBlockedOrdersEmitsEvents`
+- test: `TestApiReparentNode_ForceFailsBlockedOrdersEmitsEvents` · pkg `shingocore/www` · run `-run '^TestApiReparentNode_ForceFailsBlockedOrdersEmitsEvents$'` · `shingo-core/www/handlers_nodegroup_test.go:487` @ `e5a7b37b` · tags `docker`
+- code: DEAD (the reparent's force mode, which failed every pending order naming the old group with `group_restructured`, is deleted with the guard it answered; no page sent `force` to `/api/nodes/reparent`, `nodes-supermarket.js` `reparentNode`)
+- assertion map: orders failed and `EventOrderFailed` with EdgeUUID and StationID (`:487-547`) go with the force path; the group delete's force (`TestApiDeleteNodeGroup_ForceFailsBlockedOrdersThenDeletes`) still pins that event's fields. The reverse is pinned: `TestApiReparentNode_AnOrderNamingOnlyTheGroupPasses` posts `force:true` and asserts the move and no `group_restructured` ending.
+- mutation: see the row above (the base handler fails `TestApiReparentNode_AnOrderNamingOnlyTheGroupPasses` at `:580`)
+- coverage Δ: the deleted force path's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLKND_PacksDeepestLaneAheadOfEmptiest`
+- test: `TestLKND_PacksDeepestLaneAheadOfEmptiest` · pkg `shingocore/dispatch/binresolver` · run `-run '^TestLKND_PacksDeepestLaneAheadOfEmptiest$'` · `shingo-core/dispatch/binresolver/group_resolver_test.go:281` @ `e5a7b37b` · tags `none`
+- code: STALE (renamed `TestLKND_ALanesOwnDepthRanksNothing`, same file and fixture: a LANE's own depth is no longer read by the like-kind put-away, so the two lanes tie and the emptier wins; the pin is inverted, not dropped)
+- assertion map: the one assertion (which lane's slot the put-away takes) kept, its expected slot flipped from the deeper lane's to the emptier lane's
+- mutation: the lane candidate's `depth: nodeDepth(child)` restored in `storeCandidatesLKND` · rewritten red at tip: `go test -count=1 -run '^TestLKND_ALanesOwnDepthRanksNothing$' ./dispatch/binresolver/` → `--- FAIL: TestLKND_ALanesOwnDepthRanksNothing`
+- coverage Δ: not measured (no before/after profile was taken); the lane arm is still run by the renamed test
+
+### DEAD — `TestAuditLaneDepths_FlagsOccupiedDepthlessChild`
+- test: `TestAuditLaneDepths_FlagsOccupiedDepthlessChild` · pkg `shingocore/store` · run `-run '^TestAuditLaneDepths_FlagsOccupiedDepthlessChild$'` · `shingo-core/store/lane_depth_audit_test.go:43` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`nodes.AuditLaneDepths`, its `store.DB` delegate and its boot log are deleted. The CHECK `nodes_parented_has_depth` (migration v198) refuses a physical node with a parent and no depth, so the state the audit reported cannot be written; the pin's fixture had to drop the constraint to make it. Its one other reach, a bin standing at a synthetic node with no depth in a lane, is a stray on a synthetic node, which the anomalies list shows: `bins.ListAnomalousTransitBins`, pinned by `TestListAnomalies_SeesAStrayOnAnySyntheticNode`. Nothing but the boot read it.)
+- assertion map: the warning naming an occupied depth-less lane child goes with the function; the rule that replaces it is pinned by `TestV198_TheDepthRulesHoldAndDownDropsThem`
+- mutation: none; the function is gone
+- coverage Δ: the deleted function's statements only
+- citations rewritten: `store/internal/helpers/lane_reachability.go` names the constraint instead of the audit
+- verified at: the commit that adds this row
+
+### DEAD — `TestAuditLaneDepths_QuietWhenNothingIsWrong`
+- test: `TestAuditLaneDepths_QuietWhenNothingIsWrong` · pkg `shingocore/store` · run `-run '^TestAuditLaneDepths_QuietWhenNothingIsWrong$'` · `shingo-core/store/lane_depth_audit_test.go:69` @ `e5a7b37b` · tags `docker`
+- code: DEAD (as the row above: `nodes.AuditLaneDepths` is deleted, replaced by the CHECK `nodes_parented_has_depth`, migration v198)
+- assertion map: "a healthy lane is not flagged" goes with the function; there is no flag left to raise
+- mutation: none; the function is gone
+- coverage Δ: the deleted function's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestNodeService_GetGroupLayout`
+- test: `TestNodeService_GetGroupLayout` · pkg `shingocore/service` · run `-run '^TestNodeService_GetGroupLayout$'` · `shingo-core/service/node_service_test.go:320` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`NodeService.GetGroupLayout`, `store.DB.GetGroupLayout` and their types `GroupLayout`, `GroupLaneInfo`, `GroupSlotInfo`, `GroupStats` are deleted: the test was their only caller once `GET /api/nodegroup/layout` moved to `NodeService.GroupSetup`)
+- assertion map: one lane, its two slots and the slot count: the group pop-up's read draws a group's lanes and their slots front to back, pinned by `TestApiGetGroupLayout_TheGroupAsThePopUpDrawsIt`; the per-slot bin and the occupied/claimed counts were read by nothing
+- mutation: none; the function is gone
+- coverage Δ: the deleted functions' statements only
+- citations rewritten: `store/nodes/nodes.go`'s package comment and `store/node_group.go`'s header no longer name it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReparentNode_AnOrderBoundToTheNodeIsRefused`
+- test: `TestApiReparentNode_AnOrderBoundToTheNodeIsRefused` · pkg `shingocore/www` · run `-run '^TestApiReparentNode_AnOrderBoundToTheNodeIsRefused$'` · `shingo-core/www/handlers_nodegroup_test.go:509` @ `9b24be477` · tags `docker`
+- code: DEAD (`POST /api/nodes/reparent`, `apiReparentNode`, is deleted: no page posts to it since the group pop-up saves its layout in one go through `POST /api/nodegroup/layout`, and it was a second writer of depth. `NodeService.OrdersBoundTo`, the door's way into the bound-order read, goes with it; the read itself, `boundOrders`, stays with the layout save)
+- assertion map: an order whose source names the node is bound to it: 409 naming the order, the node unmoved, the order running on → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/bound` (an order naming the slot bare: 409, `order_ids` naming it, the slot unmoved)
+- mutation: the bare-name arm (`o.source_node = m.name`) dropped from `boundOrdersSQL` at `9b24be477` with the new pin → `handlers_nodegroup_test.go:821: 200 {OK:true ...}, want 409 saying "Order 1 at GRP-LAYH-L1-S1"`
+- coverage Δ: the handler's statements only; `boundOrders` is still run by the layout save
+- citations rewritten: `OrdersBoundTo`'s PIN goes with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReparentNode_AnOrderHoldingACartThereIsRefused`
+- test: `TestApiReparentNode_AnOrderHoldingACartThereIsRefused` · pkg `shingocore/www` · run `-run '^TestApiReparentNode_AnOrderHoldingACartThereIsRefused$'` · `shingo-core/www/handlers_nodegroup_test.go:547` @ `9b24be477` · tags `docker`
+- code: DEAD (as `TestApiReparentNode_AnOrderBoundToTheNodeIsRefused`: the door is deleted)
+- assertion map: an order naming only the group that has claimed the cart standing at the node is bound to it: 409, `order_ids`, the node unmoved → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/bound` (the same order and claim, at the layout save)
+- mutation: both cart arms (the bin reservation and `bins.claimed_by`) dropped from `boundOrdersSQL` at `9b24be477` with the new pin → `handlers_nodegroup_test.go:827: 200 {OK:true ...}, want 409 saying "Order 2 at GRP-LAYH-L1-S1"` and `:829: a refused save moved GRP-LAYH-L1-S1`
+- coverage Δ: the handler's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReparentNode_AnOrderNamingOnlyTheGroupPasses`
+- test: `TestApiReparentNode_AnOrderNamingOnlyTheGroupPasses` · pkg `shingocore/www` · run `-run '^TestApiReparentNode_AnOrderNamingOnlyTheGroupPasses$'` · `shingo-core/www/handlers_nodegroup_test.go:584` @ `9b24be477` · tags `docker`
+- code: DEAD (as `TestApiReparentNode_AnOrderBoundToTheNodeIsRefused`: the door is deleted)
+- assertion map: a live order naming only the node's group, holding nothing there, does not stop the move and is not ended by it → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/bound` (the slot moves, 200, and the order's status is unchanged)
+- mutation: a group-name arm added to `boundOrdersSQL` (an order whose source names any parent binds) at `9b24be477` with the new pin → `handlers_nodegroup_test.go:837: 409 {... Error:Order 3 at GRP-LAYH-L1-S2: ...}, want 200: an order naming only the slot's group is bound to no slot`
+- coverage Δ: the handler's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReparentNode_HappyPathEmitsStructureChanged`
+- test: `TestApiReparentNode_HappyPathEmitsStructureChanged` · pkg `shingocore/www` · run `-run '^TestApiReparentNode_HappyPathEmitsStructureChanged$'` · `shingo-core/www/handlers_nodegroup_test.go:554` @ `e5a7b37b` · tags `docker`
+- code: DEAD (as `TestApiReparentNode_AnOrderBoundToTheNodeIsRefused`: the door is deleted)
+- assertion map: a node moved between groups takes the new parent and the Edges are told the structure changed (`SubjectNodeStructureChanged` in the outbox) → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/saves` (a slot taken from another group's lane: its depth in the new lane, a `reparented` node event, `requireOutboxSubject(SubjectNodeStructureChanged)`)
+- mutation: none; the door is gone
+- coverage Δ: the handler's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReparentNode_OutOfAGroupWithALane`
+- test: `TestApiReparentNode_OutOfAGroupWithALane` · pkg `shingocore/www` · run `-run '^TestApiReparentNode_OutOfAGroupWithALane$'` · `shingo-core/www/handlers_nodegroup_test.go:808` @ `9b24be477` · tags `docker`
+- code: DEAD (as `TestApiReparentNode_AnOrderBoundToTheNodeIsRefused`: the door and its `reindexLaneSlots` are deleted; the store's `ReparentNode` stays for the Loaders page's group, `service/loader_group.go`)
+- assertion map: a flat slot dropped into a lane takes depth 1 there → `TestNodeLeavingALaneIsAFlatPosition` (the store's `nodes.Reparent` into a lane at a position takes it); the flat slots left in the group stay at 1 → `TestNodeLeavingALaneIsAFlatPosition` (a node under a group is at 1, whatever position is asked); a LANE's own depth is never written → `TestWriteGroupLayout_TheWholeLayoutInOneTransaction` (the layout save's lanes; `nodes.RenumberLaneTx` writes slots only)
+- mutation: none; the door is gone
+- coverage Δ: the handler's reindex only
+- citations rewritten: the handler's PIN goes with it
+- verified at: the commit that adds this row
+
+### DUP — `TestApiReparentNode_DropAtATakenPosition`
+- test: `TestApiReparentNode_DropAtATakenPosition` · pkg `shingocore/www` · run `-run '^TestApiReparentNode_DropAtATakenPosition$'` · `shingo-core/www/handlers_nodegroup_test.go:845` @ `9b24be477` · tags `docker`
+- code: DUP (the door is deleted with `apiReparentNode`; what it asserted is the store's `nodes.Reparent`, which stays, pinned at the store)
+- assertion map: a flat slot dropped into a lane at the front slot's position takes it and the lane's slots shift one back (X 1, S1 2, S2 3) → `TestReparent_IntoATakenPosition` (X dropped at 1: X 1, A 2, B 3)
+- mutation: none; the door is gone
+- coverage Δ: none in the store
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestNodeService_SetNodePayloads`
+- test: `TestNodeService_SetNodePayloads` · pkg `shingocore/service` · run `-run '^TestNodeService_SetNodePayloads$'` · `shingo-core/service/node_service_test.go:423` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`NodeService.SetNodePayloads`, `store.DB.SetNodePayloads` and `nodes.SetPayloads` are deleted: their one product caller was the reparent's adopt, which cleared a node's payload list; no screen writes `node_payloads`. The layout save clears an adopted node's rows in its own transaction, `writeLayoutPlaces`; seeddev assigns through `AssignPayloadToNode`, which the seven dispatch and service fixtures that used `SetNodePayloads` on an empty node now call)
+- assertion map: replacing a node's payload list and clearing it go with the writer; adding one is pinned by `TestPayloadAssignments` (which keeps its `AssignPayload` half)
+- mutation: none; the function is gone
+- coverage Δ: the deleted functions' statements only
+- citations rewritten: `store/node_payloads.go`'s header no longer names `SetPayloads`
+- verified at: the commit that adds this row
+
+### DEAD — `TestNodeService_SetNodeStations`
+- test: `TestNodeService_SetNodeStations` · pkg `shingocore/service` · run `-run '^TestNodeService_SetNodeStations$'` · `shingo-core/service/node_service_test.go:457` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`NodeService.SetNodeStations` is deleted: its one caller was the reparent's adopt. `store.DB.SetNodeStations` stays, called by `NodeService.ApplyStations`, the node form's and the settings save's station write)
+- assertion map: stations set, replaced and cleared → `TestNodeService_EveryWriteGoesThroughADoor` (through `ApplyStations`: two set, moved to another, none) and `TestHandleNodeUpdate_HappyPathRewritesAssignments` (replaced, not appended)
+- mutation: none; the function is gone
+- coverage Δ: the wrapper's statements only
+- citations rewritten: the feed-doors census (`messaging/feed_doors_census_test.go`) no longer lists it
+- verified at: the commit that adds this row
+
+### DEAD — `TestNodeService_ReparentNode_MovesUnderNewParent`
+- test: `TestNodeService_ReparentNode_MovesUnderNewParent` · pkg `shingocore/service` · run `-run '^TestNodeService_ReparentNode_MovesUnderNewParent$'` · `shingo-core/service/node_service_test.go:816` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`NodeService.ReparentNode` is deleted with the door that called it; the store's `ReparentNode` stays for the Loaders page's group)
+- assertion map: a node reparented into a lane has the lane as its parent → `TestNodeReparent` and `TestNodeLeavingALaneIsAFlatPosition` (the store's reparent into a lane)
+- mutation: none; the function is gone
+- coverage Δ: the wrapper's statements only
+- citations rewritten: the feed-doors census no longer lists it; `TestNodeService_EveryWriteGoesThroughADoor` takes a layout save in its place
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReorderLaneSlots_HappyPath`
+- test: `TestApiReorderLaneSlots_HappyPath` · pkg `shingocore/www` · run `-run '^TestApiReorderLaneSlots_HappyPath$'` · `shingo-core/www/handlers_nodegroup_test.go:389` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`POST /api/nodegroup/reorder-lane`, `apiReorderLaneSlots`, is deleted with `laneOrderRefused`, `NodeService.ReorderLaneSlots`, `store.DB.ReorderLaneSlots` and `nodes.ReorderLaneSlots`: no page posts to it, the group pop-up writes a lane's slot order in its layout save, and it was a second writer of depth. The store's lane renumber the layout save uses, `nodes.RenumberLaneTx`, stays)
+- assertion map: a lane's slots written in the order given and a `reordered` node event for it → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/saves` (the lane's slots reversed, each at its new depth, `reordered` for the slot that moved to the front)
+- mutation: none; the door is gone
+- coverage Δ: the handler's and the store writer's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReorderLaneSlots_NotALane`
+- test: `TestApiReorderLaneSlots_NotALane` · pkg `shingocore/www` · run `-run '^TestApiReorderLaneSlots_NotALane$'` · `shingo-core/www/handlers_nodegroup_test.go:425` @ `e5a7b37b` · tags `docker`
+- code: DEAD (as `TestApiReorderLaneSlots_HappyPath`: the door and the store's refusal it answered, `nodes.ErrNotALane`, are deleted)
+- assertion map: a group's id posted as the lane is a 400; the layout save names lanes by the group it reads, so it has no node to mistake for a lane
+- mutation: none; the door is gone
+- coverage Δ: the handler's refusal only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiReorderLaneSlots_AnIDOutsideTheLaneIsRefused`
+- test: `TestApiReorderLaneSlots_AnIDOutsideTheLaneIsRefused` · pkg `shingocore/www` · run `-run '^TestApiReorderLaneSlots_AnIDOutsideTheLaneIsRefused$'` · `shingo-core/www/handlers_nodegroup_test.go:442` @ `9b24be477` · tags `docker`
+- code: DEAD (as `TestApiReorderLaneSlots_HappyPath`: the door and `laneOrderRefused` are deleted)
+- assertion map: a slot of another lane, or an order leaving a slot out, refused with the node's name and nothing written: the door's own rule, with no counterpart in the layout save, where a node listed under a lane is placed there (taken from another lane or group) and a node listed nowhere leaves the group; that save's refusals are pinned by `TestApiWriteGroupLayout_TheSaveAndItsRefusals/refuses`
+- mutation: none; the door is gone
+- coverage Δ: `laneOrderRefused`'s statements only
+- citations rewritten: `laneOrderRefused`'s PIN goes with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestNodeService_ReorderLaneSlots`
+- test: `TestNodeService_ReorderLaneSlots` · pkg `shingocore/service` · run `-run '^TestNodeService_ReorderLaneSlots$'` · `shingo-core/service/node_service_test.go:385` @ `e5a7b37b` · tags `docker`
+- code: DEAD (as `TestApiReorderLaneSlots_HappyPath`: `NodeService.ReorderLaneSlots` is deleted with the door)
+- assertion map: a lane's slots listed in the order written → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/saves` and `TestWriteGroupLayout_TheWholeLayoutInOneTransaction` (the store's layout write puts a lane's slots at depths 1..n in the order given)
+- mutation: none; the function is gone
+- coverage Δ: the wrapper's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestReorderLaneSlots`
+- test: `TestReorderLaneSlots` · pkg `shingocore/store/nodes` · run `-run '^TestReorderLaneSlots$'` · `shingo-core/store/nodes/nodes_test.go:255` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`nodes.ReorderLaneSlots` is deleted: its one product caller was the reorder door)
+- assertion map: three slots reversed take depths 1..3 → `TestWriteGroupLayout_TheWholeLayoutInOneTransaction` (the layout write's slot order). The two store tests that used it to make another writer's change (`TestWriteGroupLayout_AConcurrentEditIsRefused`, `TestGroupLayoutVersion_MovesWithTheLayoutOnly`) reorder by hand in one transaction, and `TestV198_TheDepthRulesHoldAndDownDropsThem` swaps two depths in one, which the deferred lane-depth rule lets commit
+- mutation: none; the function is gone
+- coverage Δ: the deleted function's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestReorderLaneSlots_AGroupAndItsLane`
+- test: `TestReorderLaneSlots_AGroupAndItsLane` · pkg `shingocore/store/nodes` · run `-run '^TestReorderLaneSlots_AGroupAndItsLane$'` · `shingo-core/store/nodes/depth_off_lane_test.go:208` @ `9b24be477` · tags `docker`
+- code: DEAD (`nodes.ReorderLaneSlots` and its refusal `nodes.ErrNotALane` are deleted)
+- assertion map: a group's children handed over as a lane's are refused, and the LANE's own depth is not written: the refusal goes with the function; the layout write renumbers only slots (`nodes.RenumberLaneTx`, pinned by `TestWriteGroupLayout_TheWholeLayoutInOneTransaction`)
+- mutation: none; the function is gone
+- coverage Δ: the deleted function's statements only
+- citations rewritten: `ErrNotALane`'s PIN goes with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestReorderLaneSlots_ANodeOfAnotherParent`
+- test: `TestReorderLaneSlots_ANodeOfAnotherParent` · pkg `shingocore/store/nodes` · run `-run '^TestReorderLaneSlots_ANodeOfAnotherParent$'` · `shingo-core/store/nodes/depth_off_lane_test.go:233` @ `9b24be477` · tags `docker`
+- code: DEAD (`nodes.ReorderLaneSlots`, `slotOrderWith` and `nodes.ErrNotTheLanesSlot` are deleted)
+- assertion map: an order naming another parent's node or one slot twice is refused and writes nothing, and a slot left out goes behind: the reorder's own rules, which go with it (see `TestApiReorderLaneSlots_AnIDOutsideTheLaneIsRefused`)
+- mutation: none; the function is gone
+- coverage Δ: the deleted functions' statements only
+- citations rewritten: `ErrNotTheLanesSlot`'s PIN goes with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiAddLane_AGroupWithoutWaitingSpotsIsTold`
+- test: `TestApiAddLane_AGroupWithoutWaitingSpotsIsTold` · pkg `shingocore/www` · run `-run '^TestApiAddLane_AGroupWithoutWaitingSpotsIsTold$'` · `shingo-core/www/handlers_nodegroup_test.go:307` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`POST /api/nodegroup/add-lane`, `apiAddLane`, is deleted with `NodeService.AddLane`: no page posts to it; the Nodes page's "+ Add lane" opens Make it a lane, which writes the layout save, and the pop-up's lanes are made there. `store.DB.AddLane` and `nodes.AddLane` stay: about forty fixtures make lanes through them)
+- assertion map: a lane added to a group with no waiting spots is a 400 naming them → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/refuses` (a layout with a lane and no waiting spot: 400, "A group with lanes needs a waiting spot") and `TestLane_NeverWithoutAMark` (the store's rule); clearing the last spot of a group with a lane through the property delete is a 400 → `TestApiNodePropertyDelete_TheLastSpotOfAGroupWithALane`
+- mutation: the property delete's `IsLaneUnmarked` branch dropped at `9b24be477` with the new pin → `handlers_nodes_test.go:558: clear the last waiting spot of a group with a lane: 500 {"error":"a lane needs a waiting spot: ..."}`
+- coverage Δ: the handler's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiAddLane_HappyPath`
+- test: `TestApiAddLane_HappyPath` · pkg `shingocore/www` · run `-run '^TestApiAddLane_HappyPath$'` · `shingo-core/www/handlers_nodegroup_test.go:333` @ `e5a7b37b` · tags `docker`
+- code: DEAD (as `TestApiAddLane_AGroupWithoutWaitingSpotsIsTold`: the door is deleted)
+- assertion map: a LANE made under the group, its id answered, and a `created` node event for it → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/saves` (a lane made by the layout save: `lanes_made` answers its id, it is found by name, and a `created` event names it)
+- mutation: none; the door is gone
+- coverage Δ: the handler's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiAddLane_MissingFields`
+- test: `TestApiAddLane_MissingFields` · pkg `shingocore/www` · run `-run '^TestApiAddLane_MissingFields$'` · `shingo-core/www/handlers_nodegroup_test.go:377` @ `e5a7b37b` · tags `docker`
+- code: DEAD (as `TestApiAddLane_AGroupWithoutWaitingSpotsIsTold`: the door is deleted)
+- assertion map: no group and no name is a 400 → the layout save refuses a lane with no name (`TestApiWriteGroupLayout_TheSaveAndItsRefusals/refuses`, "A lane needs a name.") and one named with spaces (`TestNodeGroupDoors_ANameOfSpaces`); a save naming no group answers 400 too (`node 0 is not a node group`, `NodeService.WriteGroupLayout`), and no test pins that
+- mutation: none; the door is gone
+- coverage Δ: the handler's statements only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestNodeService_AddLane`
+- test: `TestNodeService_AddLane` · pkg `shingocore/service` · run `-run '^TestNodeService_AddLane$'` · `shingo-core/service/node_service_test.go:277` @ `e5a7b37b` · tags `docker`
+- code: DEAD (`NodeService.AddLane` is deleted with the door that was its one caller; the fixtures that used it call `store.DB.AddLane`)
+- assertion map: a LANE under the group → `TestNodeLeavingALaneIsAFlatPosition` and its siblings make lanes through `nodes.AddLane`; the layout save's made lane → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/saves`. `TestNodeService_EveryWriteGoesThroughADoor`'s refused write is a group named with spaces in its place
+- mutation: none; the function is gone
+- coverage Δ: the wrapper's statements only
+- citations rewritten: the feed-doors census no longer lists it
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiNodePropertySet_AWaitPointAnotherGroupListsIsRefused`
+- test: `TestApiNodePropertySet_AWaitPointAnotherGroupListsIsRefused` · pkg `shingocore/www` · run `-run '^TestApiNodePropertySet_AWaitPointAnotherGroupListsIsRefused$'` · `shingo-core/www/handlers_nodes_test.go:550` @ `9b24be477` · tags `docker`
+- code: DEAD (`POST /api/nodes/properties/set` no longer writes `group_wait_points`: it refuses the key, naming the layout save, and its wait-point branch is deleted with `waitPointsRefused` and `Dispatcher.DuplicateWaitPoints`. No page posted that key to it; the group pop-up saves its spots in the layout save's body)
+- assertion map: a spot another group lists is a 400 naming the spot and that group, nothing written → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/refuses` (`"LM50" already belongs to group <other>`, the layout kept); the store's rule → `TestWriteGroupLayout_RefusesAndWritesNothing`; the property door refusing the key → `TestApiNodePropertySet_AKeyOrValueNothingReadsIsRefused`
+- mutation: `nodes.WaitPointsTaken` returning nil at `9b24be477` with the layout pin → `handlers_nodegroup_test.go:788: 200 ..., want 400 saying "\"LM50\" already belongs to group GRP-LAYH"`
+- coverage Δ: the property door's wait-point branch only
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApiNodePropertySet_WaitPointsAgainstTheMap`
+- test: `TestApiNodePropertySet_WaitPointsAgainstTheMap` · pkg `shingocore/www` · run `-run '^TestApiNodePropertySet_WaitPointsAgainstTheMap$'` · `shingo-core/www/handlers_nodegroup_map_test.go:53` @ `9b24be477` · tags `docker`
+- code: DEAD (as `TestApiNodePropertySet_AWaitPointAnotherGroupListsIsRefused`: the property door refuses `group_wait_points`)
+- assertion map: with a scene synced, a spot that is the lane's way in, on its path, not on the map, or closing every way out is a 400 in the map's words and nothing is written; a spot beside the road is stored → `TestApiWriteGroupLayout_TheSaveAndItsRefusals/refuses` (the four sentences in full, the layout kept) and `/saves` (spots stored); the picker's greying → `TestApiNodeGroupWaitSpots_GreysTheWayInThePathAndTheLastWayOut`
+- mutation: none here; the layout save's four sentences were pinned at `3e4899e1e` and pass at `9b24be477`
+- coverage Δ: `waitPointsRefused`'s statements only
+- citations rewritten: the property door's `PIN: TestApiNodePropertySet_WaitPointsAgainstTheMap` goes with the branch
+- verified at: the commit that adds this row
+
+### STALE — `TestLaneGate_ResolveHolds`
+- test: `TestLaneGate_ResolveHolds` · pkg `shingocore/dispatch` · run `-run '^TestLaneGate_ResolveHolds$'` · `shingo-core/dispatch/lane_gate_test.go:111` @ `68b9afca` · tags `docker`
+- code: STALE (renamed `TestLaneGate_ResolveHolds_APullSharesAnInLaneMoveLocks`, same file and fixture: a plain retrieve's source hold is outbound, shared between the lane's pulls, so several pulls from one lane are sent together; the pin is inverted, not dropped)
+- assertion map: a retrieve's one hold on its source lane kept, its mode flipped from dig to outbound; added: a move with both ends in one lane holds it as dig (its drop is owed after its lift, and `ReleaseLaneHandoff` keeps only a dig row past the lift); a store's no hold kept
+- mutation: `resolveOrderLaneHolds` returning `ModeDig` for every source · rewritten red at tip: `go test -tags docker -p 1 -count=1 -run '^TestLaneGate_ResolveHolds_APullSharesAnInLaneMoveLocks$' ./dispatch/` → `lane_gate_test.go:159: pull holds = [{laneID:3 mode:dig}], want one outbound hold on lane 3, shared with the lane's other pulls`
+- coverage Δ: not measured (no before/after profile was taken); the function's both arms are run by the renamed test
+- citations rewritten: `resolveOrderLaneHolds`' `PIN:`
+- verified at: the commit that adds this row
+
+### STALE — `TestResolveLock_PlacementIntoALockedLaneIsRefused`
+- test: `TestResolveLock_PlacementIntoALockedLaneIsRefused` · pkg `shingocore/dispatch` · run `-run '^TestResolveLock_PlacementIntoALockedLaneIsRefused$'` · `shingo-core/dispatch/resolve_lane_lock_docker_test.go:28` @ `68b9afca` · tags `docker`
+- code: STALE (renamed `TestResolveLock_APutAwayIsKeptOutOfAPulledLaneByTheBurialGuard`, same file: the lane a demand resolved onto is no longer locked, so "a put-away is still excluded" is asserted where it now holds, the burial guard over the demand's claim; its own MUTATION line named this change)
+- assertion map: "the lane is locked" → the pull's one row is outbound and the lane is not locked; "the store is held at the mark" → the store slot read (`FindStoreSlotInLane`, which the group resolver asks) gives `ErrLaneClosedByClaim` while the cart stands behind the mouth slot; "a wait, not a wall" kept: once the cart has left the lane the read gives a slot. The demand is sent as the scanner sends it (soft hold, cart row, `DispatchHand`), so its claim is the hand's, not a fixture's
+- mutation: `FindStoreSlotInLaneExcluding` passing `guard=false` to `findStoreSlot` · rewritten red at tip: `go test -tags docker -p 1 -count=1 -run '^TestResolveLock_APutAwayIsKeptOutOfAPulledLaneByTheBurialGuard$' ./dispatch/` → `resolve_lane_lock_docker_test.go:80: the store slot read gave &{4 RLOCK-CHURN-S0 …}, <nil>; want ErrLaneClosedByClaim`; and with `ModeDig` for every source: `:71: lane 5 holds [{OrderID:1 Mode:dig ReservedBy:lanegate}] (<nil>), want the pull 1's one outbound source hold`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestResolveLock_ClearsOnThePickupAndNotBefore`
+- test: `TestResolveLock_ClearsOnThePickupAndNotBefore` · pkg `shingocore/dispatch` · run `-run '^TestResolveLock_ClearsOnThePickupAndNotBefore$'` · `shingo-core/dispatch/resolve_lane_lock_docker_test.go:77` @ `68b9afca` · tags `docker`
+- code: STALE (renamed `TestResolveLock_ThePullsSharedHoldClearsOnThePickupAndNotBefore`, same file: the hold is outbound, released at the lift by `ReleaseLaneHandoff`, not by the dig row's release walk)
+- assertion map: "held after acquire" kept for the outbound row; "not dropped by the release walk while the bin is in the lane" → not dropped by another pull's exit from the lane (`HandleTransitForLaneGate`, which runs that walk) nor by the floor's pass; "dropped at the pickup" kept, through the exit handler. Added: a second pull of the lane is admitted beside the first
+- mutation: `releaseOrderLaneFor` not calling `ReleaseLaneHandoff` · rewritten red at tip: `go test -tags docker -p 1 -count=1 -run '^TestResolveLock_ThePullsSharedHoldClearsOnThePickupAndNotBefore$' ./dispatch/` → `resolve_lane_lock_docker_test.go:144: the second pull's exit left its own hold standing`; and with `ModeDig` for every source: `:129: the demand must hold its source lane outbound (admitted=true)`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder`
+- test: `TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder` · pkg `shingocore/dispatch` · run `-run '^TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder$'` · `shingo-core/dispatch/dig_mark_exemption_docker_test.go:304` @ `68b9afca` · tags `docker`
+- code: STALE (renamed `TestDigMarkExemption_AnInLaneMoveIsAdmittedPastAMarkHolder`, same file and fixture: a retrieve's source hold is outbound and asks no mark exemption; the in-lane move is the plain order that still takes ModeDig and reaches it. The exemption is not extended to outbound: no door writes the inbound row that could refuse a pull)
+- assertion map: the one assertion (admitted past a holder staged at the mark) kept, asked of an in-lane move; a fixture assertion added that the move's hold is ModeDig
+- mutation: `acquireOrderLanes` passing a nil staged set · rewritten red at tip: `dig_mark_exemption_docker_test.go:340: the in-lane move was refused (lane-held-traffic on DME6-WALL) by order 2, which is standing at DME6-WALL's mark and is not in the corridor`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` lines in `admitMouth`, `acquireOrderLanes` and `StagedOutside`
+- verified at: the commit that adds this row
+
+### STALE — `TestDigMarkExemption_TheCycleBreaksEndToEnd`
+- test: `TestDigMarkExemption_TheCycleBreaksEndToEnd` · pkg `shingocore/dispatch` · run `-run '^TestDigMarkExemption_TheCycleBreaksEndToEnd$'` · `shingo-core/dispatch/dig_mark_exemption_docker_test.go:347` @ `68b9afca` · tags `docker`
+- code: STALE (renamed `TestDigMarkExemption_TheInLaneMoveCycleBreaksEndToEnd`, as the test above)
+- assertion map: the three links kept, the retrieve replaced by an in-lane move; link 3's move sets its bin down one slot nearer the mouth instead of lifting it out, and the dweller's re-bind resolves to the slot in front of it
+- mutation: `acquireOrderLanes` passing a nil staged set · rewritten red at tip: `dig_mark_exemption_docker_test.go:374: link 1: the in-lane move must be admitted (<nil> lane-held-traffic DME7-WALL)`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestDigExclusion_OneLaneSourceLockParksTheEmptyPull`
+- test: `TestDigExclusion_OneLaneSourceLockParksTheEmptyPull` · pkg `shingocore/dispatch` · run `-run '^TestDigExclusion_OneLaneSourceLockParksTheEmptyPull$'` · `shingo-core/dispatch/dig_blind_pins_docker_test.go:288` @ `4ef95e03` · tags `docker`
+- code: STALE (inverted and renamed `TestDigExclusion_OneLaneSecondPullFindsTheCartBehindInTurn`, same file and fixture; HANDBACK-cpins pin 1. Brief section 5 (four pulls are all sent, and enter one at a time in cart order) with ruling G7 (a pull's source hold is shared, outbound) and ruling G8 as amended (IN TURN): the second pull's search no longer waits, it finds the cart behind)
+- assertion map: "the first pull holds a mouth row of the lane" kept; "the second search waits under finder-group-empty with no bin and no buried pick, three times" → the second search finds the cart behind (OutcomeFound, that cart, no buried pick), three times
+- mutation: `resolveOrderLaneHolds` taking `ModeDig` · rewritten red at tip: `dig_blind_pins_docker_test.go:352: search 1: outcome 1 cause "finder-group-empty" bin <nil> buried <nil>, want 0 the cart behind (2)`; the same line at the base `4ef95e03`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestEmptyBurst_FourPullsOneLane_OneAtATime`
+- test: `TestEmptyBurst_FourPullsOneLane_OneAtATime` · pkg `shingocore/engine` · run `-run '^TestEmptyBurst_FourPullsOneLane_OneAtATime$'` · `shingo-core/engine/lane_pull_burst_docker_test.go:96` @ `4ef95e03` · tags `docker`
+- code: STALE (inverted and renamed `TestEmptyBurst_FourPullsOneLane_AllSentInCartOrder`, same file and fixture; HANDBACK-cpins pin 2. Brief section 5: four pulls are all sent, and enter one at a time in cart order; rulings G7 and G8 as amended)
+- assertion map: "one pull sent, three parked under finder-group-empty" → all four sent, pull i for the i-th cart from the mouth; "the lift sends exactly one more, for the cart at depth 2" → each lift lets exactly the next pull into the lane (its pickup reaches the fleet), in cart order, the rest waiting at the spot
+- mutation: `resolveOrderLaneHolds` taking `ModeDig` · rewritten red at tip: `lane_pull_burst_docker_test.go:122: 1 pulls sent (1 fleet orders), want all 4: the carts behind are in turn (parked: eb4-2: finder-group-empty, ...)`; the same line at the base `4ef95e03`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestUnification_TheLiftRedrivesAFinderParkedEmptyPull`
+- test: `TestUnification_TheLiftRedrivesAFinderParkedEmptyPull` · pkg `shingocore/engine` · run `-run '^TestUnification_TheLiftRedrivesAFinderParkedEmptyPull$'` · `shingo-core/engine/lane_unification_redrive_docker_test.go:144` @ `4ef95e03` · tags `docker`
+- code: STALE (re-read and renamed `TestUnification_TheLiftLetsTheWaitingSecondPullIn`, same file and fixture; HANDBACK-cpins pin 3. Under ruling G7 and ruling G8 as amended the second pull is sent at once and waits at the spot, so the finder-parked state the pin built no longer arises from two pulls on one lane, and the lift's waker is the gate's pass, not the scanner's re-drive)
+- assertion map: "the second pull is parked by the finder with no robot" (precondition) → the second pull is sent for the cart behind and waits at the spot; "the lift sends it within 10 s, for the cart the lift uncovered" → the lift lets it off the mark within 10 s, against the 60 s sweep. The scanner's lift subscriptions keep their census pins (`TestSubscriberCensus`)
+- mutation: drop both the pickout and the block-completed pass in `wireLaneGateHandlers` · rewritten red at tip (line as committed): `lane_unification_redrive_docker_test.go:182: order liftwake-2 was not released from the mark within 10s`; at the base `4ef95e03` (before this doc was trimmed): `:177: the second pull is queued with vendor "", staged=false, source "LIFTWAKE-GRP", cause "finder-group-empty"`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestDigMarkExemption_AnInLaneMoveIsAdmittedPastAMarkHolder`
+- test: `TestDigMarkExemption_AnInLaneMoveIsAdmittedPastAMarkHolder` · pkg `shingocore/dispatch` · run `-run '^TestDigMarkExemption_AnInLaneMoveIsAdmittedPastAMarkHolder$'` · `shingo-core/dispatch/dig_mark_exemption_docker_test.go:307` @ `c791c237b` · tags `docker`
+- code: STALE (inverted and renamed `TestDigMarkExemption_AnInLaneMoveIsRefusedByAMarkHolder`, same file; the owner's ruling of 2026-12-13, "any move into a lane store or retrieve or from any source needs to follow the lane lock": an in-lane move loses the mark exemption, and only an excavation keeps it. The holder is now the production one, a pull waiting at the spot holding its outbound row (`pullWaitingAtTheSpot`), not a stated inbound row no door writes)
+- assertion map: "the in-lane move is admitted past a holder staged at the mark" → refused, under `lane-held-source`; the fixture assertion that the move's hold is ModeDig kept (`moveBehindThePull`). `TestDigMarkExemption_TheInLaneMoveCycleBreaksEndToEnd` keeps its name and is re-based on the same ruling and fixture: the move's hand is refused, the pull goes in and lifts, the move's hand is then taken
+- mutation: `acquireOrderLanes` passing `stagedAtMarkByLane` for a ModeDig acquire · rewritten red at tip: `dig_mark_exemption_docker_test.go:322: the in-lane move was admitted while pull 2 waits at the spot for the cart in front of the move's: a move within a lane follows the lane lock, and only an excavation passes a holder at the mark`; the same line at the base `c791c237b`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` lines in `admitMouth`, `acquireOrderLanes`, `acquireLanesTx` and `StagedOutside`
+- verified at: the commit that adds this row
+
+### STALE — `TestLaneGate_ResolveHolds_APullSharesAnInLaneMoveLocks`
+- test: `TestLaneGate_ResolveHolds_APullSharesAnInLaneMoveLocks` · pkg `shingocore/dispatch` · run `-run '^TestLaneGate_ResolveHolds_APullSharesAnInLaneMoveLocks$'` · `shingo-core/dispatch/lane_gate_test.go:144` @ `9cd24f7ef` · tags `docker`
+- code: STALE (re-based and renamed `TestLaneGate_ResolveHolds_EveryOrderSharesItsSourceLane`, same file and fixture; the owner's ruling of 2026-12-14, "why doesnt it all follow the same machinery?": an in-lane move takes the shared hold a pull takes, and `resolveOrderLaneHolds` reads the source alone)
+- assertion map: a pull's one outbound hold on its source lane kept; "a move within one lane holds it whole (dig)" → the same outbound hold, asked from the lane's front and deeper slots alike (the destination is no longer an input); a store's no hold kept
+- mutation: `resolveOrderLaneHolds` returning `ModeDig` for every source · rewritten red at tip: `lane_gate_test.go:161: holds from RES-MOUTH-S0 = [{laneID:3 mode:dig}], want one outbound hold on lane 3, shared with the lane's other orders sourcing from it — a pull out of the lane and a move within it alike`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `resolveOrderLaneHolds`' `PIN:`
+- verified at: the commit that adds this row
+
+### STALE — `TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode`
+- test: `TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode` · pkg `shingocore/dispatch` · run `-run '^TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode$'` · `shingo-core/dispatch/lane_gate_test.go:186` @ `9cd24f7ef` · tags `docker`
+- code: STALE (re-based and renamed `TestLaneGate_SameLaneSourceAndDest_OneSharedHold`, same file and fixture; the owner's ruling of 2026-12-14, "why doesnt it all follow the same machinery?")
+- assertion map: "one dig hold" → one outbound hold; the acquire admitting with one row kept; the scar (two holds for one owner on one lane) kept
+- mutation: `resolveOrderLaneHolds` returning `ModeDig` for every source · rewritten red at tip: `lane_gate_test.go:194: same-lane holds = [{laneID:3 mode:dig}], want ONE shared hold on lane 3 — two rows for one owner on one lane is the incoherent state admitMouth refuses, and the refusal it raises never triggers the conflict rollback`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestDigMarkExemption_AnInLaneMoveIsRefusedByAMarkHolder`
+- test: `TestDigMarkExemption_AnInLaneMoveIsRefusedByAMarkHolder` · pkg `shingocore/dispatch` · run `-run '^TestDigMarkExemption_AnInLaneMoveIsRefusedByAMarkHolder$'` · `shingo-core/dispatch/dig_mark_exemption_docker_test.go:308` @ `9cd24f7ef` · tags `docker`
+- code: STALE (inverted and renamed `TestDigMarkExemption_AnInLaneMoveSharesAMarkHoldersRow`, same file and fixture; the owner's ruling of 2026-12-14, "why doesnt it all follow the same machinery?": an in-lane move takes the shared hold a pull takes, so a pull at the spot shares its row with the move and the gate decides who goes in)
+- assertion map: "the move is refused under `lane-held-source`" → admitted, the pull's and the move's outbound rows both on the lane; the fixture assertion on the move's hold (`moveBehindThePull`) flipped from ModeDig to ModeOutbound. `TestDigMarkExemption_TheInLaneMoveCycleBreaksEndToEnd` keeps its name and is re-based on the same ruling and fixture: the move's hand is taken and it waits at the spot, the pull goes in and lifts, the move goes in
+- mutation: `resolveOrderLaneHolds` returning `ModeDig` for every source · rewritten red at tip: `dig_mark_exemption_docker_test.go:322: the move's soft hold: reservations: bin stands in a lane held by another order's dig`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` lines in `admitMouth`, `acquireOrderLanes` and `StagedOutside`
+- verified at: the commit that adds this row
+
+### STALE — `TestClassifyLaneHoldCause_SplitsExcavationFromSourceLock`
+- test: `TestClassifyLaneHoldCause_SplitsExcavationFromSourceLock` · pkg `shingocore/dispatch` · run `-run '^TestClassifyLaneHoldCause_SplitsExcavationFromSourceLock$'` · `shingo-core/dispatch/lane_hold_kind_test.go:20` @ `9cd24f7ef` · tags none
+- code: STALE (re-based and renamed `TestClassifyLaneHoldCause_AForeignDigRowIsADig`, same file; the owner's ruling of 2026-12-14, "why doesnt it all follow the same machinery?": an in-lane move takes the shared outbound hold, so only an excavation writes a dig row, and the classifier's source-lock row lost its only refuser and was deleted)
+- assertion map: excavation → lane-held-dig kept; "a dig-mode source lock → lane-held-source" → a gate-tagged dig row reads lane-held-dig; "a pull's outbound row → lane-held-source" → lane-held-traffic (an outbound row shares with the outbound ask, so it is never the refuser); traffic, own rows, a later lane's dig, an unreadable sibling and unreadable-outranks kept
+- mutation: `classifyLaneHoldCause` returning lane-held-dig only for a row tagged as an excavation · red at tip: `lane_hold_kind_test.go:108: classifyLaneHoldCause = "lane-held-traffic", want "lane-held-dig"`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `classifyLaneHoldCause`' `PIN:`, `docs/lanes.md`
+- verified at: the commit that adds this row
+
+### STALE — `TestAdmit_ForeignSourceLockRefusesUnderItsOwnName`
+- test: `TestAdmit_ForeignSourceLockRefusesUnderItsOwnName` · pkg `shingocore/dispatch` · run `-run '^TestAdmit_ForeignSourceLockRefusesUnderItsOwnName$'` · `shingo-core/dispatch/lane_hold_kind_docker_test.go:201` @ `9cd24f7ef` · tags `docker`
+- code: STALE (re-based and renamed `TestAdmit_AForeignDigRowRefusesAsADigWhateverItsTag`, same file and fixture; the same ruling: admission's split of a foreign dig row into lane-held-source and lane-dig-active lost its only non-excavation writer and was deleted)
+- assertion map: the keep-out on a gate-tagged dig row kept, its cause lane-held-source → lane-dig-active; an excavation refused under lane-dig-active kept
+- mutation: admission's dig arm asking `ExcavationOwner` in place of `DigOwner` · red at tip: `lane_hold_kind_docker_test.go:211: admitted=true cause="" against another order's dig row, want refused with "lane-dig-active"`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: admission's `PIN:`, `CauseLaneHeldSource`'s `PIN:` (now `TestAdmit_AStoreWaitsBehindAPullsSourceHold`), `docs/lanes.md`
+- verified at: the commit that adds this row
+
+### STALE — `TestDigExclusion_SourceLockDivertsToTheFreeLane`
+- test: `TestDigExclusion_SourceLockDivertsToTheFreeLane` · pkg `shingocore/dispatch` · run `-run '^TestDigExclusion_SourceLockDivertsToTheFreeLane$'` · `shingo-core/dispatch/dig_blind_pins_docker_test.go:164` @ `413f11bad` · tags `docker`
+- code: STALE (renamed `TestDigExclusion_TheDigRowAloneDivertsToTheFreeLane`, same file, body and fixture; the owner's ruling of 2026-12-14, "why doesnt it all follow the same machinery?": an in-lane move takes the shared outbound hold, so no order's source hold is a dig row and the "source lock" the name described is no longer written. Its fixture was always the lane lock's own row (`LaneLock.TryLock`, tagged as an excavation) with nothing claimed, so what it proves stands: the dig row alone hides a carrier the dig has not claimed)
+- assertion map: every assertion kept, unchanged; the failure and log words say "dig row" and "dug-lane loop" for "source lock" and "source-lock loop"
+- mutation: `bins.NotForeignDugArm` matching no row · red at tip: `dig_blind_pins_docker_test.go:187: tick 1 selected bin 2, in dig-held lane 5, while bin 4 sat equally diggable in a FREE lane. That is the dug-lane loop: nothing is claimed, so only the dig row can hide the carrier, ...`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `bins.NotForeignDugArm`'s doc and `PIN:`
+- verified at: the commit that adds this row
+
+### STALE — `TestOperatorStations_ReleaseNodeEmpty_Success`
+- test: `TestOperatorStations_ReleaseNodeEmpty_Success` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_ReleaseNodeEmpty_Success$'` · `shingo-edge/www/handlers_operator_stations_test.go:1157` @ `68b9afca` · tags `none`
+- code: STALE (inverted and renamed `TestOperatorStations_ReleaseNodeEmpty_APostWithNoCountIsRefused`, same file; the owner's ruling of 2026-12-14, "The release that declares nothing: no page reaches it. Delete it.": `ReleaseNodeEmpty` and the route's no-count arm are deleted, and the route requires `partial_count`)
+- assertion map: "a post with no body answers 200" → 400 with nothing released (the stub engine's `ReleaseNodeWithRemainingUOP` not called), for no body, an empty body and an actor alone. `TestOperatorStations_ReleaseNodeEmpty_ACountNamesItsActor` keeps the counted post's 200; the door walk's fixture for the route is re-based on the same ruling (400, nothing moved)
+- mutation: none run · rewritten red against the route before the arm's deletion: `handlers_operator_stations_test.go:1195: status: got 200, want 400`, once per body
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
 - verified at: the commit that adds this row

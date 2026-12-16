@@ -4,63 +4,61 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
-	"shingoedge/store/internal/helpers"
+	"shingo/protocol"
+	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
-// InventoryDeltaNet returns the running net this station has flushed for one
-// count scope (inventory_delta_seq.net): the signed sum of every window it has
-// put in the outbox for (scopeKind, scopeKey, epoch). Zero when the scope has
-// no row (nothing flushed yet). One primary-key read.
-//
-// Read by the record-count fence (engine fencedCount), inside
-// uop.Mutator.WithPending, for the station's side of the same number Core
-// reports as AsOfNet.
-func (db *DB) InventoryDeltaNet(scopeKind, scopeKey string, epoch int64) (int64, error) {
-	var net int64
-	err := db.QueryRow(`SELECT net FROM inventory_delta_seq
-		WHERE scope_kind = ? AND scope_key = ? AND epoch = ?`,
-		scopeKind, scopeKey, epoch).Scan(&net)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
+// ReleaseCount writes a release's count onto the cart the press read (c,
+// including none) while the seat holds it as read (processes.CarrierStands),
+// and writes the RELEASE's row (row; Seat, Cart, Gen, Count, the rule's
+// outcome and the pack it declares at, row.ReleaseFull read, filled here) in
+// the same transaction. count nil is the seat's own; neither is floored.
+// landed false (the seat changed, or has no runtime row) writes nothing; ref
+// is the row's place.
+// PIN: TestReleaseCount_WritesTheDeclaredCount, TestReleaseCountWithCursor_LandsOnlyOnTheCartRead
+func (db *DB) ReleaseCount(c processes.Carrier, count *int, row stationlog.Release) (written int, ref stationlog.Ref, landed bool, err error) {
+	tx, err := db.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("read inventory_delta_seq net scope=%s/%s epoch=%d: %w", scopeKind, scopeKey, epoch, err)
+		return 0, ref, false, err
 	}
-	return net, nil
+	defer func() { _ = tx.Rollback() }()
+	written, landed, err = releaseCount(tx, c, count)
+	if err != nil || !landed {
+		return written, ref, landed, err
+	}
+	row.Seat, row.Gen, row.Count = c.NodeID(), c.Epoch(), written
+	if row.Rule != 0 {
+		row.Out = protocol.Release(row.Settings, written)
+		row.Declared = row.Out.DeclaredAt(row.ReleaseFull)
+	}
+	if bin, ok := c.BinID(); ok {
+		row.Cart = bin
+	}
+	if ref, err = stationlog.AppendSeat(tx, stationlog.KindRelease, c.NodeID(), row); err != nil {
+		return 0, stationlog.Ref{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, stationlog.Ref{}, false, err
+	}
+	return written, ref, true, nil
 }
 
-// ReleaseCountWithCursor writes the outgoing carrier's count at its release
-// and, in the same statement (two primary-key subqueries in its RETURNING),
-// reads the carrier's stream position: the last seq allocated (next_seq) and
-// the running net for (scopeKind, scopeKey, epoch), zero for a scope that has
-// flushed nothing. The pair is the release's fence, as of the write. count is
-// the declared count, or nil for the seat's own; neither is floored.
-// released_empty is written <= 0, and released_bin_id, released_count and
-// released_at (the engine's clock) record the release, so a stroke logged with
-// no cart of its part names it. found is false with no runtime row.
-// PIN: TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement
-func (db *DB) ReleaseCountWithCursor(processNodeID int64, count *int, scopeKind, scopeKey string, epoch int64, at time.Time) (written int, seq, net int64, found bool, err error) {
-	err = db.QueryRow(`UPDATE process_node_runtime_states SET
+// releaseCount is ReleaseCount's statement, on ex.
+func releaseCount(ex processes.DBTX, c processes.Carrier, count *int) (written int, landed bool, err error) {
+	where, args := processes.CarrierStands(c)
+	err = ex.QueryRow(`UPDATE process_node_runtime_states SET
 		remaining_uop_cached=COALESCE(?, remaining_uop_cached),
-		released_empty=(COALESCE(?, remaining_uop_cached) <= 0),
-		released_bin_id=active_bin_id,
-		released_count=COALESCE(?, remaining_uop_cached),
-		released_at=?,
 		updated_at=datetime('now')
-		WHERE process_node_id=?
-		RETURNING
-			remaining_uop_cached,
-			COALESCE((SELECT next_seq FROM inventory_delta_seq WHERE scope_kind = ? AND scope_key = ? AND epoch = ?), 0),
-			COALESCE((SELECT net FROM inventory_delta_seq WHERE scope_kind = ? AND scope_key = ? AND epoch = ?), 0)`,
-		count, count, count, at.UTC().Format(helpers.TimeLayout), processNodeID,
-		scopeKind, scopeKey, epoch, scopeKind, scopeKey, epoch).Scan(&written, &seq, &net)
+		WHERE `+where+`
+		RETURNING remaining_uop_cached`,
+		append([]any{count}, args...)...).Scan(&written)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, 0, false, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, 0, 0, false, fmt.Errorf("release count and cursor node=%d scope=%s/%s epoch=%d: %w", processNodeID, scopeKind, scopeKey, epoch, err)
+		return 0, false, fmt.Errorf("release count at node %d for %s: %w", c.NodeID(), c, err)
 	}
-	return written, seq, net, true, nil
+	return written, true, nil
 }

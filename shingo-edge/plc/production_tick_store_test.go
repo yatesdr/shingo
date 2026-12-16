@@ -4,38 +4,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"shingo/protocol"
-	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/store"
 )
 
-// TestProductionTick_SnapshotRowCarriesTheTick: the counter_snapshots row the
-// poll already writes is the durable record of the tick. The one INSERT binds
-// recorded_ms (Go clock, taken before the INSERT), process_id and style_id, so
-// a shipper can rebuild the wire event from the row alone and an outage that
-// spans a changeover still attributes each stroke to the style it was made on.
-func TestProductionTick_SnapshotRowCarriesTheTick(t *testing.T) {
-	t.Parallel()
-	r := newTickRig(t)
-	before := clock.Now().UTC().UnixMilli()
-	r.pass(4)
-	after := clock.Now().UTC().UnixMilli()
-
-	var ms, pid, sid int64
-	testutil.MustNoErr(t, r.db.QueryRow(`SELECT recorded_ms, process_id, style_id FROM counter_snapshots
-		WHERE reporting_point_id = ? ORDER BY id DESC LIMIT 1`, r.rpID).Scan(&ms, &pid, &sid), "read snapshot row")
-	if ms < before || ms > after {
-		t.Errorf("recorded_ms = %d, want within [%d, %d]", ms, before, after)
-	}
-	if pid != r.proc || sid != r.sty {
-		t.Errorf("process/style = %d/%d, want %d/%d", pid, sid, r.proc, r.sty)
-	}
-}
-
 // TestProductionTick_NoOutboxRow: the heartbeat feed no longer rides the
-// outbox. A tick writes its counter_snapshots row and nothing else.
+// outbox: a tick writes no production.ticks outbox row. Spelled as the wire
+// string: protocol declares the subject no longer.
 func TestProductionTick_NoOutboxRow(t *testing.T) {
 	t.Parallel()
 	r := newTickRig(t)
@@ -44,16 +20,17 @@ func TestProductionTick_NoOutboxRow(t *testing.T) {
 	msgs, err := r.db.ListPendingOutbox(100)
 	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
-		if m.MsgType == protocol.SubjectProductionTicks {
+		if m.MsgType == "production.ticks" {
 			t.Errorf("outbox row %d carries %s — the tick feed must not write the outbox", m.ID, m.MsgType)
 		}
 	}
 }
 
 // TestProductionTick_PollPassStatementBudget pins the Pi cost of a poll pass,
-// counted at the driver seam: the reporting-point list, the snapshot INSERT,
-// the reporting-point UPDATE, and the station-counter list (one per pass,
-// whether or not the plant has one). Nothing per tick for the heartbeat feed.
+// counted at the driver seam: the reporting-point list, the reporting-point
+// UPDATE, and the station-counter list (one per pass, whether or not the plant
+// has one). The poll writes no row per tick of its own (the mock emitter's
+// count writes no reading row).
 func TestProductionTick_PollPassStatementBudget(t *testing.T) {
 	t.Parallel()
 	db, qc, err := store.OpenCounting(filepath.Join(t.TempDir(), "count.db"))
@@ -75,8 +52,8 @@ func TestProductionTick_PollPassStatementBudget(t *testing.T) {
 	r.pass(1)
 	qc.Reset()
 	r.pass(2)
-	if got := qc.Count(); got != 4 {
-		t.Errorf("poll pass with one tick = %d statements, want 4 (list + snapshot INSERT + reporting-point UPDATE + station list)", got)
+	if got := qc.Count(); got != 3 {
+		t.Errorf("poll pass with one tick = %d statements, want 3 (list + reporting-point UPDATE + station list)", got)
 	}
 	qc.Reset()
 	r.pass(2)

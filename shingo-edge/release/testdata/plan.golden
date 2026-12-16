@@ -56,13 +56,30 @@ door2/lineside evac
 door2/lineside evac, parts pulled to the bench (steady state)
   go lineside flip=false finalize=false suppress=false u1=false
 door2/changeover evac, parts pulled to the bench
-  refuse G9: a changeover cart goes back with its parts: use RELEASE PARTIAL, or BIN EMPTY if it is empty (5 parts were to be pulled to the bench)
+  refuse G9: this release pulls no parts: release without PULL PARTS (5 parts were to be pulled to the bench)
 sweep/changeover evac, parts pulled to the bench
-  refuse G9: node SYN-PRESS (evac): a changeover cart goes back with its parts: use RELEASE PARTIAL, or BIN EMPTY if it is empty (5 parts were to be pulled to the bench)
-    log std: release changeover wait node SYN-PRESS (evac): a changeover cart goes back with its parts: use RELEASE PARTIAL, or BIN EMPTY if it is empty (5 parts were to be pulled to the bench)
+  refuse G9: node SYN-PRESS (evac): this release pulls no parts: release without PULL PARTS (5 parts were to be pulled to the bench)
+    log std: release changeover wait node SYN-PRESS (evac): this release pulls no parts: release without PULL PARTS (5 parts were to be pulled to the bench)
 door2/changeover drop, parts pulled to the bench
-  refuse G9: a changeover cart goes back with its parts: use RELEASE PARTIAL, or BIN EMPTY if it is empty (5 parts were to be pulled to the bench)
+  refuse G9: this release pulls no parts: release without PULL PARTS (5 parts were to be pulled to the bench)
 door2/changeover evac, nothing pulled (the drained default)
+  go lineside flip=false finalize=false suppress=false u1=false
+door2/changeover supply that lifts nothing, parts pulled to the bench
+  refuse G9: this release pulls no parts: release without PULL PARTS (5 parts were to be pulled to the bench)
+door2/changeover leg that lifts nothing, a count typed
+  go lineside flip=false finalize=false suppress=false u1=false
+    log release: order 11 on node Press 1 — count not applied: this release lifts no cart off the line and ships none (disposition "send_partial_back")
+sweep/changeover leg that lifts nothing, handed none of the press's count (the act records it)
+  go lineside flip=false finalize=false suppress=false u1=false
+door2/produce changeover leg that lifts nothing, a count typed
+  go produce flip=false finalize=false suppress=false u1=false
+door2/steady supply that lifts nothing, a count typed
+  go lineside flip=false finalize=false suppress=true u1=false
+door2/offer unreadable, parts pulled to the bench
+  refuse G4: disk I/O error
+door2/offer unreadable, nothing pulled
+  refuse G4: disk I/O error
+door2/offer unreadable, no disposition
   go lineside flip=false finalize=false suppress=false u1=false
 pair/lineside supply
   go lineside flip=false finalize=false suppress=true u1=false
@@ -72,6 +89,8 @@ door2/produce supply
   go produce flip=false finalize=false suppress=true u1=false
 door2/produce, consume-side capture mode absent
   go produce flip=false finalize=false suppress=false u1=false
+door2/produce, parts pulled to the bench (no page sends one)
+  refuse G9: this release pulls no parts: release without PULL PARTS (5 parts were to be pulled to the bench)
 door2/sequential, flip to a ready partner
   go lineside flip=true finalize=false suppress=false u1=false
 door2/sequential, partner has no bin (count waits)
@@ -143,7 +162,7 @@ sweep: unchanged, out of scope, pulled, unreadable, paired, evacuate, lone suppl
 node click on a pulled position: the trunk flips
   N-pulled: in-scope=true needs-flip=false slots=[evac=2]
 
-## PlanMaterial — doors 3 and 4
+## PlanMaterial — door 3
 node unreadable
   refuse G4: disk I/O error
 qty 0
@@ -191,15 +210,15 @@ pair: both at their swap wait, nothing to wait on
 pair: the supply sets down where the evac has not lifted (G7)
   purpose="swap"
   order 11: go lineside flip=false finalize=false suppress=false u1=false
-  order 12: hold G7 wake=lift: waiting for the bin on SYN-PRESS to be lifted
+  order 12: hold G7: waiting for the bin on SYN-PRESS to be lifted
 pair: press-index, both staged, Core says they co-release
   purpose="swap"
   order 11: go lineside flip=false finalize=false suppress=false u1=false
   order 12: go lineside flip=false finalize=false suppress=true u1=false
 pair: each waits on the other's lift (two-way)
   purpose="swap"
-  order 11: hold G7 wake=lift: waiting for the bin on SYN-B to be lifted
-  order 12: hold G7 wake=lift: waiting for the bin on SYN-PRESS to be lifted
+  order 11: hold G7: waiting for the bin on SYN-B to be lifted
+  order 12: hold G7: waiting for the bin on SYN-PRESS to be lifted
   held: waiting for the bin on SYN-B to be lifted; waiting for the bin on SYN-PRESS to be lifted
 pair: the supply driving to its swap wait: released ahead (the echo)
   purpose="swap"
@@ -208,26 +227,26 @@ pair: the supply driving to its swap wait: released ahead (the echo)
 pair: the supply not yet moving (G1, remembered)
   purpose="swap"
   order 11: go lineside flip=false finalize=false suppress=false u1=false
-  order 12: hold G1 wake=staged: waiting for its robot to reach its wait
+  order 12: hold G1: its robot goes to its wait and drives in by itself
     log engine: deferred release: order supply (12) status="queued" is not releasable at Core (needs staged or in_transit) — skipping, will release when it stages
 per-order click on a leg not yet moving (G1)
   purpose="swap"
   refuse G1: order 11 is queued, which Core will not release
 pair: the evac at a lane wait (G2)
   purpose="swap"
-  order 11: out G2
+  order 11: hold G2: its robot goes to its wait and drives in by itself
   order 12: go lineside flip=false finalize=false suppress=true u1=false
 per-order click on a leg at a lane wait (G2)
   purpose="swap"
   refuse G2: order 11 is waiting on Core, not on the station: Core is holding this order; the board shows why
 pair: Core unreachable (G3)
   purpose="swap"
-  order 11: hold G3 wake=core: waiting for Core
-  order 12: hold G3 wake=core: waiting for Core
+  order 11: hold G3: waiting for Core
+  order 12: hold G3: waiting for Core
   held: waiting for Core; waiting for Core
 pair: a curtained node on the point (G6)
   purpose="swap"
-  order 11: hold G6 wake=curtain: Release the light curtain at SYN-PRESS: the robot goes when it clears.
+  order 11: hold G6: Release the light curtain at SYN-PRESS: the robot goes when it clears.
     log release: order=11 disposition="capture_lineside" - curtain held the release: Release the light curtain at SYN-PRESS, then press RELEASE again.
   order 12: go lineside flip=false finalize=false suppress=true u1=false
 pair: a configuration refusal refuses the act (G4)
@@ -252,10 +271,25 @@ no station waits: the sweep leaves it
 terminal leg: out
   purpose=""
   order 11: out G1
+pair: the evac takes the press's count, the supply records nothing
+  purpose="swap"
+  order 11: go lineside flip=false finalize=false suppress=false u1=false
+  order 12: go lineside flip=false finalize=false suppress=true u1=false
+pair at a held TOOLING DONE: the evac is gone, the count is recorded on the supply
+  purpose="tooling_done"
+  order 11: out G1
+  order 12: go lineside flip=false finalize=false suppress=true u1=false
+    log release: order 12 on node Press 1 — count not applied: this release lifts no cart off the line and ships none (disposition "")
 re-evaluation: a leg at its intent's wait goes
   purpose=""
   order 12: go lineside flip=false finalize=false suppress=true u1=false
 re-evaluation: a refusal holds for the next click
   purpose=""
-  order 12: hold G4 wake=click: release order supply (12): get process node 5: disk I/O error
+  order 12: hold G4: release order supply (12): get process node 5: disk I/O error
   held: release order supply (12): get process node 5: disk I/O error
+re-evaluation: a leg at its intent's wait, the same decision, goes
+  purpose=""
+  order 12: go lineside flip=false finalize=false suppress=true u1=false
+re-evaluation: the intent's wait number now carries another decision: out
+  purpose=""
+  order 12: out G1

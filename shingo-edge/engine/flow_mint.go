@@ -283,7 +283,7 @@ func (e *Engine) recipeSlots(processID, presetID int64, parts int, plan *mintPla
 	if err != nil {
 		return nil, nil, err
 	}
-	nodes, err := e.db.ListProcessNodesByProcess(processID)
+	nodes, err := e.db.ListProcessPositionsByProcess(processID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -680,6 +680,7 @@ func (e *Engine) MintStyle(processID int64, req MintRequest) (*MintResult, error
 		return nil, err
 	}
 	e.spotsCleared(cleared)
+	e.deriveSeats(processID)
 	return &MintResult{StyleID: styleID, StyleName: plan.name, Fingerprint: result.Fingerprint,
 		Minted: true, Placement: plan.placement}, nil
 }

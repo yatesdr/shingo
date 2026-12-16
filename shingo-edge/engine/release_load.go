@@ -21,6 +21,7 @@ import (
 	"shingoedge/orders"
 	"shingoedge/plc"
 	"shingoedge/release"
+	"shingoedge/service"
 	"shingoedge/store"
 	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
@@ -103,6 +104,10 @@ func (e *Engine) legFactsOf(act *releaseAct, order *storeorders.Order) legFacts 
 func (e *Engine) readLegFacts(order *storeorders.Order) legFacts {
 	if order.ReleaseFacts != "" {
 		if f, err := release.DecodeFacts(order.ReleaseFacts); err == nil {
+			if f.StoredBeforeReleases() {
+				raw, _ := e.db.GetOrderStepsJSON(order.ID)
+				f = f.WithReleasesFromSteps(raw)
+			}
 			return legFacts{facts: f}
 		}
 	}
@@ -148,12 +153,16 @@ func (lf legFacts) placesBinAt(orderID int64, node string) (bool, error) {
 // legLoad is one leg's load: the snapshot Plan reads, and the objects commit
 // acts on.
 type legLoad struct {
-	snap     release.Leg
-	disp     ReleaseDisposition
-	order    *storeorders.Order
-	node     *processes.Node
-	runtime  *processes.RuntimeState
+	snap    release.Leg
+	disp    ReleaseDisposition
+	order   *storeorders.Order
+	node    *processes.Node
+	runtime *processes.RuntimeState
+	// toClaim is the claim the release resets against and its offer is decided
+	// against (service.OfferClaimAt), read at NeedKind; claimErr, it could not
+	// be read.
 	toClaim  *processes.NodeClaim
+	claimErr error
 	nodeTask *processes.NodeTask
 	partner  *processes.Node // the flip's target
 	press    string
@@ -177,6 +186,14 @@ func newLegLoad(orderID int64, label, taskNode string, disp ReleaseDisposition) 
 		snap: release.Leg{OrderID: orderID, Label: label, TaskNode: taskNode, Mode: string(disp.Mode), Pulled: pulledToBench(disp)},
 		disp: disp,
 	}
+}
+
+// pressStatesCount reports whether a press's disposition states the cart's
+// count (RELEASE PARTIAL, RELEASE EMPTY, BIN EMPTY) rather than a pull: the
+// count release.Leg.PressCount marks on every leg of the press, whichever leg
+// the disposition was handed to (release.legStatesCount asks that of one leg).
+func pressStatesCount(disp ReleaseDisposition) bool {
+	return disp.Mode != "" && pulledToBench(disp) == 0
 }
 
 // pulledToBench is the parts a disposition books to the bench: a capture-
@@ -242,14 +259,14 @@ func (e *Engine) loadLeg(act *releaseAct, ll *legLoad, need release.Need) {
 			s.ActiveClaim = fmt.Sprintf("%d", *runtime.ActiveClaimID)
 		}
 	case release.NeedKind:
-		if task, _ := e.db.GetChangeoverNodeTaskByEvacOrderID(s.OrderID); task != nil {
-			s.ChangeoverEvac = true
-			if task.Situation == "drop" {
-				s.Drop = true
-				break
-			}
+		ll.toClaim, ll.claimErr = e.stationService.OfferClaimAt(ll.node, ll.runtime)
+		if task, _ := e.db.GetChangeoverNodeTaskByEvacOrderID(s.OrderID); task != nil && task.Situation == "drop" {
+			s.Drop = true
+			break
 		}
-		ll.toClaim, ll.nodeTask = e.resolveReleaseClaim(ll.node, ll.runtime)
+		if co, err := e.db.GetActiveProcessChangeover(ll.node.ProcessID); err == nil {
+			ll.nodeTask, _ = e.db.GetChangeoverNodeTaskByNode(co.ID, ll.node.ID)
+		}
 		s.ClaimResolved = ll.toClaim != nil
 		s.Produce = ll.toClaim != nil && ll.toClaim.Role == protocol.ClaimRoleProduce
 	case release.NeedSupply:
@@ -262,6 +279,8 @@ func (e *Engine) loadLeg(act *releaseAct, ll *legLoad, need release.Need) {
 		s.Departs, s.DepartErr = e.departingProduceLeg(act, ll.order, ll.node, ll.runtime, known)
 	case release.NeedFlip:
 		s.Flip, ll.partner = e.loadFlip(ll.node)
+	case release.NeedOffer:
+		s.Offer, s.OfferErr = e.offerFacts(act, ll)
 	}
 	s.Loaded |= need
 }
@@ -321,29 +340,6 @@ func (e *Engine) loadFlip(node *processes.Node) (release.Flip, *processes.Node) 
 		f.Blocked = perr != nil || prt == nil || prt.ActiveBinID != nil
 	}
 	return f, partner
-}
-
-// resolveReleaseClaim returns the claim whose capacity the release should
-// reset UOP against, plus the changeover node task when one is active. For a
-// changeover the target is the to-style claim; otherwise it's the
-// currently-active claim on the node.
-func (e *Engine) resolveReleaseClaim(node *processes.Node, runtime *processes.RuntimeState) (*processes.NodeClaim, *processes.NodeTask) {
-	if changeover, err := e.db.GetActiveProcessChangeover(node.ProcessID); err == nil {
-		if toClaim, err := e.db.GetStyleNodeClaimByNode(changeover.ToStyleID, node.CoreNodeName); err == nil {
-			if task, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, node.ID); err == nil {
-				return toClaim, task
-			}
-			return toClaim, nil
-		}
-	}
-	if runtime.ActiveClaimID == nil {
-		return nil, nil
-	}
-	claim, err := e.db.GetStyleNodeClaim(*runtime.ActiveClaimID)
-	if err != nil {
-		return nil, nil
-	}
-	return claim, nil
 }
 
 // isSupplyLeg reports whether the given order is the supply leg of a two-robot
@@ -625,7 +621,7 @@ func (e *Engine) legTouches(act *releaseAct, order *storeorders.Order) ([]string
 }
 
 // curtainForNode checks one node by core name: the node a door lifts a bin
-// from directly (the Material page, the position evac).
+// from directly (the Material page).
 func (e *Engine) curtainForNode(act *releaseAct, coreNodeName string) error {
 	curtained, err := e.curtainedNodes(act)
 	if err != nil {
@@ -759,9 +755,10 @@ func (e *Engine) loadPair(act *releaseAct, pl *pairLoad, need release.Need) {
 	s.Loaded |= need
 }
 
-// loadPairLegs resolves the pair: through the durable sibling pointer rather
-// than the volatile runtime slots, with the changeover task as the last rung,
-// then re-labels it from the legs' steps — ResolveSwapPair's positional labels
+// loadPairLegs resolves the pair through ResolveSwapPair (the runtime pointers,
+// else the staged legs' sibling link, else the changeover task's release leg,
+// the missing half found by its sibling pointer), then re-labels it from the
+// legs' steps — ResolveSwapPair's positional labels
 // (staged→evac, active→supply) are a two_robot assumption, inverted for
 // press-index, and the label decides which leg carries the operator's
 // disposition.
@@ -810,31 +807,14 @@ func loadReleaseSwapNodeTask(db *store.DB, node *processes.Node) *processes.Node
 	return task
 }
 
-// classifySwapLegsBySteps re-derives which of a resolved pair is the SUPPLY
-// (the leg that leaves a bin on the process node) and which the EVAC, from
-// the legs' release facts rather than the runtime slot each sits in. Exactly
-// one leg of a well-formed pair places a bin at the process node; if both do,
-// neither does, or a leg cannot be read, ok is false and the caller keeps the
-// positional labels (refusing would take away the operator's only button over
-// a classification detail), with what it saw logged.
-func (e *Engine) classifySwapLegsBySteps(processNode string, posEvacID, posSupplyID int64) (evacID, supplyID int64, ok bool) {
-	if processNode == "" {
-		return 0, 0, false
-	}
-	a, aErr := e.db.GetOrder(posEvacID)
-	b, bErr := e.db.GetOrder(posSupplyID)
-	inverted, ok := e.classifyLegs(processNode, posEvacID, posSupplyID, a, b, aErr, bErr)
-	switch {
-	case !ok:
-		return 0, 0, false
-	case inverted:
-		return posSupplyID, posEvacID, true
-	}
-	return posEvacID, posSupplyID, true
-}
-
-// classifyLegs is classifySwapLegsBySteps over legs already read: inverted
-// says the evac slot holds the supply.
+// classifyLegs re-derives which of a resolved pair is the SUPPLY (the leg that
+// leaves a bin on the process node) and which the EVAC, from the legs' release
+// facts rather than the runtime slot each sits in: inverted says the evac slot
+// holds the supply. Exactly one leg of a well-formed pair places a bin at the
+// process node; if both do, neither does, or a leg cannot be read, ok is false
+// and the caller keeps the positional labels (refusing would take away the
+// operator's only button over a classification detail), with what it saw
+// logged.
 func (e *Engine) classifyLegs(processNode string, posEvacID, posSupplyID int64, a, b *storeorders.Order, aErr, bErr error) (inverted, ok bool) {
 	if processNode == "" {
 		return false, false
@@ -972,13 +952,11 @@ func evacDispositionForTask(e *Engine, task processes.NodeTask, override Release
 
 // changeoverCountFacts reads what a changeover task's count rule decides from
 // (release.PlanChangeover): which of its legs lift the cart standing on its
-// node (release.Facts.DepartsFrom, the question departingProduceLeg asks of a
-// produce bin, asked here of every role), and whether its releases go through
-// the produce arm, which ships no count: the to-style's claim at the node, the
-// one resolveReleaseClaim gives the trunk while a changeover is active, is
-// produce (none, or unreadable, is no produce arm). A leg that cannot be read
-// refuses the release: its count would be shipped or skipped on a guess. Steps
-// decide the lift, never the pointer a leg is under or the mode.
+// node (liftsCartAt, asked of each), and whether its releases go through the
+// produce arm, which ships no count: the to-style's claim at the node, the one
+// service.OfferClaim gives first while a changeover is active, is produce
+// (none, or unreadable, is no produce arm). A leg that cannot be read refuses
+// the release: its count would be shipped or skipped on a guess.
 // PIN: TestChangeoverLift_EachModesLifterIsToldFromItsSteps
 func changeoverCountFacts(e *Engine, act *releaseAct, toStyle int64, task processes.NodeTask) ([]int64, bool, error) {
 	node, err := e.db.GetProcessNode(task.ProcessNodeID)
@@ -996,27 +974,97 @@ func changeoverCountFacts(e *Engine, act *releaseAct, toStyle int64, task proces
 		if err != nil {
 			return nil, false, fmt.Errorf("node %s: read order %d: %w", task.NodeName, *id, err)
 		}
-		lf := e.legFactsOf(act, order)
-		if err := errors.Join(lf.readErr, lf.undecodable); err != nil {
+		lifted, err := e.liftsCartAt(act, order, node)
+		if err != nil {
 			return nil, false, fmt.Errorf("node %s: order %d: read its steps: %w", task.NodeName, *id, err)
 		}
-		if lf.facts.DepartsFrom(node.CoreNodeName) {
+		if lifted {
 			lifts = append(lifts, *id)
 		}
 	}
 	return lifts, produce, nil
 }
 
-// ── Doors 3 and 4's loads ─────────────────────────────────────────────────
+// liftsCartAt is the changeover's lift, asked of one leg: whether the release
+// it is at or heading to lifts the cart standing on node (lineRelease). A leg
+// with two station waits answers for each: a one-robot part change held for
+// the tooling lifts at its READY, and its Tooling done lifts nothing. Steps
+// decide the lift, never the pointer a leg is under or the mode. Its readers
+// are the count (changeoverCountFacts) and the offer (offerFacts).
+// PIN: TestChangeoverLift_EachModesLifterIsToldFromItsSteps
+// PIN: TestReleaseMatrix (the held part change's cells)
+func (e *Engine) liftsCartAt(act *releaseAct, order *storeorders.Order, node *processes.Node) (bool, error) {
+	lifts, _, err := e.lineRelease(act, order, node)
+	return lifts, err
+}
+
+// lineRelease is what the release a leg is at or heading to (release.PointOf's
+// ordinal, as the trunk locates it) does at node: whether it lifts the cart
+// standing there (release.Facts.LiftsAt), and whether it sets a bin down there
+// and leaves it (SetsDownAt). Steps that cannot be read are an error; an
+// intent that cannot be read is none, as takeOrder reads it.
+func (e *Engine) lineRelease(act *releaseAct, order *storeorders.Order, node *processes.Node) (lifts, setsDown bool, err error) {
+	lf := e.legFactsOf(act, order)
+	if err := errors.Join(lf.readErr, lf.undecodable); err != nil {
+		return false, false, err
+	}
+	in, _ := release.DecodeIntent(order.ReleaseIntent)
+	at := release.PointOf(order.Status, order.StationWait, order.WaitKind, in, lf.facts.Purposes)
+	return lf.facts.LiftsAt(at.Ordinal, node.CoreNodeName), lf.facts.SetsDownAt(at.Ordinal, node.CoreNodeName), nil
+}
+
+// offerFacts is what the door decides a leg's offer from (release.OfferFor,
+// in PlanLeg's G9 and count check): the seat's facts against the claim the
+// release resets against, NeedKind's (service.OfferClaimAt, the view's too),
+// then the changeover task that names the leg, and for a changeover's leg
+// only, what its release does at the line. A steady release's offer reads
+// neither, so its steps are not read here. A claim, task or steps that cannot
+// be read are an error, and PlanLeg refuses on it under G4.
+// PIN: TestReleaseMatrix
+// PIN: TestPlanGolden
+// PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
+func (e *Engine) offerFacts(act *releaseAct, ll *legLoad) (release.OfferFacts, error) {
+	if !ll.snap.Loaded.Has(release.NeedKind) {
+		return release.OfferFacts{}, fmt.Errorf("order %d: its offer read before its claim", ll.order.ID)
+	}
+	if ll.claimErr != nil {
+		return release.OfferFacts{}, ll.claimErr
+	}
+	f := service.SeatOfferFacts(ll.toClaim, ll.runtime)
+	co, err := e.changeoverLeg(ll)
+	if err != nil || !co {
+		return f, err
+	}
+	f.Changeover = true
+	if f.Lifts, f.SetsDown, err = e.lineRelease(act, ll.order, ll.node); err != nil {
+		return f, fmt.Errorf("order %d: read its steps: %w", ll.order.ID, err)
+	}
+	return f, nil
+}
+
+// changeoverLeg is the offer's changeover fact (offerFacts): an active
+// changeover's task names the order, under either pointer, in any situation
+// but unchanged. A task that cannot be read is returned as an error.
+func (e *Engine) changeoverLeg(ll *legLoad) (bool, error) {
+	task, state, err := e.db.FindChangeoverNodeTaskByOrderID(ll.order.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("order %d: read its changeover task: %w", ll.order.ID, err)
+	}
+	return !state.IsTerminal() && task.Situation != string(SituationUnchanged), nil
+}
+
+// ── Door 3's load ─────────────────────────────────────────────────────────
 
 // materialLoad is the Material page's load.
 type materialLoad struct {
-	snap     release.Material
-	nodeID   int64
-	fallback *processes.NodeClaim
-	node     *processes.Node
-	runtime  *processes.RuntimeState
-	claim    *processes.NodeClaim
+	snap    release.Material
+	nodeID  int64
+	node    *processes.Node
+	runtime *processes.RuntimeState
+	claim   *processes.NodeClaim
 }
 
 func (e *Engine) loadMaterial(act *releaseAct, ml *materialLoad, need release.Need) {
@@ -1030,9 +1078,6 @@ func (e *Engine) loadMaterial(act *releaseAct, ml *materialLoad, need release.Ne
 		}
 		ml.node, ml.runtime = node, runtime
 		s.NodeName = node.Name
-		if claim == nil {
-			claim = ml.fallback
-		}
 		ml.claim = claim
 		if claim != nil {
 			s.ClaimResolved, s.OutboundDest = true, claim.OutboundDestination

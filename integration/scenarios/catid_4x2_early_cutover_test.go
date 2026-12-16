@@ -38,7 +38,7 @@ func TestCatid4x2_S3_EarlyCutover(t *testing.T) {
 			runBefore := c.counted()
 			pre := map[int]int64{}
 			for _, i := range []int{3, 4} {
-				pre[i] = c.loggedAt(c.holds(), i)
+				pre[i] = c.loggedAt(c.lines(), i)
 			}
 			testutil.MustNoErr(t, c.edge.Engine.SetProcessActiveStyle(c.processID, &c.alt), "Mark as running")
 			c.cycle(w6Depth) // the run-out: RUN's part, ALT running
@@ -60,10 +60,10 @@ func TestCatid4x2_S3_EarlyCutover(t *testing.T) {
 				// before the monitor confirmed 1002 (the tag still read 1001): at
 				// the mirror positions, where ALT's carts stand, they are logged,
 				// and ALT's carts draw ALT's counts alone.
-				h := c.holds()
+				ls := c.lines()
 				for _, i := range []int{3, 4} {
 					tn := c.cart(i)
-					drew, logged := w6Full-c.count(tn), c.loggedAt(h, i)-pre[i]
+					drew, logged := w6Full-c.count(tn), c.loggedAt(ls, i)-pre[i]
 					if drew > c.counts(tn) || drew+logged != c.counts(tn)+w6Depth {
 						t.Fatalf("%s: the new cart %s drew %d and %d were logged since the landing, against %d of its part "+
 							"counted and the run-out of %d: it is never pre-paid, and every count is a cart's or the ledger's",

@@ -9,6 +9,7 @@
 //	                                    allow; -ci skips only the local cert gate
 //	-plan                               print what a cut would be, change nothing (Plan.Line first)
 //	-check-changelog                    the guard scripts/check-changelog.sh runs (CheckChangelog)
+//	-check-floor                        the guard scripts/check-release-floor.sh runs (CheckReleaseFloor)
 //	-notes vX.Y.Z                       print that version's CHANGELOG.md section body (Notes)
 //
 // A cut's refusals are Release.Run's. Exit 0 = done, 1 = a refusal or a
@@ -18,6 +19,7 @@
 //	go run ./scripts/release -root .. -ci
 //	go run ./scripts/release -root .. -plan
 //	go run ./scripts/release -root .. -check-changelog
+//	go run ./scripts/release -root .. -check-floor
 //	go run ./scripts/release -root .. -notes v0.1.1
 package main
 
@@ -35,20 +37,21 @@ func main() {
 	ci := flag.Bool("ci", false, "cut without running the local cert gate (the workflow's gate jobs ran on this sha)")
 	plan := flag.Bool("plan", false, "print what a cut would be and change nothing")
 	check := flag.Bool("check-changelog", false, "hold `## Unreleased` to the release format")
+	floor := flag.Bool("check-floor", false, "hold the cut a release would make now to the peer floors")
 	notes := flag.String("notes", "", "print this version's CHANGELOG.md section body")
 	flag.Parse()
 
 	set := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	modes := 0
-	for _, m := range []string{"plan", "check-changelog", "notes"} {
+	for _, m := range []string{"plan", "check-changelog", "check-floor", "notes"} {
 		if set[m] {
 			modes++
 		}
 	}
 	cutFlags := set["version"] || set["title"] || set["ci"]
 	if modes > 1 || (modes == 1 && cutFlags) || flag.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "usage: release [-root DIR] ([-version vX.Y.Z] [-title T] [-ci] | -plan | -check-changelog | -notes vX.Y.Z)")
+		fmt.Fprintln(os.Stderr, "usage: release [-root DIR] ([-version vX.Y.Z] [-title T] [-ci] | -plan | -check-changelog | -check-floor | -notes vX.Y.Z)")
 		os.Exit(2)
 	}
 
@@ -73,6 +76,15 @@ func main() {
 			os.Exit(2)
 		}
 		if !r.Print(os.Stdout) {
+			os.Exit(1)
+		}
+	case *floor:
+		r, err := CheckReleaseFloor(*root, PeerFloors)
+		if err != nil {
+			fmt.Fprintf(os.Stdout, "FAIL release-floor  cannot read the tree: %v\n", err)
+			os.Exit(2)
+		}
+		if !r.Print(os.Stdout, PeerFloors) {
 			os.Exit(1)
 		}
 	case set["notes"]:

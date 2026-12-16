@@ -20,49 +20,49 @@ import (
 // and occupancy rows are written unconditionally. docs/lanes.md, "The gate —
 // where an order waits".
 
-// laneGateReservedBy tags the mouth rows the gate writes. A demand's source
-// hold has the dig mode, so this tag is what separates a demand that owns the
-// lane it sources from and a reshuffle excavating one
-// (reservations.IsExcavation).
+// laneGateReservedBy tags the mouth row the gate writes: an order's shared
+// source hold (outbound) on the lane it picks from, a pull's and an in-lane
+// move's alike. The tag is what separates an order holding the lane it sources
+// from and a reshuffle excavating one (reservations.IsExcavation).
 const laneGateReservedBy = reservations.BySourceLock
 
-// laneWaitPoints returns every point this lane's robots may dwell at, and
-// whether they came from the lane's own legacy key: the lane's lane_gate_point
-// if set (a set of one, logged as legacy), otherwise the group's
-// group_wait_points, otherwise none (an unmarked lane, which the store refuses
-// and gateTargetForLane reports). It reads and never refuses: a duplicate
+// laneWaitPoints returns every point this lane's robots may dwell at: its
+// group's group_wait_points, or none (an unmarked lane, which the store refuses
+// and gateTargetForLane reports). A lane has no point of its own
+// (PIN: TestLaneWaitPoints_ALanesOwnPoint). It reads and never refuses: a duplicate
 // point is caught where a person writes it (the seeder, the UI save) and by
 // the startup census, not on the dispatch hot path, where refusing would
 // strand every robot standing at that point.
-func (d *Dispatcher) laneWaitPoints(lane *nodes.Node) ([]string, bool) {
-	if lane == nil {
-		return nil, false
+func (d *Dispatcher) laneWaitPoints(lane *nodes.Node) []string {
+	if lane == nil || lane.ParentID == nil {
+		return nil
 	}
-	if legacy := d.db.GetNodeProperty(lane.ID, PropLaneGatePoint); legacy != "" {
-		return []string{legacy}, true
-	}
-	if lane.ParentID == nil {
-		return nil, false
-	}
-	return ParseWaitPoints(d.db.GetNodeProperty(*lane.ParentID, PropGroupWaitPoints)), false
+	return ParseWaitPoints(d.db.GetNodeProperty(*lane.ParentID, PropGroupWaitPoints))
 }
 
-// laneHold is a (lane, mode) an order must hold to work that lane: the full
-// lane lock (ModeDig) on the lane it picks from. A demand that resolves onto a
-// bin owns that lane until the bin leaves by its mover, so a store is refused
-// the lane before it places a bin in front of that target, rather than a dig
-// being paid for afterwards. The destination takes no hold: the gate's tail
-// append and its occupancy row serialize entry.
+// laneHold is a (lane, mode) an order must hold to work that lane: its source
+// hold, outbound, shared by the orders sourcing from the lane, held until its
+// bin leaves by its mover (an in-lane move's until its set-down:
+// HandleTransitForLaneGate). It refuses a dig while its holder is inside or on
+// its way; an excavation passes it while the holder waits at the mark
+// (digLaneTake). A store waits at the gate while any order holds it (admitLane's
+// sourceHolder arm) and is kept out of the slots in front of a pulled cart by
+// the burial guard (nodes.storeBurialSQL). The destination takes no hold: the
+// gate's tail append and its occupancy row serialize entry.
 type laneHold struct {
 	laneID int64
 	mode   reservations.Mode
 }
 
 // resolveOrderLaneHolds computes the mouth hold a plain order takes at
-// dispatch: the full lane lock on the lane it picks from (see laneHold). A
+// dispatch on the lane it picks from (see laneHold): outbound, whatever the
+// destination, so an in-lane move takes a pull's hold, waits at the spot and
+// enters through the gate; its robot counted inside from lift to set-down is
+// HandleTransitForLaneGate's. It reads no row beyond the source's lane. A
 // source that is not a direct lane slot (LaneOf == nil) contributes no hold.
 // There is no destination hold: every lane has a mark, so a plain order bound
 // for a lane stops at the mark with its slot not chosen yet.
+// PIN: TestLaneGate_ResolveHolds_EveryOrderSharesItsSourceLane
 func (d *Dispatcher) resolveOrderLaneHolds(sourceNode *nodes.Node) ([]laneHold, error) {
 	if sourceNode == nil {
 		return nil, nil
@@ -74,7 +74,7 @@ func (d *Dispatcher) resolveOrderLaneHolds(sourceNode *nodes.Node) ([]laneHold, 
 	if lane == nil || lane.ParentID == nil {
 		return nil, nil // not a lane slot, or a lane with no group: no hold
 	}
-	return []laneHold{{laneID: lane.ID, mode: reservations.ModeDig}}, nil
+	return []laneHold{{laneID: lane.ID, mode: reservations.ModeOutbound}}, nil
 }
 
 // LaneRevisitError is the tripwire on a plan shape nothing builds: a pickup in
@@ -197,22 +197,18 @@ func (d *Dispatcher) acquireOrderLanes(orderID int64, holds []laneHold) laneAdmi
 		byMode[h.mode] = append(byMode[h.mode], h.laneID)
 	}
 	// The acquire is taken for the order itself: a demand that re-enters
-	// already holds this lane in ModeDig and must not refuse its own lock, and
-	// a weaker row it holds upgrades (admitMouth's admitUpgrade). laneOwnerFor,
-	// so a compound leg asks as its parent.
+	// already holds this lane and must not refuse its own hold, a weaker row it
+	// holds upgrades to its own dig (admitMouth's admitUpgrade), and its own
+	// dig covers a weaker ask. laneOwnerFor, so a compound leg asks as its
+	// parent.
 	owner, _ := d.laneOwnerFor(orderID)
 	asker := reservations.AskerFor(orderID, owner)
 	for mode, lanes := range byMode {
-		// The mark exemption applies to every ModeDig acquire: a holder
-		// standing at this lane's group's wait points does not refuse it, since
-		// the corridor does not care whether the asker is an excavation or a
-		// plain retrieve. Computed for the dig-mode lanes only, per lane.
-		// PIN: TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder
-		var staged reservations.StagedOutsideByLane
-		if mode == reservations.ModeDig {
-			staged = stagedAtMarkByLane(d.db, lanes...)
-		}
-		if aErr := reservations.AcquireLanesFor(d.db.DB, orderID, mode, asker, staged, laneGateReservedBy, lanes...); aErr != nil {
+		// No staged set: an order's own hold (resolveOrderLaneHolds) is the
+		// shared outbound row, which a holder at the spot shares, and the mark
+		// exemption is only ever an excavation's (digLaneTake).
+		// PIN: TestDigMarkExemption_AnInLaneMoveSharesAMarkHoldersRow
+		if aErr := reservations.AcquireLanesFor(d.db.DB, orderID, mode, asker, nil, laneGateReservedBy, lanes...); aErr != nil {
 			if errors.Is(aErr, reservations.ErrReservationConflict) {
 				// Roll back any holds taken for an earlier mode so the acquire is
 				// all-or-nothing across the order's lanes. The freed lanes are
@@ -336,47 +332,39 @@ type laneHoldRead struct {
 // classifyLaneHoldCause turns those reads into the engineer-facing cause.
 // Pure, so the failed-read arm can be handed a failure directly. Precedence:
 //
-//	a readable excavation     -> lane-held-dig        (definite, and it wins)
-//	otherwise any failed read -> lane-held-unreadable (one cannot be ruled out)
-//	otherwise a source lock   -> lane-held-source     (definite)
-//	otherwise                 -> lane-held-traffic    (definite)
+//	a readable foreign dig row -> lane-held-dig        (definite, and it wins)
+//	otherwise any failed read  -> lane-held-unreadable (one cannot be ruled out)
+//	otherwise                  -> lane-held-traffic    (definite)
 //
-// The kind comes off reserved_by (reservations.IsExcavation). It only labels a
-// refusal admission already made, but a dig stall and a traffic stall are
-// investigated differently.
+// The hold asked is an order's shared outbound row (resolveOrderLaneHolds),
+// which another order's outbound row shares, so a dig row is what refuses it,
+// and only an excavation writes one. It only labels a refusal the acquire
+// already made, but a dig stall and a traffic stall are investigated
+// differently.
+// PIN: TestClassifyLaneHoldCause_AForeignDigRowIsADig
 func classifyLaneHoldCause(orderID int64, reads []laneHoldRead) QueueCause {
 	unreadable := false
-	sourceLocked := false
 	for _, r := range reads {
 		if r.err != nil {
 			unreadable = true
 			continue
 		}
 		for _, row := range r.rows {
-			if row.OrderID == orderID || row.Mode != reservations.ModeDig {
-				continue
-			}
-			if reservations.IsExcavation(row.ReservedBy) {
+			if row.OrderID != orderID && row.Mode == reservations.ModeDig {
 				return CauseLaneHeldDig
 			}
-			// A dig-mode row that is not an excavation is a source lock.
-			// Recorded rather than returned: an excavation on a later lane is
-			// the stronger fact and still wins.
-			sourceLocked = true
 		}
 	}
 	if unreadable {
 		return CauseLaneHeldUnreadable
 	}
-	if sourceLocked {
-		return CauseLaneHeldSource
-	}
 	return CauseLaneHeldTraffic
 }
 
 // causeForLaneHolds classifies a lane conflict for the engineer-facing queue
-// cause. The operator sees the same "Waiting for a slot at ‹lane›" in every
-// case; this is the tag underneath it.
+// cause. The operator's sentence is the same in every case (a hand's lane leg:
+// "Waiting for lane ‹lane› — another order is using it", HandRefusal.ParkParams);
+// this is the tag underneath it.
 func (d *Dispatcher) causeForLaneHolds(orderID int64, holds []laneHold) QueueCause {
 	reads := make([]laneHoldRead, 0, len(holds))
 	for _, h := range holds {
@@ -393,13 +381,14 @@ func (d *Dispatcher) causeForLaneHolds(orderID int64, holds []laneHold) QueueCau
 // ownsDig reports whether an order may pass a dig hold on a lane: it is the
 // dig's owner or a leg of that dig (digAsker routes a leg to its parent). The
 // owner arm admits a dig owner re-entering the lane its own dig holds; refusing
-// it would be a wedge.
-// PIN: TestAcquireLanesForOrder_OwnDigAdmitsTheDigOwner
-// A gate-staged digger would be released into its own dig by the owner arm;
-// that is unreachable while both planners divert a buried retrieve to
-// reshuffling before it reaches the fleet. Should a digger ever be given a
-// pre-position, the exemption needs scoping. One spelling across admission and
+// it would be a wedge. A gate-staged order is one: it summons its own dig at its
+// mark and keeps staged and the lane (createCompoundOrder); the pass leaves it
+// there while a leg is live (hasOpenDigChapter); once none is, the chapter's
+// close runs the group's pass, which sends its tail into the lane its dig still
+// holds through this arm (gateEntryVerdict), and the lane is decided after
+// (maybeReleaseDigOnLastBlockerOut). One spelling across admission and
 // sourcing: store/reservations/dig_exclusion.go.
+// PIN: TestAcquireLanesForOrder_OwnDigAdmitsTheDigOwner
 func (d *Dispatcher) ownsDig(orderID, digOwner int64) bool {
 	return !d.digAsker(orderID).ExcludedBy(digOwner)
 }
@@ -544,11 +533,13 @@ func (d *Dispatcher) laneOwnerFor(orderID int64) (int64, bool) {
 // HandleTransitForLaneGate releases the owner's mouth hold and the order's
 // occupancy on the lane a picked bin just left (EventBinEnteredTransit, routed
 // to the compound parent for a child). A no-op when the from-node is not a lane
-// or no rows are held. It releases while the robot is still driving out, so a
-// second order may be admitted into a lane the first is leaving: the deliberate
-// trade against a corridor held until a drop that can be twenty minutes away.
-// If two robots are ever seen in one lane, the fix is a real exit marker, not
-// moving the release back to the drop. Per lane, not per order.
+// or no rows are held, and when the order sets its bin down next in the same
+// lane (liftStaysInLane): that lift is not an exit. It releases while the robot
+// is still driving out, so a second order may be admitted into a lane the first
+// is leaving: the deliberate trade against a corridor held until a drop that can
+// be twenty minutes away. If two robots are ever seen in one lane, the fix is a
+// real exit marker, not moving the release back to the drop. Per lane, not per
+// order.
 // PIN: TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops
 func (d *Dispatcher) HandleTransitForLaneGate(orderID, fromNodeID int64) {
 	if fromNodeID == 0 {
@@ -557,6 +548,16 @@ func (d *Dispatcher) HandleTransitForLaneGate(orderID, fromNodeID int64) {
 	owner, _ := d.laneOwnerFor(orderID)
 	node, err := d.db.GetNode(fromNodeID)
 	if err != nil || node == nil {
+		return
+	}
+	// A LIFT IS NOT AN EXIT for an in-lane move (liftStaysInLane): its robot
+	// carries the cart inside the lane, so both rows stay until its set-down
+	// (handleStoreBlockCompleted) or its end (TerminalizeOrder). The source row
+	// keeps a dig out meanwhile, the occupancy row every other robot.
+	// PIN: TestInLaneMove_TheRobotIsInsideFromItsLiftToItsSetDown
+	if lane, staysIn := d.liftStaysInLane(orderID, node); staysIn {
+		d.dbg("lane gate: order %d lifted in lane %s and sets down in it next — still inside, its rows "+
+			"kept until that set-down", orderID, lane.Name)
 		return
 	}
 	if err := d.releaseOrderLaneFor(owner, node); err != nil {
@@ -616,12 +617,11 @@ func (d *Dispatcher) releaseOccupancyForExitFromLane(orderID int64, lane *nodes.
 }
 
 // holdsOccupancyThroughDwell reports whether this order is currently DWELLING in
-// laneID — parked at an outbound wait that names it.
-//
-// It reads the order's own durable plan, which is the same source every other
-// dwell decision reads (IsGateStaged, the candidate walk, the floor). A leg that
-// has already been released has indexed past its wait, so this goes false at the
-// moment the append lands, which is exactly when the release becomes correct.
+// laneID: parked at a wait that stands inside it (dwellsInItsLane, the predicate
+// the candidate walk reads). A tail bound for an append the fleet refused leaves
+// it dwelling; an append that landed has indexed past the wait, so this goes
+// false exactly when the release becomes correct. A read that does not answer
+// answers true: the row is kept, as for a bin that cannot be read.
 func (d *Dispatcher) holdsOccupancyThroughDwell(orderID, laneID int64) bool {
 	order, err := d.db.GetOrder(orderID)
 	if err != nil || order == nil || !IsGateStaged(order) {
@@ -631,11 +631,69 @@ func (d *Dispatcher) holdsOccupancyThroughDwell(orderID, laneID int64) bool {
 	if json.Unmarshal([]byte(order.StepsJSON), &steps) != nil {
 		return false
 	}
-	if !waitGatesAnAppend(steps, order.WaitIndex) {
+	if w, ok := waitAt(steps, order.WaitIndex); !ok || w.WaitLane != laneID {
 		return false
 	}
-	w, ok := waitAt(steps, order.WaitIndex)
-	return ok && w.WaitLane == laneID
+	_, dwells, dErr := d.dwellsInItsLane(steps, order.WaitIndex)
+	if dErr != nil {
+		log.Printf("lane occupancy: order %d: %v — kept as dwelling in lane %d", orderID, dErr, laneID)
+		return true
+	}
+	return dwells
+}
+
+// liftStaysInLane reports whether order's lift at node leaves it inside node's
+// lane: the first set-down its plan makes after that lift is in the same lane
+// (an in-lane move, or a relay parking its cart in the lane it lifted from).
+// The lift is the first pickup at node in the segment being driven, after the
+// last wait it passed. An order or a plan that cannot be read answers no, the
+// lift's release as before; a step whose node or lane cannot be read answers
+// yes: the rows are kept until the order's set-down or end, as a dweller's are
+// (holdsOccupancyThroughDwell).
+func (d *Dispatcher) liftStaysInLane(orderID int64, node *nodes.Node) (*nodes.Node, bool) {
+	lane, err := d.db.LaneOf(node)
+	if err != nil || lane == nil {
+		return nil, false
+	}
+	order, err := d.db.GetOrder(orderID)
+	if err != nil || order == nil {
+		return lane, false
+	}
+	steps, ok := decodeSteps(order.StepsJSON)
+	if !ok {
+		return lane, false
+	}
+	lifted := false
+	for _, s := range steps[waitPosition(steps, order.WaitIndex-1)+1:] {
+		switch {
+		case !lifted && s.Action == protocol.ActionPickup:
+			at, err := d.db.GetNodeByDotName(s.Node)
+			if err != nil {
+				log.Printf("lane gate: order %d: pickup %q unreadable (%v) — kept inside lane %s",
+					orderID, s.Node, err, lane.Name)
+				return lane, true
+			}
+			lifted = at != nil && at.ID == node.ID
+		case lifted && s.Action == protocol.ActionDropoff:
+			at, err := d.db.GetNodeByDotName(s.Node)
+			if err != nil {
+				log.Printf("lane gate: order %d: set-down %q unreadable (%v) — kept inside lane %s",
+					orderID, s.Node, err, lane.Name)
+				return lane, true
+			}
+			if at == nil {
+				return lane, false
+			}
+			dropLane, err := d.db.LaneOf(at)
+			if err != nil {
+				log.Printf("lane gate: order %d: lane of set-down %q unreadable (%v) — kept inside lane %s",
+					orderID, s.Node, err, lane.Name)
+				return lane, true
+			}
+			return lane, dropLane != nil && dropLane.ID == lane.ID
+		}
+	}
+	return lane, false
 }
 
 // ReleaseInboundLaneForOrder releases the owner's mouth hold on the lane an

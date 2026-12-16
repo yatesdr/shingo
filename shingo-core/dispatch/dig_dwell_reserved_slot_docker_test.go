@@ -277,7 +277,7 @@ func TestDwell_TwoDwellersRacingForOneSlotBindTwo(t *testing.T) {
 				d.HandleTransitForLaneGate(legB.ID, *bin.NodeID)
 			}
 		}
-		if _, _, err := d.releaseDwellingDigLeg(legB, g.dugB); err != nil {
+		if _, _, err := d.releaseDwellingDigLeg(mustClaim(t, d, legB), g.dugB); err != nil {
 			t.Fatalf("release dweller B: %v", err)
 		}
 		fresh, err := db.GetOrder(legB.ID)

@@ -2,72 +2,39 @@ package protocol
 
 import "time"
 
-// peer_floor_wire_test.go holds the bodies a v0.19.0 Core and Edge encode, for
-// each message carrying a key that release keeps for an older peer:
+// peer_floor_wire_test.go holds the bodies a v0.19.0 Core encodes (FloorCore),
+// for each message carrying a key that release keeps for an older peer:
 // testdata/peerwire/v0.19.0 holds the release's bytes (its gen.go runs inside
 // the tag's tree), and the TestPeerWire_* tests (peer_wire_test.go) run them
-// both ways. A key in a case's deletable list may differ, since no v0.19.0
-// reader uses it beside the rest of that release's body (the semantic half is
-// TestFloorWire_* in shingo-edge/engine and shingo-core/messaging); any other
-// key stays. Three stay for a v0.19.0 peer alone: EdgeRegistered.station_id
-// and EdgeHeartbeatAck.station_id, which that Edge logs, and
-// OrderDelivered.landing_sent, without which that Edge binds from order.delivered.
+// both ways. A key in a case's deletable list may differ, since no reader at
+// the floor uses it beside the rest of that release's body (the semantic half
+// is TestFloorWire_* in shingo-edge/engine and shingo-core/messaging); any
+// other key stays. The v0.19.0 Edge's cases went when FloorEdge passed it
+// (v0.23.0), with the keys kept for that Edge alone: EdgeRegistered's and
+// EdgeHeartbeatAck's station_id, and OrderDelivered.landing_sent.
 
-// peerFloorWireCases are the v0.19.0 cases.
+// peerFloorWireCases are the v0.19.0 Core's cases.
 func peerFloorWireCases() []peerWireCase {
-	const core, edge = "the v0.19.0 Core", "the v0.19.0 Edge"
+	const core = "the v0.19.0 Core"
 	return []peerWireCase{
-		{"v0.19.0/EdgeRegister", edge, []string{"station_id"},
-			func() any { return &EdgeRegister{} }, func() any { return &floorEdgeRegister{} }, nil},
-		{"v0.19.0/EdgeHeartbeat", edge, []string{"station_id"},
-			func() any { return &EdgeHeartbeat{} }, func() any { return &floorEdgeHeartbeat{} }, nil},
-		{"v0.19.0/RobotWatch", edge, []string{"station_id"},
-			func() any { return &RobotWatch{} }, func() any { return &floorRobotWatch{} }, nil},
-		{"v0.19.0/LinesideLevelReport", edge, []string{"station"},
-			func() any { return &LinesideLevelReport{} }, func() any { return &peerLinesideLevelReport{} }, nil},
-		{"v0.19.0/EdgeRegistered", core, nil,
+		{"v0.19.0/EdgeRegistered", core, []string{"station_id"},
 			func() any { return &EdgeRegistered{} }, func() any { return &peerEdgeRegistered{} }, nil},
-		{"v0.19.0/EdgeHeartbeatAck", core, []string{"claims", "bin_watch"},
-			func() any { return &EdgeHeartbeatAck{} }, func() any { return &floorEdgeHeartbeatAck{} }, nil},
-		{"v0.19.0/OrderDelivered", core, []string{"staged_expire_at", "uop_remaining", "delta_epoch", "bin_payload_code"},
+		{"v0.19.0/EdgeHeartbeatAck", core, []string{"station_id", "claims", "bin_watch"},
+			func() any { return &EdgeHeartbeatAck{} }, func() any { return &floorEdgeHeartbeatAck{} },
+			map[string]string{"log": `{"capability":"station-log/1","era":2,"applied":0,"eras":[{"era":1,"applied":30}]}`}},
+		{"v0.19.0/OrderDelivered", core, []string{"staged_expire_at", "uop_remaining", "delta_epoch", "bin_payload_code",
+			"landing_sent"},
 			func() any { return &OrderDelivered{} }, func() any { return &floorOrderDelivered{} }, nil},
+		// The declaration's row (log_era, log_id): an Edge that predates it
+		// decodes this release's type or one with a subset of its keys (the
+		// v0.23.1 Edge's, the floor Edge's base), and ignores the row.
 		{"v0.19.0/UOPAdjustment", core, []string{"bound", "adjusted_at"},
-			func() any { return &UOPAdjustment{} }, func() any { return &floorUOPAdjustment{} }, nil},
+			func() any { return &UOPAdjustment{} }, func() any { return &floorUOPAdjustment{} },
+			map[string]string{"log_era": "2", "log_id": "41"}},
 	}
 }
 
 // ── The types as v0.19.0 declares them ────────────────────────────────────
-
-type floorCellProcessBinding struct {
-	ProcessID int64  `json:"process_id"`
-	StyleID   int64  `json:"style_id"`
-	PLCName   string `json:"plc_name"`
-	TagName   string `json:"tag_name"`
-}
-
-type floorCellCatalogEntry struct {
-	CellLabel string                    `json:"cell_label"`
-	Processes []floorCellProcessBinding `json:"processes"`
-}
-
-type floorEdgeRegister struct {
-	StationID     string                  `json:"station_id"`
-	Hostname      string                  `json:"hostname"`
-	Instance      string                  `json:"instance,omitempty"`
-	Version       string                  `json:"version"`
-	Timezone      string                  `json:"timezone,omitempty"`
-	SchemaVersion int                     `json:"schema_version,omitempty"`
-	Catalog       []floorCellCatalogEntry `json:"catalog,omitempty"`
-}
-
-type floorEdgeHeartbeat struct {
-	StationID             string            `json:"station_id"`
-	Timezone              string            `json:"timezone,omitempty"`
-	TickPending           *int64            `json:"tick_pending,omitempty"`
-	TickOldestUnsentAgeMS *int64            `json:"tick_oldest_unsent_age_ms,omitempty"`
-	Feeds                 map[string]string `json:"feeds"`
-	Owned                 map[string]string `json:"owned"`
-}
 
 type floorOwnedAnswer struct {
 	Digest  string            `json:"digest"`
@@ -85,11 +52,6 @@ type floorEdgeHeartbeatAck struct {
 	BinWatch       *string                     `json:"bin_watch,omitempty"`
 	Asks           []string                    `json:"asks,omitempty"`
 	EphemeralTopic string                      `json:"ephemeral_topic,omitempty"`
-}
-
-type floorRobotWatch struct {
-	StationID  string   `json:"station_id"`
-	OrderUUIDs []string `json:"order_uuids"`
 }
 
 type floorOrderDelivered struct {

@@ -87,7 +87,7 @@ func TestApplyIngestManifest_ZeroIsEmptyNegativeRefused(t *testing.T) {
 			}
 			return r
 		}
-		lerr := d.lifecycle.ApplyIngestManifest(req(-5))
+		lerr := d.lifecycle.ApplyIngestManifest("", req(-5))
 		if lerr == nil || lerr.Code != "invalid_quantity" {
 			t.Fatalf("lines=%v: a negative ingest = %+v, want invalid_quantity", lines, lerr)
 		}
@@ -96,7 +96,7 @@ func TestApplyIngestManifest_ZeroIsEmptyNegativeRefused(t *testing.T) {
 		if got.PayloadCode != "" || got.UOPRemaining != 0 {
 			t.Errorf("lines=%v: a refused ingest wrote the bin: payload %q uop %d", lines, got.PayloadCode, got.UOPRemaining)
 		}
-		if lerr := d.lifecycle.ApplyIngestManifest(req(0)); lerr != nil {
+		if lerr := d.lifecycle.ApplyIngestManifest("", req(0)); lerr != nil {
 			t.Fatalf("lines=%v: a 0 ingest: %+v", lines, lerr)
 		}
 		got, err = d.db.GetBin(bin.ID)
@@ -177,7 +177,7 @@ func TestS1bIngest_ABinKeepsThePartItWasCountedAs(t *testing.T) {
 }
 
 // s1bLift is the robot's pickup off the press (bins.LiftToTransitTx): a seat
-// lift, which ends the bin's generation and stamps lifted_at.
+// lift, which ends no generation.
 func s1bLift(t *testing.T, d *Dispatcher, binID int64) {
 	t.Helper()
 	transit, err := d.db.GetNodeByName(domain.TransitNodeName)
@@ -185,7 +185,7 @@ func s1bLift(t *testing.T, d *Dispatcher, binID int64) {
 	tx, err := d.db.Begin()
 	testutil.MustNoErr(t, err, "begin lift")
 	defer func() { _ = tx.Rollback() }()
-	_, err = d.db.LiftBinToTransitTx(tx, binID, transit.ID, "", time.Now().UTC())
+	_, err = d.db.LiftBinToTransitTx(tx, binID, transit.ID, time.Now().UTC())
 	testutil.MustNoErr(t, err, "lift")
 	testutil.MustNoErr(t, tx.Commit(), "commit lift")
 }
@@ -203,11 +203,10 @@ func s1bPlace(t *testing.T, d *Dispatcher, binID int64, name string) {
 	testutil.MustNoErr(t, tx.Commit(), "commit place")
 }
 
-// An ingest one generation behind applies only when the lift was the bin's latest
-// bump: the robot lifted the finished bin off the press and set it down before the
-// release's ingest reached Core, so it counts the life the lift closed. After a
-// reset there, the same ingest is a reset's generation behind, and is refused.
-func TestS1bIngest_OneGenerationBehindAppliesOnlyWhenTheLiftWasTheLastBump(t *testing.T) {
+// An ingest that reaches Core after the robot lifted the finished bin off the
+// press and set it down applies: the lift ends no generation, so the ingest is
+// at the bin's. After a reset there, an ingest a generation behind is refused.
+func TestS1bIngest_AnIngestAfterTheLiftAppliesAndOneAGenerationBehindIsRefused(t *testing.T) {
 	t.Parallel()
 	d, bin, bp := s1bIngestFixture(t)
 	s1bLift(t, d, bin.ID)
@@ -222,7 +221,7 @@ func TestS1bIngest_OneGenerationBehindAppliesOnlyWhenTheLiftWasTheLastBump(t *te
 		t.Errorf("an ingest after the lift and the landing: uop=%d confirmed=%v, want 31 true", got.UOPRemaining, got.ManifestConfirmed)
 	}
 
-	_, err = d.db.Exec(`UPDATE bins SET delta_epoch=delta_epoch+1, lifted_at=NULL WHERE id=$1`, bin.ID)
+	_, err = d.db.Exec(`UPDATE bins SET delta_epoch=delta_epoch+1 WHERE id=$1`, bin.ID)
 	testutil.MustNoErr(t, err, "a reset (the bump bumpEpochRaw runs)")
 	reset, err := d.db.GetBin(bin.ID)
 	testutil.MustNoErr(t, err, "read bin")

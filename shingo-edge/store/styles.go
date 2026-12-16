@@ -45,9 +45,10 @@ func (db *DB) DeleteStyle(id int64) error {
 	return processes.DeleteStyle(db.DB, id)
 }
 
-// RestoreStyle un-retires a style by id.
-func (db *DB) RestoreStyle(id int64) error {
-	return processes.RestoreStyle(db.DB, id)
+// RestoreStyle un-retires a style by id, refused when a claim of it names a
+// node another station claims (processes.RestoreStyle).
+func (db *DB) RestoreStyle(kinds domain.CoreNodeKinds, id int64) error {
+	return processes.RestoreStyle(db.DB, kinds, id)
 }
 
 // StyleDeleteImpact counts every row a HARD delete of this style would destroy,

@@ -295,7 +295,6 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			// Process node operations (material request, release, produce, bin ops)
 			r.Post("/process-nodes/{id}/request", h.apiRequestNodeMaterial)
 			r.Post("/process-nodes/{id}/release-empty", h.apiReleaseNodeEmpty)
-			r.Post("/process-nodes/{id}/release-partial", h.apiReleaseNodePartial)
 			r.Post("/process-nodes/{id}/release-staged", h.apiReleaseNodeStagedOrders)
 			r.Post("/process-nodes/{id}/keep-staged/resume", h.apiResumeKeepStaged)
 			r.Post("/process-nodes/{id}/send-back", h.apiSendBack)
@@ -491,9 +490,6 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 				r.Put("/styles/{id}", h.apiUpdateStyle)
 				// The health strip's one-click: a CATID joins a style's set.
 				r.Post("/processes/{id}/styles/{sid}/catid", h.apiAddStyleCATID)
-				// The holds ledger: Charge (mode=preview asks first), Write off.
-				r.Post("/catid-holds/{id}/charge", h.apiChargeCatidHold)
-				r.Post("/catid-holds/{id}/write-off", h.apiWriteOffCatidHold)
 				// The station counters, and the position a stroke is counted at.
 				r.Get("/processes/{id}/station-counters", h.apiListStationCounters)
 				r.Post("/processes/{id}/station-counters", h.apiCreateStationCounter)
@@ -603,9 +599,9 @@ func (h *Handlers) specChangeLoop() {
 		case <-h.specChangeCh:
 			// The coalescing window turns a burst of sequential edits (a
 			// preset applied to 40 parts is 40 saves) into one publish; the
-			// set alone absorbs only edits that overlap. It delays a single
-			// edit by the window: the consumer is Core's claims mirror, not
-			// a control loop.
+			// set alone absorbs only edits that overlap. It delays an edit by
+			// the window, and with it the seat repair of a seat the edit made
+			// (engine ClaimsSent); no control loop waits on it.
 			if !h.waitOutSpecChangeBurst() {
 				return
 			}

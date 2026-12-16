@@ -176,10 +176,10 @@ func steadyBase() map[Field]Need {
 }
 
 // noChoreography forbids the fields only a pairing mode or an unloader reads:
-// the paired position and its tool-change hold, reuse_compatible_bins,
-// refill_by (the index robot's flip) and auto-push. Modes that use some of
-// them override afterwards. A tool change's marks are not here: every line
-// mode a robot serves may mark its positions (the Edge's
+// the paired position and its tool-change hold, refill_by (the index robot's
+// flip) and auto-push, and reuse_compatible_bins, which no mode reads now.
+// Modes that use some of them override afterwards. A tool change's marks are
+// not here: every line mode a robot serves may mark its positions (the Edge's
 // domain.ToolChangePositions); the loader card and the retired simple refuse
 // them (toolChangeNone).
 func noChoreography(m map[Field]Need) {
@@ -247,10 +247,11 @@ func steadyRows() map[protocol.SwapMode]map[Field]Need {
 	pi[PairedCoreNode] = Required
 	pi[OutboundDestination] = Required
 	pi[AutoPush] = Forbidden
-	// The shortcut reuse_compatible_bins armed needs no opt-in now (the Edge
-	// engine's ApplyReuseCompatibleBinsShortcut). Unused, not Forbidden: a
-	// row that carries it keeps its value, as clearing a column at save would
-	// be a data change made by a UI decision.
+	// Nothing reads reuse_compatible_bins: a changeover plans a position
+	// keeping its part Unchanged without an opt-in (the Edge's
+	// domain.ChangeoverSituation). Unused, not Forbidden: a row that carries
+	// it keeps its value, as clearing a column at save would be a data change
+	// made by a UI decision.
 	pi[ReuseCompatibleBins] = Unused
 	pi[KeepStagedNode] = Used
 	rows[protocol.SwapModeTwoRobotPressIndex] = pi

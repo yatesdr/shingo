@@ -5,12 +5,13 @@ package store
 // don't need to change.
 
 import (
-	"fmt"
 	"time"
 
+	"shingocore/store/audit"
 	"shingocore/store/inventory"
 	"shingocore/store/orders"
 	"shingocore/store/sourceability"
+	"shingocore/store/stationlog"
 )
 
 func (db *DB) ListInventory() ([]inventory.Row, error) {
@@ -22,31 +23,6 @@ func (db *DB) ListInventory() ([]inventory.Row, error) {
 // /api/buckets endpoint and the Core Bins page render against.
 func (db *DB) ListLinesideBuckets() ([]inventory.BucketRow, error) {
 	return inventory.ListLinesideBuckets(db.DB)
-}
-
-// SumBinUOP returns the signed total of bins.uop_remaining across all
-// bin rows. Item 13 invariant probe; signed because the SME lock
-// allows bins to go negative (overpack). Empty table returns 0.
-func (db *DB) SumBinUOP() (int64, error) {
-	var sum int64
-	err := db.QueryRow(`SELECT COALESCE(SUM(uop_remaining), 0) FROM bins`).Scan(&sum)
-	if err != nil {
-		return 0, fmt.Errorf("sum bins.uop_remaining: %w", err)
-	}
-	return sum, nil
-}
-
-// SumLinesideBuckets returns the total of lineside_buckets.qty across the
-// ACTIVE piles, the ones on-hand counts; a stranded row is a count anomaly and
-// is left out, so the invariant's bucket term agrees with SystemUOPForPayload.
-// Always >= 0 by the schema's CHECK constraint.
-func (db *DB) SumLinesideBuckets() (int64, error) {
-	var sum int64
-	err := db.QueryRow(`SELECT COALESCE(SUM(qty), 0) FROM lineside_buckets WHERE state = 'active'`).Scan(&sum)
-	if err != nil {
-		return 0, fmt.Errorf("sum lineside_buckets.qty: %w", err)
-	}
-	return sum, nil
 }
 
 // LoopBindings lists every monitored binding with its cycles completed between
@@ -76,6 +52,57 @@ func (db *DB) LoopNodeRates(rateWindow time.Duration) (sourceability.NodeRates, 
 // table's On the way.
 func (db *DB) LoopLiveOrders() ([]inventory.LiveOrder, error) {
 	return inventory.LoopLiveOrders(db.DB)
+}
+
+// LoopNoCart reads, for each seat's node, the parts its station logged there
+// with no cart since Core's last cart word (stationlog.NoCartSince), for the
+// Lines table.
+func (db *DB) LoopNoCart(seats []stationlog.Seat) (map[string]int, error) {
+	return stationlog.NoCartSince(db.DB, seats)
+}
+
+// LoopFolds folds the carts' counts at once (stationlog.FoldCarts), for the
+// doubt line's marks and its parts not placed.
+func (db *DB) LoopFolds(carts []int64) (map[int64]stationlog.Folded, error) {
+	return stationlog.FoldCarts(db.DB, carts)
+}
+
+// LoopSeatDisagreements reads the seats whose station holds a cart Core does
+// not hold there, or none where Core holds one
+// (stationlog.OpenSeatDisagreements), for the doubt line.
+func (db *DB) LoopSeatDisagreements() ([]stationlog.SeatDisagreement, error) {
+	return stationlog.OpenSeatDisagreements(db.DB)
+}
+
+// LoopSeatParts reads the parts stations charged another cart at the seats
+// where Core held a bin, by that bin (stationlog.SeatParts), for the doubt
+// line's parts not placed.
+func (db *DB) LoopSeatParts() (map[int64]int, error) {
+	return stationlog.SeatParts(db.DB)
+}
+
+// LoopRestored reads the bins an era close of a station's log touched that no
+// person has counted since (stationlog.RestoredBins; a person's count is a
+// cycle count, audit.OpCycleCount, which only BinService's count doors write),
+// for the doubt line.
+func (db *DB) LoopRestored() ([]stationlog.RestoredBin, error) {
+	return stationlog.RestoredBins(db.DB, audit.OpCycleCount)
+}
+
+// LoopCatchUps reads the bins the station logs' catch-ups left in doubt
+// (stationlog.CatchUpBins), for the doubt line. A person confirms a bin by a
+// release at 0 (empty, or under its count), a count made at Core or at the
+// station's count door (cycle_count), or a release whose count the person
+// typed in place of the station's own: Core writes an override row when the
+// release's Count differs from its CountSuggested
+// (BinManifestService.AuditReleaseOverride).
+func (db *DB) LoopCatchUps() ([]stationlog.CatchUpBin, error) {
+	return stationlog.CatchUpBins(db.DB, stationlog.Confirmers{
+		Ops: []string{audit.OpReleasedEmpty, audit.OpReleasedEmptyFallback, audit.OpReleasedUnderpack,
+			audit.OpCycleCount, audit.OpCycleCountOverCapacity},
+		Typed:    []string{audit.OpReleasedPartial, audit.OpReleasedPartialFallback},
+		Override: audit.OpOperatorOverrideReleasePartial,
+	})
 }
 
 // LeadTimesByPayload is the calculator's input read for every payload at once.

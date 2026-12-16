@@ -14,6 +14,7 @@ import (
 
 	"shingo/protocol/lockcheck"
 	"shingoedge/internal/lockorder"
+	"shingoedge/simrig"
 	"shingoedge/store"
 )
 
@@ -22,14 +23,17 @@ import (
 // names every statement by its principal table and tags it by the part of the
 // Edge that sent it, and writes the running totals to edge-statements.tsv
 // beside the database every 30 s. It exists to answer "what does the Edge do
-// per PLC tick" in a sim pair. A production build opens the store unchanged
-// (sim_disabled.go) and cannot set the store's statement observer (its setter
-// is in store/query_count_observe_sim.go), so the Pi gets nothing added.
+// per PLC tick" in a sim pair. The counter's fault is the mid-poll kill rig's
+// (simrig.Default.Statement), which fails nothing unless a rig is armed. A
+// production build opens the store unchanged (sim_disabled.go) and cannot set
+// the store's statement observer (its setter is in
+// store/query_count_observe_sim.go), so the Pi gets nothing added.
 func openDatabase(path string) (*store.DB, error) {
 	db, counter, err := store.OpenCounting(path)
 	if err != nil {
 		return nil, err
 	}
+	counter.SetFault(simrig.Default.Statement)
 	obs := newStmtObserver()
 	store.SetStatementObserver(obs.observe)
 	out := filepath.Join(filepath.Dir(path), "edge-statements.tsv")

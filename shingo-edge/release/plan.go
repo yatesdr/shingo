@@ -64,7 +64,11 @@ type LegPlan struct {
 	Finalize         bool
 	SuppressManifest bool // the supply leg of a two-robot swap: its bin's manifest is left alone
 	U1               bool // a produce bin declared full: the unloader side-cycle
-	Logs             []Log
+	// CountNotApplied: the press stated a count this release does not take
+	// (its offer's TakesCount): the commit releases the leg with no count and
+	// writes this sentence in the order's history.
+	CountNotApplied string
+	Logs            []Log
 }
 
 // PlanLeg decides one leg's release. The gates run in this order, and each
@@ -73,7 +77,9 @@ type LegPlan struct {
 //	G4 the order reads               G1 Core will release it
 //	(no process node: a plain release)
 //	G4 the node reads                G5 the pull state reads
-//	G4 the runtime reads             G9 a changeover cart pulls nothing
+//	G4 the runtime reads             G4 the offer's facts read
+//	G9 a pull the offer does not make (the count it does not take is
+//	   released without it: CountNotApplied)
 //	(the arm: drop, no claim, produce, lineside)
 //	G4 the supply classification     G4 the departing-bin check
 //	G5 the flip
@@ -114,21 +120,36 @@ func PlanLeg(a Act, l Leg) LegPlan {
 	if !l.Loaded.Has(NeedKind) {
 		return LegPlan{Need: NeedKind}
 	}
-	if l.ChangeoverEvac && l.Pulled > 0 {
-		// The cutover freezes every bench pile (lineside_strand.go), so parts
-		// booked to the bench here are never counted again, while the cart
-		// they came off is booked empty and wiped. Asked before the arms, so a
-		// drop's evac is refused as well.
-		return legRefusal(a, l, G9, fmt.Errorf(
-			"a changeover cart goes back with its parts: use RELEASE PARTIAL, or BIN EMPTY if it is empty "+
-				"(%d parts were to be pulled to the bench)", l.Pulled))
+	stated := legStatesCount(l)
+	var note string
+	if l.Pulled > 0 || stated {
+		if !l.Loaded.Has(NeedOffer) {
+			return LegPlan{Need: NeedOffer}
+		}
+		if l.OfferErr != nil {
+			// What the release offers is unknown: the press is neither
+			// refused nor applied on a guess.
+			return legRefusal(a, l, G4, l.OfferErr)
+		}
+		offer := OfferFor(l.Offer)
+		if l.Pulled > 0 && !offer.Pull {
+			// A changeover's leg, whatever this release lifts: a bench pile
+			// drains only until the cutover (Engine.flipActiveStyle), which
+			// strands what is left of it then. Or a produce release, which
+			// offers no pull (no page sends one). Asked before the arms, so a
+			// drop's evac is refused as well.
+			return legRefusal(a, l, G9, fmt.Errorf("%w (%d parts were to be pulled to the bench)", ErrPullsNoParts, l.Pulled))
+		}
+		if stated && !l.Produce && !offer.TakesCount() {
+			note = countNotApplied
+		}
 	}
 	switch {
 	case l.Drop:
 		if p, done := departsGate(a, l); done {
 			return p
 		}
-		return withFlip(a, l, LegPlan{Verdict: Go, Arm: ArmDrop, Finalize: l.Departs})
+		return withFlip(a, l, withNote(l, LegPlan{Verdict: Go, Arm: ArmDrop, Finalize: l.Departs}, note))
 	case !l.ClaimResolved:
 		// No claim to reset against: the disposition is dropped, and the
 		// release log says so before anything else is decided.
@@ -151,10 +172,32 @@ func PlanLeg(a Act, l Leg) LegPlan {
 	if l.Produce {
 		arm = ArmProduce
 	}
-	return withFlip(a, l, LegPlan{
+	return withFlip(a, l, withNote(l, LegPlan{
 		Verdict: Go, Arm: arm, Finalize: l.Departs, SuppressManifest: l.IsSupply,
 		U1: arm == ArmProduce && !l.IsSupply && l.Mode == ModeCaptureLineside,
-	})
+	}, note))
+}
+
+// legStatesCount reports whether the leg's own disposition states the cart's
+// count (RELEASE PARTIAL, RELEASE EMPTY, BIN EMPTY) rather than a pull. A leg
+// handed no disposition states none, though its press may have (PressCount).
+func legStatesCount(l Leg) bool { return l.Mode != "" && l.Pulled == 0 }
+
+// countNotApplied is the order's history sentence for a count its release
+// does not take: a release that lifts no cart off the line.
+const countNotApplied = "count not applied: this release lifts no cart off the line and ships none"
+
+// withNote marks a release that goes without the count its press stated
+// (CountNotApplied), and logs it beside the disposition it drops. A produce
+// leg's disposition is the produce arm's (U1), so it is never marked.
+func withNote(l Leg, p LegPlan, note string) LegPlan {
+	if note == "" {
+		return p
+	}
+	p.CountNotApplied = note
+	p.Logs = append(p.Logs, Log{SinkRelease, fmt.Sprintf("order %d on node %s — %s (disposition %q)",
+		l.OrderID, l.NodeName, note, l.Mode)})
+	return p
 }
 
 // departsGate is G4's departing-bin check: whether releasing the leg takes a
@@ -440,7 +483,7 @@ func PlanChangeover(c Changeover) ChangeoverPlan {
 	return out
 }
 
-// ── Doors 3 and 4: the Material page ──────────────────────────────────────
+// ── Door 3: the Material page ─────────────────────────────────────────────
 
 // MaterialPlan is the decision for a Material-page release of a node's bin.
 type MaterialPlan struct {

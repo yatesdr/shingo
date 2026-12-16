@@ -49,12 +49,14 @@ func TestMintVendorOrderID_CarriesTheOrderID(t *testing.T) {
 	}
 }
 
-// TestMintBlockID_IsDeterministic pins the opposite property: two paths can append
-// the same tail to one order concurrently (the lane-gate valve and the evaluator),
-// serialized on a per-lane key, and SEER's rejection of a duplicate blockId within
-// an order is the backstop under that guard only because two racing appends
-// compute the same id. A uuid, timestamp or counter in mintBlockID makes a noisy,
-// logged rejection a silent double dispatch.
+// TestMintBlockID_IsDeterministic pins the opposite property: an append of one
+// tail cut twice (a refused append retried, ClaimAppend's doc) computes the same
+// ids, so Core's block record (orders.block_actions) stays keyed on what the
+// fleet holds. Of two appends of one tail at once, Core turns the second away,
+// not the ids (the wait's claim, waitClaim, PIN:
+// TestAppendSegment_ASecondAppendAtOneWaitIsTurnedAway); the fleet refusing a
+// repeated id is the backstop under it (the simulator's, PIN:
+// TestReleaseOrder_ARepeatedBlockIDIsRefused).
 //
 // MUTATION: append any entropy to mintBlockID's return: the determinism assertion fires.
 func TestMintBlockID_IsDeterministic(t *testing.T) {
@@ -64,9 +66,8 @@ func TestMintBlockID_IsDeterministic(t *testing.T) {
 	first, second := mintBlockID(vendor, 1), mintBlockID(vendor, 1)
 	if first != second {
 		t.Fatalf("mintBlockID is not deterministic: %q then %q for the same (vendorOrderID, n).\n"+
-			"Two concurrent appends of the same tail must compute the SAME block id — that collision "+
-			"is what SEER rejects, and it is the only thing standing between a lost race and a "+
-			"silent double dispatch", first, second)
+			"A tail cut twice must compute the SAME block ids, or Core's block record names blocks "+
+			"the fleet was never sent", first, second)
 	}
 
 	// Different n, different id — the within-order half of the contract. Without

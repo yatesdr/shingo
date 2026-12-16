@@ -1,6 +1,6 @@
 # Node Naming Standards
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 Reference document for physical and synthetic node naming conventions used across the Shingo system.
 
@@ -111,8 +111,7 @@ In the Core database, this hierarchy is modeled via `parent_id` on the `nodes` t
 
 A node group resolves to one of its children by the algorithms on its node properties (`retrieve_algorithm`,
 `store_algorithm`; the codes are the `Retrieve*` and `Store*` constants in
-`shingo-core/dispatch/binresolver/group_resolver.go`). An unset property takes the default, as does every property
-of a group whose `asrs_enabled` is `off`.
+`shingo-core/dispatch/binresolver/group_resolver.go`). An unset property takes the default.
 
 **Retrieval algorithms** (select which bin to pick up):
 | Algorithm | Behavior |
@@ -120,6 +119,10 @@ of a group whose `asrs_enabled` is `off`.
 | **FIFO** (default) | Strict FIFO — the globally oldest bin by `loaded_at`. If it is buried (not at the front of its lane), a reshuffle unburies it first. |
 | **COST** | Cost-optimized — the oldest *accessible* bin; reshuffles only when no bin is accessible. |
 | **FAVL** | First available — picks the first unclaimed bin at an accessible depth. No reshuffle. |
+
+A group whose only storage is one lane (one LANE and no direct slot, as the group pop-up reads it) runs COST's rule in
+FIFO's place, stored or the default, so it takes the cart in front; COST and FAVL stand as stored. The stored value is
+kept, and a group with two or more lanes runs it (`GroupResolver.retrieveRule`).
 
 **Storage algorithms** (select where to put a bin):
 | Algorithm | Behavior |

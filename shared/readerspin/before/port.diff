@@ -1,0 +1,794 @@
+diff --git a/integration/scenarios/readers_pin_dump_test.go b/integration/scenarios/readers_pin_dump_test.go
+new file mode 100644
+index 000000000..962aa0672
+--- /dev/null
++++ b/integration/scenarios/readers_pin_dump_test.go
+@@ -0,0 +1,166 @@
++//go:build docker
++
++package scenarios
++
++import (
++	"database/sql"
++	"fmt"
++	"regexp"
++	"strings"
++	"time"
++)
++
++var (
++	pgDumpStamp = regexp.MustCompile(`\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d+)?`)
++	pgDumpUUID  = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
++)
++
++// dumpPostgres writes every row of every table but schema_migrations,
++// admin_users (a password hash) and inbox (message ids), and the outbox's
++// sent rows, as INSERT statements, a table at a time by name, its rows in
++// their text's order; the partitions that hold rows, ahead of them; each
++// sequence's last value after them. A bytea is written as its UTF-8 text, a
++// stamp past fresh (the wall clock's) as {{wall}} ({{wallT}} in the T
++// layout), and each uuid by its first appearance. Its first lines are the schema version and header.
++func dumpPostgres(db *sql.DB, fresh, at time.Time, header []string) (string, error) {
++	rows, err := db.Query(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
++		WHERE n.nspname = 'public' AND c.relkind IN ('r','p') AND NOT c.relispartition
++		  AND c.relname NOT IN ('schema_migrations', 'admin_users', 'inbox') ORDER BY c.relname`)
++	if err != nil {
++		return "", err
++	}
++	var tables []string
++	for rows.Next() {
++		var n string
++		if err := rows.Scan(&n); err != nil {
++			return "", err
++		}
++		tables = append(tables, n)
++	}
++	rows.Close()
++	// head is the version, the header and the partitions, written as they
++	// are; b is the rows, whose stamps and uuids are rewritten.
++	var head, b strings.Builder
++	var version int
++	if err := db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
++		return "", err
++	}
++	fmt.Fprintf(&head, "-- core schema v%d\n", version)
++	for _, h := range header {
++		fmt.Fprintf(&head, "-- %s\n", h)
++	}
++	pr, err := db.Query(`SELECT c.relname, p.relname, pg_get_expr(c.relpartbound, c.oid) FROM pg_inherits i
++		JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_class p ON p.oid = i.inhparent
++		JOIN pg_namespace n ON n.oid = c.relnamespace
++		WHERE n.nspname = 'public' AND c.relispartition AND c.relkind IN ('r', 'p') ORDER BY c.relname`)
++	if err != nil {
++		return "", err
++	}
++	type part struct{ name, parent, bound string }
++	var parts []part
++	for pr.Next() {
++		var p part
++		if err := pr.Scan(&p.name, &p.parent, &p.bound); err != nil {
++			return "", err
++		}
++		parts = append(parts, p)
++	}
++	pr.Close()
++	head.WriteString("-- partitions\n")
++	for _, p := range parts {
++		var n int
++		if err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM "%s"`, p.name)).Scan(&n); err != nil {
++			return "", err
++		}
++		if n > 0 {
++			fmt.Fprintf(&head, "CREATE TABLE IF NOT EXISTS \"%s\" PARTITION OF \"%s\" %s;\n", p.name, p.parent, p.bound)
++		}
++	}
++	for _, tbl := range tables {
++		cr, err := db.Query(`SELECT a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
++			JOIN pg_namespace n ON n.oid = c.relnamespace
++			WHERE n.nspname = 'public' AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped
++			  AND a.attgenerated = '' ORDER BY a.attnum`, tbl)
++		if err != nil {
++			return "", err
++		}
++		var cols, types []string
++		for cr.Next() {
++			var c, ty string
++			if err := cr.Scan(&c, &ty); err != nil {
++				return "", err
++			}
++			cols = append(cols, c)
++			types = append(types, ty)
++		}
++		cr.Close()
++		quoted := make([]string, len(cols))
++		vals := make([]string, len(cols))
++		for i, c := range cols {
++			quoted[i] = `"` + c + `"`
++			vals[i] = `quote_nullable(t."` + c + `"::text)`
++			if types[i] == "bytea" {
++				vals[i] = `CASE WHEN t."` + c + `" IS NULL THEN 'NULL' ELSE 'convert_to(' || quote_literal(convert_from(t."` + c + `", 'UTF8')) || ', ''UTF8'')' END`
++			}
++		}
++		where := ""
++		if tbl == "outbox" {
++			where = " WHERE t.sent_at IS NULL"
++		}
++		q := fmt.Sprintf(`SELECT concat_ws(',', %s) FROM "%s" t%s
++			ORDER BY regexp_replace((t.*)::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '', 'g'), (t.*)::text`,
++			strings.Join(vals, ", "), tbl, where)
++		vr, err := db.Query(q)
++		if err != nil {
++			return "", fmt.Errorf("%s: %w", tbl, err)
++		}
++		n := 0
++		var body strings.Builder
++		for vr.Next() {
++			var v string
++			if err := vr.Scan(&v); err != nil {
++				return "", err
++			}
++			fmt.Fprintf(&body, "INSERT INTO \"%s\" (%s) VALUES (%s);\n", tbl, strings.Join(quoted, ","), v)
++			n++
++		}
++		vr.Close()
++		if n > 0 {
++			fmt.Fprintf(&b, "-- %s: %d rows\n%s", tbl, n, body.String())
++		}
++	}
++	sr, err := db.Query(`SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL ORDER BY sequencename`)
++	if err != nil {
++		return "", err
++	}
++	b.WriteString("-- sequences\n")
++	for sr.Next() {
++		var n string
++		var v int64
++		if err := sr.Scan(&n, &v); err != nil {
++			return "", err
++		}
++		fmt.Fprintf(&b, "SELECT setval('%s', %d, true);\n", n, v)
++	}
++	sr.Close()
++	out := pgDumpStamp.ReplaceAllStringFunc(b.String(), func(m string) string {
++		for _, layout := range []string{"2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999"} {
++			if tm, err := time.Parse(layout, m); err == nil && tm.After(fresh) {
++				// The wall clock's: the after half writes its own now here.
++				if strings.Contains(layout, "T") {
++					return "{{wallT}}"
++				}
++				return "{{wall}}"
++			}
++		}
++		return m
++	})
++	ids := map[string]string{}
++	out = pgDumpUUID.ReplaceAllStringFunc(out, func(u string) string {
++		if _, ok := ids[u]; !ok {
++			ids[u] = fmt.Sprintf("00000000-0000-4000-8000-%012d", len(ids)+1)
++		}
++		return ids[u]
++	})
++	return head.String() + out, nil
++}
+diff --git a/integration/scenarios/readers_pin_test.go b/integration/scenarios/readers_pin_test.go
+index c2bf97d7a..bab3a4fea 100644
+--- a/integration/scenarios/readers_pin_test.go
++++ b/integration/scenarios/readers_pin_test.go
+@@ -209,6 +209,11 @@ func (r *corePin) seed() {
+ 	for _, c := range r.s.Carts {
+ 		node(&corenodes.Node{Name: c.Home, NodeTypeID: &stor.ID})
+ 	}
++	// Where a process's claims send a cart away: their outbound destination,
++	// a node a process (the Edge's half's pinOutbound).
++	for _, p := range r.s.Processes {
++		node(&corenodes.Node{Name: "RP-DEST-" + p.Name})
++	}
+ 	cart := &corebins.BinType{Code: "RP-CART"}
+ 	mustNil(t, db.CreateBinType(cart), "cart type")
+ 	for _, p := range r.s.Parts {
+@@ -269,7 +274,11 @@ func (r *corePin) run(outs []readerspin.Out) {
+ 		}
+ 	}
+ 	for i := range outs {
+-		if outs[i].Subject != "" {
++		switch outs[i].Subject {
++		case "":
++		case protocol.SubjectPlantClaims:
++			steps = append(steps, pinStep{at: outs[i].At, class: -1, out: &outs[i]})
++		default:
+ 			steps = append(steps, pinStep{at: outs[i].At, class: 1, out: &outs[i]})
+ 		}
+ 	}
+@@ -279,12 +288,23 @@ func (r *corePin) run(outs []readerspin.Out) {
+ 		}
+ 		return steps[i].class < steps[j].class
+ 	})
++	dumped := false
+ 	for _, st := range steps {
++		if out := os.Getenv("READERS_PIN_CORE_DUMP"); out != "" && !dumped && !st.at.Before(r.s.LogBegins) {
++			// Core where the log begins, before anything at that moment: the
++			// release before's database the after half starts from.
++			dumped = true
++			header := []string{"release before: " + os.Getenv("READERS_PIN_BEFORE_TREE"),
++				"script sha256 " + os.Getenv("READERS_PIN_SCRIPT_SUM")}
++			dump, err := dumpPostgres(r.db.DB, r.fresh, r.clk.Now(), header)
++			mustNil(r.t, err, "dump")
++			mustNil(r.t, os.WriteFile(out, []byte(dump), 0o644), "write dump")
++		}
+ 		r.clk.set(st.at)
+ 		switch st.class {
+ 		case 0:
+ 			r.move(st.ev)
+-		case 1:
++		case -1, 1:
+ 			r.deliver(st.out)
+ 		case 2:
+ 			name := st.ev.Name
+@@ -355,21 +375,31 @@ func (r *corePin) move(ev *readerspin.Event) {
+ 		mustNil(t, err, "the landing at "+ev.Node)
+ 		b, err = r.db.GetBin(ev.Cart)
+ 		mustNil(t, err, "the cart")
+-		if ev.Count == nil || b.UOPRemaining != *ev.Count || b.DeltaEpoch != ev.Epoch {
++		if ev.Count == nil || b.UOPRemaining != *ev.Count || b.DeltaEpoch != ev.EpochBefore() {
+ 			t.Fatalf("the landing of %d at %s at %s: Core's count %d generation %d; the script says %v and %d: "+
+ 				"set the script's to Core's", ev.Cart, ev.Node, ev.At.Format(time.RFC3339), b.UOPRemaining, b.DeltaEpoch,
+-				pinIntOrNil(ev.Count), ev.Epoch)
++				pinIntOrNil(ev.Count), ev.EpochBefore())
+ 		}
+ 	case readerspin.KindLift:
+ 		l, err := bs.Lift(ev.Cart, coreservice.PickupNotice{Station: r.s.Station, Location: ev.Node})
+ 		mustNil(t, err, "the lift at "+ev.Node)
+-		if l.Epoch != ev.Epoch {
++		// A Material page's move's claim starts a generation here
++		// (ConfirmClaimTx) and not on the tree after (CS26: no bump): the
++		// script carries the tree after's, and this tree's is in its golden.
++		if l.Epoch != ev.EpochBefore() && ev.Order != readerspin.KindMaterial {
+ 			t.Fatalf("the lift of %d at %s at %s: Core's generation %d; the script says %d: set the script's to Core's",
+-				ev.Cart, ev.Node, ev.At.Format(time.RFC3339), l.Epoch, ev.Epoch)
++				ev.Cart, ev.Node, ev.At.Format(time.RFC3339), l.Epoch, ev.EpochBefore())
+ 		}
+ 	case readerspin.KindRetire:
+ 		mustNil(t, bs.Retire(ev.Cart), "the retire")
+ 	}
++	var seq int64
++	mustNil(t, r.db.DB.QueryRow(`SELECT COALESCE(max(seq), 0) FROM bin_placements WHERE bin_id = $1`,
++		ev.Cart).Scan(&seq), "the move's stamp")
++	if seq != ev.Seq {
++		t.Fatalf("the %s of %d at %s at %s: Core's stamp %d; the script says %d: set the script's to Core's",
++			ev.Kind, ev.Cart, ev.Node, ev.At.Format(time.RFC3339), seq, ev.Seq)
++	}
+ }
+ 
+ func pinIntOrNil(p *int) any {
+@@ -392,7 +422,7 @@ func (r *corePin) deliver(o *readerspin.Out) {
+ 	case protocol.AskBinCount:
+ 		r.count(o)
+ 		return
+-	case protocol.TypeOrderIngest, protocol.TypeOrderRelease:
++	case protocol.TypeOrderIngest, protocol.TypeOrderRelease, protocol.TypeOrderRequest:
+ 		body := strings.ReplaceAll(string(o.Body), readerspin.WallClock, o.At.UTC().Format(time.RFC3339))
+ 		env, err = protocol.NewEnvelope(o.Subject, src, dst, json.RawMessage(body))
+ 	default:
+@@ -585,12 +615,14 @@ func (r *corePin) rates(v func(string, any), now time.Time) {
+ }
+ 
+ // atNow runs read with the rate readers' stamps moved so the checkpoint is
+-// the database's now (a second past, so a stamp at the window's start is in
+-// it), then moves them back.
++// a second past the database's now, then moves them back. The second covers
++// the reader's own NOW(), its statement's start, which falls after the clock
++// read here: a stamp at the window's start (the checkpoint less the window)
++// is in it, as the reader's applied_at >= NOW() - window holds it.
+ func (r *corePin) atNow(cp time.Time, read func()) {
+ 	var dbNow time.Time
+ 	mustNil(r.t, r.db.DB.QueryRow(`SELECT clock_timestamp()`).Scan(&dbNow), "the database's now")
+-	shift := dbNow.Sub(cp) - time.Second
++	shift := dbNow.Sub(cp) + time.Second
+ 	move := func(d time.Duration) {
+ 		for _, tbl := range []string{"bin_uop_ledger", "lineside_drain_ledger", "station_log"} {
+ 			_, err := r.db.DB.Exec(`UPDATE `+tbl+` SET applied_at = applied_at + make_interval(secs => $1)`, d.Seconds())
+diff --git a/shared/readerspin/readerspin.go b/shared/readerspin/readerspin.go
+index 6d7cef16b..ff25f05cc 100644
+--- a/shared/readerspin/readerspin.go
++++ b/shared/readerspin/readerspin.go
+@@ -113,9 +113,10 @@ type Cart struct {
+ // retire) it is Core's move, Heard when the Edge hears the word (empty: at
+ // At) and Never a word the Edge never hears. Run expands to Polls polls,
+ // Every apart, the first at At. The other fields are each kind's arguments;
+-// Order names the leg of Node's swap (evac or supply) that moved the cart.
++// Order names what moved the cart: a leg of Node's swap (evac or supply), or
++// the Material page's move (material).
+ // Epoch, Count and Seq on a cart word are the values Core's move gives the
+-// word: the Core half checks the generation and count against its own move.
++// word: the Core half holds the generation, count and stamp to its own move.
+ type Event struct {
+ 	At      time.Time  `json:"at"`
+ 	Heard   *time.Time `json:"heard,omitempty"`
+@@ -136,6 +137,7 @@ type Event struct {
+ 	Name    string     `json:"name,omitempty"`
+ 	Order   string     `json:"order,omitempty"`
+ 	Note    string     `json:"note,omitempty"`
++	Was     int64      `json:"was,omitempty"`
+ }
+ 
+ // The event kinds.
+@@ -153,6 +155,7 @@ const (
+ 	KindRequest    = "request"    // the operator's REQUEST at a produce Node
+ 	KindStaged     = "staged"     // Core says the swap's legs at Node are staged
+ 	KindRelease    = "release"    // the operator's RELEASE at Node
++	KindMaterial   = "material"   // a person's RELEASE at Node's Material page: Count typed, or none
+ 	KindDone       = "done"       // Core delivers and confirms the legs of Node's swap
+ 	KindSwitch     = "switch"     // a person switches Process to style Value
+ 	KindOutage     = "outage"     // Core unreachable from At until Until
+@@ -329,3 +332,13 @@ func GoldenKeys(text string) []string {
+ 	}
+ 	return keys
+ }
++
++// EpochBefore is the generation this tree's run gives a cart word: Was where
++// a later tree changed the script's (a lift that ends no generation there),
++// which keeps this run's words as they were, else Epoch.
++func (ev *Event) EpochBefore() int64 {
++	if ev.Was != 0 {
++		return ev.Was
++	}
++	return ev.Epoch
++}
+diff --git a/shingo-edge/engine/readers_pin_dump_test.go b/shingo-edge/engine/readers_pin_dump_test.go
+new file mode 100644
+index 000000000..47c9b9747
+--- /dev/null
++++ b/shingo-edge/engine/readers_pin_dump_test.go
+@@ -0,0 +1,126 @@
++package engine
++
++import (
++	"database/sql"
++	"fmt"
++	"regexp"
++	"strings"
++	"time"
++)
++
++var (
++	dumpStamp = regexp.MustCompile(`\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d+)?`)
++	dumpUUID  = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
++)
++
++// dumpSQLite writes every row of every table but schema_migrations (and the
++// outbox's sent rows) as INSERT statements, a table at a time by name, its
++// rows by primary key; a stamp past fresh (the wall clock's) is written as
++// {{wall}} ({{wallT}} in the T layout), a uuid in names as its name there,
++// and every other uuid by its first appearance. Its first lines are the schema version and header.
++func dumpSQLite(db *sql.DB, fresh, at time.Time, header []string, names map[string]string) (string, error) {
++	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('schema_migrations') ORDER BY name`)
++	if err != nil {
++		return "", err
++	}
++	var tables []string
++	for rows.Next() {
++		var n string
++		if err := rows.Scan(&n); err != nil {
++			return "", err
++		}
++		tables = append(tables, n)
++	}
++	rows.Close()
++	var b strings.Builder
++	var version int
++	if err := db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
++		return "", err
++	}
++	fmt.Fprintf(&b, "-- edge schema v%d\n", version)
++	for _, h := range header {
++		fmt.Fprintf(&b, "-- %s\n", h)
++	}
++	for _, tbl := range tables {
++		cr, err := db.Query(fmt.Sprintf(`SELECT name, pk FROM pragma_table_info('%s') ORDER BY cid`, tbl))
++		if err != nil {
++			return "", err
++		}
++		var cols []string
++		pks := map[int]string{}
++		for cr.Next() {
++			var c string
++			var pk int
++			if err := cr.Scan(&c, &pk); err != nil {
++				return "", err
++			}
++			cols = append(cols, c)
++			if pk > 0 {
++				pks[pk] = `"` + c + `"`
++			}
++		}
++		cr.Close()
++		quoted := make([]string, len(cols))
++		vals := make([]string, len(cols))
++		for i, c := range cols {
++			quoted[i] = `"` + c + `"`
++			vals[i] = `quote("` + c + `")`
++		}
++		order := "rowid"
++		if len(pks) > 0 {
++			var ks []string
++			for i := 1; i <= len(pks); i++ {
++				ks = append(ks, pks[i])
++			}
++			order = strings.Join(ks, ",")
++		} else if tbl == "sqlite_sequence" {
++			order = "name"
++		}
++		where := ""
++		if tbl == "outbox" {
++			where = " WHERE sent_at IS NULL"
++		}
++		q := fmt.Sprintf(`SELECT %s FROM "%s"%s ORDER BY %s`, strings.Join(vals, ` || ',' || `), tbl, where, order)
++		vr, err := db.Query(q)
++		if err != nil {
++			return "", fmt.Errorf("%s: %w", tbl, err)
++		}
++		n := 0
++		var body strings.Builder
++		for vr.Next() {
++			var v string
++			if err := vr.Scan(&v); err != nil {
++				return "", err
++			}
++			fmt.Fprintf(&body, "INSERT INTO \"%s\" (%s) VALUES (%s);\n", tbl, strings.Join(quoted, ","), v)
++			n++
++		}
++		vr.Close()
++		if n > 0 {
++			fmt.Fprintf(&b, "-- %s: %d rows\n%s", tbl, n, body.String())
++		}
++	}
++	out := dumpStamp.ReplaceAllStringFunc(b.String(), func(m string) string {
++		for _, layout := range []string{"2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999"} {
++			if tm, err := time.Parse(layout, m); err == nil && tm.After(fresh) {
++				// The wall clock's: the after half writes its own now here.
++				if strings.Contains(layout, "T") {
++					return "{{wallT}}"
++				}
++				return "{{wall}}"
++			}
++		}
++		return m
++	})
++	ids := map[string]string{}
++	out = dumpUUID.ReplaceAllStringFunc(out, func(u string) string {
++		if n, ok := names[u]; ok {
++			return n
++		}
++		if _, ok := ids[u]; !ok {
++			ids[u] = fmt.Sprintf("00000000-0000-4000-8000-%012d", len(ids)+1)
++		}
++		return ids[u]
++	})
++	return out, nil
++}
+diff --git a/shingo-edge/engine/readers_pin_test.go b/shingo-edge/engine/readers_pin_test.go
+index ba6289800..01a42e139 100644
+--- a/shingo-edge/engine/readers_pin_test.go
++++ b/shingo-edge/engine/readers_pin_test.go
+@@ -35,6 +35,7 @@ import (
+ 	"shingoedge/store"
+ 	"shingoedge/store/catalog"
+ 	"shingoedge/store/counters"
++	storeorders "shingoedge/store/orders"
+ 	"shingoedge/store/processes"
+ 	"shingoedge/uop"
+ )
+@@ -203,21 +204,26 @@ type pinProc struct {
+ 
+ // pinRig is the script's plant on a started engine.
+ type pinRig struct {
+-	t       *testing.T
+-	s       *readerspin.Script
+-	clk     *pinClock
+-	poll    *pinPass
+-	path    string
+-	db      *store.DB
+-	eng     *Engine
+-	sink    *uop.Mutator
+-	shipper *messaging.TickShipper
+-	logShip *logship.Shipper
+-	hb      *messaging.Heartbeater
+-	procs   map[string]*pinProc
+-	order   []string
+-	nodes   map[string]int64 // core node name -> process node id
+-	parts   map[string]readerspin.Part
++	// upgraded is from the upgrade on: before it the Edge stands in for the
++	// release before, which kept no log, so what it declares names no row.
++	upgraded bool
++	t        *testing.T
++	wl       *recordingWarlink
++	coreURL  string
++	s        *readerspin.Script
++	clk      *pinClock
++	poll     *pinPass
++	path     string
++	db       *store.DB
++	eng      *Engine
++	sink     *uop.Mutator
++	shipper  *messaging.TickShipper
++	logShip  *logship.Shipper
++	hb       *messaging.Heartbeater
++	procs    map[string]*pinProc
++	order    []string
++	nodes    map[string]int64 // core node name -> process node id
++	parts    map[string]readerspin.Part
+ 	// down is Core unreachable: nothing is delivered (the tick publish fails
+ 	// and the outbox stands) until it comes back.
+ 	down bool
+@@ -226,11 +232,14 @@ type pinRig struct {
+ 	coreEra, coreApplied int64
+ 	// nextFlush is the end of the open delta window, zero when none is open.
+ 	nextFlush time.Time
+-	// legs is each node's latest swap's legs (evac, supply), for a move that
+-	// names one; uuids renames the Edge's order uuids in what Core receives.
++	// legs is each node's latest swap's legs (evac, supply) and Material page
++	// move (material), for a move that names one; uuids renames the Edge's
++	// order uuids in what Core receives; asks is the uuids of the Material
++	// page's moves, whose requests Core receives (countBearing).
+ 	legs  map[string]map[string]int64
+ 	moved map[string]int64
+ 	uuids map[string]string
++	asks  map[string]bool
+ 	// cells is the digest of the last cell catalog Core got.
+ 	cells string
+ 	// reply is what the stub Core answers the next person's count.
+@@ -244,7 +253,7 @@ func newPinRig(t *testing.T, s *readerspin.Script) *pinRig {
+ 	t.Helper()
+ 	r := &pinRig{t: t, s: s, clk: &pinClock{Manual: clock.NewManual(s.Start), now: s.Start}, poll: &pinPass{Clock: clock.Real()},
+ 		procs: map[string]*pinProc{}, nodes: map[string]int64{}, parts: map[string]readerspin.Part{},
+-		legs: map[string]map[string]int64{}, moved: map[string]int64{}, uuids: map[string]string{}}
++		legs: map[string]map[string]int64{}, moved: map[string]int64{}, uuids: map[string]string{}, asks: map[string]bool{}}
+ 	prev := clock.Default()
+ 	clock.SetDefault(r.clk)
+ 	t.Cleanup(func() { clock.SetDefault(prev) })
+@@ -256,31 +265,45 @@ func newPinRig(t *testing.T, s *readerspin.Script) *pinRig {
+ 	testutil.MustNoErr(t, err, "the Edge's database")
+ 	t.Cleanup(func() { _ = db.Close() })
+ 	r.db = db
+-	cfg := config.Defaults()
+-	cfg.StationUID = s.Station
+-	// The plant's zone, in which the production chart's days and hours read.
+-	cfg.Timezone = "UTC"
+-	idle := clock.NewManual(s.Start)
+-	wl := &recordingWarlink{}
++	r.wl = &recordingWarlink{}
+ 	for _, p := range s.Processes {
+ 		for i := 1; i <= mesSlots; i++ {
+-			wl.tags = append(wl.tags, plc.WarlinkTagInfo{Name: p.Struct + ".Prod_Counter_" + slotSuffix(i), Type: "DINT"})
++			r.wl.tags = append(r.wl.tags, plc.WarlinkTagInfo{Name: p.Struct + ".Prod_Counter_" + slotSuffix(i), Type: "DINT"})
+ 		}
+ 		if p.StationCounter != "" {
+-			wl.tags = append(wl.tags, plc.WarlinkTagInfo{Name: p.StationCounter, Type: "DINT"})
++			r.wl.tags = append(r.wl.tags, plc.WarlinkTagInfo{Name: p.StationCounter, Type: "DINT"})
+ 		}
+ 	}
+-	r.eng = New(Config{AppConfig: cfg, DB: r.db, LogFunc: func(string, ...any) {}, Warlink: wl, PollClock: r.poll,
++	r.configure()
++	r.bridgeCount()
++	r.boot()
++	return r
++}
++
++// boot starts the Edge on its database as cmd/shingoedge does: the engine,
++// its release points and delta sink, the shippers, the bridge to the stub
++// Core's count door, and the claims its boot publishes (the publisher's full
++// snapshot), before any cart word: Core writes a placement row only for a
++// move at a node a station claims, and the rows are what its whose-parts
++// table reads (stationlog.whoseParts). The upgrade boots it again.
++func (r *pinRig) boot() {
++	t := r.t
++	cfg := config.Defaults()
++	cfg.StationUID = r.s.Station
++	// The plant's zone, in which the production chart's days and hours read.
++	cfg.Timezone = "UTC"
++	idle := clock.NewManual(r.s.Start)
++	r.eng = New(Config{AppConfig: cfg, DB: r.db, LogFunc: func(string, ...any) {}, Warlink: r.wl, PollClock: r.poll,
+ 		DemandReconcileClock: idle, StrandedClock: idle, SlotWatchClock: idle})
+ 	r.eng.SetReleasePointSource(dbPoints{db: r.db})
+-	r.configure()
+ 	r.eng.Start()
+ 	t.Cleanup(r.eng.Stop)
+-	r.sink = uop.New(r.db, s.Station, r.db, r.db)
++	r.sink = uop.New(r.db, r.s.Station, r.db, r.db)
+ 	r.eng.SetInventoryDeltaSink(r.sink)
+ 	r.startShipper()
+-	r.bridgeCount()
+-	return r
++	bridgeCore(t, r.eng, r.coreURL)
++	testutil.MustNoErr(t, messaging.NewPlantClaimsPublisher(r.db, r.s.Station, 0).PublishAll(), "the claims")
++	r.deliver()
+ }
+ 
+ // configure sets the plant up on the Edge as its Settings pages do: the
+@@ -322,7 +345,7 @@ func (r *pinRig) configure() {
+ 				_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+ 					StyleID: sid, CoreNodeName: c.Node, Role: protocol.ClaimRole(c.Role), SwapMode: protocol.SwapMode(c.Swap),
+ 					PayloadCode: c.Part, UOPCapacity: r.parts[c.Part].Capacity, ReorderPoint: 5,
+-					InboundSource: "RP-MKT", OutboundDestination: "RP-DEST", PairedCoreNode: c.Paired,
++					InboundSource: "RP-MKT", OutboundDestination: pinOutbound(spec.Name), PairedCoreNode: c.Paired,
+ 					StrictPack: c.Strict, PackTolerancePct: c.TolerancePct, HoldLimit: c.HoldLimit,
+ 					KeepStagedNode: domain.Ptr(""), AutoReorder: domain.Ptr(false),
+ 				})
+@@ -360,6 +383,13 @@ func (r *pinRig) configure() {
+ 	}
+ }
+ 
++// pinOutbound is where a process's claims send a cart away (a swap's evac, a
++// Material page's move): a node a process, so the two processes' moves out
++// wait on no one node's single inbound. The release before's Core half makes
++// each (corePin.seed, in shared/readerspin/before/port.diff); this tree's
++// starts from that run's database.
++func pinOutbound(process string) string { return "RP-DEST-" + process }
++
+ // activeCATID is the CATID of the process's active style.
+ func activeCATID(p readerspin.Process) int64 {
+ 	for _, st := range p.Styles {
+@@ -461,7 +491,7 @@ func (r *pinRig) bridgeCount() {
+ 		}
+ 	}))
+ 	r.t.Cleanup(srv.Close)
+-	bridgeCore(r.t, r.eng, srv.URL)
++	r.coreURL = srv.URL
+ }
+ 
+ // step is one thing the Edge does: a script event at the Edge's time for it.
+@@ -537,7 +567,7 @@ func (r *pinRig) apply(st step) {
+ 		r.land(ev)
+ 	case readerspin.KindLift:
+ 		r.eng.HandleBinPickedUpMessage(protocol.BinPickedUp{OrderUUID: r.movedBy(ev), BinID: ev.Cart,
+-			Location: ev.Node, PickedUpAt: ev.At, Epoch: ev.Epoch, PlacedSeq: ev.Seq})
++			Location: ev.Node, PickedUpAt: ev.At, Epoch: ev.EpochBefore(), PlacedSeq: ev.Seq})
+ 	case readerspin.KindRetire:
+ 		r.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: ev.Cart, CoreNodeName: ev.Node, Released: true,
+ 			PlacedSeq: ev.Seq, Actor: "ui"})
+@@ -580,6 +610,8 @@ func (r *pinRig) apply(st step) {
+ 		testutil.MustNoErr(t, r.eng.ReleaseStagedOrders(r.nodes[ev.Node], ReleaseDisposition{CalledBy: "operator"}),
+ 			"the RELEASE at "+ev.Node)
+ 		r.openWindow()
++	case readerspin.KindMaterial:
++		r.material(ev)
+ 	case readerspin.KindSwitch:
+ 		p := r.procs[ev.Process]
+ 		sid := p.styles[ev.Value]
+@@ -612,12 +644,32 @@ func (r *pinRig) apply(st step) {
+ // log alone, and answers as before (edge.golden).
+ func (r *pinRig) upgrade() {
+ 	t := r.t
++	r.upgraded = true
++	// CS9: the Edge is drained and stopped, upgraded, started.
++	r.sink.Flush()
++	if n, err := r.db.CountPendingOutbox(); err != nil || n != 0 {
++		t.Fatalf("the release before holds %d unsent message(s) at the upgrade (%v): the rig drains it first", n, err)
++	}
+ 	r.shipper.Stop()
++	r.eng.Stop()
+ 	_, err := r.db.Exec(`DELETE FROM station_log`)
+ 	testutil.MustNoErr(t, err, "the release before keeps no log")
+ 	for v := r.db.AppliedSchemaVersion(); v >= 71; v-- {
+ 		testutil.MustNoErr(t, store.MigrateDown(r.path, v), "down to the release before")
+ 	}
++	if out := os.Getenv("READERS_PIN_EDGE_DUMP"); out != "" {
++		// The orders this run named for Core (renamed), by their names: the
++		// after half names them so again.
++		names := map[string]string{}
++		for u, name := range r.uuids {
++			names[u] = name
++		}
++		header := []string{"release before: " + os.Getenv("READERS_PIN_BEFORE_TREE"),
++			"script sha256 " + os.Getenv("READERS_PIN_SCRIPT_SUM"), fmt.Sprintf("order names %d", len(r.uuids))}
++		dump, err := dumpSQLite(r.db.DB, r.s.Events[len(r.s.Events)-1].At.Add(24*time.Hour), r.clk.Now(), header, names)
++		testutil.MustNoErr(t, err, "dump")
++		testutil.MustNoErr(t, os.WriteFile(out, []byte(dump), 0o644), "write dump")
++	}
+ 	testutil.MustNoErr(t, store.Migrate(r.path), "the upgrade's migrations")
+ 	var history, snapshots int
+ 	testutil.MustNoErr(t, r.db.QueryRow(`SELECT (SELECT COUNT(*) FROM station_log WHERE era = ?),
+@@ -625,14 +677,17 @@ func (r *pinRig) upgrade() {
+ 	if history == 0 || history != snapshots {
+ 		t.Fatalf("the upgrade copied %d snapshots of %d into the history", history, snapshots)
+ 	}
+-	r.eng.writeStartRow()
+-	r.startShipper()
++	// A new engine's poll loop asks the pass clock for its own ticker.
++	r.poll.mu.Lock()
++	r.poll.cur = nil
++	r.poll.mu.Unlock()
++	r.boot()
+ }
+ 
+ // land is Core's landing word, naming the swap's supply leg when the script
+ // says so (an order of this Edge's delivered the cart).
+ func (r *pinRig) land(ev readerspin.Event) {
+-	l := protocol.BinLanded{BinID: ev.Cart, CoreNodeName: ev.Node, Epoch: ev.Epoch, PlacedSeq: ev.Seq,
++	l := protocol.BinLanded{BinID: ev.Cart, CoreNodeName: ev.Node, Epoch: ev.EpochBefore(), PlacedSeq: ev.Seq,
+ 		PayloadCode: r.cart(ev.Cart).Part, PayloadKnown: true}
+ 	if ev.Count != nil {
+ 		l.Count = *ev.Count
+@@ -653,6 +708,24 @@ func (r *pinRig) request(node string) {
+ 	r.legs[node] = map[string]int64{"evac": evac, "supply": supply}
+ }
+ 
++// material is a person's RELEASE at the node's Material page (door 3), as the
++// release-empty route makes it (www apiReleaseNodeEmpty): a move of 1 carrying
++// the count typed, or with nothing typed the seat's own count. Its move is the
++// node's material leg, and Core receives its request.
++func (r *pinRig) material(ev readerspin.Event) {
++	id := r.nodes[ev.Node]
++	var o *storeorders.Order
++	var err error
++	if ev.Count != nil {
++		o, err = r.eng.ReleaseNodeWithRemainingUOP(id, 1, *ev.Count)
++	} else {
++		o, err = r.eng.ReleaseNodeEmpty(id)
++	}
++	testutil.MustNoErr(r.t, err, "the Material page's RELEASE at "+ev.Node)
++	r.legs[ev.Node] = map[string]int64{"material": o.ID}
++	r.asks[o.UUID] = true
++}
++
+ // done is Core's order.delivered for each leg of the node's swap, naming the
+ // cart it moved (the supply leg's at the node, the evac leg's at its
+ // destination), then Core's confirm of any leg the delivery left open.
+@@ -743,7 +816,7 @@ func (r *pinRig) coreCartAt(node string, at time.Time) (int64, int64) {
+ 		}
+ 		cart, epoch = 0, 0
+ 		if ev.Kind == readerspin.KindLand {
+-			cart, epoch = ev.Cart, ev.Epoch
++			cart, epoch = ev.Cart, ev.EpochBefore()
+ 		}
+ 	}
+ 	if cart == 0 {
+@@ -856,11 +929,29 @@ func (r *pinRig) countBearing(env *protocol.Envelope) (string, json.RawMessage,
+ 		var d protocol.Data
+ 		testutil.MustNoErr(r.t, json.Unmarshal(env.Payload, &d), "data")
+ 		switch d.Subject {
+-		case protocol.SubjectBinUOPDelta, protocol.SubjectLinesideBucketLevel, protocol.SubjectHoldDropped:
++		case protocol.SubjectBinUOPDelta, protocol.SubjectLinesideBucketLevel, protocol.SubjectHoldDropped,
++			protocol.SubjectPlantClaims:
+ 			return d.Subject, d.Body, true
+ 		}
+ 	case protocol.TypeOrderIngest, protocol.TypeOrderRelease:
+-		return env.Type, r.renamed(env.Payload), true
++		body := []byte(env.Payload)
++		if !r.upgraded {
++			// The release before kept no log: its RELEASE named no row of one.
++			var m map[string]json.RawMessage
++			testutil.MustNoErr(r.t, json.Unmarshal(body, &m), "a declaration")
++			delete(m, "log_era")
++			delete(m, "log_id")
++			var err error
++			body, err = json.Marshal(m)
++			testutil.MustNoErr(r.t, err, "a declaration")
++		}
++		return env.Type, r.renamed(body), true
++	case protocol.TypeOrderRequest:
++		var req protocol.OrderRequest
++		testutil.MustNoErr(r.t, json.Unmarshal(env.Payload, &req), "an order request")
++		if r.asks[req.OrderUUID] {
++			return env.Type, r.renamed(env.Payload), true
++		}
+ 	}
+ 	return "", nil, false
+ }
+@@ -874,12 +965,13 @@ var (
+ )
+ 
+ // renamed is a body with each Edge order uuid named by its first appearance
+-// in what Core receives (order-1, order-2, ...), and the wall-clock
+-// produced_at written as readerspin.WallClock.
++// in what Core receives, as a uuid (00000000-0000-4000-a000-000000000001,
++// ...: Core parses an order's origin id), and the wall-clock produced_at
++// written as readerspin.WallClock.
+ func (r *pinRig) renamed(body json.RawMessage) json.RawMessage {
+ 	s := uuidShape.ReplaceAllStringFunc(string(body), func(u string) string {
+ 		if _, ok := r.uuids[u]; !ok {
+-			r.uuids[u] = fmt.Sprintf("order-%d", len(r.uuids)+1)
++			r.uuids[u] = fmt.Sprintf("00000000-0000-4000-a000-%012d", len(r.uuids)+1)
+ 		}
+ 		return r.uuids[u]
+ 	})

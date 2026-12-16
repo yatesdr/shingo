@@ -2,33 +2,32 @@ package engine
 
 // produce_hold.go: the hold on every produce node. A produce seat's hold
 // (pending_uop_delta / pending_uop_payload) is the strokes waiting for the next
-// bin of their part, at most one pack (holdCap) in any seat state: the stroke
-// that would pass it throws the whole pile away and stops the seat
-// (throwAwayPile). Within the pack:
+// bin of their part, at most one pack (holdCap) in any seat state: the stroke,
+// or the flip's carry, that would pass it throws the whole pile away and stops
+// the seat (throwAwayPile). Within the pack:
 //
 //   - an UNBOUND seat holds a tick while a live order is placing a carrier at
 //     the node (carrierComing); with none the tick is logged and not held, and
 //     a standing pile of any part is dropped with a hold_dropped (no_carrier)
-//     row (dropPileAndLogTick). Strokes no cart takes reach Core as one
-//     hold_dropped (no_bin) row per no-cart stretch, carried by the write that
-//     ends it: the next bound tick's charge, the tick's hold once a carrier is
-//     coming, or the scan that finds the seat bound (noteNoBinStroke,
-//     sendNoBinEpisode);
+//     row (dropPileAndLogTick). A stroke no cart takes and no hold keeps
+//     sends nothing of its own: its draw row (drawRow) is its record;
 //   - except BETWEEN BINS: an unbound seat whose last carrier departed
 //     through Shingo holds with nothing coming (betweenBins);
 //   - the stranded monitor drops such a pile between ticks, every scan and
 //     once at boot (sweepProduceHold), except a hold between bins; the boot
 //     pass writes off a pile already standing at start;
 //   - a bound seat at its pack holds the next bin's strokes without an order
-//     (the strict arm, splitStrict);
+//     (the strict arm of the count rule, protocol.Stroke);
 //   - a cutover clears the departing part's hold, in the strand's
 //     transaction (cutoverHoldClears);
 //   - a sequential flip carries the released position's hold to its
 //     partner (carryFlipBucket).
 //
-// Every drop writes one hold_dropped row, through writeSeatWithDrops, in the
-// seat write's own transaction.
+// Every drop writes one hold_dropped row in the seat write's own transaction
+// (writeSeatsInTx, directly or through writeSeatWithDrops; the cutover's by
+// its halves, stampDrops and writeSeatAndDropsIn).
 // PIN: TestThrowAway_ACarrierComingNoLongerGrowsThePile, TestStrictPack_PastOnePackThrowsThePileAwayAndStops
+// PIN: TestFlipCarry_PastOnePackThePileIsThrownAwayAndThePartnerStops
 
 import (
 	"database/sql"
@@ -40,15 +39,15 @@ import (
 	"shingoedge/store"
 	"shingoedge/store/orders"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 	"shingoedge/uop"
 )
 
 // The actors a hold_dropped row names for the drops written here.
 const (
-	holdDropBySweep    = "edge:sweep"
-	holdDropByCutover  = "edge:cutover"
-	holdDropByFlip     = "edge:flip"
-	holdDropByShutdown = "edge:shutdown"
+	holdDropBySweep   = "edge:sweep"
+	holdDropByCutover = "edge:cutover"
+	holdDropByFlip    = "edge:flip"
 )
 
 // The once-per-episode notes of carrierComing's answers (carrierNoteLogged).
@@ -66,7 +65,7 @@ const (
 // read that errors, or a live leg whose release facts cannot be read, answers
 // yes, so nothing is dropped on a guess, and says so. Caller holds countMu.
 func (e *Engine) carrierComing(node *processes.Node) bool {
-	placing, err := e.db.LiveOrderPlacing(node.CoreNodeName)
+	placing, err := orders.PlacingAt(e.countDB(), node.CoreNodeName)
 	p := placing[node.CoreNodeName]
 	switch {
 	case err != nil:
@@ -87,93 +86,87 @@ func (e *Engine) carrierComing(node *processes.Node) bool {
 // holdCap is the most a produce seat may set aside: one pack, the claim's
 // UOPCapacity, in every seat state (bound or not, strict or not; 0 when the
 // claim names no pack), or a strict claim's HoldLimit when it is below the
-// pack (NodeClaim.HoldCap). Pure. It is the one number every "past one pack"
-// decision reads: the strict split (splitStrict), the hold between bins
-// (betweenBins, the tick's and the sweep's), and the flip carry
-// (splitFlipCarry). How much the bin may take is a different question, the
-// strict arm's (NodeClaim.CappedPack).
+// pack (NodeClaim.HoldCap, the rule's protocol.CountSettings.HoldCap). Pure.
+// The stroke reads the rule's own copy (protocol.Stroke); the hold between bins
+// as the sweep asks it (betweenBins), the flip carry (splitFlipCarry) and the
+// lift read this one, so every "past one pack" stops at one number. How much
+// the bin may take is a different question, the strict arm's
+// (NodeClaim.CappedPack).
 // PIN: TestHoldCap_EverySiteStopsAtTheSameNumber, TestHoldLimit_PastItThePileIsThrownAwayAndTheNextCartStartsClean
 func holdCap(claim *processes.NodeClaim) int {
 	return claim.HoldCap()
 }
 
-// betweenBins answers, for an unbound produce seat with no carrier coming,
-// whether a tick of input strokes of part is held between bins: the seat's
-// last carrier departed through Shingo (carrierGone, the mark carrierLeft
-// writes on the row the tick already read), the seat holds nothing of another
-// part, and the pile with the tick stays within capN (holdCap).
-// pastPack: everything but the size says hold, and the tick would take the
-// pile past the pack, which chargeOrHold answers by throwing the pile away and
-// stopping the seat (throwAwayUnbound). A claim with no pack never holds
-// here. The sweep asks it with input 0 (sweepProduceHold). Pure.
+// betweenBins is the rule's protocol.BetweenCarts at the seat as rt read it
+// (seatInput): for an unbound produce seat with no carrier coming, whether
+// input strokes of part are held between bins: the seat's last carrier
+// departed through Shingo (carrierGone, the mark carrierLeft writes on the row
+// the tick already read), the seat holds nothing of another part, and the pile
+// with them stays within capN (holdCap). pastPack: everything but the size
+// says hold, and they would take the pile past it. The stroke asks the rule
+// itself (protocol.Stroke); the sweep asks this with input 0
+// (sweepProduceHold). Pure.
 func betweenBins(rt *processes.RuntimeState, part string, capN, input int) (hold, pastPack bool) {
-	if capN <= 0 || !carrierGone(rt) || !holdIsOf(rt.PendingUOPPayload, part) {
-		return false, false
-	}
-	if int(rt.PendingUOPDelta)+input > capN {
-		return false, true
-	}
-	return true, false
+	in := seatInput(rt)
+	return protocol.BetweenCarts(capN, in.Departed, in.Held, in.HeldPart, part, input)
 }
 
-// throwAwayPile is the one answer to a stroke that would take a produce seat's
-// pile past one pack (holdCap): the exit conveyor holds no bin's worth, so the
-// parts past it went into some other container. In one transaction
-// (writeSeatsInTx) it runs write (the caller's guarded statement, leaving the
-// hold at 0), sets the stop flag (processes.StopSeatHold, lifted by another
-// cart's bind or a person's count) and writes one hold_dropped (hold_cap) row
-// of the pile as it stood (none for an empty one) beside the rows in also;
-// once committed, stroke joins the no-cart stretch (noteNoBinStroke). written
-// false: the seat refused write; committed false: the transaction failed
-// (logged). Caller holds countMu (chargeOrHold, chargeStrict, takeTicksAfterLift).
-func (e *Engine) throwAwayPile(node *processes.Node, pile int, pilePart, part string, stroke int, also []protocol.HoldDropped,
-	write func(processes.DBTX) (bool, error)) (committed, written bool) {
+// throwAwayPile is the one answer to a stroke or a flip's carry that would take
+// a produce seat's pile past one pack (holdCap): the exit conveyor holds no
+// bin's worth, so the parts past it went into some other container. In one
+// transaction (writeSeatsInTx) it runs write (the caller's guarded statements,
+// leaving the hold at 0), sets the stop flag (processes.StopSeatHold, lifted
+// by another cart's bind or a person's count) and writes one hold_dropped
+// (hold_cap) row of pile (none for 0), naming by, beside the rows
+// in also; stroke, the strokes past the pack, is named in its log line and set
+// aside nowhere. written false: the seat refused write; committed false: the
+// transaction failed (logged). Caller holds countMu.
+func (e *Engine) throwAwayPile(node *processes.Node, pile int, pilePart string, stroke int, also []protocol.HoldDropped,
+	by string, write func(processes.DBTX) (bool, error)) (committed, written bool) {
 	drops := also
 	if pile != 0 {
-		drops = append(drops, protocol.HoldDropped{PayloadCode: pilePart, Qty: int64(pile), Reason: protocol.HoldDropHoldCap})
+		drops = append(drops, protocol.HoldDropped{PayloadCode: pilePart, Qty: int64(pile), Reason: protocol.HoldDropHoldCap,
+			CalledBy: by})
 	}
 	ok, err := e.writeSeatsInTx(node, drops, func(ex processes.DBTX) (bool, error) {
 		if ok, err := write(ex); err != nil || !ok {
 			return ok, err
 		}
-		return true, processes.StopSeatHold(ex, node.ID)
+		return true, processes.StopSeatHold(ex, node.ID, by)
 	})
 	if err != nil {
 		log.Printf("produce hold: node %s: throw away %d of part %q past one pack: %v", node.CoreNodeName, pile, pilePart, err)
+		e.countFailed(err)
 		return false, true
 	}
 	if !ok {
 		return false, false
 	}
 	e.endUnheldEpisode(node.ID)
+	more := ""
 	if stroke > 0 {
-		e.noteNoBinStroke(node.ID, part, stroke)
+		more = fmt.Sprintf(", with %d more,", stroke)
 	}
-	log.Printf("produce hold: node %s: %d of part %s set aside, with %d more, would pass one pack -- the pile is thrown "+
-		"away (hold_cap) and the seat sets nothing aside until another cart binds here or a person counts", node.CoreNodeName, pile, pilePart, stroke)
+	log.Printf("produce hold: node %s: %d of part %s set aside%s would pass one pack -- the pile is thrown "+
+		"away (hold_cap) and the seat sets nothing aside until another cart binds here or a person counts", node.CoreNodeName, pile, pilePart, more)
 	return true, true
 }
 
-// dropPileAndLogTick is chargeOrHold's arm for an unbound produce seat with no
-// carrier coming that does not hold between bins (betweenBins) and is not past
-// the pack there (throwAwayPile). The tick is not held: nothing will take it,
-// and it is logged once per episode (noteCarrier). A standing pile is dropped
-// with one hold_dropped (no_carrier) row in the drop's transaction, whatever
-// its part: with no part test in the predicate, nothing is coming for another
-// part's pile either. A refused drop (the seat changed since it was read)
-// returns written false, and applyHoldAndReplay re-reads once. (A produce hold
-// is never negative; a negative one of another part, which only a seat whose
-// claim changed role could carry, is dropped too.)
-func (e *Engine) dropPileAndLogTick(node *processes.Node, rt *processes.RuntimeState, input int, tick string) (bound bool, binAttributed int, written bool) {
-	seat := processes.SeatAsReadOf(rt)
-	held, heldPart := int(rt.PendingUOPDelta), rt.PendingUOPPayload
-	if held > 0 || (held != 0 && !holdIsOf(heldPart, tick)) {
-		drops := []protocol.HoldDropped{{PayloadCode: heldPart, Qty: int64(held), Reason: protocol.HoldDropNoCarrier}}
-		ok, err := e.writeSeatWithDrops(node, drops, func(ex processes.DBTX) (bool, error) {
-			return processes.SetSeatHold(ex, node.ID, 0, "", seat)
+// dropPileAndLogTick writes the rule's answer for an unbound produce seat with
+// no carrier coming that does not hold between carts
+// (protocol.StrokeNotHeld): the stroke is not held, since nothing will take
+// it, and is logged once per episode (noteCarrier); a standing pile the rule
+// drops goes with its hold_dropped (no_carrier) row in the drop's transaction.
+// A refused drop (the seat changed since it was read) returns written false,
+// and applyHoldAndReplay re-reads once. Caller holds countMu.
+func (e *Engine) dropPileAndLogTick(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome) (bound bool, binAttributed int, written bool) {
+	if len(out.Drops) > 0 {
+		ok, err := e.writeSeatWithDrops(node, out.Drops, func(ex processes.DBTX) (bool, error) {
+			return processes.SetSeatHoldBesideDrops(ex, out.Hold, out.HoldPart, seat, true)
 		})
 		if err != nil {
-			log.Printf("produce hold: node %s: drop %d of part %q with no carrier coming: %v", node.CoreNodeName, held, heldPart, err)
+			log.Printf("produce hold: node %s: drop %d of part %q with no carrier coming: %v", node.CoreNodeName, in.Held, in.HeldPart, err)
+			e.countFailed(err)
 			return false, 0, true
 		}
 		if !ok {
@@ -182,113 +175,75 @@ func (e *Engine) dropPileAndLogTick(node *processes.Node, rt *processes.RuntimeS
 		e.endUnheldEpisode(node.ID)
 	}
 	e.noteCarrier(node, holdNoteNoCarrier, fmt.Sprintf("%d of part %s not held -- no bin is bound and no live order is "+
-		"placing a carrier here, so nothing would take it", input, tick))
-	e.noteNoBinStroke(node.ID, tick, input)
+		"placing a carrier here, so nothing would take it", out.Stretch, in.Part))
 	return false, 0, true
 }
 
-// throwAwayUnbound is throwAwayPile on an unbound seat: the pile goes with
-// SetSeatHold on the seat as read and the whole stroke joins the stretch.
-// Between bins (forgetDeparture) the departure mark goes too, in the same
-// transaction (CarrierNotSeen), so a cart that binds later starts the seat
-// afresh. Caller holds countMu.
-func (e *Engine) throwAwayUnbound(node *processes.Node, rt *processes.RuntimeState, input int, part string, forgetDeparture bool) (bound bool, binAttributed int, written bool) {
-	seat := processes.SeatAsReadOf(rt)
-	_, written = e.throwAwayPile(node, int(rt.PendingUOPDelta), rt.PendingUOPPayload, part, input, nil, func(ex processes.DBTX) (bool, error) {
-		if ok, err := processes.SetSeatHold(ex, node.ID, 0, "", seat); err != nil || !ok || !forgetDeparture {
-			return ok, err
+// throwAway writes the rule's drop past the cap and stop
+// (protocol.StrokeThrownAway) through throwAwayPile. A bound strict cart takes
+// the rule's charge in the same statement (strictWrite, its hold to 0); an
+// unbound seat's pile goes with SetSeatHold on the seat as read and, between
+// carts (ForgetDeparture), its departure mark too (CarrierNotSeen), so a cart
+// that binds later starts the seat afresh. Caller holds countMu.
+func (e *Engine) throwAway(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome) (bound bool, binAttributed int, written bool) {
+	write := strictWrite(seat, in, out)
+	if !out.OnCount {
+		// throwAwayPile writes the rule's drops and the thrown pile's beside it.
+		dropped := len(out.Drops) > 0 || out.ThrownAway != 0
+		write = func(ex processes.DBTX) (bool, error) {
+			if ok, err := processes.SetSeatHoldBesideDrops(ex, out.Hold, out.HoldPart, seat, dropped); err != nil || !ok || !out.ForgetDeparture {
+				return ok, err
+			}
+			return true, e.recordLinesideCarrierIn(ex, node.ID, domain.UnknownCarrier(), domain.CarrierNotSeen)
 		}
-		return true, e.recordLinesideCarrierIn(ex, node.ID, domain.UnknownCarrier(), domain.CarrierNotSeen)
-	})
-	return false, 0, written
-}
-
-// noteNoBinStroke adds a logged tick to the node's no-bin episode: input
-// strokes of part, added to the episode's row for that part. No statement:
-// the episode reaches Core once, when it ends. Caller holds countMu.
-func (e *Engine) noteNoBinStroke(nodeID int64, part string, input int) {
-	if e.noBinStrokes == nil {
-		e.noBinStrokes = map[int64][]protocol.HoldDropped{}
 	}
-	rows := e.noBinStrokes[nodeID]
-	if n := len(rows); n > 0 && rows[n-1].PayloadCode == part {
-		rows[n-1].Qty += int64(input)
-	} else {
-		rows = append(rows, protocol.HoldDropped{PayloadCode: part, Qty: int64(input), Reason: protocol.HoldDropNoBin})
+	committed, written := e.throwAwayPile(node, out.ThrownAway, out.ThrownAwayPart, out.Stretch, out.Drops, holdDropByTick, write)
+	switch {
+	case !written:
+		return false, 0, false
+	case !out.OnCount:
+		return false, 0, true
+	case !committed:
+		return true, 0, true // the count did not move: nothing is emitted
 	}
-	e.noBinStrokes[nodeID] = rows
-}
-
-// noBinRows is a copy of the node's open no-bin episode's rows, nil when none
-// is open, for the write that ends the episode to carry in its transaction
-// (writeSeatWithDrops stamps the copies). Caller holds countMu.
-func (e *Engine) noBinRows(nodeID int64) []protocol.HoldDropped {
-	rows := e.noBinStrokes[nodeID]
-	if len(rows) == 0 {
-		return nil
-	}
-	return append([]protocol.HoldDropped(nil), rows...)
-}
-
-// endNoBinEpisode forgets a node's no-bin episode once the write that carried
-// its rows has committed. A refused or failed write keeps it, and the next
-// tick or scan that ends it carries the rows again. Caller holds countMu.
-func (e *Engine) endNoBinEpisode(nodeID int64, rows []protocol.HoldDropped) {
-	if len(rows) != 0 {
-		delete(e.noBinStrokes, nodeID)
-	}
-}
-
-// sendNoBinEpisode ends a node's open no-bin episode where no seat write ends
-// it (the scan finds the seat bound; a tick finds a carrier coming but the
-// seat holds another part's ticks): its rows alone, in one transaction. by
-// names the actor. Caller holds countMu.
-func (e *Engine) sendNoBinEpisode(node *processes.Node, by string) {
-	rows := e.noBinRows(node.ID)
-	if rows == nil {
-		return
-	}
-	for i := range rows {
-		rows[i].CalledBy = by
-	}
-	ok, err := e.writeSeatsInTx(node, rows, func(processes.DBTX) (bool, error) { return true, nil })
-	if err != nil || !ok {
-		log.Printf("produce hold: node %s: send the no-bin strokes: %v; kept for the next end", node.CoreNodeName, err)
-		return
-	}
-	e.endNoBinEpisode(node.ID, rows)
+	return true, out.Charge, true
 }
 
 // noteCarrier logs, once per episode, what carrierComing found at an unbound
 // produce seat; the episode ends when a carrier is coming or a bin binds
 // (endCarrierNote). An unreadable order's line also goes to the diagnostics
 // page (debugFn): the pile it keeps has no Core record while it stands.
-// Caller holds countMu.
+// After the open count commits (afterCount). Caller holds countMu.
 func (e *Engine) noteCarrier(node *processes.Node, kind, text string) {
-	if e.carrierNoteLogged == nil {
-		e.carrierNoteLogged = map[int64]string{}
-	}
-	if e.carrierNoteLogged[node.ID] == kind {
-		return
-	}
-	e.carrierNoteLogged[node.ID] = kind
-	const line = "produce hold: node %s: %s; logged once until a carrier is coming or a bin binds"
-	log.Printf(line, node.CoreNodeName, text)
-	if kind == holdNoteUnreadable {
-		e.debugFn(line, node.CoreNodeName, text)
-	}
+	e.afterCount(func() {
+		if e.carrierNoteLogged == nil {
+			e.carrierNoteLogged = map[int64]string{}
+		}
+		if e.carrierNoteLogged[node.ID] == kind {
+			return
+		}
+		e.carrierNoteLogged[node.ID] = kind
+		const line = "produce hold: node %s: %s; logged once until a carrier is coming or a bin binds"
+		log.Printf(line, node.CoreNodeName, text)
+		if kind == holdNoteUnreadable {
+			e.debugFn(line, node.CoreNodeName, text)
+		}
+	})
 }
 
-// endCarrierNote ends noteCarrier's episode for a node. Caller holds countMu.
+// endCarrierNote ends noteCarrier's episode for a node, after the open count
+// commits (afterCount). Caller holds countMu.
 func (e *Engine) endCarrierNote(nodeID int64) {
-	if e.carrierNoteLogged != nil {
-		delete(e.carrierNoteLogged, nodeID)
-	}
+	e.afterCount(func() {
+		if e.carrierNoteLogged != nil {
+			delete(e.carrierNoteLogged, nodeID)
+		}
+	})
 }
 
 // cutoverClears is the cutover's clear of the departing part's produce holds:
-// one guarded drop per seat, written on the strand's transaction (writeIn) and
-// announced after its commit (queued).
+// one guarded drop per seat, written with its hold_dropped row on the strand's
+// transaction (writeIn) and logged after its commit (queued).
 type cutoverClears struct {
 	seats []cutoverClear
 }
@@ -336,11 +291,8 @@ func (e *Engine) cutoverHoldClears(proc *processes.Process, styleID *int64, node
 		}
 		drop := protocol.HoldDropped{PayloadCode: rt.PendingUOPPayload, Qty: rt.PendingUOPDelta,
 			Reason: protocol.HoldDropCutover, CalledBy: holdDropByCutover}
-		q, err := e.holdDrops(node, []protocol.HoldDropped{drop})
-		if err != nil {
-			return nil, err
-		}
-		c.seats = append(c.seats, cutoverClear{nodeID: node.ID, seat: processes.SeatAsReadOf(rt), q: q})
+		c.seats = append(c.seats, cutoverClear{nodeID: node.ID, seat: processes.SeatAsReadOf(rt),
+			q: stampDrops(node, []protocol.HoldDropped{drop})})
 	}
 	return c, nil
 }
@@ -353,14 +305,14 @@ func keepsHoldAcrossCutover(heldPart string, incoming *processes.NodeClaim) bool
 		incoming.PayloadCode == heldPart
 }
 
-// writeIn drops each seat's hold and queues its row on the strand's
+// writeIn drops each seat's hold and writes its row on the strand's
 // transaction. A seat that changed since it was read is left as it is, with no
 // row; under countMu that cannot happen, and the guard costs nothing.
 func (c *cutoverClears) writeIn(tx *sql.Tx) error {
 	for i := range c.seats {
 		s := &c.seats[i]
 		ok, err := writeSeatAndDropsIn(tx, func(ex processes.DBTX) (bool, error) {
-			return processes.SetSeatHold(ex, s.nodeID, 0, "", s.seat)
+			return processes.SetSeatHoldBesideDrops(ex, 0, "", s.seat, len(s.q.drops) > 0)
 		}, s.q)
 		if err != nil {
 			return err
@@ -370,7 +322,7 @@ func (c *cutoverClears) writeIn(tx *sql.Tx) error {
 	return nil
 }
 
-// queued announces each drop that landed, after the strand's commit.
+// queued logs each drop that landed, after the strand's commit.
 func (c *cutoverClears) queued() {
 	for _, s := range c.seats {
 		if s.landed {
@@ -382,12 +334,14 @@ func (c *cutoverClears) queued() {
 }
 
 // flipCarry is one sequential flip's division of A's bucket at B: what B's
-// bound bin takes (charge), the hold B keeps (hold of holdPart), and what fits
-// nowhere (drops, flip_carry_overflow).
+// bound bin takes (charge), what no bin takes (rest), and B's hold with the
+// rest joined (hold of holdPart). foreign: B holds another part's ticks, which
+// the rest cannot join, so hold is that hold as it stands. past: the hold with
+// the rest would pass one pack.
 type flipCarry struct {
-	charge, hold int
-	holdPart     string
-	drops        []protocol.HoldDropped
+	charge, rest, hold int
+	holdPart           string
+	foreign, past      bool
 }
 
 // splitFlipCarry divides a bucket of part carried onto B, from B's seat as
@@ -397,10 +351,10 @@ type flipCarry struct {
 //
 //   - B's bound bin takes MIN(bucket, room), room = MAX(0, pack - count), or
 //     all of it when pack is 0. An unbound B takes nothing into a bin.
-//   - The rest joins B's hold of the part, capped at capN; the excess is
-//     dropped.
 //   - When B holds ANOTHER part's ticks, that hold is kept (it is not
-//     relabelled), and the rest, which can join no hold, is dropped.
+//     relabelled) and the rest can join no hold (foreign).
+//   - Otherwise the rest joins B's hold of the part, and past reports that
+//     the hold would then pass capN (never when capN is 0: no pack).
 func splitFlipCarry(bucket int, bound bool, count, held int, heldPart, part string, pack, capN int) flipCarry {
 	var c flipCarry
 	if bound {
@@ -410,39 +364,37 @@ func splitFlipCarry(bucket int, bound bool, count, held int, heldPart, part stri
 		}
 		c.charge = min(bucket, room)
 	}
-	rest := bucket - c.charge
-	overflow := func(n int) {
-		c.drops = append(c.drops, protocol.HoldDropped{PayloadCode: part, Qty: int64(n), Reason: protocol.HoldDropFlipCarryOverflow})
-	}
+	c.rest = bucket - c.charge
 	if held != 0 && !holdIsOf(heldPart, part) {
-		c.hold, c.holdPart = held, heldPart
-		if rest > 0 {
-			overflow(rest)
-		}
+		c.hold, c.holdPart, c.foreign = held, heldPart, true
 		return c
 	}
-	c.hold, c.holdPart = held+rest, heldPart
-	if rest > 0 {
+	c.hold, c.holdPart = held+c.rest, heldPart
+	if c.rest > 0 {
 		c.holdPart = part
 	}
-	if capN > 0 && c.hold > capN {
-		overflow(c.hold - capN)
-		c.hold = capN
-	}
+	c.past = capN > 0 && c.hold > capN
 	return c
 }
 
-// carryFlipBucket moves A's bucket to B at a sequential flip (commitFlip):
-// between A's bin reaching its pack and the operator's RELEASE, the parts were
-// going into B. It runs when both positions are produce claims and A holds
-// ticks of B's part (holdIsOf): B's bin takes what fits (splitFlipCarry), as
-// one produce_tick, the rest is B's hold, and A's bucket goes to 0, both seats
-// in one transaction guarded on the seats as read (writeSeatsInTx), with any
-// flip_carry_overflow row; a refusal changes neither. A bucket of another part
-// stays on A for its next bin of that part. Caller holds countMu. One
-// statement (both runtime rows) per flip; when A holds ticks, two more (the
-// process, its claims) and the write.
-func (e *Engine) carryFlipBucket(node, partner *processes.Node, orderUUID string) {
+// carryFlipBucket moves A's bucket of B's part (holdIsOf; another part's stays
+// on A) to B at a sequential flip (commitFlip) of two produce claims: the parts
+// went into B between A's bin reaching its pack and the RELEASE. B's bound bin
+// takes what fits (splitFlipCarry, one produce_tick); the rest takes the arms
+// of a strict stroke (chargeStrict), B bound or not, with a flip's outcomes:
+//
+//   - B stopped: B sets nothing more aside; the rest is set aside nowhere.
+//   - B holding another part: that hold stays; the rest is dropped
+//     (flip_carry_overflow; the stroke's reason is foreign_hold).
+//   - past one pack (holdCap): B's pile and the rest go as one hold_cap row
+//     and B stops (throwAwayPile); an unbound B between bins also loses its
+//     departure mark, as at a stroke's throwAway (one more read: carrierComing).
+//   - otherwise the rest joins B's hold.
+//
+// A's bucket goes to 0 in the same transaction (writeSeatsInTx), guarded on
+// both seats as read; each row it writes names the flip. Caller
+// holds countMu. Reads both seats and, with ticks on A, the claims (flipClaims).
+func (e *Engine) carryFlipBucket(node, partner *processes.Node) {
 	rts, err := e.db.ProcessNodeRuntimes([]int64{node.ID, partner.ID})
 	if err != nil {
 		log.Printf("release flip: node %s: read the seats to carry the hold: %v", node.CoreNodeName, err)
@@ -464,18 +416,55 @@ func (e *Engine) carryFlipBucket(node, partner *processes.Node, orderUUID string
 	}
 	c := splitFlipCarry(int(a.PendingUOPDelta), b.ActiveBinID != nil, b.RemainingUOPCached,
 		int(b.PendingUOPDelta), b.PendingUOPPayload, part, strictPackFor(bClaim), holdCap(bClaim))
-	for i := range c.drops {
-		c.drops[i].CalledBy, c.drops[i].OrderID = holdDropByFlip, orderUUID
-	}
 	seatA, seatB := processes.SeatAsReadOf(a), processes.SeatAsReadOf(b)
-	ok, err := e.writeSeatsInTx(partner, c.drops, func(ex processes.DBTX) (bool, error) {
-		if ok, err := processes.SetSeatHold(ex, node.ID, 0, "", seatA); err != nil || !ok {
-			return ok, err
+	carry := func(hold int, holdPart string) func(processes.DBTX) (bool, error) {
+		return func(ex processes.DBTX) (bool, error) {
+			if ok, err := processes.SetSeatHold(ex, 0, "", seatA); err != nil || !ok {
+				return ok, err
+			}
+			// The charge is decided above on B's count as read, which the statement
+			// pins; a cap of count + charge makes it charge exactly that.
+			if ok, err := processes.ChargeSeatUOPStrict(ex, c.charge, b.RemainingUOPCached+c.charge, hold, holdPart, seatB); err != nil || !ok {
+				return ok, err
+			}
+			charged := c.charge
+			_, err := stationlog.AppendSeat(ex, stationlog.KindHoldCarried, partner.ID, stationlog.Change{Seat: partner.ID,
+				Node: partner.CoreNodeName, Part: holdPart, Parts: int64(hold), Count: &charged, Reason: "flip from " + node.CoreNodeName})
+			return err == nil, err
 		}
-		// The charge is decided above on B's count as read, which the statement
-		// pins; a cap of count + charge makes it charge exactly that.
-		return processes.ChargeSeatUOPStrict(ex, partner.ID, c.charge, b.RemainingUOPCached+c.charge, c.hold, c.holdPart, seatB)
-	})
+	}
+	var ok bool
+	fate := fmt.Sprintf("held %d", c.hold)
+	switch {
+	case b.HoldStopped:
+		fate = fmt.Sprintf("%d not set aside: it is stopped", c.rest)
+		ok, err = e.writeSeatsInTx(partner, nil, carry(int(b.PendingUOPDelta), b.PendingUOPPayload))
+	case c.foreign:
+		var drops []protocol.HoldDropped
+		if c.rest > 0 {
+			drops = []protocol.HoldDropped{{PayloadCode: part, Qty: int64(c.rest), Reason: protocol.HoldDropFlipCarryOverflow,
+				CalledBy: holdDropByFlip}}
+		}
+		fate = fmt.Sprintf("%d dropped: it holds %d of part %s", c.rest, c.hold, c.holdPart)
+		ok, err = e.writeSeatsInTx(partner, drops, carry(c.hold, c.holdPart))
+	case c.past:
+		// Between bins (its carrier departed, none coming) B's departure mark
+		// goes with the pile, as at a stroke's throwAway.
+		forget := carrierGone(b) && !e.carrierComing(partner)
+		throw := func(ex processes.DBTX) (bool, error) {
+			if ok, err := carry(0, "")(ex); err != nil || !ok || !forget {
+				return ok, err
+			}
+			return true, e.recordLinesideCarrierIn(ex, partner.ID, domain.UnknownCarrier(), domain.CarrierNotSeen)
+		}
+		fate = fmt.Sprintf("its pile of %d thrown away past one pack: it stops", c.hold)
+		var committed bool
+		if committed, ok = e.throwAwayPile(partner, c.hold, c.holdPart, 0, nil, holdDropByFlip, throw); ok && !committed {
+			return // throwAwayPile logged the failed transaction
+		}
+	default:
+		ok, err = e.writeSeatsInTx(partner, nil, carry(c.hold, c.holdPart))
+	}
 	switch {
 	case err != nil:
 		log.Printf("release flip: node %s: carry its hold of %d to %s: %v", node.CoreNodeName, a.PendingUOPDelta, partner.CoreNodeName, err)
@@ -486,8 +475,8 @@ func (e *Engine) carryFlipBucket(node, partner *processes.Node, orderUUID string
 		return
 	}
 	e.endUnheldEpisode(node.ID)
-	log.Printf("release flip: node %s: its hold of %d of part %s carried to %s (bin +%d, held %d)",
-		node.CoreNodeName, a.PendingUOPDelta, part, partner.CoreNodeName, c.charge, c.hold)
+	log.Printf("release flip: node %s: its hold of %d of part %s carried to %s (bin +%d, %s)",
+		node.CoreNodeName, a.PendingUOPDelta, part, partner.CoreNodeName, c.charge, fate)
 	if sink := e.deltaSink(); c.charge > 0 && sink != nil {
 		_ = sink.Produced(uop.TickEvent{NodeID: partner.ID, BinID: *b.ActiveBinID, PayloadCode: part,
 			BinEpoch: b.ActiveBinEpoch, BinRemainder: c.charge})
@@ -515,27 +504,14 @@ func (e *Engine) flipClaims(node, partner *processes.Node) (*processes.NodeClaim
 // is the seat as the scan read it, before the lock, and the drop names it in
 // its WHERE, so a bind, a tick or a landing written in between refuses the
 // drop and the next pass looks again. A bound seat's hold is not dropped (a bin
-// at its pack keeps its bucket for the next bin, order or not); the sweep only
-// ends its open no-bin episode unless it is stopped (sendNoBinEpisode). An
-// unbound seat with no hold, or one holding between bins, costs no statement.
+// at its pack keeps its bucket for the next bin, order or not). A bound seat,
+// an unbound seat with no hold, or one holding between bins, costs no
+// statement.
 func (e *Engine) sweepProduceHold(node *processes.Node, claim *processes.NodeClaim, rt *processes.RuntimeState) {
 	if claim == nil || claim.Role != protocol.ClaimRoleProduce || claim.IsLoaderNode() || rt == nil {
 		return
 	}
-	if rt.ActiveBinID != nil {
-		// A bin bound since a no-bin episode's last tick ends the episode
-		// here when no tick has yet. A STOPPED seat's stretch stays open: its
-		// strokes go on joining it beside the bound full cart, and it ends at
-		// the next bind: one row per stretch.
-		if rt.HoldStopped {
-			return
-		}
-		e.countMu.Lock()
-		e.sendNoBinEpisode(node, holdDropBySweep)
-		e.countMu.Unlock()
-		return
-	}
-	if rt.PendingUOPDelta <= 0 {
+	if rt.ActiveBinID != nil || rt.PendingUOPDelta <= 0 {
 		return
 	}
 	if hold, _ := betweenBins(rt, producedPayload(claim), holdCap(claim), 0); hold {
@@ -549,7 +525,7 @@ func (e *Engine) sweepProduceHold(node *processes.Node, claim *processes.NodeCla
 	drop := protocol.HoldDropped{PayloadCode: rt.PendingUOPPayload, Qty: rt.PendingUOPDelta,
 		Reason: protocol.HoldDropSweep, CalledBy: holdDropBySweep}
 	ok, err := e.writeSeatWithDrops(node, []protocol.HoldDropped{drop}, func(ex processes.DBTX) (bool, error) {
-		return processes.SetSeatHold(ex, node.ID, 0, "", processes.SeatAsReadOf(rt))
+		return processes.SetSeatHoldBesideDrops(ex, 0, "", processes.SeatAsReadOf(rt), true)
 	})
 	switch {
 	case err != nil:

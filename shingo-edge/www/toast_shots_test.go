@@ -29,18 +29,17 @@ import (
 )
 
 // TestStationToastShots photographs the station's toasts on the real station
-// page at the kiosk's 1280x800: a success, a refusal, four raised with three
-// up (the oldest plain one gone to make room) and a refusal with an exit.
+// page at the kiosk's 1280x800:
 //
 //	station-toast-success-1280.png  a success: green, with its ×
 //	station-toast-error-1280.png    a refusal, in its words: red, with its ×
-//	station-toast-three-1280.png    four raised, three up
+//	station-toast-three-1280.png    four raised, three up (the oldest plain one gone)
 //	station-toast-exit-1280.png     a refusal with a way out: its button and ×
+//	station-load-refused-1280.png   PARTIAL ON's load modal, nothing typed, refused
 //
 // The page, template and modules are real (scenefixtures A, Press A1); the
-// harness owns the event stream (shotStream) and, once the board draws, raises
-// each toast through the station's own modules (toastShotDriver): postAction
-// on /__shots/ answers that refuse or hold, and the load modal's words. Run:
+// harness owns the event stream (shotStream) and its part's manifest read, and
+// raises each toast through the station's own modules (toastShotDriver). Run:
 //
 //	cd shingo-edge && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
 //	    -run '^TestStationToastShots$' -v ./www/
@@ -56,7 +55,6 @@ func TestStationToastShots(t *testing.T) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", out, err)
 	}
-
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, scenefixtures.A(), "Press A1")
 	var station int64
@@ -94,6 +92,12 @@ func TestStationToastShots(t *testing.T) {
 			`{"error":"A changeover to STYLE-B is armed on this process","exit":{"kind":"cancel_changeover","url":"/__shots/refuse","label":"Cancel changeover to STYLE-B"}}`))
 		mux.HandleFunc("/__shots/pending", refuse(http.StatusAccepted,
 			`{"status":"pending","pending":true,"notice":"sent — waiting for Core"}`))
+		// The load modal's template for the shots' part, which the view does
+		// not carry: a pack of 24, as the manifest read answers it.
+		mux.HandleFunc("/api/payload/SHOT-PART/manifest", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"uop_capacity":24,"items":[{"part_number":"SHOT-PART","description":"a partial cart's part"}]}`))
+		})
 		// The station page with the driver after its last tag: a classic
 		// script, so it runs before the page's modules (which defer) and its
 		// stand-in stream is the one the bus opens.
@@ -122,8 +126,9 @@ func TestStationToastShots(t *testing.T) {
 	for _, s := range []struct{ shot, file, want string }{
 		{"success", "station-toast-success-1280.png", "Bin loaded"},
 		{"error", "station-toast-error-1280.png", "No empty bin of SYN-BIN-A"},
-		{"three", "station-toast-three-1280.png", "Type the count first"},
+		{"three", "station-toast-three-1280.png", stationLoadRefusal},
 		{"exit", "station-toast-exit-1280.png", "Cancel changeover to STYLE-B"},
+		{"load-refused", "station-load-refused-1280.png", stationLoadRefusal},
 	} {
 		u := fmt.Sprintf("%s/operator/station/%d?shot=%s", srv.URL, station, s.shot)
 		target := filepath.Join(out, s.file)
@@ -725,11 +730,18 @@ func toastsUp(dom string) string {
 	return "[" + strings.Join(out, " | ") + "]"
 }
 
+// stationLoadRefusal is what the station's CONFIRM LOAD says on a count of 0
+// (operator-load-bin.js submitLoadBin), which the "three" and "load-refused"
+// shots raise by pressing it.
+const stationLoadRefusal = "Type the count first: a LOAD needs 1 or more"
+
 // toastShotDriver is the page's stand-in stream and the shot's taps, with
 // the shot's name at %[1]q. The stream says connected once and then nothing.
 // Once the board has drawn (1.5 s of virtual time), the shot's toasts are
 // raised through the station's own module instances, which a dynamic import
-// from the page reaches, and the page is marked done.
+// from the page reaches, and the page is marked done. refuseLoad opens the
+// load modal as PARTIAL ON does (the count to be typed, so 0) and presses
+// CONFIRM LOAD with nothing typed.
 const toastShotDriver = shotStream + `(function () {
   // A toast's fade-in is a CSS animation, which headless Chrome's virtual
   // time does not run: without this the picture catches it at its start.
@@ -741,15 +753,25 @@ const toastShotDriver = shotStream + `(function () {
     var util = await import('/static/operator-station/operator-util.js');
     var notice = await import('/static/shared/notice.js');
     var say = function (m, l) { notice.toast(m, l, util.STATION_TOASTS); };
+    var refuseLoad = async function () {
+      var load = await import('/static/operator-station/operator-load-bin.js');
+      load.openLoadBin(0, ['SHOT-PART'], 0, { typedCount: true });
+      for (var i = 0; i < 50 && !document.getElementById('os-load-uop-display'); i++) {
+        await new Promise(function (r) { setTimeout(r, 20); });
+      }
+      document.getElementById('load-bin-submit').click();
+    };
     if (shot === 'success') say('Bin loaded', 'success');
     if (shot === 'error') await util.postAction('/__shots/refuse', {}, null);
     if (shot === 'three') {
       await util.postAction('/__shots/refuse', {}, null);
       say('Bin loaded', 'success');
       await util.postAction('/__shots/pending', {}, null);
-      say('Type the count first: a LOAD needs 1 or more', 'warning');
+      await refuseLoad();
+      document.getElementById('load-bin-cancel').click();
     }
     if (shot === 'exit') await util.postAction('/__shots/refuse-exit', {}, null);
+    if (shot === 'load-refused') await refuseLoad();
     document.body.setAttribute('data-shot-done', shot);
   }, 1500);
 })();

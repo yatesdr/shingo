@@ -62,30 +62,23 @@ const (
 	// operator request, the operator push and the unloader auto-push.
 	// Scar: protocol-replenishment-one-counter
 
-	// Inventory count envelopes, Edge → Core, routed by CoreDataService's
-	// SubjectRouter: the bin delta is a signed count change against a bin
-	// (BinUOPDelta), the lineside bucket level a pile row's level
-	// (LinesideBucketLevel). Dedup is per message, in inventory_delta_dedup
-	// keyed (station, scope_kind, scope_key). Deploy Core first for the level:
-	// an older Core keeps its delta-fed piles frozen inside its thresholds. A
-	// newer Core facing an older Edge has no handler for
-	// inventory.lineside_bucket_delta, logs it, and counts no piles until that
-	// Edge updates.
-	SubjectBinUOPDelta         = "inventory.bin_uop_delta"
+	// SubjectLinesideBucketLevel — Edge → Core, a pile row's level
+	// (LinesideBucketLevel), routed by CoreDataService's SubjectRouter. Dedup
+	// is per message, in inventory_delta_dedup keyed (station, scope_kind,
+	// scope_key). Deploy Core first: an older Core keeps its delta-fed piles
+	// frozen inside its thresholds. A cart's count moves on the station's log
+	// (SubjectLogPage), which replaced the bin delta and the tick feed.
 	SubjectLinesideBucketLevel = "inventory.lineside_bucket_level"
 
-	// SubjectProductionTicks — Edge → Core, the per-counter-tick feed of the
-	// production-cell dashboards: one envelope per station per poll pass
-	// (ProductionTicks), on the shingo.orders topic. The Edge's
-	// counter_snapshots table is the queue: each tick's row carries its own
-	// time, process and style, written before the accumulator coalesces, so
-	// per-tick timing survives bin swaps; a shipper reads past its cursor and
-	// publishes, with no outbox row. It never expires: Core keys each tick on
-	// (station_uid, edge_snapshot_id, recorded_at), so a repeat is a no-op and
-	// a dropped one would be a fake stop. Deploy Core first: an older Core logs
-	// and drops it, and the Edge's cursor has already moved past the ticks.
-	// PIN: TestProductionTicks_SubjectIsCoreInboundAndNoExpiry
-	SubjectProductionTicks = "production.ticks"
+	// SubjectLogPage — Edge → Core, a page of the Edge's stroke log (LogPage),
+	// on the shingo.orders topic. The Edge's log table should be the queue: a
+	// page published direct, with no outbox row, and a page Core did not apply
+	// sent again from the applied row Core names on the heartbeat ack. It
+	// carries no expiry (TestNoExpiry_ExactMembership): Core stores a page
+	// only at its applied row plus one and keys each row on (station, era,
+	// id), so a late or repeated page writes nothing. An older Core has no
+	// route for it, and its router logs and drops it.
+	SubjectLogPage = "log.page"
 
 	// SubjectDemandOrigin — Edge → Core, the demand episodes the Edge owns
 	// (the cell and changeover kinds) as whole state (DemandOriginState), one
@@ -95,8 +88,7 @@ const (
 	// durable outbox, so an episode survives a Core that is down; an older
 	// Core logs and drops it. The Edge closes an episode by enqueuing the
 	// closing state, then deleting demand_origins_open's row, keeping the row
-	// when the enqueue fails: the ordering is the guarantee, not a transaction
-	// (production.ticks has the same compensating shape).
+	// when the enqueue fails: the ordering is the guarantee, not a transaction.
 	// PIN: TestOriginState_CloseIsEnqueuedBeforeTheRowGoes
 	// PIN: TestCloseEpisode_KeepsRowWhenEnqueueFails
 	SubjectDemandOrigin = "demand.origin"
@@ -256,14 +248,12 @@ func CoreInboundSubjects() []string {
 		SubjectNodeListRequest,
 		SubjectCatalogPayloadsRequest,
 		SubjectOrderStatusRequest,
-		SubjectBinUOPDelta,
 		SubjectLinesideBucketLevel,
-		SubjectProductionTicks,
+		SubjectLogPage,
 		SubjectPlantClaims,
 		SubjectLinesideLevelReport,
 		SubjectDemandOrigin,
 		SubjectSupplyRefusal,
-		SubjectHoldDropped,
 		SubjectBinsWatch,
 		SubjectEdgeAsk,
 		SubjectEdgeCells,
@@ -302,6 +292,7 @@ func EdgeInboundSubjects() []string {
 		SubjectContainmentSnapshot,
 		SubjectBinsSnapshot,
 		SubjectEdgeAnswer,
+		SubjectLogCorrection,
 	}
 }
 
@@ -353,11 +344,10 @@ func ClaimDemandLevel(role ClaimRole, reorderPoint, uopCapacity int) int {
 	return uopCapacity
 }
 
-// InventoryDeltaFlushWindow is the Edge's inventory-delta flush cadence: a
-// window of ticks reaches the outbox at most this long after its first tick.
-// It is also the granularity the lift's time rule judges a boundary tick at,
-// so Core flags an Edge whose clock is further than this from its own (the
-// Edges page).
+// InventoryDeltaFlushWindow is the Edge's pile-level flush cadence: a pile's
+// changes reach the outbox at most this long after the first. Core's Edges
+// page also flags an Edge whose clock is further than this from its own
+// (www handlers_edges.go), as Core's cycle times read the Edge's stamps.
 const InventoryDeltaFlushWindow = 5 * time.Second
 
 // scope_kind values for the inventory-delta dedup partition. They cross the

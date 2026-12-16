@@ -54,6 +54,22 @@ func TestSubjectRouter_BucketLevelReplacesTheDelta(t *testing.T) {
 	}
 }
 
+// TestSubjectRouter_TheFloorsOldStreamIsDroppedSilently: the three subjects of
+// the old count stream, which an Edge below the floor (v0.23.1 and older) still sends and
+// protocol declares no longer, each have a handler, so Core drops them without
+// logging one line per envelope as unhandled. The boot assertion does not
+// cover them: they are not in CoreInboundSubjects. Spelled as the wire
+// strings, as routers.go registers them.
+func TestSubjectRouter_TheFloorsOldStreamIsDroppedSilently(t *testing.T) {
+	t.Parallel()
+	r := testSubjectRouter(t)
+	for _, s := range []string{"inventory.bin_uop_delta", "production.ticks", "inventory.hold_dropped"} {
+		if !r.Has(s) {
+			t.Errorf("subject %q has no handler: a floor Edge's every %s would be logged as unhandled", s, s)
+		}
+	}
+}
+
 // TestSubjectRouter_DemandOriginIsWired names seam 3's subject on its own.
 //
 // The loop above would catch its absence too, but only for as long as

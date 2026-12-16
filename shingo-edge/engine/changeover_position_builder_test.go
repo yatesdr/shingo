@@ -22,12 +22,11 @@ func stepTrace(steps []protocol.ComplexOrderStep) string {
 	return strings.Join(out, " ")
 }
 
-// positionPress builds the marked press whose position the decorator expands. These
-// used to be two synthesized per-position claims handed to a builder; the
-// decorator synthesizes them itself from the PARENT claims, which is what makes
-// the marks reachable no matter what the earlier passes did to the diffs.
-func positionPress() toolingPress {
-	from := &processes.NodeClaim{
+// positionPress is a marked press's two claims, the leaving one marking its
+// back, PRESS_B; the planner plans the position from the claims synthesized
+// there (clearingAction).
+func positionPress() (from, to *processes.NodeClaim) {
+	from = &processes.NodeClaim{
 		CoreNodeName:        "PRESS",
 		Role:                protocol.ClaimRoleProduce,
 		SwapMode:            protocol.SwapModeTwoRobotPressIndex,
@@ -36,7 +35,7 @@ func positionPress() toolingPress {
 		OutboundDestination: "MARKET",
 		ChangeoverEvacNodes: []string{"PRESS_B"},
 	}
-	to := &processes.NodeClaim{
+	to = &processes.NodeClaim{
 		CoreNodeName:   "PRESS",
 		Role:           protocol.ClaimRoleProduce,
 		SwapMode:       protocol.SwapModeTwoRobotPressIndex,
@@ -45,16 +44,12 @@ func positionPress() toolingPress {
 		InboundSource:  "EMPTIES",
 		InboundStaging: "IN-STAGE",
 	}
-	return toolingPress{
-		from: from, to: to,
-		positions: []string{"PRESS_B"},
-		staging:   "IN-STAGE",
-	}
+	return from, to
 }
 
-func positionSteps(t *testing.T, press toolingPress, position string) []protocol.ComplexOrderStep {
+func positionSteps(t *testing.T, from, to *processes.NodeClaim, position string) []protocol.ComplexOrderStep {
 	t.Helper()
-	a := toolingPositionAction(press, position, &processes.Node{ID: 1, CoreNodeName: position, Name: position})
+	a := clearingAction(from, to, position, "IN-STAGE")
 	if a.SupplyOrder == nil || a.SupplyOrder.Complex == nil {
 		t.Fatalf("position %s got no complex supply order", position)
 	}
@@ -65,17 +60,17 @@ func positionSteps(t *testing.T, press toolingPress, position string) []protocol
 // to the outgoing claim's ordinary destination, fetch the replacement, PARK AT
 // STAGING holding it, and deliver on release. A tool change has no destination
 // of its own: its clearance is the cell's ordinary setup.
-func TestToolingPositionAction_Shape(t *testing.T) {
+func TestToolChangeTrip_Shape(t *testing.T) {
 	t.Parallel()
-	press := positionPress()
-	a := toolingPositionAction(press, "PRESS_B", &processes.Node{ID: 1, CoreNodeName: "PRESS_B", Name: "PRESS_B"})
+	from, to := positionPress()
+	a := clearingAction(from, to, "PRESS_B", "IN-STAGE")
 
 	want := "pickup@PRESS_B dropoff@MARKET pickup@EMPTIES wait@IN-STAGE dropoff@PRESS_B"
 	if got := stepTrace(a.SupplyOrder.Complex.Steps); got != want {
 		t.Errorf("steps =\n  %s\nwant\n  %s", got, want)
 	}
 	if a.EvacOrder != nil {
-		t.Error("a position is one robot; the decorator already split the cell")
+		t.Error("a position's trip is one robot's one order; it has an evac order too")
 	}
 	// The order opens by lifting the OLD bin, so it must carry the from-style
 	// payload — otherwise the pickup filters for the new payload and finds
@@ -90,11 +85,11 @@ func TestToolingPositionAction_Shape(t *testing.T) {
 
 // A produce position's replacement is a fresh EMPTY carrier. Without the flag the
 // dispatch hunts a full payload-matched bin in the empties pool and fails.
-func TestToolingPositionAction_ProduceFetchesAnEmpty(t *testing.T) {
+func TestToolChangeTrip_ProduceFetchesAnEmpty(t *testing.T) {
 	t.Parallel()
-	press := positionPress()
+	from, to := positionPress()
 	var found bool
-	for _, s := range positionSteps(t, press, "PRESS_B") {
+	for _, s := range positionSteps(t, from, to, "PRESS_B") {
 		if s.Action == protocol.ActionPickup && s.Node == "EMPTIES" {
 			found = true
 			if !s.Empty {
@@ -108,11 +103,9 @@ func TestToolingPositionAction_ProduceFetchesAnEmpty(t *testing.T) {
 
 	// A consume position pulls a full bin, so the flag must NOT be set — otherwise
 	// it fetches an empty carrier onto a line that needs parts.
-	consume := positionPress()
-	toConsume := *consume.to
+	toConsume := *to
 	toConsume.Role = protocol.ClaimRoleConsume
-	consume.to = &toConsume
-	for _, s := range positionSteps(t, consume, "PRESS_B") {
+	for _, s := range positionSteps(t, from, &toConsume, "PRESS_B") {
 		if s.Action == protocol.ActionPickup && s.Node == "EMPTIES" && s.Empty {
 			t.Error("a consume position must fetch a FULL bin, not an empty carrier")
 		}

@@ -34,13 +34,13 @@ const (
 	CauseLaneTargetBuried QueueCause = "lane-target-buried"
 	// CauseLaneHeldDig — the mouth acquire lost to a dig holder.
 	CauseLaneHeldDig QueueCause = "lane-held-dig"
-	// CauseLaneHeldSource — the lane is held exclusively by an ordinary demand
-	// that resolved onto a bin in it (its source hold, mode='dig'), not by an
-	// excavation. Split from CauseLaneHeldDig and CauseLaneDigActive on the
-	// releaser: a source hold clears when one robot carries one bin out of the
-	// lane, a dig when the whole reshuffle ends. The refusal it labels is the
-	// same; only its name differs.
-	// PIN: TestAdmit_ForeignSourceLockRefusesUnderItsOwnName
+	// CauseLaneHeldSource — a store waits at the gate behind the orders
+	// sourcing from the lane (their shared outbound rows; admitLane's
+	// sourceHolder arm), not behind an excavation. Apart from CauseLaneDigActive
+	// on the releaser: a source hold clears when its robot lifts its bin and
+	// leaves the lane (an in-lane move's, when it sets the bin down), a dig when
+	// the whole reshuffle ends.
+	// PIN: TestAdmit_AStoreWaitsBehindAPullsSourceHold
 	CauseLaneHeldSource QueueCause = "lane-held-source"
 	// CauseLaneHeldTraffic — the mouth acquire lost to a different-mode holder.
 	// DEFINITE: every one of the order's lanes was read and none held a dig.
@@ -60,6 +60,11 @@ const (
 	// CauseIntakeBuried — the target was buried at intake; the arms after it
 	// narrow to a more specific cause when they can.
 	CauseIntakeBuried QueueCause = "intake-buried"
+	// CauseDugLaneHeld — the order's dig is done and the lane it opened is still
+	// its own (its dig row), until its bin leaves the lane; the order has not
+	// been sent. Written on the holder's own row by the dig lock's release walk
+	// (showDugLaneHeld), so a lane shut for a plan says which plan holds it.
+	CauseDugLaneHeld QueueCause = "dug-lane-held"
 	// CauseReshuffleCongestion — the blanket tag the two scanner arms wrote for
 	// every transient reshuffle refusal. Kept as the fallback for a wait whose
 	// specific cause is not mapped, never as a first choice.
@@ -80,11 +85,11 @@ const (
 	// refusing to write a plan that would need the lane.
 	CauseDigHoldsParking QueueCause = "dig-holds-parking"
 	// CauseDemandHoldsParking — right of way refused this dig, and the lane it
-	// was refused by is held by an ordinary demand sourcing from it, not by an
-	// excavation. The split CauseLaneHeldSource makes at the mouth, made at the
-	// planner, for the same releaser: one robot carrying one bin out, not a
-	// reshuffle ending. Without it DigParkingHeldError names a dig that does not
-	// exist.
+	// was refused by is held by a dig row that is not an excavation's: an
+	// in-lane move's from before moves held the shared outbound row, which can
+	// stand across an upgrade at most until that move ends, or one whose holder
+	// could not be read back (digHeldParking). Its releaser is not a reshuffle
+	// ending. Without it DigParkingHeldError names a dig that does not exist.
 	// Scar: dispatch-demand-holds-parking
 	CauseDemandHoldsParking QueueCause = "demand-holds-parking"
 	// CauseEpisodeAlreadyDigging — this demand already has an excavation
@@ -171,6 +176,24 @@ const (
 	CauseGateRebindUnavailable QueueCause = "gate-rebind-unavailable"
 	// CauseGateAppendFailed — the fleet refused the tail append past the retry threshold.
 	CauseGateAppendFailed QueueCause = "gate-append-failed"
+
+	// ── Settling against the fleet (settle.go) ────────────────────────────
+
+	// CauseSegmentUnsettled — a fleet append failed with no clear refusal and
+	// the read of what the fleet holds did not answer, or found none or part
+	// of the segment held yet: the robot may be driving it. The books are kept
+	// and the row stays owed until a later ask settles it.
+	CauseSegmentUnsettled QueueCause = "segment-unsettled"
+	// CauseSegmentDisagrees — the fleet holds this order's block ids, but not
+	// as Core cut them (at other locations, or some and not others at an ask
+	// after the failed one). Nothing was sent and nothing advanced: a person
+	// decides which is right.
+	CauseSegmentDisagrees QueueCause = "segment-disagrees"
+	// CauseReleaseHandedBack — a station release Core held while it settled
+	// (dispatch/settle_hold.go) was handed back: nothing settled in five
+	// minutes from the press. The wait is the station's again and the station
+	// was told why; a person releases it again or cancels it.
+	CauseReleaseHandedBack QueueCause = "release-handed-back"
 	// CauseStationWait — the robot is parked at a wait the station owns, and
 	// Core will not advance it: the line has to clear, the tooling finish, or
 	// somebody press Release. A wait with no Core releaser: every other cause
@@ -212,8 +235,8 @@ const (
 	CauseTableTurnBlocked QueueCause = "table-turn-blocked"
 	// CauseTableTurnFailed — three turns were sent and the table never read the
 	// angle. Core stops sending and raises an alarm naming the node. State-keyed:
-	// the order is still held, and a person ends it (the hard release, a cancel,
-	// or clearing the node's angle).
+	// the order is still held, and a person ends it (a cancel, or clearing the
+	// node's angle); it still goes if the table comes to read the angle.
 	CauseTableTurnFailed QueueCause = "table-turn-failed"
 	// CauseTurnLoadSequence — the order's payload carries an advanced load
 	// sequence and its lift is at a node that turns the table. The lift goes
@@ -457,3 +480,12 @@ const (
 	// CauseCapacityCheckFailed — the capacity read failed; undetermined, not full.
 	CauseCapacityCheckFailed QueueCause = "capacity-check-failed"
 )
+
+// waitsOnOthersCarts reports whether c is a dig refused because the carts in
+// front of its target are other orders' to collect: hard-claimed by an order
+// carrying them out, or promised to a demand that outranks the dig. No dig is
+// planned for such a wait (withCartsInFront). It groups the two and chooses
+// between them nowhere; digBlockerCause does that.
+func (c QueueCause) waitsOnOthersCarts() bool {
+	return c == CauseDigBlockerClaimed || c == CauseDigBlockerPromised
+}

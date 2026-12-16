@@ -59,8 +59,8 @@ type NodeAction struct {
 	NodeName string
 	// CoreNodeName is the node's CORE name — the identity every routing
 	// decision is keyed by. NodeName is the Edge's display name and the two
-	// are free to differ, so a pass that edits legs by node (the tooling
-	// decorator) has to read this one.
+	// are free to differ, so what edits an action's legs by node
+	// (carryOutFirst, holdSpareInbound) has to read this one.
 	CoreNodeName string
 	Situation    string
 	SupplyOrder  *OrderSpec           // "next material" — staging / delivery order. nil for drops.
@@ -146,8 +146,9 @@ type PreviewSpec struct {
 	// where a bin is fetched and where it ends up, for the orders sentence
 	// (`Robot · from → to · what`): the wire carries a complex order's steps
 	// only as StepCount. They are read off the plan's steps, what the robot is
-	// told to do, not the claim's inbound_source, so a decorator's rewrite of
-	// a leg moves them. An Edge DTO only; nothing under protocol/ carries them.
+	// told to do, not the claim's inbound_source, so they follow the leg as
+	// built, a tool change's trip or hold included. An Edge DTO only; nothing
+	// under protocol/ carries them.
 	From        string `json:"from,omitempty"`
 	To          string `json:"to,omitempty"`
 	StepCount   int    `json:"step_count,omitempty"`
@@ -271,10 +272,10 @@ func stepEnds(steps []protocol.ComplexOrderStep) (from, to string) {
 // set-down, or, where the order set it down at that pickup's node itself (the
 // same bin out to a staging and back), at the pickup that brought it there.
 // Every builder that holds for Tooling done writes one of these shapes
-// (buildToolingEvacSteps in engine/material_orders.go; holdInbound,
-// holdComplexInbound, setCarryoverRoundTrip and carryOutFirst in
-// engine/changeover_tooling.go), and this reads them as written rather than
-// asking the claims again.
+// (toolChangeTrip.bringAndHold in engine/material_orders.go; holdInbound,
+// holdComplexInbound, holdComplexAtSource, holdSpareInbound,
+// setCarryoverRoundTrip and carryOutFirst in engine/changeover_tooling.go),
+// and this reads them as written rather than asking the claims again.
 // PIN: TestToolChange_ThePreviewSaysWhereEachNewBinWaits
 func holdOf(steps []protocol.ComplexOrderStep) *PreviewHold {
 	wait, last := -1, -1

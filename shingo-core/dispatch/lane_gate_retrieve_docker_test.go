@@ -4,6 +4,9 @@ package dispatch
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -12,6 +15,7 @@ import (
 	"shingocore/store"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/reservations"
 )
 
 // The retrieve-direction gate valve and release evaluator, against a real DB
@@ -27,8 +31,8 @@ func placeBin(t *testing.T, db *store.DB, slot *nodes.Node) {
 }
 
 // gateRetrieveLane is gateChoreoLane with a BIN placed in the deep slot, so a
-// retrieve has something to pull out. Returns the lane id, the deep slot (the
-// retrieve's source), and the shallow slot.
+// retrieve has something to pull out. Returns the lane id, the shallow slot,
+// and the deep slot (the retrieve's source).
 func gateRetrieveLane(t *testing.T, db *store.DB, name, gatePoint string) (laneID int64, s0, s1 *nodes.Node) {
 	t.Helper()
 	laneID, s0, s1 = gateChoreoLane(t, db, name, gatePoint)
@@ -359,4 +363,123 @@ func TestGateChoreo_RetrieveRebindsWhenItsBinMoved(t *testing.T) {
 		t.Errorf("stored plan = %+v, want the pickup step re-pointed at %s — steps_json is what a crash "+
 			"between rebind and append replays from", steps, s0.Name)
 	}
+}
+
+// hrHeldRetrieve is a retrieve standing at its lane's mark behind a third
+// party's dig, its bin at the deep slot (TestGateChoreo_RetrieveRebindsWhenItsBinMoved's
+// fixture, the dig left held). It returns the order, its bin and the dig.
+func hrHeldRetrieve(t *testing.T, db *store.DB, d *Dispatcher, prefix string) (laneID int64, s0, s1 *nodes.Node,
+	order *orders.Order, binID, digger int64) {
+	t.Helper()
+	laneID, s0, s1 = gateRetrieveLane(t, db, prefix, prefix+"-WAIT")
+	line := lineNode(t, db, prefix+"-LINE")
+	atS1, err := db.ListBinsByNode(s1.ID)
+	if err != nil || len(atS1) != 1 {
+		t.Fatalf("fixture: bins at %s = %d (%v), want exactly the retrieve's target", s1.Name, len(atS1), err)
+	}
+	dig := testdb.CreateOrder(t, db)
+	if !d.laneLock.TryLock(laneID, dig.ID) {
+		t.Fatal("TryLock on a free lane must succeed")
+	}
+	order = testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.OrderType = OrderTypeRetrieve
+		o.SourceNode = s1.Name
+		o.DeliveryNode = line.Name
+		o.Status = "pending"
+	})
+	testdb.ClaimBinInDugLaneForTest(t, db, atS1[0].ID, order.ID)
+	testdb.HoldCart(t, db, order.ID, atS1[0].ID)
+	order.HoldFromBirth(atS1[0].ID)
+	_, err = d.DispatchDirect(order, s1, line)
+	testutil.MustNoErr(t, err, "DispatchDirect")
+	markStaged(t, db, order.ID)
+	order, err = db.GetOrder(order.ID)
+	testutil.MustNoErr(t, err, "reload the retrieve")
+	if !IsGateStaged(order) {
+		t.Fatalf("fixture: the retrieve must stand at the mark behind the dig (wait_index %d)", order.WaitIndex)
+	}
+	return laneID, s0, s1, order, atS1[0].ID, dig.ID
+}
+
+// TestHardRelease_ARetrieveBehindADigStaysHeldAndNamesTheDig: the engineer's
+// release of a retrieve held behind a foreign dig runs its group's pass, which
+// holds it: nothing is sent, and the engineer is told the dig's cause and the
+// dig's order. Once the dig lets the lane go, the same release lets the
+// retrieve in, once, its pickup re-bound to where the bin sits now.
+func TestHardRelease_ARetrieveBehindADigStaysHeldAndNamesTheDig(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	backend := testdb.NewSuccessBackend()
+	d, _ := newTestDispatcher(t, db, backend)
+	laneID, s0, _, order, binID, digger := hrHeldRetrieve(t, db, d, "HRDIG")
+	testutil.MustNoErr(t, db.MoveBinClearingStaging(binID, s0.ID, false), "the dig moves the bin to the mouth")
+
+	err := d.HardReleaseStagedOrder(order.ID, "test-engineer")
+	held, rErr := db.GetOrder(order.ID)
+	testutil.MustNoErr(t, rErr, "reload the retrieve")
+	if err == nil || !strings.Contains(err.Error(), "still held ("+string(CauseLaneDigActive)+")") ||
+		!strings.Contains(err.Error(), fmt.Sprintf("order %d", digger)) || !IsGateStaged(held) ||
+		len(backend.ReleaseCalls()) != 0 {
+		t.Fatalf("the engineer's release behind a dig: err %v, gate-staged=%v, %d appends; want it held at "+
+			"its mark, the error naming %s and the dig's order %d", err, IsGateStaged(held),
+			len(backend.ReleaseCalls()), CauseLaneDigActive, digger)
+	}
+	if row := hardReleaseRow(t, db, order.ID); !strings.Contains(row, "asked by test-engineer") ||
+		!strings.Contains(row, fmt.Sprintf("order %d", digger)) {
+		t.Errorf("the audit row %q does not say who asked and the dig that holds the lane", row)
+	}
+
+	d.laneLock.Unlock(laneID, digger)
+	testutil.MustNoErr(t, d.HardReleaseStagedOrder(order.ID, "test-engineer"), "the engineer's release once the dig is gone")
+	var red []string
+	if calls := backend.ReleaseCalls(); len(calls) != 1 || len(calls[0].Blocks) == 0 ||
+		calls[0].Blocks[0].Location != s0.Name {
+		red = append(red, fmt.Sprintf("appends %+v, want one whose pickup is %s, where the bin sits now", calls, s0.Name))
+	}
+	occ, err := reservations.OccupantsOf(db.DB, laneID)
+	testutil.MustNoErr(t, err, "read the lane's occupants")
+	if !slices.Contains(occ, order.ID) {
+		red = append(red, fmt.Sprintf("the lane's occupants are %v, want the released retrieve %d among them", occ, order.ID))
+	}
+	if len(red) != 0 {
+		t.Fatalf("%v", red)
+	}
+}
+
+// TestHardRelease_ABinGoneFromItsLaneStaysHeldAndSaysWhy: the bin a retrieve
+// is owed has left its lane, and the lane is open. The engineer's release runs
+// the pass, which holds it under the pass's cause, and nothing is sent.
+func TestHardRelease_ABinGoneFromItsLaneStaysHeldAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	backend := testdb.NewSuccessBackend()
+	d, _ := newTestDispatcher(t, db, backend)
+	laneID, _, _, order, binID, digger := hrHeldRetrieve(t, db, d, "HRGONE")
+	away := lineNode(t, db, "HRGONE-AWAY")
+	testutil.MustNoErr(t, db.MoveBinClearingStaging(binID, away.ID, false), "the bin leaves the lane")
+	d.laneLock.Unlock(laneID, digger)
+
+	err := d.HardReleaseStagedOrder(order.ID, "test-engineer")
+	after, rErr := db.GetOrder(order.ID)
+	testutil.MustNoErr(t, rErr, "reload the retrieve")
+	want := "still held (" + string(CauseGatePickupElsewhere) + ")"
+	if err == nil || !strings.Contains(err.Error(), want) || len(backend.ReleaseCalls()) != 0 || !IsGateStaged(after) {
+		t.Fatalf("the engineer's release of a retrieve whose bin left the lane: err %v, %d appends, "+
+			"gate-staged=%v; want it %s, nothing sent, the order still at its mark", err,
+			len(backend.ReleaseCalls()), IsGateStaged(after), want)
+	}
+}
+
+// hardReleaseRow is the order's last hard_release audit row, "" for none.
+func hardReleaseRow(t *testing.T, db *store.DB, orderID int64) string {
+	t.Helper()
+	all, err := db.ListEntityAudit("order", orderID)
+	testutil.MustNoErr(t, err, "read the order's audit")
+	row := ""
+	for _, a := range all {
+		if a.Action == "hard_release" {
+			row = a.NewValue
+		}
+	}
+	return row
 }

@@ -57,7 +57,7 @@ func TestPinForcedCutover_AHeldBackLegsStrokesAreLogged(t *testing.T) {
 		t.Fatalf("the outgoing cart after 5 incoming strokes = %d, deltas on it %+v; want 40 and none: the strokes are "+
 			"PART-NEW's, not that cart's", rt.RemainingUOPCached, charged)
 	}
-	if s := readSeat55(t, eng, pid, nodeID); s.hold != 0 || s.logged != 5 {
+	if s := seatDrawn(t, eng, nodeID); s.hold != 0 || s.logged != 5 {
 		t.Fatalf("seat = hold %d, logged %d; want none held, 5 logged", s.hold, s.logged)
 	}
 
@@ -65,7 +65,7 @@ func TestPinForcedCutover_AHeldBackLegsStrokesAreLogged(t *testing.T) {
 	eng.HandleBinLanded(landing("P3-NODE", 9952, 1, 60, "PART-NEW", 41))
 	mark = len(sink.binCalls)
 	countedStroke(eng, pid, to)
-	if s := readSeat55(t, eng, pid, nodeID); s.cart != 59 || s.hold != 0 || s.logged != 5 {
+	if s := seatDrawn(t, eng, nodeID); s.cart != 59 || s.hold != 0 || s.logged != 5 {
 		t.Errorf("the incoming cart after one stroke = %d, hold %d, logged %d; want 59 (its own stroke), none, the 5 still logged",
 			s.cart, s.hold, s.logged)
 	}

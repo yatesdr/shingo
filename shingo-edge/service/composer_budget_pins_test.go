@@ -208,7 +208,8 @@ func TestStationView_BuildsInOnePass(t *testing.T) {
 // and no cell picture (its own endpoint reads it when its version moves). The
 // fixture's claims do not require the curtain, so the curtained-nodes read,
 // which a plant that flags its styles pays on the first poll, is not in it.
-const stationPollQueryBudget = 29
+// The first poll makes the fixture's seats, each with its seat-created row.
+const stationPollQueryBudget = 33
 
 // stationSteadyPollQueryBudget is every poll after the first at the same
 // fixture, held exactly: the first also materialises runtime rows and reads

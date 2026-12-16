@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/plc"
-	"shingoedge/store/counters"
 	"shingoedge/store/processes"
 )
 
@@ -324,9 +324,8 @@ func partsSinceTheConfirm(t *testing.T, r *clockRig) {
 	rp, err := r.eng.db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
 	testutil.MustNoErr(t, err, "the point")
 	stroke := func(n int64) {
-		_, err := r.eng.db.InsertCounterSnapshot(rp.ID, n, 1, "", counters.TickStamp{RecordedAt: clock.Now().UTC(),
+		recordRead(t, r.eng.db, rp.ID, n, 1, readStamp{RecordedAt: clock.Now().UTC(),
 			ProcessID: r.pid, StyleID: r.a, CATID: "1003"})
-		testutil.MustNoErr(t, err, "a stroke")
 	}
 	r.set(1003)
 	r.step(plcPollInterval)
@@ -654,9 +653,9 @@ func TestCatidMonitor_RedGateForcedAtTheProductionWindow(t *testing.T) {
 // on two pokes, past the minute a refusal would wait, the process still runs
 // A, no changeover row is written and no order made, the line is not said
 // again, and the strip's wrong-part item offers the changeover to B. Its red
-// is the parts counted on the part, counter_snapshots rows the poll writes
-// and this rig does not; S4's integration halves and
-// TestPinStrip_TheLedgersItemsAreInfoTheWrongPartStaysRed hold it.
+// is the parts counted on the part, the log's readings the poll writes and
+// this rig does not; S4's integration halves and
+// TestPinStrip_TheWrongPartItemIsRed hold it.
 func TestCatidMonitor_NoChangeoverMovesNothingPastTheProductionWindow(t *testing.T) {
 	r := newWindowRig(t)
 	const line = "CATID 1002 counted, which only Style-P3-TO runs, with no changeover open — nothing moves"
@@ -702,15 +701,13 @@ func TestCatidMonitor_NoChangeoverMovesNothingPastTheProductionWindow(t *testing
 }
 
 // TestCatidMonitor_UnmappedPartAtTheProductionVerifyWindow (S5): during a
-// changeover A → B the PLC changes to 1003, which no style pins. Its strokes'
-// draw is held whole on the node-0 row and no cart is drawn; a person's
+// changeover A → B the PLC changes to 1003, which no style pins. Each of its
+// strokes is the cell's whole draw (seat 0) and no cart is drawn; a person's
 // CUTOVER completes the changeover inside the declaration's window. The
 // post-cutover verify closes on the read two minutes after the CUTOVER, not on
 // the read before: it records the PLC's 1003 on the row and flags it, and the
-// strip offers to pin 1003 to B on that changeover. Pinned, the hold's Charge
-// draws the held count from every position's B cart, through the sink, with
-// no second production record; a later 1004 is held whole and written off,
-// nothing drawn.
+// strip offers to pin 1003 to B on that changeover. Pinned, a later 1004's
+// strokes are the cell's whole draws too.
 func TestCatidMonitor_UnmappedPartAtTheProductionVerifyWindow(t *testing.T) {
 	r := newWindowRig(t)
 	db := r.eng.db
@@ -725,14 +722,22 @@ func TestCatidMonitor_UnmappedPartAtTheProductionVerifyWindow(t *testing.T) {
 		it, ok := healthKinds(t, r.eng, r.pid)[catidKindUnmapped]
 		return it, ok && it.Data["catid"] == "1003"
 	}
+	cellHeld := func() int {
+		n := 0
+		for _, l := range ledgerLines(t, db) {
+			if l.node == "cell" && l.plc == protocol.PLCPartUnplaced {
+				n += l.qty
+			}
+		}
+		return n
+	}
 
 	r.changedTo(1003)
 	for i := 0; i < 4; i++ {
 		r.stroke(plc.TickHeld)
 	}
-	hs := openHolds(t, r.eng, r.pid)
-	if len(hs) != 1 || hs[0].ProcessNodeID != 0 || hs[0].CATID != "1003" || hs[0].Qty != 4 {
-		t.Fatalf("1003's strokes: holds %+v, want one open node-0 row of 4", hs)
+	if n := cellHeld(); n != 4 {
+		t.Fatalf("1003's strokes: the cell's held draws = %d, want 4", n)
 	}
 	if got := runtimeOf(t, r.eng, common).RemainingUOPCached; got != 40 {
 		t.Fatalf("1003's strokes drew the C-COMMON cart: %d, want 40", got)
@@ -773,58 +778,11 @@ func TestCatidMonitor_UnmappedPartAtTheProductionVerifyWindow(t *testing.T) {
 	if it, ok := unmapped(); ok {
 		t.Fatalf("pinned, 1003 still maps to no style: %+v", it)
 	}
-	pv, err := r.eng.PreviewCatidHold(hs[0].ID)
-	testutil.MustNoErr(t, err, "the Charge's preview")
-	bins := map[int64]int64{}
-	for _, row := range pv.Rows {
-		if !row.WrongPart {
-			bins[row.BinID] = row.Qty
-		}
-	}
-	if pv.Refusal != "" || pv.StyleID != r.b || len(pv.Rows) != 2 || bins[9961] != 4 || bins[9962] != 4 {
-		t.Fatalf("the preview %+v (rows %+v), want B drawing 4 from each position's cart", pv, pv.Rows)
-	}
-	sink := r.eng.deltaSink().(*fakeDeltaSink)
-	sink.mu.Lock()
-	mark := len(sink.binCalls)
-	sink.mu.Unlock()
-	deltas := 0
-	r.eng.Events.SubscribeTypes(func(Event) { deltas++ }, EventCounterDelta)
-	testutil.MustNoErr(t, r.eng.ChargeCatidHold(hs[0].ID, "engineer"), "Charge")
-	for node, name := range map[int64]string{p3: "P3-NODE", common: "C-COMMON"} {
-		if got := runtimeOf(t, r.eng, node).RemainingUOPCached; got != 36 {
-			t.Errorf("after the Charge %s's B cart reads %d, want 36", name, got)
-		}
-	}
-	sink.mu.Lock()
-	drawn := map[int64]fakeBinCall{}
-	for _, c := range sink.binCalls[mark:] {
-		drawn[c.BinID] = c
-	}
-	sink.mu.Unlock()
-	if len(drawn) != 2 || drawn[9961].Delta != -4 || drawn[9961].PayloadCode != "COMMON-1" ||
-		drawn[9962].Delta != -4 || drawn[9962].PayloadCode != "PART-NEW" || deltas != 0 {
-		t.Errorf("the Charge sent %+v and %d counter deltas; want -4 on each B cart, stamped its part, and no second record",
-			drawn, deltas)
-	}
-
 	r.changedTo(1004)
 	for i := 0; i < 3; i++ {
 		r.stroke(plc.TickHeld)
 	}
-	later := openHolds(t, r.eng, r.pid)
-	if len(later) != 1 || later[0].ProcessNodeID != 0 || later[0].CATID != "1004" || later[0].Qty != 3 {
-		t.Fatalf("1004's strokes: holds %+v, want one open node-0 row of 3", later)
-	}
-	testutil.MustNoErr(t, r.eng.WriteOffCatidHold(later[0].ID, "engineer"), "Write off")
-	h, err := db.GetCatidHold(later[0].ID)
-	testutil.MustNoErr(t, err, "the written-off hold")
-	if left := openHolds(t, r.eng, r.pid); len(left) != 0 || h.Resolution != holdWrittenOff || h.Qty != 3 {
-		t.Errorf("after the Write off: open %+v, the hold %+v; want none open and 3 written off", left, h)
-	}
-	for node, name := range map[int64]string{p3: "P3-NODE", common: "C-COMMON"} {
-		if got := runtimeOf(t, r.eng, node).RemainingUOPCached; got != 36 {
-			t.Errorf("after the Write off %s's B cart reads %d, want 36: nothing drawn", name, got)
-		}
+	if n := cellHeld(); n != 4+3 {
+		t.Fatalf("1004's strokes: the cell's held draws = %d, want 1003's 4 and 1004's 3", n)
 	}
 }

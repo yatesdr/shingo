@@ -6,8 +6,8 @@ import (
 	"context"
 	"testing"
 
-	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 )
 
@@ -64,34 +64,32 @@ func TestSystemUOPForPayload_StagedBinCountsTowardOnHand(t *testing.T) {
 
 // A staged carrier that takes counts is bound and consuming, not a phantom:
 // Core's `staged` at a seat is the ordinary state of a carrier the Edge has
-// bound, its accepted deltas land on bins.uop_remaining, and the total the
-// threshold monitor decides off moves with them, the property every fire
-// path's decision stands on.
-func TestSystemUOPForPayload_StagedCarrierTakesAcceptedDeltas(t *testing.T) {
+// bound, the strokes its station's log counts land on bins.uop_remaining, and
+// the total the threshold monitor decides off moves with them, the property
+// every fire path's decision stands on.
+func TestSystemUOPForPayload_StagedCarrierTakesItsStrokes(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
 	svc := NewInventoryService(db)
-	deltas := NewInventoryDeltaService(db, NewBinManifestService(db, EpochAnnounce{}), EpochAnnounce{})
+	binSvc := NewBinService(db, NewBinManifestService(db, EpochAnnounce{}))
 
-	const payload = "PART-STAGED-CONSUMING"
-	line := &nodes.Node{Name: "ALN_P0B", Enabled: true}
-	testutil.MustNoErr(t, db.CreateNode(line), "create line node")
-	carrier := createTestBin(t, db, line.ID, "CARRIER-P0B", payload, 150)
+	const payload, station = "PART-A", "edge-staged.line"
+	seat := ownedSeat(t, db, "ALN_P0B", station)
+	setApplied(t, db, station, 1, 0)
+	carrier := createTestBin(t, db, sd.StorageNode.ID, "CARRIER-P0B", payload, 150)
+	_, err := binSvc.MoveByHand(placedBinAt(t, db, carrier.ID), seat.ID)
+	testutil.MustNoErr(t, err, "the carrier set down at the seat")
 	if _, err := db.Exec(`UPDATE bins SET status='staged' WHERE id=$1`, carrier.ID); err != nil {
 		t.Fatalf("stage carrier: %v", err)
 	}
-	var epoch int64
-	testutil.MustNoErr(t, db.QueryRow(`SELECT delta_epoch FROM bins WHERE id=$1`, carrier.ID).Scan(&epoch), "read epoch")
-
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta("stn-p0b", &protocol.BinUOPDelta{
-		BinID: carrier.ID, PayloadCode: payload, Delta: -10,
-		Reason: protocol.ReasonConsumeTick, SequenceID: 1, Epoch: epoch,
-	}), "apply consume delta to the staged carrier")
+	logAt(t, db, station, seat, carrier.ID, placementsOf(t, db, carrier.ID)[0].Seq, 1,
+		"draw", "draw", "draw", "draw", "draw", "draw", "draw", "draw", "draw", "draw")
 
 	var remaining int
 	testutil.MustNoErr(t, db.QueryRow(`SELECT uop_remaining FROM bins WHERE id=$1`, carrier.ID).Scan(&remaining), "read uop")
 	if remaining != 140 {
-		t.Errorf("staged carrier uop_remaining = %d after a -10 delta, want 140", remaining)
+		t.Errorf("staged carrier uop_remaining = %d after ten one-part strokes, want 140", remaining)
 	}
 	res, err := svc.SystemUOPForPayload(context.Background(), []string{payload})
 	testutil.MustNoErr(t, err, "SystemUOPForPayload")

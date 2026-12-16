@@ -3,6 +3,10 @@
 package simulator
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
 	"testing"
 	"time"
 
@@ -278,4 +282,172 @@ func TestDeck_FaultAndForcedDeck(t *testing.T) {
 	if r := robotOf(t, d, "AMR-02"); !r.Loaded {
 		t.Fatalf("a forced deck reads back loaded at once, not a tick later; got %+v", r)
 	}
+}
+
+// fixedDraw is a rand.Source whose every Float64 draw is u: a test picks the
+// append-timeout case and the late delay with it (appendTimeouts.roll).
+type fixedDraw float64
+
+func (u fixedDraw) Int63() int64 { return int64(float64(u) * (1 << 63)) }
+func (fixedDraw) Seed(int64)     {}
+
+// stagedForTail creates an order the fleet holds open after one block, as a
+// staged order at its wait is, and returns its id and the tail Core appends.
+func stagedForTail(t *testing.T, s *SimulatorBackend, ext string) (string, []fleet.OrderBlock) {
+	t.Helper()
+	res, err := s.CreateOrder(fleet.CreateOrderRequest{
+		ExternalID: ext,
+		Blocks:     []fleet.OrderBlock{{BlockID: ext + "_b1", Location: "A", BinTask: "JackLoad", Action: protocol.ActionPickup}},
+		Complete:   false,
+	})
+	testutil.MustNoErr(t, err, "CreateOrder "+ext)
+	return res.VendorOrderID, []fleet.OrderBlock{{BlockID: ext + "_b2", Location: "B", BinTask: "JackUnload", Action: protocol.ActionDropoff}}
+}
+
+// timesHeld counts the order's held blocks with the id.
+func timesHeld(t *testing.T, s *SimulatorBackend, vid, id string) int {
+	t.Helper()
+	held, err := s.HeldBlocks(vid)
+	testutil.MustNoErr(t, err, "HeldBlocks")
+	n := 0
+	for _, h := range held {
+		if h.ID == id {
+			n++
+		}
+	}
+	return n
+}
+
+// An injected append timeout answers an error Core cannot read as a refusal or
+// a held answer, so Core reads what the fleet holds; the fleet holds the tail
+// at once (taken), from its delay on the sim clock (late: a draw of 0.5 is
+// 1 s + 29.5 s), or never. A draw picks the case: the thirds below the rate.
+func TestAppendTimeout_EachCaseAnswersATimeoutAndHoldsAsItsCaseSays(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		draw            float64
+		now, at30, at31 int
+	}{
+		{"taken", 0.1, 1, 1, 1},
+		{"late", 0.5, 0, 0, 1},
+		{"never", 0.9, 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, s, m, _ := newTestDriver(t, deckCfg(1), 1)
+			s.driver = d
+			d.appendTimeouts.rng = rand.New(fixedDraw(tc.draw))
+			testutil.MustNoErr(t, s.SetAppendTimeoutRate(1), "SetAppendTimeoutRate")
+			vid, tail := stagedForTail(t, s, "o1")
+
+			err := s.ReleaseOrder(vid, tail, true)
+			_, held := fleet.AsHeld(err)
+			if err == nil || fleet.ClearRefusal(err) || held || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("an injected append timeout answers a timeout, not nil, a refusal or a held answer; got %v", err)
+			}
+			for _, at := range []struct {
+				after time.Duration
+				want  int
+			}{{0, tc.now}, {30 * time.Second, tc.at30}, {time.Second, tc.at31}} {
+				m.Advance(at.after)
+				d.step(m.Now())
+				if got := timesHeld(t, s, vid, "o1_b2"); got != at.want {
+					t.Fatalf("%s: the fleet holds the tail %d times at +%s after the timeout, want %d",
+						tc.name, got, m.Now().Sub(driverStart), at.want)
+				}
+			}
+		})
+	}
+}
+
+// A late tail Core sent again before it landed adds nothing: the late apply
+// meets the compare any append meets (fleet.RefuseHeld), finds it held, and
+// drops it, so the robot holds each block once.
+func TestAppendTimeout_ALateTailCoreSentAgainAddsNothing(t *testing.T) {
+	d, s, m, _ := newTestDriver(t, deckCfg(1), 1)
+	s.driver = d
+	d.appendTimeouts.rng = rand.New(fixedDraw(0.5))
+	testutil.MustNoErr(t, s.SetAppendTimeoutRate(1), "SetAppendTimeoutRate")
+	vid, tail := stagedForTail(t, s, "o1")
+
+	if err := s.ReleaseOrder(vid, tail, true); err == nil {
+		t.Fatal("want the injected timeout")
+	}
+	testutil.MustNoErr(t, s.SetAppendTimeoutRate(0), "SetAppendTimeoutRate(0)")
+	testutil.MustNoErr(t, s.ReleaseOrder(vid, tail, true), "Core sends the tail again, held none")
+	m.Advance(time.Minute)
+	d.step(m.Now())
+	if got := timesHeld(t, s, vid, "o1_b2"); got != 1 {
+		t.Fatalf("the fleet holds the tail %d times after the late apply, want 1: it found it held and added nothing", got)
+	}
+}
+
+// TestAcceptHeld_TheSwitchTakesARepeatedSegment pins both settings of the
+// accept-held switch. Off (the default), a segment repeating a block id the
+// order holds is refused as held and the fleet holds the block once, whether
+// Core's second send meets the first at once or a late landing of the first
+// (an append timeout's) meets Core's second; on, the fleet takes it each time
+// and holds the block twice.
+func TestAcceptHeld_TheSwitchTakesARepeatedSegment(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		want := map[bool]int{false: 1, true: 2}[on]
+		t.Run(fmt.Sprintf("at once/accept-held=%v", on), func(t *testing.T) {
+			d, s, _, _ := newTestDriver(t, deckCfg(1), 1)
+			s.driver = d
+			testutil.MustNoErr(t, s.SetAcceptHeldBlocks(on), "SetAcceptHeldBlocks")
+			vid, tail := stagedForTail(t, s, "o1")
+			testutil.MustNoErr(t, s.ReleaseOrder(vid, tail, false), "the first send")
+			err := s.ReleaseOrder(vid, tail, false)
+			ans, held := fleet.AsHeld(err)
+			switch {
+			case on && err != nil:
+				t.Fatalf("accept-held on: the second send answered %v, want nil (taken)", err)
+			case !on && (!held || ans.Held != fleet.HeldAll):
+				t.Fatalf("accept-held off: the second send answered %v, want it refused as held", err)
+			}
+			if got := timesHeld(t, s, vid, "o1_b2"); got != want {
+				t.Fatalf("accept-held=%v: the fleet holds the tail %d times, want %d", on, got, want)
+			}
+		})
+		t.Run(fmt.Sprintf("late/accept-held=%v", on), func(t *testing.T) {
+			d, s, m, _ := newTestDriver(t, deckCfg(1), 1)
+			s.driver = d
+			d.appendTimeouts.rng = rand.New(fixedDraw(0.5)) // late, due at +30.5 s
+			testutil.MustNoErr(t, s.SetAppendTimeoutRate(1), "SetAppendTimeoutRate")
+			testutil.MustNoErr(t, s.SetAcceptHeldBlocks(on), "SetAcceptHeldBlocks")
+			vid, tail := stagedForTail(t, s, "o1")
+			if err := s.ReleaseOrder(vid, tail, false); err == nil {
+				t.Fatal("want the injected timeout")
+			}
+			testutil.MustNoErr(t, s.SetAppendTimeoutRate(0), "SetAppendTimeoutRate(0)")
+			testutil.MustNoErr(t, s.ReleaseOrder(vid, tail, false), "Core sends the tail again, held none")
+			m.Advance(time.Minute)
+			d.step(m.Now())
+			if got := timesHeld(t, s, vid, "o1_b2"); got != want {
+				t.Fatalf("accept-held=%v: after the late landing the fleet holds the tail %d times, want %d", on, got, want)
+			}
+		})
+	}
+}
+
+// Off by default and at rate 0, whatever the draw: every append is taken and
+// answered nil. An append with no blocks (Core marking a no-wait order
+// complete) is not rolled even at rate 1.
+func TestAppendTimeout_RateZeroNeverFiresAndNoBlocksIsNotRolled(t *testing.T) {
+	d, s, _, _ := newTestDriver(t, deckCfg(1), 1)
+	s.driver = d
+	d.appendTimeouts.rng = rand.New(fixedDraw(0)) // the draw every rate above 0 fires on
+	for i := range 50 {
+		if i == 25 {
+			testutil.MustNoErr(t, s.SetAppendTimeoutRate(0), "SetAppendTimeoutRate(0)")
+		}
+		ext := fmt.Sprintf("o%d", i)
+		vid, tail := stagedForTail(t, s, ext)
+		testutil.MustNoErr(t, s.ReleaseOrder(vid, tail, true), "ReleaseOrder at rate 0")
+		if got := timesHeld(t, s, vid, ext+"_b2"); got != 1 {
+			t.Fatalf("at rate 0 the fleet holds %s's tail %d times right after the append, want 1", ext, got)
+		}
+	}
+	testutil.MustNoErr(t, s.SetAppendTimeoutRate(1), "SetAppendTimeoutRate(1)")
+	vid, _ := stagedForTail(t, s, "empty")
+	testutil.MustNoErr(t, s.ReleaseOrder(vid, nil, true), "an append with no blocks at rate 1")
 }

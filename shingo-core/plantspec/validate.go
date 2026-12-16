@@ -138,12 +138,10 @@ func (p *Plant) Validate() error {
 	}
 
 	laneCount, slotCount := 0, 0
-	zonePositions := make(map[string]int, len(p.Zones))
-	memberOf := map[string]string{} // a zone's position → the zone: one member of a group
-	zoneLanes := make(map[string]int, len(p.Zones))
+	zoneSlots := make(map[string]int, len(p.Zones)) // a zone's positions and its lanes' slots
+	memberOf := map[string]string{}                 // a zone's position → the zone: one member of a group
 	for _, z := range p.Zones {
 		addNode(z.Name, "zone")
-		zoneLanes[z.Name] = len(z.Lanes)
 		// A lane is never without a mark: the store refuses a lane whose group
 		// has no wait point (nodes.ErrLaneUnmarked), so a plant that has one
 		// would validate and then fail its seed. A zone of positions only needs
@@ -154,21 +152,31 @@ func (p *Plant) Validate() error {
 		for _, ln := range z.Lanes {
 			addNode(ln.Name, "lane")
 			laneCount++
+			// A depth is one slot's place in its lane: the database refuses two
+			// slots of a lane at one depth (migration v215), so a spec that has
+			// them would validate and then fail its seed.
+			// PIN: TestValidate_TwoSlotsOfALaneAtOneDepth
+			atDepth := make(map[int]string, len(ln.Slots))
 			for _, s := range ln.Slots {
 				addNode(s.Name, "slot")
 				slotCount++
+				zoneSlots[z.Name]++
 				if s.Depth <= 0 {
 					add("slot %q in lane %q has non-positive depth %d", s.Name, ln.Name, s.Depth)
 				}
+				if prev, taken := atDepth[s.Depth]; taken {
+					add("slots %q and %q in lane %q are both at depth %d; each slot of a lane has a depth of its own", prev, s.Name, ln.Name, s.Depth)
+				}
+				atDepth[s.Depth] = s.Name
 			}
 		}
 		// Flat positions: slots parented by the zone itself. They count as slots
 		// for the hierarchy check below — they ARE storage under an NGRP — but not
-		// as lanes, which is the distinction a kanban turns on.
+		// as lanes.
 		for _, s := range z.Positions {
 			addNode(s.Name, "position")
 			slotCount++
-			zonePositions[z.Name]++
+			zoneSlots[z.Name]++
 			memberOf[s.Name] = z.Name
 			if s.Depth != 1 {
 				add("position %q in zone %q has depth %d; a position hangs directly off the group, so nothing can be buried behind it and its depth is 1",
@@ -649,17 +657,9 @@ func (p *Plant) Validate() error {
 			add("kanban %q references unknown zone", mg.Group)
 		} else if kind != "zone" {
 			add("kanban %q names a %s; a kanban is a zone", mg.Group, kind)
-		} else {
-			// FLAT, because the save-time rule is flat. A lane means a carrier can
-			// be buried, and a level counted over buried carriers is a number whose
-			// meaning changes with what is parked in front of it.
-			if zoneLanes[mg.Group] > 0 {
-				add("kanban %q has %d lane(s); a kanban is flat — declare its slots as positions",
-					mg.Group, zoneLanes[mg.Group])
-			}
-			if zonePositions[mg.Group] == 0 {
-				add("kanban %q has no positions to hold a level in", mg.Group)
-			}
+		} else if zoneSlots[mg.Group] == 0 {
+			// A level stands in the zone's positions or its lanes' slots.
+			add("kanban %q has no positions to hold a level in", mg.Group)
 		}
 		// projectOrder no-ops on a blank StationID. A kanban with no supports
 		// declares what it holds and needs none.

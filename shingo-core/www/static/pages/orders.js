@@ -54,7 +54,14 @@ function orderControlPost(url, body, el) {
   var msg = controlMsg(el);
   if (msg) msg.textContent = 'Sending...';
   apiPost(url, body)
-    .then(function() {
+    .then(function(r) {
+      // A release its wait's releaser still holds answers 200 with the
+      // releaser's sentence (apiHardReleaseOrder): information, left on the
+      // line; nothing moved, so nothing is redrawn over it.
+      if (r && r.answer) {
+        if (msg) msg.textContent = 'Not released: ' + r.answer;
+        return;
+      }
       if (msg) msg.textContent = 'OK';
       // Re-render in place instead of location.reload(): a reload from
       // inside the modal would close it.
@@ -121,22 +128,22 @@ async function reissueTerminate(id, el) {
   orderControlPost('/api/orders/reissue-terminate', {order_id: oid}, el);
 }
 
-// hardReleaseOrder releases a dwelling order past its wait, whoever owns that
-// wait: the ESCAPE HATCH, not the ordinary release. The station's board
-// releases a station-owned wait and Core's fence advances a lane-owned one when
-// the lane is safe; this bypasses both, for when those are themselves wedged.
-// The confirm says what is at risk (a hard release of a station wait can drive
-// a robot into a cell somebody is working in); the server records the actor
-// and the physical lane verdict it overrode.
+// hardReleaseOrder is the engineer's release of an order at a wait Core owns:
+// Core runs that wait's own release now (the lane's turn, the hold on a bin
+// leaving, the table turn) and answers released, or still held and why
+// (Dispatcher.HardReleaseStagedOrder). It forces nothing past a hold. A
+// station-owned wait is not offered: its board releases it.
 async function hardReleaseOrder(id, el) {
   var oid = parseInt(id, 10);
   if (!await uiConfirm(
-      'HARD RELEASE order #' + oid + '?\n\n' +
-      'This advances the robot past its wait WITHOUT asking whose turn it is — ' +
-      'skipping both the station\'s release and Core\'s lane fence.\n\n' +
-      'If the cell or lane is still occupied, the robot will drive into it. ' +
-      'Use this only when the normal releaser is stuck. The action is recorded ' +
-      'against your username.')) return;
+      'Release order #' + oid + ' if its wait is clear?\n\n' +
+      'Core runs this wait\'s own release now: the lane\'s turn, the bin it waits ' +
+      'to leave, or the table turn. If the wait is clear, the robot goes. If not, ' +
+      'it stays where it is and Core says why.\n\n' +
+      'Nothing is forced past a hold: to end a wait that will not clear, cancel ' +
+      'the order, or clear the node\'s angle at a table that will not turn. The ' +
+      'action is recorded against your username.',
+      {ok: 'Release if clear', danger: false})) return;
   orderControlPost('/api/orders/hard-release', {order_id: oid}, el);
 }
 
@@ -563,12 +570,12 @@ function buildManifest(data, opts) {
     if (data.can_cancel) {
       out += '<button class="btn btn-danger btn-sm" data-action="cancelOrder:' + o.id + '">Cancel Order</button>';
     }
-    // Hard release, beside Cancel Order: the same class of verb, an engineer
-    // overriding the machinery. can_hard_release comes from the server, true
-    // for a wait CORE owns, as can_cancel does; a STATION-owned wait is released
-    // from the station's board, by the person who can see the cell.
+    // The engineer's release, beside Cancel Order: it runs the wait's own
+    // release now and forces nothing. can_hard_release comes from the server,
+    // true for a wait CORE owns, as can_cancel does; a STATION-owned wait is
+    // released from the station's board, by the person who can see the cell.
     if (data.can_hard_release) {
-      out += '<button class="btn btn-warning btn-sm" data-action="hardReleaseOrder:' + o.id + '">Hard Release</button>';
+      out += '<button class="btn btn-warning btn-sm" data-action="hardReleaseOrder:' + o.id + '">Release If Clear</button>';
     }
     // Shingo ended this order and RDS, asked just now, still runs it: a
     // terminate it did not take. Core re-sends on its own

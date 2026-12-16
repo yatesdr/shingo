@@ -69,8 +69,14 @@ func (d *Dispatcher) ChooseCancelledPush(source string, group *nodes.Node, state
 	return d.pure.ChoosePush(plan.PushAsk{Group: group, Source: source, Stated: stated, Asker: domain.Anyone})
 }
 
-// PushParkBlock is the park of a push no slot of its door takes, named at group, in the sentence
-// a full group's park says. A loop cart never parks at a level.
+// PushParkBlock is the park of a push no slot of its door takes, named at group, under a full
+// group's cause; its sentence names the family, or the kanban not in use when its switch is off
+// (plan.PushChoice.NotInUse), or, for a door or a slot at it the chooser could not read (no
+// RoomOnly), that the group cannot be resolved right now. A loop cart never parks at a level.
+// PIN: TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo (engine)
 func PushParkBlock(group string, c plan.PushChoice) CapacityBlock {
-	return CapacityBlock{Cause: CauseNGRPFull, Params: QueueParams{Destination: group, Family: c.Family}}
+	if !c.RoomOnly {
+		return CapacityBlock{Cause: CauseNGRPFull, Params: QueueParams{Destination: group, DestUnresolved: true}}
+	}
+	return CapacityBlock{Cause: CauseNGRPFull, Params: QueueParams{Destination: group, Family: c.Family, NotInUse: c.NotInUse}}
 }

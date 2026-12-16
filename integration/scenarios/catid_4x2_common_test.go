@@ -105,8 +105,8 @@ func TestPinChangeover_ACommonPositionIsResuppliedWhileOpen(t *testing.T) {
 			c.cycle(5)
 			l := c.ledger("common "+when, true)
 			c.wantRecord("common "+when, l, run, c.counted()-run)
-			if l.holdsOpen != 0 {
-				t.Fatalf("%s: %d held, want none", when, l.holdsOpen)
+			if l.shares != 0 {
+				t.Fatalf("%s: %d left on no cart as shares, want none", when, l.shares)
 			}
 			c.confirmedAll("common " + when)
 			c.line("common "+when, l)

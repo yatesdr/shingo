@@ -125,13 +125,15 @@ func TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination(t *testing.
 	}
 }
 
-// TestC2aPin_ARedirectOverlayNeverReAimsTheSwapsReturnAtItsLaneDrop pins that a
-// release's redirect overlay, which rewrites the final segment's last dropoff to
-// orders.delivery_node, rewrites the press to itself: delivery_node holds the
-// press, so the swap's last segment (pick up the empty, drop it at the press) is
-// never re-aimed at the lane slot the same swap just filled. The hard release
-// reaches that segment directly; the station release and the vacated-slot fence
-// read the same overlay.
+// TestC2aPin_ARedirectOverlayNeverReAimsTheSwapsReturnAtItsLaneDrop pins that
+// the engineer's release at lane M's wait sends the swap's last segment (pick
+// up the empty, drop it at the press) to the press, never to the lane slot the
+// same swap just filled. That release is the lane's own (the group's pass, which
+// the engineer's release runs), which applies no redirect overlay. The overlay
+// the station release and the vacate and turn re-drivers apply trusts
+// delivery_node, which the gate's re-bind keeps on the press
+// (TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination). Lane M's
+// wall is moved out first, so the lane's own pass lets the swap in.
 func TestC2aPin_ARedirectOverlayNeverReAimsTheSwapsReturnAtItsLaneDrop(t *testing.T) {
 	t.Parallel()
 	f := newC2bSwap(t)
@@ -152,7 +154,11 @@ func TestC2aPin_ARedirectOverlayNeverReAimsTheSwapsReturnAtItsLaneDrop(t *testin
 	testutil.MustNoErr(t, json.Unmarshal([]byte(atM.StepsJSON), &steps), "read the plan")
 	laneDrop := steps[3].Node
 
-	testutil.MustNoErr(t, d.HardReleaseStagedOrder(f.swap.ID, "c2a-pin"), "hard release lane M's wait")
+	wall, err := db.GetBinByLabel("C2BF-WALL")
+	testutil.MustNoErr(t, err, "read lane M's wall")
+	testutil.MustNoErr(t, db.MoveBinClearingStaging(wall.ID, lineNode(t, db, "C2BF-ELSEWHERE").ID, false),
+		"the wall leaves lane M")
+	testutil.MustNoErr(t, d.HardReleaseStagedOrder(f.swap.ID, "c2a-pin"), "the engineer's release at lane M's wait")
 	calls := backend.ReleaseCalls()
 	if len(calls) == 0 {
 		t.Fatal("fixture: no fleet append at all")

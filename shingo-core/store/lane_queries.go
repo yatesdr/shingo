@@ -134,6 +134,12 @@ func (db *DB) IsSlotAccessible(slotNodeID int64) (bool, error) {
 	return nodes.IsSlotAccessible(db.DB, slotNodeID)
 }
 
+// IsSlotInTurn reports whether every cart in front of the slot is being
+// collected by a sent order. See nodes.IsSlotInTurn.
+func (db *DB) IsSlotInTurn(slotNodeID int64) (bool, error) {
+	return nodes.IsSlotInTurn(db.DB, slotNodeID)
+}
+
 // BlockersInFrontOf returns the occupied slots shallower than slotNodeID in its
 // lane, shallowest first — the set IsSlotAccessible reports the emptiness of.
 // See nodes.BlockersInFrontOf for the single definition of "in front of" and
@@ -158,20 +164,6 @@ func (db *DB) LaneOf(n *nodes.Node) (*nodes.Node, error) {
 // ancestor; a lane slot's is its lane's group), or nil when it is in none.
 func (db *DB) GroupOf(nodeID int64) (*nodes.Node, error) {
 	return nodes.GroupOf(db.DB, nodeID)
-}
-
-// AuditLaneGeometry returns startup warnings about single-file lane geometry the
-// one-hop parent walk cannot see (nodes.AuditLaneGeometry).
-func (db *DB) AuditLaneGeometry() ([]string, error) {
-	return nodes.AuditLaneGeometry(db.DB)
-}
-
-// AuditLaneDepths returns startup warnings about lane children that hold a bin
-// but have no depth — inventory the reachability predicate ignores by design.
-// See nodes.AuditLaneDepths for why that rule needs an audit rather than a
-// guard.
-func (db *DB) AuditLaneDepths() ([]string, error) {
-	return nodes.AuditLaneDepths(db.DB)
 }
 
 // NodeStyleOrigins returns the (process, style) pairs that claim a node in the
@@ -392,14 +384,17 @@ func (db *DB) LaneAcceptsInbound(laneID int64) (bool, error) {
 	return true, nil
 }
 
-// FindSourceBinInLane finds the shallowest accessible unclaimed bin in a
-// lane matching the given payload code. Cross-aggregate composition
-// (bins ↔ nodes).
+// FindSourceBinInLane finds the shallowest in-turn unclaimed bin in a lane
+// matching the given payload code: reachable, or behind carts every one of
+// which a sent order is collecting (helpers.InTurnSQL), so a pull claims it and
+// its robot waits its turn at the lane's waiting spot. Cross-aggregate
+// composition (bins ↔ nodes).
 //
 // A sourcing reader: the eligibility question is bins.BinSourceableSQLFor (the
 // owner's own pending reservation does not hide a bin from it; owner 0 asks
-// blind), plus the lane scope and reachability. Its synthetic arm keeps a
-// synthetic node under a lane, should one appear, from yielding an in-flight bin.
+// blind), plus the lane scope and IN TURN. Its synthetic arm keeps a synthetic
+// node under a lane, should one appear, from yielding an in-flight bin.
+// PIN: TestInTurn_ACartBehindCartsBeingCollectedIsInTurn
 func (db *DB) FindSourceBinInLane(laneID int64, payloadCode string, owner int64) (*bins.Bin, error) {
 	query := fmt.Sprintf(`%s
 		WHERE b.node_id IN (SELECT id FROM nodes WHERE parent_id = $1)
@@ -407,7 +402,7 @@ func (db *DB) FindSourceBinInLane(laneID int64, payloadCode string, owner int64)
 		  AND ($2 = '' OR b.payload_code = $2)
 		  AND %s
 		ORDER BY COALESCE(n.depth, 0) ASC
-		LIMIT 1`, bins.BinJoinQuery, helpers.ReachableSQL("n"))
+		LIMIT 1`, bins.BinJoinQuery, helpers.InTurnSQL("n"))
 	row := db.QueryRow(query, laneID, payloadCode, owner)
 	bin, err := bins.ScanBin(row)
 	if err != nil {
@@ -466,10 +461,12 @@ func (db *DB) CountBinsInLane(laneID int64) (int, error) {
 	return nodes.CountBinsInLane(db.DB, laneID)
 }
 
-// FindOldestBuriedBin finds the oldest buried bin in a lane by
-// loaded_at/created_at timestamp. Unlike FindBuriedBin (which returns the
-// shallowest buried bin for cheapest reshuffle), this returns the oldest
-// buried bin for strict FIFO correctness. Cross-aggregate composition.
+// FindOldestBuriedBin finds the oldest out-of-turn bin in a lane (buried, and
+// not behind carts sent orders are collecting: helpers.OutOfTurnSQL) by
+// loaded_at/created_at timestamp. An in-turn bin is FindSourceBinInLane's.
+// Unlike FindBuriedBin (which returns the shallowest buried bin for cheapest
+// reshuffle), this returns the oldest buried bin for strict FIFO correctness.
+// Cross-aggregate composition.
 //
 // A DIG READER, NOT A SOURCING READER — see FindBuriedBin for why the two stay
 // reservation-blind, and what they compose instead of spelling.
@@ -482,7 +479,7 @@ func (db *DB) FindOldestBuriedBin(laneID int64, payloadCode string) (*bins.Bin, 
 		  AND ($2 = '' OR b.payload_code = $2)
 		  AND %s
 		ORDER BY COALESCE(b.loaded_at, b.created_at) ASC, b.id ASC -- b.id breaks a load-time tie (B1)
-		LIMIT 1`, bins.BinJoinQuery, helpers.BuriedSQL("n")), laneID, payloadCode)
+		LIMIT 1`, bins.BinJoinQuery, helpers.OutOfTurnSQL("n")), laneID, payloadCode)
 	bin, err := bins.ScanBin(row)
 	if err != nil {
 		return nil, nil, fmt.Errorf("no buried bin in lane %d", laneID)
@@ -494,8 +491,9 @@ func (db *DB) FindOldestBuriedBin(laneID int64, payloadCode string) (*bins.Bin, 
 	return bin, slot, nil
 }
 
-// FindBuriedBin finds a bin that exists in a lane but is blocked by
-// shallower bins. Cross-aggregate composition (bins ↔ nodes).
+// FindBuriedBin finds a bin in a lane that is buried and out of turn
+// (helpers.OutOfTurnSQL); an in-turn bin is FindSourceBinInLane's, not a
+// dig's. Cross-aggregate composition (bins ↔ nodes).
 //
 // A dig reader, not a sourcing reader: it composes every arm of the sourcing
 // predicate but the reservation (BinUnclaimedSQL, not BinNotReservedSQL), since
@@ -513,7 +511,7 @@ func (db *DB) FindBuriedBin(laneID int64, payloadCode string) (*bins.Bin, *nodes
 		  AND ($2 = '' OR b.payload_code = $2)
 		  AND %s
 		ORDER BY COALESCE(n.depth, 0) ASC
-		LIMIT 1`, bins.BinJoinQuery, helpers.BuriedSQL("n")), laneID, payloadCode)
+		LIMIT 1`, bins.BinJoinQuery, helpers.OutOfTurnSQL("n")), laneID, payloadCode)
 	bin, err := bins.ScanBin(row)
 	if err != nil {
 		return nil, nil, fmt.Errorf("no buried bin in lane %d", laneID)

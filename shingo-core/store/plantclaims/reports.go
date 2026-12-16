@@ -16,17 +16,51 @@ import (
 // (TestScenario_TwoStationsOneProcess_EachSendsOnce); SharedReports names the
 // stations the Edges page flags.
 
-// RecordReport writes one station's report row for a process.
-func RecordReport(db *sql.DB, processID, stationUID, digest string, at time.Time) error {
-	if _, err := db.Exec(`
-		INSERT INTO plant_claims_reports (station_uid, process_id, digest, received_at)
-		VALUES ($1, $2, $3, $4)
+// recordSQL upserts a report row ($1 station, $2 process, $3 digest, $4 the
+// refused nodes, $5 when) and returns whether the row it replaced was refused
+// at any node. A row refused at a node no other station holds any more is
+// written with an empty digest: the replace that freed it found no row to ask
+// (resendRefused), so this one asks.
+var recordSQL = `
+		WITH old AS (SELECT refused_nodes FROM plant_claims_reports WHERE station_uid = $1 AND process_id = $2)
+		INSERT INTO plant_claims_reports (station_uid, process_id, digest, refused_nodes, received_at)
+		SELECT $1::text, $2::text, CASE WHEN EXISTS (SELECT 1 FROM unnest($4::text[]) r(node) WHERE NOT EXISTS (
+		                    SELECT 1 FROM (` + ClaimingStationsSQL("r.node") + `) h(station_uid)
+		                     WHERE h.station_uid <> $1)) THEN '' ELSE $3::text END, $4::text[], $5::timestamptz
 		ON CONFLICT (station_uid, process_id) DO UPDATE
-		   SET digest = EXCLUDED.digest, received_at = EXCLUDED.received_at`,
-		stationUID, processID, digest, at); err != nil {
-		return fmt.Errorf("plantclaims record report %s from %s: %w", processID, stationUID, err)
+		   SET digest = EXCLUDED.digest, refused_nodes = EXCLUDED.refused_nodes, received_at = EXCLUDED.received_at
+		RETURNING COALESCE((SELECT cardinality(refused_nodes) FROM old), 0) > 0`
+
+// RecordReport writes one station's report row for a process: the digest it
+// carried and the nodes the replace refused of it (Replaced.Refused; none for
+// nil). It returns whether the row it replaced was refused at any node, so
+// the caller knows the station's refusals changed even when none is left. A
+// refused report is written under the mirror's lock (lockMirror), so a
+// replace freeing one of its nodes either sees the row or is seen by it.
+// One statement; a refused report, a transaction of two.
+// PIN: TestPlantClaims_ARefusedStationReportsAgainWhenTheNodeIsFreed
+func RecordReport(db *sql.DB, processID, stationUID, digest string, refused []string, at time.Time) (wasRefused bool, err error) {
+	if refused == nil {
+		refused = []string{}
 	}
-	return nil
+	if len(refused) == 0 {
+		if err := db.QueryRow(recordSQL, stationUID, processID, digest, refused, at).Scan(&wasRefused); err != nil {
+			return false, fmt.Errorf("plantclaims record report %s from %s: %w", processID, stationUID, err)
+		}
+		return wasRefused, nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("plantclaims record report %s from %s: begin: %w", processID, stationUID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockMirror(tx); err != nil {
+		return false, fmt.Errorf("plantclaims record report %s from %s: %w", processID, stationUID, err)
+	}
+	if err := tx.QueryRow(recordSQL, stationUID, processID, digest, refused, at).Scan(&wasRefused); err != nil {
+		return false, fmt.Errorf("plantclaims record report %s from %s: %w", processID, stationUID, err)
+	}
+	return wasRefused, tx.Commit()
 }
 
 // DeleteReport removes every station's report row for a process and returns

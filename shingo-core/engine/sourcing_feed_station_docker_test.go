@@ -72,20 +72,22 @@ func outboxMax(t *testing.T, db *store.DB) int64 {
 	return id
 }
 
-// seedStationPlant mirrors three processes' claims, all on one payload at the
-// storage node: PRESS-A published by station edge-a, PRESS-B by edge-b, and
-// PRESS-C with no recorded station (as every process is until its Edge
+// seedStationPlant mirrors three processes' claims, all on one payload:
+// PRESS-A published by station edge-a at the storage node, PRESS-B by edge-b at
+// the line node, and PRESS-C at the storage node with no recorded station (as every process is until its Edge
 // republishes after the migration, and as an older Edge's always are).
 func seedStationPlant(t *testing.T, db *store.DB) (binID int64) {
 	t.Helper()
-	storageNode, _, _ := testdb.SetupTestData(t, db)
+	storageNode, lineNode, _ := testdb.SetupTestData(t, db)
 	bin := createTestBinAtNode(t, db, "BIN-A", storageNode.ID, "feed-a")
-	for _, p := range []struct{ process, station string }{
-		{"PRESS-A", "edge-a"}, {"PRESS-B", "edge-b"}, {"PRESS-C", ""},
+	// edge-b claims its own node: Core refuses a second station's claim at a
+	// node edge-a claims (one node, one station).
+	for _, p := range []struct{ process, station, node string }{
+		{"PRESS-A", "edge-a", storageNode.Name}, {"PRESS-B", "edge-b", lineNode.Name}, {"PRESS-C", "", storageNode.Name},
 	} {
 		_, err := plantclaims.ReplaceProcessFromStation(db.DB, p.process, p.station,
 			[]plantclaims.StyleRow{{ProcessID: p.process, StyleID: "S1"}},
-			[]plantclaims.ClaimRow{{ProcessID: p.process, StyleID: "S1", CoreNodeName: storageNode.Name, PayloadCode: "BIN-A"}},
+			[]plantclaims.ClaimRow{{ProcessID: p.process, StyleID: "S1", CoreNodeName: p.node, PayloadCode: "BIN-A"}},
 			nil, 0)
 		testutil.MustNoErr(t, err, "seed "+p.process)
 	}

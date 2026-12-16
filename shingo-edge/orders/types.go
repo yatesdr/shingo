@@ -59,14 +59,6 @@ func IsTerminal(status protocol.Status) bool {
 	return protocol.IsTerminal(status)
 }
 
-// IsTerminalSuccess reports whether a terminal order ran its half (confirmed),
-// as opposed to dying (failed, cancelled) or being found moot (skipped: its
-// swap partner is Core's to decide, in dispatch's HandleSwapPeerTerminal).
-// Delivered is not terminal. Nothing in the tree calls it.
-func IsTerminalSuccess(status protocol.Status) bool {
-	return status == StatusConfirmed
-}
-
 // WaitKindStation is protocol.WaitKindStation, the one definition, which
 // Core's dispatch.WaitKindStation aliases too: the wait kind a station wait
 // carries. The engine's waitKindStation derives from it.

@@ -11,7 +11,6 @@ import (
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/orders"
-	"shingocore/store/reservations"
 )
 
 // A buried complex demand's whole cycle completes without a human: the demand
@@ -92,26 +91,20 @@ func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.
 	// the dig goes terminal on the ordinary compound path.
 	driveDigToCompletion(t, db, d, dig)
 
-	// (4) The target is reachable, and the lane is released with the dig: the
-	// demand soft-reserved the bin at the dig's birth, the burial guards read
-	// that row, and the demand takes the lane in its own hand when it
-	// dispatches.
+	// (4) The target is reachable, and the lane stays the demand's: a dig's lane
+	// stays with its order until the pickup, so its dig row holds while the
+	// demand is coming for the bin (holderComingForABinIn). The soft hold its
+	// dig took at birth still covers the bin for the burial guards.
 	acc, err := db.IsSlotAccessible(slots[1].ID)
 	testutil.MustNoErr(t, err, "ask whether the target is reachable now")
 	if !acc {
 		t.Fatal("the target slot is still walled after the dig completed — the excavation did not " +
 			"actually excavate")
 	}
-	if d.laneLock.IsLocked(lane.ID) {
-		t.Fatalf("lane %s is still DIG-locked after the excavation finished. The digging is over; "+
-			"what remains is the demand's own pickup, and a corridor held by a dig with nothing left "+
-			"to do in it is an order that can never terminate", lane.Name)
-	}
-	holders, err := reservations.ActiveMouthRows(db.DB, lane.ID)
-	testutil.MustNoErr(t, err, "read the lane's mouth holds after the dig finished")
-	if len(holders) != 0 {
-		t.Fatalf("lane %s holds %+v after its dig finished, want nothing: demand %d has not been "+
-			"sent, and a wait keeps soft holds only", lane.Name, holders, demand.ID)
+	if owner := d.laneLock.LockedBy(lane.ID); owner != demand.ID {
+		t.Fatalf("lane %s is held by order %d after the excavation finished, want the demand %d: the "+
+			"dig's lane stays with its order until the demand's pickup carries its bin out",
+			lane.Name, owner, demand.ID)
 	}
 	requireSoftHoldCovers(t, db, demand.ID, slots[1].ID)
 	// The dig is the demand, so it does not terminate: it resumes, and
@@ -132,6 +125,10 @@ func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.
 	testutil.MustNoErr(t, err, "reload the demand after the dig finished")
 	if after.Status != StatusPending {
 		t.Fatalf("demand status = %q after the dig, want %q — something moved it", after.Status, StatusPending)
+	}
+	if after.QueueCause != string(CauseDugLaneHeld) {
+		t.Errorf("the demand's row says %q (%q), want %s: it holds lane %s and has not been sent",
+			after.QueueCause, after.QueueReason, CauseDugLaneHeld, lane.Name)
 	}
 	kidsRaw, err = db.ListChildOrders(demand.ID)
 	if kids := testutil.Must(t, kidsRaw, err, "db.ListChildOrders(demand.ID)"); len(kids) == 0 {

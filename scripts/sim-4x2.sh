@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # bash scripts/sim-4x2.sh <S1..S9> [red|tap] — one shape of the 4x2-shaped cell on the visible dev
-# stack, for a person to watch: compose project shingo-dev on plants/master.yaml, whose [4x2]
-# section is process WELD-6, five consume positions (ALN_061..065) and two styles, RUN (CATID
-# 1001) and ALT (CATID 1002), sharing COMMON-1..3 and differing at the two mirror positions
-# (MIRROR-L under RUN, MIRROR-R under ALT). EDGE 1 (:8081) serves WELD-6. Its fake PLC
-# (shingoedge.dev.yaml) loads one assembly per 12 s tick into a 16-deep line, clicks the load
-# station's STA_W6_LOAD.Load_Count per load and MES_WELD_6.Prod_Counter_01 as each load counts
-# out, with the CATID beside the counter. Core is :8083.
+# stack, for a person to watch: compose project shingo-dev (or one of its own: Env) on
+# plants/master.yaml, whose [4x2] section is process WELD-6, five consume positions
+# (ALN_061..065) and two styles, RUN (CATID 1001) and ALT (CATID 1002), sharing COMMON-1..3 and
+# differing at the two mirror positions (MIRROR-L under RUN, MIRROR-R under ALT). EDGE 1 (:8081)
+# serves WELD-6. Its fake PLC (shingoedge.dev.yaml) loads one assembly per 12 s tick into a
+# 16-deep line, clicks the load station's STA_W6_LOAD.Load_Count per load and
+# MES_WELD_6.Prod_Counter_01 as each load counts out, with the CATID beside the counter. Core is
+# :8083.
 #
 #   S1        steady RUN, the five positions on the station counter; then all five on the cell
 #             counter: the prepay profile (a landed cart reads L low until the line refills)
@@ -15,24 +16,26 @@
 #             ~60 sim-s. `red` starts it with the legs held back (as S7 does), so the gate is red
 #             and the first counted ALT part forces it
 #   S3        changeover RUN->ALT on the running line; "Mark as running" ALT at the landing while
-#             the PLC still says 1001; then the drain program change: no hold, and the common
+#             the PLC still says 1001; then the drain program change: no share, and the common
 #             positions supplied throughout (the request guards refuse by position)
 #   S4 [tap]  no changeover, both styles pinned, from landed carts at the mirror positions: the
-#             FORCED program change to 1002 under RUN; holds at the mirror positions; past the
+#             FORCED program change to 1002 under RUN; MIRROR-R's off-plan shares at both mirror
+#             positions, on no cart (their carts are MIRROR-L), and no other share; past the
 #             ~60 sim-s window nothing has moved (RUN active, no changeover, no order at the
 #             mirror positions) and the strip's red wrong-part item offers the changeover to ALT.
-#             Untapped, the mirror holds grow and the record is ALT's by CATID. `tap` presses the
-#             item's Start changeover: the legs land and the monitor completes it; the held shares
-#             stay in the ledger for a person (decision 55: nothing lands a row by itself)
-#   S5        the forced program change to 1003, which no style pins: every stroke's draw held;
-#             Charge one position's hold (preview first), Write off another's
+#             Untapped, the mirror shares grow and the record is ALT's by CATID. `tap` presses the
+#             item's Start changeover: the legs land and the monitor completes it; the shares stay
+#             in the log for a person (decision 55: nothing lands a row by itself)
+#   S5        the forced program change to 1003, which no style pins: every stroke a share on no
+#             cart (the PLC's part unplaced), and nothing charges it
 #   S6        positions 1-3 on the station counter, 4-5 on the cell counter; RUN->ALT on the
 #             running line
-#   S7        the forced program change to 1003 holds its draws, then back to 1001; Core holds
-#             every create from a gap between the mirror positions' swaps, the line pauses its
-#             loading and drains, and START goes in with its legs held; the Edge restarts
-#             mid-changeover and loading resumes; the forced program change to 1002; the holds
-#             survive both restarts; the legs land and nothing is charged twice
+#   S7        the forced program change to 1003 leaves its strokes on no cart, then back to 1001;
+#             Core holds every create from a gap between the mirror positions' swaps, the line
+#             pauses its loading and drains, and START goes in with its legs held; the Edge
+#             restarts mid-changeover, its fake PLC kept, and loading resumes; the forced program
+#             change to 1002; the shares are the rows they were across both restarts; the legs
+#             land and nothing is charged twice
 #   S8        the PLC moves its count to the sibling slot Prod_Counter_02 (CATID_02 reads 1001;
 #             Prod_Counter_01 stops): the strip's red "counts on Prod_Counter_02" item within the
 #             Edge's slot watch (a pass every 60 sim-s; two when the move falls mid-pass), the
@@ -43,35 +46,32 @@
 #             a cart no source named, decision 57; the line stands paused from
 #             boot until the shape, so those carts are still there); RUN draws; the FORCED
 #             program change to 1002; nothing moves and the item offers the changeover, as in S4.
-#             Untapped, ALT strokes and the holds grow; `tap` starts the changeover (the person
-#             cancels RUN's swap staged at a mirror position first, as START's refusal says), the
-#             person sends the hand-placed carts back (RELEASE: nobody named them, so the sim
-#             operator waits), and it completes; the holds and the strokes logged with no cart of
-#             their part stay in the ledger for a person (decision 55). It prints what the seats
-#             record (part, known, source), the mirror holds, Core's mirror carts and the deltas
-#             Core refused as the wrong part (none: the strokes between the tap and the release
-#             are logged, the cart there being the departing part)
+#             Untapped, ALT strokes and the mirror shares grow; `tap` starts the changeover (the
+#             person cancels RUN's swap staged at a mirror position first, as START's refusal
+#             says), the person sends the hand-placed carts back (RELEASE: nobody named them, so
+#             the sim operator waits), and it completes; the shares and the strokes logged with no
+#             cart of their part stay in the log for a person (decision 55). It prints what the
+#             seats record (part, known, source), the mirror shares and Core's mirror carts
 #
 # It brings the stack up from nothing as scripts/kanban-rig.sh does (down -v, a fresh sim anchor,
 # build, seed with Core stopped), sets the PLC's CATID to 1001, drives the shape over Edge and
 # Core HTTP at the stack's 10x, prints a line per step naming what to look at, leaves the stack
 # and its pages up, and ends on the ledger (what each number is: see ledger):
 #
-#   carts Σ C + logged G + written off W = loads Σ E; rows open N; record RUN a / ALT b; Core received a+b of the Edge's T
+#   carts Σ C + logged G = loads Σ E; rows N (S shares); record RUN a / ALT b; Core received a+b of the Edge's T
 #   lost at the lift L
 #   minimum cart M (node bin)
-#   strip: <each no-cart row as the strip renders it>
+#   logged: <each seat's strokes with no cart of their part>
 #   overpack: <each release Core recorded below 0, and its timeline line>
 #
 # The loss is its own line, never a term of the sum (a sum that included it would be exact by
-# construction): Core's stale drops of the cell's parts on a cart released in the window, and the
-# draws a release's count undid (a released row that raised a cart's count). The final ledger
-# asserts it 0, and every partial release fenced on both sides (the Edge's and Core's release
-# lines).
+# construction): the draws a release's count undid (a released row that raised a cart's count).
+# The final ledger asserts it 0, and every partial release fenced on both sides (the Edge's and
+# Core's release lines).
 #
 # A window opens at rest and the final ledger is read at rest: loading paused, the line drained,
 # then Core and the Edge's hourly store caught up (a window's opening then lets the line refill).
-# The final ledger's three numbers are exact (carts + logged + written off = loads; the record = the
+# The final ledger's three numbers are exact (carts + logged = loads; the record = the
 # parts the line counted out; Core received = the Edge's), and it says EXACT or NOT EXACT; a run
 # whose final ledger is not exact exits 5. A mid-run ledger (S1's first window) is read on the
 # running line and says so: it may carry one part in flight.
@@ -84,7 +84,7 @@
 # ledger that is not exact writes (the Edge's and Core's logs for the window, the line with the
 # readiness gate's answer, the gate) before it exits.
 #
-# A run owns the stack: it refuses while shingo-dev has containers running, because its first
+# A run owns the stack: it refuses while its project has containers running, because its first
 # act is `down -v`. SIM_4X2_REPLACE=1 says the running stack is yours to drop. With GATE_LOCK=1
 # it takes the gate lock (scripts/gate-lock.sh), so it and a gate that takes the lock too never
 # overlap; without it (the default since 2026-11-29) it takes none. INT, TERM or HUP stops the
@@ -93,6 +93,9 @@
 #
 # Env: SIM_4X2_REPLACE, SIM_4X2_NO_BUILD=1 (reuse the images), SIM_4X2_OUT (default
 #      ../sim-4x2-runs/<shape>-<stamp>), SIM_4X2_TICKS (one S1 window, default 40), SHINGO_BIND.
+#      SIM_4X2_PROJECT (default shingo-dev) names the compose project; any other needs
+#      SIM_4X2_PORT_BASE=N: Core on N+3, EDGE 1 on N+1, EDGE 2 on N+2, and Postgres and Kafka on
+#      no host port (as scripts/sim-rig.sh runs a project of its own).
 set -uo pipefail
 export MSYS_NO_PATHCONV=1
 
@@ -126,10 +129,17 @@ LAND_WALL=300                       # wall budget for a changeover's carts to la
 SLOT_WATCH_S=60                     # the Edge's slot watch: a pass every 60 sim-s
 S9_RUN_TICKS=2                      # S9's RUN draws: its mirror carts stay above the reorder point
 
-CORE=http://127.0.0.1:8083
-EDGE=http://127.0.0.1:8081
+PROJECT="${SIM_4X2_PROJECT:-shingo-dev}"
+PORT_BASE="${SIM_4X2_PORT_BASE:-}"
+case "$PORT_BASE" in
+  '') [ "$PROJECT" = shingo-dev ] || { echo "SIM_4X2_PROJECT=$PROJECT: a project of its own needs ports of its own (SIM_4X2_PORT_BASE)" >&2; exit 2; }
+      CORE_PORT=8083 EDGE1_PORT=8081 EDGE2_PORT=8082 ;;
+  *[!0-9]* | 0*) echo "SIM_4X2_PORT_BASE=$PORT_BASE: want a port number" >&2; exit 2 ;;
+  *) CORE_PORT=$((PORT_BASE + 3)) EDGE1_PORT=$((PORT_BASE + 1)) EDGE2_PORT=$((PORT_BASE + 2)) ;;
+esac
+CORE=http://127.0.0.1:$CORE_PORT
+EDGE=http://127.0.0.1:$EDGE1_PORT
 PLANT=/plants/master.yaml
-PROJECT=shingo-dev
 
 usage() {
   echo "usage: bash scripts/sim-4x2.sh <S1..S9> [red|tap]   (red: S2 only; tap: S4 and S9)" >&2
@@ -157,7 +167,19 @@ EDGE_COOKIES="$OUT/.edge-cookies"
 
 export SHINGO_PLANT="$PLANT"
 PID="" RUN_ID="" ALT_ID="" NODE_RE="" STATION=""   # resolve fills these off the Edge
-dc() { docker compose -p "$PROJECT" -f docker-compose.dev.yml "$@"; }
+# A project of its own publishes on its own ports: compose's ports are lists it merges, so the
+# override replaces them (!override) and takes Postgres and Kafka off the host (!reset).
+PORTS_YML=""
+if [ -n "$PORT_BASE" ]; then
+  PORTS_YML="$OUT/ports-$PROJECT.yml"
+  # shellcheck disable=SC2016 # compose interpolates SHINGO_BIND, as in the base file
+  printf '%s\n' "services:" \
+    "  postgres: {ports: !reset []}" "  kafka: {ports: !reset []}" \
+    "  core: {ports: !override [\"\${SHINGO_BIND:-127.0.0.1}:$CORE_PORT:8083\"]}" \
+    "  edge: {ports: !override [\"\${SHINGO_BIND:-127.0.0.1}:$EDGE1_PORT:8081\"]}" \
+    "  edge2: {ports: !override [\"\${SHINGO_BIND:-127.0.0.1}:$EDGE2_PORT:8081\"]}" >"$PORTS_YML" || exit 1
+fi
+dc() { docker compose -p "$PROJECT" -f docker-compose.dev.yml ${PORTS_YML:+-f "$PORTS_YML"} "$@"; }
 
 say() { echo "$(date -u +%H:%M:%SZ) +$(( $(date +%s) - ${START_S:-$(date +%s)} ))s $*" | tee -a "$OUT/log.txt"; }
 die() {
@@ -224,11 +246,12 @@ wait_for() {
 }
 
 # cell_moves: one word that changes while the cell does work: the fake line's loads and
-# counter, Core's last ledger row at the five positions, and the orders live there with their
-# states. The rest of the sim plant is not in it.
+# counter, Core's last ledger row at the five positions and its count of the cell's draws, and
+# the orders live there with their states. The rest of the sim plant is not in it.
 cell_moves() {
   printf '%s|%s|%s' "$(line_field loads):$(line_field counter):$(line_field in_flight)" \
-    "$(sql "SELECT COALESCE(max(l.id), 0) FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id WHERE n.name IN ($POS_SQL)" 2>/dev/null)" \
+    "$(sql "SELECT (SELECT COALESCE(max(l.id), 0) FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id WHERE n.name IN ($POS_SQL))
+      || ':' || (SELECT count(*) FROM ($DRAWS_SQL) d WHERE d.payload_code IN ($PARTS_SQL))" 2>/dev/null)" \
     "$(sql "SELECT COALESCE(string_agg(id || status, ',' ORDER BY id), '') FROM orders
       WHERE delivery_node IN ($POS_SQL) AND status NOT IN ('confirmed', 'cancelled', 'failed')" 2>/dev/null)"
 }
@@ -267,7 +290,8 @@ gate_word() {
 
 # The fake PLC's own ledger of the line (GET /api/sim/line): loads entered, per identity, in
 # flight, the identity, the counter, its MES struct's slots, and whether its loading is paused.
-# It lives in the Edge process and starts empty, and loading, at its boot.
+# A fresh stack's starts empty and loading; an Edge restart keeps it (simwarlink.NewKeptFakeClient,
+# the Edge's /data/sim-plc.json), the strokes the line made while the Edge was down counted in.
 line_json() {
   curl -s -m 10 "$EDGE/api/sim/line" | grep -oE "\"plc_name\":\"$PLC\",\"tag_name\":\"${COUNTER_TAG//./[.]}\",\"loads\":[0-9]+,\"loads_by_identity\":(null|\{[^}]*\}),\"in_flight\":[0-9]+,\"identity\":-?[0-9]+,\"counter\":-?[0-9]+,\"slot\":[0-9]+,\"slots\":\[[^]]*\],\"paused\":(true|false)"
 }
@@ -291,16 +315,31 @@ slot_counter() { slots_of | awk -v n="$1" '$1 == n {print $3}'; }
 slot_item() { edge_get "/api/processes/$PID/catid-health" | sed 's/{"kind":/\n{"kind":/g' | grep "^{\"kind\":\"$1\"" | head -1; }
 counter_tag() { proc_row | grep -oE '"counter_tag_name":"[^"]*"' | head -1 | sed 's/.*:"//; s/"$//'; }
 
-# The ledger's open rows on the process: the catid-health strip's "held" items (a held or off-plan
-# share, and a stroke logged with no cart of its part), one "<hold id> <qty> <process node id>" per
-# line. Node 0 is the production counter's held stroke, whole: a Charge draws it at every position
-# counted there, so it holds one share per cell-counted position.
-holds_list() {
-  edge_get "/api/processes/$PID/catid-health" | sed 's/{"kind":/\n{"kind":/g' | grep '^{"kind":"held"' \
-    | sed -E 's/.*"hold_id":([0-9]+).*"process_node_id":([0-9]+).*"qty":(-?[0-9]+).*/\1 \3 \2/'
+# The draws no cart took in the window: the Edge's draw rows, as Core's copy of its station log
+# holds them, whose out.ledger (a share: the wrong part, or off-plan, the PLC's part other or
+# unplaced) or out.logged (a stroke with no cart of its part) is above 0, at the cell's positions
+# or the cell counter's whole draw (seat 0, its reading WELD-6's), below any era close; one
+# "<era:id> <parts> <seat> <share> <part> <plc>" per line: parts its ledger + logged, seat the
+# Edge's position (0 for the whole draw, which leaves its parts at each cell-counted position),
+# share its ledger, part the stroke's and plc where the PLC's part stood ("-" for none). Nothing
+# resolves a row: it stays in the log for a person (decision 55).
+nocart_list() {
+  local out="COALESCE((d.body->'out'->>'ledger')::int, 0) + COALESCE((d.body->'out'->>'logged')::int, 0)"
+  local seat="COALESCE((d.body->>'seat')::bigint, 0)"
+  sql "SELECT d.era || ':' || d.id, $out, $seat, COALESCE((d.body->'out'->>'ledger')::int, 0),
+         COALESCE(NULLIF(d.body->'in'->>'part', ''), '-'), COALESCE(NULLIF(d.body->'in'->>'plc_part', ''), '-')
+       FROM station_log d LEFT JOIN station_log r ON r.station_uid = d.station_uid AND r.era = d.era
+         AND r.kind = 'reading' AND r.id = (d.body->>'reading')::bigint
+      WHERE d.station_uid = '$STATION' AND d.era > 0 AND d.kind = 'draw' AND d.applied_at > '${W_AT:-epoch}' AND $out > 0
+        AND ($seat IN (${NODE_IDS:-0}) OR ($seat = 0 AND (r.body->>'process')::bigint = ${PID:-0}))
+        AND NOT EXISTS (SELECT 1 FROM station_log_eras e WHERE e.station_uid = d.station_uid AND e.era = d.era
+                          AND d.id >= e.closed_before)
+      ORDER BY d.era, d.id" | tr '|' ' '
 }
-holds_n() { holds_list | grep -c . ; }
-hold_ids() { holds_list | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//'; }
+nocart_n() { nocart_list | grep -c . ; }
+# shares_list: the rows with a share; shares_n how many.
+shares_list() { nocart_list | awk '$4 > 0'; }
+shares_n() { shares_list | grep -c . ; }
 
 # Orders live at the five positions, off the Edge's active orders.
 orders_at_positions() {
@@ -315,9 +354,9 @@ fleet_orders_at() {
 }
 
 status() {
-  local lj co=""; lj="$(line_json)"
+  local lj nc co=""; lj="$(line_json)" nc="$(nocart_list)"
   co_open && co=" -> $(style_name "$(target)")"
-  say "  now: style $(style_name "$(active)")$co | gate $(gate_word) | holds $(holds_n) | PLC CATID $(field "$lj" identity), in flight $(field "$lj" in_flight) | orders live at the positions $(orders_at_positions)"
+  say "  now: style $(style_name "$(active)")$co | gate $(gate_word) | no cart: $(printf '%s\n' "$nc" | grep -c .) rows, $(printf '%s\n' "$nc" | awk '$4 > 0' | grep -c .) with a share | PLC CATID $(field "$lj" identity), in flight $(field "$lj" in_flight) | orders live at the positions $(orders_at_positions)"
 }
 
 # ── THE BUTTONS ──────────────────────────────────────────────────────────────────────────
@@ -369,7 +408,7 @@ counting_slot() {
   http_ok "$code" || die "the slot move was refused"
 }
 
-# set_catid <value>: the PLC's identity tag set directly; the fake starts every boot at 0.
+# set_catid <value>: the PLC's identity tag set directly; a fresh stack's fake starts at 0.
 set_catid() {
   local code; code="$(edge_send POST /api/sim/catid "{\"plc_name\":\"$PLC\",\"tag_name\":\"$IDENTITY_TAG\",\"value\":$1}")"
   say "PLC CATID set to $1: $code"
@@ -378,7 +417,7 @@ set_catid() {
 
 # counted_at <position> <station counter id | null>: null counts it at the cell counter.
 counted_at() {
-  local code; code="$(edge_send PUT "/api/process-nodes/${NODE_ID[$1]}/counted-at" "{\"line_counter_id\":$2}")"
+  local code; code="$(edge_send PUT "/api/processes/$PID/counted-at" "{\"bindings\":[{\"node_id\":${NODE_ID[$1]},\"line_counter_id\":$2}]}")"
   say "$1 counted at $([ "$2" = null ] && echo 'the cell counter' || echo "station counter $2"): $code"
   http_ok "$code" || die "counted-at refused: $(last)"
 }
@@ -389,11 +428,6 @@ pin() {
   say "pin $2 on $(style_name "$1"): $code $(last)"
   http_ok "$code"
 }
-
-# The hold verbs, one function each. The Preview is POST .../charge?mode=preview.
-hold_preview() { edge_send POST "/api/catid-holds/$1/charge?mode=preview" '{}' >/dev/null; cat "$OUT/.last"; }
-hold_charge() { edge_send POST "/api/catid-holds/$1/charge" '{}'; }
-hold_write_off() { edge_send POST "/api/catid-holds/$1/write-off" '{}'; }
 
 # legs_held <on|off>: Core's sim fleet refuses every create while on, and Core parks each refused
 # order and retries it, so a changeover's legs stay unlanded and its gate red. It refuses every
@@ -411,7 +445,14 @@ landed() { co_open && gate_green; }
 held_red() { co_open && ! gate_green; }
 plc_on() { [ "$(line_field identity)" = "$1" ]; }
 closed_on() { ! co_open && [ "$(active)" = "$1" ]; }
-holds_at_least() { [ "$(holds_n)" -ge "$1" ]; }
+shares_at_least() { [ "$(shares_n)" -ge "$1" ]; }
+# mirrors_shared: a share of ALT's mirror part at each mirror position.
+mirrors_shared() {
+  local p
+  for p in $MIRRORS; do
+    [ "$(shares_list | awk -v s="${NODE_ID[$p]}" -v part="$MIRROR_ALT" '$3 == s && $5 == part' | grep -c .)" -gt 0 ] || return 1
+  done
+}
 # shellcheck disable=SC2086 # MIRRORS is a list of positions
 mirrors_quiet() { [ "$(fleet_orders_at $MIRRORS)" -eq 0 ]; }
 line_live() { [ "${1:-0}" -lt "$(line_field loads)" ] 2>/dev/null; }
@@ -419,26 +460,30 @@ sim_epoch() { date -u -d "$(curl -s -m 5 "$EDGE/api/sim/status" | sed -n 's/.*"s
 
 # ── THE LEDGER ───────────────────────────────────────────────────────────────────────────
 # mark opens a window and ledger closes it:
-#   carts Σ   the units the five positions drew in the window: Core's applied count deltas
-#             there (bin_uop_ledger, op bin_uop_delta, node-stamped), and those on the cell's
-#             parts Core booked at _TRANSIT, which must read 0 (a draw that reaches Core after its
-#             cart's lift is booked at the node it was lifted from, v175), less the rise in their
-#             lineside piles. No HTTP read sums a position's draws, so this one number is read
-#             from Core's database, as kanban-rig.sh reads Core.
+#   carts Σ   the units the five positions drew in the window: the draws of the cell's parts Core
+#             holds (DRAWS_SQL) there or at no node (a capture names its seat), and those booked at
+#             _TRANSIT, which must read 0 (an old-stream draw that reaches Core after its cart's
+#             lift is booked at the node it was lifted from, v175; a log row names its seat), less
+#             the rise in their lineside piles. No HTTP read sums a position's draws, so this one
+#             number is read from Core's database, as kanban-rig.sh reads Core.
+#   logged    the draws no cart took (nocart_list): the shares (the wrong part, or off-plan) and
+#             the strokes with no cart of their part, the cell counter's whole draw once per
+#             cell-counted position.
 #   loads Σ   what the draws should be: a station-counted position draws once per load and a
 #             cell-counted one once per load counted out (loads less the rise in flight), off
-#             the PLC's line. Held draws are in it and not in the carts; the holds say how many.
-#   record    the production ticks Core received for WELD-6 (cell_part_events, by the Edge's
-#             process and style ids), summed per style: the style the Edge attributed each tick
-#             to, as shipped. Core's cell heartbeat lists only a configured cell's primary
-#             process, so it is read from the table. The Edge's own per-style split has no HTTP
-#             read (its /api/hourly-counts sums styles), so the Edge's T is that read: what it
-#             counted, against what Core received.
+#             the PLC's line. The draws no cart took are in it and not in the carts.
+#   record    the ticks Core holds for WELD-6 in its copy of the station's log: the readings of
+#             the production counter that moved the count under a style (the Edge's process and
+#             style ids; helpers.StationLogTickSQL's predicate), below any era close, summed per
+#             style: the style the Edge attributed each tick to. Core's cell heartbeat lists only
+#             a configured cell's primary process, so it is read from the table. The Edge's own
+#             per-style split has no HTTP read (its /api/hourly-counts sums styles), so the
+#             Edge's T is that read: what it counted, against what Core holds.
 # A window's edges are read at rest (mark, and the final ledger: at_rest, settle_rest): loading
 # paused, the line drained, then read once the line, what Core has applied and the Edge's hourly
 # store have stood still at the run's speed; a mark then lets the line refill, so a shape starts
-# from a full line. A mid-run ledger (S1's first window) and a bank before an Edge restart are read
-# at 1x in a gap between strokes (settle, quiet_read), and a mid-run ledger says so: at 1x a
+# from a full line. A mid-run ledger (S1's first window) is read at 1x in a gap between strokes
+# (settle, quiet_read), and says so: at 1x a
 # stroke's draws reach Core up to ~16 s after it (the Edge's 5 sim-s delta flush, then its
 # outbox), past the line's next stroke 12 s on, so no gap is sure to hold all of one stroke and
 # none of the next.
@@ -451,9 +496,6 @@ sim_epoch() { date -u -d "$(curl -s -m 5 "$EDGE/api/sim/status" | sed -n 's/.*"s
 # so an hourly read taken after that next stroke and a Core read taken before it differ by one.
 # Neither store loses or doubles a part; the hourly bucket's clock is not in it (the rig sums the
 # sim day and the days either side, which hold the wall's hour too).
-BANK_LOADS=0
-BANK_COUNTED=0
-WRITTEN_OFF=0
 LEDGER_EXACT=1
 days_around() { local o; for o in -1 0 1; do date -u -d "$1 $o day" +%Y-%m-%d; done; }
 sim_date() { curl -s -m 5 "$EDGE/api/sim/status" | sed -n 's/.*"sim_now":"\([0-9-]*\)T.*/\1/p'; }
@@ -466,6 +508,26 @@ edge_total() {
   echo "$s"
 }
 PILES_SQL="SELECT COALESCE(sum(qty), 0) FROM lineside_buckets WHERE state = 'active' AND core_node_name IN ($POS_SQL)"
+# DRAWS_SQL: every stroke Core holds that moved a cart's count, each once, as stationlog.DrawsSQL
+# reads them (the draws history before a station's log, era -2, less the copies marked before_log
+# false; then the log's rows Core's verdicts place on a cart, less the rows at or above an era's
+# close), with each row's cart and the count it left: cart, node_id, payload_code, parts (signed as
+# the count moved), after_uop (NULL when the row does not say), applied_at. A capture's verdict
+# names its seat and no node, so its node_id is NULL: the ledger reads the cell's draws by its
+# parts (PARTS_SQL, the cell's alone) at the positions, at _TRANSIT or at no node.
+DRAWS_SQL="SELECT (h.body->>'cart')::bigint AS cart, (h.body->>'node_id')::bigint AS node_id,
+      COALESCE(h.body->>'part', '') AS payload_code, (h.body->>'after')::integer - (h.body->>'before')::integer AS parts,
+      (h.body->>'after')::integer AS after_uop, h.applied_at
+    FROM station_log h WHERE h.era = -2 AND h.kind = 'draw' AND h.body->'before_log' IS DISTINCT FROM 'false'::jsonb
+  UNION ALL
+  SELECT v.cart, dn.id, COALESCE(s.body->'in'->>'part', s.body->>'part', ''), v.parts,
+      CASE WHEN s.body->'after'->>'cart' = v.cart::text AND jsonb_typeof(s.body->'after'->'count') = 'number'
+        THEN (s.body->'after'->>'count')::integer END, s.applied_at
+    FROM station_log_verdicts v JOIN station_log s ON s.station_uid = v.station_uid AND s.era = v.era AND s.id = v.id
+    LEFT JOIN nodes dn ON dn.name = v.node
+   WHERE v.cart IS NOT NULL AND v.verdict IN ('stands', 'charged_to') AND v.parts <> 0
+     AND NOT EXISTS (SELECT 1 FROM station_log_eras e WHERE e.station_uid = v.station_uid AND e.era = v.era
+                       AND v.id >= e.closed_before)"
 
 # sim_speed <n>: both clocks, so Core's and the Edge's sim times stay together.
 sim_speed() {
@@ -476,8 +538,8 @@ sim_speed() {
 # gap between strokes once Core and the Edge have caught up as far as can be seen: after the
 # line's next stroke, once SETTLE_MIN_MS have passed, the line, what Core has applied (core_sig)
 # and the Edge's hourly store (edge_total over the sim day and the days either side) have stood
-# still for SETTLE_QUIET_MS, and the Edge's /status has nothing waiting to go (outbox_depth 0,
-# production_ticks_pending 0; draws still in the Edge's flush window are not in it). A gap ends
+# still for SETTLE_QUIET_MS, and the Edge holds nothing Core has not (edge_backlog: outbox 0, its
+# log's head stored at Core). A gap ends
 # SETTLE_BY wall seconds after its stroke; one that does not settle passes to the next, up to
 # SETTLE_GAPS, and the log says so (and settle fails). On an idle line no stroke comes: the gap
 # is SETTLE_REST_S long. SETTLED_LINE is the line it settled on. It returns with the clocks at
@@ -488,16 +550,24 @@ SETTLE_BY=$(( TICK_S - 2 ))
 SETTLE_REST_S=60
 SETTLE_GAPS=5
 ms() { date +%s%3N; }
-# core_sig: what a stroke moves in Core, in one read: the five positions' applied draws (their
-# bin_uop_delta rows), the process's part records (cell_part_events) and the positions' piles.
+# core_sig: what a stroke moves in Core, in one read: the cell's draws Core holds (DRAWS_SQL, of
+# the cell's parts), the rows of the station's log Core holds and the positions' piles.
 core_sig() {
-  sql "SELECT (SELECT count(*) FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id
-                WHERE l.op = 'bin_uop_delta' AND n.name IN ($POS_SQL)),
-              (SELECT count(*) FROM cell_part_events WHERE process_id = ${PID:-0}), ($PILES_SQL)"
+  sql "SELECT (SELECT count(*) FROM ($DRAWS_SQL) d WHERE d.payload_code IN ($PARTS_SQL)),
+              (SELECT count(*) FROM station_log WHERE station_uid = '${STATION:-}'), ($PILES_SQL)"
 }
+# edge_backlog: what the Edge holds that Core has not: its outbox, and the rows of its station
+# log above the last Core stores in the Edge's era (its /status station_log head against Core's
+# copy, read now on both sides: /status's own "behind" waits on the next heartbeat's answer).
+# A /status without the log's head says "log unread", which never reads as settled.
 edge_backlog() {
-  local s; s="$(curl -s -m 5 "$EDGE/status")"
-  echo "outbox $(field "$s" outbox_depth), ticks pending $(field "$s" production_ticks_pending)"
+  local s lg era head core
+  s="$(curl -s -m 5 "$EDGE/status")"
+  lg="$(printf '%s' "$s" | grep -oE '"station_log":\{[^}]*\}')"
+  era="$(field "$lg" era)" head="$(field "$lg" head)"
+  if [ -z "$era" ] || [ -z "$head" ]; then echo "outbox $(field "$s" outbox_depth), log unread"; return; fi
+  core="$(sql "SELECT COALESCE(max(id), 0) FROM station_log WHERE station_uid = '${STATION:-}' AND era = $era")"
+  echo "outbox $(field "$s" outbox_depth), log behind $(( head - ${core:-0} ))"
 }
 # next_stroke: returns at the line's next stroke, or after TICK_S + 8 wall seconds of none (a
 # stalled machine); at once when the line is idle, whose state no stroke moves.
@@ -527,7 +597,7 @@ settle() {
       el=$(( $(ms) - stroke ))
       [ "$el" -le "$by" ] || break
       [ "$sig" = "$last" ] || { last=$sig; since=$(ms); }
-      if [ "$el" -ge "$SETTLE_MIN_MS" ] && [ "$backlog" = "outbox 0, ticks pending 0" ] \
+      if [ "$el" -ge "$SETTLE_MIN_MS" ] && [ "$backlog" = "outbox 0, log behind 0" ] \
           && [ $(( $(ms) - since )) -ge "$SETTLE_QUIET_MS" ]; then
         SETTLED_LINE=$ln
         say "the edge is read at 1x, settled $(( el / 1000 )).$(( el % 1000 / 100 )) s after $after$([ "$gap" -eq 1 ] || echo " (gap $gap)")"
@@ -559,21 +629,23 @@ quiet_read() {
   return 1
 }
 resume() { sim_speed "$SIM_SPEED"; }
-# record <cell_part_events id>: the production ticks Core received for WELD-6 past that row,
-# "<style id> <parts>" a style.
-record() { sql "SELECT style_id, sum(delta) FROM cell_part_events WHERE process_id = $PID AND id > ${1:-0} GROUP BY style_id" | tr '|' ' '; }
-# refused <bin_uop_ledger id>: the deltas Core refused as the wrong part past that row
-# (payload_mismatch_dropped, a row a refused delta), "<deltas> <parts>".
-refused() {
-  sql "SELECT count(*), COALESCE(-sum((metadata->>'delta')::int), 0) FROM bin_uop_ledger
-       WHERE op = 'payload_mismatch_dropped' AND id > ${1:-0}" | tr '|' ' '
+# record: the ticks Core holds for WELD-6 in the window, from its copy of the station's log (the
+# readings helpers.StationLogTickSQL names a tick, below any era close), "<style id> <parts>" a
+# style.
+record() {
+  sql "SELECT (s.body->>'style')::bigint, sum((s.body->>'delta')::bigint) FROM station_log s
+       WHERE s.station_uid = '$STATION' AND s.kind = 'reading' AND s.era > 0 AND s.applied_at > '${W_AT:-epoch}'
+         AND (s.body->>'process')::bigint = $PID AND COALESCE((s.body->>'point')::bigint, 0) <> 0
+         AND (s.body->>'delta')::bigint > 0 AND (s.body->>'style')::bigint <> 0
+         AND NOT EXISTS (SELECT 1 FROM station_log_eras e WHERE e.station_uid = s.station_uid AND e.era = s.era
+                           AND s.id >= e.closed_before)
+       GROUP BY 1" | tr '|' ' '
 }
 
-# strip_logged: the strip's items for the strokes logged with no cart of their part, as rendered
-# (their headlines), one a line.
-strip_logged() {
-  edge_get "/api/processes/$PID/catid-health" | sed 's/{"kind":/\n{"kind":/g' | grep '^{"kind":"held"' \
-    | grep '"reason":"no-cart"' | grep -oE '"headline":"[^"]*"' | sed 's/^"headline":"//; s/"$//'
+# logged_by_seat: the window's strokes with no cart of their part (no share), by seat, one
+# "seat <seat>: <parts> part(s) in <rows> row(s)" a line.
+logged_by_seat() {
+  nocart_list | awk '$4 == 0 { n[$3]++; p[$3] += $2 } END { for (s in n) print "seat " s ": " p[s] " part(s) in " n[s] " row(s)" }' | sort
 }
 # overpacks: each release at the five positions in the window that declared a count below 0, as
 # Core recorded it (op released_overpack, decision 55's record half), "<node> bin <id> <before>
@@ -586,13 +658,19 @@ overpacks() {
        FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id
        WHERE l.id > ${W_LEDGER:-0} AND n.name IN ($POS_SQL) AND l.op = 'released_overpack' ORDER BY l.id"
 }
-# min_cart: the lowest count a cart at the five positions reached in the window, as Core's ledger
-# records each draw, "<count> <node> <bin>"; negatives allowed (a stroke charges the cart standing
-# there into the negative, decision 55).
+# min_cart: the lowest count a cart at the five positions reached in the window, as Core records
+# each change (its ledger's rows, and the log's draws with the count each left), "<count> <node>
+# <bin>"; negatives allowed (a stroke charges the cart standing there into the negative, decision
+# 55).
 min_cart() {
-  sql "SELECT l.after_uop, n.name, l.bin_id FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id
-       WHERE l.id > ${W_LEDGER:-0} AND n.name IN ($POS_SQL) AND l.after_uop IS NOT NULL
-       ORDER BY l.after_uop, l.id LIMIT 1" | tr '|' ' '
+  sql "SELECT m.after_uop, COALESCE(n.name, 'seat'), m.bin_id FROM (
+         SELECT l.after_uop, l.node_id, l.bin_id, l.applied_at FROM bin_uop_ledger l WHERE l.id > ${W_LEDGER:-0}
+         UNION ALL
+         SELECT d.after_uop, d.node_id, d.cart, d.applied_at FROM ($DRAWS_SQL) d
+          WHERE d.applied_at > '${W_AT:-epoch}' AND d.payload_code IN ($PARTS_SQL)) m
+       LEFT JOIN nodes n ON n.id = m.node_id
+       WHERE (n.name IN ($POS_SQL) OR m.node_id IS NULL) AND m.after_uop IS NOT NULL
+       ORDER BY m.after_uop, m.applied_at LIMIT 1" | tr '|' ' '
 }
 mark_read() {
   local lj
@@ -602,8 +680,8 @@ mark_read() {
   W_SINCE=$(date +%s)
   # shellcheck disable=SC2086
   W_EDGE="$(edge_total $W_DATES)"
-  IFS='|' read -r W_LEDGER W_PILES W_PARTS < <(sql "SELECT (SELECT COALESCE(max(id), 0) FROM bin_uop_ledger),
-    ($PILES_SQL), (SELECT COALESCE(max(id), 0) FROM cell_part_events)")
+  IFS='|' read -r W_LEDGER W_PILES W_AT < <(sql "SELECT (SELECT COALESCE(max(id), 0) FROM bin_uop_ledger),
+    ($PILES_SQL), now()")
 }
 # mark: the window opens at rest (at_rest, rest_read), then the line loads again and refills, so
 # the shape starts from a full line as before. A line the run holds paused (S9's) stays paused.
@@ -611,27 +689,12 @@ mark() {
   local was=$PAUSED
   at_rest "the window opens at rest"
   rest_read mark_read
-  BANK_LOADS=0
-  BANK_COUNTED=0
-  WRITTEN_OFF=0
   [ "$was" = 1 ] && return 0
   pause_loading false || die "the resume was refused"
   wait_for $(( $(wall "$DRAIN_S") + LAND_WALL )) "the line refilled" line_full \
     || say "LOOK: the line did not refill: $(line_json)"
 }
 line_full() { [ "$(line_field in_flight)" -ge "$LINE_DEPTH" ] 2>/dev/null; }
-
-# bank: the PLC's line restarts empty with the Edge, so the window's loads so far are kept here.
-# It returns with the clocks at 1x, so no stroke falls between its read and the restart; the
-# restart puts the run's speed back.
-bank() {
-  local lj loads flight; settle; lj="$(line_json)"
-  loads="$(field "$lj" loads)"; flight="$(field "$lj" in_flight)"
-  BANK_LOADS=$(( BANK_LOADS + ${loads:-0} - ${W_LOADS:-0} ))
-  BANK_COUNTED=$(( BANK_COUNTED + ${loads:-0} - ${W_LOADS:-0} - (${flight:-0} - ${W_FLIGHT:-0}) ))
-  W_LOADS=0
-  W_FLIGHT=0
-}
 
 # at_rest <why>: loading paused at the run's speed and the line drained, so no stroke moves
 # anything while a window's edge is read. A machine with a position waiting for its cart does not
@@ -645,9 +708,9 @@ at_rest() {
 }
 # settle_rest: on the idle line, at the run's speed, the line, what Core has applied (core_sig),
 # the Edge's hourly store and its backlog stand still for REST_QUIET_S wall seconds with nothing
-# waiting to go, within REST_BUDGET_S. At the stack's 10x that is 50 sim-s, against the Edge's
-# 5 sim-s delta flush; at 1x a stroke's draws were seen reaching Core 16 s after it, past the next
-# stroke. SETTLED_LINE is the line it settled on.
+# Core has not (edge_backlog), within REST_BUDGET_S. At the stack's 10x that is 50 sim-s, against
+# the Edge's 5 sim-s delta flush; at 1x a stroke's draws were seen reaching Core 16 s after it,
+# past the next stroke. SETTLED_LINE is the line it settled on.
 REST_QUIET_S=5
 REST_BUDGET_S=180
 settle_rest() {
@@ -661,7 +724,7 @@ settle_rest() {
     # shellcheck disable=SC2086 # dates, one word each
     sig="$ln $(core_sig) $(edge_total $dates) $backlog"
     [ "$sig" = "$last" ] || { last=$sig; since=$(date +%s); }
-    if [ "$backlog" = "outbox 0, ticks pending 0" ] && [ $(( $(date +%s) - since )) -ge "$REST_QUIET_S" ]; then
+    if [ "$backlog" = "outbox 0, log behind 0" ] && [ $(( $(date +%s) - since )) -ge "$REST_QUIET_S" ]; then
       SETTLED_LINE=$ln
       say "the edge is read at rest: the line, Core and the Edge's hourly store stood still ${REST_QUIET_S} s"
       return 0
@@ -687,8 +750,8 @@ ledger_read() {
   local lj loads flight nodes p dates
   lj="$(line_json)"
   loads="$(field "$lj" loads)"; flight="$(field "$lj" in_flight)"
-  L_DL=$(( BANK_LOADS + ${loads:-0} - W_LOADS ))
-  L_COUNTED=$(( BANK_COUNTED + ${loads:-0} - W_LOADS - (${flight:-0} - W_FLIGHT) ))
+  L_DL=$(( ${loads:-0} - W_LOADS ))
+  L_COUNTED=$(( ${loads:-0} - W_LOADS - (${flight:-0} - W_FLIGHT) ))
   nodes="$(edge_get /api/process-nodes | tr '{' '\n' | grep "\"process_id\":$PID,")"
   L_NS=0 L_NC=0
   for p in $POSITIONS; do
@@ -701,41 +764,37 @@ ledger_read() {
   dates="$(printf '%s\n' $W_DATES $(days_around "$(sim_date)") | sort -u)"
   # shellcheck disable=SC2086
   L_T=$(( $(edge_total $dates) - W_EDGE ))
-  IFS='|' read -r L_DRAWN L_PILES < <(sql "SELECT (SELECT COALESCE(sum(COALESCE(l.before_uop, l.after_uop) - l.after_uop), 0)
-    FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id
-    WHERE l.op = 'bin_uop_delta' AND l.id > $W_LEDGER
-      AND (n.name IN ($POS_SQL) OR (n.name = '_TRANSIT' AND l.payload_code IN ($PARTS_SQL)))), ($PILES_SQL)")
-  L_TRANSIT="$(sql "SELECT COALESCE(sum(COALESCE(l.before_uop, l.after_uop) - l.after_uop), 0)
-    FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id
-    WHERE l.op = 'bin_uop_delta' AND l.id > $W_LEDGER AND n.name = '_TRANSIT' AND l.payload_code IN ($PARTS_SQL)")"
+  IFS='|' read -r L_DRAWN L_TRANSIT L_PILES < <(sql "SELECT COALESCE(-sum(d.parts), 0),
+      COALESCE(-sum(d.parts) FILTER (WHERE n.name = '_TRANSIT'), 0), ($PILES_SQL)
+    FROM ($DRAWS_SQL) d LEFT JOIN nodes n ON n.id = d.node_id
+    WHERE d.applied_at > '$W_AT' AND d.payload_code IN ($PARTS_SQL)
+      AND (n.name IN ($POS_SQL) OR n.name = '_TRANSIT' OR d.node_id IS NULL)")
   L_LOST="$(lost_at_the_lift)"
-  read -r L_EDGE_FENCED L_EDGE_UNFENCED L_CORE_FENCED L_CORE_UNFENCED < <(release_lines)
-  L_REFUSED="$(refused "$W_LEDGER")"
-  L_HOLDS="$(holds_list)"
+  read -r L_EDGE_AT_ROW L_EDGE_UNWRITTEN L_CORE_FENCED L_CORE_UNFENCED L_CORE_AT_ROW < <(release_lines)
+  L_CART_REFUSED="$(refused_cart_writes)"
+  L_NOCART="$(nocart_list)"
   L_MIN="$(min_cart)"
-  L_STRIP="$(strip_logged)"
+  L_LOGGED="$(logged_by_seat)"
   L_OVERPACK="$(overpacks)"
-  L_CORE="$(record "${W_PARTS:-0}")"
+  L_CORE="$(record)"
 }
 
 # lost_at_the_lift: the draws the cell's carts lost at a release in the window, as Core's ledger
-# records them: its stale drops (stale_epoch_dropped, the dropped delta in the row's metadata) of
-# the cell's parts on a bin released in the window, and a partial release at a position that
-# raised the cart's count above the one Core had (the draws the release's count undid; an empty
-# release of a cart drawn below 0 sets it to 0, an overpack, and is not a loss). Never a term of
-# the sum.
+# records them: a partial release at a position that raised the cart's count above the one Core
+# had (the draws the release's count undid; an empty release of a cart drawn below 0 sets it to
+# 0, an overpack, and is not a loss). Never a term of the sum.
 lost_at_the_lift() {
-  sql "SELECT COALESCE((SELECT -sum((l.metadata->>'delta')::int) FROM bin_uop_ledger l
-      WHERE l.op = 'stale_epoch_dropped' AND l.id > $W_LEDGER AND l.payload_code IN ($PARTS_SQL)
-        AND EXISTS (SELECT 1 FROM bin_uop_ledger r WHERE r.bin_id = l.bin_id AND r.op LIKE 'released%' AND r.id > $W_LEDGER)), 0)
-    + COALESCE((SELECT sum(l.after_uop - l.before_uop) FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id
+  sql "SELECT COALESCE((SELECT sum(l.after_uop - l.before_uop) FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id
       WHERE l.id > $W_LEDGER AND n.name IN ($POS_SQL) AND l.op LIKE 'released_partial%'
         AND l.after_uop > COALESCE(l.before_uop, l.after_uop)), 0)"
 }
 # release_lines: the window's partial releases (a count above 0) at the cell, as both sides log
 # them: the Edge's lines at the five positions, Core's for the bins released at them (its ledger's
-# released rows in the window), "<edge fenced> <edge unfenced> <core fenced> <core unfenced>". The
-# rest of the sim plant releases too, and is not this ledger's.
+# released rows in the window), "<edge at its log row> <edge not written> <core fenced> <core
+# unfenced> <core at a log row>" (the Edge's "at row N of its log era E" and "as the leg read it",
+# a release whose seat write failed or was refused; Core's "fenced at" epoch, "unfenced at" epoch,
+# and "at row N of station S's log era E", a release applied at the row it names). The rest of the
+# sim plant releases too, and is not this ledger's.
 release_lines() {
   local since=$(( $(date +%s) - ${W_SINCE:-$START_S} + 2 )) edge core="" bins posre
   posre="$(printf '%s' "$POSITIONS" | tr -s ' ' '|')"
@@ -745,32 +804,43 @@ release_lines() {
     | grep -aE " node ($posre) declared " | grep -avE ' declared 0 ')"
   [ -n "$bins" ] && core="$(dc logs --no-log-prefix --since "${since}s" core 2>/dev/null \
     | grep -aE "bin_manifest: release of bin ($bins) " | grep -avE ': declared 0,')"
-  echo "$(count_in "$edge" '— fenced') $(count_in "$edge" '— unfenced') $(count_in "$core" ') fenced at') $(count_in "$core" ') unfenced at')"
+  echo "$(count_in "$edge" ') at row ') $(count_in "$edge" 'as the leg read it)') $(count_in "$core" ') fenced at') $(count_in "$core" ') unfenced at') $(count_in "$core" ') at row ')"
+}
+# refused_cart_writes: the Edge's writes of a cart's fact refused in the window, by writer, as
+# "<writer> <n>; ..." or "none": a write that found the seat no longer holding the cart it was
+# for and wrote nothing (Engine.logRefusedCartWrite). Reported beside the counts, never a term.
+refused_cart_writes() {
+  local since=$(( $(date +%s) - ${W_SINCE:-$START_S} + 2 )) by
+  by="$(dc logs --no-log-prefix --since "${since}s" edge 2>/dev/null | grep -a 'cart write refused: ' \
+    | sed -E 's/.*cart write refused: (.*) at node .*/\1/' | sort | uniq -c \
+    | awk '{ n = $1; $1 = ""; printf "%s%s %d", sep, substr($0, 2), n; sep = "; " }')"
+  echo "${by:-none}"
 }
 # count_in <text> <fixed string>: how many of text's lines carry the string.
 count_in() { printf '%s\n' "$1" | grep -acF -- "$2"; }
 
 # forensics: what a final ledger that is not exact is made of, read on the stack it stands on:
-# Core's draws in the window by position and by op at the positions, draws Core booked at a node
-# that is not a position, the positions' piles by state, the cart counts at the Edge and at Core,
-# and the Edge's lines on captures, stranded piles and refused or clamped draws.
+# Core's draws in the window by position (the log's), its ledger's ops
+# at the positions, draws Core booked at a node that is not a position, the positions' piles by
+# state, the cart counts at the Edge and at Core, and the Edge's lines on captures, stranded piles
+# and refused or clamped draws.
 forensics() {
-  say "FORENSICS draws in the window by position (node deltas parts): $(sql "SELECT n.name, count(*), sum(COALESCE(l.before_uop, l.after_uop) - l.after_uop)
-    FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id WHERE l.op = 'bin_uop_delta' AND l.id > ${W_LEDGER:-0} AND n.name IN ($POS_SQL)
-    GROUP BY n.name ORDER BY n.name" | tr '\n' ';')"
+  say "FORENSICS the log's draws in the window by position, seat for a capture (node draws parts): $(sql "SELECT COALESCE(n.name, 'seat'), count(*), -sum(d.parts)
+    FROM ($DRAWS_SQL) d LEFT JOIN nodes n ON n.id = d.node_id WHERE d.applied_at > '${W_AT:-epoch}' AND d.payload_code IN ($PARTS_SQL)
+    AND (n.name IN ($POS_SQL) OR d.node_id IS NULL) GROUP BY 1 ORDER BY 1" | tr '\n' ';')"
   say "FORENSICS ops at the positions in the window (op rows parts): $(sql "SELECT l.op, count(*), sum(COALESCE(l.before_uop, l.after_uop) - l.after_uop)
     FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id WHERE l.id > ${W_LEDGER:-0} AND n.name IN ($POS_SQL)
     GROUP BY l.op ORDER BY l.op" | tr '\n' ';')"
-  say "FORENSICS draws booked away from the positions (node deltas parts): $(sql "SELECT COALESCE(n.name, '(none)'), count(*), sum(COALESCE(l.before_uop, l.after_uop) - l.after_uop)
-    FROM bin_uop_ledger l LEFT JOIN nodes n ON n.id = l.node_id WHERE l.op = 'bin_uop_delta' AND l.id > ${W_LEDGER:-0}
-    AND (n.name IS NULL OR n.name NOT IN ($POS_SQL)) GROUP BY n.name ORDER BY n.name" | tr '\n' ';')"
-  say "FORENSICS draws that ended at 0 (id bin node before after detail): $(sql "SELECT l.id, l.bin_id, n.name, l.before_uop, l.after_uop, COALESCE(l.detail::text, '')
-    FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id WHERE l.op = 'bin_uop_delta' AND l.id > ${W_LEDGER:-0} AND l.after_uop <= 0
-    ORDER BY l.id LIMIT 12" | tr '\n' ';' | cut -c1-900)"
+  say "FORENSICS the cell's draws booked away from the positions (node draws parts): $(sql "SELECT n.name, count(*), -sum(d.parts)
+    FROM ($DRAWS_SQL) d JOIN nodes n ON n.id = d.node_id WHERE d.applied_at > '${W_AT:-epoch}' AND d.payload_code IN ($PARTS_SQL)
+    AND n.name NOT IN ($POS_SQL) GROUP BY n.name ORDER BY n.name" | tr '\n' ';')"
+  say "FORENSICS draws that ended at 0 (bin node after parts at): $(sql "SELECT d.cart, COALESCE(n.name, 'seat'), d.after_uop, d.parts, d.applied_at
+    FROM ($DRAWS_SQL) d LEFT JOIN nodes n ON n.id = d.node_id WHERE d.applied_at > '${W_AT:-epoch}' AND d.payload_code IN ($PARTS_SQL)
+    AND (n.name IN ($POS_SQL) OR d.node_id IS NULL) AND d.after_uop <= 0 ORDER BY d.applied_at LIMIT 12" | tr '\n' ';' | cut -c1-900)"
   say "FORENSICS releases that raised a cart's count, draws the release's count undid (node bin before after op): $(sql "SELECT n.name, l.bin_id, l.before_uop, l.after_uop, l.op
     FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id WHERE l.id > ${W_LEDGER:-0} AND n.name IN ($POS_SQL)
     AND l.op LIKE 'released%' AND l.after_uop > COALESCE(l.before_uop, l.after_uop) ORDER BY l.id" | tr '\n' ';')"
-  say "FORENSICS Core's stale drops, a draw that reached Core after the cart's arrival (last 8): $(dc logs --no-log-prefix core 2>/dev/null | grep -a 'stale epoch DROPPED' | tail -8 | cut -c1-160 | tr '\n' ';')"
+  say "FORENSICS the draws no cart took in the window (era:id parts seat share part plc): $(nocart_list | tail -12 | tr '\n' ';')"
   say "FORENSICS the positions' piles (node part state qty): $(sql "SELECT core_node_name, payload_code, state, qty FROM lineside_buckets
     WHERE core_node_name IN ($POS_SQL) ORDER BY core_node_name, state" | tr '\n' ';')"
   say "FORENSICS Core's carts at the positions (node bin part count): $(sql "SELECT n.name, b.id, b.payload_code, b.uop_remaining FROM bins b JOIN nodes n ON n.id = b.node_id
@@ -785,11 +855,10 @@ forensics() {
 }
 
 # ledger [mid]: closes the window. The final ledger (no argument) is read at rest and checked:
-# carts + logged + written off = loads, the record = the parts the line counted out, Core received
-# = the Edge's, nothing lost at the lift, and Core refused no draw as the wrong part. A mid-run
-# ledger is read on the running line and says so.
+# carts + logged = loads, the record = the parts the line counted out, Core received = the
+# Edge's, and nothing lost at the lift. A mid-run ledger is read on the running line and says so.
 ledger() {
-  local kind="${1:-final}" carts expect n q a b other got miss="" line refused_n
+  local kind="${1:-final}" carts expect n s q a b other got miss="" line
   if [ "$kind" = final ]; then
     at_rest "the final ledger is read at rest"
     rest_read ledger_read
@@ -798,18 +867,19 @@ ledger() {
   fi
   expect=$(( L_NS * L_DL + L_NC * L_COUNTED ))
   carts=$(( ${L_DRAWN:-0} - (${L_PILES:-0} - ${W_PILES:-0}) ))
-  n="$(printf '%s\n' "$L_HOLDS" | grep -c .)"
-  q="$(printf '%s\n' "$L_HOLDS" | awk -v nc="$L_NC" 'NF { if ($3 == 0) s += $2 * nc; else s += $2 } END {print s + 0}')"
+  n="$(printf '%s\n' "$L_NOCART" | grep -c .)"
+  s="$(printf '%s\n' "$L_NOCART" | awk 'NF && $4 > 0' | grep -c .)"
+  q="$(printf '%s\n' "$L_NOCART" | awk -v nc="$L_NC" 'NF { if ($3 == 0) s += $2 * nc; else s += $2 } END {print s + 0}')"
   a="$(printf '%s\n' "$L_CORE" | awk -v id="$RUN_ID" '$1 == id {print $2}')"
   b="$(printf '%s\n' "$L_CORE" | awk -v id="$ALT_ID" '$1 == id {print $2}')"
   other="$(printf '%s\n' "$L_CORE" | awk -v r="$RUN_ID" -v x="$ALT_ID" 'NF && $1 != r && $1 != x {s += $2} END {print s + 0}')"
   got=$(( ${a:-0} + ${b:-0} + other ))
-  say "draws at the five positions: carts $carts (Core's deltas $L_DRAWN, ${L_TRANSIT:-0} of them booked at _TRANSIT, piles +$(( ${L_PILES:-0} - ${W_PILES:-0} ))); expected $expect = $L_NS station-counted x $L_DL loads + $L_NC cell-counted x $L_COUNTED counted out; $n rows open, $q logged at the positions, $WRITTEN_OFF written off"
-  say "partial releases in the window: the Edge's $L_EDGE_FENCED fenced, $L_EDGE_UNFENCED unfenced; Core's $L_CORE_FENCED fenced, $L_CORE_UNFENCED unfenced"
-  say "Core refused as the wrong part in the window (deltas parts): $L_REFUSED"
+  say "draws at the five positions: carts $carts (the log's draws $L_DRAWN, ${L_TRANSIT:-0} of them booked at _TRANSIT, piles +$(( ${L_PILES:-0} - ${W_PILES:-0} ))); expected $expect = $L_NS station-counted x $L_DL loads + $L_NC cell-counted x $L_COUNTED counted out; $n draw rows no cart took ($s with a share), $q parts logged at the positions"
+  say "partial releases in the window: the Edge's ${L_EDGE_AT_ROW:-0} at its log row, ${L_EDGE_UNWRITTEN:-0} not written; Core's ${L_CORE_AT_ROW:-0} at a log row, $L_CORE_FENCED fenced, $L_CORE_UNFENCED unfenced"
+  say "the Edge refused as for a cart no longer seated in the window (writer count): ${L_CART_REFUSED:-none}"
   [ "$other" -eq 0 ] || say "Core received $other more under neither style"
   say "the record: $got parts against the $L_COUNTED the line counted out"
-  line="carts Σ $carts + logged $q + written off $WRITTEN_OFF = loads Σ $expect; rows open $n; record RUN ${a:-0} / ALT ${b:-0}; Core received ${a:-0}+${b:-0} of the Edge's $L_T"
+  line="carts Σ $carts + logged $q = loads Σ $expect; rows $n ($s shares); record RUN ${a:-0} / ALT ${b:-0}; Core received ${a:-0}+${b:-0} of the Edge's $L_T"
   if [ "$kind" = mid ]; then
     echo "$line (mid-run: the line runs, a read may carry one part in flight)" | tee -a "$OUT/log.txt"
     echo "lost at the lift ${L_LOST:-0}" | tee -a "$OUT/log.txt"
@@ -818,18 +888,16 @@ ledger() {
     echo "lost at the lift ${L_LOST:-0}" | tee -a "$OUT/log.txt"
     echo "_TRANSIT ${L_TRANSIT:-0}" | tee -a "$OUT/log.txt"
     echo "minimum cart ${L_MIN:-none}" | tee -a "$OUT/log.txt"
-    if [ -n "$L_STRIP" ]; then
-      printf '%s\n' "$L_STRIP" | sed 's/^/strip: /' | tee -a "$OUT/log.txt"
+    if [ -n "$L_LOGGED" ]; then
+      printf '%s\n' "$L_LOGGED" | sed 's/^/logged: /' | tee -a "$OUT/log.txt"
     fi
     if [ -n "$L_OVERPACK" ]; then
       printf '%s\n' "$L_OVERPACK" | sed 's/^/overpack: /' | tee -a "$OUT/log.txt"
     fi
     [ "${L_LOST:-0}" -eq 0 ] || miss="$miss; lost at the lift ${L_LOST}"
     [ "${L_TRANSIT:-0}" -eq 0 ] || miss="$miss; ${L_TRANSIT} of the cell's draws booked at _TRANSIT (a late draw is booked at the node its cart was lifted from)"
-    refused_n="${L_REFUSED%% *}"
-    [ "${refused_n:-0}" -eq 0 ] || miss="$miss; Core refused $refused_n draw(s) as the wrong part"
-    [ $(( ${L_EDGE_UNFENCED:-0} + ${L_CORE_UNFENCED:-0} )) -eq 0 ] || miss="$miss; unfenced partial releases (the Edge's ${L_EDGE_UNFENCED}, Core's ${L_CORE_UNFENCED})"
-    [ $(( carts + q + WRITTEN_OFF )) -eq "$expect" ] || miss="$miss; carts + logged + written off $(( carts + q + WRITTEN_OFF )) against loads $expect"
+    [ $(( ${L_EDGE_UNWRITTEN:-0} + ${L_CORE_FENCED:-0} + ${L_CORE_UNFENCED:-0} )) -eq 0 ] || miss="$miss; partial releases not at a log row (the Edge's ${L_EDGE_UNWRITTEN} not written, Core's ${L_CORE_FENCED} fenced, ${L_CORE_UNFENCED} unfenced)"
+    [ $(( carts + q )) -eq "$expect" ] || miss="$miss; carts + logged $(( carts + q )) against loads $expect"
     [ "$got" -eq "$L_COUNTED" ] || miss="$miss; the record $got against the $L_COUNTED counted out"
     [ "$got" -eq "$L_T" ] || miss="$miss; Core received $got against the Edge's $L_T"
     if [ -z "$miss" ]; then say "at rest: EXACT"; else say "at rest: NOT EXACT$miss"; LEDGER_EXACT=0; forensics; fi
@@ -853,8 +921,11 @@ bring_up() {
   say "up postgres kafka core edge"
   SHINGO_BIND="${SHINGO_BIND:-127.0.0.1}" bg dc up -d postgres kafka core edge >"$OUT/up.log" 2>&1 || die "up failed, see up.log"
   # Core stopped across the seed: Edge migrates its database at boot and the seeder writes into
-  # a migrated schema. docs/dev-env/sim.md, "Seed with Core STOPPED".
+  # a migrated schema. docs/dev-env/sim.md, "Seed with Core STOPPED". Core is stopped only once it
+  # answers, after its baseline commits: stopped while the baseline runs, its orphaned backend
+  # commits it while the seeder applies its own, and the seed fails.
   wait_for 120 "Edge up" "curl -s -m 3 $EDGE/status >/dev/null" || die "Edge did not come up"
+  wait_for 120 "Core up" "curl -s -m 3 $CORE/login >/dev/null" || die "Core did not come up"
   bg dc stop core >>"$OUT/up.log" 2>&1
   # S9 seeds twice, the second time rewinding the mirror seats to the plant's counts. The Edge
   # stands stopped across both: a stroke it counted between them would reach Core from its outbox
@@ -889,17 +960,19 @@ seed_unknown_mirrors() {
     >>"$OUT/seed.log" 2>&1 || die "the S9 seed failed, see seed.log"
 }
 
-# restart_edge <catid>: docker compose restart of WELD-6's Edge mid-run. The fake PLC lives in
-# it and boots at CATID 0 with an empty line, loading, so the PLC's program is set back once it
-# is up.
+# restart_edge <catid>: docker compose restart of WELD-6's Edge mid-run. The fake PLC is kept
+# across it (simwarlink.NewKeptFakeClient): the line comes back as it stood, on CATID <catid>,
+# with the strokes it made while the Edge was down, which the Edge's first read counts as a
+# catch-up. A line that comes back on another CATID was not kept, and the run stops.
 restart_edge() {
-  bank
-  say "restart the Edge. Look at: the changeover, its legs and the holds when it is back"
+  say "restart the Edge. Look at: the changeover, its legs and the draw rows no cart took when it is back"
   bg dc restart edge >>"$OUT/up.log" 2>&1 || die "edge restart failed, see up.log"
   wait_for 120 "Edge back" "curl -s -m 3 $EDGE/status >/dev/null" || die "Edge did not come back"
   edge_login
   wait_for 60 "WELD-6's line on the fake PLC" "[ -n \"\$(line_json)\" ]" || die "no WELD-6 line after the restart"
-  set_catid "$1"
+  [ "$(line_field identity)" = "$1" ] \
+    || die "the fake PLC came back on CATID $(line_field identity), not $1: it was not kept across the restart (the Edge's /data/sim-plc.json)"
+  say "the fake PLC came back as it stood: $(line_json | cut -c1-200)"
   resume
 }
 
@@ -919,6 +992,7 @@ resolve() {
     [ -n "${NODE_ID[$p]}" ] || die "$PROC has no position $p"
     NODE_RE="${NODE_RE:+$NODE_RE|}${NODE_ID[$p]}"
   done
+  NODE_IDS="${NODE_RE//|/,}"
   COUNTER_ID="$(edge_get "/api/processes/$PID/station-counters" | grep -oE '"id":[0-9]+' | head -1 | sed 's/.*://')"
   OPS_ID="$(edge_get /api/process-nodes | tr '{' '\n' | grep "\"core_node_name\":\"${POSITIONS%% *}\"" \
     | grep -oE '"operator_station_id":[0-9]+' | head -1 | sed 's/.*://')"
@@ -945,7 +1019,7 @@ run_ticks() {
 # The waits more than one shape takes, each budgeted in sim terms.
 await_landing() { wait_for "$LAND_WALL" "ALT's carts landed, the gate green" landed || die "the carts did not land"; }
 await_plc() { wait_for $(( $(wall $(( DRAIN_S + 4 * TICK_S ))) + 30 )) "the PLC reports $1" plc_on "$1" || die "the PLC never reported $1"; }
-await_holds() { wait_for $(( $(wall $(( 6 * TICK_S ))) + 30 )) "$2" holds_at_least "$1"; }
+await_shares() { wait_for $(( $(wall $(( 6 * TICK_S ))) + 30 )) "$2" shares_at_least "$1"; }
 # await_on_alt <sim s before it can act> <what>: the changeover (or the switch) lands on ALT.
 await_on_alt() { wait_for $(( $(wall $(( $1 + 6 * TICK_S ))) + 30 )) "$2" closed_on "$ALT_ID"; }
 
@@ -975,7 +1049,7 @@ start_held() {
 
 # ── THE SHAPES ───────────────────────────────────────────────────────────────────────────
 shape_S1() {
-  say "S1 steady RUN, the five positions on the station counter, $RUN_TICKS ticks. Look at: each cart drops one a load, no hold, every count under RUN"
+  say "S1 steady RUN, the five positions on the station counter, $RUN_TICKS ticks. Look at: each cart drops one a load, no share, every count under RUN"
   run_ticks "$RUN_TICKS"
   ledger mid
   say "S1 the five positions move to the cell counter (unbound from the station counter)"
@@ -1030,17 +1104,17 @@ shape_S3() {
   watch_stays "$ALT_ID" "$(wall $(( DECLARE_S + 6 * TICK_S )))" "the PLC on $CATID_ALT"
 }
 
-# watch_stays <style id> <wall seconds> <while>: reads the style and the holds every 2 s.
+# watch_stays <style id> <wall seconds> <while>: reads the style and the window's shares every 2 s.
 watch_stays() {
   local end=$(( $(date +%s) + $2 )) s most=0 h
-  say "Look at, $2 s ($3): the style stays $(style_name "$1"), no hold opens"
+  say "Look at, $2 s ($3): the style stays $(style_name "$1"); a share is a stroke no cart took"
   while [ "$(date +%s)" -lt "$end" ]; do
-    s="$(active)"; h="$(holds_n)"
+    s="$(active)"; h="$(shares_n)"
     [ "$s" = "$1" ] || { say "SWITCHED to $(style_name "$s") ($3)"; status; return 1; }
-    [ "$h" -gt "$most" ] && { most=$h; say "a hold opened ($3): $(hold_ids)"; }
+    [ "$h" -gt "$most" ] && { most=$h; say "the window's shares now $h ($3)"; }
     nap 2
   done
-  say "held $(style_name "$1") for $2 s ($3), $most holds at most"
+  say "held $(style_name "$1") for $2 s ($3), $most shares in the window at most"
 }
 
 # mirror_bins: the carts standing at the mirror positions, as Core places them (bin ids).
@@ -1068,14 +1142,27 @@ shape_S4() {
     || die "a mirror position still holds its seeded cart"
   say "S4 no changeover, RUN active, both styles pinned: the FORCED program change to $CATID_ALT"
   jump
-  say "Look at: the loads in flight count out as $CATID_ALT; the mirror positions' draws are held (their carts are MIRROR-L)"
-  await_holds 1 "holds open"
+  say "Look at: the loads in flight count out as $CATID_ALT; the mirror positions' strokes are $MIRROR_ALT shares no cart takes (their carts are $MIRROR_RUN), the common positions' carts draw"
+  wait_for $(( $(wall $(( 6 * TICK_S ))) + 30 )) "$MIRROR_ALT's shares at both mirror positions" mirrors_shared \
+    || die "no $MIRROR_ALT share at each mirror position: $(shares_list | tr '\n' ';')"
+  only_mirror_shares
   status
   asks_and_moves_nothing
   if [ "$VARIANT" = tap ]; then tap_and_land; return; fi
-  say "S4 untapped, 10 ticks. Look at: the style stays RUN, the mirror holds grow every stroke, the common positions draw, nothing is ordered at the mirror positions, the item stays red"
+  say "S4 untapped, 10 ticks. Look at: the style stays RUN, the mirror shares grow every stroke, the common positions draw, nothing is ordered at the mirror positions, the item stays red"
   run_ticks 10
   untapped_read
+}
+
+# only_mirror_shares: the window's shares are all off-plan shares of ALT's mirror part at the
+# mirror positions (the PLC's part other than the cart's), as TestCatid4x2_S4_JumpWithNoChangeover
+# pins them (wantMirrorShares); any other share stops the run.
+only_mirror_shares() {
+  local mre bad
+  mre="$(for p in $MIRRORS; do printf '%s|' "${NODE_ID[$p]}"; done)"; mre="${mre%|}"
+  bad="$(shares_list | awk -v re="^($mre)\$" -v part="$MIRROR_ALT" '!($3 ~ re && $5 == part && $6 == "other")')"
+  [ -z "$bad" ] || die "a share that is not $MIRROR_ALT's off-plan share at a mirror position (era:id parts seat share part plc): $(printf '%s\n' "$bad" | tr '\n' ';')"
+  say "the window's shares, all $MIRROR_ALT's at the mirror positions (era:id parts seat share part plc): $(shares_list | tr '\n' ';')"
 }
 
 # jump: the FORCED program change to ALT's part with no changeover open, Core's last order id
@@ -1118,17 +1205,16 @@ asks_and_moves_nothing() {
 untapped_read() {
   [ "$(active)" = "$RUN_ID" ] || die "the style moved, nobody tapping"
   co_open && die "a changeover opened, nobody tapping"
-  say "the mirror holds open (id qty node): $(holds_list | tr '\n' ';')"
+  say "the window's shares (era:id parts seat share part plc): $(shares_list | tr '\n' ';')"
   say "orders at the mirror positions since the jump (RUN's own resupply): $(mirror_orders_since)"
   [ -z "$(mirror_orders_since "$MIRROR_ALT")" ] || die "orders for $MIRROR_ALT at the mirror positions since the jump: $(mirror_orders_since "$MIRROR_ALT")"
   say "the item: $(item_line)"
   status
 }
 # tap_and_land [hook]: the strip's one tap on the item's action (the start verb, as the page calls
-# it), the hook (what a person does at the station before the legs can land), then the legs land,
-# the monitor completes the changeover, and the completion lands each hold that fits its cart. A
-# share bigger than the cart it would land on stays open for a person (its line names both
-# numbers); the assertion is that no cart at the positions went below 0.
+# it), the hook (what a person does at the station before the legs can land), then the legs land
+# and the monitor completes the changeover. The draw rows no cart took stay in the log for a
+# person (decision 55: nothing lands a row by itself); a cart at the positions below 0 is shown.
 tap_and_land() {
   local to
   to="$(item_action_style)"
@@ -1139,7 +1225,7 @@ tap_and_land() {
   wait_for "$LAND_WALL" "ALT's carts landed (the gate green, or the changeover already completed)" "landed || closed_on $ALT_ID"     || die "the carts did not land"
   await_on_alt "$DECLARE_S" "the monitor completes the changeover onto ALT"
   say "the monitor: $(dc logs --since 30m edge 2>/dev/null | grep 'predicate held' | grep -- '— cut over' | tail -1 | sed 's/^[^|]*| //' | cut -c1-300)"
-  say "the rows stay for a person (id qty node): $(holds_list | tr '\n' ';'); the mirror carts (node bin part count): $(mirror_carts)"
+  say "the shares stay for a person (era:id parts seat share part plc): $(shares_list | tr '\n' ';'); the mirror carts (node bin part count): $(mirror_carts)"
   [ -z "$(carts_below_zero)" ] || say "carts at the positions below 0 (node bin count), shown, not refused: $(carts_below_zero | tr '\n' ';')"
   status
 }
@@ -1151,29 +1237,15 @@ carts_below_zero() {
 }
 
 shape_S5() {
-  local first second preview code
+  local bad
   say "S5 the forced program change to $CATID_NONE, which no style pins"
   program_change "$CATID_NONE" forced
-  await_holds 2 "two holds open on $CATID_NONE" || die "fewer than two holds opened"
-  status
-  say "holds open (id qty): $(holds_list | tr '\n' ';')"
-  first="$(holds_list | awk '$3 != 0' | sed -n 1p | cut -d' ' -f1)"
-  second="$(holds_list | awk '$3 != 0' | sed -n 2p | cut -d' ' -f1)"
-  local wq
-  wq="$(holds_list | awk -v id="$second" '$1 == id {print $2}')"
-  code="$(hold_write_off "$second")"; say "Write off hold $second ($wq): $code $(last)"
-  http_ok "$code" && WRITTEN_OFF=$(( WRITTEN_OFF + ${wq:-0} ))
-  preview="$(hold_preview "$first")"
-  say "Preview Charge of hold $first: $(printf '%s' "$preview" | cut -c1-400)"
-  case "$preview" in
-    *'"refusal":"'*)
-      say "the preview refuses; the health strip's one-click pins $CATID_NONE on RUN, and the preview again"
-      pin "$RUN_ID" "$CATID_NONE"
-      say "Preview Charge of hold $first: $(hold_preview "$first" | cut -c1-400)"
-      ;;
-  esac
-  code="$(hold_charge "$first")"; say "Charge hold $first: $code $(last)"
-  say "Look at: the charged hold's quantity off RUN's carts; the written-off one charges nothing"
+  await_shares 2 "shares of $CATID_NONE at two positions" || die "fewer than two shares of $CATID_NONE"
+  run_ticks 4
+  bad="$(shares_list | awk '$5 != "-" || $6 != "unplaced"')"
+  [ -z "$bad" ] || die "a share that is not $CATID_NONE's, a part no style pins (era:id parts seat share part plc): $(printf '%s\n' "$bad" | tr '\n' ';')"
+  say "$CATID_NONE's shares, each a stroke of a part no style pins, on no cart (era:id parts seat share part plc): $(shares_list | tr '\n' ';')"
+  say "Look at: no cart at the positions draws while the PLC counts $CATID_NONE; the ledger's logged carries every one of its strokes"
   status
 }
 
@@ -1192,39 +1264,38 @@ shape_S6() {
 }
 
 shape_S7() {
-  say "S7 the forced change to $CATID_NONE, which no style pins: its strokes' draws are held; then back to $CATID_RUN"
+  say "S7 the forced change to $CATID_NONE, which no style pins: its strokes are shares no cart takes; then back to $CATID_RUN"
   program_change "$CATID_NONE" forced
-  await_holds 1 "holds on $CATID_NONE" || die "no hold opened"
+  await_shares 1 "shares of $CATID_NONE" || die "no share of $CATID_NONE"
   program_change "$CATID_RUN" forced
   say "the monitor confirms $CATID_RUN again"
   sim_s $(( DECLARE_S + 2 * TICK_S ))
   say "Core holds every create from a gap between the mirror positions' swaps; the line pauses its loading and drains; START to ALT with its legs held; then the Edge restarts mid-changeover"
   start_held
   restart_kept "$CATID_RUN"
-  say "the fake PLC booted with the Edge, loading; the pause is lifted all the same"
+  say "the fake PLC came back paused, as it stood; the pause is lifted"
   pause_loading false || die "the resume was refused"
   status
   program_change "$CATID_ALT" forced
-  say "Look at: ALT parts count; with the changeover open to ALT the mirror positions' MIRROR-L carts are charged, not held; the holds on $CATID_NONE stand"
+  say "Look at: ALT parts count; with the changeover open to ALT the mirror positions' MIRROR-L carts are charged, no share; the shares of $CATID_NONE stand"
   run_ticks 4
   restart_kept "$CATID_ALT"
   legs_held off
   say "Look at: Core takes the held legs and they land; the changeover completes onto ALT"
   wait_for $(( LAND_WALL + $(wall $(( DECLARE_S + 6 * TICK_S ))) )) "the changeover onto ALT completed" closed_on "$ALT_ID"
-  say "Look at: the holds on $CATID_NONE stay open (no style runs it: a person's Charge or Write off); nothing is charged twice (the ledger's carts against its loads)"
+  say "Look at: the shares of $CATID_NONE stay in the log for a person (decision 55); nothing is charged twice (the ledger's carts against its loads)"
   run_ticks 4
 }
 
-# restart_kept <catid>: restart_edge, and the holds open before it are the ones open after it.
+# restart_kept <catid>: restart_edge, and the window's shares before it are the shares after it,
+# none gone and none written again (TestCatid4x2_S7_Restart's sameShares).
 restart_kept() {
-  local before after id lost=""
-  before="$(holds_list | tr '\n' ';')"
+  local before after
+  before="$(shares_list | tr '\n' ';')"
   restart_edge "$1"
-  after="$(holds_list | tr '\n' ';')"
-  for id in $(printf '%s' "$before" | tr ';' '\n' | cut -d' ' -f1); do
-    case ";$after" in *";$id "*) ;; *) lost="$lost $id" ;; esac
-  done
-  if [ -z "$lost" ]; then say "the holds survived the restart (id qty): [$before] now [$after]"; else say "LOOK: holds$lost gone after the restart (id qty): [$before] now [$after]"; fi
+  after="$(shares_list | tr '\n' ';')"
+  if [ "$before" = "$after" ]; then say "the shares are the rows they were across the restart: [$before]"
+  else say "LOOK: the shares moved across the restart: [$before] now [$after]"; fi
 }
 
 shape_S8() {
@@ -1271,14 +1342,13 @@ mirror_carts() {
        WHERE n.name IN ($MIRROR_SQL) ORDER BY n.name, b.id" | tr '|' ' ' | tr '\n' ';'
 }
 MIRROR_NODE_RE=""
-mirror_holds() { holds_list | awk -v re="^($MIRROR_NODE_RE)\$" '$3 ~ re' | tr '\n' ';'; }
+mirror_shares() { shares_list | awk -v re="^($MIRROR_NODE_RE)\$" '$3 ~ re' | tr '\n' ';'; }
 s9_read() {
   local p
   say "S9 $1:"
   for p in $MIRRORS; do say "  seat $(seat "$p")"; done
-  say "  the mirror holds open (id qty node): $(mirror_holds)"
+  say "  the window's shares at the mirror positions (era:id parts seat share part plc): $(mirror_shares)"
   say "  Core's mirror carts (node bin part count): $(mirror_carts)"
-  say "  Core refused as the wrong part since the window opened (deltas parts): $(refused "$W_LEDGER")"
 }
 # orders_at <position>: the Edge's active orders there, "<id> <status> <part>" a line.
 orders_at() {
@@ -1354,8 +1424,8 @@ shape_S9() {
   done
   say "S9 no changeover, RUN active, both styles pinned: the FORCED program change to $CATID_ALT"
   jump
-  say "Look at: the strokes count as $CATID_ALT under RUN; the mirror positions' draws are held"
-  await_holds 1 "holds open"
+  say "Look at: the strokes count as $CATID_ALT under RUN; the mirror positions' strokes are shares no cart takes"
+  await_shares 1 "shares at the mirror positions"
   status
   asks_and_moves_nothing
   s9_read "past the window"
@@ -1375,7 +1445,7 @@ shape_S9() {
     s9_read "after the changeover"
     return
   fi
-  say "S9 untapped, 10 ticks. Look at: what each mirror seat records (nothing flips), the mirror holds growing, the mirror carts' counts in Core standing, the deltas Core refused"
+  say "S9 untapped, 10 ticks. Look at: what each mirror seat records (nothing flips), the mirror shares growing, the mirror carts' counts in Core standing"
   run_ticks 10
   for p in $MIRRORS; do
     case "$(seat "$p")" in *" known false "*) ;; *) say "LOOK: the seat at $p knows its cart, nobody tapping: $(seat "$p")" ;; esac

@@ -38,11 +38,13 @@ import (
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/internal/lockorder"
+	"shingoedge/logship"
 	"shingoedge/orders"
 	"shingoedge/plc"
 	"shingoedge/service"
 	"shingoedge/store"
 	"shingoedge/store/catalog"
+	"shingoedge/store/processes"
 	"shingoedge/uop"
 )
 
@@ -66,16 +68,18 @@ type InventoryDeltaSink = uop.Sink
 // Engine centralizes all business logic and orchestrates subsystems.
 type Engine struct {
 	// countMu serialises every path that moves a seat's count in the database
-	// and records the change in the delta accumulator (a PLC tick; a release's
-	// capture and count; a produce bin's finalize; a pickup's leave; a
-	// landing's bind; an operator's fenced count; a pile Clear, strand, node
-	// retire or process delete) against the lineside report's snapshot, which
-	// reads both as one instant. A tick reads its rows before the lock, so its
-	// write names the seat it read and refuses one that changed
-	// (applyHoldAndReplay). It guards no data of its own, should be held for
-	// local statements only, never across a network call, and is taken before
-	// the accumulator's flush lock (lockorder.Count).
+	// and records it in the delta accumulator (a PLC tick; a release's capture
+	// and count; a produce bin's finalize; a pickup's leave; a landing's bind;
+	// an operator's fenced count; a pile Clear, strand, node retire or process
+	// delete) against the lineside report's snapshot, which reads both as one
+	// instant. A count (a PLC tick, a hold's charge) holds it for the whole
+	// count's transaction (inCountTx). It should be held for local statements
+	// only, never across a network call; it is taken before the database's
+	// connection and before the accumulator's flush lock (lockorder.Count).
 	countMu lockcheck.Mutex[lockorder.Count]
+	// countTx is the count open under countMu (inCountTx), nil outside one.
+	// Guarded by countMu.
+	countTx *countTx
 	// unheldTickLogged is the once-per-episode memory for a tick that is
 	// neither charged nor held because the seat holds another part's ticks
 	// (applyHoldAndReplay): node -> "held|tick" parts already
@@ -86,13 +90,6 @@ type Engine struct {
 	// (holdNoteNoCarrier, holdNoteUnreadable), so each is logged once per
 	// episode. Guarded by countMu; created on first use.
 	carrierNoteLogged map[int64]string
-	// noBinStrokes is each unbound produce seat's open no-bin episode: the
-	// strokes logged and not held because no live order was placing a carrier
-	// (dropPileAndLogTick), one row per part, sent to Core as hold_dropped
-	// (no_bin) when the episode ends (sendNoBinEpisode). In memory:
-	// Stop writes the open ones (sendNoCartStretches), and a crash loses them.
-	// Guarded by countMu; created on first use.
-	noBinStrokes map[int64][]protocol.HoldDropped
 
 	// feeds is what this Edge holds of each Core feed and what the last
 	// heartbeat ack said about Core (feeds.go).
@@ -156,6 +153,11 @@ type Engine struct {
 	// first read (by the point's PLC and tag, a *catchUp:
 	// repoint_catch_up.go): the poll asks catchUpHeld, with no lock.
 	catchUps sync.Map
+	// startTold is every seat's told stamp as this run started (Start), and
+	// stopTold each counter tag's as it stopped counting (noteCountStop, by
+	// countStopKey): what a catch-up's draws carry (station_log.go).
+	startTold processes.SeatStamps
+	stopTold  sync.Map
 	// cutoverMu is the changeover door's mutex (completeCutover): the
 	// operator's CUTOVER, the monitor's fire, the admin switch and the restore
 	// complete one at a time.
@@ -259,6 +261,10 @@ type Engine struct {
 	// cache, so a station board knows its bin list (buffer spots, outbound
 	// groups) may have moved. In memory: the list is rebuilt after a restart.
 	loaderGeneration atomic.Uint64
+	// placedSeqHigh is the highest told stamp a seat holds, for the heartbeat
+	// (PlacedSeqHigh): read once at Start (loadPlacedSeqHigh) and raised by
+	// every cart word that moves a seat's (tellSeats).
+	placedSeqHigh atomic.Int64
 	// The hooks main.go sets after Start: each is set on main or
 	// on the kafka-connect-retry goroutine while a web handler, the
 	// heartbeater or one of the engine's own loops may read it, so each is an
@@ -308,7 +314,7 @@ type Engine struct {
 	// caller is about to close (TestEngineStop_WaitsForTheLoopsStartLaunched).
 	// It does not track these, and each says why:
 	//   - the PLC manager's goroutines: plcMgr.Stop joins them, inside Stop's
-	//     deadline, before the no-cart stretches are written (stopAndWait).
+	//     deadline (stopAndWait).
 	//   - the goroutine stopBounded waits on: it is Stop's own.
 	//   - the simulator operator's (sim_operator.go): a sim build only.
 	//   - main's: the messaging client's consumer, the heartbeater, the
@@ -374,9 +380,12 @@ type Engine struct {
 	// attempt. Injected like kafkaConnFn so the engine keeps no hard
 	// dependency on the messaging package.
 	kafkaLastPublishFn atomic.Pointer[func() (bool, time.Time, bool)]
-	// productionTickLagFn reports the production tick shipper's backlog for
-	// /status. Injected for the same reason.
+	// productionTickLagFn reports the counted reads not yet at Core (the
+	// station log shipper's Lag) for /status. Injected for the same reason.
 	productionTickLagFn atomic.Pointer[func() (pending, oldestAgeMS int64, err error)]
+	// logShipper ships the station log (SetStationLogShipper): it takes the
+	// log's answer on each ack (OnCoreAck) and names the log on the heartbeat.
+	logShipper atomic.Pointer[logship.Shipper]
 
 	// The pending market-pullback intent is NOT here: it lives on the order
 	// row (orders.pending_intent, order_intent.go) so an Edge restart between
@@ -505,11 +514,18 @@ func New(c Config) *Engine {
 	e.askAppliers = askAppliersByKind()
 	e.stationService.SetNodeRetirer(e.RetireNode)
 	e.changeoverService = service.NewChangeoverService(e.db)
+	// A write that makes a seat asks Core's seat repair about it (seat_repair.go):
+	// at once, or behind the claims report of a positions write (a position is a
+	// claim at Core).
+	e.stationService.SetSeatsMade(e.askMadeSeats)
+	e.stationService.SetPositionSeatsMade(e.awaitClaimsReport)
+	e.changeoverService.SetSeatsMade(e.askMadeSeats)
 	e.adminService = service.NewAdminService(e.db)
 	e.processService = service.NewProcessService(e.db)
 	e.processService.SetCoreNodeKindsResolver(e.CoreNodeKinds)
 	e.styleService = service.NewStyleService(e.db)
 	e.styleService.OnKeepStagedSpotsCleared(e.spotsCleared)
+	e.styleService.SetSeatDeriver(e.deriveSeats)
 	e.shiftService = service.NewShiftService(e.db)
 	e.counterService = service.NewCounterService(e.db, ReportingLocation(e.cfg.Timezone))
 	e.catalogService = service.NewCatalogService(e.db)
@@ -535,6 +551,9 @@ func (e *Engine) deltaSink() InventoryDeltaSink {
 
 // Start creates all managers, wires event handlers, and starts subsystems.
 func (e *Engine) Start() {
+	// This run's first row in the log, before anything writes a seat's.
+	e.writeStartRow()
+
 	// Create subsystem emitter adapters
 	plcEmit := &plcEmitter{bus: e.Events, eng: e}
 	orderEmit := &orderEmitter{bus: e.Events}
@@ -557,6 +576,7 @@ func (e *Engine) Start() {
 	e.loadSceneGeometry()
 	// What this Edge holds of each Core feed, as of the last run.
 	e.loadFeedCopies()
+	e.loadPlacedSeqHigh()
 	e.loadContainmentCopy()
 
 	// Wire the event chain
@@ -573,6 +593,12 @@ func (e *Engine) Start() {
 	if facts, ok := e.cachedLoaderFacts(); ok {
 		e.takeLoaders("start", facts, facts, true)
 	}
+
+	// Every seat the claims name has its row from the start, after the take
+	// (the one-slot rule's loader exception reads Core's loaders) and before
+	// anything that lands, counts or plans at one.
+	// PIN: TestBoot_DerivesTheSeats
+	e.stationService.DeriveAllSeats()
 
 	// A sequential Order A released at the line while this Edge then stopped,
 	// before its Order B was created: create it now.
@@ -710,27 +736,18 @@ func (e *Engine) SetKafkaLastPublishFunc(fn func() (bool, time.Time, bool)) {
 	e.kafkaLastPublishFn.Store(&fn)
 }
 
-// SetProductionTickNotifier wires the PLC poll pass to the production tick
-// shipper: the pass rings fn when it wrote a shippable counter_snapshots row.
-// Call after Start (the PLC manager exists from then on).
-func (e *Engine) SetProductionTickNotifier(fn func()) {
-	if e.plcMgr != nil {
-		e.plcMgr.SetProductionTickNotifier(fn)
-	}
-}
-
-// SetProductionTickLagFunc injects the production tick shipper's Lag, for
-// /status.
+// SetProductionTickLagFunc injects the lag of the counted reads not yet at
+// Core (cmd/shingoedge wires logship.Shipper.Lag), for /status.
 func (e *Engine) SetProductionTickLagFunc(fn func() (pending, oldestAgeMS int64, err error)) {
 	e.productionTickLagFn.Store(&fn)
 }
 
 // errNoTickShipper is what /status shows before the shipper is wired.
-var errNoTickShipper = errors.New("production tick shipper not running")
+var errNoTickShipper = errors.New("station log shipper not running")
 
-// ProductionTickLag reports the shipper's shippable rows past its cursor and
-// the age in ms of the oldest of them. A shipper that stalls says so nowhere
-// else.
+// ProductionTickLag reports the counted reads not yet at Core, and the age in
+// ms of the oldest of them (logship.Shipper.Lag). A shipper that stalls says
+// so nowhere else.
 func (e *Engine) ProductionTickLag() (pending, oldestAgeMS int64, err error) {
 	fn := loaded(&e.productionTickLagFn)
 	if fn == nil {
@@ -820,16 +837,13 @@ func (e *Engine) stopBounded(limit time.Duration) {
 
 // stopAndWait stops each part and waits for what it had running, in the order
 // the shutdown rests on: the PLC poll joins first, and a tick is handled
-// inside its pass, so the counts are quiet after it; the open no-cart
-// stretches are written then, so no stroke joins one afterwards
-// (TestShutdown_TheStretchIsWrittenAfterThePollJoins); last the loops, the
+// inside its pass, so the counts are quiet after it; then the loops, the
 // hand-offs and an inbound handler in flight leave (Engine.loops). No wait
 // here has a limit of its own: stopBounded's covers them all.
 func (e *Engine) stopAndWait() {
 	if e.plcMgr != nil {
 		e.plcMgr.Stop()
 	}
-	e.sendNoCartStretches()
 	e.loops.stop()
 }
 
@@ -838,10 +852,26 @@ func (e *Engine) stopAndWait() {
 // generator reads (shared/scripts/docgen loops.go takes a spawn on a goGroup
 // for a go statement). The zero value is ready; R ranks its lock
 // (internal/lockorder), a leaf.
-type goGroup[R lockcheck.Ranked] struct{ g gogroup.Group[R] }
+type goGroup[R lockcheck.Ranked] struct {
+	g gogroup.Group[R]
+	// seen, when set, is handed each fn spawn is given and returns what runs
+	// in its place: a test's seam for waiting until the work a call handed off
+	// has finished (spawnWatch). Nil in production. Set it before the group's
+	// first spawn: spawn reads it with no lock.
+	seen spawnSeer
+}
+
+// spawnSeer sees each goroutine a goGroup spawns (goGroup.seen): wrap returns
+// the func to run in fn's place, which runs fn.
+type spawnSeer interface{ wrap(fn func()) func() }
 
 // spawn runs fn on a tracked goroutine, or not at all once stopped.
-func (p *goGroup[R]) spawn(fn func()) { p.g.Spawn(fn) }
+func (p *goGroup[R]) spawn(fn func()) {
+	if p.seen != nil {
+		fn = p.seen.wrap(fn)
+	}
+	p.g.Spawn(fn)
+}
 
 // run runs fn on the caller's goroutine inside the group; false, having run
 // nothing, once stopped.
@@ -861,26 +891,6 @@ func (p *goGroup[R]) stop() { p.g.Stop() }
 func (e *Engine) Inbound(fn func()) {
 	if !e.loops.run(fn) {
 		fn()
-	}
-}
-
-// sendNoCartStretches writes every open no-cart stretch as its one no_bin row
-// at Stop (sendNoBinEpisode, actor edge:shutdown), after the PLC poll has
-// stopped, so no stroke joins it afterwards. A stretch lives in memory until a
-// write ends it, so without this a restart loses it whole. The row goes to the
-// outbox, which drains after the restart. Best effort: a node that cannot be
-// read or a write that fails is logged.
-// PIN: TestShutdown_AnOpenNoCartStretchIsWritten
-func (e *Engine) sendNoCartStretches() {
-	e.countMu.Lock()
-	defer e.countMu.Unlock()
-	for nodeID := range e.noBinStrokes {
-		node, err := e.db.GetProcessNode(nodeID)
-		if err != nil || node == nil {
-			log.Printf("produce hold: shutdown: node %d's no-cart stretch not sent: %v", nodeID, err)
-			continue
-		}
-		e.sendNoBinEpisode(node, holdDropByShutdown)
 	}
 }
 

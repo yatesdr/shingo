@@ -3,6 +3,7 @@ package release
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"shingo/protocol"
@@ -39,6 +40,22 @@ type Facts struct {
 	// leg's station waits (the number Core's OrderStaged reports). An
 	// untagged wait's entry is "".
 	Purposes []string `json:"purposes,omitempty"`
+	// Releases is what each release of the leg moves, by the same ordinal:
+	// the segment from that station wait to the next wait of any kind.
+	// Departs is ordinal 0's Lifts. A row stored before this field has none,
+	// and answers ordinal 0 from Departs and Places (releaseAt).
+	Releases []ReleaseFacts `json:"releases,omitempty"`
+}
+
+// ReleaseFacts is what one release of a leg moves: the segment from its
+// station wait to the next wait of any kind.
+type ReleaseFacts struct {
+	// Lifts maps each node the segment picks a bin up at to that pickup's
+	// step index (the first, when it picks up there twice).
+	Lifts map[string]int `json:"lifts,omitempty"`
+	// SetsDown is every node the segment drops a bin at that the leg does not
+	// pick up from again, in step order.
+	SetsDown []string `json:"sets_down,omitempty"`
 }
 
 // The roles a leg can have at its process node.
@@ -63,38 +80,27 @@ func FactsFromSteps(steps []protocol.ComplexOrderStep, processNode string) Facts
 			}
 		}
 	}
-	// Purposes: one per station wait, in order.
-	for _, s := range steps {
-		if s.Action == protocol.ActionWait && protocol.IsStationWaitKind(s.WaitKind) {
-			f.Purposes = append(f.Purposes, s.Purpose)
-		}
-	}
-	// Departs and Touches: everything after the first station wait.
+	// Purposes and Releases: one per station wait, in order, each release
+	// its segment up to the next wait.
 	start := -1
 	for i, s := range steps {
 		if s.Action == protocol.ActionWait && protocol.IsStationWaitKind(s.WaitKind) {
-			start = i + 1
-			break
+			f.Purposes = append(f.Purposes, s.Purpose)
+			f.Releases = append(f.Releases, releaseFrom(steps, i+1))
+			if start < 0 {
+				start = i + 1
+			}
 		}
 	}
+	// Departs is the first release's lifts; Touches everything after the
+	// first station wait.
+	if len(f.Releases) > 0 {
+		f.Departs = maps.Clone(f.Releases[0].Lifts)
+	}
 	if start >= 0 {
-		inSegment := true
-		for i := start; i < len(steps); i++ {
-			s := steps[i]
-			if s.Action == protocol.ActionWait {
-				inSegment = false
-				continue
-			}
+		for _, s := range steps[start:] {
 			if (s.Action == protocol.ActionPickup || s.Action == protocol.ActionDropoff) && s.Node != "" {
 				f.Touches = append(f.Touches, s.Node)
-			}
-			if inSegment && s.Action == protocol.ActionPickup && s.Node != "" {
-				if _, seen := f.Departs[s.Node]; !seen {
-					if f.Departs == nil {
-						f.Departs = map[string]int{}
-					}
-					f.Departs[s.Node] = i
-				}
 			}
 		}
 	}
@@ -107,6 +113,95 @@ func FactsFromSteps(steps []protocol.ComplexOrderStep, processNode string) Facts
 	default:
 		f.Role = RoleNeither
 	}
+	return f
+}
+
+// releaseFrom is the release whose segment starts at step start and runs to
+// the next wait of any kind.
+func releaseFrom(steps []protocol.ComplexOrderStep, start int) ReleaseFacts {
+	var r ReleaseFacts
+	for i := start; i < len(steps) && steps[i].Action != protocol.ActionWait; i++ {
+		s := steps[i]
+		if s.Node == "" {
+			continue
+		}
+		switch s.Action {
+		case protocol.ActionPickup:
+			if _, seen := r.Lifts[s.Node]; !seen {
+				if r.Lifts == nil {
+					r.Lifts = map[string]int{}
+				}
+				r.Lifts[s.Node] = i
+			}
+		case protocol.ActionDropoff:
+			if !pickedUpAfter(steps, i, s.Node) && !slices.Contains(r.SetsDown, s.Node) {
+				r.SetsDown = append(r.SetsDown, s.Node)
+			}
+		}
+	}
+	return r
+}
+
+// pickedUpAfter reports whether the leg picks a bin up at node after step i.
+func pickedUpAfter(steps []protocol.ComplexOrderStep, i int, node string) bool {
+	for _, s := range steps[i+1:] {
+		if s.Action == protocol.ActionPickup && s.Node == node {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseAt is what the leg's release at station wait ordinal moves, the
+// zero value past its last station wait. A row stored before Releases
+// answers ordinal 0 with its Departs and Places, the answer every release of
+// it got then, and no other ordinal.
+func (f Facts) releaseAt(ordinal int) ReleaseFacts {
+	switch {
+	case ordinal >= 0 && ordinal < len(f.Releases):
+		return f.Releases[ordinal]
+	case f.Releases == nil && ordinal == 0:
+		return ReleaseFacts{Lifts: f.Departs, SetsDown: f.Places}
+	}
+	return ReleaseFacts{}
+}
+
+// LiftsAt reports whether the leg's release at station wait ordinal lifts a
+// bin at node.
+func (f Facts) LiftsAt(ordinal int, node string) bool {
+	_, ok := f.releaseAt(ordinal).Lifts[node]
+	return node != "" && ok
+}
+
+// SetsDownAt reports whether the leg's release at station wait ordinal sets a
+// bin down at node and leaves it there.
+func (f Facts) SetsDownAt(ordinal int, node string) bool {
+	return node != "" && slices.Contains(f.releaseAt(ordinal).SetsDown, node)
+}
+
+// StoredBeforeReleases reports whether the facts are a row stored before
+// Releases: it has station waits and no per-release facts, so only ordinal
+// 0 answers (releaseAt).
+func (f Facts) StoredBeforeReleases() bool {
+	return f.Releases == nil && len(f.Purposes) > 0
+}
+
+// WithReleasesFromSteps is f whole: a row stored before Releases takes its
+// per-release facts from its steps (stepsJSON, the order's steps_json), so an
+// order in flight across the upgrade answers every release as a new one does.
+// Steps that cannot be read leave it as stored, answering only its first
+// release (releaseAt). The door (Engine.readLegFacts) and the view
+// (service.legOfferFacts) both read a row through it.
+// PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
+func (f Facts) WithReleasesFromSteps(stepsJSON string) Facts {
+	if !f.StoredBeforeReleases() || stepsJSON == "" || stepsJSON == "null" || stepsJSON == "[]" {
+		return f
+	}
+	var steps []protocol.ComplexOrderStep
+	if err := json.Unmarshal([]byte(stepsJSON), &steps); err != nil {
+		return f
+	}
+	f.Releases = FactsFromSteps(steps, "").Releases
 	return f
 }
 

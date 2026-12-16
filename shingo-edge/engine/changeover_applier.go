@@ -138,7 +138,7 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 	// isSupplyLeg and the supply bin guard read SiblingOrderID. A failure is
 	// logged and the plan goes on: the orders exist, and one node's failure
 	// must not abort the rest; ComputeSwapReady then reads false for the pair.
-	// Scar: edge-engine-changeover-pair-unlinked
+	// PIN: TestChangeoverApplier_LinksTheTwoRobotPairBothWays
 	if supplyID != nil && evacID != nil {
 		if err := e.db.LinkOrderSiblings(*supplyID, *evacID); err != nil {
 			log.Printf("changeover: link order siblings %d↔%d for node task %d: %v",

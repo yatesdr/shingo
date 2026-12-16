@@ -1,6 +1,6 @@
 # UOP Architecture
 
-Verified against: c5e85be2
+Verified against: cadfda0d
 
 UOP (Unit of Production) is one assembly cycle's worth of a part: what one cycle of the assembly that consumes it
 takes. **Shingo never stores it.** Every stored count is what is physically there: a bin's, a lineside pile's, a pack,
@@ -20,10 +20,9 @@ only when parts physically enter or leave the bin.
 
 The Edge is authoritative for the count of any bin physically at one of its nodes: its runtime row,
 `process_node_runtime_states.remaining_uop_cached` for the bin bound as `active_bin_id`, is the source of truth for
-at-node bins. Core mirrors it through the delta stream. Nothing heals the Edge from Core: a divergence shows as a
-`report_divergence` episode from the Edge's 60-s lineside report, and a dropped message's count is carried by the
-next message's running `Net`. Correctness rests on Kafka delivery and Core's `inventory_delta_dedup`; consumer lag is
-the operational signal.
+at-node bins. Core counts it from the draws of the Edge's station log ("Whose parts", below). An Edge below the floor
+(`protocol.FloorEdge`), which ships no log, is not counted: Core drops its bin deltas unread (the bin delta, retired,
+below). A divergence shows as a `report_divergence` episode from the Edge's 60-s lineside report.
 
 **What Core is authoritative for:** cross-station inventory aggregation, the manifest on a bin, the audit trail.
 Edge owns the per-tick count; Core owns the inventory picture across all stations.
@@ -36,7 +35,7 @@ have one writer, the Edge, and a mirror on Core.
 | Row | Meaning | Sign | Authoritative for |
 |---|---|---|---|
 | `process_node_runtime_states.remaining_uop_cached` (Edge SQLite) | Count of parts in the bin currently at this Edge node | Signed; can go negative | At-node bins, this Edge |
-| `bins.uop_remaining` (Core Postgres) | Count of parts in a physical bin, mirrored from Edge's delta stream | Signed; can go negative | Bins in transit / at supermarket / cross-station |
+| `bins.uop_remaining` (Core Postgres) | Count of parts in a physical bin, counted from the Edge's station log | Signed; can go negative | Bins in transit / at supermarket / cross-station |
 | `node_lineside_bucket.qty` (Edge SQLite) | Count of parts on a lineside bench (a pile), per (node, payload, state) | Non-negative | Piles; the Edge is the only writer |
 | `lineside_buckets.qty` (Core Postgres) | Core's mirror of the Edge's piles, per (core node, payload, state), set from the Edge's levels | Non-negative | Nothing: a mirror |
 
@@ -60,8 +59,8 @@ The plant-wide inventory invariant is approximate:
 total physical UOP ≈ sum(bins.uop_remaining) + sum(lineside_buckets.qty WHERE state = 'active')
 ```
 
-The bin-sum term drifts signed in either direction over time as overpack/underpack accumulates and washes out.
-`GET /api/inventory/invariant` reports both terms and the signed total; trends matter more than instantaneous values.
+The bin-sum term drifts signed in either direction over time as overpack/underpack accumulates and washes out, so
+trends matter more than instantaneous values.
 
 ## Package structure
 
@@ -88,14 +87,15 @@ The Edge-side mutator. Holds:
 
 The Core-side applier, `InventoryDeltaService` (`applier.go`; `service.InventoryDeltaService` aliases it):
 
-- `ApplyBinUOPDelta` receives `BinUOPDelta` envelopes from the Edge, dedups against `inventory_delta_dedup`, applies
-  the message's running net minus what it has already applied for the scope to `bins.uop_remaining` (the signed
-  delta only for an Edge that sends no net), writes the audit row, and fires the manifest clear (below).
+- `CountedTx` runs the effects of each stroke the station's log moves a cart's count by (`stationlog.Page.Effects`):
+  a produce stroke's bind, the negative crossing, and the capture clear (below), in the page's transaction. A bin's
+  count moves only on the log; Core drops an `inventory.bin_uop_delta` from an Edge at the floor unread (the bin
+  delta, retired, below).
 - `ApplyLinesideBucketLevel` receives `LinesideBucketLevel` envelopes and sets the `lineside_buckets` mirror row to
   the level under a seq guard (one UPSERT, or a DELETE at 0), writing a `lineside_drain_ledger` row when the level
   carries drains. Core never writes a pile.
-- `ManifestClearer` — the narrow interface whose `ClearForReuseTx` fires `BinManifestService`'s clear inside the
-  delta-apply transaction. Atomicity is load-bearing; a crash between the bin update and the manifest clear would
+- `ManifestClearer` — the narrow interface whose `ClearForReuseAtTx` fires `BinManifestService`'s clear inside the
+  page's transaction. Atomicity is load-bearing; a crash between the bin update and the manifest clear would
   leave a bin with `uop_remaining=0` but a stale manifest.
 
 Audit table writes (`bin_uop_ledger`) live in `shingo-core/store/audit/`, shared infrastructure: the applier writes
@@ -108,30 +108,25 @@ Engine and other callers route every UOP state mutation through a named verb on 
 
 | Sub-interface | Covers | Verbs |
 |---|---|---|
-| **Ticker** | the PLC tick path's delta emission (`tick.go`), called from `wiring_counter_delta.go` | `Consumed` (active pile drained first, then a `consume_tick` bin delta), `Produced` (`produce_tick`, bin only), `Fallthrough` (pile drains, then `ab_fallthrough` when no active-pull consume node is visible) |
-| **SlotWriter** | `process_node_runtime_states` writes, one store statement each | `Land` (bind the carrier Core placed, refusing an older placement: `processes.BindLanding`), `BindActiveBin`, `BindFromCore` (Core's word on carrier, count and generation), `BindStagedUnlessDeparted`, `ClearActiveBin` (pointer and count together; claim and `active_order_id` left alone), `LeaveAtPickup`, `SetClaim` (the claim only, never the count), `SetClaimCountAndEpoch` (the clear shape), `ManualLoad` (a LOAD, with Core's count) |
-| **Capturer** | the release's capture (`capture.go`) | `CaptureToLineside`: add each part's qty to its active pile (never a stranded one), mark its level, and emit the paired `capture_reduction` bin delta |
+| **Ticker** | the PLC tick path's pile marks (`tick.go`), called from `wiring_counter_delta.go`; a stroke reaches Core as its draw row in the station log | `Consumed` (marks the active piles' drains), `Produced` (marks nothing: a produce node has no pile), `Fallthrough` (the pile drains, when no active-pull consume node is visible) |
+| **SlotWriter** | `process_node_runtime_states` writes, one store statement each | `Land` (bind the carrier Core placed, refusing an older placement: `processes.BindLanding`), `BindActiveBin`, `CountFromCore` (Core's count and generation for the carrier it names, only while it is bound; binds nothing), `BindStagedUnlessDeparted` (into a seat still empty), `LeaveSeat` (pointer and count together, only while the seat holds the cart the act read; claim and `active_order_id` left alone; the pickup's also stamps the lift), `SetClaim` (the claim only, never the count), `SetClaimCountAndEpoch` (the clear shape), `ManualLoad` (a LOAD, with Core's count) |
+| **Capturer** | the release's capture (`capture.go`) | `CaptureToLineside`: add each part's qty to its active pile (never a stranded one) and mark its level; the bin's reduction reaches Core as the release's capture row in the station log |
 | **Piles** | pile writes made outside the capture and the tick (`piles.go`) | `PilesChanged` (the caller wrote the rows — the cutover's strand, the admin Clear, a node retire and so a process delete), `ResendLevels` (boot: every row's level, unconditionally) |
-| **Pickup** | the robot's lift | `TakeAfterLift` (take back windows counted after the lift), `OnBinPickedUp` (flush so in-flight ticks attribute to the lifted bin) |
+| **Pickup** | the robot's lift | `OnBinPickedUp` (flush the pile levels before the seat lets the carrier go) |
 | **Boundary** | non-UOP orchestration boundaries | `MarkAttributionBoundary` (flush before the A/B active-pull flip, `commitFlip`; engine owns the flip, UOP owns the flush) |
 
 ## Wire envelopes
 
-Three envelope types carry inventory-state changes between Edge and Core, plus Core's count announcement. Their
-fields are generated in [wire-protocol.md](wire-protocol.md) (`BinUOPDelta`, `LinesideBucketLevel`, `BinPickedUp`,
+Two envelope types carry inventory-state changes between Edge and Core, plus Core's count announcement. Their
+fields are generated in [wire-protocol.md](wire-protocol.md) (`LinesideBucketLevel`, `BinPickedUp`,
 `UOPAdjustment`).
 
-### `BinUOPDelta` — Edge to Core
+### The bin delta — Edge to Core, retired
 
-Subject `inventory.bin_uop_delta`. The Edge emits one envelope per accumulated delta window
-(`protocol.InventoryDeltaFlushWindow`, 5s): per-bin accumulation under a mutex, periodic flush via the outbox,
-send-then-sweep — the entry is not touched until the enqueue succeeds, so a failed flush is retried whole by the
-next. Each envelope carries the signed `Delta`, the `Reason` (`consume_tick`, `produce_tick`, `capture_reduction`,
-`ab_fallthrough`, `operator_correction`), a `SequenceID` monotonic per scope, the carrier's generation (`Epoch`), and
-the scope's running total (`Net`).
-
-`PayloadCode` carries the bin's actual current payload at the moment of emission, not the target style's template
-payload. Core's `ApplyBinUOPDelta` validates it against the bin row and rejects a mismatch.
+Subject `inventory.bin_uop_delta`, sent only by an Edge before the station log (an Edge on the log carries its last
+nets once, in its cutover row). Protocol no longer declares the subject or its type, `BinUOPDelta`. Core receives it
+from an Edge below the floor (v0.23.1 and older) and drops it without a word: its delta applier, which applied each envelope's
+running `Net` to the bin under a per-scope `SequenceID`, is deleted, and a bin's count moves only on the log.
 
 ### `LinesideBucketLevel` — Edge to Core
 
@@ -145,49 +140,175 @@ Manual-swap nodes have no PLC and never have piles.
 ### `BinPickedUp` — Core to Edge
 
 Subject `transit.bin_picked_up`. When a pickup block finishes, Core lifts the bin (`BinService.Lift`): one
-transaction moves it to `_TRANSIT`, ends a streamed carrier's generation (`delta_epoch`+1, `lifted_at`), and writes
-this message to the lifting order's station, carrying the new `Epoch` and `PickedUpAt` = `lifted_at`.
+transaction moves it to `_TRANSIT` and writes this message, carrying the cart's `Epoch` (a lift ends no generation:
+`delta_epoch` is the cart's load), `PickedUpAt` (the lift's time, which no Edge reads), and `PlacedSeq`, the placement
+stamp the lift's own UPDATE drew (after the landing it ends, before any landing that brings the carrier back). It goes by place and by
+order (`pickupStations`): to each station claiming the seat the bin left (with none, and no order station, the
+landing's last arm: every Edge), and to the lifting order's station; off a node that is not a seat, to the order's
+station alone. The seat's address rides the lift's UPDATE (`bins.Lift.From`), so the addressing costs no statement.
 
-The Edge's handler (`engine/handler_bin_picked_up.go`) takes back the windows it counted after the lift
-(`TakeAfterLift`), flushes (`OnBinPickedUp`), and leaves the seat (`LeaveAtPickup`), holding those post-lift ticks
-for the next carrier of the part. A window that reaches Core started at or after the lift is refused
-(`refuseAfterLift`), consuming neither the seq nor the net: it is the rule working, and the Edge moves those ticks
-itself when the pickup reaches it.
+The Edge's handler (`engine/handler_bin_picked_up.go`) flushes (`OnBinPickedUp`) and leaves the seat
+(`LeaveSeat`), remembering the cart and its generation as the one that left. A stroke the Edge counted before the pickup reached it is charged to
+the cart the seat still held, and its draw row names that cart; the Edge takes nothing back. Core places a lift's
+late draws by the log's verdicts at the seat.
 
 ### Dedup
 
-Every delta envelope carries a monotonic `SequenceID` per scope. Core's `inventory_delta_dedup` table records
-`last_seq` per `(station, scope_kind, scope_key, epoch)`. A message at or below it is skipped, and its count is
-carried by the next applied message's running `Net`. A count correction writes `bins.uop_remaining` directly and
-reaches each station it is addressed to as a `UOPAdjustment` fenced at the net that station's stream was at
-(`AsOfNet`/`AsOfSeq`; net 0, seq 0 for a station with no messages applied in the generation); a reset bumps
-`delta_epoch`, which retires the old generation's in-flight deltas, and its declaration is fenced at net 0, seq 0 of
-the new generation, so a station that already holds that generation rebases it instead of overwriting.
+`inventory_delta_dedup` records `last_seq` per `(station, scope_kind, scope_key, epoch)`. A pile level
+(`LinesideBucketLevel`) claims its seq there. The bin scopes are the cursors the deleted delta applier left: a count
+correction writes `bins.uop_remaining` directly and reaches each station it is addressed to as a `UOPAdjustment`.
+The copy to the station whose log the count was declared at names that row (`LogEra`/`LogID`), and the Edge applies
+it there, rebased by its seat's rows since (`countAtRow`). Any other copy is fenced at the net that station's stream
+was at (`AsOfNet`/`AsOfSeq`; net 0, seq 0 for a station with no messages applied in the generation, as after a reset,
+which bumps `delta_epoch`); an Edge below the floor rebases on it, and a current Edge writes it as stated.
 
-### How Core judges a bin delta
+## Whose parts
 
-`ApplyBinUOPDelta` reads the bin's generation and Core's cursor in the message's scope (station, bin, wire epoch) in
-one statement, the bin row locked (`readBinScope`), then judges in this order; the first judgment that decides ends
-the message:
+A station that ships its log (`protocol.LogPage`) has each draw judged at Core against the placements Core holds at
+the draw's seat node (`stationlog.whoseParts`), by stamp and log position; no clock decides which cart. The page apply
+judges each draw it stores, and each hold carried onto a cart, and stores the verdict once by the row's key in
+`station_log_verdicts`, with a capture's parts taken off its cart. The verdicts are the live count: the apply adds
+each draw a verdict charges to its cart (`stationlog.CountsSQL`), from the station's cutover row on for an Edge
+upgraded from the delta stream, which carries what the stream left Core short of.
 
-1. **At or below the high-water mark** (`atOrBelowHighWater`), before the generation: a duplicate, late, reordered or
-   requeued message is skipped with no row; a later window on the live generation is a station whose counter went
-   backward (`recordEdgeRollback`: an `edge_rollback` exception and a new generation); a later window on a retired
-   generation goes on to the retired-generation judgment.
-2. **After a lift** (`refuseAfterLift`): a window of the generation a lift ended, or of the next while the bin is in
-   transit, that started at or after `lifted_at` is refused with one observation row.
-3. **A retired generation** is dropped, recorded (an observation row, a `bin_uop_exception` row, `anomaly_at`) and
-   answered with the bin's current generation (`repairEpoch`). Generation 0 is not dropped; one ahead of Core's is
-   logged and applied.
-4. **The apply rule** (`effectiveDelta`): what the scope's running net says has not landed, with the seq claimed
-   (`claimDeltaSequence`); a seq that does not advance the scope skips.
-5. **The payload**: a produce tick whose label disagrees binds or rebinds it; any other mismatch is refused, the
-   transaction rolled back, and recorded on its own (`recordRejectedDelta`).
-6. **The writes**, in the one transaction: the count, its `bin_uop_ledger` row, the negative-crossing exception, the
-   capture clear ("Manifest-clearing trigger", below) and the late-draw announcement.
+For a draw D (id d, told stamp t) and a placement P that left or reached the node (stamp s, applied row a): P is
+**before** D when s <= t or P is the upgrade's row; **after** D when d <= a with a in D's era; otherwise
+**unordered**. A placement applied in another era than the draw's (an Edge writing in an era below Core's) is never
+after it: the verdict cannot say, so it does not say a wrong one. C is the cart at the node after the before-placements in stamp order; E is the seat's cart on the
+draw (open or closed); U is the unordered placements, less a reseat of E. A draw **charged a cart** when the rule
+charged the seat's cart with parts, and is **no cart** when it logged its parts against the position or the no-cart
+stretch (`stationlog.effectOf`). A stroke of a wrong part goes to the ledger: its draw is neither, moves no cart and
+stands on none. The rows, in order, the first match ending it:
 
-A refused message consumes neither its seq nor its net, so with a running net its parts land with the next accepted
-message.
+| Row | When | Verdict |
+|---|---|---|
+| 0 | the seat has no told stamp | stands, not judged |
+| 1 | t is above every placement Core holds at the node and above Core's lowest stamp: Core's record there is older than what it told the seat (a restored Core lost the stamps its catch-up moved past) | stands, on the Edge's word |
+| 2 | D is a catch-up that charged a cart, or was no cart with an arrival in U; and a cart word moved the told stamp since the stop (or the Edge kept no told stamp before the stop), or U is not empty | a catch-up: charged to the one cart that arrived in its stretch (the placements stamped above the told stamp before the stop, before D or in U, less the upgrade's row) when that cart carries D's part, a robot landed it (`helpers.RobotLanded`: `bin_placements.source` `arrival`, `observed` or `completion_repair`; a cart made at the seat, or set there by a person or by `BinService.Move`, keeps its count) and it did not leave again in the stretch, the rest: L less what the split took ("The split" below); otherwise unplaced, flagged, keeping the rest as its parts |
+| 3 | U is empty and E = C | stands (a catch-up less what its split took, "The split" below) |
+| 4 | U is empty and E differs from C | the seat is corrected to C; D is flagged if it charged a cart or was no cart, stands otherwise |
+| 5 | U is one arrival, of a cart carrying D's part; E and C are none; D was no cart | charged to the arriving cart |
+| 6 | D charged no cart | stands |
+| 7 | C is E, U is the one placement that ends E's stay (its lift, or another cart's arrival), and D charged E | waits for the seat's next cart row (`stationlog.settleWait`) |
+| 8 | anything else | unplaced, flagged |
+
+Row 7's wait stands on E when the seat's next cart row (the next told row at the node) carries the lift's stamp,
+whatever its word (a pickup, a retire, or the seat repair's `repair` when it heals the lift), and no start row and no
+"Core not heard" row lies in the log between the lift's applied row and it; otherwise it is flagged
+(`TestWait_ALiftTheSeatRepairHealedStandsOnItsStamp`). A wait that outlasts `stationlog.WaitAcks` heartbeat acks, or meets the seat's deletion, ends
+flagged, "no cart word followed".
+
+**The fold** (`stationlog.Fold`) is a cart's count from its parts: the latest count declared for it plus the parts of
+every standing or charged-to verdict after it. Each declaration op (`audit.DeclarationOps`) records its count in
+`bin_declarations` with an anchor: an Edge's count at the log row it names (a RELEASE's row, a count's head as it was
+asked, a produce RELEASE's ingest at the head after its seat closed); a count made at Core at the applied row of the one station claiming the cart's node, whatever its era (era 0 and row 0, before any row of its log, for a station that has sent no page: `TestDeclaration_ACountAtCoreBeforeAStationsFirstPageCountsItsDraws`); none elsewhere. At the upgrade, Core v213 declared each cart
+that had no declaration at its count, anchored as a count made at Core (op `upgrade`, which its down step deletes); a
+station's cutover row then declares its carts at that row, the later declaration
+(`TestCutover_ADeclarationBeforeTheFirstPageGivesWayToTheCutover`). A bin made since is declared at its creation, op
+`created`, anchored as a count made at Core: at 0 by the creates on Core's pages (`store.DB.CreateBinsAt`,
+`TestCreate_EveryBinStartsDeclaredAtZero`); a bin the dev seeder makes declares none
+(`TestSeedCore_NoBinStartsFromACountDeclaredAtNoStation`). The latest declaration is the one in the cart's latest stay (its placement stamp), then at one station the highest
+anchor. A verdict at the declaration's station is after it when its row is above the anchor; at any other, when the
+cart's stay there began after the declaration's stamp. A row of an era Core closed counts on both sides of the close:
+the rows at or above it are ones the Edge's file lost, which it never sends again, and what they counted stays
+counted. The first count of each counter after a close is flagged (m6_row 9) and moves no cart. A draw charged to an arriving cart (row 5, or a catch-up at row 2, of the rest its split leaves) is charged what the
+count rule charges with that cart on the seat at its folded count, so a strict pack caps it. The fold is computed beside the live count
+(`bins.uop_remaining`), which the page apply moves by each counted draw. It also counts the parts the flagged rows
+after the declaration charged the cart on the Edge (`stationlog.Folded`'s `Flagged`; a first count after a close is not
+among the rows that count, nor is a catch-up at row 2): /inventory's doubtful list names such a cart, "19 parts not
+placed", until a count is declared after them.
+
+**The split.** A catch-up whose draw carries the seat's cart and count when its stop began (`cart_before`,
+`count_before`: c) splits its lump of L parts (`stationlog.splitOf`). n is the count of that cart's end: the latest of
+its RELEASE rows at the seat and its person's counts there (the count row a Material page release writes,
+`stationlog.personsCount`), below the catch-up and above the told row that told the seat its stamp before the stop
+(`stationlog.endOf`, `TestSplit_AMaterialPageReleaseIsTheOldBinsEnd`); with none (the cart left with no release), n
+is c. What the cart's record lost inside the stretch,
+c − n (n − c on a produce seat), clamped to 0 and L, is taken as used from it, and the old cart's count is never
+changed. The rest, L less it, is worked out once, whatever the verdict (`stationlog.judgeOne`):
+- a catch-up charged at row 2 to the one cart that arrived is charged the rest. Old cart 400 at the stop, released
+  empty or under its count, lump 1,000: the new cart takes 600; a lump of 300: nothing, with no fall back to the
+  lump; typed 150: 750. Released at the station's own number (c − n is 0), gone with no release, or no cart at the
+  stop: L. A release before the stop left the seat's count at n (the Edge's
+  `TestRelease_TheSeatReadsTheReleasedCount`), so it takes nothing. Where no robot landed the one arrival (made at
+  the seat, or set there by hand), or two carts arrived, the rest goes on no cart: the draw is flagged at row 2, the
+  arrival keeps its count and is listed "600 parts read late put on no bin"
+  (`TestSplit_ABinNoRobotLandedKeepsItsCountAndTheRestGoesOnNoBin`).
+- a catch-up standing at row 3 on the cart itself (released in the stretch, no swap yet) takes only the rest: the
+  release took those parts off already. No count goes onto a cart a person cleared: released at 0 with parts past
+  what it held, the draw is flagged at row 2, "a catch-up that counted past what its seat's cart held when a person
+  cleared it", keeping the rest, and the cart stays at 0.
+- with no next cart (the old cart released and lifted, nothing come since), the rest stands on no cart, nothing is
+  flagged and the released cart is not listed: the line ran on with no bin. The Lines table's parts with no bin at
+  the seat read the rest (`stationlog.NoCartSince`); with the cleared cart still at the seat the draw is flagged as
+  above, and the Lines table reads nothing there, the node holding a cart
+  (`TestSplit_ABinReleasedEmptyWithNoNextBinLogsTheRestOnNoBin`).
+
+A catch-up's verdict that moves no cart (flagged, or standing on none) keeps the rest as its parts.
+
+What the split took is recorded on the old cart's ledger once, on every verdict, whenever it took parts
+(`stationlog.Page.Absorbed`, which the log page handler sets to `service.RecordCatchUpAbsorbedTx`;
+`TestCatchUp_TheOldBinsEndIsRecordedOnceOnEveryArm`): an observation row, op `catch_up_absorbed`, at the cart's count,
+which it does not change, its metadata naming the catch-up's row, the row of the end whose count the split read
+(`release_row`: its RELEASE or a person's count), the parts, the cart charged the rest (0 for none) and the rest
+(`TestCatchUp_TheNewBinIsChargedTheLumpLessWhatTheOldBinLost`,
+`TestCatchUp_AReleaseInsideTheStretchIsNotTakenOffTwice`; on real rows, from an Edge's read-failed stop to Core, with
+Core's words reaching the Edge before the read and after it, produce and consume:
+`TestScenario_CatchUp_ASplitLumpEndsTheSameWhicheverArrivesFirst`). The parts it took as used are not also missing:
+the discrepancy list (`audit.ListBinUOPDiscrepancies`, `GET /api/audit/discrepancies`, its one reader) takes them off
+the parts of the release declared at that row that left uncounted; with no next cart, the released cart's parts are
+not called missing (`TestSplit_ABinReleasedEmptyAndLiftedWithNothingArrivedIsNotMissing`). Old cart 400 released under its count, a lump of 300: 100 missing (the row
+reads 100 to 0, `catch_up_used` 300 in its metadata); a lump of 1,000: none, and the release is not listed
+(`TestApiAuditDiscrepancies_ThePartsASplitTookAsUsedAreNotMissing`). The FIFO-date rule reads past the row, as past
+any row about parts alone (`audit.RecentCarrierRows`).
+
+A catch-up at row 2 is listed by its row, not by the fold (`stationlog.CatchUpBins`): the cart it was charged to,
+with the parts charged of the rest, "1,024 parts read late put on this bin"; the cart at the seat when its stretch
+began, which left in it, with the lump, "left before 1,024 parts were read late"; for a catch-up charged to no cart,
+every cart at the seat across its stretch, with the rest its verdict kept, "1,024 parts read late put on no bin". A
+cart named with no parts is not listed. Each stays listed until its own next declaration after the catch-up's row, by the fold's
+test (`Declaration.precedes`). A cart other than the one charged is not listed where a person confirmed its count
+after the told row that began the stretch: a release at 0 (empty, or under its count), a count made at Core or at
+the station's count door, or a release at a count the person typed in place of the station's own, which Core tells by
+the override row it writes when the release's `Count` differs from its `CountSuggested`
+(`BinManifestService.AuditReleaseOverride`). A release at the station's own number confirms nothing
+(`TestDoubt_ACatchUpListsItsBinsUntilEachIsCountedOrConfirmed`). The cart a split charged is not listed either where
+a person confirmed the count of the old cart's end the split read (a confirmed declaration anchored at that row):
+neither cart is listed, though the split is not exact (parts read between the person's count and the cart's lift are
+in the rest, on the cart charged). Released at the station's own number, gone with no
+release, or with no `count_before` on the draw, the split took nothing it is sure of, and both stay listed
+(`TestDoubt_ASplitAPersonConfirmedListsNeitherBin`, which also holds a release whose message reaches Core after the
+page: the charged cart is listed with its charge until Core takes the release).
+
+**Corrections** (`station_log_corrections`) are what Core tells a station of its seats: sent after the page that
+writes them commits and on the station's heartbeat (`messaging.NewLogCorrectionSender`). A correction says only which cart is at the seat (row 4: Core's cart, none included) or that cart's
+count as of a row of the station's log: the folded count of a cart a re-placed draw moved (the arriving cart of row 5 or row 2; the Edge's cart
+of a flagged draw; the cart a split catch-up stood on at row 3), as of the page's last row, and only while that cart is still the one at the seat
+(`helpers.WriteCorrectionTx`; the latest placement at the node) and has a declaration: every bin should have one
+from its creation (op `created`) or from v213 (`TestCorrection_ABinMadeSinceTheUpgradeIsCorrectedWhenASplitChargesIt`),
+and a cart with none folds from no count Core knows, so it gets no count correction, its seat keeps its own count
+until a person counts it, and Core logs the cart (`TestCorrection_ACartWithNoDeclarationGetsNoCount`); and a count made
+at Core at the node of the one station claiming it, as of its anchor (before any row, for a station that has sent no
+page). The station adds its own rows after that row to it. Where the station has more than one seat on the node
+(several of its processes claim it), a correction is listed, never to be sent: Core cannot say which seat it is about.
+
+A seat correction is one row per **disagreement** (`helpers.WriteSeatCorrectionTx`): a seat (station, node, seat)
+holding one cart where Core holds another, the two carts recorded (`seat_cart`, `cart`). It opens at its first row-4
+draw. A later row-4 draw at the seat with the same two carts moves the row's last row (`as_of`) in place. It closes when
+a draw at the seat stands on row 3, or a person's count is made there (a count row, or a bind by count, whose actor is
+not Core's lifecycle); a row-4 draw after that, or with other carts, opens a new row. Each draw keeps its own verdict,
+so the verdicts, not the corrections, say how many draws a seat flagged. A count correction comes of a page that
+re-places a cart's draws, or of a count made at Core; while unsent it moves in place to Core's later count of the cart,
+and once sent the later count is a row of its own, at the same row too (`helpers.WriteCorrectionTx`; the table's key
+holds one unsent correction at a row). The corrections due to send (`stationlog.DueCorrections`) are the held ones not marked sent
+(`stationlog.MarkCorrectionsSent`, `sent_at`) whose row counts (`stationlog.CountsSQL`); moving a row in place never
+unmarks it, so a disagreement is sent once.
+
+**Retention.** Core's daily pass, after the station log's 90-day purge, purges the verdicts decided and corrections
+made or last moved over 90 days ago, but keeps every verdict a cart's fold may count however old: all of a cart never declared,
+and each one after a declaration of the cart's latest stay (`stationlog.PurgeOldVerdicts`); and purges the
+declarations made over 90 days ago, but keeps every declaration of a cart's latest stay however old, the stay its
+fold starts from (`audit.PurgeOldDeclarations`). No cart folds differently after the purge.
 
 ## Process semantics
 
@@ -218,9 +339,10 @@ reads the number: a produce spot adds its step as parts. Guards: `TestClaimPiece
 `TestConsume_DrawsPiecesPerCycleAtEveryConsumePath` (the cell counter, the A/B fall-through and a station counter), and
 `TestTickWalk_GoldenOverEveryClaimShape`, which holds every cell at pieces per cycle 1 to what it counted before.
 
-**The ledger keeps its own units.** A held or off-plan share counts strokes, because its part is not known when it is
-held, and its release is multiplied where it lands; a "no cart" row counts the pieces the cart did not give, and its
-release draws them as they are (`TestConsume_ALedgerRowReleasesInItsOwnUnit`).
+**A stroke no cart took is its draw row.** Since K12 (D27 (1)) the Edge keeps no ledger of held, off-plan or "no cart"
+strokes and releases none: the draw row records the strokes (`StrokeOutcome.Ledger`, a wrong part's) or the pieces
+the cart did not give (`StrokeOutcome.Logged`, no cart of the part), and Core's verdicts place them
+(`TestPinNoCart_AStrokeAtAnEmptySeatIsLoggedTheNextCartLandsFull`).
 
 **A kit counts kits.** A payload of several manifest lines counts whole kits: a cycle takes one, so its ratio is 1
 and its UOP is its count, and a line's pieces are the count times the line's parts per cycle (`protocol.LinePieces`).
@@ -265,8 +387,8 @@ the legitimate exception to "deltas are the only mutation path": operator declar
 
 **A count correction is a declaration.** A person corrects a count on Core's Bins page or at the line (the
 `bin.count` ask, `Engine.RecordBinCount`). Core writes the new value to `bins.uop_remaining` directly, records it in
-the audit trail, and announces it to the counting station as a fenced `UOPAdjustment` (`BinService.RecordCount`),
-which rebases its seat. No dedup sequence is touched.
+the audit trail, and announces it to the counting station as a `UOPAdjustment` naming the row of the station's log
+it was declared at (`BinService.RecordCount`), which the seat applies there. No dedup sequence is touched.
 
 **Operator-trusted measurements.** A release's declared count is ground truth — it overrides the runtime cache.
 Produce-ingest count uses the operator-measured runtime value at finalize time, not the template's `UOPCapacity`.
@@ -274,12 +396,15 @@ Produce-ingest count uses the operator-measured runtime value at finalize time, 
 **Hold-and-replay gap handling.** The Edge runtime row carries a single bin pointer, `active_bin_id`. The release
 finalizes the *outgoing* bin per its disposition and does **not** pre-load or stamp the incoming supply bin — the
 new bin binds when Core reports it landed (`Land`). Between physical pickup of the old bin and delivery of the new
-one, no bin is bound: PLC ticks during this gap still drain lineside as usual, but the bin portion of each tick is
-accumulated into `pending_uop_delta` (a durable column, with its part in `pending_uop_payload`) rather than charged
-to a departed bin or lost. When the next bin of that part binds, the first tick applies `current + pending` and
-resets the hold to zero. The active pile — location-bound at the slot — covers the parts the operator runs during the
-gap. A produce seat never sets aside more than one pack (the claim's `UOPCapacity`), whether a carrier is coming or
-not: the stroke that would pass it throws the whole pile away (a `hold_dropped` `hold_cap` row) and the seat sets
+one, no bin is bound, and the two sides part. A consume tick drains the node's active pile first (the bench pile,
+location-bound at the slot, so it covers the parts the operator runs during the gap); what the pile does not take is
+logged against the position and the part, and nothing holds it: the next cart lands at its full count
+(`Engine.chargeOrLog`, `TestPinNoCart_AStrokeAtAnEmptySeatIsLoggedTheNextCartLandsFull`). A produce stroke is held
+(while a carrier is coming or the seat is between bins: below), accumulated into `pending_uop_delta` (a durable
+column, with its part in `pending_uop_payload`) rather than charged to a departed bin or lost. When the next bin of
+that part binds, the first tick applies `current + pending` and resets the hold to zero. A produce seat never sets
+aside more than one pack (the claim's `UOPCapacity`), whether a carrier is coming or not: the stroke that would pass
+it throws the seat's whole hold away (a `hold_dropped` `hold_cap` row) and the seat sets
 nothing aside until another cart binds there or a person enters a count (Core's own lifecycle messages never lift
 that stop); those strokes reach Core as one `no_bin` row per no-cart stretch (SPR
 ALN_011, 2026-11-12). The hold replays only onto a cart delivered by an order the Edge holds that places a bin at the
@@ -300,7 +425,12 @@ none coming; the stranded monitor's produce arm (`sweepProduceHold`) drops any o
 boot. A carrier coming does not lift the one-pack cap (`TestThrowAway_ACarrierComingNoLongerGrowsThePile`,
 `TestHoldCap_EverySiteStopsAtTheSameNumber`). A strict seat (`NodeClaim.StrictPackApplies`) stops at the pack: the bin
 takes what fits and the rest waits for the next bin of the part (`chargeStrict`, `splitStrict`); nothing is written
-down, and what fits nowhere is dropped with a `hold_dropped` row.
+down, and what fits nowhere is dropped with a `hold_dropped` row. A sequential flip carries the released position's
+hold to its partner by the same arms (`carryFlipBucket`): the partner's bin takes what fits; a carry that would take
+the partner's pile past one pack throws that pile and the carried parts away as one `hold_cap` row naming the flip and
+its order, and stops the partner; a stopped partner sets nothing aside, so the rest joins its no-cart stretch; beside
+another part's hold the rest is dropped (`flip_carry_overflow`)
+(`TestFlipCarry_PastOnePackThePileIsThrownAwayAndThePartnerStops`, `TestFlipCarry_AStoppedPartnerHoldsNothing`).
 
 ## Release dispositions
 
@@ -310,6 +440,25 @@ ships the count, RELEASE FULL (`declare_full`, `NodeClaim.ReleaseFullAt`) declar
 as `release_declared_full` with the counted number on the row; a changeover's release never declares), and the
 release carries the declared count to Core (`OrderRelease.RemainingUOP`, applied by `BinManifestService.SyncOrClearForReleased`)
 or, for a capture, the paired `capture_reduction` delta from `CaptureToLineside`.
+
+A changeover release pulls no parts (release gate G9, `release.PlanLeg`): a release that books parts to the bench is
+refused on every leg an active changeover's task names (any situation but unchanged), under either pointer, on every
+swap type and at every door, whatever that release lifts, because a bench pile drains only until the cutover, which
+strands what is left of it then, counted by nothing after (`lineside.Drain`). A press that sends a leg no disposition
+of its own (the pair's supply, the changeover act's legs that carry no count) is asked with the press's pull, so the
+pull is refused rather than dropped in silence. The refusal is one sentence wherever a pull is refused,
+`release.ErrPullsNoParts`: "this release pulls no parts: release without PULL PARTS". Pinned by the G9 cells of
+`TestReleaseMatrix` and by `TestPlanGolden`.
+
+G9 asks the release's offer (`release.OfferFor`), the one decision of what a release offers. The door and the station
+view decide it from the same facts (`service.SeatOfferFacts`); the view ships it per button
+(`StationNodeView.ReleaseOffers`, and a changeover RELEASE's `ReleasePurpose.Offer`, from `service.ReleaseOffers`), and
+the operator station, the Edge's Orders page and the sim operator render or press what it offers without deciding it
+again (`TestReleaseOffers_TheViewOffersWhatTheDoorDecides`). A produce release offers no pull, so G9 refuses one sent
+to it too, with the same sentence (no page sends one). The same offer says whether the release takes the operator's count. A count sent on a
+release that takes none (a changeover's release that lifts no cart off the line) goes without it, and the order's
+history records it (`count not applied: ...`, `LegPlan.CountNotApplied`); so does a press whose count no going leg took
+(`pressCountsNotApplied`). A produce release's count stays the produce arm's: its ingest is the bin's count.
 
 ## Manifest-clearing trigger
 
@@ -325,10 +474,10 @@ conservative: it fires on an operator's declaration, never on PLC deltas alone.
 | A PLC consume tick drives the count to 0 (`reason=consume_tick`) | No (an overpacked bin can still hold parts) |
 | A release declaring a count above 0 | No (the operator says there are still parts) |
 
-The capture trigger lives in `ApplyBinUOPDelta` post-update: when a `capture_reduction` delta leaves
-`uop_remaining` at or below zero, it calls `ClearForReuseTx` (through `ManifestClearer`) in the same transaction —
-the `<= 0` boundary covers an operator who pulled more than the tracked count showed. Atomic, idempotent; the dedup
-high-water check protects against replay re-firing it.
+The capture trigger lives in `CountedTx` (`clearCaptured`): when a capture counted from the station's log leaves
+`uop_remaining` at or below zero, it calls `ClearForReuseAtTx` (through `ManifestClearer`) in the page's transaction —
+the `<= 0` boundary covers an operator who pulled more than the tracked count showed. Atomic, idempotent; a repeated
+page counts nothing, so a replay does not re-fire it.
 
 The `*sql.Tx` in `ManifestClearer`'s signature is load-bearing: the manifest write must share the same database
 transaction as the bin row update, so a crash between them rolls both back. An implementation that opened a
@@ -341,7 +490,8 @@ to operator-declared paths means the manifest stays until the operator confirms 
 
 ## Audit log
 
-Every mutation of `bins.uop_remaining` writes a row to `bin_uop_ledger`
+Every mutation of `bins.uop_remaining` but a stroke counted from a station's log (a row of the log itself) writes a
+row to `bin_uop_ledger`
 ([baseline.sql](../shingo-core/store/schema/baseline.sql) has the columns; retention and the two permanent tables beside it
 are [data-model.md](data-model.md#bin)'s). Notes the schema does not say:
 
@@ -353,18 +503,22 @@ are [data-model.md](data-model.md#bin)'s). Notes the schema does not say:
 - `metadata` carries per-part diff context for a multi-part capture, written by the override path
   (`BinManifestService.AuditReleaseOverride`); `detail` is the context the ordinary append path writes.
 
-The writers are `ApplyBinUOPDelta` (one row per applied delta) and `shingo-core/service/bin_manifest.go`
-(manifest-imprint, manifest-clear, partial-back UOP sync, release override), each calling `audit.AppendBinUOP`
-inside its own transaction.
+The writers are `CountedTx`'s effects (a bind, a crossing, a capture's clear; a stroke itself is a row of the
+station's log, not of the ledger), `shingo-core/service/bin_manifest.go` (manifest-imprint, manifest-clear,
+partial-back UOP sync, release override), and a bin's creation (`store.DB.CreateBinsAt`:
+op `created`, before NULL, the count the bin starts from), each calling `audit.AppendBinUOP` inside its own
+transaction. The ledger's
+`bin_uop_delta` rows are the deleted delta applier's history.
 
 ### Binding boundaries
 
-A binding is the span in which Core believes one carrier holds one payload; every delta it accepts is counted
-against that belief. `audit.EpochBumpOps` are the ops whose write bumps the bin's `delta_epoch` and so starts the
-next binding. Every bump but the residuals below writes one of them in the same transaction, so
-`bins.CarrierBindings` and the daily roll-up read bindings off `bin_uop_ledger` alone.
-`TestEpochBumpOpsCoversEveryBumpSite` counts the `s.bumpEpoch` sites in `service/bin_manifest.go`, so a new one
-cannot arrive unseen; the lift's bump rides its own UPDATE (`bins.LiftToTransitTx`) and writes `lifted`.
+A binding is the span in which Core believes one carrier holds one payload. `audit.EpochBumpOps` are the ops that
+end one binding and start the next: each write but two bumps the bin's `delta_epoch`. The two that bump nothing are
+`lifted`, which every lift off a seat writes (a lift ends no generation, `bins.LiftToTransitTx`), and a claim at a
+station's log row. Every bump but the residuals below writes one of them in the same transaction, so
+`bins.CarrierBindings` reads bindings off `bin_uop_ledger` alone. `TestEpochBumpOpsCoversEveryBumpSite` counts the
+`s.bumpEpoch` sites in `service/bin_manifest.go`, and `TestEveryBumpIsBumpEpochRaws` holds every bump statement to
+`bumpEpochRaw`, so a new one cannot arrive unseen.
 
 Out of the set, each for a checked reason (`TestEpochBumpOpsIsASupersetOfTheReleaseFamily` names these and the
 other non-boundary ops):
@@ -376,8 +530,9 @@ other non-boundary ops):
   without a bump (`shingo-core/uop/applier.go`).
 - `operator_override_release_partial` and `operator_override_pull_parts`: `AuditReleaseOverride` writes them with
   no bump, beside the release's own row; they record that the operator's number differed, not a new binding.
-- the release declarations (`audit.ReleaseDeclarationOps`): a fenced release declares the count with no bump and
-  fences the stream; the binding ends at the lift (`lifted`).
+- the release declarations (`audit.ReleaseDeclarationOps`): a release at its log row declares the count with no
+  bump; the binding ends at the lift (`lifted`).
+- `created`: the count a bin starts from, declared at its creation; there is no binding before it to end.
 
 `edge_rollback` is in although the payload does not change: the station adopts Core's number under the new
 generation and its stream restarts at seq 1. `released_capture_empty` and `clear_for_reuse` reach the clear site,
@@ -385,8 +540,8 @@ which bumps.
 
 Residuals:
 
-- A release with no fence (from an Edge that sends none) or with a fence for another generation still bumps at the
-  release and writes no boundary row; its binding is cut at the lift instead, until the unfenced arm in
+- A release with no fence and no RELEASE row (from an Edge before the log), or with a fence for another generation,
+  still bumps at the release and writes no boundary row; its binding is cut at the lift instead, until the unfenced arm in
   `syncOrClearForReleased` is removed.
 - Ledger history from before releases stopped bumping has release rows that did bump: a carrier released then and
   not lifted, loaded or claimed since reads its binding from the load before.
@@ -401,11 +556,10 @@ release declaring the actual count. Underpack means the bin reads positive brief
 declaring 0 when it is actually empty. Either way, the inventory tracks physical reality. An unbounded growth of
 negative bins would indicate systematic miscalibration of nominal capacity.
 
-**No reconciler.** Edge's runtime cache is durable across restarts (SQLite-backed) and Core mirrors via the delta
-stream. A dropped message's count is carried by the next applied message's running `Net`; a disagreement that
-persists shows as a `report_divergence` episode from the Edge's 60-s lineside report, compared against Core's
-replica on every ingest. Nothing writes a count from it. Consumer lag (Core) and the report episodes are the signals
-for delta-pipeline health.
+**No reconciler.** Edge's runtime cache is durable across restarts (SQLite-backed) and Core counts each bin from the
+station's log ("Whose parts", above). A disagreement that persists shows as a `report_divergence` episode from the
+Edge's 60-s lineside report, compared against Core's replica on every ingest. Nothing writes a count from it.
+Consumer lag (Core) and the report episodes are the signals for the counting pipeline's health.
 
 ## Known integrity gap
 
@@ -420,9 +574,18 @@ Core's commit and the answer's arrival leaves the seat without Core's count. The
 - **Scrap accounting as an invariant problem.** Scrap is zeroed through shingo before physical scrap; the explicit
   zero preserves the invariant. There is no automated scrap event.
 - **Backup-restore handling.** If Core is restored from a backup, behaviour is undefined relative to
-  lost-since-backup state. Operational concern: stop Edge processes before restoring Core if needed.
-- **Reverse reconciliation.** There is no automated heal from Core to Edge. A divergence manifests as a
-  `report_divergence` episode or an operator-reported anomaly and requires manual investigation.
+  lost-since-backup state. Operational concern: stop Edge processes before restoring Core if needed. One piece is
+  handled: each Edge's heartbeat names the highest placement stamp its seats were told by a landing, a lift or a
+  Released (`placed_seq_high`), and a Core whose `bin_placement_seq` is behind it moves the sequence up to it and
+  logs the move, so its landings are not refused as older than what the seats hold.
+- **Reverse reconciliation of counts.** No count is healed from Core to Edge on a divergence alone: Core's count
+  corrections ("Whose parts", above) come only of a page that re-places a cart's draws, or of a count made at Core.
+  A count divergence manifests as a `report_divergence` episode or an operator-reported anomaly and requires manual
+  investigation. Which cart a seat
+  holds is repaired: a seat holding another cart than Core's bins copy names at its node, or told a lower stamp than
+  the copy's there (a cart move Core made that the seat never applied), asks Core (the seat repair,
+  `shingo-edge/engine/seat_repair.go`), and binds the cart Core has there, at Core's count, only over what it held
+  when it asked.
 
 ## Quick reference
 
@@ -443,8 +606,8 @@ Core's commit and the answer's arrival leaves the seat without Core's count. The
 | `shingo-edge/engine/wiring_counter_delta.go` | PLC tick path; resolves context + calls Consumed/Produced/Fallthrough |
 | `shingo-edge/engine/release_commit.go` | The release commit: dispositions, the A/B flip (`commitFlip`, which calls MarkAttributionBoundary before the active-pull swap), the outgoing bin's count and finalize, CaptureToLineside with its ledger row (does not pre-load the incoming bin) |
 | `shingo-edge/engine/lineside_strand.go` | The cutover's strand: every active pile at the process's nodes becomes stranded; called from completeCutover and SetProcessActiveStyle |
-| `shingo-edge/engine/handler_bin_picked_up.go` | Edge handler for BinPickedUp: TakeAfterLift, OnBinPickedUp, the seat's leave |
-| `shingo-core/uop/applier.go` | InventoryDeltaService — apply bin deltas and pile levels; manifest-clearing trigger |
+| `shingo-edge/engine/handler_bin_picked_up.go` | Edge handler for BinPickedUp: OnBinPickedUp, the seat's leave |
+| `shingo-core/uop/applier.go` | InventoryDeltaService — apply pile levels and the effects of a station log's count (CountedTx); manifest-clearing trigger |
 | `shingo-core/store/audit/bin_uop.go` | Audit insert helpers (shared with manifest service) |
 | `shingo-core/engine/wiring_block_completed.go` | Pickup block completed → `BinService.Lift` → BinPickedUp |
 | `protocol/payloads.go` | Wire envelope definitions |
@@ -453,9 +616,9 @@ Core's commit and the answer's arrival leaves the seat without Core's count. The
 
 ```go
 const (
-    SubjectBinUOPDelta         = "inventory.bin_uop_delta"
     SubjectLinesideBucketLevel = "inventory.lineside_bucket_level"
     SubjectBinPickedUp         = "transit.bin_picked_up"
+    SubjectLogPage             = "log.page"
 )
 ```
 
@@ -468,7 +631,6 @@ no YAML key for it.
 
 | Side | Method | Path | Purpose |
 |---|---|---|---|
-| Core | GET | `/api/inventory/invariant` | Plant-wide invariant probe (signed bin sum + active pile sum) |
 | Core | GET | `/api/audit/bin/{id}` | Per-bin audit timeline |
 | Core | GET | `/api/audit/discrepancies` | Discrepancy report |
 

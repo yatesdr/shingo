@@ -172,9 +172,6 @@ func TestCreateWindow_ClaimedReadersSayClaimed(t *testing.T) {
 		if inflight != 1 {
 			t.Errorf("%s: CountInFlightByDeliveryNode = %d, want 1 (the order holds its bin for the line)", where, inflight)
 		}
-		if !swapLegCommittedToFleet(row) {
-			t.Errorf("%s: swapLegCommittedToFleet = false (gate 3 would read an undecided holder)", where)
-		}
 		if !pairLegCommitted(row) {
 			t.Errorf("%s: pairLegCommitted = false (a pair partner would wait on a committed leg)", where)
 		}

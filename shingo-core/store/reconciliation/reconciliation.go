@@ -764,9 +764,10 @@ func stationDwellRow(status, queueCause string) (issue, action, detail string, o
 		return "swap_survivor_dwelling", "tell_the_station",
 			"a robot is parked at a station wait and its SWAP PARTNER HAS ALREADY COMPLETED — so no " +
 				"second robot is coming, no line is going to clear, and this wait cannot end on its " +
-				"own. The Edge releases this population automatically when it sees the partner " +
-				"finish; a row still standing here means that did not fire. Release it from the " +
-				"station, or use Core's hard release", true
+				"own. The Edge sends it on by itself only when the operator's pair RELEASE was pressed " +
+				"before the robot got here (kept as its release intent); a row still standing here " +
+				"most likely had no such press, or its Edge is not running. Release it from the " +
+				"station, or cancel it: Core's engineer release refuses a station wait", true
 	}
 	return "", "", "", false
 }

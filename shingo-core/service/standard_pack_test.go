@@ -1,10 +1,14 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/payloads"
 )
 
@@ -35,6 +39,61 @@ func TestStandardPackUOP(t *testing.T) {
 	}
 	if got, err := standardPackUOP(800, n(-5)); !errors.Is(err, ErrNegativeCount) {
 		t.Errorf("a declared -5 = %d, %v; want ErrNegativeCount", got, err)
+	}
+}
+
+// TestLoadCount pins the count a person's LOAD writes, with no Postgres: the
+// standard-pack rule's answer when it is 1 or more, and a refusal when it
+// comes to 0, typed (ErrLoadOfZero) or not (ErrNoStandardPack, a part with no
+// standard pack).
+func TestLoadCount(t *testing.T) {
+	t.Parallel()
+	n := func(v int) *int { return &v }
+	for _, c := range []struct {
+		name     string
+		capacity int
+		declared *int
+		want     int
+		wantErr  error
+	}{
+		{"no count is the pack", 800, nil, 800, nil},
+		{"a typed count is kept", 800, n(404), 404, nil},
+		{"a typed count of a part with no pack is kept", 0, n(40), 40, nil},
+		{"a typed 0 is refused", 800, n(0), 0, ErrLoadOfZero},
+		{"a typed 0 of a part with no pack is refused as a typed 0", 0, n(0), 0, ErrLoadOfZero},
+		{"no count of a part with no pack is refused", 0, nil, 0, ErrNoStandardPack},
+		{"a typed negative is refused as a typed 0", 800, n(-5), 0, ErrLoadOfZero},
+	} {
+		got, err := loadCount(c.capacity, c.declared)
+		if got != c.want || !errors.Is(err, c.wantErr) {
+			t.Errorf("%s: loadCount(%d) = %d, %v; want %d, %v", c.name, c.capacity, got, err, c.want, c.wantErr)
+		}
+	}
+}
+
+// TestLoadRefusalSentences holds Core's two LOAD refusals to
+// shared/testdata/load-refusals.json, the one spelling of each that every
+// copy, Core's, the Edge's and the pages', is held to.
+func TestLoadRefusalSentences(t *testing.T) {
+	t.Parallel()
+	const file = "shared/testdata/load-refusals.json"
+	raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(file)))
+	testutil.MustNoErr(t, err, "read "+file)
+	var f map[string]string
+	testutil.MustNoErr(t, json.Unmarshal(raw, &f), "parse "+file)
+	for _, c := range []struct {
+		key string
+		err error
+	}{
+		{"load_of_zero", ErrLoadOfZero},
+		{"no_standard_pack", ErrNoStandardPack},
+	} {
+		if f[c.key] == "" {
+			t.Errorf("%s has no %s: nothing was checked", file, c.key)
+		} else if c.err.Error() != f[c.key] {
+			t.Errorf("Core refuses with %q; %s's %s is %q: change both, and every copy its about names",
+				c.err.Error(), file, c.key, f[c.key])
+		}
 	}
 }
 

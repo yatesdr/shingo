@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -35,23 +36,38 @@ func (c KanbanCheck) Err() error {
 	return fmt.Errorf("%s", strings.Join(c.Refusals, "; "))
 }
 
-// typesAllowedSomewhere is which carrier types some enabled child will accept, read
+// kanbanReads is every read the kanban rules take: *store.DB for the stored
+// state, store.KanbanTxReads for a caller's transaction (ValidateKanbanTx).
+type kanbanReads interface {
+	GetNode(id int64) (*domain.Node, error)
+	ListKanbanSlots(groupNodeID int64) ([]*domain.Node, error)
+	GetEffectiveBinTypes(nodeID int64) ([]*domain.BinType, error)
+	ListBinTypesForNode(nodeID int64) ([]*domain.BinType, error)
+	GetKanban(nodeID int64) (*store.Kanban, error)
+	ListDeclaredLevels(groupNodeID int64) ([]store.KanbanLevel, error)
+	ListBinTypes() ([]*domain.BinType, error)
+	ListLoaders() ([]loaders.Loader, error)
+	KanbansLevellingAFamilyOn(kanbanNodeID int64, types, supports []int64) ([]store.KanbanFamilyClash, error)
+}
+
+// typesAllowedSomewhere is which carrier types some enabled slot will accept, read
 // through the SAME predicate the resolver uses: an empty effective set means "no
 // restriction", so it accepts everything. Copying that rule rather than sharing it is
 // how a config screen ends up refusing what the floor would have allowed. Pins:
-// TestKanban_RefusesLevelNoChildAccepts, TestKanban_UnrestrictedChildAcceptsAnyLevel.
-func (s *NodeService) typesAllowedSomewhere(children []*domain.Node, levels []store.KanbanLevel) (map[int64]bool, error) {
+// TestKanban_RefusesLevelNoChildAccepts, TestKanban_UnrestrictedChildAcceptsAnyLevel,
+// TestKanban_ALaneKanbansLevelCheck.
+func typesAllowedSomewhere(r kanbanReads, slots []*domain.Node, levels []store.KanbanLevel) (map[int64]bool, error) {
 	allowed := map[int64]bool{}
-	for _, c := range children {
+	for _, c := range slots {
 		if !c.Enabled {
 			continue
 		}
-		bts, err := s.db.GetEffectiveBinTypes(c.ID)
+		bts, err := r.GetEffectiveBinTypes(c.ID)
 		if err != nil {
 			return nil, fmt.Errorf("read allowed bins at %s: %w", c.Name, err)
 		}
 		if len(bts) == 0 {
-			// Unrestricted: this child takes any carrier, so every declared type
+			// Unrestricted: this slot takes any carrier, so every declared type
 			// has a home and there is nothing left to check.
 			for _, l := range levels {
 				allowed[l.BinTypeID] = true
@@ -74,35 +90,27 @@ func (s *NodeService) typesAllowedSomewhere(children []*domain.Node, levels []st
 // blocks saves during a blip or, far worse, lets a save through on the strength
 // of a query that failed.
 func (s *NodeService) ValidateKanban(cfg KanbanConfig) (KanbanCheck, error) {
+	return validateKanban(s.db, cfg)
+}
+
+// ValidateKanbanTx is ValidateKanban with every read sent through tx, so a write
+// can ask the rules about the state it has made before it commits (the group
+// layout write's check). The same rules, the same words.
+// PIN: TestValidateKanbanTx_JudgesTheTransactionsLayout
+func (s *NodeService) ValidateKanbanTx(tx *sql.Tx, cfg KanbanConfig) (KanbanCheck, error) {
+	return validateKanban(store.KanbanReadsIn(tx), cfg)
+}
+
+func validateKanban(r kanbanReads, cfg KanbanConfig) (KanbanCheck, error) {
 	var chk KanbanCheck
 	refuse := func(f string, a ...any) { chk.Refusals = append(chk.Refusals, fmt.Sprintf(f, a...)) }
 	warn := func(f string, a ...any) { chk.Warnings = append(chk.Warnings, fmt.Sprintf(f, a...)) }
 
-	group, err := s.db.GetNode(cfg.GroupNodeID)
+	group, err := r.GetNode(cfg.GroupNodeID)
 	if err != nil {
 		return chk, fmt.Errorf("read group %d: %w", cfg.GroupNodeID, err)
 	}
 	groupName := group.Name
-
-	// ── Depth-1 ──────────────────────────────────────────────────────────────
-	// A level is held in direct positions, no lanes or nested groups: a level
-	// over buried carriers would change meaning with what is parked in front.
-	// A plain lane group with no levels and no station is no such number.
-	// PIN: TestKanbanSave_APlainGroupsOverflowIsAProperty
-	children, err := s.db.ListChildNodes(cfg.GroupNodeID)
-	if err != nil {
-		return chk, fmt.Errorf("read children of %s: %w", groupName, err)
-	}
-	var nested []string
-	for _, c := range children {
-		if c.IsSynthetic || c.NodeTypeCode == "LANE" {
-			nested = append(nested, c.Name)
-		}
-	}
-	if len(nested) > 0 && (len(cfg.Levels) > 0 || strings.TrimSpace(cfg.MaintenanceStation) != "") {
-		refuse("%s is not flat — %s %s a lane or a group of its own, and a kanban holds its level in direct positions only",
-			groupName, strings.Join(nested, ", "), plural(len(nested), "is", "are"))
-	}
 
 	// ── Supports need a station, or the orders run unseen ────────────────────
 	// projectOrder no-ops on a blank StationID, so a top-up minted without one
@@ -114,12 +122,18 @@ func (s *NodeService) ValidateKanban(cfg KanbanConfig) (KanbanCheck, error) {
 	}
 
 	// ── Sources ──────────────────────────────────────────────────────────────
-	if msg := s.sourceWarnings(cfg, groupName, refuse); msg != nil {
+	if msg := sourceWarnings(r, cfg, groupName, refuse); msg != nil {
 		chk.Warnings = append(chk.Warnings, msg...)
 	}
 
 	// ── Level rows ───────────────────────────────────────────────────────────
-	allowedSomewhere, err := s.typesAllowedSomewhere(children, cfg.Levels)
+	// A level may stand in a lane: the slots are the kanban's own positions and
+	// its lanes' slots.
+	slots, err := r.ListKanbanSlots(cfg.GroupNodeID)
+	if err != nil {
+		return chk, fmt.Errorf("read slots of %s: %w", groupName, err)
+	}
+	allowedSomewhere, err := typesAllowedSomewhere(r, slots, cfg.Levels)
 	if err != nil {
 		return chk, err
 	}
@@ -128,22 +142,22 @@ func (s *NodeService) ValidateKanban(cfg KanbanConfig) (KanbanCheck, error) {
 
 		// A declared level nothing can hold is a permanent, silent shortfall:
 		// the keeper would ask forever and every placement would be refused.
-		if len(children) > 0 && !allowedSomewhere[l.BinTypeID] {
+		if len(slots) > 0 && !allowedSomewhere[l.BinTypeID] {
 			refuse("%s is allowed at none of %s's enabled positions, so a level of it could never be held",
 				l.BinTypeCode, groupName)
 		}
 	}
 
-	if err := s.familyRefusal(cfg, refuse); err != nil {
+	if err := familyRefusal(r, cfg, refuse); err != nil {
 		return chk, err
 	}
 
 	// ── An unloader's outbound, and where its repayments can go ──────────────
-	feeding, err := s.unloadersSendingTo(groupName)
+	feeding, err := unloadersSendingTo(r, groupName)
 	if err != nil {
 		return chk, err
 	}
-	repay, err := s.repaymentWarnings(cfg, groupName, len(feeding) > 0)
+	repay, err := repaymentWarnings(r, cfg, groupName, len(feeding) > 0)
 	if err != nil {
 		return chk, err
 	}
@@ -155,7 +169,7 @@ func (s *NodeService) ValidateKanban(cfg KanbanConfig) (KanbanCheck, error) {
 	// so a position with no node_bin_types row keeps it blind.
 	var untyped []string
 	for _, sup := range cfg.Supports {
-		bts, err := s.db.ListBinTypesForNode(sup.ProcessNodeID)
+		bts, err := r.ListBinTypesForNode(sup.ProcessNodeID)
 		if err != nil {
 			return chk, fmt.Errorf("read allowed bins at %s: %w", sup.ProcessNodeName, err)
 		}
@@ -174,7 +188,7 @@ func (s *NodeService) ValidateKanban(cfg KanbanConfig) (KanbanCheck, error) {
 // sourceWarnings judges a kanban's sources: a source is not the kanban and is
 // listed once (refuse), and a lineside kanban's keeper never takes from another
 // kanban that has supports of its own, which is said here and never refused.
-func (s *NodeService) sourceWarnings(cfg KanbanConfig, groupName string, refuse func(string, ...any)) []string {
+func sourceWarnings(r kanbanReads, cfg KanbanConfig, groupName string, refuse func(string, ...any)) []string {
 	var warnings []string
 	seen := make(map[int64]bool, len(cfg.Sources))
 	for _, src := range cfg.Sources {
@@ -190,7 +204,7 @@ func (s *NodeService) sourceWarnings(cfg KanbanConfig, groupName string, refuse 
 		if len(cfg.Supports) == 0 {
 			continue
 		}
-		k, err := s.db.GetKanban(src.SourceNodeID)
+		k, err := r.GetKanban(src.SourceNodeID)
 		if err == nil && k != nil && k.HasSupports {
 			warnings = append(warnings, fmt.Sprintf("%s has supports of its own, so the keeper of %s never takes from it",
 				src.SourceNodeName, groupName))
@@ -200,8 +214,8 @@ func (s *NodeService) sourceWarnings(cfg KanbanConfig, groupName string, refuse 
 }
 
 // unloadersSendingTo names the live unloaders whose outbound is the group.
-func (s *NodeService) unloadersSendingTo(groupName string) ([]string, error) {
-	all, err := s.db.ListLoaders()
+func unloadersSendingTo(r kanbanReads, groupName string) ([]string, error) {
+	all, err := r.ListLoaders()
 	if err != nil {
 		return nil, fmt.Errorf("read loaders sending to %s: %w", groupName, err)
 	}
@@ -234,11 +248,11 @@ func (s *NodeService) unloadersSendingTo(groupName string) ([]string, error) {
 //     (a zone that only lends) has nothing to say.
 //
 // PIN: TestKanbanSave_WhatTheChooserCannotRepay
-func (s *NodeService) repaymentWarnings(cfg KanbanConfig, groupName string, feeding bool) ([]string, error) {
+func repaymentWarnings(r kanbanReads, cfg KanbanConfig, groupName string, feeding bool) ([]string, error) {
 	if len(cfg.Levels) == 0 {
 		return nil, nil
 	}
-	types, err := s.db.ListBinTypes()
+	types, err := r.ListBinTypes()
 	if err != nil {
 		return nil, fmt.Errorf("read bin types for %s: %w", groupName, err)
 	}
@@ -248,7 +262,7 @@ func (s *NodeService) repaymentWarnings(cfg KanbanConfig, groupName string, feed
 	}
 	sourceLevels := make([][]store.KanbanLevel, len(cfg.Sources))
 	for i, src := range cfg.Sources {
-		if sourceLevels[i], err = s.db.ListDeclaredLevels(src.SourceNodeID); err != nil {
+		if sourceLevels[i], err = r.ListDeclaredLevels(src.SourceNodeID); err != nil {
 			return nil, fmt.Errorf("read levels of source %s: %w", src.SourceNodeName, err)
 		}
 	}

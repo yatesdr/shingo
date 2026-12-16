@@ -275,7 +275,7 @@ func TestRegression_LinesideStagingPreventsFifoPoach(t *testing.T) {
 	}
 	order.HoldFromBirth(bin.ID)
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(order.ID, 1), "update wait index")
+	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(order.ID, 0, 1), "update wait index")
 	// Phase 3 of bin-transit-state moved the safety-net guard from
 	// node-based to claim-based; in production every dispatched order
 	// has a claimed bin. Mirror that here so the safety net actually
@@ -370,7 +370,7 @@ func TestOrderCompleted_LinesideStaging(t *testing.T) {
 	}
 	complexOrder.HoldFromBirth(binComplex.ID)
 	testutil.MustNoErr(t, db.CreateOrder(complexOrder), "create complex order")
-	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(complexOrder.ID, 1), "update wait index")
+	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(complexOrder.ID, 0, 1), "update wait index")
 	testdb.ClaimBinForTest(t, db, binComplex.ID, complexOrder.ID)
 	eng.handleOrderCompleted(OrderCompletedEvent{
 		OrderID: complexOrder.ID, EdgeUUID: complexOrder.EdgeUUID, StationID: complexOrder.StationUID,

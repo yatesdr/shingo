@@ -13,7 +13,7 @@ import (
 // idle_cancel_core_release_test.go: what the Edge's row reads after Core
 // releases a robot itself, and that the idle rule never sends that robot back.
 // Core tells the Edge nothing at a release (every append ends in
-// lifecycle.Release with no send, dispatch.appendSegment), so the row reads
+// lifecycle.Release with no send, dispatch.appendSegmentAndAdvance), so the row reads
 // what Core's last order.staged left: staged, with that wait's kind. Core
 // releases only a wait it owns (dispatch.coreOwnsWait,
 // TestHardReleaseIsScopedToCoreOwnedWaits), and its order.staged names that

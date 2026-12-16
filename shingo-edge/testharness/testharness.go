@@ -109,6 +109,7 @@ func WireEdge(t *testing.T, eng *engine.Engine, db *store.DB, stationID string) 
 	}
 	hb.OwnedFn = eng.OwnedDigests
 	hb.CoreSpeaksFeedsFn = eng.CoreSpeaksFeeds
+	hb.LogFn = eng.StationLogBeat
 	eng.SetHeartbeatBodyFunc(hb.HeartbeatBody)
 
 	edgeHandler := messaging.NewEdgeHandler(eng.OrderManager())

@@ -5,12 +5,15 @@ package www
 import (
 	"encoding/json"
 	"net/http"
+	"sync"
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/eventbus"
 	"shingo/protocol/testutil"
 
 	"shingocore/asks"
+	"shingocore/engine"
 	"shingocore/internal/testdb"
 )
 
@@ -21,14 +24,41 @@ import (
 // the lock's effect on sourcing is dispatch's (bin_hold_docker_test.go there).
 //
 //	LOAD (apiBinLoad)              → locked by 'hold', a timestamp set
-//	PUSH (AskBinPush door)         → unlocked
+//	PUSH (AskBinPush door)         → unlocked, announced
+//	LOAD again, CLEAR (AskBinClear door) → unlocked in the clear's write (UnlockHoldTx)
 //	LOAD again                     → locked again
-//	the loader save (apiUpdateLoader, hold off) → cleared (ClearHoldsForLoader)
+//	the loader save (apiUpdateLoader, hold off) → cleared (ClearHoldsForLoader), announced
+//
+// Announced: each unlock emits the bin's unlocked event, the one the
+// fulfillment scanner's trigger and the bins feed subscribe to, so a line
+// waiting for the cart and the station's tile hear at once.
 func TestBinHold_TheRideThroughTheDoors(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
 	sd := testdb.SetupStandardData(t, db)
 	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-HOLD-RIDE-1")
+
+	var evMu sync.Mutex
+	var unlocks []engine.BinUpdatedEvent
+	eventbus.SubscribeTyped(h.engine.EventBus(), func(evt eventbus.TypedEvent[engine.EventType, engine.BinUpdatedEvent]) {
+		if evt.Payload.BinID == bin.ID && evt.Payload.Action == engine.BinActionUnlocked {
+			evMu.Lock()
+			unlocks = append(unlocks, evt.Payload)
+			evMu.Unlock()
+		}
+	}, engine.EventBinUpdated)
+	announced := func(step string, want int) {
+		t.Helper()
+		evMu.Lock()
+		defer evMu.Unlock()
+		if len(unlocks) != want {
+			t.Fatalf("after %s: %d unlocked events for the bin, want %d: the scanner and the bins feed hear nothing", step, len(unlocks), want)
+		}
+		if ev := unlocks[want-1]; ev.NodeID != sd.StorageNode.ID || ev.PayloadCode != sd.Payload.Code {
+			t.Fatalf("after %s: the event names node %d and payload %q, want the window %d and %q",
+				step, ev.NodeID, ev.PayloadCode, sd.StorageNode.ID, sd.Payload.Code)
+		}
+	}
 
 	// The loader and its home at the window, through the real doors.
 	var created struct {
@@ -86,6 +116,22 @@ func TestBinHold_TheRideThroughTheDoors(t *testing.T) {
 	if got, _ := locked(); got {
 		t.Fatal("after PUSH the cart is still locked, want unlocked")
 	}
+	announced("PUSH", 1)
+
+	// THE CLEAR RELEASES. A held cart cleared at the station is empty and for
+	// reuse: the hold leaves with the manifest, in the clear's own write.
+	load()
+	if got, by := locked(); !got || by != "hold" {
+		t.Fatalf("after the LOAD before CLEAR the cart is locked=%v by %q, want locked by hold", got, by)
+	}
+	raw, err := json.Marshal(protocol.BinClearRequest{NodeName: sd.StorageNode.Name, BinID: bin.ID})
+	testutil.MustNoErr(t, err, "marshal clear")
+	if res := doors.AskBinClear("", raw); res.Status != http.StatusOK {
+		t.Fatalf("CLEAR: %d %s", res.Status, res.Sentence)
+	}
+	if got, by := locked(); got {
+		t.Fatalf("after CLEAR the cart is still locked by %q, want unlocked: a cleared cart must not sit unsourced", by)
+	}
 
 	// THE LOADER SAVE CLEARS. LOAD again to hold the cart, then the toggle
 	// goes off through the update door: everything the loader holds is
@@ -100,4 +146,5 @@ func TestBinHold_TheRideThroughTheDoors(t *testing.T) {
 	if got, _ := locked(); got {
 		t.Fatal("after the hold went off the cart is still locked, want cleared")
 	}
+	announced("the hold went off", 2)
 }

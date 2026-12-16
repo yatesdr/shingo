@@ -17,9 +17,9 @@ import (
 	"shingocore/store/nodes"
 )
 
-// kanban_layer_wants_docker_test.go — a level's wanted heights ride
-// the level's own save and go with the level's remove (the Nodes page's
-// kanban section). A height is wanted only of a type that states its
+// kanban_layer_wants_docker_test.go — a level's wanted heights ride the
+// level's line in the card's one save (POST /api/nodes/kanban/save) and go
+// with the level's remove. A height is wanted only of a type that states its
 // totes per layer, and 0 layers is the tops & bottoms row.
 
 // layerWantsOf reads a group's wanted heights through the editor's GET, as
@@ -59,11 +59,12 @@ func TestKanbanLevel_LayerWants(t *testing.T) {
 	testutil.MustNoErr(t, err, "the tote types")
 
 	saveLevel := func(binTypeID int64, want int, layerWants any) int {
-		body := map[string]any{"group_node_id": grpID, "bin_type_id": binTypeID, "want": want}
+		line := map[string]any{"bin_type_id": binTypeID, "want": want}
 		if layerWants != nil {
-			body["layer_wants"] = layerWants
+			line["layer_wants"] = layerWants
 		}
-		rec := postJSON(t, h.apiKanbanLevelSet, "/api/nodes/kanban/level", body)
+		rec := postJSON(t, h.apiKanbanSave, "/api/nodes/kanban/save", map[string]any{
+			"group_node_id": grpID, "was_supports": []int64{}, "levels": []map[string]any{line}})
 		if rec.Code != http.StatusOK && rec.Code != http.StatusBadRequest && rec.Code != http.StatusConflict {
 			t.Fatalf("level save: status %d; body=%s", rec.Code, rec.Body.String())
 		}
@@ -118,8 +119,8 @@ func TestKanbanLevel_LayerWants(t *testing.T) {
 
 	saveLevel(tote, 4, []map[string]int{{"layers": 3, "want": 2}})
 	saveLevel(small, 1, []map[string]int{{"layers": 1, "want": 1}})
-	rec := postJSON(t, h.apiKanbanLevelRemove, "/api/nodes/kanban/level/remove",
-		map[string]any{"group_node_id": grpID, "bin_type_id": tote})
+	rec := postJSON(t, h.apiKanbanSave, "/api/nodes/kanban/save",
+		map[string]any{"group_node_id": grpID, "was_supports": []int64{}, "remove_levels": []int64{tote}})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("level remove: status %d; body=%s", rec.Code, rec.Body.String())
 	}

@@ -1,5 +1,3 @@
-import { postAction } from './operator-util.js';
-
 const keypadModal = document.getElementById('keypad-modal');
 const keypadDisplay = document.getElementById('keypad-display');
 const keypadTitle = document.getElementById('keypad-title');
@@ -78,11 +76,7 @@ document.getElementById('keypad-ok').addEventListener('click', async () => {
     const nodeID = keypadState.nodeID;
     const cb = onKeypadOk;
     closeKeypad();
-    if (cb) {
-        await cb(nodeID, qty);
-    } else {
-        await postAction('/api/process-nodes/' + nodeID + '/release-partial', { qty });
-    }
+    if (cb) await cb(nodeID, qty);
 });
 
 keypadModal.addEventListener('click', evt => {

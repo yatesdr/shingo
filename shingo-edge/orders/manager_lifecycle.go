@@ -25,7 +25,7 @@ import (
 // person, for Core's bin audit; "" is a system path, which Core records as
 // "system". The disposition's path is ReleaseOrderWithDisposition.
 func (m *Manager) ReleaseOrder(orderID int64, remainingUOP *int, calledBy string, stationWait *int) error {
-	return m.ReleaseOrderWithDisposition(orderID, remainingUOP, nil, calledBy, stationWait, nil)
+	return m.ReleaseOrderWithDisposition(orderID, remainingUOP, nil, calledBy, stationWait)
 }
 
 // ReleaseOrderWithDisposition sends a release carrying the wire disposition
@@ -33,11 +33,10 @@ func (m *Manager) ReleaseOrder(orderID int64, remainingUOP *int, calledBy string
 // screen's suggested ones, for Core's override audit) beside RemainingUOP,
 // which Core's manifest sync reads; disposition may be nil. stationWait is the
 // echo (protocol.OrderRelease.StationWait), the station wait the release is
-// for. fence is the count's stream fence (protocol.OrderRelease.AsOf); nil for
-// a release that declares no count or has no bound carrier, and Core then bumps
-// the generation at the release. The outbox row and the intent's sent_at are
-// written in one transaction.
-func (m *Manager) ReleaseOrderWithDisposition(orderID int64, remainingUOP *int, disposition *protocol.UOPDisposition, calledBy string, stationWait *int, fence *protocol.ReleaseFence) error {
+// for. It carries no stream fence (protocol.OrderRelease.AsOf): Core applies a
+// count at the RELEASE row the disposition names (LogEra, LogID). The outbox
+// row and the intent's sent_at are written in one transaction.
+func (m *Manager) ReleaseOrderWithDisposition(orderID int64, remainingUOP *int, disposition *protocol.UOPDisposition, calledBy string, stationWait *int) error {
 	order, err := m.db.GetOrder(orderID)
 	if err != nil {
 		return fmt.Errorf("get order: %w", err)
@@ -54,7 +53,9 @@ func (m *Manager) ReleaseOrderWithDisposition(orderID int64, remainingUOP *int, 
 		Disposition:  disposition,
 		CalledBy:     calledBy,
 		StationWait:  stationWait,
-		AsOf:         fence,
+		// This Edge keeps a release Core holds while the fleet settles it
+		// (HoldRelease) and answers its hand-back (AnswerReleaseRefusal).
+		HoldUnsettled: true,
 	})
 	if err != nil {
 		return fmt.Errorf("enqueue release: %w", err)
@@ -67,7 +68,7 @@ func (m *Manager) ReleaseOrderWithDisposition(orderID int64, remainingUOP *int, 
 		if _, err := store.EnqueueOutboxIn(tx, data, env.Type); err != nil {
 			return err
 		}
-		return orders.MarkReleaseIntentSent(tx, orderID, time.Now().UTC().Format(time.RFC3339Nano))
+		return orders.MarkReleaseIntentSent(tx, orderID, time.Now().UTC().Format(time.RFC3339Nano), env.ID)
 	}); err != nil {
 		return fmt.Errorf("enqueue release: %w", err)
 	}
@@ -219,14 +220,6 @@ func (m *Manager) CancelOrder(orderID int64) error {
 // the cancel. It is also the row's end detail, so the HMI shows it.
 func (m *Manager) CancelOrderWithReason(orderID int64, reason string) error {
 	return m.AskCancel(orderID, CancelAsk{Reason: reason})
-}
-
-// CancelOrderAsEdge is CancelOrderWithReason for a cancel the Edge decided
-// itself, not a person at it: the cancel carries protocol.CancelActorEdge, so
-// Core files it abandoned rather than an operator's. An older Core ignores
-// the field.
-func (m *Manager) CancelOrderAsEdge(orderID int64, reason string) error {
-	return m.AskCancel(orderID, CancelAsk{Reason: reason, Actor: protocol.CancelActorEdge})
 }
 
 // cancelOrder is the one door's body for an order with no versioned word of
@@ -414,11 +407,21 @@ func (m *Manager) ConfirmDelivery(orderID int64, finalCount int64) error {
 // is cleared and detail written for the chip (domain.StationNodeView's
 // LastReleaseError). A versioned order's tap wrote no status, so that is all;
 // a version-0 order, at in_transit since the tap, is forced back to staged.
-// The caller has judged the rollback right, from Core's error code.
-func (m *Manager) RollbackForRetry(orderUUID, detail string) error {
+// The caller has judged the rollback right, from Core's error code. As
+// AnswerReleaseRefusal, it answers the release out only when corID, the
+// reply's correlation id, names that release's envelope (release.Intent.Env):
+// a redelivered refusal of the release before a second press changes nothing.
+// PIN: TestRunTwice_EveryInboundKey ("manifest_sync_failed to the release
+// out, then a second press")
+func (m *Manager) RollbackForRetry(corID, orderUUID, detail string) error {
 	order, err := m.db.GetOrderByUUID(orderUUID)
 	if err != nil {
 		return fmt.Errorf("get order %s: %w", orderUUID, err)
+	}
+	if in, _ := release.DecodeIntent(order.ReleaseIntent); in != nil && in.Env != "" && corID != "" && corID != in.Env {
+		m.DebugLog.Log("manifest refusal for order %s answers %s, not the release out (%s): ignored",
+			orderUUID, corID, in.Env)
+		return nil
 	}
 	m.clearIntentForRejection(order.ID, detail)
 	if versioned(order) {
@@ -445,25 +448,92 @@ func (m *Manager) RollbackReleaseRejection(orderUUID, coreDetail string) error {
 	if err != nil {
 		return fmt.Errorf("get order %s: %w", orderUUID, err)
 	}
+	return m.rollbackRelease(order, releaseRejectionDetail(order, coreDetail))
+}
+
+// rollbackRelease is RollbackReleaseRejection on the order in hand, with the
+// chip's sentence.
+func (m *Manager) rollbackRelease(order *orders.Order, sentence string) error {
 	if versioned(order) {
 		// The rejection keys on the sent intent: the tap wrote no status.
 		in, derr := release.DecodeIntent(order.ReleaseIntent)
 		if derr != nil || in == nil || !in.Sent() {
-			m.DebugLog.Log("release rejection ignored for order %s (no release sent)", orderUUID)
+			m.DebugLog.Log("release rejection ignored for order %s (no release sent)", order.UUID)
 			return nil
 		}
-		m.clearIntentForRejection(order.ID, releaseRejectionDetail(order, coreDetail))
+		m.clearIntentForRejection(order.ID, sentence)
 		m.emitter.EmitOrderTouched(order.ID, order.UUID, order.ProcessNodeID)
 		return nil
 	}
 	if order.Status != StatusInTransit {
-		m.DebugLog.Log("release rejection ignored for order %s (status=%s, not in_transit)", orderUUID, order.Status)
+		m.DebugLog.Log("release rejection ignored for order %s (status=%s, not in_transit)", order.UUID, order.Status)
 		return nil
 	}
-	detail := releaseRejectionDetail(order, coreDetail)
-	m.clearIntentForRejection(order.ID, detail)
+	m.clearIntentForRejection(order.ID, sentence)
 	m.lifecycle.debug = m.DebugLog
-	return m.lifecycle.ForceTransition(order.ID, StatusStaged, detail)
+	return m.lifecycle.ForceTransition(order.ID, StatusStaged, sentence)
+}
+
+// AnswerReleaseRefusal takes Core's invalid_state for an order, which answers
+// the release this station has out only when corID, the reply's correlation
+// id, names that release's envelope (release.Intent.Env): a refusal of an
+// earlier release, or of another message, changes nothing. A reply with no
+// correlation id, or a release sent before the envelope was recorded, is
+// answered as before (RollbackReleaseRejection). A release Core held while it
+// settled (release.Intent.Unsettled) was handed back: rolled back the same way,
+// with HandedBack's sentence and a history row.
+// PIN: TestVersionedRelease_CoreHoldsAnUnsettledRelease
+func (m *Manager) AnswerReleaseRefusal(corID, orderUUID, coreDetail string) error {
+	order, err := m.db.GetOrderByUUID(orderUUID)
+	if err != nil {
+		return fmt.Errorf("get order %s: %w", orderUUID, err)
+	}
+	in, _ := release.DecodeIntent(order.ReleaseIntent)
+	if in != nil && in.Env != "" && corID != "" && corID != in.Env {
+		m.DebugLog.Log("release refusal for order %s answers %s, not the release out (%s): ignored",
+			orderUUID, corID, in.Env)
+		return nil
+	}
+	if in == nil || !in.Sent() || !in.Unsettled {
+		return m.rollbackRelease(order, releaseRejectionDetail(order, coreDetail))
+	}
+	sentence := release.HandedBack(coreDetail)
+	if err := m.db.InsertOrderHistory(order.ID, string(order.Status), string(order.Status), sentence); err != nil {
+		log.Printf("orders: history for the hand-back of order %d: %v", order.ID, err)
+	}
+	return m.rollbackRelease(order, sentence)
+}
+
+// HoldRelease takes Core's word that it holds this station's sent release
+// while it asks the fleet whether it took the segment (protocol.WaitKindSettle).
+// The release stays out, marked unsettled (release.Intent.Unsettled), and the
+// leg's point stays the station wait it was sent for. corID is the reply's
+// correlation id: one naming another envelope than the release out is not
+// this release's. It reports whether a release was marked.
+// PIN: TestVersionedRelease_CoreHoldsAnUnsettledRelease
+func (m *Manager) HoldRelease(corID, orderUUID string) (bool, error) {
+	order, err := m.db.GetOrderByUUID(orderUUID)
+	if err != nil {
+		return false, fmt.Errorf("get order %s: %w", orderUUID, err)
+	}
+	in, derr := release.DecodeIntent(order.ReleaseIntent)
+	if derr != nil || in == nil || !in.Sent() || (corID != "" && in.Env != "" && corID != in.Env) {
+		m.DebugLog.Log("release hold ignored for order %s (no release out that it answers)", orderUUID)
+		return false, nil
+	}
+	if in.Unsettled {
+		return true, nil
+	}
+	marked, err := m.db.MarkReleaseIntentUnsettled(order.ID, in.SentAt)
+	if err != nil || !marked {
+		return false, err
+	}
+	if err := m.db.InsertOrderHistory(order.ID, string(order.Status), string(order.Status),
+		"Core holds the release until the robot system says whether it took it"); err != nil {
+		log.Printf("orders: history for the hold of order %d: %v", order.ID, err)
+	}
+	m.emitter.EmitOrderTouched(order.ID, order.UUID, order.ProcessNodeID)
+	return true, nil
 }
 
 // releaseRejectionDetail builds the chip's sentence for a refused release
@@ -519,6 +589,13 @@ func (m *Manager) clearIntentForRejection(orderID int64, sentence string) {
 // board's chip reads the sentence from orders.release_held, which the engine
 // writes beside it.
 func (m *Manager) NoteReleaseHeld(orderID int64, sentence string) error {
+	return m.NoteRelease(orderID, sentence)
+}
+
+// NoteRelease records a sentence about the order's release in its history, as
+// an order_history row with no status change: a hold (NoteReleaseHeld), or a
+// count its release did not apply (the engine's release commit).
+func (m *Manager) NoteRelease(orderID int64, sentence string) error {
 	order, err := m.db.GetOrder(orderID)
 	if err != nil {
 		return fmt.Errorf("get order %d: %w", orderID, err)

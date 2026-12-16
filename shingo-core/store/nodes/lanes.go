@@ -12,11 +12,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// ListLaneSlots returns all child nodes of a lane, ordered by depth (ascending).
+// ListLaneSlots returns all child nodes of a lane, ordered by depth (ascending),
+// a tie by id: the order is the code's, not the table's, so a reorder built
+// from it is the same on every database.
+// PIN: TestListLaneSlots_TwoChildrenAtOneDepth
 func ListLaneSlots(db *sql.DB, laneID int64) ([]*Node, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s %s
 		WHERE n.parent_id=$1
-		ORDER BY COALESCE(n.depth, 0) ASC`, SelectCols, FromClause), laneID)
+		ORDER BY COALESCE(n.depth, 0) ASC, n.id ASC`, SelectCols, FromClause), laneID)
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +86,22 @@ func IsSlotAccessible(db *sql.DB, slotNodeID int64) (bool, error) {
 	return len(blockers) == 0, nil
 }
 
+// IsSlotInTurn reports whether every cart in front of the slot is being
+// collected by a sent order (helpers.InTurnSQL), one statement. A reachable
+// slot is in turn. It is the finders' question, never the entry's: a robot is
+// let into the lane on IsSlotAccessible's answer alone. An unreadable slot
+// returns false with the error, the answer that plans no wait on a cart
+// nobody could read.
+// PIN: TestInTurn_ACartBehindCartsBeingCollectedIsInTurn
+func IsSlotInTurn(db *sql.DB, slotNodeID int64) (bool, error) {
+	var in bool
+	if err := db.QueryRow(fmt.Sprintf(`SELECT %s FROM nodes n WHERE n.id = $1`, helpers.InTurnSQL("n")),
+		slotNodeID).Scan(&in); err != nil {
+		return false, err
+	}
+	return in, nil
+}
+
 // FindStoreSlotInLane finds the deepest slot in a lane a store may put a bin on,
 // for back-to-front packing: takeable (SlotTakeableSQL, so two stores pack into
 // distinct slots), reachable from the mouth, and not in front of a bin a live
@@ -124,7 +143,9 @@ func FindStoreSlotInLaneExcluding(db *sql.DB, laneID, excludeOrderID int64) (*No
 // (rare, watchable, self-clearing); both try the next lane, so it changes
 // reporting, not control flow. Callers match it with errors.Is. Its text names
 // every arm of helpers.ComingForBinSQL, so a reader who meets an unclaimed bin
-// does not go looking for a claim.
+// does not go looking for a claim. A committed requester's guard,
+// helpers.ComingForBinCommittedSQL, has no soft-hold arm: for it the text's last
+// clause is never the reason.
 // PIN: TestErrLaneClosedByClaim_NamesEveryArm
 var ErrLaneClosedByClaim = errors.New(
 	"lane closed to stores: an order is coming for a bin deeper in this lane (claimed, aimed at by an order that lifts it there, or soft-held by a demand that dug for it)")
@@ -178,9 +199,8 @@ func findStoreSlot(db *sql.DB, laneID, excludeOrderID int64, guard bool) (*Node,
 		  -- somewhere for its robots to stand. NO PLANT SPEC IN THIS REPO CARRIES
 		  -- A PER-LANE gate_point ANY MORE: the waiting spots moved to the group
 		  -- (wait_points on the NGRP — plants/master.yaml [demo] lists fifteen
-		  -- for SYN_MARKET), and the per-lane key survives in Go only as the
-		  -- documented legacy fallback that still wins the resolution where a
-		  -- human sets it through the API. Springfield and Hopkinsville were
+		  -- for SYN_MARKET), and the per-lane key is read by nothing now
+		  -- (migration v214 deleted its rows). Springfield and Hopkinsville were
 		  -- queried on 2026-08-31 (WALL) and carry zero lane_gate_point rows. So
 		  -- the demo loop IS gated today, by the group key rather than the lane one;
 		  -- the two real plants are not gated at all.
@@ -472,8 +492,7 @@ type SlotTake struct {
 // if nodeID is not a direct child slot of a lane: a lane is a LANE-class node
 // whose direct children are its depth-ordered slots, so the walk is one hop.
 // Group-direct nodes, staging and a lane node itself return (nil, nil) and take
-// no mouth exclusion. AuditLaneGeometry flags single-file geometry this walk
-// cannot see.
+// no mouth exclusion.
 func LaneForNode(db *sql.DB, nodeID int64) (*Node, error) {
 	n, err := Get(db, nodeID)
 	if err != nil {
@@ -534,115 +553,6 @@ func GroupOf(db *sql.DB, nodeID int64) (*Node, error) {
 		return nil, nil
 	}
 	return n, err
-}
-
-// AuditLaneGeometry returns warnings about single-file lane geometry that
-// LaneForNode's one-hop walk cannot see, so a misconfigured scene is loud at
-// boot rather than silently ungated. Two smells: a real node with a depth other
-// than 1 under a parent that is not a LANE, tiered like a lane slot but with no
-// mouth exclusion (depth 1 is a flat position, plantspec's rule, and every node
-// write keeps a depth directly under a group at 1, flattenOffLaneSQL); and a
-// LANE nested directly under a LANE, whose slots the walk does not reach. It
-// changes nothing, and an empty result means the scene is fully walkable. The
-// boot logs each line.
-func AuditLaneGeometry(db *sql.DB) ([]string, error) {
-	var warnings []string
-
-	tiered, err := db.Query(`
-		SELECT n.name, COALESCE(pnt.code, ''), pn.name
-		FROM nodes n
-		JOIN nodes pn ON pn.id = n.parent_id
-		LEFT JOIN node_types pnt ON pnt.id = pn.node_type_id
-		WHERE n.depth IS NOT NULL AND n.depth IS DISTINCT FROM 1
-		  AND n.is_synthetic = false
-		  AND COALESCE(pnt.code, '') <> $1
-		ORDER BY n.name`, protocol.NodeClassLANE)
-	if err != nil {
-		return nil, fmt.Errorf("audit lane geometry (tiered non-lane children): %w", err)
-	}
-	defer tiered.Close()
-	for tiered.Next() {
-		var name, parentClass, parentName string
-		if err := tiered.Scan(&name, &parentClass, &parentName); err != nil {
-			return nil, err
-		}
-		warnings = append(warnings, fmt.Sprintf(
-			"node %q has a depth but its parent %q is %s, not a LANE — single-file geometry the mouth gate cannot see",
-			name, parentName, classOrUntyped(parentClass)))
-	}
-	if err := tiered.Err(); err != nil {
-		return nil, err
-	}
-
-	nested, err := db.Query(`
-		SELECT n.name, pn.name
-		FROM nodes n
-		JOIN node_types nt ON nt.id = n.node_type_id
-		JOIN nodes pn ON pn.id = n.parent_id
-		JOIN node_types pnt ON pnt.id = pn.node_type_id
-		WHERE nt.code = $1 AND pnt.code = $1
-		ORDER BY n.name`, protocol.NodeClassLANE)
-	if err != nil {
-		return nil, fmt.Errorf("audit lane geometry (nested lanes): %w", err)
-	}
-	defer nested.Close()
-	for nested.Next() {
-		var name, parentName string
-		if err := nested.Scan(&name, &parentName); err != nil {
-			return nil, err
-		}
-		warnings = append(warnings, fmt.Sprintf(
-			"lane %q is nested under lane %q — the one-hop walk cannot reach its slots",
-			name, parentName))
-	}
-	return warnings, nested.Err()
-}
-
-// AuditLaneDepths returns boot warnings about lane children that hold a bin but
-// have no depth. Nothing in the runtime path forbids one: plantspec refuses a
-// spec'd slot's depth <= 0 (plantspec.Plant.Validate), but a scene can be edited
-// outside the spec. Reachability ignores a depth-less sibling
-// (helpers.LaneBlockerPredicate), so such a bin stands in a lane and nothing
-// treats it as in the way; this makes that geometry loud. It filters neither
-// is_synthetic nor enabled, as the reachability predicate filters neither, so
-// it has the same reach as what it audits. It changes nothing, and the boot
-// logs each line.
-func AuditLaneDepths(db *sql.DB) ([]string, error) {
-	rows, err := db.Query(`
-		SELECT n.name, ln.name, COUNT(b.id)
-		FROM nodes n
-		JOIN nodes ln ON ln.id = n.parent_id
-		JOIN node_types lnt ON lnt.id = ln.node_type_id
-		JOIN bins b ON b.node_id = n.id
-		WHERE lnt.code = $1
-		  AND n.depth IS NULL
-		GROUP BY n.name, ln.name
-		ORDER BY n.name`, protocol.NodeClassLANE)
-	if err != nil {
-		return nil, fmt.Errorf("audit lane depths: %w", err)
-	}
-	defer rows.Close()
-
-	var warnings []string
-	for rows.Next() {
-		var name, laneName string
-		var count int
-		if err := rows.Scan(&name, &laneName, &count); err != nil {
-			return nil, err
-		}
-		warnings = append(warnings, fmt.Sprintf(
-			"node %q in lane %q holds %d bin(s) but has NO depth — reachability ignores depth-less siblings, "+
-				"so nothing in that lane will ever treat those bins as being in the way",
-			name, laneName, count))
-	}
-	return warnings, rows.Err()
-}
-
-func classOrUntyped(code string) string {
-	if code == "" {
-		return "untyped"
-	}
-	return code
 }
 
 // CountBinsInLane counts total bins across all slots in a lane.

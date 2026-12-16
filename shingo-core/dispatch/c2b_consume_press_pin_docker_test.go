@@ -48,7 +48,7 @@ func TestC2bPin_ANoPayloadDropOfAnEmptyIsNotFencedByTheOrdersPayload(t *testing.
 				other := &payloads.Payload{Code: prefix + "-OTHER"}
 				testutil.MustNoErr(t, db.CreatePayload(other), "the other payload")
 				for _, n := range append(shuffle, lane) {
-					testutil.MustNoErr(t, db.SetNodePayloads(n.ID, []int64{other.ID}), "the group's children declare it")
+					testutil.MustNoErr(t, db.AssignPayloadToNode(n.ID, other.ID), "the group's children declare it")
 				}
 			}
 			press, market := lineNode(t, db, prefix+"-PRESS"), lineNode(t, db, prefix+"-MARKET")

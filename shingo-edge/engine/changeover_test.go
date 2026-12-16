@@ -73,7 +73,7 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 
 	// Ensure runtime exists with from-claim active
 	db.EnsureProcessNodeRuntime(nodeID)
-	db.SetProcessNodeRuntime(nodeID, &fromClaimID, 50)
+	seatClaimCount(db, nodeID, &fromClaimID, 50)
 
 	return
 }
@@ -152,7 +152,7 @@ func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMo
 	testutil.MustNoErr(t, err, "upsert to claim")
 
 	db.EnsureProcessNodeRuntime(nodeID)
-	db.SetProcessNodeRuntime(nodeID, &fromClaimID, 50)
+	seatClaimCount(db, nodeID, &fromClaimID, 50)
 
 	return
 }
@@ -187,8 +187,8 @@ func startChangeover(t *testing.T, eng *Engine, db *store.DB, processID, toStyle
 //
 // order.delivered binds nothing, so these helpers drive Core's landing at the
 // node the order's bin came to rest at (transit.bin_landed, written in the
-// arrival's own transaction, so it reaches the Edge first), then the delivered
-// with LandingSent, which only checks.
+// arrival's own transaction, so it reaches the Edge first), then the delivered,
+// which only checks.
 func emitOrderCompleted(eng *Engine, orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID *int64) {
 	zero := 0
 	emitOrderCompletedWithEnvelopeUOP(eng, orderID, orderUUID, orderType, processNodeID, &zero)
@@ -593,7 +593,7 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 	if task.Situation != "evacuate" {
 		t.Fatalf("expected situation=evacuate, got %s", task.Situation)
 	}
-	// One order, the tool change's leg (toolingPositionAction), under the
+	// One order, the tool change's trip (planClearingAction), under the
 	// supply pointer: it clears the node, fetches the new carrier and holds it at
 	// staging for Tooling done, then sets it down.
 	if task.NextMaterialOrderID == nil {
@@ -1642,8 +1642,8 @@ func TestSequentialReuseSkip_LeavesPressIndexAlone(t *testing.T) {
 	for _, d := range ApplySequentialReuseShortcut(diffs, sameCarrier, nil) {
 		if d.Situation != SituationSwap {
 			t.Errorf("press-index position %s was rewritten to %q by the SEQUENTIAL shortcut. HK runs "+
-				"this mode; its own reuse pass is ApplyReuseCompatibleBinsShortcut and it must stay "+
-				"the only thing that touches it.", d.CoreNodeName, d.Situation)
+				"this mode, and no reuse pass touches it: a press-index position keeping its part is "+
+				"planned Unchanged by domain.ChangeoverSituation.", d.CoreNodeName, d.Situation)
 		}
 	}
 }

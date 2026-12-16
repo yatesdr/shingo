@@ -21,13 +21,16 @@ func (e *Engine) wireEventHandlers() {
 		e.orderMgr.OnCancelledMessage = e.onCancelledMessage
 	}
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, CounterDeltaEvent]) {
-		e.hourlyTracker.HandleDelta(evt.Payload)
-		e.handleCounterDelta(evt.Payload)
+		if !evt.Payload.Counted {
+			e.countTickEvent(evt.Payload)
+		}
 		e.stationHealth.onProductionStroke(evt.Payload.ProcessID, evt.Payload.Delta)
 	}, EventCounterDelta)
 
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, LineCounterDeltaEvent]) {
-		e.handleLineCounterDelta(evt.Payload)
+		if !evt.Payload.Counted {
+			e.handleLineCounterDelta(evt.Payload)
+		}
 		e.stationHealth.onStationClick(evt.Payload.CounterID, evt.Payload.ProcessID, evt.Payload.Delta)
 	}, EventLineCounterDelta)
 

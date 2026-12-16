@@ -188,7 +188,6 @@ func TestC2bPin_ARefusedGatedOrderWhosePickupMovesLaneIsSentWithOneWait(t *testi
 	testdb.MarkGroup(t, db, groupID)
 	laneB := &nodes.Node{Name: "C2BP4B-LANE", IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: &groupID}
 	testutil.MustNoErr(t, db.CreateNode(laneB), "create lane B")
-	testutil.MustNoErr(t, db.SetNodeProperty(laneB.ID, PropLaneGatePoint, "C2BP4B-WAIT"), "gate lane B")
 	d0 := 0
 	b := &nodes.Node{Name: "C2BP4B-S0", Enabled: true, ParentID: &laneB.ID, Depth: &d0}
 	testutil.MustNoErr(t, db.CreateNode(b), "create lane B's slot")

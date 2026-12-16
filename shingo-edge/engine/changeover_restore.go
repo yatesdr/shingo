@@ -82,9 +82,9 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 	}
 
 	// The new cart's order at staging_requested, the state START leaves a node
-	// in with its legs out (planSwapAction, planAddAction, the tooling
-	// decorator), ends as START means it (startLegEnded): confirmed, the claim
-	// advances and the node is released, as applyChangeoverRelease does live.
+	// in with its legs out (planSwapAction, planAddAction, planClearingAction),
+	// ends as START means it (startLegEnded): confirmed, the claim advances and
+	// the node is released, as applyChangeoverRelease does live.
 	// PIN: TestRestore_AnEndedStartLegReadsAsStartMeansIt
 	if task.NextMaterialOrderID != nil && task.State == domain.NodeTaskStagingRequested {
 		if order, err := e.db.GetOrder(*task.NextMaterialOrderID); err == nil && orders.IsTerminal(order.Status) {

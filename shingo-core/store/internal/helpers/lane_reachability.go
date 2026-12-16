@@ -3,6 +3,7 @@ package helpers
 import (
 	"fmt"
 
+	"shingo/protocol"
 	"shingocore/store/reservations"
 )
 
@@ -15,7 +16,7 @@ import (
 // ShallowerInSameLane settles three choices: the sibling scope is correlated
 // (the target's parent_id, not a lane parameter); self-exclusion is explicit, so
 // widening `<` to `<=` stays correct; a NULL depth on either side is in front of
-// nothing (nodes.AuditLaneDepths reports such slots at boot).
+// nothing (a physical slot always has one: v215's nodes_parented_has_depth).
 
 // ShallowerInSameLane is the geometry alone: `shallow` sits strictly in front of
 // `deep` in the same lane, with no occupancy term. Both arguments name `nodes`
@@ -107,6 +108,59 @@ func BuriedSQL(target string) string {
 	return fmt.Sprintf("EXISTS (\n\t\t\t%s\n\t\t  )", laneBlockerScan(target))
 }
 
+// InTurnSQL is the predicate beside reachability: true iff the slot at alias
+// `target` is IN TURN, every cart in front of it being collected: hard-claimed
+// by a live order sent to the fleet whose pickup of that cart, at that slot,
+// is with the fleet (PickupWithFleetSQL) or waits only on the order's own wait
+// at this lane's spot (WaitsOnlyAtLaneSQL). A claimant held at a station, or
+// behind any other wait, is not collecting the cart. A reachable slot is in
+// turn. The finders ask it: a pull may claim an in-turn cart and its robot is
+// sent to wait at the lane's waiting spot. It decides no entry: reachability is
+// still the only question asked before a robot is let into the lane (dispatch's
+// admit). Like ReachableSQL it reads only the target's own node columns.
+// PIN: TestInTurn_ACartBehindCartsBeingCollectedIsInTurn
+func InTurnSQL(target string) string {
+	return fmt.Sprintf(`NOT EXISTS (
+			SELECT 1 FROM nodes turn_front
+			  JOIN bins turn_bin ON turn_bin.node_id = turn_front.id
+			 WHERE %[1]s
+			   AND NOT EXISTS (SELECT 1 FROM orders turn_holder
+			                     JOIN order_bins turn_aim ON turn_aim.order_id = turn_holder.id
+			                                             AND turn_aim.bin_id = turn_bin.id
+			                    WHERE turn_holder.id = turn_bin.claimed_by
+			                      AND turn_holder.status NOT IN (%[2]s)
+			                      AND NOT (%[3]s)
+			                      AND %[4]s = turn_front.name
+			                      AND %[5]s)
+		  )`, ShallowerInSameLane("turn_front", target), protocol.TerminalStatusSQLList(),
+		AwaitingFleetSQL("turn_holder"), StepNodeSQL("turn_holder", "turn_aim.pick_step"),
+		"("+PickupWithFleetSQL("turn_holder", "turn_aim.pick_step")+" OR "+
+			WaitsOnlyAtLaneSQL("turn_holder", "turn_aim.pick_step", "turn_front.parent_id")+")")
+}
+
+// PickupWithFleetSQL is true iff the step at plan position `step` of the order
+// at alias `o` is already with the fleet: no wait it has not passed stands
+// before it, so the waits ahead of the step number at most its wait_index (the
+// fleet is sent the plan up to a wait, each later segment on that wait's
+// release). It is dispatch's readHolder `unsent`, negated, in SQL. A plan that
+// is not a JSON list has no wait. The order being with the fleet at all is the
+// caller's (AwaitingFleetSQL).
+func PickupWithFleetSQL(o, step string) string {
+	return fmt.Sprintf(`(SELECT count(*) FROM jsonb_array_elements(
+			CASE WHEN left(COALESCE(%[1]s.steps_json, ''), 1) = '[' THEN %[1]s.steps_json::jsonb ELSE '[]'::jsonb END
+		  ) WITH ORDINALITY AS turn_step(step, pos)
+		 WHERE turn_step.pos <= (%[2]s) AND turn_step.step->>'action' = '%[3]s') <= %[1]s.wait_index`,
+		o, step, protocol.ActionWait)
+}
+
+// OutOfTurnSQL is InTurnSQL's negation: some cart in front of `target` is not
+// being collected by a sent order. It implies BuriedSQL. The dig readers want
+// it in this direction: a cart in turn waits for the carts in front to leave,
+// and is not dug for.
+func OutOfTurnSQL(target string) string {
+	return "NOT " + InTurnSQL(target)
+}
+
 // EntombsASpokenForSlotSQL is true iff placing a bin at `candidate` would seal
 // an empty slot deeper in the same lane that a live order is coming to fill: a
 // stranger's hard claim or slot reservation on it, or a stranger past
@@ -148,4 +202,23 @@ func EntombsASpokenForSlotSQL(candidate, ownerParam, terminalStatusList string) 
 func OwnsNoCargoSQL(alias string) string {
 	return fmt.Sprintf(
 		`EXISTS (SELECT 1 FROM orders leg WHERE leg.parent_order_id = %s.id)`, alias)
+}
+
+// WaitsOnlyAtLaneSQL is true iff exactly one wait of the order at alias `o`
+// stands unpassed before its plan step `step` (the waits up to the step number
+// wait_index + 1), and that wait is the order's current one, a lane wait on the
+// lane whose id is the SQL expression `lane`: the robot is sent to that lane's
+// spot, and its pickup is appended when the lane lets it in. A station wait
+// before the pickup never satisfies it: the station, not the lane, releases it.
+func WaitsOnlyAtLaneSQL(o, step, lane string) string {
+	plan := fmt.Sprintf(`jsonb_array_elements(CASE WHEN left(COALESCE(%[1]s.steps_json, ''), 1) = '['
+		THEN %[1]s.steps_json::jsonb ELSE '[]'::jsonb END)`, o)
+	return fmt.Sprintf(`((SELECT count(*) FROM %[1]s WITH ORDINALITY AS lw_all(step, pos)
+		  WHERE lw_all.pos <= (%[2]s) AND lw_all.step->>'action' = '%[5]s') = %[3]s.wait_index + 1
+		AND EXISTS (SELECT 1 FROM %[1]s WITH ORDINALITY AS lw_here(step, pos)
+		  WHERE lw_here.pos <= (%[2]s) AND lw_here.step->>'action' = '%[5]s'
+		    AND lw_here.step->>'wait_kind' = '%[6]s' AND (lw_here.step->>'wait_lane')::bigint = %[4]s
+		    AND (SELECT count(*) FROM %[1]s WITH ORDINALITY AS lw_before(step, pos)
+		          WHERE lw_before.pos < lw_here.pos AND lw_before.step->>'action' = '%[5]s') = %[3]s.wait_index))`,
+		plan, step, o, lane, protocol.ActionWait, protocol.WaitKindLane)
 }

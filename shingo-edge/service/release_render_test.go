@@ -3,13 +3,16 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
+	"shingoedge/release"
 	"shingoedge/store/orders"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
@@ -140,6 +143,99 @@ func TestReleasePurposes(t *testing.T) {
 		if got := releasePurposes(c.legs); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+// TestReleaseOffers_EachButtonGetsItsReleasesOffer: each release the tile can
+// open carries the offer of the legs it releases (release.OfferFor over
+// their facts, merged), and the changeover RELEASE carries one only where the
+// tile draws it: a ready purpose but swap, at a node its task changes. What
+// each offer holds is TestOfferGolden's; this pins which facts reach it.
+func TestReleaseOffers_EachButtonGetsItsReleasesOffer(t *testing.T) {
+	t.Parallel()
+	const node = "SYN-LINE"
+	nodeID, other := int64(12), int64(13)
+	st := protocol.WaitKindStation
+	// A one-robot held part change: READY lifts the line's cart, TOOLING DONE
+	// sets the waiting bin down. A swap supply sets its bin down.
+	held := `{"purposes":["ready","tooling_done"],"releases":[{"lifts":{"SYN-LINE":2}},{"sets_down":["SYN-LINE"]}]}`
+	supply := `{"purposes":["swap"],"releases":[{"sets_down":["SYN-LINE"]}]}`
+	evac := `{"purposes":["swap"],"releases":[{"lifts":{"SYN-LINE":2}}]}`
+	leg := func(id int64, at int, facts string) orders.Order {
+		return orders.Order{ID: id, ProcessNodeID: &nodeID, Status: protocol.StatusStaged, StationWait: iptr(at),
+			WaitKind: st, ReleaseFacts: facts}
+	}
+	claim := &processes.NodeClaim{Role: protocol.ClaimRoleConsume, PayloadCode: "SYN-PART"}
+	rows := func(legs []orders.Order, named []int64, changes bool) ReleaseOfferRows {
+		co := map[int64]bool{}
+		for _, id := range named {
+			co[id] = true
+		}
+		return ReleaseOfferRows{NodeID: nodeID, CoreNode: node, Claim: claim,
+			Runtime: &processes.RuntimeState{RemainingUOPCached: 30}, Legs: legs, Changeover: co, TaskChanges: changes}
+	}
+	say := func(o *release.Offer) string {
+		if o == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%s pull=%v count=%v %v", o.Header, o.Pull, o.Count, o.Buttons)
+	}
+	for _, c := range []struct {
+		name string
+		rows ReleaseOfferRows
+		want map[string]string // "purpose:<p>", "pair", or an order ID
+	}{
+		{"held part change at TOOLING DONE: it sets the bin down and lifts nothing",
+			rows([]orders.Order{leg(41, 1, held)}, []int64{41}, true), map[string]string{
+				"purpose:tooling_done": "sets_down pull=false count=false [release]",
+				"41":                   "sets_down pull=false count=false [release]",
+				"pair":                 "sets_down pull=false count=false [release]"}},
+		{"held part change at READY: the line's cart goes back with its count",
+			rows([]orders.Order{leg(41, 0, held)}, []int64{41}, true), map[string]string{
+				"purpose:ready": "returns pull=false count=true [release_partial bin_empty]",
+				"41":            "returns pull=false count=true [release_partial bin_empty]"}},
+		{"the task leaves the node unchanged: no changeover RELEASE, the legs' own offers stay",
+			rows([]orders.Order{leg(41, 1, held)}, nil, false), map[string]string{
+				"purpose:tooling_done": "-",
+				"41":                   "steady pull=true count=true [release_partial bin_empty]"}},
+		{"steady swap pair: swap draws no changeover RELEASE; each leg and the pair offer PULL PARTS",
+			rows([]orders.Order{leg(51, 0, evac), leg(52, 0, supply)}, nil, true), map[string]string{
+				"purpose:swap": "-",
+				"51":           "steady pull=true count=true [release_partial bin_empty]",
+				"52":           "steady pull=true count=true [release_partial bin_empty]",
+				"pair":         "steady pull=true count=true [release_partial bin_empty]"}},
+		{"changeover pair: the evac lifts, the supply sets down; the pair merges them",
+			rows([]orders.Order{leg(51, 0, evac), leg(52, 0, supply)}, []int64{51, 52}, true), map[string]string{
+				"51":   "returns pull=false count=true [release_partial bin_empty]",
+				"52":   "sets_down pull=false count=false [release]",
+				"pair": "returns pull=false count=true [release_partial bin_empty]"}},
+		{"another node's order on the tile is not this node's release",
+			rows([]orders.Order{{ID: 61, ProcessNodeID: &other, Status: protocol.StatusStaged, StationWait: iptr(0),
+				WaitKind: st, ReleaseFacts: supply}}, []int64{61}, true), map[string]string{
+				"61": "-", "pair": "-"}},
+	} {
+		purposes, offers := ReleaseOffers(c.rows, releasePurposes(c.rows.Legs))
+		for key, want := range c.want {
+			var got *release.Offer
+			if p, ok := strings.CutPrefix(key, "purpose:"); ok {
+				for i := range purposes {
+					if purposes[i].Purpose == p {
+						got = purposes[i].Offer
+					}
+				}
+			} else if o, ok := offers[key]; ok {
+				got = &o
+			}
+			if say(got) != want {
+				t.Errorf("%s: %s offers %q, want %q", c.name, key, say(got), want)
+			}
+		}
+	}
+	// The seat with no runtime row: the count is unknown, not 0.
+	r := rows([]orders.Order{leg(41, 0, supply)}, nil, false)
+	r.Runtime = nil
+	if _, offers := ReleaseOffers(r, nil); !offers["41"].Asks || offers["41"].Count {
+		t.Errorf("no runtime row: offer %+v, want one that asks and keys no count", offers["41"])
 	}
 }
 

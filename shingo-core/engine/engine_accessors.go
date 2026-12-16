@@ -69,12 +69,9 @@ func (e *Engine) CMSFeedHealth() (*service.FeedHealth, error) {
 	h.Verdict()
 	return h, nil
 }
-func (e *Engine) InventoryService() *service.InventoryService { return e.inventoryService }
-func (e *Engine) AdminService() *service.AdminService         { return e.adminService }
-func (e *Engine) HealthService() *service.HealthService       { return e.healthService }
-func (e *Engine) InventoryDeltaService() *service.InventoryDeltaService {
-	return e.inventoryDeltaService
-}
+func (e *Engine) InventoryService() *service.InventoryService       { return e.inventoryService }
+func (e *Engine) AdminService() *service.AdminService               { return e.adminService }
+func (e *Engine) HealthService() *service.HealthService             { return e.healthService }
 func (e *Engine) DashboardService() *service.DashboardService       { return e.dashboardService }
 func (e *Engine) FootprintService() *service.FootprintService       { return e.footprintService }
 func (e *Engine) DeviceConfigService() *service.DeviceConfigService { return e.deviceConfigService }

@@ -129,7 +129,7 @@ const S = {
     picRows: {},         // node -> 'front' | 'back' | '', from pictureRows (not the claim's kind)
     openAs: '',          // the one dim cell currently drawn as a chip, because it was clicked
     setAdds: {},         // Set for this style's rows added this visit, not given their value yet
-    showFree: false,     // the picture and the POSITIONS line draw the free positions too
+    showFree: false,     // the picture draws the free positions too (foldedCell; freeLine's toggle)
     routing: null,       // the routing set's rows, the disabled backfills included
     routingError: '',    // the server's refusal, by name
     routingWarning: '',  // what the last removal orphans, by name
@@ -145,6 +145,7 @@ const S = {
     presets: null,       // the recipes' read (loadPresets): {view, error, expanded}
     papply: null,        // the apply modal: {id, rows:{styleID:{ticked,diff,cells,fingerprint,…}}, running}
     coreNodes: null,     // Core's node list as the Edge sent it (NODES' rows), null until read
+    refusalsAsked: false, // the positions table asked for Core's node list (flowRefusal)
     pickers: {},         // every open node picker, by key — see pickerInit
     setPicks: {},        // every set pick drawn, by key: {pid, api} — see mountSetPick
     looseOnto: '',       // Settings' draft puts the positions on no screen onto this screen (its id)
@@ -429,27 +430,6 @@ async function afterRepoint() {
     await refreshCatidHealth();
 }
 
-async function catidCharge(holdID) {
-    const charge = '/api/catid-holds/' + holdID + '/charge';
-    const res = await send('POST', charge + '?mode=preview', null, NO_NOTICE);
-    const p = res.ok ? res.body : null;
-    // A preview that did not answer is said, not swallowed: the button
-    // otherwise looked dead.
-    if (!res.ok || !p || !p.hold) {
-        const why = res.ok ? 'it named no hold' : said(res) || 'Signed out';
-        pageSheet('Charge this hold?', 'its preview could not be read: ' + why + '. Nothing was charged.', '',
-            'Close', closeSheet);
-        return;
-    }
-    const rows = (p.rows || []).map(r => '<li>' + esc(r.node) + ': ' + esc(r.qty) + ' from ' +
-        (r.bin_id ? 'cart ' + esc(r.bin_id) + ' (' + esc(r.carrier_part || 'part unknown') + ')' : 'no cart: its share stays held') +
-        (r.wrong_part ? ' <b>(another part: its share stays held)</b>' : '') + '</li>').join('');
-    pageSheet('Charge ' + p.hold.qty + ' on CATID ' + p.hold.catid + '?',
-        p.refusal ? p.refusal : 'charged under ' + p.style_name + ' to the carts below.',
-        '<ul class="pd-note">' + rows + '</ul>',
-        'Charge', () => sheetSubmit('POST', charge + '?mode=charge', {}, refreshCatidHealth));
-}
-
 // catidStartChangeover is the wrong-part item's one tap: the PLC changed parts
 // with no changeover open, and the item offers the changeover to the style
 // that runs the part. The tap starts it through the start verb, as the
@@ -462,11 +442,6 @@ async function catidStartChangeover(pid, styleID, name) {
         return;
     }
     await refreshCatidHealth();
-}
-
-function catidWriteOff(holdID) {
-    pageSheet('Write off this hold?', 'nothing is charged; the hold is closed and logged.', '',
-        'Write off', () => sheetSubmit('POST', '/api/catid-holds/' + holdID + '/write-off', {}, refreshCatidHealth), true);
 }
 
 function filterList(text) {
@@ -2208,7 +2183,8 @@ function drawPicture(pass) {
     // height whole and scrolls a wider picture sideways.
     const frameEl = svg.parentNode;
     const w = Math.round((frameEl && frameEl.clientWidth) || PICTURE_W_FALLBACK);
-    // A card marks its errors only (cardFindings): a warning is the bar's note.
+    // A card marks its errors (cardFindings) and a free position Core refused
+    // (markRefusedCards, below); a warning is the bar's note.
     const byNode = M().cardFindings(S.model);
     const p = process();
     // A DRAFT WITH GROUPS DRAWS THE GROUPS (groupPicture): every spot they
@@ -2220,6 +2196,9 @@ function drawPicture(pass) {
         selected: S.selected, findings: byNode, editable: true, frame: { w: w },
     }, pictureOpts(), gp ? gp.opts : {});
     o.sentences = gp ? gp.sentences : deskSentences(S.model, !!relationPlacement(cell, o));
+    // A FREE POSITION CORE REFUSED is drawn as refused, in Settings' words:
+    // "show them" draws it, and the table has no row for it.
+    markRefusedCards(cell, gp ? gp.model : S.model, o);
     const markup = renderFlowPicture({ cell: cell, station: { name: p ? p.name : '' } }, o);
     const h = Math.round(o.height || PICTURE_H);
     // A relation grid wider than the column is drawn wider, not shrunk: the
@@ -3077,9 +3056,26 @@ function positionsTable() {
     // THE SELECTED POSITION'S ROBOTS are a row of their own under its row
     // (workRowNode): where the engineer just clicked, and only there.
     const workAt = workRowNode();
+    // A ROW CORE REFUSED says so under it, full width (flowRefusal): the
+    // claim is saved here and not taken by Core. A shape draft is no claim.
+    // Core's node list is read once a page load, by whoever needs it first;
+    // the table asks once, and draws again when the list lands with a refusal
+    // in it, so the sentence needs no picker opened first. The picture draws
+    // again too when a free position is refused: one it already drew, unfolded
+    // or in a flow that uses nothing yet, is drawn as refused (markRefusedCards).
+    const refusal = n => (S.shapeDraft ? '' : flowRefusal(n));
+    if (!S.coreNodes && !S.refusalsAsked) {
+        S.refusalsAsked = true;
+        void loadCoreNodes().then(() => {
+            if (S.model && drawnRows().some(refusal)) redrawPositionsTable();
+            if (S.model && freePositions().some(n => refusedHolder(n))) drawPicture();
+        });
+    }
     const rows = drawn.map(n => '<tr class="' + (S.selected === n ? 'selrow' : '') + '" data-row="' + n + '">' +
         columns.map(col => '<td' + (col.td ? ' class="' + col.td + '"' : '') + '>' +
             (!col.uses || col.uses(n) ? col.cell(n, S.model.cells[n]) : '') + '</td>').join('') + '</tr>' +
+        (refusal(n) ? '<tr class="pd-refusedrow"><td colspan="' + columns.length + '"><div class="pd-refusal">' +
+            esc(refusal(n)) + '</div></td></tr>' : '') +
         (n === workAt ? '<tr class="pd-workrow"><td colspan="' + columns.length + '" id="pd-workrow">' +
             workListHTML(S.selected, 'Checking…') + '</td></tr>' : ''));
     const rowless = rowlessRoles(used);
@@ -4410,14 +4406,80 @@ function heldElsewhere(name, pid) {
 
 // claimedElsewhere is the other stations that claim name, as Core's node list
 // names them (claimed_by), or ''. It does not count against a position process
-// pid already has: that row stays tickable, so it can be taken off. It is the
-// picker's alone: no save is refused on it.
+// pid already has: that row stays tickable, so it can be taken off. A position
+// save is not refused on it here, though Core refuses the position
+// (refusedHolder says so after); a flow save claiming the node is, unless this
+// Edge already claims it (the store's refuseClaimedElsewhere).
 function claimedElsewhere(name, pid) {
     const n = (S.coreNodes || []).find(c => c.name === name);
     if (!n || !n.claimed_by) return '';
     if (positionScreen(name, pid) ||
         (S.livePositions || []).some(p => p.core_node_name === name && p.process_id === pid)) return '';
     return n.claimed_by;
+}
+
+// refusedHolder is the stations Core's node list names as holding name where
+// Core refused this station's claim or position there (refused_holder: one
+// node, one station), or ''. Core took the rest of the report; nothing naming
+// the node is Core's until the holder lets go, and then this Edge sends its
+// claims again unasked.
+function refusedHolder(name) {
+    const n = (S.coreNodes || []).find(c => c.name === name);
+    return (n && n.refused_holder) || '';
+}
+
+// refusedSentence is what the page says of a node Core refused this station:
+// what Core did, then the sentence a flow save refused here gives
+// (domain.ClaimedElsewhereError), so both read alike. what is the thing Core
+// did not take, as the caller names it: flowRefusal's "flow". A position Core
+// refused alone is not said this way but in Settings' words (positionRefusal).
+function refusedSentence(what, node, holder) {
+    return 'Core has not taken this ' + what + ': ' + node + ' is claimed by ' + holder +
+        '. A node may be claimed by one station only: pick another node, or remove the claim on ' + holder + ' first.';
+}
+
+// flowRefusal is the refusal sentence of the positions table's row for node:
+// Core refused the node or the position it is paired with, or ''.
+function flowRefusal(node) {
+    const partners = M().rowColumns(S.model, node, 'partner').map(c => c.value).filter(Boolean);
+    for (const n of [node].concat(partners)) {
+        const holder = refusedHolder(n);
+        if (holder) return refusedSentence('flow', n, holder);
+    }
+    return '';
+}
+
+// positionRefusal is what the page says of a position Core refused this
+// station, held by holder (refusedHolder), in its two halves: Settings'
+// Positions box says them as one note on the position's row (setPickField),
+// and the picture's card says the first as a line and the second as its red
+// pill (markRefusedCards).
+function positionRefusal(holder) {
+    return ['not taken by Core:', 'claimed by ' + holder];
+}
+
+// markRefusedCards draws as refused, on the picture o asks renderFlowPicture
+// for, each position of cell the flow of model does not use (usedPositions)
+// and Core refused this station (refusedHolder), in Settings' words
+// (positionRefusal): the holder half is the card's finding (o.findings: the
+// alarm outline and the red pill), and the first half its line under the
+// card's own word (a free card has one at most, so both stay above the pill).
+// A position the flow uses has a row of its own or a row naming it, and its
+// refusal is said there (flowRefusal), so it is not marked here.
+function markRefusedCards(cell, model, o) {
+    const used = usedPositions(model);
+    const lines = {};
+    for (const p of (cell && cell.positions) || []) {
+        const n = p.core_node_name;
+        const holder = used.has(n) ? '' : refusedHolder(n);
+        if (!holder) continue;
+        const [line, pill] = positionRefusal(holder);
+        o.findings[n] = pill;
+        lines[n] = (((o.sentences && o.sentences.cardLines) || {})[n] || []).slice(0, 1).concat([line]);
+    }
+    if (o.sentences && Object.keys(lines).length) {
+        o.sentences = Object.assign({}, o.sentences, { cardLines: Object.assign({}, o.sentences.cardLines, lines) });
+    }
 }
 
 // A group is not a position itself: in the Positions box its row is greyed
@@ -4433,7 +4495,11 @@ function setPickField(key, box, pid) {
             quiet: isPickGroup,
             note: n => {
                 const other = (S.livePositions || []).find(x => x.core_node_name === n.name && x.process_id !== pid);
-                return other && sharedLoaderNode(n.name) ? 'loader window · also on ' + other.process_name : '';
+                if (other && sharedLoaderNode(n.name)) return 'loader window · also on ' + other.process_name;
+                const mine = positionScreen(n.name, pid) ||
+                    (S.livePositions || []).some(p => p.core_node_name === n.name && p.process_id === pid);
+                const holder = mine ? refusedHolder(n.name) : '';
+                return holder ? positionRefusal(holder).join(' ') : '';
             },
             members: 'fold', later: later,
         };
@@ -6677,12 +6743,13 @@ function hasPressIndexClaim() {
 
 // healthSection is the open process's health items, worst first, each with its
 // verbs (CatidHealth.itemHTML, the one renderer): the red and amber ones the
-// list's count stands for, beside the info ones (a hold to clear, an incoming
-// style with no CATIDs) that need no one now. It heads the tab, so the count
-// that opened it lands on what it counted; the live words in its title are the
-// count (docs/ui-style-guide/33-settings-pages.md, rule 2). A second counter
-// of the same stroke is said on its slot's line in the MES slots row instead,
-// when that row has the slot. No items, no section.
+// list's count stands for, beside the info ones (an incoming style with no
+// CATIDs, a second counter of the same stroke) that need no one now. It heads
+// the tab, so the count that opened it lands on what it counted; the live
+// words in its title are the count (docs/ui-style-guide/33-settings-pages.md,
+// rule 2). A second counter of the same stroke is said on its slot's line in
+// the MES slots row instead, when that row has the slot (healthItems). No
+// items, no section.
 function healthSection() {
     const h = window.CatidHealth;
     if (!h) return '';
@@ -9986,8 +10053,6 @@ function onClick(e) {
             case 'ch-pin': catidPin(btn.dataset.pid, btn.dataset.style, btn.dataset.catid, btn.dataset.name); return;
             case 'ch-pin-pick': openCatidPinPick(btn); return;
             case 'ch-repoint': catidRepoint(btn.dataset.pid, btn.dataset.tag); return;
-            case 'ch-charge': catidCharge(btn.dataset.hold); return;
-            case 'ch-writeoff': catidWriteOff(btn.dataset.hold); return;
             case 'ch-start': catidStartChangeover(btn.dataset.pid, btn.dataset.style, btn.dataset.name); return;
             case 'save': saveFlow(); return;
             case 'discard': selectStyle(S.styleID); return;

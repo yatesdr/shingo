@@ -9,52 +9,71 @@ import (
 	"shingo/protocol/testutil"
 )
 
-var (
-	// The block's spots, against the group.
-	groupPostRe = regexp.MustCompile(
-		`node_id:\s*parseInt\(\s*groupRow\.dataset\.groupId\s*,\s*10\s*\)\s*,\s*key:\s*'group_wait_points'`)
-	// The legacy per-lane override, against the lane: held beside the group's,
-	// so a refactor that unified the two rows onto one id fails here rather
-	// than quietly write both properties onto the same node.
-	lanePostRe = regexp.MustCompile(
-		`node_id:\s*parseInt\(\s*row\.dataset\.laneId\s*,\s*10\s*\)\s*,\s*key:\s*'lane_gate_point'`)
-)
+// The group's waiting spots ride the layout door's body beside the group id.
+var groupLayoutPostRe = regexp.MustCompile(
+	`group_id:\s*G\.id\s*,\s*was:\s*G\.version\s*,\s*direct:\s*d\.direct\s*,[\s\S]{0,200}?wait_points:\s*d\.wait_points`)
 
-// TestGroupWaitPointsPostAgainstTheGroupID pins that the group waiting spots
-// are saved against the GROUP's node id. One endpoint takes two kinds of row:
-// the per-lane rows post `{node_id: <laneId>, key: lane_gate_point}`, the
-// block's row `{node_id: <groupId>, key: group_wait_points}`. Posted against a
-// lane id, the block's list still saves, reads back on reload (on the wrong
-// node) and gates one aisle while the rest of the block stays ungated. Nothing
-// else asserts which id a POST body carries.
+// TestGroupWaitPointsPostAgainstTheGroupID pins that a group's waiting spots
+// are saved against the GROUP: the group pop-up (nodes-group.js saveLayout)
+// posts them in the layout door's body, {group_id: <the group>, was, direct,
+// lanes, wait_points}, so the spots and the layout they belong to are one
+// write against one group. The comma box that posted them through
+// properties/set (group_wait_points), and the per-lane override rows
+// (lane_gate_point), are gone from the screen.
 //
-// MUTATION: post the group row with `parseInt(groupRow.dataset.laneId, 10)` or
-// key 'lane_gate_point'. Either fires.
+// MUTATION: post the layout with another id than G.id, or drop wait_points
+// from its body. Either fires.
 func TestGroupWaitPointsPostAgainstTheGroupID(t *testing.T) {
 	t.Parallel()
-	body, err := fs.ReadFile(staticFS, "static/pages/nodes-detail.js")
-	testutil.MustNoErr(t, err, "read nodes-detail.js")
+	body, err := fs.ReadFile(staticFS, "static/pages/nodes-group.js")
+	testutil.MustNoErr(t, err, "read nodes-group.js")
 	js := string(body)
 
-	if !groupPostRe.MatchString(js) {
-		t.Error("the block's waiting spots are not posted as {node_id: <groupId>, key: 'group_wait_points'} — " +
-			"posting them against a lane id writes the whole block's list onto ONE aisle as a legacy " +
-			"override: the save reports success, the value survives a reload, and every other lane in " +
-			"the block is silently ungated")
+	if !groupLayoutPostRe.MatchString(js) {
+		t.Error("the group's waiting spots are not posted in the layout door's body as {group_id: G.id, was, " +
+			"direct, lanes, wait_points} - posted against another id, or apart from the layout, they gate " +
+			"the wrong aisles or none")
 	}
-	if !lanePostRe.MatchString(js) {
-		t.Error("the per-lane legacy override is not posted as {node_id: <laneId>, key: 'lane_gate_point'} — " +
-			"if the two rows have been unified onto one id, one of the two properties is now being " +
-			"written to the wrong node")
+	if strings.Contains(js, "group_wait_points") || strings.Contains(js, "lane_gate_point") {
+		t.Error("nodes-group.js names group_wait_points or lane_gate_point - the waiting spots are the layout " +
+			"door's, not a property written beside it")
 	}
 
-	// NOT VACUOUS: the section has to still exist. A rename that deleted the
-	// group row would otherwise make both patterns above unreachable and this
-	// test would pass by finding nothing to check.
-	for _, anchor := range []string{"groupWaitRow", "clearGroupWaitPoints", "group-wait-input"} {
+	// NOT VACUOUS: the door has to still exist. A rename that deleted it would
+	// otherwise make the pattern above unreachable.
+	for _, anchor := range []string{"async function saveLayout", "'/api/nodegroup/layout'"} {
 		if !strings.Contains(js, anchor) {
-			t.Fatalf("nodes-detail.js no longer contains %q — the waiting-spots section has been "+
-				"renamed or removed and this test is now checking nothing", anchor)
+			t.Fatalf("nodes-group.js no longer contains %q - the layout door has been renamed or removed and "+
+				"this test is now checking nothing", anchor)
 		}
+	}
+}
+
+// TestGroupSettingLabelsAreThePopUps pins that a part-way settings save names
+// each setting by the group pop-up's label for it (settingLabels against
+// nodes-group.js's fld labels), and that every setting the save writes as a
+// node property has one: a key with none would be said as " setting".
+//
+// MUTATION: rename a label on either side, or drop one from settingLabels.
+// Either fires.
+func TestGroupSettingLabelsAreThePopUps(t *testing.T) {
+	t.Parallel()
+	body, err := fs.ReadFile(staticFS, "static/pages/nodes-group.js")
+	testutil.MustNoErr(t, err, "read nodes-group.js")
+	js := string(body)
+	v := "x"
+	every := (groupSettingsReq{RetrieveAlgorithm: &v, StoreAlgorithm: &v, ResolveAround: &v}).properties()
+	for key := range every {
+		label := settingLabels[key]
+		if label == "" {
+			t.Errorf("the settings save writes %s with no label in settingLabels - a part-way answer would name it as \" setting\"", key)
+			continue
+		}
+		if !strings.Contains(js, "fld('"+label+"'") {
+			t.Errorf("settingLabels says %s is %q, which nodes-group.js draws no field for - the answer would name a setting the screen does not show", key, label)
+		}
+	}
+	if len(every) == 0 {
+		t.Fatal("groupSettingsReq.properties lists no setting - this test checks nothing")
 	}
 }

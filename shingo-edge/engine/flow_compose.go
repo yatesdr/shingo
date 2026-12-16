@@ -343,14 +343,15 @@ func draftFlow(toStyleID int64, stored []processes.NodeClaim, cells []domain.Flo
 }
 
 // claimContext resolves this process's validation context once per request:
-// the process, every process_node on the Edge, Core's node set and the plant
-// map's points.
+// the process, every position on the Edge (a derived seat is none, so a claim
+// naming another process's back position warns as it did), Core's node set
+// and the plant map's points.
 //
 // THE ONE BUILDER, shared with www's claim doors through
 // domain.NewClaimContextSet. There were two, and the second said in its own
 // comment that it mirrored the first.
 func (e *Engine) claimContext(processID int64) (domain.ClaimContextSet, error) {
-	nodes, err := e.db.ListProcessNodes()
+	nodes, err := e.db.ListProcessPositions()
 	if err != nil {
 		// Could not look. The set stays unchecked and the validator skips the
 		// membership and key-route checks rather than refusing a write on a
@@ -856,6 +857,9 @@ func (e *Engine) SaveFlow(processID int64, req FlowSaveRequest) (*FlowSaveResult
 	// A spot this save moved or cleared may still hold a spare nothing keeps
 	// now; it goes back, after the commit (spotsCleared).
 	e.spotsCleared(cleared)
+	// The claims' places are seats, made after the commit and outside its
+	// exclusive hold (deriveSeats).
+	e.deriveSeats(processID)
 	return result, nil
 }
 

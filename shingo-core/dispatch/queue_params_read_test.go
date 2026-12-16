@@ -32,11 +32,14 @@ func TestQueueParams_EveryFieldIsRead(t *testing.T) {
 		"Partial":              {set: func(p *QueueParams) { p.Partial = true }},
 		"Destination":          {set: func(p *QueueParams) { p.Destination = "DEST-1" }},
 		"Lane":                 {set: func(p *QueueParams) { p.Lane = "LANE-1" }},
+		"CartsInFront":         {base: QueueParams{Lane: "LANE-1"}, set: func(p *QueueParams) { p.CartsInFront = true }},
+		"LaneInUse":            {base: QueueParams{Lane: "LANE-1"}, set: func(p *QueueParams) { p.LaneInUse = true }},
 		"DigOrderID":           {set: func(p *QueueParams) { p.DigOrderID = 7 }},
 		"StoppedOrderID":       {set: func(p *QueueParams) { p.StoppedOrderID = 7 }},
 		"HolderOrderID":        {set: func(p *QueueParams) { p.HolderOrderID = 7 }},
 		"StationHolderOrderID": {set: func(p *QueueParams) { p.StationHolderOrderID = 7 }},
 		"BehindOrderID":        {set: func(p *QueueParams) { p.BehindOrderID = 7 }},
+		"DugLaneHeld":          {base: QueueParams{Lane: "LANE-1"}, set: func(p *QueueParams) { p.DugLaneHeld = true }},
 		"TakenByOrderID":       {set: func(p *QueueParams) { p.TakenByOrderID = 7 }},
 		"Sibling":              {set: func(p *QueueParams) { p.Sibling = "abc-def" }},
 		"SiblingStatus": {base: QueueParams{Sibling: "abc-def"},
@@ -54,6 +57,7 @@ func TestQueueParams_EveryFieldIsRead(t *testing.T) {
 		"CarrierRefused": {set: func(p *QueueParams) { p.CarrierRefused = true }},
 		"NoToteCarrier":  {set: func(p *QueueParams) { p.NoToteCarrier = true }},
 		"Family":         {set: func(p *QueueParams) { p.Family = "FAMILY-1" }},
+		"NotInUse":       {base: QueueParams{Family: "FAMILY-1"}, set: func(p *QueueParams) { p.NotInUse = true }},
 		"AtLevel":        {set: func(p *QueueParams) { p.AtLevel = true }},
 		"VacateBin":      {set: func(p *QueueParams) { p.VacateBin = "BIN-1" }},
 		"VacateLifterGone": {base: QueueParams{VacateBin: "BIN-1"},
@@ -66,6 +70,7 @@ func TestQueueParams_EveryFieldIsRead(t *testing.T) {
 		"TableFailed":       {base: table, set: func(p *QueueParams) { p.TableFailed = true }},
 		"TableLoadSequence": {base: table, set: func(p *QueueParams) { p.TableLoadSequence = true }},
 		"FleetReason":       {set: func(p *QueueParams) { p.FleetReason = "RDS error 60009: no path" }},
+		"FleetUnanswered":   {set: func(p *QueueParams) { p.FleetUnanswered = true }},
 	}
 	typ := reflect.TypeOf(QueueParams{})
 	for i := range typ.NumField() {

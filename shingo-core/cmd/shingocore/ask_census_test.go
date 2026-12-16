@@ -44,6 +44,8 @@ func TestCensus_AskKinds(t *testing.T) {
 		{protocol.AskHeldPartials, `r.Get("/telemetry/held-partials"`, d.AskHeldPartials, false},
 		// Never had an HTTP door: answered by the landing verb.
 		{protocol.AskReseat, "", d.AskReseat, false},
+		// Born on the ask: the seat repair, answered by the landing verb.
+		{protocol.AskSeatRepair, "", d.AskSeatRepair, false},
 		// Born on the ask.
 		{protocol.AskLoaderRetrieve, "", d.AskLoaderRetrieve, false},
 		// Born on the ask. Writes a part: a repeat, an expired one included,

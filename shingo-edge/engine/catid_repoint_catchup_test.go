@@ -14,7 +14,9 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/plc"
+	"shingoedge/store"
 	"shingoedge/store/counters"
+	"shingoedge/store/stationlog"
 )
 
 // watchedRig is primedRig with Prod_Counter_02 declared a DINT (the click's
@@ -90,6 +92,35 @@ func TestRepoint_SeedsFromTheFirstRiseNotNow(t *testing.T) {
 	}
 }
 
+// readStamp is what a counted read's reading carries besides its counts: when
+// it was read, the process and style it was read for, and the PLC's part.
+type readStamp struct {
+	RecordedAt         time.Time
+	ProcessID, StyleID int64
+	CATID              string
+}
+
+// recordRead writes a point's counted read into the record as the counted
+// poll does (Engine.countRead): its reading and the point's row, which
+// carries the reading when it counted, in one transaction.
+func recordRead(t *testing.T, db *store.DB, pointID, value, delta int64, stamp readStamp) {
+	t.Helper()
+	rp, err := db.GetReportingPoint(pointID)
+	testutil.MustNoErr(t, err, "the point")
+	tx, err := db.Begin()
+	testutil.MustNoErr(t, err, "begin a read")
+	defer tx.Rollback()
+	ref, err := stationlog.Append(tx, stationlog.KindReading, stationlog.Reading{Process: stamp.ProcessID, Point: pointID,
+		Style: stamp.StyleID, CATID: stamp.CATID, Value: value, Delta: delta, At: stationlog.Stamp(stamp.RecordedAt)})
+	testutil.MustNoErr(t, err, "the read's reading")
+	wrote, err := counters.UpdateReportingPointCounted(tx, pointID, rp.PLCName, rp.TagName, value, delta > 0, ref)
+	testutil.MustNoErr(t, err, "the point's row")
+	if !wrote {
+		t.Fatalf("point %d's row was not written", pointID)
+	}
+	testutil.MustNoErr(t, tx.Commit(), "commit a read")
+}
+
 // TestRepoint_WithNoReadingFromBeforeTheMoveSeedsAsToday: the watch's first
 // pass since a start finds _01 standing and _02 rising: it never saw _01 count,
 // so it cannot say when the PLC moved (a restart inside the window). The item
@@ -101,8 +132,7 @@ func TestRepoint_WithNoReadingFromBeforeTheMoveSeedsAsToday(t *testing.T) {
 	rp, err := eng.db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
 	testutil.MustNoErr(t, err, "the point on _01")
 	last := time.Now().Add(-10 * time.Minute).Truncate(time.Minute)
-	_, err = eng.db.InsertCounterSnapshot(rp.ID, 55, 1, "", counters.TickStamp{RecordedAt: last.UTC(), ProcessID: pid, CATID: "1001"})
-	testutil.MustNoErr(t, err, "_01's last count in the record")
+	recordRead(t, eng.db, rp.ID, 55, 1, readStamp{RecordedAt: last.UTC(), ProcessID: pid, CATID: "1001"})
 	items := slotItemsOf(t, eng, pid)
 	if len(items) != 1 || items[0].Kind != catidKindSlotIdle {
 		t.Fatalf("slot items = %+v, want the red %s", items, catidKindSlotIdle)

@@ -42,9 +42,9 @@ shingocore/engine TestBudget_C2cGroupGateEvent measurement instrument that asser
 # Red pins kept skipped until their fix lands (the fix deletes the skip), or
 # by an owner's ruling; SHINGO_KNOWN_RED=1 runs the docket's.
 shingoedge/engine TestCount_CaptureReleaseCountsThePulledPartsTwice DEFECT (sequence proof, 2026-11-19) | a defect pinned red and skipped until the fix (its own message: remove the skip with the fix)
+shingoedge/engine TestRunTwice_EveryInboundKey run-twice red pin | a row whose copy changes the Edge, red until the guard its knownRed names lands; SHINGO_KNOWN_RED=1 runs it
 shingocore/dispatch TestRunTwice_StampedIngest docket B11 red pin | red until its handler's change lands; SHINGO_KNOWN_RED=1 runs it
 shingocore/engine TestCoreRestart_AFaultInsideItsAlertBufferIsStillMailed docket B17 red pin | red until a restarted Core arms the fault alert from the faulted row (a column); SHINGO_KNOWN_RED=1 runs it
-shingocore/service TestRelease_ADeltaWaitingBehindAFencedRelease docket B18 red pin | stays skipped while the orders topic has one reader (docket R71); SHINGO_KNOWN_RED=1 runs it
 shingo/integration/scenarios TestScenario_TwoRobotLine_ThroughItsHome_HoldsTheOldCartOffTheFull kept skipped by the owner's ruling of 2026-11-25 | the owner's ruling of 2026-11-25 (DOCKET R177): watched on the floor; SHINGO_KNOWN_RED=1 runs it
 
 # Cases that do not exist, and paths the gate's own harness does not take.

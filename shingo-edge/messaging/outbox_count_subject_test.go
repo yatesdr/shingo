@@ -75,16 +75,16 @@ func failedCountPublishes(t *testing.T, subject string, passes int64) (db *store
 	return db, pub.count(), counter.Count() - st.lists.Load()
 }
 
-// TestCountRowRetriesPastTheBudget: on the Edge's real outbox, a bin_uop_delta
-// or lineside_bucket_level row the broker refuses is offered on every pass,
-// past MaxRetries, and stays pending rather than dead. A refusal costs no
+// TestCountRowRetriesPastTheBudget: on the Edge's real outbox, a
+// lineside_bucket_level row the broker refuses is offered on every pass, past
+// MaxRetries, and stays pending rather than dead. A refusal costs no
 // statement beyond the pass's own list.
 //
 // Scar: such a row once died after ten refusals, each costing an
 // IncrementOutboxRetries.
 func TestCountRowRetriesPastTheBudget(t *testing.T) {
 	t.Parallel()
-	for _, subject := range []string{protocol.SubjectBinUOPDelta, protocol.SubjectLinesideBucketLevel} {
+	for _, subject := range []string{protocol.SubjectLinesideBucketLevel} {
 		db, attempts, failureStatements := failedCountPublishes(t, subject, 15)
 		if attempts < 15 {
 			t.Errorf("%s: %d publish attempts over at least 15 passes, want one per pass — "+
@@ -105,7 +105,7 @@ func TestCountRowRetriesPastTheBudget(t *testing.T) {
 }
 
 // TestOrdinarySubjectStillDeadLetters is the control arm: a subject other than
-// the two counts keeps its retry budget, so a row the broker refuses 10 times
+// the count keeps its retry budget, so a row the broker refuses 10 times
 // is dead-lettered.
 func TestOrdinarySubjectStillDeadLetters(t *testing.T) {
 	t.Parallel()

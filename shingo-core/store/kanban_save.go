@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -29,7 +30,16 @@ type KanbanChange struct {
 	Pools    map[int64]int
 	Supports *[]int64
 	Sources  *[]int64
+	// WasSupports, when set, is the supports the saver loaded: unless they are what is
+	// stored, as a set, read under the group's lock, the save writes nothing and answers
+	// ErrKanbanChanged.
+	// PIN: TestSaveKanban_AStaleSaveWritesNothing
+	WasSupports *[]int64
 }
+
+// ErrKanbanChanged answers a save whose WasSupports are not what is stored: someone saved
+// the kanban's supports since its saver loaded them.
+var ErrKanbanChanged = errors.New("the kanban's supports changed since the save's read")
 
 // KanbanLevelChange is what one save changes of one level. A level that does not
 // exist yet needs a Want.
@@ -79,6 +89,11 @@ func (s kanbanSave) apply(c KanbanChange) error {
 	var locked int64
 	if err := s.tx.QueryRow(`SELECT id FROM nodes WHERE id = $1 FOR NO KEY UPDATE`, s.id).Scan(&locked); err != nil {
 		return fmt.Errorf("lock node: %w", err)
+	}
+	if c.WasSupports != nil {
+		if err := s.checkSupports(*c.WasSupports); err != nil {
+			return err
+		}
 	}
 	k, err := nodes.GetKanban(s.tx, s.id)
 	if err != nil {
@@ -366,6 +381,36 @@ func (s kanbanSave) auditLayerWants(code string, before, after []KanbanLayerWant
 		}
 	}
 	return nil
+}
+
+// checkSupports answers ErrKanbanChanged unless was is the stored supports (SameSupports).
+func (s kanbanSave) checkSupports(was []int64) error {
+	stored, err := nodes.ListKanbanSupports(s.tx, s.id)
+	if err != nil {
+		return err
+	}
+	if !SameSupports(stored, was) {
+		return ErrKanbanChanged
+	}
+	return nil
+}
+
+// SameSupports reports whether ids names the process nodes of sups, as a set: order and
+// repeats aside. The save door's early answer and the save's check under the lock both
+// ask it.
+func SameSupports(sups []KanbanSupport, ids []int64) bool {
+	stored := make(map[int64]bool, len(sups))
+	for _, sp := range sups {
+		stored[sp.ProcessNodeID] = true
+	}
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if !stored[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return len(seen) == len(stored)
 }
 
 // applySupports replaces the set, one audit row per node added or removed.

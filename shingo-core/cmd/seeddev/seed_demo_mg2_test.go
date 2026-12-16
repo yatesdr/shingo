@@ -44,9 +44,8 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 		t.Fatalf("SYN_PRESS_EMPTIES: %v", err)
 	}
 
-	// FLAT, and this is a save-time rule the seed must not be able to violate: a
-	// lane means a carrier can be buried, and a level counted over buried
-	// carriers is a number whose meaning changes with what is parked in front.
+	// Flat: the demo's kanban holds its level in positions of its own. A kanban
+	// may hold its level in a lane; this is the demo's shape, not a save rule.
 	children, err := db.ListChildNodes(grp.ID)
 	testutil.MustNoErr(t, err, "list positions")
 	if len(children) == 0 {
@@ -54,7 +53,7 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 	}
 	for _, c := range children {
 		if c.Depth != nil && *c.Depth > 1 {
-			t.Errorf("position %s has depth %d — a kanban must be flat", c.Name, *c.Depth)
+			t.Errorf("position %s has depth %d — the demo's kanban is flat", c.Name, *c.Depth)
 		}
 		if kids, kerr := db.ListChildNodes(c.ID); kerr == nil && len(kids) > 0 {
 			t.Errorf("position %s has %d children of its own — that is a lane", c.Name, len(kids))

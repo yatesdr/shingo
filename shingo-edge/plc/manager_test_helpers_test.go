@@ -13,5 +13,8 @@ func newTestManager(db *store.DB, cfg *config.Config, emitter EventEmitter, wl W
 	if cfg == nil {
 		cfg = config.Defaults()
 	}
+	if u, ok := emitter.(interface{ useDB(*store.DB) }); ok {
+		u.useDB(db)
+	}
 	return NewManager(db, cfg.WarLink, cfg.PollRate, cfg.Counter.JumpThreshold, emitter, wl)
 }

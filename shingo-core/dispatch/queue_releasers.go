@@ -41,8 +41,8 @@ const (
 	// precondition is a fact only the station can observe (the line has cleared,
 	// the tooling is done, the operator is ready), so a periodic pass that freed
 	// one would drive a robot into a cell somebody is still working in. Its
-	// backstop should be telling a person a station wait has stood a long time;
-	// Core's hard release is the operator's escape hatch.
+	// backstop should be telling a person a station wait has stood a long time.
+	// Core's engineer release refuses it: the station's press or a cancel ends it.
 	PopStationWait WaitPopulation = "station-wait"
 	// PopVacateHeld is an order parked at a wait Core releases on the vacate
 	// fact (coreOwnsWait): a station wait whose release Core took and holds on a
@@ -58,6 +58,12 @@ const (
 	// jack table was turned. Core observes the fact (the table angle on the
 	// robot poll), so it re-drives it and floors it.
 	PopTurnHeld WaitPopulation = "turn-held"
+	// PopReleaseUnsettled is an order parked at a station wait whose release
+	// Core took and sent, where the fleet did not answer whether it took the
+	// segment: the wait carries the settle mark (settle_hold.go). Core reads
+	// the fleet, so it re-drives it and floors it, for five minutes from the
+	// press; then the wait is handed back to the station (PopStationWait).
+	PopReleaseUnsettled WaitPopulation = "release-unsettled"
 	// PopNone is the honest answer for a declared cause nothing produces. It is
 	// not a population; it is the absence of one, named so the totality test can
 	// tell "no orders wait under this" from "nobody wrote the row".
@@ -186,6 +192,21 @@ var waitPopulations = []populationReleaser{
 		floor:      "Dispatcher.SweepLaneWaiters (60s)",
 	},
 	{
+		// The robot reporting parked is the event: the staged hook asks the
+		// held order before the station is told where the robot is
+		// (wiring_vendor_status.go). A robot standing at the wait reports
+		// nothing new, so the floor carries the asks again: it re-reads the
+		// population from the plans, which a restart cannot take away, and
+		// sends the segment again no sooner than settleResendAfter after the
+		// call that failed. An order's end needs no event: the population drops
+		// it.
+		population: PopReleaseUnsettled,
+		owner:      OwnerCore,
+		redriver:   "Dispatcher.RedriveUnsettledReleases",
+		events:     []string{"StatusStaged"},
+		floor:      "Dispatcher.SweepLaneWaiters (60s)",
+	},
+	{
 		// The station's own population: an order `staged` at a WaitKindStation wait
 		// is in no machine-owned set (IsGateStaged is false, it is no pending leg and
 		// not acquiring), so it is named here to be classified, and it is not floored:
@@ -201,8 +222,8 @@ var waitPopulations = []populationReleaser{
 			"would drive a robot into a cell somebody is still working in, which is the exact " +
 			"collision the wait exists to prevent. The right backstop is DWELL MONITORING (item 7): " +
 			"tell a human that a station wait has been standing, because the usual cause is that " +
-			"nobody knows it is their turn. Core's hard release (W3) is the escape hatch meanwhile, " +
-			"and it is deliberately an operator action rather than a timer.",
+			"nobody knows it is their turn. Meanwhile only the station's press or a cancel ends it: " +
+			"Core's engineer release refuses a station wait (HardReleaseStagedOrder).",
 	},
 }
 
@@ -245,17 +266,19 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseLaneDigActive,
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged, PopCompoundLeg},
-		// One releaser, two moments: the dig's lock drops when its last blocker leaves
-		// the lane (maybeReleaseDigOnLastBlockerOut), or at the compound's teardown
-		// for every case that does not cover (unlockLaneForCompound); both wake the
-		// lane they free. A service dig (one clearing a lane for somebody else) holds
-		// past its last blocker until the bin it uncovered is collected, so its
-		// waiters wait for a retrieval too. A dweller here, a robot in the lane holding
-		// a blocker whose resolver a foreign dig's claim refused, has nowhere it may
-		// legally set the blocker down; a full group is CauseNoShuffleSlot instead.
-		what: "the dig holding this lane releases it — at its last blocker's exit (flip 2, or for a " +
-			"service dig when the bin it uncovered is collected) or at " +
-			"its teardown; both re-evaluate the lane they free",
+		// The dig row is the order's from the dig's first move until that order's
+		// bin has left the lane: maybeReleaseDigOnLastBlockerOut drops it when
+		// nothing of the dig's own work and no bin the order is coming for is in the
+		// lane, on the exit event or the floor's sweep over dig rows (sweepDigRows,
+		// which catches an order that resolved onto a bin elsewhere); the order
+		// ending drops it at its teardown. Each re-evaluates the lane it frees. The
+		// row names the holder ("waiting behind order #N"). A dweller here, a robot in
+		// the lane holding a blocker whose resolver a foreign dig's claim refused,
+		// has nowhere it may legally set the blocker down; a full group is
+		// CauseNoShuffleSlot instead.
+		what: "the dig holding this lane has nothing left in it: its blockers are out and its order " +
+			"(named on the row) has collected its bin, ended, or resolved onto a bin elsewhere; the row " +
+			"is dropped at that exit or the floor's next sweep, and the lane re-evaluated",
 	},
 	{
 		cause:       CauseLaneTargetBuried,
@@ -268,16 +291,26 @@ var causeReleasers = []causeReleaser{
 		what:        "the dig holding the mouth releases it",
 	},
 	{
+		cause:       CauseDugLaneHeld,
+		populations: []WaitPopulation{PopAcquiring},
+		// The holder's own row, not a refusal: the order is a plan holding the lane
+		// its dig opened. Its acquire sending it clears the wait; a park for
+		// another reason writes the truer sentence over it.
+		what: "this order is sent (its acquire dispatches it), ends, or resolves onto a bin " +
+			"elsewhere, which drops the dig row at the next sweep",
+	},
+	{
 		cause:       CauseLaneHeldSource,
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged, PopCompoundLeg},
-		// Shorter than a dig's wait: the holder is one ordinary demand that resolved
-		// onto a bin in this lane, so one robot carrying one bin out ends it (its
-		// pickup moves the bin to _TRANSIT and HandleTransitForLaneGate drops the
-		// owner's rows; a holder going terminal releases through TerminalizeOrder).
-		// A row long under this cause is a stalled demand, not a stalled dig: look at
-		// the robot carrying its bin.
-		what: "the holding demand's robot carries its bin out of the lane, or that demand ends; " +
-			"either way its hold is dropped and the lane it frees is re-evaluated",
+		// Shorter than a dig's wait: the holders are the orders sourcing from this
+		// lane (admitLane's sourceHolder arm), and each one's robot lifting its bin
+		// ends its part (HandleTransitForLaneGate drops the owner's row; an in-lane
+		// move's goes at its set-down; a holder going terminal releases through
+		// TerminalizeOrder). A row long under this cause is a stalled demand, not a
+		// stalled dig: look at the robot carrying its bin.
+		what: "each holding order's robot lifts its bin and leaves the lane (an in-lane move's sets " +
+			"its bin down), or that order ends; each drop re-evaluates the lane, and the last one " +
+			"lets this order in",
 	},
 	{
 		cause:       CauseLaneHeldTraffic,
@@ -297,17 +330,12 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseLaneLocked,
 		populations: []WaitPopulation{PopAcquiring},
-		what: "the lane's hold is dropped — by the excavation finishing, or by the demand " +
-			"holding its mouth releasing it",
-		finding: "THE HOLD IS NOT ALWAYS AN EXCAVATION. \"The other reshuffle finishes and " +
-			"drops its lane lock\" is true for an EXCAVATION hold and false for a demand's " +
-			"source lock — a mouth row held by a demand, with no reshuffle running on " +
-			"anybody's behalf and nothing scheduled to end, so that sentence would send an " +
-			"operator to wait for something that does not exist. " +
+		what:        "the excavation holding the lane finishes and drops its dig row",
+		finding: "Only an excavation writes a dig row: an order's source hold, a pull's or an " +
+			"in-lane move's, is the shared outbound row, which this park does not read. " +
 			"Empty selection skips lanes a foreign dig holds, so an order reaches this park " +
-			"only when every compatible empty is inside one. When it does, the honest answer " +
-			"is that SOME hold has to go, and the row's DigOrderID says which excavation to " +
-			"look at — or is zero, which is itself the tell that no excavation is involved.",
+			"only when every compatible empty is inside one, and the row's DigOrderID says " +
+			"which excavation to look at (zero when none could be named).",
 	},
 	{
 		// One row, one constant: "lock-race" is CauseBinLockRace's value alone (the
@@ -338,7 +366,7 @@ var causeReleasers = []causeReleaser{
 		// because the group has no room, parked with nothing committed; PopGateStaged
 		// is a dig leg that has lifted a blocker and stands in the lane it is digging
 		// while Core looks for somewhere to put it. The dweller's WaitLane is the dug
-		// lane, so gateStagedForLane sees it and SweepLaneWaiters floors it, and it is
+		// lane, so gateStagedForGroup sees it and SweepLaneWaiters floors it, and it is
 		// woken by a slot freeing anywhere in its group (the group pass,
 		// EvaluateGroupReleases, releases it through releaseDweller), not by its
 		// own lane clearing, which it is itself blocking.
@@ -349,7 +377,8 @@ var causeReleasers = []causeReleaser{
 		// their blockers slots, or because the room is in a lane a robot is inside:
 		// a slot freeing, a running dig's legs ending or the robot leaving each fires
 		// a scan trigger, and PopAcquiring is re-asked on every pass.
-		what: "any order anywhere in the group releases a slot",
+		what: "any order anywhere in the group releases a slot; in a group whose only storage is one lane " +
+			"no slot can take a blocker, so the carts in front of the wanted one leaving ends it",
 	},
 	{
 		cause:       CauseDigBlockerClaimed,
@@ -452,15 +481,14 @@ var causeReleasers = []causeReleaser{
 	},
 	{
 		// The robot is at the mark and the digging is its own. PopGateStaged only: the
-		// waiter is a dweller for the whole excavation and no status moves. Its
-		// releaser is its own chapter closing, as for CauseEpisodeAlreadyDigging; the
-		// dig children are separate orders with robots of their own, so what ends the
-		// wait is their work, not the waiter's.
+		// waiter is a dweller for the whole excavation and no status moves. What ends
+		// the wait is its dig children's work, not the waiter's: the chapter closing
+		// runs the group's pass, the lane's one releaser (advanceCompoundChapterEnd).
 		cause:       CauseStagedOwnDig,
 		populations: []WaitPopulation{PopGateStaged},
-		what: "the order's OWN dig children finish — the chapter closes and Core appends the tail to " +
-			"the robot standing at the mark (the splice-append; no queue round-trip, because the " +
-			"plan was never re-planned, only preceded)",
+		what: "the order's OWN dig children finish — the chapter closes and runs the group's pass, which " +
+			"releases the robot standing at the mark as it releases any waiter (a store's drop re-chosen " +
+			"as the group stands, a retrieve's pickup re-bound; no queue round-trip)",
 	},
 	{
 		// The same robot one chapter later: the excavation stopped short (a leg
@@ -514,7 +542,7 @@ var causeReleasers = []causeReleaser{
 		// planned: a robot standing still, kept apart so a soak can tell the two.
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged},
 		// The parked proposer is re-asked by the planning scan that raised it; the
-		// dweller's WaitLane is the dug lane, so gateStagedForLane sees it and
+		// dweller's WaitLane is the dug lane, so gateStagedForGroup sees it and
 		// SweepLaneWaiters (60s) floors it.
 		what: "the dig holding the parking lane releases it — at its last blocker's exit (flip 2, or " +
 			"for a service dig when the bin it uncovered is collected) or at " +
@@ -527,8 +555,9 @@ var causeReleasers = []causeReleaser{
 		// THE SHORTER HALF OF RIGHT OF WAY. Same refusal as the row above — the
 		// group had room and the room was in a lane this dig may not plan into —
 		// and a different holder, so a different thing to wait for and a different
-		// place to go and look. The lane frees when one already-dispatched demand's
-		// robot takes its bin out, not when a reshuffle finishes.
+		// place to go and look. The lane frees when that holder's order lets it go
+		// (CauseDemandHoldsParking says which rows these are), not when a
+		// reshuffle finishes.
 		//
 		// Floor coverage is the row above's, unchanged: the parked proposer is
 		// re-asked by the planning scan, and a dweller's WaitLane is the DUG lane,
@@ -555,26 +584,28 @@ var causeReleasers = []causeReleaser{
 		populations: []WaitPopulation{PopVacateHeld},
 		what: "the stamped bin is lifted off the node — the lifter's pickup block (EventBinEnteredTransit), " +
 			"read back from bins.last_lift_at — or the lifter ends moot (skipped, the death rule's moot), " +
-			"or the Core hard release",
+			"or a cancel. Core's engineer release asks the vacate re-driver and forces nothing",
 	},
 	{
 		cause:       CauseTableTurning,
 		populations: []WaitPopulation{PopTurnHeld},
 		what: "the robot's table reads the node's angle (the robot poll, after Core's turn) and Core appends " +
-			"the lift, or the node's angle is cleared (the turn is moot and Core appends), or the Core hard release",
+			"the lift, or the node's angle is cleared (the turn is moot and Core appends), or a cancel",
 	},
 	{
 		cause:       CauseTableTurnBlocked,
 		populations: []WaitPopulation{PopTurnHeld},
 		what: "the robot's next status change shows it free to turn — e-stop released, control back with the " +
-			"fleet manager, the jack as the turn needs it — and Core sends the turn; or the Core hard release",
+			"fleet manager, the jack as the turn needs it — and Core sends the turn; or the node's angle is " +
+			"cleared, or a cancel",
 	},
 	{
 		cause:       CauseTableTurnFailed,
 		populations: []WaitPopulation{PopTurnHeld},
-		what: "a person: the Core hard release, a cancel, or clearing the node's angle (which appends). Core " +
-			"stopped sending after three turns and raised an alarm naming the node; it still appends if the " +
-			"table comes to read the angle",
+		what: "a person: a cancel, or clearing the node's angle (which appends). Core stopped sending after " +
+			"three turns and raised an alarm naming the node; it still appends if the table comes to read " +
+			"the angle. Nothing forces the lift past the table: Core's engineer release asks the turn's " +
+			"re-driver, which appends only on that reading",
 	},
 	{
 		cause:       CauseTurnLoadSequence,
@@ -585,8 +616,8 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseVacateLifterGone,
 		populations: []WaitPopulation{PopVacateHeld},
-		what: "for a swap pair, the death rule cancels this leg (HandleSwapPeerTerminal), or the Core hard " +
-			"release; for a home clear's partial move, the clear's re-run (Dispatcher.RerunClears: on an " +
+		what: "for a swap pair, the death rule cancels this leg (HandleSwapPeerTerminal), or a cancel; " +
+			"for a home clear's partial move, the clear's re-run (Dispatcher.RerunClears: on an " +
 			"order's end and on the vacate floor's tick, keyed on the empty standing on the home held by " +
 			"nobody) chooses again — a pull takes the empty or a buffer spot does, and the move waits on " +
 			"that lift — or ends the job",
@@ -598,17 +629,21 @@ var causeReleasers = []causeReleaser{
 			"Release. Core does not advance this one and must not: the precondition is a fact only " +
 			"the station can observe, so a floor here would send a robot into a working cell. A row " +
 			"standing under this cause for a long time is a DWELL to surface to a human, " +
-			"not a wait to re-drive; Core's hard release is the escape hatch",
+			"not a wait to re-drive; Core's engineer release refuses it, so a cancel is the way out " +
+			"without the station",
 	},
 	{
 		cause:       CauseSwapPartnerFinished,
 		populations: []WaitPopulation{PopStationWait},
 		what: "the STATION releases it, exactly as for station-wait — but unlike an ordinary station " +
 			"wait, nothing further is COMING: this leg's swap partner already ran its half and " +
-			"confirmed, so no second robot will arrive and no line will clear. A release the " +
-			"operator already pressed is kept on the row as the Edge's release intent and goes when the " +
-			"partner's end re-plans it; otherwise a person presses, and Core's hard release is the " +
-			"escape hatch. Core does not advance it and must not — a station wait is never " +
+			"confirmed, so no second robot will arrive and no line will clear. A pair RELEASE the " +
+			"operator pressed before this leg got here is kept on the row as the Edge's release intent " +
+			"and goes once the leg is moving: Core posts the blocks past the wait to the order, and the " +
+			"robot goes to its wait and drives in. A row standing under this cause with an intent was " +
+			"held by the Edge when it fired (the board's release chip says why); with none, a " +
+			"person presses the leg's own RELEASE, or cancels it (Core's engineer " +
+			"release refuses a station wait). Core does not advance it and must not — a station wait is never " +
 			"floored, and a partner that finished does not change whose fact the precondition is. A " +
 			"row standing under THIS cause is a dwell to surface immediately rather than a wait to " +
 			"wonder about",
@@ -623,6 +658,31 @@ var causeReleasers = []causeReleaser{
 		cause:       CauseGateAppendFailed,
 		populations: []WaitPopulation{PopGateStaged},
 		what:        "the fleet accepts the tail append on a later pass — a robot-system condition, not a lane one",
+	},
+	{
+		cause:       CauseSegmentUnsettled,
+		populations: []WaitPopulation{PopGateStaged, PopReleaseUnsettled},
+		what: "a later ask's read of the fleet: the next append's own compare, the robot reporting at a wait, " +
+			"a held station release's re-driver, or boot — held as sent, the row advances; held none, the " +
+			"order is released again (a held station release once its failed call is 70 s old, and handed " +
+			"back to the station, release-handed-back, when nothing settled five minutes from the press); " +
+			"held in part, segment-disagrees",
+	},
+	{
+		cause:       CauseSegmentDisagrees,
+		populations: []WaitPopulation{PopGateStaged, PopStationWait},
+		what: "a person: the fleet holds the order's block ids at other locations than Core's plan, or part " +
+			"of the segment at an ask after the failed one, so Core neither advances nor re-sends; cancel the " +
+			"order or put the plan back. At a station wait the station was refused and told, and its next " +
+			"release is settled the same way before anything is sent",
+	},
+	{
+		cause:       CauseReleaseHandedBack,
+		populations: []WaitPopulation{PopStationWait},
+		what: "a person: the station's release went to the robot system, which did not say within five " +
+			"minutes of the press whether it took it, so Core stopped asking, sent nothing twice, and handed " +
+			"the release back with a sentence. The station releases again, which settles against the fleet " +
+			"before it sends anything, or cancels; Core does not advance a station wait",
 	},
 
 	// ── Undetermined: a read failed, so the answer is not known ───────────

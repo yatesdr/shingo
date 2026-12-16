@@ -188,7 +188,7 @@ async function onLoadPayloadChanged() {
         uopRow.style.cssText = 'display:grid;grid-template-columns:1fr 80px;gap:0.5rem;align-items:center;margin-bottom:0.75rem;padding:0.5rem;border:2px solid var(--primary, #4a9);border-radius:4px';
         var ratio = uopRatio(items);
         uopRow.innerHTML = '<div style="font-weight:600">' + escapeHtml(countBoxLabel(ratio, 'UoP Count')) + '</div>' +
-            '<input type="number" id="rb-uop-count" class="form-input" min="0" step="1" value="' + uopCapacity + '" style="text-align:center;font-weight:600">' +
+            '<input type="number" id="rb-uop-count" class="form-input" min="1" step="1" value="' + (uopCapacity > 0 ? uopCapacity : '') + '" style="text-align:center;font-weight:600">' +
             '<div id="rb-uop-note" class="form-hint" style="grid-column:1 / -1;text-align:right" hidden></div>';
         rows.appendChild(uopRow);
         // The note under the count: above the pack is taken as typed, and said.
@@ -239,17 +239,17 @@ async function submitLoadBin() {
     if (manifest.length === 0) { toast('Enter at least one quantity', 'warning'); return; }
     try {
         // An undeclared count is OMITTED, not sent as 0. Absence asks Core for
-        // the payload's standard pack; a 0 is a bin somebody counted as empty,
-        // and this field has no room to mean both. The operator station has its
-        // own guard and never submits without a count; this page's field is
-        // optional and may not be rendered at all.
+        // the payload's standard pack; a typed count is 1 or more, since a
+        // carrier holding nothing is an empty bin, which CLEAR records. The
+        // operator station has its own guard and never submits without a count;
+        // this page's field is optional and may not be rendered at all.
         var body = {payload_code: payloadCode, manifest: manifest};
         var uopEl = document.getElementById('rb-uop-count');
         var uopRaw = uopEl ? String(uopEl.value).trim() : '';
         if (uopRaw !== '') {
             var uopCount = parseInt(uopRaw, 10);
             if (isNaN(uopCount)) { toast('UoP count must be a number', 'warning'); return; }
-            if (uopCount < 0) { toast('The count must be 0 or more', 'warning'); return; }
+            if (uopCount < 1) { toast('a LOAD needs 1 or more; to mark it empty, CLEAR it', 'warning'); return; }
             body.uop_count = uopCount;
         }
         var answer = await postAct('/api/process-nodes/' + nodeID + '/load-bin', body);

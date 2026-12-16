@@ -12,7 +12,7 @@ import (
 
 // The tests in this file drive a release click's capture end to end through
 // the real Mutator and schema: which pile rows it leaves, and what the flush
-// puts on the wire for them (the pile's level and the bin's capture_reduction).
+// puts on the wire for them (the pile's level).
 
 type captureFixture struct {
 	db       *store.DB
@@ -57,23 +57,22 @@ func (f *captureFixture) rows(t *testing.T) []lineside.Bucket {
 	return rows
 }
 
-func (f *captureFixture) flushed(t *testing.T) ([]protocol.LinesideBucketLevel, []protocol.BinUOPDelta) {
+func (f *captureFixture) flushed(t *testing.T) []protocol.LinesideBucketLevel {
 	t.Helper()
 	f.m.Flush()
 	levels := pendingOutboxByType[protocol.LinesideBucketLevel](t, f.db, protocol.SubjectLinesideBucketLevel)
-	bins := pendingOutboxByType[protocol.BinUOPDelta](t, f.db, protocol.SubjectBinUOPDelta)
 	msgs, err := f.db.ListPendingOutbox(1000)
 	testutil.MustNoErr(t, err, "list outbox")
 	for _, msg := range msgs {
 		testutil.MustNoErr(t, f.db.AckOutbox(msg.ID), "ack outbox")
 	}
-	return levels, bins
+	return levels
 }
 
-// TestCaptureToLineside_FreshCaptureSendsLevelAndBinDelta: a fresh capture
-// makes one active pile with no style stamp, and the flush carries its level
-// (12, active) and a -qty capture_reduction for the released bin.
-func TestCaptureToLineside_FreshCaptureSendsLevelAndBinDelta(t *testing.T) {
+// TestCaptureToLineside_FreshCaptureSendsTheLevel: a fresh capture makes one
+// active pile with no style stamp, and the flush carries its level (12,
+// active).
+func TestCaptureToLineside_FreshCaptureSendsTheLevel(t *testing.T) {
 	t.Parallel()
 	f := newCaptureFixture(t, "CAP-FRESH")
 
@@ -85,13 +84,10 @@ func TestCaptureToLineside_FreshCaptureSendsLevelAndBinDelta(t *testing.T) {
 	if len(rows) != 1 || rows[0].State != lineside.StateActive || rows[0].Qty != 12 || rows[0].PayloadCode != "SYN-PART-1" {
 		t.Fatalf("rows = %+v, want one active SYN-PART-1 pile of 12", rows)
 	}
-	levels, bins := f.flushed(t)
+	levels := f.flushed(t)
 	if len(levels) != 1 || levels[0].Qty != 12 || levels[0].State != protocol.LinesideBucketActive ||
 		levels[0].Drained != 0 || levels[0].CoreNodeName != f.coreSeat || levels[0].PayloadCode != "SYN-PART-1" {
 		t.Errorf("levels = %+v, want one active level of 12 for %s/SYN-PART-1, Drained 0 (a pull is not consumption)", levels, f.coreSeat)
-	}
-	if len(bins) != 1 || bins[0].BinID != 901 || bins[0].Delta != -12 || bins[0].Reason != protocol.ReasonCaptureReduction {
-		t.Errorf("bin deltas = %+v, want one capture_reduction -12 against bin 901", bins)
 	}
 }
 
@@ -110,12 +106,9 @@ func TestCaptureToLineside_SecondCaptureSendsThePilesLevel(t *testing.T) {
 	if len(rows) != 1 || rows[0].Qty != 20 || rows[0].State != lineside.StateActive {
 		t.Fatalf("rows = %+v, want one active pile of 20", rows)
 	}
-	levels, bins := f.flushed(t)
+	levels := f.flushed(t)
 	if len(levels) != 1 || levels[0].Qty != 20 || levels[0].SequenceID != 2 {
 		t.Errorf("levels = %+v, want one level of 20 at seq 2 (the row, not the +8)", levels)
-	}
-	if len(bins) != 1 || bins[0].BinID != 903 || bins[0].Delta != -8 {
-		t.Errorf("bin deltas = %+v, want -8 against bin 903", bins)
 	}
 }
 
@@ -142,7 +135,7 @@ func TestCaptureToLineside_CapturesAcrossStylesAreOnePile(t *testing.T) {
 	if len(rows) != 1 || rows[0].Qty != 17 || rows[0].State != lineside.StateActive {
 		t.Fatalf("rows = %+v, want one active pile of 17", rows)
 	}
-	levels, _ := f.flushed(t)
+	levels := f.flushed(t)
 	if len(levels) != 1 || levels[0].Qty != 17 {
 		t.Errorf("levels = %+v, want one level of 17", levels)
 	}
@@ -171,7 +164,7 @@ func TestCaptureToLineside_NeverRevivesAStrandedPile(t *testing.T) {
 	if byState[lineside.StateActive] != 4 || byState[lineside.StateStranded] != 30 {
 		t.Fatalf("piles = %v, want active 4 beside stranded 30", byState)
 	}
-	levels, _ := f.flushed(t)
+	levels := f.flushed(t)
 	if len(levels) != 1 || levels[0].State != protocol.LinesideBucketActive || levels[0].Qty != 4 {
 		t.Errorf("levels = %+v, want one active level of 4", levels)
 	}
@@ -201,14 +194,14 @@ func TestCaptureToLineside_ReleaseLeavesOtherPilesActive(t *testing.T) {
 	if r := byPart["SYN-PART-2"]; r.State != lineside.StateActive || r.Qty != 3 {
 		t.Errorf("second pile = %+v, want active 3", r)
 	}
-	levels, _ := f.flushed(t)
+	levels := f.flushed(t)
 	if len(levels) != 1 || levels[0].PayloadCode != "SYN-PART-2" || levels[0].Qty != 3 {
 		t.Errorf("levels = %+v, want only SYN-PART-2's level of 3", levels)
 	}
 }
 
 // The supply leg of a two-robot swap (SuppressBinDelta) captures nothing: no
-// pile, no level, no capture_reduction. No bin paid for the parts.
+// pile, no level.
 //
 // Scar: the supply leg once made the pile and sent its fill with no
 // capture_reduction, so parts appeared on the bench that no bin paid for.
@@ -223,8 +216,7 @@ func TestCaptureToLineside_SupplyLegMakesNoPile(t *testing.T) {
 	if rows := f.rows(t); len(rows) != 0 {
 		t.Fatalf("rows = %+v, want no pile on the supply leg", rows)
 	}
-	levels, bins := f.flushed(t)
-	if len(levels) != 0 || len(bins) != 0 {
-		t.Errorf("levels = %+v, bins = %+v, want nothing on the supply leg", levels, bins)
+	if levels := f.flushed(t); len(levels) != 0 {
+		t.Errorf("levels = %+v, want nothing on the supply leg", levels)
 	}
 }

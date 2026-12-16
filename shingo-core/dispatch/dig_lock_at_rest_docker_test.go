@@ -11,14 +11,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestDigParent_TakesTheLaneInItsHandAndRestsHoldingNothing: a complex order
+// TestDigParent_TakesTheLaneInItsHandAndKeepsItUntilItsPickup: a complex order
 // whose supply bin is buried is the parent of its own excavation and holds the
 // lane while the dig runs (`reshuffling`). When the dig finishes, the demand
-// goes back to `pending` holding no lane (orders.DigLocksAtRestSQL finds
-// nothing): a wait keeps soft holds only. Its aim at its bin is its own
-// pending row, taken at the dig's birth, which both burial guards read, and it
-// takes the lane again in its own hand when it dispatches.
-func TestDigParent_TakesTheLaneInItsHandAndRestsHoldingNothing(t *testing.T) {
+// goes back to `pending` still holding its dug lane: a dig's lane stays with
+// its order until the pickup, so orders.DigLocksAtRestSQL counts it. Its aim at
+// its bin is still its own pending row, taken at the dig's birth, which both
+// burial guards read, and nothing it holds is a hard hold at rest.
+func TestDigParent_TakesTheLaneInItsHandAndKeepsItUntilItsPickup(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	_, lane, slots, _, bp := setupNodeGroupWithShuffle(t, db)
@@ -27,8 +27,7 @@ func TestDigParent_TakesTheLaneInItsHandAndRestsHoldingNothing(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	demand := mkQueuedComplexParent(t, db, "uuid-dig-lock-at-rest", bp.Code)
-	// An origin, as production stamps it: the corridor handoff at the dig's end
-	// goes to the live demand in the dig's episode.
+	// An origin, as production stamps one on a demand.
 	_, err := db.Exec(`UPDATE orders SET origin_id = $1, origin_class = 'demand' WHERE id = $2`,
 		"66666666-6666-6666-6666-666666666666", demand.ID)
 	testutil.MustNoErr(t, err, "stamp the demand's origin")
@@ -60,21 +59,18 @@ func TestDigParent_TakesTheLaneInItsHandAndRestsHoldingNothing(t *testing.T) {
 	if after.Status != StatusPending {
 		t.Fatalf("demand status = %q after its dig, want %q", after.Status, StatusPending)
 	}
-	dugRaw, err := orders.ListDigLocksAtRest(db.DB)
-	dug := testutil.Must(t, dugRaw, err, "orders.ListDigLocksAtRest")
-	var atRest []string
-	for _, h := range dug {
-		atRest = append(atRest, h.Line())
-	}
 	mouths, err := reservations.ActiveMouthRows(db.DB, lane.ID)
 	testutil.MustNoErr(t, err, "read the lane's mouth rows after the dig")
-	for _, m := range mouths {
-		if m.OrderID == demand.ID {
-			atRest = append(atRest, "the resumed demand holds a "+string(m.Mode)+" mouth row on its dug lane, tagged "+m.ReservedBy)
-		}
+	if len(mouths) != 1 || mouths[0].OrderID != demand.ID || mouths[0].Mode != reservations.ModeDig ||
+		mouths[0].ReservedBy != reservations.ByExcavation {
+		t.Fatalf("lane %s holds %+v after the dig, want the demand %d's own dig row still: a dig's lane "+
+			"stays with its order until the pickup", lane.Name, mouths, demand.ID)
 	}
-	if len(atRest) != 0 {
-		t.Fatalf("the demand waits holding its dug lane: %v", atRest)
+	dugRaw, err := orders.ListDigLocksAtRest(db.DB)
+	dug := testutil.Must(t, dugRaw, err, "orders.ListDigLocksAtRest")
+	if len(dug) != 1 || dug[0].OrderID != demand.ID || dug[0].Lanes != 1 {
+		t.Fatalf("the soak's dig-locks-at-rest reads %+v, want the waiting demand %d on its one dug lane",
+			dug, demand.ID)
 	}
 	// What protects the bin it dug for: its own pending row on it, taken at the
 	// dig's birth, which both burial guards read.

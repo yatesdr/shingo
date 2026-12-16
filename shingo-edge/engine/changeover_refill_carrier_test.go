@@ -71,8 +71,7 @@ func TestToolingPositionRefillNamesTheIncomingPayload(t *testing.T) {
 	if len(tc.presses) != 1 {
 		t.Fatalf("expected one marked press, got %d", len(tc.presses))
 	}
-	node := &processes.Node{ID: 1, CoreNodeName: "PRESS", Name: "PRESS"}
-	action := toolingPositionAction(tc.presses[0], "PRESS", node)
+	action := clearingAction(&from, &to, "PRESS", tc.stageAt["PRESS"])
 	if action.SupplyOrder == nil || action.SupplyOrder.Complex == nil {
 		t.Fatal("position action has no complex supply order")
 	}

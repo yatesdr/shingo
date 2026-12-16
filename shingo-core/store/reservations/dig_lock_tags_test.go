@@ -13,7 +13,7 @@ import (
 // to the tags the dig lock actually writes. A renamed tag would otherwise move
 // every dig lock into holds-at-rest without a word.
 func TestDigLockTags_MatchTheReservedByTags(t *testing.T) {
-	want := []string{reservations.ByExcavation, reservations.ByDigHandoff}
+	want := []string{reservations.ByExcavation}
 	if !reflect.DeepEqual(orders.DigLockTags, want) {
 		t.Fatalf("orders.DigLockTags = %v, want %v", orders.DigLockTags, want)
 	}

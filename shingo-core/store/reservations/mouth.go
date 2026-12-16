@@ -26,22 +26,21 @@ const (
 )
 
 // The reserved_by tags a lane's rows carry. A mode='dig' mouth row means the
-// lane is held exclusively, by a reshuffle or by a demand's source hold, and
-// both exclude alike (admitMouth). The tag says which it is, for the readers
-// that name the hold to a person (the lane-hold cause classifier, admission's
-// refusal): a source hold reported as an excavation sends an engineer looking
-// for a dig that was never planned.
+// lane is held exclusively by a reshuffle (admitMouth); an order's source hold,
+// a pull's or an in-lane move's, is an outbound row the lane's other orders
+// sourcing from it share. The tag says which kind of hold it is, for the
+// readers that name the hold to a person (the lane-hold cause classifier, the
+// dig clause of a wait's sentence): a source hold reported as an excavation
+// sends an engineer looking for a dig that was never planned.
 // PIN: TestDigLockTags_MatchTheReservedByTags
 const (
 	// ByExcavation tags a reshuffle compound working this lane, written by the
 	// dig's lane step in the parent's hand (dispatch digLaneTake).
 	ByExcavation = "lanelock"
-	// BySourceLock tags a demand's source hold: an ordinary demand owns the lane
-	// it resolved onto. Exclusive, and not an excavation. Written by the lane gate.
+	// BySourceLock tags an order's hold on the lane it sources from, written by
+	// the lane gate: its outbound row, shared with the lane's other orders
+	// sourcing from it. Not an excavation.
 	BySourceLock = "lanegate"
-	// ByDigHandoff tags the outbound row a finished dig hands to the bin's
-	// collector (HandOffLaneToPicker). Never a dig row.
-	ByDigHandoff = "dighandoff"
 	// ByDigParking tags a dig leg's parking slot, pencilled at its dig's birth
 	// (a slot row, not a mouth row; store.pencilParkingTx).
 	ByDigParking = "digParking"
@@ -87,7 +86,7 @@ func AcquireLanes(db *sql.DB, owner int64, mode Mode, reservedBy string, laneIDs
 // PIN: TestMouth_BeneficiaryOwnHoldDoesNotRefuseItsOwnDig
 //
 //	service dig (owner ≠ beneficiary): the dweller's row is skipped and the
-//	  dig's row is inserted beside it, two rows (HandOffLaneToPicker expects it)
+//	  dig's row is inserted beside it, two rows
 //	plain dig (owner == beneficiary): the owner's weaker row is upgraded to
 //	  dig, one owner, one row (PIN: TestMouth_PlainDigUpgradesTheOwnersOwnHold)
 //
@@ -127,13 +126,13 @@ func AcquireLanesFor(db *sql.DB, owner int64, mode Mode, beneficiary DigAsker, s
 // PIN: TestMouth_ConcurrentRaceOneWinner
 // AcquireLanesFor, dispatch.acquireHand (its lanes' locks first, before the
 // order row, then AdmitLockedLanesTx) and store's compound writers lock through
-// it; HandOffLaneToPicker takes its one lane's lock itself. The locks are held
-// until the caller commits or rolls back; a crash cannot strand them.
+// it. The locks are held until the caller commits or rolls back; a crash cannot
+// strand them.
 func LockLanesTx(tx *sql.Tx, laneIDs ...int64) error {
 	for _, lane := range sortedUniqueLanes(laneIDs) {
 		// Serializes concurrent acquirers of this lane, and orders every
 		// transaction that takes a lane and an order row the same way: the lane
-		// first (HandOffLaneToPicker, the hand).
+		// first (the hand, dispatch.acquireHand).
 		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, lane); err != nil {
 			return fmt.Errorf("reservations acquire-lanes: lock lane %d: %w", lane, err)
 		}
@@ -170,10 +169,10 @@ func admitLockedLane(tx *sql.Tx, lane, owner int64, mode Mode, beneficiary DigAs
 	}
 	switch verdict {
 	case admitIdempotent:
-		// The hold stands. An excavation tag is written over a source-lock
-		// one (a demand digging the lane it already holds is an excavation);
-		// no other tag is written here, so a live dig's legs re-entering
-		// through the lane gate leave the row an excavation.
+		// The hold stands. An excavation tag is written over a gate-tagged
+		// dig row (a demand digging the lane it holds that way is an
+		// excavation; no door writes such a row now); no other tag is written
+		// here, so a live dig's legs re-entering leave the row an excavation.
 		// PIN: TestLaneHoldKind_ASourceLockIsNotAnExcavation
 		if IsExcavation(reservedBy) {
 			// A row lock on the owner's own mouth row: the owner test comes
@@ -271,10 +270,11 @@ func admitMouth(tx *sql.Tx, laneID, owner int64, mode Mode, beneficiary DigAsker
 			// its own rescue (AcquireLanesFor).
 			continue
 		}
-		// A dig is not refused by a non-dig row whose owner is staged at this
-		// lane's mark: that robot is outside the corridor. The row stays and
+		// A dig is not refused by a non-dig row whose owner is in stagedOutside:
+		// that robot stands at the lane's mark, outside the corridor. Only an
+		// excavation asks with a set (dispatch's digLaneTake). The row stays and
 		// still reads "still coming" to the release pass (StagedOutside).
-		// PIN: TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder
+		// PIN: TestDigMarkExemption_StagedDwellerDoesNotRefuseAForeignDig
 		if mode == ModeDig && h.Mode != ModeDig && stagedOutside.Has(h.OrderID) {
 			continue
 		}
@@ -289,6 +289,12 @@ func admitMouth(tx *sql.Tx, laneID, owner int64, mode Mode, beneficiary DigAsker
 			// The owner digs the lane for itself while holding it in a weaker
 			// mode (the plain dig): upgrade the row it has.
 			return admitUpgrade, nil
+		}
+		if ownerHoldsOtherMode == ModeDig {
+			// The owner already holds the lane whole (its own dig) and asks a
+			// weaker hold, its source hold at the hand: the dig row covers it.
+			// PIN: TestAcquireLanesForOrder_OwnDigAdmitsTheDigOwner
+			return admitIdempotent, nil
 		}
 		// A caller bug: surfaced rather than inserting a second row.
 		return admitConflict, fmt.Errorf(
@@ -443,150 +449,47 @@ func LanesHeldByOwner(q Queryer, owner int64) ([]int64, error) {
 	return held, rows.Err()
 }
 
-// DigHold is one active dig mouth row: the lane node and its owning order.
+// DigHold is one active mouth row of one mode: the lane node and its owning
+// order.
 type DigHold struct {
 	LaneID  int64
 	OrderID int64
 }
 
 // ListDigHolds returns every active dig mouth hold across all lanes, by lane.
-// The dig standoff tripwire reads it (dispatch/dig_standoff_tripwire.go).
+// The dig standoff tripwire reads it (dispatch/dig_standoff_tripwire.go), and
+// the floor's sweep over dig rows.
 func ListDigHolds(q Queryer) ([]DigHold, error) {
+	return listHoldsInMode(q, ModeDig)
+}
+
+// ListOutboundHolds returns every active outbound mouth hold across all lanes
+// (a pull's shared source hold), by lane: the floor's level-triggered door over
+// them (dispatch's sweepSourceRows), as it has one over the dig rows.
+// PIN: TestDugLane_APlainRetrieveWhoseBinLeftUnseenLetsGoOnTheFloor
+func ListOutboundHolds(q Queryer) ([]DigHold, error) {
+	return listHoldsInMode(q, ModeOutbound)
+}
+
+// listHoldsInMode is the one read behind ListDigHolds and ListOutboundHolds.
+func listHoldsInMode(q Queryer, mode Mode) ([]DigHold, error) {
 	rows, err := q.Query(
 		`SELECT node_id, order_id FROM reservations
 		 WHERE resource_kind='mouth' AND mode=$1 AND state IN ('pending','confirmed')
-		 ORDER BY node_id`, string(ModeDig))
+		 ORDER BY node_id, order_id`, string(mode))
 	if err != nil {
-		return nil, fmt.Errorf("reservations list-dig-holds: %w", err)
+		return nil, fmt.Errorf("reservations list-%s-holds: %w", mode, err)
 	}
 	defer rows.Close()
 	var out []DigHold
 	for rows.Next() {
 		var h DigHold
 		if err := rows.Scan(&h.LaneID, &h.OrderID); err != nil {
-			return nil, fmt.Errorf("reservations list-dig-holds scan: %w", err)
+			return nil, fmt.Errorf("reservations list-%s-holds scan: %w", mode, err)
 		}
 		out = append(out, h)
 	}
 	return out, rows.Err()
-}
-
-// LanesHeldByHandoff returns the distinct lane nodes carrying an active mouth
-// row tagged ByDigHandoff: the lanes the lane liveness floor visits. It is keyed
-// on the row, not on who waits: the orders behind a stranded handoff are demands
-// the resolver turned away, not gate dwellers or held legs, so a waiter-derived
-// lane set would not hold the lane. Normally empty, at one indexed query.
-// PIN: TestStrandedHandoff_TheFloorReleasesAQuiescedLane
-func LanesHeldByHandoff(q Queryer) ([]int64, error) {
-	rows, err := q.Query(
-		`SELECT DISTINCT node_id FROM reservations
-		 WHERE resource_kind='mouth' AND reserved_by=$1 AND state IN ('pending','confirmed')
-		 ORDER BY node_id`, ByDigHandoff)
-	if err != nil {
-		return nil, fmt.Errorf("reservations lanes-held-by-handoff: %w", err)
-	}
-	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var laneID int64
-		if err := rows.Scan(&laneID); err != nil {
-			return nil, fmt.Errorf("reservations lanes-held-by-handoff scan: %w", err)
-		}
-		out = append(out, laneID)
-	}
-	return out, rows.Err()
-}
-
-// HandOff is what HandOffLaneToPicker did, decided inside its advisory-locked
-// transaction, so it is a settled fact rather than a snapshot. "There was
-// nothing to convert" is not "this lane is yours to release": two blocker-out
-// events on one lane can both reach the hand-off (its caller runs outside the
-// lane evaluator's mutex), and a mode-blind release after the second would
-// delete the outbound row the first just created.
-// PIN: TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated
-type HandOff int
-
-const (
-	// HandOffNoDigRow: no dig row was there to convert; a concurrent conversion
-	// or release already resolved this lane under the same lock and did its own
-	// waking. The caller does nothing: not convert, not release, not wake. It is
-	// the zero value, so an error return carries the answer that touches nothing.
-	HandOffNoDigRow HandOff = iota
-	// HandOffConverted: the corridor is now the picker's outbound hold, which
-	// the picker's per-visit release and terminalization end. Not the caller's
-	// to release.
-	HandOffConverted
-	// HandOffPickerNotCollector: the dig row is gone and nobody took the lane,
-	// either because the picker holds it inbound (it drops into the lane, so it
-	// is not the bin's collector, and its inbound row stays) or because the
-	// picker has ended. Nothing must be released: a mode-blind release would
-	// take the picker's own row. The inbound case should not arise (an owner
-	// holds one row per lane; admitMouth upgrades rather than doubles).
-	HandOffPickerNotCollector
-)
-
-// HandOffLaneToPicker converts the dig hold on laneID into picker's outbound
-// hold under the lane's advisory lock, and reports the HandOff outcome. After
-// an excavation the slots in front of the bin it exposed are the cheapest
-// shuffle candidates; an outbound hold excludes exactly a drop (inbound, dig)
-// and the picker's own outbound acquire then finds its row, idempotent.
-//
-// The row ends with the picker: its per-visit release, its terminalization, or
-// a pair leg's releaseLegHoldings. A picker whose bin already cleared the lane
-// would keep it until terminal, so handOffDugLane calls this only for a
-// coordinated, gate-staged holder not committed to the fleet and not faulted.
-// PIN: TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting
-func HandOffLaneToPicker(db *sql.DB, laneID, digOwner, picker int64, reservedBy string) (HandOff, error) {
-	tx, err := db.Begin()
-	if err != nil {
-		return HandOffNoDigRow, fmt.Errorf("reservations hand-off-lane: begin: %w", err)
-	}
-	defer tx.Rollback() // no-op once committed
-
-	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, laneID); err != nil {
-		return HandOffNoDigRow, fmt.Errorf("reservations hand-off-lane: lock lane %d: %w", laneID, err)
-	}
-	res, err := tx.Exec(
-		`DELETE FROM reservations
-		  WHERE order_id=$1 AND resource_kind='mouth' AND node_id=$2 AND mode=$3`,
-		digOwner, laneID, string(ModeDig))
-	if err != nil {
-		return HandOffNoDigRow, fmt.Errorf("reservations hand-off-lane: drop dig row: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		// Someone else resolved this lane, and committed, under this lock.
-		return HandOffNoDigRow, tx.Commit()
-	}
-
-	// The picker may already hold the lane (gate-staged at the mouth with its
-	// own outbound row while the dig worked behind it): reuse it rather than
-	// put one owner on one lane twice.
-	holders, err := activeMouthRows(tx, laneID)
-	if err != nil {
-		return HandOffNoDigRow, err
-	}
-	for _, h := range holders {
-		if h.OrderID != picker {
-			continue
-		}
-		if h.Mode == ModeOutbound {
-			return HandOffConverted, tx.Commit() // already holds it the right way round
-		}
-		// It holds the lane inbound: not the bin's collector. Its row stays.
-		return HandOffPickerNotCollector, tx.Commit()
-	}
-	ins, err := tx.Exec(
-		`INSERT INTO reservations (order_id, resource_kind, node_id, state, reserved_by, mode, created_at)
-		 SELECT $1, 'mouth', $2, 'confirmed', $3, $4, $5 WHERE `+OwnerLiveSQL(1),
-		picker, laneID, reservedBy, string(ModeOutbound), clock.Now().UTC())
-	if err != nil {
-		return HandOffNoDigRow, fmt.Errorf("reservations hand-off-lane: insert outbound row: %w", err)
-	}
-	if n, _ := ins.RowsAffected(); n == 0 {
-		// The picker has ended: the dig row is gone and nobody takes the lane.
-		return HandOffPickerNotCollector, tx.Commit()
-	}
-	return HandOffConverted, tx.Commit()
 }
 
 // AcquireOccupancy records that owner is inside nodeID (the lane), and reports
@@ -685,12 +588,14 @@ func OccupantsOf(q Queryer, nodeID int64) ([]int64, error) {
 	return out, rows.Err()
 }
 
-// ExcavationOwner returns the order whose excavation holds laneID, or 0 if the
-// lane's dig rows are all source locks (or there are none). It answers what to
-// call a hold, for the sites that name it to a person; DigHoldOwner answers
-// whether anything else may enter, and every keep-out decision asks that one,
-// since a source lock excludes as hard as a reshuffle. Deciding admission on
-// this would let a second order into a lane a demand owns.
+// ExcavationOwner returns the order whose excavation holds laneID, or 0 if
+// none does. It answers what to call a hold, for the sites that name it to a
+// person; DigHoldOwner answers whether anything else may enter, and every
+// keep-out decision asks that one. The two differ only on a dig row not tagged
+// as an excavation, which no production door writes: the in-lane move's whole
+// lane lock was one, until it took the shared source hold a pull takes
+// (dispatch resolveOrderLaneHolds). Deciding admission on this would let a
+// second order into a lane such a row holds.
 // PIN: TestLaneHoldKind_ASourceLockIsNotAnExcavation
 func ExcavationOwner(q Queryer, laneID int64) (int64, error) {
 	holders, err := activeMouthRows(q, laneID)

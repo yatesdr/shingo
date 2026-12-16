@@ -142,6 +142,9 @@ func TestWriter_RoundTripsEveryFieldItWrites(t *testing.T) {
 		"QueueCode":     "queue_code",
 		"QueueCause":    "queue_cause",
 		"RemainingUOP":  "remaining_uop",
+		// Written with RemainingUOP at intake, not by Create.
+		"RemainingUOPLogEra": "remaining_uop_log_era",
+		"RemainingUOPLogID":  "remaining_uop_log_id",
 		// Create does not carry it and must not: an order is born sealed by the
 		// column's DEFAULT, and SetCompoundOpen is the only thing that changes
 		// it. Round-tripping a probe value through Create would assert the

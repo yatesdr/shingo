@@ -61,15 +61,16 @@ type setNodesBudget struct {
 // TestSetNodes_StatementsPerSaveAddingNames pins a save that adds N names no
 // process holds.
 //
-// total = 5 + 5N, reads = 4 + 3N. The flat 4 reads include the one read of
+// total = 5 + 6N, reads = 4 + 4N (each new seat's seat-created row is one
+// statement, an INSERT read as a read). The flat 4 reads include the one read of
 // every live process node for the cross-process check; the flat write is the
 // routing-row DELETE for the names new to the process, one whatever N is.
 func TestSetNodes_StatementsPerSaveAddingNames(t *testing.T) {
 	t.Parallel()
 	for _, size := range []setNodesBudget{
-		{names: 1, total: 10, reads: 7},
-		{names: 3, total: 20, reads: 13},
-		{names: 5, total: 30, reads: 19},
+		{names: 1, total: 11, reads: 8},
+		{names: 3, total: 23, reads: 16},
+		{names: 5, total: 35, reads: 24},
 	} {
 		svc, id, counter := countingSetNodesFixture(t)
 		counter.Reset()
@@ -77,10 +78,10 @@ func TestSetNodes_StatementsPerSaveAddingNames(t *testing.T) {
 			t.Fatalf("%d new names: SetNodes: %v", size.names, err)
 		}
 		if got := counter.Count(); got != size.total {
-			t.Errorf("%d new names: %d statements, pinned at %d (5 + 5N)", size.names, got, size.total)
+			t.Errorf("%d new names: %d statements, pinned at %d (5 + 6N)", size.names, got, size.total)
 		}
 		if got := counter.Reads(); got != size.reads {
-			t.Errorf("%d new names: %d reads, pinned at %d (4 + 3N)", size.names, got, size.reads)
+			t.Errorf("%d new names: %d reads, pinned at %d (4 + 4N)", size.names, got, size.reads)
 		}
 	}
 }
@@ -88,7 +89,7 @@ func TestSetNodes_StatementsPerSaveAddingNames(t *testing.T) {
 // TestSetNodes_StatementsPerResaveAddingNoNames pins a re-save of the
 // station's own list: no new name, so the cross-process check reads nothing.
 //
-// total = 1 + 4N, reads = 2 + 2N — the same as before the check existed.
+// total = 3 + 2N, reads = 3 + N — the same as before the check existed.
 func TestSetNodes_StatementsPerResaveAddingNoNames(t *testing.T) {
 	t.Parallel()
 	for _, size := range []setNodesBudget{
@@ -106,10 +107,10 @@ func TestSetNodes_StatementsPerResaveAddingNoNames(t *testing.T) {
 			t.Fatalf("re-save of %d: SetNodes: %v", size.names, err)
 		}
 		if got := counter.Count(); got != size.total {
-			t.Errorf("re-save of %d: %d statements, pinned at %d (1 + 4N)", size.names, got, size.total)
+			t.Errorf("re-save of %d: %d statements, pinned at %d (3 + 2N)", size.names, got, size.total)
 		}
 		if got := counter.Reads(); got != size.reads {
-			t.Errorf("re-save of %d: %d reads, pinned at %d (2 + 2N)", size.names, got, size.reads)
+			t.Errorf("re-save of %d: %d reads, pinned at %d (3 + N)", size.names, got, size.reads)
 		}
 	}
 }

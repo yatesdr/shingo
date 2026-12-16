@@ -55,11 +55,13 @@ func ReleasesAsPair(claim *processes.NodeClaim) bool {
 // resolves the pair as the click does (ResolveSwapPair) and asks for the
 // staged-slot leg, the positional evac, at staged with no release sent: the
 // release sends the evac first, so a supply parked alone waits. The supply's
-// status is not asked: ReleaseStagedOrders holds a leg Core will not take yet
-// and sends it when it can, so one click means "go for the pair". For
-// two_robot_press_index, whose positional names are inverted, either leg
-// parked will do. A claim outside the two-robot family, or a node with no
-// sibling-linked pair (a drop, a single leg), reads false.
+// status is not asked: ReleaseStagedOrders sends a driving supply ahead and
+// holds one not yet moving, or at a wait Core releases, with an intent that
+// goes once it moves (its robot goes to its wait and drives in): one click is
+// "go for the pair". For two_robot_press_index, whose positional names are
+// inverted, either leg parked will do. A claim outside the two-robot family,
+// or a node with no sibling-linked pair (a drop, a single leg), reads false.
+// PIN: TestScenario_TwoRobotSupplyDiggingAtThePress_GoesOnThatPress (integration)
 // PIN: TestComputeSwapReady_OnlyOneStaged
 // PIN: TestComputeSwapReady_SupplyStatusIrrelevant
 // PIN: TestComputeSwapReady_PressIndex_EitherLegStaged

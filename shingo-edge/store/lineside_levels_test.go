@@ -8,6 +8,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // lineside_levels_test.go: ListLinesideLevels's gates, one test each. Whether
@@ -329,6 +330,38 @@ func TestListLinesideLevels_OneStatementForEverySeat(t *testing.T) {
 	}
 }
 
+// TestListLinesideLevels_StatesTheLogHead pins that every row carries the
+// station log's head as the counts were read, by the head's own reader
+// (stationlog.Head): a live row, never a history era's, however high its id.
+func TestListLinesideLevels_StatesTheLogHead(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	_, _, nodeA, claimA := linesideFixture(t, db, "ALN_HEAD_A")
+	_, _, nodeB, _ := linesideFixture(t, db, "ALN_HEAD_B")
+	bindCarrier(t, db, nodeA, claimA, 71, 40)
+	if _, err := db.CaptureLinesideBucket(nodeB, "PART-A", 5); err != nil {
+		t.Fatalf("capture bucket: %v", err)
+	}
+	_, err := db.DB.Exec(`INSERT INTO station_log (era, id, kind, body) VALUES (?, 999999, ?, '{}')`,
+		protocol.LogEraReadingsHistory, protocol.LogKindReading)
+	testutil.MustNoErr(t, err, "a history row above every live id")
+	head, err := stationlog.Head(db.DB)
+	testutil.MustNoErr(t, err, "the head")
+	if head.Era < 1 || head.ID < 1 {
+		t.Fatalf("the fixture wrote no live log row: head %+v", head)
+	}
+	levels, err := db.ListLinesideLevels()
+	testutil.MustNoErr(t, err, "list")
+	if len(levels) != 2 {
+		t.Fatalf("got %d rows, want 2: %+v", len(levels), levels)
+	}
+	for _, l := range levels {
+		if l.LogEra != head.Era || l.LogID != head.ID {
+			t.Errorf("%s states the head as (%d, %d), want (%d, %d)", l.CoreNodeName, l.LogEra, l.LogID, head.Era, head.ID)
+		}
+	}
+}
+
 // TestRetireNode_TakesThePilesWithIt pins that no pile read names a retired
 // node: lineside.ListKeys leaves out its rows and lineside.Level does not sum
 // them, so the boot resend asks Core to mirror no level for the retired cell.
@@ -386,5 +419,31 @@ func TestRetireNode_DeletesThePileRowsAndKeepsTheNode(t *testing.T) {
 	}
 	if n := count(t, db, `SELECT COUNT(*) FROM process_nodes WHERE id=? AND deleted_at IS NOT NULL`, nodeID); n != 1 {
 		t.Errorf("the node row is not kept retired: changeover history names it, so DeleteNode sets deleted_at")
+	}
+}
+
+// TestRetireNode_ACartBound: a position retired with a cart bound to its
+// seat. DeleteNode keeps the seat's runtime row, the cart's pointer and count
+// with it, so the lift still flushes the count and leaves the seat; a seat
+// with nothing bound loses its runtime row (the second node).
+//
+// Scar: DeleteNode deleted the runtime row whatever was bound, and the cart's
+// count went with it.
+func TestRetireNode_ACartBound(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	_, _, nodeID, claimID := linesideFixture(t, db, "ALN_RETIRE_CART")
+	_, _, emptyID, _ := linesideFixture(t, db, "ALN_RETIRE_EMPTY")
+	bindCarrier(t, db, nodeID, claimID, 7701, 40)
+
+	testutil.MustNoErr(t, db.DeleteProcessNode(nodeID), "retire node")
+	testutil.MustNoErr(t, db.DeleteProcessNode(emptyID), "retire the empty node")
+
+	if n := count(t, db, `SELECT COUNT(*) FROM process_node_runtime_states WHERE process_node_id=?
+		AND active_bin_id = 7701 AND remaining_uop_cached = 40`, nodeID); n != 1 {
+		t.Errorf("the retired node keeps %d runtime rows holding bin 7701 at 40, want its one", n)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM process_node_runtime_states WHERE process_node_id=?`, emptyID); n != 0 {
+		t.Errorf("the retired node with nothing bound keeps %d runtime rows, want none", n)
 	}
 }

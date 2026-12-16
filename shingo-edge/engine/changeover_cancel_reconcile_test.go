@@ -90,7 +90,7 @@ func TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical(t *testing.T
 	// dangling). Thread the existing claim through unchanged.
 	rt, _ := db.GetProcessNodeRuntime(nodeID)
 	staleBin := int64(999)
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, rt.ActiveClaimID, &staleBin, 5), "seed stale active bin")
+	testutil.MustNoErr(t, seatBind(db, nodeID, rt.ActiveClaimID, &staleBin, 5), "seed stale active bin")
 
 	testutil.MustNoErr(t, eng.CancelProcessChangeover(processID), "cancel")
 	// The cancel asks Core to reseat the node; Core re-announces the bin.
@@ -313,6 +313,55 @@ func TestCancelReconcile_RecordsTheReboundCarriersIdentity(t *testing.T) {
 	}
 	if post.LinesideSource != string(domain.CarrierFromLanding) {
 		t.Errorf("identity source = %q, want %q", post.LinesideSource, domain.CarrierFromLanding)
+	}
+}
+
+// TestReseatAnswer_ALateNoneClearsOnlyWhatTheAskSaw: a reseat answer of no
+// carrier is Core's read at the moment of the ask, and a cart can land at the
+// seat after it. The answer must leave the seat alone unless the seat still
+// holds what the ask saw: an answer for an ask this Edge does not hold (sent
+// before a restart) saw nothing of this seat, and an ask that saw cart A bound
+// at stamp 5 says nothing of A lifted and set down again at stamp 9. The held
+// ask is the changeover cancel's (reconcileActiveBinAfterCancel), the one
+// reseat asker; Core's answers are answerReseats'.
+func TestReseatAnswer_ALateNoneClearsOnlyWhatTheAskSaw(t *testing.T) {
+	t.Parallel()
+	const a = int64(9201)
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, eng *Engine, nodeID int64, node string)
+	}{
+		{"an answer for an ask this Edge does not hold", func(t *testing.T, eng *Engine, _ int64, node string) {
+			eng.HandleBinLanded(landing(node, a, 1, 40, "PART-RSN", 5))
+			body, err := json.Marshal(protocol.ReseatAnswer{Node: node})
+			testutil.MustNoErr(t, err, "encode the answer")
+			eng.HandleEdgeAnswer(&protocol.Envelope{Type: protocol.TypeData, CorID: "an-ask-this-edge-never-sent"},
+				&protocol.EdgeAnswer{Kind: protocol.AskReseat, Status: protocol.AnswerOK, Body: body})
+		}},
+		{"the cart the ask saw, lifted and set down again", func(t *testing.T, eng *Engine, nodeID int64, node string) {
+			eng.HandleBinLanded(landing(node, a, 1, 40, "PART-RSN", 5))
+			eng.reconcileActiveBinAfterCancel(nodeID)
+			testutil.MustNoErr(t, eng.carrierLeft(nodeID, node), "the lift of A")
+			eng.HandleBinLanded(landing(node, a, 2, 40, "PART-RSN", 9))
+			if n := answerReseats(t, eng, func(string) *protocol.BinLanded { return nil }); n != 1 {
+				t.Fatalf("answered %d reseat asks, want the cancel's one", n)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			eng := testEngine(t, db)
+			eng.setAskKinds([]string{protocol.AskReseat})
+			_, nodeID, _, _ := emptySeat(t, eng, "RSN", "PART-RSN", 100)
+			tc.run(t, eng, nodeID, "RSN-NODE")
+
+			rt := runtimeOf(t, eng, nodeID)
+			if rt.ActiveBinID == nil || *rt.ActiveBinID != a || rt.RemainingUOPCached != 40 {
+				t.Errorf("after a reseat answer of no carrier the seat holds %v at %d, want cart %d at 40: the answer "+
+					"cleared a cart the ask did not see", rt.ActiveBinID, rt.RemainingUOPCached, a)
+			}
+		})
 	}
 }
 

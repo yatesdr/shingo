@@ -1,8 +1,8 @@
 // Package plc is the Edge's side of the PLCs, through WarLink: the Manager
 // keeps each PLC's status and tag cache from WarLink's REST poll or event
-// stream, and its counter poll reads each process's reporting point, writes
-// the counter snapshot (the production tick feed's queue) and hands the
-// engine each counted delta (EventEmitter). It also reads the station
+// stream, and its counter poll reads each process's reporting point and hands
+// the engine each counted delta (EventEmitter), whose count writes the reading
+// row to the station log. It also reads the station
 // counters and the light-curtain tags the boards watch.
 package plc
 
@@ -27,6 +27,7 @@ import (
 	"shingoedge/internal/lockorder"
 	"shingoedge/store"
 	"shingoedge/store/counters"
+	"shingoedge/store/stationlog"
 )
 
 // TagInfo describes a tag available on a PLC.
@@ -101,8 +102,8 @@ type Manager struct {
 	counterJumpThreshold int64
 
 	// warLink is the link's settings, replaced whole by ApplyWarLink and read
-	// by the WarLink poll goroutine and StartWarLinkPoller: copy-on-write, as
-	// tickNotify is. The manager holds no pointer into the live config, whose
+	// by the WarLink poll goroutine and StartWarLinkPoller: copy-on-write. The
+	// manager holds no pointer into the live config, whose
 	// leaves a save writes under the config's lock while the loop holds none.
 	// PIN: TestRace_ApplyWarLinkLeavesTheConfigAlone
 	warLink atomic.Pointer[config.WarLinkConfig]
@@ -119,6 +120,12 @@ type Manager struct {
 	// read): the gap is judged once a boot, never within a run
 	// (pollLineCounter).
 	lineBoot sync.Map
+
+	// stops is each counter's open stop (catch_up.go): a point's id or a
+	// station tag's lineCounterKey → the reason its next counted read is a
+	// catch-up. looked is the counters this run has read at least once.
+	stops  sync.Map
+	looked sync.Map
 
 	// pointHold answers whether a point's count waits this pass
 	// (SetPointHold).
@@ -146,26 +153,10 @@ type Manager struct {
 	sseStallTimeoutOverride      time.Duration
 	sseReconcileIntervalOverride time.Duration
 
-	// tickNotify rings the production tick shipper after a poll pass that wrote
-	// at least one shippable snapshot row. Set once at the composition root
-	// (SetProductionTickNotifier), read by the poll goroutine.
-	tickNotify atomic.Pointer[func()]
-
 	// curtainWatch is the set of curtain tags a station view reads, keyed by
 	// curtainKey; a change of reading at one of them emits EmitCurtainChanged.
 	// Copy-on-write (curtain_watch.go).
 	curtainWatch atomic.Pointer[map[string]bool]
-}
-
-// SetProductionTickNotifier installs the ring the poll pass sends the
-// production tick shipper when it wrote a shippable row. fn must not block;
-// the shipper's Notify is a non-blocking channel send. nil removes it.
-func (m *Manager) SetProductionTickNotifier(fn func()) {
-	if fn == nil {
-		m.tickNotify.Store(nil)
-		return
-	}
-	m.tickNotify.Store(&fn)
 }
 
 // stallTimeout / reconcileInterval return this manager's SSE timings, falling
@@ -196,6 +187,12 @@ func (m *Manager) SetSSETimingsForTest(stall, reconcile time.Duration) {
 	m.sseStallTimeoutOverride = stall
 	m.sseReconcileIntervalOverride = reconcile
 }
+
+// PollPassForTest runs one poll pass now, on the caller's goroutine.
+// Test-only, and named so: a pin that must know every statement of a pass is
+// the pass's (the kill pin) cannot wait on the loop's ticker beside the
+// engine's other goroutines.
+func (m *Manager) PollPassForTest() { m.pollAllReportingPoints() }
 
 // SetTagValueForTest puts one value in the poll cache ReadTag serves, with the
 // PLC marked connected. Test-only, and named so: production fills the cache
@@ -339,7 +336,15 @@ func (m *Manager) StopWarLinkPoller() {
 }
 
 // warlinkPollLoop is the poll-mode goroutine: one WarLink fetch now, then one
-// each WarLink poll rate until the poller or the manager stops.
+// each WarLink poll rate until the poller or the manager stops. The sims run
+// it (the dev stack's mode) while the plants run the stream, and on a lost
+// connection the two differ. Here the first failed fetch (8 s timeout, one
+// poll rate on the sim clock) is the loss (warlinkSync, warlinkLost). The
+// stream sees a closed or failed read at once, but a silent drop only when its
+// stall timer fires (sseConnect, defaultSSEStallTimeout, the wall clock), the
+// cache read as live until then; it reconnects with sseBackoff and refills the
+// cache by warlinkSync(false). A later review should move the sims to a stream
+// and delete poll mode (simwarlink FakeClient.OpenEventStream).
 func (m *Manager) warlinkPollLoop() {
 	defer m.warlinkWg.Done()
 
@@ -388,7 +393,8 @@ func (m *Manager) warlinkPollTick() { m.warlinkSync(true) }
 // exists:
 //
 //   - Poll mode (true): REST is the transport. A failed fetch means WarLink is
-//     unreachable, and saying so is correct.
+//     unreachable, and saying so is correct: the transport is lost, and is
+//     marked as the stream's loss is (warlinkLost).
 //   - SSE reconcile (false): the STREAM is the transport and REST is only a
 //     reconciliation channel. A transient REST hiccup — an 8s timeout, a
 //     momentary 503 — says nothing about a stream that is healthy and
@@ -397,8 +403,8 @@ func (m *Manager) warlinkPollTick() { m.warlinkSync(true) }
 //     minute on a perfectly good stream, which is a phantom outage of exactly
 //     the kind this whole mechanism exists to stop people chasing.
 //
-// Either way a failed fetch returns early WITHOUT touching per-PLC statuses,
-// so a bad reconcile is a clean no-op for the state it exists to repair.
+// A failed reconcile returns early without touching per-PLC statuses, so a
+// bad reconcile is a clean no-op for the state it exists to repair.
 func (m *Manager) warlinkSync(ownsConnState bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -411,18 +417,7 @@ func (m *Manager) warlinkSync(ownsConnState bool) {
 			m.DebugLog.Log("warlink reconcile fetch failed (stream unaffected): %v", err)
 			return
 		}
-		m.mu.Lock()
-		wasConnected := m.warlinkConnected
-		if wasConnected {
-			m.warlinkConnected = false
-			m.warlinkError = err
-		}
-		m.mu.Unlock()
-		if wasConnected {
-			log.Printf("WarLink connection lost: %v", err)
-			m.DebugLog.Log("warlink disconnected: %v", err)
-			m.emitter.EmitWarLinkDisconnected(err)
-		}
+		m.warlinkLost("connection lost", err)
 		return
 	}
 
@@ -452,6 +447,42 @@ func (m *Manager) warlinkSync(ownsConnState bool) {
 	// Emit after all PLCs are in the map so the API returns the full list
 	if wasDisconnected {
 		m.emitter.EmitWarLinkConnected()
+	}
+}
+
+// warlinkLost marks the WarLink transport lost by err, how naming the loss
+// in the log: the stream ended or stalled (sseLoop), or a poll-mode fetch
+// failed (warlinkSync). The connection goes down and every PLC called
+// Connected is Disconnected until the transport answers again, so each
+// counter's next pass opens its read-failed stop (pollReportingPoint,
+// pollLineCounter) rather than read the cache the lost transport last filled
+// as live. Only the first loss of a run of them marks and emits.
+// PIN: TestCountedPoll_APollModeFetchThatFailsOpensTheStop (shingo-edge engine)
+func (m *Manager) warlinkLost(how string, err error) {
+	m.mu.Lock()
+	wasConnected := m.warlinkConnected
+	var disconnected []string
+	if wasConnected {
+		m.warlinkConnected = false
+		m.warlinkError = err
+		for _, mp := range m.plcs {
+			mp.mu.Lock()
+			if mp.Status == "Connected" {
+				mp.Status = "Disconnected"
+				disconnected = append(disconnected, mp.Name)
+			}
+			mp.mu.Unlock()
+		}
+	}
+	m.mu.Unlock()
+	if !wasConnected {
+		return
+	}
+	log.Printf("WarLink %s: %v", how, err)
+	m.DebugLog.Log("warlink disconnected: %v", err)
+	m.emitter.EmitWarLinkDisconnected(err)
+	for _, name := range disconnected {
+		m.emitter.EmitPLCDisconnected(name, err)
 	}
 }
 
@@ -741,18 +772,8 @@ func (m *Manager) pollAllReportingPoints() {
 		log.Printf("list station counters: %v", err)
 	}
 
-	shipped := false
 	for _, rp := range rps {
-		if m.pollReportingPointSafe(rp) {
-			shipped = true
-		}
-	}
-	// One ring per pass, however many reporting points ticked: the shipper
-	// sends one production.ticks message for everything the pass wrote.
-	if shipped {
-		if fn := m.tickNotify.Load(); fn != nil {
-			(*fn)()
-		}
+		m.pollReportingPointSafe(rp)
 	}
 	// The station counters are read after the production points.
 	for _, lc := range lcs {
@@ -762,38 +783,39 @@ func (m *Manager) pollAllReportingPoints() {
 
 // pollReportingPointSafe wraps pollReportingPoint with a recover() so a panic
 // on one reporting point does not kill the polling goroutine, which starts
-// once at edge startup and does not restart. It reports whether the poll wrote
-// a shippable production-tick row; a panic reports false (a row already
-// written still ships on the next ring).
+// once at edge startup and does not restart.
 // PIN: TestPollReportingPointSafe_RecoversFromPanic
-func (m *Manager) pollReportingPointSafe(rp counters.ReportingPoint) (shippable bool) {
+func (m *Manager) pollReportingPointSafe(rp counters.ReportingPoint) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("plc pollLoop: panic polling reporting point %d (%s/%s): %v\n%s",
 				rp.ID, rp.PLCName, rp.TagName, r, debug.Stack())
 		}
 	}()
-	return m.pollReportingPoint(rp)
+	m.pollReportingPoint(rp)
 }
 
-// pollReportingPoint reads one counter and records any change. It reports
-// whether the snapshot row it wrote is one the production tick shipper sends.
-// The stroke's identity is decided before the snapshot INSERT, so the row, the
+// pollReportingPoint reads one counter and records any change, and the read
+// that ends a stop (catch_up.go) whether it changed or not. The stroke's
+// identity is decided before the write, so the reading row, the
 // event, hourly and Core all carry the same attributed style: the style that
 // runs the part the PLC reported, or the point's when the part says nothing.
-func (m *Manager) pollReportingPoint(rp counters.ReportingPoint) bool {
+func (m *Manager) pollReportingPoint(rp counters.ReportingPoint) {
+	m.lookedAt(rp.ID)
 	// Raised each pass as a failed read is, so the strip names a counter whose
 	// PLC WarLink lacks; it is not logged (the journal would get one a pass).
 	if !m.IsConnected(rp.PLCName) {
+		m.stopCounting(rp.ID, stationlog.CatchUpFailed)
 		m.emitter.EmitCounterReadError(rp.ID, rp.PLCName, rp.TagName, m.notConnected(rp.PLCName))
-		return false
+		return
 	}
 	val, err := m.ReadTag(rp.PLCName, rp.TagName)
 	if err != nil {
 		m.DebugLog.Log("tag read error: %s/%s rp=%d: %v", rp.PLCName, rp.TagName, rp.ID, err)
 		log.Printf("read tag %s/%s (rp %d): %v", rp.PLCName, rp.TagName, rp.ID, err)
+		m.stopCounting(rp.ID, stationlog.CatchUpFailed)
 		m.emitter.EmitCounterReadError(rp.ID, rp.PLCName, rp.TagName, err.Error())
-		return false
+		return
 	}
 
 	newCount, ok := toInt64(val)
@@ -805,8 +827,9 @@ func (m *Manager) pollReportingPoint(rp counters.ReportingPoint) bool {
 			log.Printf("read tag %s/%s (rp %d): %s — nothing is counted until it reads a number", rp.PLCName, rp.TagName, rp.ID, msg)
 		}
 		m.DebugLog.Log("tag read not numeric: %s/%s rp=%d: %s", rp.PLCName, rp.TagName, rp.ID, msg)
+		m.stopCounting(rp.ID, stationlog.CatchUpFailed)
 		m.emitter.EmitCounterReadError(rp.ID, rp.PLCName, rp.TagName, msg)
-		return false
+		return
 	}
 	m.nonNumeric.Delete(rp.ID)
 
@@ -816,73 +839,72 @@ func (m *Manager) pollReportingPoint(rp counters.ReportingPoint) bool {
 	// for a later pass to count (a re-point's catch-up waiting for the new
 	// slot's part identity, SetPointHold).
 	if m.pointHeld(rp.PLCName, rp.TagName) {
-		return false
+		m.stopCounting(rp.ID, stationlog.CatchUpHeld)
+		return
 	}
 
 	// A point never read seeds from its first read: the PLC's counter is a
 	// running total, so the first read is where counting starts. A re-point to
 	// another tag makes the point unread again (counters.UpdateReportingPoint);
 	// a first read of 0 is a read, a failed one is not. One UPDATE, in place of
-	// the snapshot INSERT and the UPDATE a counted read writes.
+	// the rows a counted read writes.
 	// PIN: TestCounterSeed_FirstReadChargesNothing
 	if rp.LastPollAt == nil {
 		if wrote, err := m.db.UpdateReportingPointCounter(rp.ID, rp.PLCName, rp.TagName, newCount); err != nil || !wrote {
 			log.Printf("seed reporting point %d (%s/%s) at %d: written=%t %v", rp.ID, rp.PLCName, rp.TagName, newCount, wrote, err)
-			return false
+			return
 		}
 		m.DebugLog.Log("counter seed: rp=%d %s/%s first read %d, nothing charged", rp.ID, rp.PLCName, rp.TagName, newCount)
 		log.Printf("reporting point %d (%s/%s): first read %d, counting from here", rp.ID, rp.PLCName, rp.TagName, newCount)
-		return false
+		m.counted(rp.ID)
+		m.emitter.EmitCounterSeeded(rp.PLCName, rp.TagName)
+		return
 	}
 
+	// An unchanged read writes nothing, unless a stop is open: then it is
+	// counted, 0 strokes, its reading the stop's catch-up, and the stop ends.
+	// PIN: TestCatchUp_AStopEndsAtTheFirstReadAfterIt
 	delta, anomaly := CalculateDelta(rp.LastCount, newCount, m.counterJumpThreshold)
-	if delta == 0 && anomaly == "" {
-		return false
+	if delta == 0 && anomaly == "" && m.catchUp(rp.ID) == "" {
+		return
 	}
 
 	m.DebugLog.Log("counter delta: rp=%d %s/%s last=%d new=%d delta=%d anomaly=%s",
 		rp.ID, rp.PLCName, rp.TagName, rp.LastCount, newCount, delta, anomaly)
 
-	// The snapshot row is the production tick feed's queue too: it carries the
-	// tick's time, process and style, and messaging.TickShipper ships it from
-	// here, upstream of the engine's hold-and-replay, so per-tick timing
-	// survives bin swaps. The clock is read before the INSERT: the stored value
-	// is what a re-ship after a reboot carries, which Core's key recognises.
+	// The stroke's time, process and style: the reading row the count writes
+	// first carries them to Core (stationlog.Reading), so the clock is read
+	// once, before the write, and a re-send after a reboot carries the same.
 	id := TickIdentity{StyleID: rp.StyleID, Kind: TickToday}
 	if rp.StyleID != 0 {
 		id = m.emitter.AttributeTick(rp.ProcessID, rp.StyleID)
 	}
-	stamp := counters.TickStamp{RecordedAt: clock.Now().UTC(), ProcessID: rp.ProcessID, StyleID: id.StyleID, CATID: id.CATID}
-	if _, err := m.db.InsertCounterSnapshot(rp.ID, newCount, delta, anomaly, stamp); err != nil {
-		log.Printf("insert counter snapshot: %v", err)
-		return false
-	}
+	at := clock.Now().UTC()
 
-	// The point's last count, written only while it still reads this tag (a
-	// point re-pointed since the list seeds on its next read). No write, no
-	// emit: the next pass counts these strokes again. delta > 0 also stamps
-	// last_part_at; a reset to 0 moves last_poll_at alone.
+	// The point's rows and the strokes' count are one transaction (CountRead).
+	// The last count, with the key of the reading the count wrote first, is
+	// written only while the point still reads this tag (a point re-pointed
+	// since the list seeds on its next read): not written, nothing is counted,
+	// and the next pass counts these strokes again.
 	// PIN: TestPoll_FailedWriteDoesNotEmit, TestPoll_RepointMidPassKeepsTheSeed
-	if wrote, err := m.db.UpdateReportingPointCounted(rp.ID, rp.PLCName, rp.TagName, newCount, delta > 0); err != nil || !wrote {
-		log.Printf("update reporting point %d (%s/%s) counter: written=%t %v — not emitted", rp.ID, rp.PLCName, rp.TagName, wrote, err)
-		return false
+	write := func(ex counters.DBTX, reading stationlog.Ref) (bool, error) {
+		wrote, err := counters.UpdateReportingPointCounted(ex, rp.ID, rp.PLCName, rp.TagName, newCount, delta > 0, reading)
+		if err != nil || !wrote {
+			log.Printf("update reporting point %d (%s/%s) counter: written=%t %v -- not counted", rp.ID, rp.PLCName, rp.TagName, wrote, err)
+		}
+		return wrote, err
 	}
-
-	if rp.StyleID == 0 {
-		return false // no style linked; the shipper's filter (style_id <> 0) skips the row too
-	}
-
 	// The PLC is the truth: a jump and a reset are counts like any other,
-	// emitted in the pass that read them, so their units go where any tick's go
-	// when the engine takes it. The anomaly rides the event and the row as a
-	// record of how the counter moved; nothing gates on it.
-	// PIN: TestPLCTruth_JumpEmitsItsDeltaInThePass, TestPLCTruth_ResetShipsAsATick
-	if delta > 0 {
-		m.emitter.EmitCounterDelta(rp.ID, rp.ProcessID, delta, newCount, anomaly, id)
+	// counted in the pass that read them; the anomaly is a record of how the
+	// counter moved, and nothing gates on it. delta > 0 also stamps
+	// last_part_at; a reset to 0 moves last_poll_at alone.
+	// PIN: TestPLCTruth_JumpEmitsItsDeltaInThePass, TestPLCTruth_ResetIsCountedAsATick
+	if !m.emitter.CountRead(CountedRead{PointID: rp.ID, ProcessID: rp.ProcessID, PLCName: rp.PLCName, TagName: rp.TagName,
+		Delta: delta, NewCount: newCount, Anomaly: anomaly, CatchUp: m.catchUp(rp.ID), ID: id,
+		At: at, Write: write}) {
+		return
 	}
-
-	// The shipper's filter in the poll's terms (counters.shippableWhere).
-	return delta > 0
+	m.counted(rp.ID)
 }
 
 func connectionErrorFromTags(tags map[string]WarlinkTag) string {

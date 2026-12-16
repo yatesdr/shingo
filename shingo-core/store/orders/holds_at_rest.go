@@ -57,14 +57,13 @@ func HoldsAtRestSQL() string {
 }
 
 // DigLockTags are the reserved_by tags of a dig lock's mouth rows:
-// reservations.ByExcavation (the dig's lane step in the parent's hand) and
-// reservations.ByDigHandoff (the outbound row a finished dig hands to the bin's
-// collector), as literals held equal to those constants.
+// reservations.ByExcavation (the dig's lane step in the parent's hand), as a
+// literal held equal to that constant.
 // PIN: TestDigLockTags_MatchTheReservedByTags
-var DigLockTags = []string{"lanelock", "dighandoff"}
+var DigLockTags = []string{"lanelock"}
 
 // digLockRow is the mouth-row filter for a dig lock.
-const digLockRow = `COALESCE(r.reserved_by, '') IN ('lanelock', 'dighandoff')`
+const digLockRow = `COALESCE(r.reserved_by, '') = 'lanelock'`
 
 // DigLockAtRest is one order that is waiting while it holds a dig lock.
 type DigLockAtRest struct {
@@ -81,9 +80,11 @@ func (h DigLockAtRest) Line() string {
 // DigLocksAtRestSQL selects every order in HoldsAtRestSQL's population that holds
 // a confirmed dig-lock mouth: (id, status, lanes). soakstat reports it beside
 // HoldsAtRestSQL and gates nothing on it. A dig parent in `reshuffling` is not
-// pre-dispatch, so it is not in the population, and a demand back from its own
-// dig holds no lane, so a row here is a lock left behind on a waiting order.
-// PIN: TestDigParent_TakesTheLaneInItsHandAndRestsHoldingNothing
+// pre-dispatch, so it is not in the population; a demand back from its own dig
+// is, holding its dug lane until its pickup, so the count is dug lanes waiting
+// on an order not yet sent. A lock whose order has nothing left in the lane is
+// dropped by the lane floor's sweep over dig rows.
+// PIN: TestDigParent_TakesTheLaneInItsHandAndKeepsItUntilItsPickup
 func DigLocksAtRestSQL() string {
 	return fmt.Sprintf(`
 		SELECT o.id, o.status,

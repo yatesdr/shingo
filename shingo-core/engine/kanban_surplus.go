@@ -12,8 +12,9 @@ import (
 // kanban_surplus.go: the arm, the keeper re-typing a cart of its own family.
 // When a type is short inside a whole family (short net of asks, comings and
 // what the walk has lit at the windows, with a same-family cart above its
-// want), the oldest arrival of the type with the largest surplus goes to a
-// free window of the kanban's own unloader; the walk lights it as the short
+// want), a cart of the type with the largest surplus goes to a free window of
+// the kanban's own unloader, one a robot can lift now before the oldest
+// (store.DB.ListKanbanSurplus); the walk lights it as the short
 // type, CLEAR re-types it, and its send-out lands as that type. Not the last
 // free window (dispatch.SurplusToWindows), nor one the open changeover's evacs
 // still need. A cart the arm moved reads as what the walk lights it, so keeper
@@ -100,7 +101,7 @@ func (m *KanbanKeeper) surplusArm(k store.KanbanPictureRow, rows []store.KanbanP
 		m.eng.logFn("keeper: %s: read its surplus: %v", k.KanbanName, err)
 		return causes
 	}
-	m.surplusToWindows(k, oldestOf(codes, carts, map[int64]bool{}), windows, evacsOnTheLine(lines, rows), causes)
+	m.surplusToWindows(k, firstOf(codes, carts, map[int64]bool{}), windows, evacsOnTheLine(lines, rows), causes)
 	return causes
 }
 
@@ -171,10 +172,11 @@ func (m *KanbanKeeper) surplusToWindows(k store.KanbanPictureRow, queue []*bins.
 	}
 }
 
-// oldestOf is, for each entry of codes in order, the oldest cart of that type not yet
-// handed out, noting it in handed. carts is oldest first. A type short of carts (one was
-// claimed between the count and the list) simply has fewer: the next tick reads again.
-func oldestOf(codes []string, carts []*bins.Bin, handed map[int64]bool) []*bins.Bin {
+// firstOf is, for each entry of codes in order, the first cart of that type in carts not
+// yet handed out, noting it in handed. carts is in ListKanbanSurplus's order: one a robot can
+// lift now first, then oldest. A type short of carts (one was claimed between the count and
+// the list) simply has fewer: the next tick reads again.
+func firstOf(codes []string, carts []*bins.Bin, handed map[int64]bool) []*bins.Bin {
 	var out []*bins.Bin
 	for _, code := range codes {
 		for _, c := range carts {

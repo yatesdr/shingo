@@ -5,8 +5,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"shingo/protocol/testutil"
 )
 
 // countingEmitter is mockEmitter that counts the counter deltas it is handed.
@@ -16,10 +14,16 @@ type countingEmitter struct {
 	deltas int
 }
 
-func (e *countingEmitter) EmitCounterDelta(rpID, processID, delta, newCount int64, anomaly string, id TickIdentity) {
-	e.mu.Lock()
-	e.deltas++
-	e.mu.Unlock()
+func (e *countingEmitter) CountRead(r CountedRead) bool {
+	if !e.mockEmitter.CountRead(r) {
+		return false
+	}
+	if strokes(r) {
+		e.mu.Lock()
+		e.deltas++
+		e.mu.Unlock()
+	}
+	return true
 }
 
 func (e *countingEmitter) count() int {
@@ -29,11 +33,9 @@ func (e *countingEmitter) count() int {
 }
 
 // TestStop_NoTickAfterReturn pins what the Edge's shutdown order rests on
-// (main.go stops the engine before the deferred accumulator stops flush). Once
-// Manager.Stop returns, the poll records no further counter snapshot, and every
-// snapshot it recorded before then has had its delta handed to the emitter,
-// which the engine handles synchronously into the accumulator. So a flush
-// after Stop carries every tick the Edge recorded.
+// (main.go stops the engine before the deferred stops run): once Manager.Stop
+// returns, the poll hands the emitter no further counted read, though the
+// counter keeps climbing.
 func TestStop_NoTickAfterReturn(t *testing.T) {
 	t.Parallel()
 	em := &countingEmitter{}
@@ -56,12 +58,6 @@ func TestStop_NoTickAfterReturn(t *testing.T) {
 	}()
 	t.Cleanup(func() { close(done) })
 
-	snapshots := func() int {
-		var n int
-		testutil.MustNoErr(t, r.db.QueryRow(`SELECT COUNT(*) FROM counter_snapshots WHERE delta > 0`).Scan(&n), "count snapshots")
-		return n
-	}
-
 	r.mgr.StartPolling()
 	deadline := time.Now().Add(2 * time.Second)
 	for em.count() < 3 && time.Now().Before(deadline) {
@@ -69,18 +65,12 @@ func TestStop_NoTickAfterReturn(t *testing.T) {
 	}
 	r.mgr.Stop()
 
-	atStop, emittedAtStop := snapshots(), em.count()
-	if atStop < 3 {
-		t.Fatalf("snapshots before Stop = %d, want at least 3: the poll never ran", atStop)
-	}
-	if emittedAtStop != atStop {
-		t.Errorf("at Stop: %d snapshots recorded, %d deltas emitted; want equal (a tick was in flight)", atStop, emittedAtStop)
+	emittedAtStop := em.count()
+	if emittedAtStop < 3 {
+		t.Fatalf("deltas before Stop = %d, want at least 3: the poll never ran", emittedAtStop)
 	}
 
 	time.Sleep(20 * r.cfg.PollRate)
-	if got := snapshots(); got != atStop {
-		t.Errorf("snapshots after Stop = %d, want %d: the poll recorded a tick after Stop returned", got, atStop)
-	}
 	if got := em.count(); got != emittedAtStop {
 		t.Errorf("deltas after Stop = %d, want %d: a tick was emitted after Stop returned", got, emittedAtStop)
 	}

@@ -1,5 +1,6 @@
 // edges.js — the Stations page acts: rename a station, name one that
-// introduced itself, remove a stale one.
+// introduced itself, remove a stale one, open the rows a station's log set
+// aside.
 //
 // THE RENAME WRITES ONE COLUMN: POST /api/edges/rename?uid=<uid> is
 // registry.SetDisplayName, one UPDATE of edge_registry.display_name. The uid,
@@ -111,7 +112,15 @@ async function removeEdge(btn) {
   }
 }
 
+// openSetAside opens the Rows set aside list below the table before the
+// station's link scrolls to its rows: a closed list has no rows to scroll to.
+function openSetAside() {
+  const list = document.getElementById('edges-set-aside');
+  if (list) list.open = true;
+}
+
 document.addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-action="openSetAside"]')) { openSetAside(); return; }
   const remove = ev.target.closest('[data-action="removeEdge"]');
   if (remove) { ev.preventDefault(); removeEdge(remove); return; }
   const rename = ev.target.closest('[data-action="renameEdge"]');

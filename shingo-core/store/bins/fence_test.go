@@ -51,7 +51,12 @@ func fenceFixture(t *testing.T, db *store.DB, prefix, code string, strict bool) 
 		`INSERT INTO bins (bin_type_id, label, node_id, status) VALUES ($1,$2,$3,'available') RETURNING id`,
 		btID, prefix+"-INSIDE", slot.ID).Scan(&inside), "inside carrier")
 
-	far := &nodes.Node{Name: prefix + "-FAR", Enabled: true}
+	// In a plain group of its own: a flat position at depth 1, as the inside
+	// one is, so the two tie on depth and the bin id decides. A loose node
+	// (no depth) would rank first (TestFindEmptyOfType_ALooseNodeAheadOfAGroupSlot).
+	elsewhere, err := nodes.CreateGroup(sdb, prefix+"-ELSEWHERE")
+	testutil.MustNoErr(t, err, "CreateGroup elsewhere")
+	far := &nodes.Node{Name: prefix + "-FAR", Enabled: true, ParentID: &elsewhere}
 	testutil.MustNoErr(t, nodes.Create(sdb, far), "create outside node")
 	testutil.MustNoErr(t, sdb.QueryRow(
 		`INSERT INTO bins (bin_type_id, label, node_id, status) VALUES ($1,$2,$3,'available') RETURNING id`,
@@ -359,5 +364,56 @@ func TestFence_CountIsUnfenced(t *testing.T) {
 	if n != 1 {
 		t.Errorf("count = %d, want 1. The level is PHYSICAL: how many carriers are standing "+
 			"there, not how many some particular asker is allowed to take", n)
+	}
+}
+
+// TestFence_AnAbovePoolCartInALane: a keeper's top-off at a kanban with supports, a cart of its
+// family standing above its pool of 0. On the kanban's own position or in a slot of its lane,
+// the cart is nobody's: the top-off takes it first, and the forecast counts it. With two
+// carts, one in each, over a pool of 1, the forecast counts the one above the pool, not one
+// per place.
+func TestFence_AnAbovePoolCartInALane(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	sdb := db.DB
+	grpID, inside, outside := fenceFixture(t, db, "ALP", "ALP-45x58", false)
+	supportProcess(t, db, grpID, "ALP-PRESS")
+	_, err := sdb.Exec(`INSERT INTO kanban_families (kanban_node_id, family_id, pool)
+		SELECT $1, family_id, 0 FROM bin_types WHERE code = 'ALP-45x58'`, grpID)
+	testutil.MustNoErr(t, err, "a pool of 0")
+	lane, err := nodes.AddLane(sdb, grpID, "ALP-LANE")
+	testutil.MustNoErr(t, err, "lane")
+	depth := 1
+	slot := &nodes.Node{Name: "ALP-LANE-S1", Enabled: true, ParentID: &lane, Depth: &depth}
+	testutil.MustNoErr(t, nodes.Create(sdb, slot), "lane slot")
+	fence := bins.EmptyFence{OriginGroup: "ALP-ANOTHER-GRP"}
+	forecast := func() int {
+		t.Helper()
+		counts, err := bins.SourceableCounts(sdb, []string{"ALP-45x58"}, fence)
+		testutil.MustNoErr(t, err, "forecast")
+		return counts["ALP-45x58"]
+	}
+
+	for _, at := range []string{"ALP-POS", "ALP-LANE-S1"} {
+		_, err := sdb.Exec(`UPDATE bins SET node_id = (SELECT id FROM nodes WHERE name = $1) WHERE id = $2`, at, inside)
+		testutil.MustNoErr(t, err, "stand the cart")
+		got, err := bins.FindEmptyOfType(sdb, "ALP-45x58", "", 0, fence, reservations.Anyone, domain.Height{})
+		testutil.MustNoErr(t, err, "find")
+		if got == nil || got.ID != inside {
+			t.Errorf("on %s: the top-off got %v, want the cart above the pool %d (outside: %d)", at, got, inside, outside)
+		}
+		if n := forecast(); n != 2 {
+			t.Errorf("on %s: the forecast = %d, want 2: the cart above the pool and the one outside", at, n)
+		}
+	}
+
+	_, err = sdb.Exec(`INSERT INTO bins (bin_type_id, label, node_id, status)
+		SELECT bin_type_id, 'ALP-SECOND', (SELECT id FROM nodes WHERE name = 'ALP-POS'), 'available' FROM bins WHERE id = $1`, inside)
+	testutil.MustNoErr(t, err, "a second cart on the position")
+	_, err = sdb.Exec(`UPDATE kanban_families SET pool = 1 WHERE kanban_node_id = $1`, grpID)
+	testutil.MustNoErr(t, err, "a pool of 1")
+	if n := forecast(); n != 2 {
+		t.Errorf("two carts over a pool of 1, one on the position and one in the lane: the forecast = %d, "+
+			"want 2: the one above the pool and the one outside", n)
 	}
 }

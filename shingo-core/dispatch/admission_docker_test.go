@@ -117,9 +117,9 @@ func TestAdmit_ForeignDigRefusesAndOwnDigDoesNot(t *testing.T) {
 		o.EdgeUUID = "adm-dig-parent"
 		o.Status = protocol.StatusReshuffling
 	})
-	// Tagged as an excavation: a demand's source hold is mode='dig' as well,
-	// so the kind is read off reserved_by (reservations.IsExcavation) and an
-	// untagged row reads as a source lock.
+	// Tagged as an excavation, as every dig row written today is; admission
+	// refuses on a foreign dig row whatever its tag
+	// (TestAdmit_AForeignDigRowRefusesAsADigWhateverItsTag).
 	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
 		reservations.ByExcavation, laneID), "acquire dig")
 

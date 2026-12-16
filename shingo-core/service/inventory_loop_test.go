@@ -1,12 +1,14 @@
 package service
 
 import (
+	"reflect"
 	"testing"
 
 	"shingo/protocol"
 	"shingocore/store/inventory"
 	"shingocore/store/loaders"
 	"shingocore/store/orders"
+	"shingocore/store/stationlog"
 )
 
 // binding is a monitored (position, part) as LoopBindings reads it.
@@ -166,6 +168,128 @@ func TestBuildLoopView_DoubtOffHomeAndLines(t *testing.T) {
 	}
 }
 
+// TestBuildLoopView_TheMarks pins the doubt line's two count marks, banded
+// over packs and over marks of 1, 5, 10, 25 and 50% of the pack: a declared
+// cart's folded count one part under minus the mark is far below zero, at it
+// is not; one part over its pack plus the mark is over its range, at it is
+// not; each item names its count, the mark and the pack, and marks its line
+// row. The live count is apart from the fold: at 1 it says nothing, so a
+// mark alone names the cart. A fold with no declaration, or a part stating
+// no pack, is judged by no mark (its live count alone: below zero). Far below
+// zero comes before an unconfirmed count, on one item. Every item carries its
+// bin's pack, whatever its reason (0 for a part stating none).
+func TestBuildLoopView_TheMarks(t *testing.T) {
+	t.Parallel()
+	for _, pack := range []int{30, 132, 345, 900, 2000} {
+		for _, pct := range []float64{1, 5, 10, 25, 50} {
+			marks := LoopMarks{FarBelowZeroPct: pct, OverRangePct: pct}
+			margin := int(float64(pack) * pct / 100)
+			low, high := -margin, pack+margin
+			for _, c := range []struct {
+				count, uop int
+				declared   bool
+				pack       int
+				want       string
+				confirmed  bool
+			}{
+				{low, 1, true, pack, "", true},
+				{low - 1, 1, true, pack, DoubtFarBelowZero, true},
+				{low - 1, 1, true, pack, DoubtFarBelowZero, false},
+				{high, 1, true, pack, "", true},
+				{high + 1, 1, true, pack, DoubtOverRange, true},
+				{low - 1, low - 1, false, pack, DoubtBelowZero, true},
+				{high + 1, 1, false, pack, "", true},
+				{low - 1, low - 1, true, 0, DoubtBelowZero, true},
+			} {
+				in := LoopInputsRead{
+					Bins: []inventory.LoopBin{{ID: 7, Label: "C7", Node: "ALN_003", PayloadCode: "P-M", UOP: c.uop,
+						Confirmed: c.confirmed, Pack: c.pack}},
+					Folds:  map[int64]stationlog.Folded{7: {Count: c.count, Declared: c.declared}},
+					Marks:  marks,
+					Claims: []inventory.LoopClaim{{ProcessID: "SNF3", CoreNodeName: "ALN_003", PayloadCode: "P-M", Role: loaders.RoleConsume, Pack: pack}},
+				}
+				v := BuildLoopView(in)
+				got := ""
+				if len(v.Doubt) > 1 {
+					t.Errorf("pack %d at %v%%, count %d: %d items for one bin, want one: %+v", pack, pct, c.count, len(v.Doubt), v.Doubt)
+					continue
+				}
+				if len(v.Doubt) == 1 {
+					got = v.Doubt[0].Reason
+					if v.Doubt[0].Pack != c.pack {
+						t.Errorf("pack %d at %v%%, count %d: %s item's pack %d, want %d", pack, pct, c.count, got,
+							v.Doubt[0].Pack, c.pack)
+					}
+				}
+				if got != c.want {
+					t.Errorf("pack %d (stated %d) at %v%%, count %d declared %v: reason %q, want %q (marks %d and %d)",
+						pack, c.pack, pct, c.count, c.declared, got, c.want, low, high)
+					continue
+				}
+				if got == DoubtFarBelowZero || got == DoubtOverRange {
+					d, mark := v.Doubt[0], low
+					if got == DoubtOverRange {
+						mark = high
+					}
+					if d.Count == nil || *d.Count != c.count || d.Mark == nil || *d.Mark != mark || d.Pack != pack {
+						t.Errorf("pack %d at %v%%: %s item %+v, want count %d, mark %d, pack %d", pack, pct, got, d, c.count, mark, pack)
+					}
+				}
+				if row := rowFor(t, v, "ALN_003"); row.Look != (got != "") {
+					t.Errorf("pack %d at %v%%, count %d: the line row's look is %v with reason %q", pack, pct, c.count, row.Look, got)
+				}
+			}
+		}
+	}
+}
+
+// TestBuildLoopView_SeatDisagreements pins the doubt line's items for a seat
+// whose station holds a cart Core does not hold there: Core holds none there
+// (the cart retired, or not), or another cart, named. Each links to the cart
+// the station holds and marks the line row where it stands; the part's other
+// line row, its cart counted and above its reorder point, stays dark. A seat
+// whose station holds no cart where Core holds one (an empty seat) links to
+// Core's cart, with its part, and marks that part's line row at the node.
+func TestBuildLoopView_SeatDisagreements(t *testing.T) {
+	t.Parallel()
+	v := BuildLoopView(LoopInputsRead{
+		Seats: []stationlog.SeatDisagreement{
+			{Station: "st", Node: "ALN_003", Seat: 1, SeatCart: 31, Label: "C31", Part: "P-S", Retired: true},
+			{Station: "st", Node: "ALN_004", Seat: 1, SeatCart: 32, Label: "C32", Part: "P-S"},
+			{Station: "st", Node: "ALN_005", Seat: 1, SeatCart: 33, Label: "C33", Part: "P-S", Cart: 40, CartLabel: "C40"},
+			{Station: "st", Node: "ALN_007", Seat: 1, Cart: 41, CartLabel: "C41", CartPart: "P-E"},
+		},
+		Bins: []inventory.LoopBin{
+			{ID: 50, Label: "C50", Node: "ALN_006", PayloadCode: "P-S", UOP: 80, Confirmed: true, Pack: 100},
+			{ID: 41, Label: "C41", Node: "ALN_007", PayloadCode: "P-E", UOP: 80, Confirmed: true, Pack: 100},
+		},
+		Claims: []inventory.LoopClaim{
+			{ProcessID: "SNF3", CoreNodeName: "ALN_003", PayloadCode: "P-S", Role: loaders.RoleConsume},
+			{ProcessID: "SNF3", CoreNodeName: "ALN_004", PayloadCode: "P-S", Role: loaders.RoleConsume},
+			{ProcessID: "SNF3", CoreNodeName: "ALN_005", PayloadCode: "P-S", Role: loaders.RoleConsume},
+			{ProcessID: "SNF3", CoreNodeName: "ALN_006", PayloadCode: "P-S", Role: loaders.RoleConsume, Pack: 100,
+				ReorderPoint: 20},
+			{ProcessID: "SNF3", CoreNodeName: "ALN_007", PayloadCode: "P-E", Role: loaders.RoleConsume, Pack: 100,
+				ReorderPoint: 20},
+		},
+	})
+	want := []DoubtBin{
+		{BinID: 31, Label: "C31", Node: "ALN_003", PayloadCode: "P-S", Reason: DoubtRetired},
+		{BinID: 32, Label: "C32", Node: "ALN_004", PayloadCode: "P-S", Reason: DoubtNoCartHere},
+		{BinID: 33, Label: "C33", Node: "ALN_005", PayloadCode: "P-S", Reason: DoubtAnotherCart, CoreCart: 40, CoreCartLabel: "C40"},
+		{BinID: 41, Label: "C41", Node: "ALN_007", PayloadCode: "P-E", Reason: DoubtEmptySeat},
+	}
+	if !reflect.DeepEqual(v.Doubt, want) {
+		t.Errorf("doubt = %+v, want %+v", v.Doubt, want)
+	}
+	for node, look := range map[string]bool{"ALN_003": true, "ALN_004": true, "ALN_005": true, "ALN_006": false,
+		"ALN_007": true} {
+		if got := rowFor(t, v, node).Look; got != look {
+			t.Errorf("%s: look %v, want %v", node, got, look)
+		}
+	}
+}
+
 // TestBuildLoopView_Lines pins the Lines table's row for each role: one row
 // per claim of a running style, consume and produce; time left until the bin
 // is empty (consume) or full (produce) at the node's tick rate, absent with no
@@ -270,9 +394,109 @@ func TestBuildLoopView_LineOnTheWay(t *testing.T) {
 	})
 	for node, want := range map[string]int{"ALN_011": 2, "ALN_012": 2, "ALN_013": 0} {
 		r := rowFor(t, v, node)
-		if r.Coming != want || r.Look != (want > 0 || r.Beyond) {
+		if r.Coming != want || r.Look != r.Beyond {
 			t.Errorf("%s: on the way %d, look %v; want %d", node, r.Coming, r.Look, want)
 		}
+	}
+}
+
+// TestBuildLoopView_ALineRowWithABinOnTheWay pins what a bin on its way does
+// to a line row's default view: never puts it there. A consume spot holding a
+// bin over its reorder point with a full coming, and a produce spot holding no
+// bin with an empty coming, fold. A swap in progress is not a problem: a
+// consume spot with no bin of its part and a bin of any part coming to the
+// node (binComingAt) is not beyond and folds, its full coming (ALN_011) or the
+// next part's (ALN_005, a changeover's gap, On the way 0). With nothing coming
+// it is beyond (ALN_008), as is an open changeover's spot where the next
+// part's bin stands while the claim names the old part (ALN_007).
+func TestBuildLoopView_ALineRowWithABinOnTheWay(t *testing.T) {
+	t.Parallel()
+	v := BuildLoopView(LoopInputsRead{
+		Claims: []inventory.LoopClaim{
+			{ProcessID: "SNF3", CoreNodeName: "ALN_003", PayloadCode: "P-IN", Role: loaders.RoleConsume, Pack: 132, ReorderPoint: 20},
+			{ProcessID: "SNF2", CoreNodeName: "ALN_010", PayloadCode: "P-OUT", Role: loaders.RoleProduce, Pack: 2400},
+			{ProcessID: "SNF3", CoreNodeName: "ALN_011", PayloadCode: "P-GAP", Role: loaders.RoleConsume, Pack: 132, ReorderPoint: 20},
+			{ProcessID: "SNF1", CoreNodeName: "ALN_005", PayloadCode: "P-OLD", Role: loaders.RoleConsume, Pack: 132},
+			{ProcessID: "SNF1", CoreNodeName: "ALN_008", PayloadCode: "P-ALONE", Role: loaders.RoleConsume, Pack: 132, ReorderPoint: 20},
+			{ProcessID: "SNF4", CoreNodeName: "ALN_007", PayloadCode: "P-WAS", Role: loaders.RoleConsume, Pack: 900, ReorderPoint: 100},
+		},
+		Bins: []inventory.LoopBin{
+			{ID: 3, Label: "B3", Node: "ALN_003", PayloadCode: "P-IN", UOP: 90, Confirmed: true},
+			{ID: 7, Label: "B7", Node: "ALN_007", PayloadCode: "P-NEXT", UOP: 900, Confirmed: true},
+		},
+		Live: []inventory.LiveOrder{
+			{OrderType: protocol.OrderTypeRetrieve, DeliveryNode: "ALN_003", PayloadCode: "P-IN"},
+			{OrderType: protocol.OrderTypeRetrieveEmpty, DeliveryNode: "ALN_010"},
+			{OrderType: protocol.OrderTypeRetrieve, DeliveryNode: "ALN_011", PayloadCode: "P-GAP"},
+			{OrderType: protocol.OrderTypeComplex, PayloadCode: "P-NEXT", DeliveryNode: "SMN_002",
+				StepsJSON: `[{"action":"pickup","node":"ALN_005"},{"action":"dropoff","node":"SMN_002"},` +
+					`{"action":"pickup","node":"SMN_001"},{"action":"dropoff","node":"ALN_005"}]`},
+		},
+	})
+	for node, want := range map[string]struct {
+		coming       int
+		beyond, look bool
+	}{
+		"ALN_003": {1, false, false}, "ALN_010": {1, false, false}, "ALN_011": {1, false, false},
+		"ALN_005": {0, false, false}, "ALN_008": {0, true, true}, "ALN_007": {0, true, true},
+	} {
+		if r := rowFor(t, v, node); r.Coming != want.coming || r.Beyond != want.beyond || r.Look != want.look {
+			t.Errorf("%s: on the way %d, beyond %v, look %v; want %d, %v, %v", node, r.Coming, r.Beyond, r.Look,
+				want.coming, want.beyond, want.look)
+		}
+	}
+}
+
+// TestBuildLoopView_PartsWithNoCart pins the Lines table's arm for a seat
+// left behind: no bin of the part at the seat, nothing on the way, and parts
+// its station logged there with no cart since its last cart word read for the
+// node. The row shows those parts and needs a look, at 1, 5, 10, 25 and 50
+// parts alike (no floor), consume or produce. A swap's gap, its order on the
+// way, reads nothing, and shows only when beyond; so does a changeover's gap,
+// its order bringing the next part (a plain order or a swap's steps), though
+// its On the way stays 0. A bin of the part at the seat reads nothing.
+func TestBuildLoopView_PartsWithNoCart(t *testing.T) {
+	t.Parallel()
+	claims := []inventory.LoopClaim{
+		{ProcessID: "SNF2", CoreNodeName: "ALN_010", PayloadCode: "P-OUT", Role: loaders.RoleProduce, Pack: 2400},
+		{ProcessID: "SNF3", CoreNodeName: "ALN_003", PayloadCode: "P-IN", Role: loaders.RoleConsume, Pack: 132, ReorderPoint: 20},
+		{ProcessID: "SNF3", CoreNodeName: "ALN_011", PayloadCode: "P-GAP", Role: loaders.RoleConsume, Pack: 132},
+		{ProcessID: "SNF4", CoreNodeName: "ALN_006", PayloadCode: "P-OUTGAP", Role: loaders.RoleProduce, Pack: 2400},
+		{ProcessID: "SNF4", CoreNodeName: "ALN_007", PayloadCode: "P-HERE", Role: loaders.RoleProduce, Pack: 2400},
+		{ProcessID: "SNF1", CoreNodeName: "ALN_005", PayloadCode: "P-OLD", Role: loaders.RoleConsume, Pack: 132},
+		{ProcessID: "SNF1", CoreNodeName: "ALN_008", PayloadCode: "P-OLD", Role: loaders.RoleConsume, Pack: 132},
+	}
+	live := []inventory.LiveOrder{
+		{OrderType: protocol.OrderTypeRetrieve, DeliveryNode: "ALN_011", PayloadCode: "P-GAP"},
+		{OrderType: protocol.OrderTypeRetrieveEmpty, DeliveryNode: "ALN_006"},
+		{OrderType: protocol.OrderTypeRetrieve, DeliveryNode: "ALN_005", PayloadCode: "P-NEXT"},
+		{OrderType: protocol.OrderTypeComplex, PayloadCode: "P-NEXT", DeliveryNode: "SMN_002",
+			StepsJSON: `[{"action":"pickup","node":"SMN_001"},{"action":"dropoff","node":"ALN_008"}]`},
+	}
+	bins := []inventory.LoopBin{{ID: 7, Label: "B7", Node: "ALN_007", PayloadCode: "P-HERE", UOP: 40, Confirmed: true}}
+	for _, parts := range []int{1, 5, 10, 25, 50} {
+		noCart := map[string]int{"ALN_010": parts, "ALN_003": parts, "ALN_011": parts, "ALN_006": parts, "ALN_007": parts,
+			"ALN_005": parts, "ALN_008": parts}
+		v := BuildLoopView(LoopInputsRead{Claims: claims, Live: live, Bins: bins, NoCart: noCart})
+		for node, want := range map[string]int{"ALN_010": parts, "ALN_003": parts, "ALN_011": 0, "ALN_006": 0, "ALN_007": 0,
+			"ALN_005": 0, "ALN_008": 0} {
+			r := rowFor(t, v, node)
+			if r.NoCart != want || r.Look != (want > 0 || r.Beyond) {
+				t.Errorf("%d parts read at %s: the row shows %d with no cart, look %v (on the way %d); want %d",
+					parts, node, r.NoCart, r.Look, r.Coming, want)
+			}
+		}
+		if r := rowFor(t, v, "ALN_010"); !r.Look {
+			t.Errorf("%d parts at a produce seat left behind: folded", parts)
+		}
+		for _, node := range []string{"ALN_005", "ALN_008"} {
+			if r := rowFor(t, v, node); r.Coming != 0 {
+				t.Errorf("%s: a changeover's order for the next part is on the way %d for the old part; want 0", node, r.Coming)
+			}
+		}
+	}
+	if r := rowFor(t, BuildLoopView(LoopInputsRead{Claims: claims}), "ALN_010"); r.NoCart != 0 || r.Look {
+		t.Errorf("nothing read at ALN_010: %d with no cart, look %v; want 0, folded", r.NoCart, r.Look)
 	}
 }
 
@@ -280,8 +504,7 @@ func TestBuildLoopView_LineOnTheWay(t *testing.T) {
 // in-loop UoP is at or under its UoP threshold (a home that refills when it
 // empties: when that home is empty), its threshold is above home capacity, its
 // part's count is in doubt, or a bin is on the way; a line when it is past its
-// threshold, the bin at it is in doubt, or a bin is on the way. Everything
-// else folds. The second plant is the one where nothing qualifies, so the page
+// threshold or the bin at it is in doubt. Everything else folds. The second plant is the one where nothing qualifies, so the page
 // shows "All N positions healthy" and never an empty table.
 func TestBuildLoopView_LookRule(t *testing.T) {
 	t.Parallel()
@@ -397,4 +620,66 @@ func TestBuildLoopView_SuggestionNeedsACompletedL1(t *testing.T) {
 		t.Fatalf("1 completed L1 cycle at the position: no suggestion")
 	}
 	t.Logf("PIN inventory-2/suggestion-one-l1 suggested=%d", *r.Suggested)
+}
+
+// TestBuildLoopView_StrokesNotPlaced pins the doubt line's item for a bin a
+// station charged parts Core placed on no cart since its latest count (its
+// fold's Flagged): an item of its own naming how many, with the bin's pack,
+// beside any other reason the bin has (here below zero, so the bin is named
+// twice); it marks the line row where the bin stands and its part's loader
+// row. A bin whose fold holds none, declared and drawn on, is named for
+// nothing, and its rows stay dark. Parts drawn at the bin's seat on another
+// bin (SeatParts) join its own in the one item: 3 and 12 read 15, and 12 with
+// none of its own 12; a seat's parts on a bin the loop does not hold list
+// nothing.
+func TestBuildLoopView_StrokesNotPlaced(t *testing.T) {
+	t.Parallel()
+	v := BuildLoopView(LoopInputsRead{
+		Bindings: []inventory.Binding{
+			binding("SMN_041", "P-UNP", loaders.LayoutDedicatedPositions, 100, 500, 1),
+			binding("SMN_042", "P-OK", loaders.LayoutDedicatedPositions, 100, 500, 1),
+		},
+		Sums: []PayloadSystemUOP{{PayloadCode: "P-UNP", TotalUOP: 400}, {PayloadCode: "P-OK", TotalUOP: 400}},
+		Bins: []inventory.LoopBin{
+			{ID: 61, Label: "C61", Node: "ALN_061", PayloadCode: "P-UNP", UOP: 40, Confirmed: true, Pack: 132},
+			{ID: 62, Label: "C62", Node: "SMN_062", PayloadCode: "P-UNP", UOP: -2, Confirmed: true, Pack: 132},
+			{ID: 63, Label: "C63", Node: "ALN_063", PayloadCode: "P-OK", UOP: 40, Confirmed: true, Pack: 132},
+			{ID: 64, Label: "C64", Node: "ALN_064", PayloadCode: "P-UNP", UOP: 40, Confirmed: true, Pack: 132},
+			{ID: 65, Label: "C65", Node: "ALN_065", PayloadCode: "P-UNP", UOP: 40, Confirmed: true, Pack: 132},
+		},
+		Folds: map[int64]stationlog.Folded{
+			61: {Count: 40, Declared: true, Rows: 2, Flagged: 19},
+			62: {Count: -2, Declared: true, Rows: 1, Flagged: 1},
+			63: {Count: 40, Declared: true, Rows: 9},
+			64: {Count: 40, Declared: true, Rows: 9, Flagged: 3},
+			65: {Count: 40, Declared: true, Rows: 9},
+		},
+		SeatParts: map[int64]int{64: 12, 65: 12, 99: 12},
+		Marks:     LoopMarks{FarBelowZeroPct: 20, OverRangePct: 20},
+		Claims: []inventory.LoopClaim{
+			{ProcessID: "SNF3", CoreNodeName: "ALN_061", PayloadCode: "P-UNP", Role: loaders.RoleConsume, Pack: 132,
+				ReorderPoint: 20},
+			{ProcessID: "SNF3", CoreNodeName: "ALN_063", PayloadCode: "P-OK", Role: loaders.RoleConsume, Pack: 132,
+				ReorderPoint: 20},
+		},
+	})
+	want := []DoubtBin{
+		{BinID: 61, Label: "C61", Node: "ALN_061", PayloadCode: "P-UNP", UOP: 40, Pack: 132, Reason: DoubtUnplaced,
+			Parts: 19},
+		{BinID: 64, Label: "C64", Node: "ALN_064", PayloadCode: "P-UNP", UOP: 40, Pack: 132, Reason: DoubtUnplaced,
+			Parts: 15},
+		{BinID: 65, Label: "C65", Node: "ALN_065", PayloadCode: "P-UNP", UOP: 40, Pack: 132, Reason: DoubtUnplaced,
+			Parts: 12},
+		{BinID: 62, Label: "C62", Node: "SMN_062", PayloadCode: "P-UNP", UOP: -2, Pack: 132, Reason: DoubtBelowZero},
+		{BinID: 62, Label: "C62", Node: "SMN_062", PayloadCode: "P-UNP", UOP: -2, Pack: 132, Reason: DoubtUnplaced,
+			Parts: 1},
+	}
+	if !reflect.DeepEqual(v.Doubt, want) {
+		t.Errorf("doubt = %+v, want %+v", v.Doubt, want)
+	}
+	for node, look := range map[string]bool{"ALN_061": true, "SMN_041": true, "ALN_063": false, "SMN_042": false} {
+		if got := rowFor(t, v, node).Look; got != look {
+			t.Errorf("%s: look %v, want %v", node, got, look)
+		}
+	}
 }

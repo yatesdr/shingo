@@ -1,4 +1,4 @@
--- The Edge's schema at v65: GENERATED, never edited by hand.
+-- The Edge's schema at v74: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -80,38 +80,8 @@ CREATE TABLE reporting_points (
     -- first counted part. The idle rule's off ends on it (engine/idle_cancel.go).
     last_part_at    TEXT,
     enabled         INTEGER NOT NULL DEFAULT 1,
-    warlink_managed INTEGER NOT NULL DEFAULT 0,
+    warlink_managed INTEGER NOT NULL DEFAULT 0, last_counted_era INTEGER, last_counted_id INTEGER,
     UNIQUE(plc_name, tag_name)
-);
-
-CREATE TABLE counter_snapshots (
-    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-    reporting_point_id INTEGER NOT NULL REFERENCES reporting_points(id) ON DELETE CASCADE,
-    count_value        INTEGER NOT NULL,
-    delta              INTEGER NOT NULL DEFAULT 0,
-    anomaly            TEXT,
-    operator_confirmed INTEGER NOT NULL DEFAULT 0,
-    recorded_at        TEXT NOT NULL DEFAULT (datetime('now')),
-    -- The production tick feed ships from this table (messaging.TickShipper),
-    -- so the row carries what the wire event needs, bound by the one INSERT the
-    -- poll already runs: recorded_ms is the Go clock read just before that
-    -- INSERT (unix ms; recorded_at above has second granularity), process_id
-    -- is the reporting point's, and style_id is the ATTRIBUTED style: the one
-    -- that runs the part the PLC reported for the stroke (catid), or the
-    -- point's style when the part says nothing (engine attributeTick). NULL on
-    -- rows written before the shipper existed; those were sent through the
-    -- outbox. catid is the PLC's confirmed part at the stroke, '' when it was
-    -- not fresh or named no part.
-    recorded_ms        INTEGER,
-    process_id         INTEGER,
-    style_id           INTEGER,
-    catid              TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE production_tick_cursor (
-    id         INTEGER PRIMARY KEY CHECK (id = 1),
-    last_id    INTEGER NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE orders (
@@ -263,9 +233,6 @@ CREATE INDEX idx_outbox_pending ON outbox(sent_at) WHERE sent_at IS NULL;
 
 CREATE INDEX idx_order_history_order_id ON order_history(order_id);
 
-CREATE INDEX idx_counter_snapshots_anomaly ON counter_snapshots(anomaly, operator_confirmed)
-    WHERE anomaly IS NOT NULL AND operator_confirmed = 0;
-
 CREATE TABLE shifts (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     name         TEXT NOT NULL DEFAULT '',
@@ -377,7 +344,7 @@ CREATE TABLE process_nodes (
     -- a window Core later removes is still known as one, so its process stays
     -- a loader's and its page says Core removed it.
     loader_window       INTEGER NOT NULL DEFAULT 0
-);
+, derived INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE process_routing_nodes (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -413,150 +380,6 @@ CREATE TABLE flow_presets (
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     archived_at TEXT,
     UNIQUE(process_id, name, version)
-);
-
-CREATE TABLE process_node_runtime_states (
-    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-    process_node_id    INTEGER NOT NULL UNIQUE REFERENCES process_nodes(id) ON DELETE CASCADE,
-    -- active_claim_id NAMES A STYLE'S CLAIM, NOT A CARRIER, and the name is
-    -- the trap. It answers "which style-claim is this node running" —
-    -- configuration and intent — and eighteen paths write it, most of them
-    -- from the process's active style. It is not "the claim the bin standing
-    -- here was stocked for": a changeover moves it while a carrier stays put,
-    -- and reading it for identity is the defect class this table's
-    -- lineside_* columns exist to end. What is standing here is
-    -- lineside_payload_code below.
-    --
-    -- The surviving readers all want the configuration answer: the changeover
-    -- readiness check, the switch-node skip arm, the release-time capacity
-    -- reset, the cancel re-bind, and the clear-shaped writes that thread it
-    -- back unchanged. The claim advance at applyChangeoverRelease /
-    -- applyStagedDelivery is what keeps that answer current during a
-    -- changeover.
-    --
-    -- ON DELETE SET NULL, so a deleted claim leaves the pointer NULL rather
-    -- than dangling, and every reader here treats NULL as "no opinion" and
-    -- fails open. That is the designed degradation and it is also why a
-    -- config edit can silently widen behaviour — HK SMN_01 is the live
-    -- instance. A reader that must not fail open should ask the running
-    -- style through ResolveNodeClaim instead of dereferencing this.
-    active_claim_id    INTEGER REFERENCES style_node_claims(id) ON DELETE SET NULL,
-    active_bin_id      INTEGER,
-    -- active_bin_epoch mirrors Core's bins.delta_epoch for the bin
-    -- currently active at this slot. Edge stamps every outgoing
-    -- BinUOPDelta with the value so Core's epoch-aware dedup accepts
-    -- the delta. Survives Edge restart so post-restart ticks don't emit
-    -- at epoch=0 against a bin already at epoch>=1.
-    --
-    -- Four writers, and "FetchNodeBins refresh" was not one of them: the
-    -- OrderDelivered envelope, Core's LoadBin/clear/count replies, the
-    -- BinAtLineside re-bind after a changeover cancel, and Core's
-    -- BinEpochRefresh push. Every FetchNodeBins call site discards the
-    -- epoch it is handed.
-    active_bin_epoch   INTEGER NOT NULL DEFAULT 0,
-    -- last_bin_id / last_bin_epoch are the bin that last left this slot and
-    -- the stamp it left with, written by every statement that moves
-    -- active_bin_id. An empty slot's active_bin_epoch belongs to no bound bin;
-    -- these say whose it was, so a late correction for a carrier that has
-    -- left cannot rebind it under an ended generation.
-    last_bin_id        INTEGER,
-    last_bin_epoch     INTEGER NOT NULL DEFAULT 0,
-    -- released_bin_id / released_count / released_at are the carrier this
-    -- seat's last release declared, the count it declared and when (the
-    -- engine's clock), written by the release's count statement. A stroke
-    -- logged with no cart of its part records them as the last cart off
-    -- (catid_holds.last_*).
-    released_bin_id    INTEGER,
-    released_count     INTEGER NOT NULL DEFAULT 0,
-    released_at        TEXT,
-    -- adj_bin_id / adj_bin_epoch / adj_as_of_seq are the carrier, generation
-    -- and AsOfSeq of the last fenced count this slot took (the record-count
-    -- fence). A count for the same carrier and generation taken earlier in
-    -- the station's stream, delivered later, is refused.
-    adj_bin_id         INTEGER,
-    adj_bin_epoch      INTEGER NOT NULL DEFAULT 0,
-    adj_as_of_seq      INTEGER NOT NULL DEFAULT 0,
-    -- lineside_payload_code is what the carrier standing here actually is,
-    -- as opposed to what this node's style says should be here. Core sends
-    -- it on OrderDelivered, off the same bin row it already reads for the
-    -- count and the epoch; this side has no bins table and cannot look it
-    -- up.
-    lineside_payload_code TEXT NOT NULL DEFAULT '',
-    -- lineside_payload_known is the difference between "this carrier is
-    -- empty" and "nobody could tell me what this carrier is". Both spell
-    -- themselves '' in the column above, and every reader that had to guess
-    -- guessed the same way: fall back to the claim, i.e. to the requested
-    -- identity, which is the read this column pair exists to end. Ask this
-    -- flag, not the emptiness of the string.
-    lineside_payload_known INTEGER NOT NULL DEFAULT 0,
-    -- lineside_source names who asserted the identity: a delivery envelope,
-    -- a person at the window, or the departure that took it away. Not a
-    -- ranking -- an automatic source is not more trustworthy than a person
-    -- here -- it is so a later reader can tell which question was answered.
-    lineside_source TEXT NOT NULL DEFAULT '',
-    -- lineside_at is when the identity was established. updated_at cannot
-    -- answer it: every count tick moves updated_at, so a payload recorded
-    -- once and ticked for an hour reads as an hour old by that clock and is
-    -- not. The identity's staleness is a different question from the
-    -- count's.
-    lineside_at TEXT NOT NULL DEFAULT '',
-    remaining_uop_cached INTEGER NOT NULL DEFAULT 0,
-    -- pending_uop_delta holds tick counts that arrived while no bin was
-    -- bound (the pickup->delivery gap); the next tick with a bound bin of
-    -- the held part (pending_uop_payload) applies current+pending and resets
-    -- it. Durable across restart.
-    pending_uop_delta  INTEGER NOT NULL DEFAULT 0,
-    active_order_id    INTEGER REFERENCES orders(id) ON DELETE SET NULL,
-    staged_order_id    INTEGER REFERENCES orders(id) ON DELETE SET NULL,
-    active_pull        INTEGER NOT NULL DEFAULT 1,
-    updated_at         TEXT NOT NULL DEFAULT (datetime('now')),
-    -- keep_staged_resumed_at is when an operator last resumed this line's
-    -- keep-staged keeper from the board after a cancel paused it ('' = never).
-    -- Its own column because the claim's updated_at is the setup card's "flow
-    -- saved" date, and a resume is not a change to the flow. Last, where the
-    -- v17 ALTER puts it on an existing database.
-    keep_staged_resumed_at TEXT NOT NULL DEFAULT '',
-    -- pending_uop_payload is the part of the ticks held in pending_uop_delta,
-    -- written by the hold's own statement and cleared with it. The hold
-    -- replays only onto a bound carrier of that part; a different part's
-    -- carrier takes none. '' is a hold from before the column, which replays
-    -- as it always did.
-    pending_uop_payload TEXT NOT NULL DEFAULT '',
-    -- released_empty: the bound carrier was released as empty (RELEASE EMPTY,
-    -- an underpack, a release declaring 0). It is not charged afterwards: a
-    -- consume tick drains the pile, then is held for the next carrier of the
-    -- part. Set by the release's count write, cleared when the carrier leaves
-    -- or another carrier binds. After the v17 column, where the v19 ALTERs
-    -- put both.
-    released_empty INTEGER NOT NULL DEFAULT 0,
-    -- placed_seq: the placement stamp of the landing this seat last bound
-    -- (Core's bin_placement_seq). The landing's bind refuses one not newer,
-    -- so a redelivered or overtaken landing binds nothing. Kept by every
-    -- leave; a person's bind leaves it as it is. NULL until the first
-    -- landing. After released_empty, where the v20 ALTER puts it.
-    placed_seq INTEGER,
-    -- hold_stopped: a produce seat's pile would have passed one pack and was
-    -- thrown away whole; the seat sets nothing aside until another cart binds
-    -- here or a person enters a count (a Core lifecycle message never clears
-    -- it). After placed_seq, where the
-    -- v49 ALTER puts it.
-    hold_stopped INTEGER NOT NULL DEFAULT 0,
-    -- reorder_hold: the position's auto-reorder hold ('' none, 'paused',
-    -- 'off', 'person_off'), ranked in that order; the one write
-    -- (HoldReorder) never sets a kind below the one held. The demand sweep
-    -- does not ask while it holds (domain.AutoReorderHeld). After
-    -- hold_stopped, where the v51 ALTERs put the three hold columns.
-    reorder_hold TEXT NOT NULL DEFAULT '',
-    -- reorder_hold_at: when the hold was set, the engine's clock ('' when
-    -- never). A pause ends ten minutes after it.
-    reorder_hold_at TEXT NOT NULL DEFAULT '',
-    -- reorder_hold_note: who or what set the hold, in the board's words.
-    reorder_hold_note TEXT NOT NULL DEFAULT '',
-    -- reorder_go_at: the position's last go, the engine's clock ('' when
-    -- never): a REQUEST, or Processes turning a claim's auto-reorder on. The
-    -- same statement clears a pause or an off (GoReorder). After
-    -- reorder_hold_note, where the v52 ALTER puts it.
-    reorder_go_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE style_node_claims (
@@ -1094,22 +917,6 @@ CREATE TABLE feed_copy (
 					confirmed_at TEXT
 				);
 
-CREATE TABLE catid_holds (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    process_id      INTEGER NOT NULL,
-    catid           TEXT    NOT NULL,
-    process_node_id INTEGER NOT NULL DEFAULT 0,
-    payload_code    TEXT    NOT NULL DEFAULT '',
-    reason          TEXT    NOT NULL,
-    qty             INTEGER NOT NULL,
-    strokes         INTEGER NOT NULL,
-    first_tick_at   TEXT    NOT NULL,
-    last_tick_at    TEXT    NOT NULL,
-    resolved_at     TEXT,
-    resolution      TEXT    NOT NULL DEFAULT '',
-    resolved_by     TEXT    NOT NULL DEFAULT ''
-, last_bin_id INTEGER NOT NULL DEFAULT 0, last_declared INTEGER NOT NULL DEFAULT 0, last_left_at TEXT NOT NULL DEFAULT '');
-
 CREATE TABLE line_counters (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     process_id      INTEGER NOT NULL,
@@ -1122,9 +929,6 @@ CREATE TABLE line_counters (
     UNIQUE (plc_name, tag_name)
 );
 
-CREATE UNIQUE INDEX idx_catid_holds_open
-    ON catid_holds(process_id, catid, process_node_id, payload_code, last_bin_id, last_left_at) WHERE resolved_at IS NULL;
-
 CREATE TABLE auto_reorder_flips (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     process_id  INTEGER NOT NULL REFERENCES processes(id) ON DELETE CASCADE,
@@ -1136,6 +940,143 @@ CREATE TABLE auto_reorder_flips (
 
 CREATE INDEX idx_auto_reorder_flips_process ON auto_reorder_flips(process_id, id DESC);
 
+CREATE TABLE station_log (
+		era  INTEGER NOT NULL,
+		id   INTEGER NOT NULL,
+		kind TEXT NOT NULL,
+		body TEXT NOT NULL,
+		PRIMARY KEY (era, id)
+	) WITHOUT ROWID;
+
+CREATE INDEX idx_station_log_seat_cart
+	ON station_log (json_extract(body, '$.seat'), era, id) WHERE kind IN ('release', 'bind', 'leave', 'count', 'seat_created', 'seat_deleted');
+
+CREATE TABLE station_log_history_sent (
+		id      INTEGER PRIMARY KEY CHECK (id = 1),
+		through INTEGER NOT NULL
+	);
+
+CREATE TABLE process_node_runtime_states (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    process_node_id    INTEGER NOT NULL UNIQUE REFERENCES process_nodes(id) ON DELETE CASCADE,
+    -- active_claim_id NAMES A STYLE'S CLAIM, NOT A CARRIER, and the name is
+    -- the trap. It answers "which style-claim is this node running" —
+    -- configuration and intent — and eighteen paths write it, most of them
+    -- from the process's active style. It is not "the claim the bin standing
+    -- here was stocked for": a changeover moves it while a carrier stays put,
+    -- and reading it for identity is the defect class this table's
+    -- lineside_* columns exist to end. What is standing here is
+    -- lineside_payload_code below.
+    --
+    -- The surviving readers all want the configuration answer: the changeover
+    -- readiness check, the switch-node skip arm, the release-time capacity
+    -- reset, the cancel re-bind, and the clear-shaped writes that thread it
+    -- back unchanged. The claim advance at applyChangeoverRelease /
+    -- applyStagedDelivery is what keeps that answer current during a
+    -- changeover.
+    --
+    -- ON DELETE SET NULL, so a deleted claim leaves the pointer NULL rather
+    -- than dangling, and every reader here treats NULL as "no opinion" and
+    -- fails open. That is the designed degradation and it is also why a
+    -- config edit can silently widen behaviour. A reader that must not fail
+    -- open should ask the running style through ResolveNodeClaim instead of
+    -- dereferencing this.
+    active_claim_id    INTEGER REFERENCES style_node_claims(id) ON DELETE SET NULL,
+    active_bin_id      INTEGER,
+    -- active_bin_epoch is the generation of the bin bound here: Core's
+    -- bins.delta_epoch as Core last stated it to this seat. A statement that
+    -- binds a bin writes it by processes epochAssignOnBind (the same bin only
+    -- moves forward, another bin binds at its own); one that writes the bound
+    -- bin's count and leaves the pointer moves it forward by
+    -- epochAssignForBoundBin; Core's BinEpochRefresh and the seat repair's
+    -- compare move it alone (processes.RefreshEpoch). The record-count fence
+    -- compares it, and the seat's log rows carry it as gen. Survives a
+    -- restart.
+    active_bin_epoch   INTEGER NOT NULL DEFAULT 0,
+    -- last_bin_id / last_bin_epoch are the bin that last left this slot and
+    -- the stamp it left with, written by every statement that moves
+    -- active_bin_id. An empty slot's active_bin_epoch belongs to no bound bin;
+    -- these say whose it was, so a late correction for a carrier that has
+    -- left cannot rebind it under an ended generation.
+    last_bin_id        INTEGER,
+    last_bin_epoch     INTEGER NOT NULL DEFAULT 0,
+    -- lineside_payload_code is what the carrier standing here actually is,
+    -- as opposed to what this node's style says should be here. Core sends
+    -- it on OrderDelivered, off the same bin row it already reads for the
+    -- count and the epoch; this side has no bins table and cannot look it
+    -- up.
+    lineside_payload_code TEXT NOT NULL DEFAULT '',
+    -- lineside_payload_known is the difference between "this carrier is
+    -- empty" and "nobody could tell me what this carrier is". Both spell
+    -- themselves '' in the column above, and every reader that had to guess
+    -- guessed the same way: fall back to the claim, i.e. to the requested
+    -- identity, which is the read this column pair exists to end. Ask this
+    -- flag, not the emptiness of the string.
+    lineside_payload_known INTEGER NOT NULL DEFAULT 0,
+    -- lineside_source names who asserted the identity: a delivery envelope,
+    -- a person at the window, or the departure that took it away. Not a
+    -- ranking -- an automatic source is not more trustworthy than a person
+    -- here -- it is so a later reader can tell which question was answered.
+    lineside_source TEXT NOT NULL DEFAULT '',
+    -- lineside_at is when the identity was established. updated_at cannot
+    -- answer it: every count tick moves updated_at, so a payload recorded
+    -- once and ticked for an hour reads as an hour old by that clock and is
+    -- not. The identity's staleness is a different question from the
+    -- count's.
+    lineside_at TEXT NOT NULL DEFAULT '',
+    remaining_uop_cached INTEGER NOT NULL DEFAULT 0,
+    -- pending_uop_delta holds tick counts that arrived while no bin was
+    -- bound (the pickup->delivery gap); the next tick with a bound bin of
+    -- the held part (pending_uop_payload) applies current+pending and resets
+    -- it. Durable across restart.
+    pending_uop_delta  INTEGER NOT NULL DEFAULT 0,
+    active_order_id    INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+    staged_order_id    INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+    active_pull        INTEGER NOT NULL DEFAULT 1,
+    updated_at         TEXT NOT NULL DEFAULT (datetime('now')),
+    -- keep_staged_resumed_at is when an operator last resumed this line's
+    -- keep-staged keeper from the board after a cancel paused it ('' = never).
+    -- Its own column because the claim's updated_at is the setup card's "flow
+    -- saved" date, and a resume is not a change to the flow.
+    keep_staged_resumed_at TEXT NOT NULL DEFAULT '',
+    -- pending_uop_payload is the part of the ticks held in pending_uop_delta,
+    -- written by the hold's own statement and cleared with it. The hold
+    -- replays only onto a bound carrier of that part; a different part's
+    -- carrier takes none. '' is a hold from before the column, which replays
+    -- as it always did.
+    pending_uop_payload TEXT NOT NULL DEFAULT '',
+    -- placed_seq: the placement stamp of the landing this seat last bound
+    -- (Core's bin_placement_seq). The landing's bind refuses one not newer,
+    -- so a redelivered or overtaken landing binds nothing. Kept by every
+    -- leave; a person's bind leaves it as it is. NULL until the first
+    -- landing.
+    placed_seq INTEGER,
+    -- hold_stopped: a produce seat's pile would have passed one pack and was
+    -- thrown away whole; the seat sets nothing aside until another cart binds
+    -- here or a person enters a count (a Core lifecycle message never clears
+    -- it).
+    hold_stopped INTEGER NOT NULL DEFAULT 0,
+    -- reorder_hold: the position's auto-reorder hold ('' none, 'paused',
+    -- 'off', 'person_off'), ranked in that order; the one write
+    -- (HoldReorder) never sets a kind below the one held. The demand sweep
+    -- does not ask while it holds (domain.AutoReorderHeld).
+    reorder_hold TEXT NOT NULL DEFAULT '',
+    -- reorder_hold_at: when the hold was set, the engine's clock ('' when
+    -- never). A pause ends ten minutes after it.
+    reorder_hold_at TEXT NOT NULL DEFAULT '',
+    -- reorder_hold_note: who or what set the hold, in the board's words.
+    reorder_hold_note TEXT NOT NULL DEFAULT '',
+    -- reorder_go_at: the position's last go, the engine's clock ('' when
+    -- never): a REQUEST, or Processes turning a claim's auto-reorder on. The
+    -- same statement clears a pause or an off (GoReorder).
+    reorder_go_at TEXT NOT NULL DEFAULT '',
+    -- told_seq: the seat's told stamp, the highest placement stamp of any
+    -- cart word this Edge has applied at the seat's node (processes
+    -- writeTellSeats). NULL until the first stamped cart word. Not
+    -- placed_seq, which only a landing's bind writes.
+    told_seq INTEGER
+);
+
 INSERT INTO schema_migrations (version) VALUES
     (1), (2), (3), (4), (5), (6), (7), (8), (9), (10),
     (11), (12), (13), (14), (15), (16), (17), (18), (19), (20),
@@ -1143,4 +1084,5 @@ INSERT INTO schema_migrations (version) VALUES
     (31), (32), (33), (34), (35), (36), (37), (38), (39), (40),
     (41), (42), (43), (44), (45), (46), (47), (48), (49), (50),
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
-    (61), (62), (63), (64), (65);
+    (61), (62), (63), (64), (65), (66), (67), (68), (69), (70),
+    (71), (72), (73), (74);

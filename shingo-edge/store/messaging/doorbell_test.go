@@ -33,7 +33,7 @@ func TestDoorbell_EnqueueRingsOncePerRow(t *testing.T) {
 	db := snapshotTestDB(t)
 	rings := countRings(t)
 	for i := range 3 {
-		if _, err := Enqueue(db, []byte("x"), protocol.SubjectBinUOPDelta); err != nil {
+		if _, err := Enqueue(db, []byte("x"), protocol.SubjectLinesideBucketLevel); err != nil {
 			t.Fatalf("enqueue %d: %v", i, err)
 		}
 	}
@@ -64,8 +64,8 @@ func TestDoorbell_SnapshotRingsOnceAfterCommit(t *testing.T) {
 	if rings != 1 {
 		t.Fatalf("rings = %d after a three-row snapshot, want 1", rings)
 	}
-	if err := EnqueueSnapshot(db, [][]byte{[]byte("d")}, protocol.SubjectBinUOPDelta); err == nil {
-		t.Fatal("a sequenced delta was accepted as a snapshot")
+	if err := EnqueueSnapshot(db, [][]byte{[]byte("d")}, protocol.SubjectLinesideBucketLevel); err == nil {
+		t.Fatal("a sequenced level was accepted as a snapshot")
 	}
 	if rings != 1 {
 		t.Fatalf("rings = %d after a refused snapshot, want still 1", rings)

@@ -1,6 +1,6 @@
 # UOP-Threshold Replenishment
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 This document covers the continuous-review reorder levels: Core's loader L1 threshold and the Edge's cell
 autoreorder.
@@ -278,7 +278,7 @@ A parked A/B side is evaluated on the same terms as every other node.
 ### Unbound-slot gap
 
 Between physical pickup of the old bin at the cell and delivery of the new one, no bin is bound: the pickup clears
-`active_bin_id` and zeroes `remaining_uop_cached` (`processes.LeaveAtPickup`), and the new bin's count arrives on its
+`active_bin_id` and zeroes `remaining_uop_cached` (`processes.LeaveSeat`), and the new bin's count arrives on its
 `OrderDelivered` envelope. The bin portion of each tick during the gap accumulates in `pending_uop_delta` and
 replays onto the next bin of the part when it binds. A level sweep in the gap reads the zeroed count; what keeps it
 from asking is the node dedup (step 4 above), while a live order of the node is bringing the replacement.

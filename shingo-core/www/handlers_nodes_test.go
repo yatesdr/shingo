@@ -3,6 +3,7 @@
 package www
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -490,4 +491,108 @@ func TestNodeForms_ARequestWithNoName(t *testing.T) {
 			t.Errorf("parent %s, name %q; want no parent (sent empty) and the name kept", idOf(got.ParentID), got.Name)
 		}
 	})
+}
+
+// TestHandleNodeUpdate_AnUnchangedDisplayNameIsNotAuditedAgain: the page's
+// save sends the display name every time; the first save writes it and leaves
+// an audit row, and a second with the same name writes nothing.
+func TestHandleNodeUpdate_AnUnchangedDisplayNameIsNotAuditedAgain(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	slot := typedLaneSlot(t, db, "DNSAVE")
+	form := pageSaveForm(slot)
+	form.Set("display_name", "Back slot")
+	for i := 0; i < 2; i++ {
+		if rec := postForm(t, h.handleNodeUpdate, "/nodes/update", form); rec.Code != http.StatusSeeOther {
+			t.Fatalf("save %d: %d, want 303; body=%s", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	entries, err := db.ListEntityAudit("node", slot.ID)
+	testutil.MustNoErr(t, err, "read the audit")
+	var rows int
+	for _, a := range entries {
+		if a.Action == "display_name_set" {
+			rows++
+		}
+	}
+	if rows != 1 {
+		t.Errorf("display_name_set rows after a change and an unchanged save = %d, want 1", rows)
+	}
+}
+
+// TestHandleNodeDelete_ALaneThatHoldsSlotsIsKept: the Nodes page's delete of a
+// lane with slots under it is refused before the row delete, saying how many
+// slots it holds and what to do, and the slots stay in it.
+func TestHandleNodeDelete_ALaneThatHoldsSlotsIsKept(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	fx := setupNodeGroupFixture(t, db, "LANEDEL", 2)
+	form := url.Values{}
+	form.Set("id", strconv.FormatInt(fx.Lane.ID, 10))
+	rec := postForm(t, h.handleNodeDelete, "/nodes/delete", form)
+	want := fx.Lane.Name + " holds 2 slot(s): move them out of the lane, then delete it."
+	if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != want {
+		t.Errorf("delete of a lane with slots: %d %q, want 409 %q", rec.Code,
+			strings.TrimSpace(rec.Body.String()), want)
+	}
+	for _, s := range fx.Slots {
+		got, err := db.GetNode(s.ID)
+		testutil.MustNoErr(t, err, "read a slot")
+		if got.ParentID == nil || *got.ParentID != fx.Lane.ID {
+			t.Errorf("slot %s left its lane: parent %s", got.Name, idOf(got.ParentID))
+		}
+	}
+}
+
+// TestApiNodePropertyDelete_TheLastSpotOfAGroupWithALane: clearing the last
+// waiting spot of a group that has a lane is a 400 that says every lane needs
+// one (the store's nodes.ErrLaneUnmarked), and the spot is kept.
+func TestApiNodePropertyDelete_TheLastSpotOfAGroupWithALane(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	fx := setupNodeGroupFixture(t, db, "DELSPOT", 1)
+	before := db.GetNodeProperty(fx.Grp.ID, nodes.PropGroupWaitPoints)
+	rec := postJSON(t, h.apiNodePropertyDelete, "/api/nodes/properties/delete",
+		map[string]any{"node_id": fx.Grp.ID, "key": nodes.PropGroupWaitPoints})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "every lane needs a waiting spot") {
+		t.Errorf("clear the last waiting spot of a group with a lane: %d %s, want 400 saying every lane needs one",
+			rec.Code, rec.Body.String())
+	}
+	if got := db.GetNodeProperty(fx.Grp.ID, nodes.PropGroupWaitPoints); got == "" || got != before {
+		t.Errorf("the refused delete left %q; want %q kept", got, before)
+	}
+}
+
+// TestApiNodePropertySet_AKeyOrValueNothingReadsIsRefused: the property door
+// writes a node's own settings only. A group's key is refused naming the door
+// that saves it, a key Core does not read is refused, and neither writes
+// anything; a node's own key is stored.
+func TestApiNodePropertySet_AKeyOrValueNothingReadsIsRefused(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	fx := setupNodeGroupFixture(t, db, "ANYKEY", 1)
+	for _, c := range []struct{ key, value, says string }{
+		{"syn_no_reader", "x", `"syn_no_reader" is not a node setting Core reads.`},
+		{"asrs_enabled", "on", `"asrs_enabled" is not a node setting Core reads.`},
+		{"retrieve_algorithm", "COST", `"retrieve_algorithm" is saved by POST /api/nodegroup/settings.`},
+		{"station_mode", "all", `"station_mode" is saved by POST /api/nodegroup/settings or the node form.`},
+		{nodes.PropGroupWaitPoints, "LM20", `"group_wait_points" is saved by POST /api/nodegroup/layout.`},
+	} {
+		before := db.GetNodeProperty(fx.Grp.ID, c.key)
+		rec := postJSON(t, h.apiNodePropertySet, "/api/nodes/properties/set",
+			map[string]any{"node_id": fx.Grp.ID, "key": c.key, "value": c.value})
+		var ans struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &ans)
+		if got := db.GetNodeProperty(fx.Grp.ID, c.key); rec.Code != http.StatusBadRequest || ans.Error != c.says || got != before {
+			t.Errorf("%s=%s: %d %q, stored %q; want 400 %q and %q kept", c.key, c.value, rec.Code, ans.Error, got,
+				c.says, before)
+		}
+	}
+	rec := postJSON(t, h.apiNodePropertySet, "/api/nodes/properties/set",
+		map[string]any{"node_id": fx.Slots[0].ID, "key": "cms_storeroom", "value": "SYN-ROOM"})
+	if rec.Code != http.StatusOK || db.GetNodeProperty(fx.Slots[0].ID, "cms_storeroom") != "SYN-ROOM" {
+		t.Errorf("cms_storeroom=SYN-ROOM: %d %s, want 200 and it stored", rec.Code, rec.Body.String())
+	}
 }

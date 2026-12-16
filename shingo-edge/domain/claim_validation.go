@@ -67,7 +67,8 @@ type ClaimNodeContext struct {
 
 // CoreNodeKinds is what a claim save reads off Core's node list beyond the
 // names: which nodes are lanes, which groups keep a level of empties, which
-// nodes are members of a node group, and which names the list holds at all.
+// nodes are members of a node group, which another station claims, and which
+// names the list holds at all.
 // Core refuses the same legs for a loader at its own save; these sets let the
 // Edge say so at its claim and routing-set saves (the rules are LegRefusal's).
 // A kanban group holds empties: the store refuses a full there, so a consume
@@ -94,6 +95,11 @@ type CoreNodeKinds struct {
 	// (protocol.NodeListResponse.PlantWide). Only then is a name absent from
 	// Known refused where Core picks.
 	PlantWide bool
+	// ClaimedBy is each node another station claims, as the engine keys it,
+	// to those stations' names (protocol.NodeInfo.ClaimedBy). A claim naming
+	// one as its own or paired position is refused (ClaimedElsewhere). Nil
+	// from a Core that sends no claimed_by: nothing is refused then.
+	ClaimedBy map[string]string
 }
 
 // CoreNodeKindsOf reduces Core's node list, as the engine holds it, its group
@@ -120,6 +126,12 @@ func CoreNodeKindsOf(known map[string]protocol.NodeInfo, groups map[string][]str
 		}
 		if n.NodeType == protocol.NodeClassNGRP {
 			set(&k.Groups, name)
+		}
+		if n.ClaimedBy != "" {
+			if k.ClaimedBy == nil {
+				k.ClaimedBy = map[string]string{}
+			}
+			k.ClaimedBy[name] = n.ClaimedBy
 		}
 	}
 	for group, members := range groups {
@@ -164,6 +176,37 @@ func (k CoreNodeKinds) GroupOf(name string) string {
 
 // IsGroup reports whether name is a node group in Core's list.
 func (k CoreNodeKinds) IsGroup(name string) bool { return kindsHas(k.Groups, name) }
+
+// ClaimedElsewhere is the stations Core's list says claim name, other than
+// this one, or "" when none does. A group is shared between stations and is
+// never claimed elsewhere, whatever the list says. Looked up exact, then bare,
+// as kindsHas does.
+func (k CoreNodeKinds) ClaimedElsewhere(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || k.IsGroup(name) {
+		return ""
+	}
+	if held := k.ClaimedBy[name]; held != "" {
+		return held
+	}
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		return k.ClaimedBy[name[i+1:]]
+	}
+	return ""
+}
+
+// ClaimedElsewhereError is a claim refused because its own or paired position
+// is a node another station claims (CoreNodeKinds.ClaimedElsewhere): one node,
+// one station. Holder is the stations as Core's list names them. Its Error is
+// the sentence the composer bar shows.
+type ClaimedElsewhereError struct {
+	Node, Holder string
+}
+
+func (e *ClaimedElsewhereError) Error() string {
+	return e.Node + " is claimed by " + e.Holder + ". A node may be claimed by one station only: " +
+		"pick another node, or remove the claim on " + e.Holder + " first."
+}
 
 // OneSpot reports whether name is one node a robot can wait at: named, and
 // neither a lane nor a group by Core's list. An empty list says nothing

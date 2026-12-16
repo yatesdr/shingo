@@ -39,6 +39,15 @@ func edgeMigrations() []migrate.Migration {
 		{Version: 63, Name: "changeover_paired_staging", Fn: v63Up, Verify: v63Verify, Down: v63Down},
 		{Version: 64, Name: "tombstones_and_orphan_sweep", Fn: v64Up, Verify: v64Verify, Down: v64Down},
 		{Version: 65, Name: "core_loaders_hold_loaded", Fn: v65Up, Verify: v65Verify, Down: v65Down},
+		{Version: 66, Name: "process_nodes_derived", Fn: v66Up, Verify: v66Verify, Down: v66Down},
+		{Version: 67, Name: "runtime_closed_bin", Fn: v67Up, Verify: v67Verify, Down: v67Down},
+		{Version: 68, Name: "runtime_told_seq", Fn: v68Up, Verify: v68Verify, Down: v68Down},
+		{Version: 69, Name: "station_log", Fn: v69Up, Verify: v69Verify, Down: v69Down},
+		{Version: 70, Name: "closed_cart_in_the_log", Fn: v70Up, Verify: v70Verify, Down: v70Down},
+		{Version: 71, Name: "station_log_readings_history", Fn: v71Up, Verify: v71Verify, Down: v71Down},
+		{Version: 72, Name: "station_log_cutover", Fn: v72Up, Down: v72Down},
+		{Version: 73, Name: "drop_the_old_stream", Fn: v73Up, Verify: v73Verify, Down: v73Down},
+		{Version: 74, Name: "drop_the_count_fence", Fn: v74Up, Verify: v74Verify, Down: v74Down},
 	}
 }
 

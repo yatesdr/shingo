@@ -21,6 +21,14 @@ type Intent struct {
 	CalledBy    string  `json:"called_by,omitempty"`
 	Choices     Choices `json:"choices"`
 	SentAt      string  `json:"sent_at,omitempty"`
+	// Env is the envelope id of the release that went out, written with
+	// SentAt: Core's refusal answers the release it names (its correlation
+	// id), and one naming another envelope is not this release's.
+	Env string `json:"env,omitempty"`
+	// Unsettled: Core took the sent release and holds it while it asks the
+	// fleet whether it took the segment (protocol.WaitKindSettle). The release
+	// stays out; Core settles it or hands it back.
+	Unsettled bool `json:"unsettled,omitempty"`
 	// Resent: the one re-send on a same-wait re-stage (Core's faulted no-op)
 	// has been spent.
 	Resent bool `json:"resent,omitempty"`
@@ -64,6 +72,20 @@ func DecodeIntent(raw string) (*Intent, error) {
 		return nil, fmt.Errorf("decode release intent: %w", err)
 	}
 	return &i, nil
+}
+
+// Unsettled reports whether raw (orders.release_intent) is a sent release Core
+// holds while it settles (Intent.Unsettled).
+func Unsettled(raw string) bool {
+	in, err := DecodeIntent(raw)
+	return err == nil && in != nil && in.Sent() && in.Unsettled
+}
+
+// HandedBack is the sentence the Edge writes on orders.release_held when Core
+// hands back a release it held while it settled, with Core's reason: the
+// board's release chip says it beside the RELEASE offered again.
+func HandedBack(coreDetail string) string {
+	return "Core handed the release back: " + coreDetail + ". Release again, or cancel."
 }
 
 // StageEffect is what an OrderStaged report does to a leg's intent: a leg

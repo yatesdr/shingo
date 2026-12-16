@@ -308,8 +308,9 @@ type SimProcessConfig struct {
 // node. Every field should have a reader, in simOperator: loader_auto_load in
 // loaderDelay, unloader_auto_clear in unloaderDelay, swap_release in
 // swapReleaseDelay, lineside_pull_percent in consumeDisposition, pair_release
-// in release, changeovers in driveChangeovers, unloader_taps in
-// unloaderTapAt. A new key names its reader here.
+// in release, release_once in pressedAtThisWait, changeovers in
+// driveChangeovers, unloader_taps in unloaderTapAt. A new key names its reader
+// here.
 // Scar: config-sim-operator-key-without-reader
 type SimOperatorsConfig struct {
 	Enabled           bool          `yaml:"enabled"`             // the sim operator's switch
@@ -341,6 +342,15 @@ type SimOperatorsConfig struct {
 	// per-leg release: run both and the per-leg release wins the race,
 	// leaving the pair path nothing to release.
 	PairRelease bool `yaml:"pair_release"`
+	// ReleaseOnce stops the operator pressing RELEASE a second time for a leg
+	// at a station wait it has already pressed it for. Off, the zero value,
+	// the operator presses whatever the screen offers on every reconcile
+	// sweep, so a release Core rolls back (invalid_state) is pressed again;
+	// on, it is pressed once and left to whatever re-asks for it. Read by
+	// simOperator.pressedAtThisWait.
+	//
+	// PIN: TestSimOperator_ReleaseOncePressesARolledBackReleaseOnce
+	ReleaseOnce bool `yaml:"release_once"`
 	// Changeovers are the changeovers the sim operator runs as a person at the
 	// station does: when the sim clock reaches At after the operator started,
 	// it presses START for Process to ToStyle, then each RELEASE the screen
@@ -406,13 +416,13 @@ type LoggingConfig struct {
 }
 
 // DefaultStderrSubsystems is the allow-list applied when logging config is
-// absent: every Edge subsystem except the three that log per tick and per
-// flush (outbox, inventory_delta, kafka), which stay in the ring buffer, the
-// UI and the debug file.
+// absent: every Edge subsystem except those that log per tick, per flush or
+// per page (outbox, inventory_delta, kafka, station_log), which stay in the
+// ring buffer, the UI and the debug file.
 // PIN: TestStderrSubsystems_AbsentUsesDefaults
 func DefaultStderrSubsystems() []string {
 	return []string{"edge_handler", "engine", "heartbeat", "orders", "plant_claims",
-		"plc", "production_ticks", "protocol", "release"}
+		"plc", "protocol", "release"}
 }
 
 // ResolveStderrSubsystems maps the YAML into debuglog.SetStderrSubsystems'

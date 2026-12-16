@@ -56,7 +56,7 @@
          data-parent-name="{{.ParentName}}"
          data-depth="{{index $.Depths .ID}}"
          data-node-type-id="{{if .NodeTypeID}}{{deref .NodeTypeID}}{{end}}"
-         {{if eq .NodeTypeCode "NGRP"}}data-waiting-spots="{{index $.WaitingSpots .ID}}"{{end}}
+         {{if eq .NodeTypeCode "NGRP"}}data-waiting-spots="{{index $.WaitingSpots .ID}}" data-map-mark="{{index $.GroupMapMarks .ID}}"{{end}}
          {{with index $.NodeInfo .Name}}data-point-name="{{.PointName}}" data-node-tasks="{{.Tasks}}" data-bound-map="{{.BoundMap}}"{{end}}
          data-action="openNodeModal"
          title="{{.Name}}{{if $count}} ({{$count}} items){{end}}{{if .IsSynthetic}} [synthetic, {{$childCount}} children]{{end}}">
@@ -194,42 +194,6 @@
         </div>
       </div>
 
-    <!-- Algorithm settings (NGRP only) -->
-    <div id="ngrp-algorithms" class="hide mb-2">
-      <label class="text-sm" style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-weight:600;cursor:pointer">
-        <input type="checkbox" id="nf-asrs-enabled" data-action-change="onAsrsToggle"> Enable ASRS — algorithm-driven retrieval, storage &amp; reshuffle
-      </label>
-      <label class="text-sm" style="display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer">
-        <input type="checkbox" id="nf-resolve-around"> Resolve-around — among equal-depth lanes, prefer one whose mouth is free (never overrides depth packing)
-      </label>
-      <div id="nf-asrs-controls">
-      <div class="grid grid-2 text-sm">
-        <div class="form-group">
-          <label>Retrieval Algorithm</label>
-          <select id="nf-retrieve-algo">
-            <option value="FIFO">FIFO — Oldest First</option>
-            <option value="COST">COST — Oldest Reachable (dig only if nothing is reachable)</option>
-            <option value="FAVL">FAVL — First Available</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>Storage Algorithm</label>
-          <select id="nf-store-algo">
-            <option value="LKND">LKND — Like Kind</option>
-            <option value="DPTH">DPTH — Depth First</option>
-          </select>
-        </div>
-      </div>
-      </div>
-      <!-- Shown when the group declares a level. The algorithms are NOT hidden in
-           that case, deliberately: they still decide everything about loaded
-           carriers here. Saying which half they stop deciding is information; a
-           control that vanishes is a question. -->
-      <div id="nf-kanban-algo-note" class="form-hint hide" style="margin-top:6px">
-        Inert for empty pulls while a level is held here. Loaded carriers unaffected.
-      </div>
-    </div>
-
     <!-- Table turn (a physical spot only; not a group, lane or lane slot).
          Degrees here, radians stored (table_turn_rad). Core refuses a turn
          that cannot work at this spot and says why. -->
@@ -253,98 +217,6 @@
           </select>
         </div>
       </div>
-    </div>
-
-    <!-- Kanban (NGRP only) -------------------------------------------------
-         The level Core holds here in EMPTY carriers. A group with a level is a
-         kanban. Not a "buffer": a loader window with home_kind=buffer is a
-         different, existing thing. -->
-    <div id="nf-kanban" class="hide mb-2">
-      <label class="text-sm" style="display:block;margin-bottom:6px;font-weight:600">Kanban</label>
-      <div class="text-muted" style="font-size:0.75rem;margin-bottom:10px">
-        Declare a level and Core keeps that mix of empty carriers ready here, running or idle, so the
-        equipment this group supports never has to wait for one.
-      </div>
-
-      <label class="text-sm" style="display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer">
-        <input type="checkbox" id="nf-kanban-strict">
-        Strict: only the processes under Supports may take empties from here
-      </label>
-
-      <div class="grid grid-2 text-sm">
-        <div class="form-group">
-          <label for="nf-kanban-station">Board these orders show on</label>
-          <select id="nf-kanban-station"></select>
-          <div class="form-hint">Needed with Supports: without one, the top-up orders show on no board
-            at all, so Core does not place them.</div>
-        </div>
-        <div class="form-group" id="nf-kanban-overflow-box">
-          <label>Overflow</label>
-          <div id="nf-kanban-overflow"></div>
-          <div class="form-hint">Where a cart goes when this plain group has no slot for it. Optional.
-            A group with a level has none.</div>
-        </div>
-      </div>
-
-      <div class="form-group">
-        <label>Level</label>
-        <div id="nf-kanban-levels"></div>
-        <div class="form-hint">How many of each bin type to hold ready here. Zero means none of that
-          type, on purpose. Under a type,
-          the heights wanted here tell the unloader what to send a cart back as; they do not change
-          how many Core keeps.</div>
-      </div>
-
-      <div class="form-group">
-        <label>Sources</label>
-        <div id="nf-kanban-sources"></div>
-        <div class="form-hint">Groups the keeper may pull from, first to last. With none, it searches
-          the plant.</div>
-      </div>
-
-      <!-- The keeper's last tick for this group (moved from /inventory,
-           2026-10-29): by family and by type, term by term.
-           Hidden until the group has a tick. nodes-kanban.js
-           renderKeeperLevels. -->
-      <div id="keeper-levels" class="form-group hide">
-                <label>Families</label>
-        <div class="table-scroll-y">
-          <table class="rh-table">
-            <thead><tr><th>Family</th><th class="rh-num">Pool</th><th class="rh-num">Minimum</th><th class="rh-num">Found</th><th class="rh-num">Slots</th><th class="rh-num">Line</th><th class="rh-num">Windows</th><th class="rh-num">Flight</th><th class="rh-num">Room</th><th class="rh-num">Floaters</th></tr></thead>
-            <tbody id="keeper-families-body"></tbody>
-          </table>
-        </div>
-        <div id="keeper-families-note" class="form-hint"></div>
-        <div class="form-hint">Pool: carts the loop owns. Minimum: the mix and the line. Found: where they are now, in slots, on the line, at windows, in flight. Room: slots admitting the family. Floaters: pool less mix and line.</div>
-        <label>The keeper's last tick</label>
-        <div class="table-scroll-y">
-          <table class="rh-table">
-            <thead><tr><th>Bin type</th><th class="rh-num">Want</th><th class="rh-num">Level</th><th>Driven by</th><th class="rh-num">Here</th><th class="rh-num">On line</th><th class="rh-num">Asked</th><th class="rh-num">Coming</th><th class="rh-num">At windows</th><th class="rh-num">Short</th><th>Waiting on</th></tr></thead>
-            <tbody id="keeper-levels-body"></tbody>
-          </table>
-        </div>
-        <div id="keeper-levels-note" class="form-hint"></div>
-        <div class="form-hint">Want &minus; here &minus; on line &minus; asked &minus; coming &minus; at windows = short. Want is the level plus the positions the running style puts on the line.</div>
-      </div>
-      <div class="form-group">
-        <label>Supports</label>
-        <div id="nf-kanban-supports"></div>
-        <div class="form-hint">Pick the processes that pull empties from here. Their positions are
-          what gets saved.</div>
-      </div>
-    </div>
-
-    <!-- Waiting spots — on the GROUP (and a lane's legacy override, one row per lane) -->
-    <div id="lane-gate" class="hide mb-2">
-      <label class="text-sm" style="display:block;margin-bottom:6px;font-weight:600">Waiting spots</label>
-      <div class="text-muted" style="font-size:0.75rem;margin-bottom:10px">
-        Where robots wait their turn for this group's lanes. A robot drives out, does everything it
-        can, and holds at a waiting spot until its lane is clear. A lane cannot be added until its
-        group has at least one.
-      </div>
-      <!-- Rows are rendered per lane. One row today; when multi-point staging is
-           built, a lane grows more rows and nothing about this shape changes. -->
-      <div id="lane-gate-list" style="max-height:280px;overflow-y:auto;padding-right:4px"></div>
     </div>
 
     <!-- Occupant section -->
@@ -499,27 +371,116 @@
   </div>
 </div>
 
-<!-- Add lane. Opened only for a group that has a waiting spot: a lane cannot
-     exist without one, so a group without any offers its waiting spots instead
-     (nodes-supermarket.js). No data-backdrop-close: a stray click must not throw
-     away what was typed. ×, Cancel and Esc close it. -->
-<div id="lane-modal" class="modal-overlay">
-  <div class="modal" role="dialog" aria-labelledby="lane-modal-title">
-    <div class="modal-header flex flex-between">
-      <h2 id="lane-modal-title">Add lane</h2>
-      <button type="button" class="modal-close" aria-label="Close" data-action="closeLaneModal">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="form-group">
-        <label for="lane-name">Name</label>
-        <input type="text" id="lane-name" class="form-input" autocomplete="off" placeholder="e.g. LAN-01" data-action-keydown="enterSubmits:submitAddLane">
-        <div class="form-error" id="lane-name-error" data-error-for="lane-name"></div>
+{{if .Authenticated}}
+<!-- A node group's pop-up (nodes-group.js): a settings page in a wide modal,
+     drawn per open into #group-modal-body. The kanban editor below is parked in
+     #group-kanban-home and moved under the pop-up's Kanban when Set up… is
+     pressed (nodes-kanban.js keeps its ids). -->
+<div id="group-modal" class="modal-overlay" data-backdrop-close>
+  <div class="modal modal-wide set-ui grp-modal" role="dialog" aria-label="Node group">
+    <div id="group-modal-body"></div>
+    <div id="group-kanban-home" hidden>
+      <div id="group-kanban-editor" class="grp-kanban-editor" hidden>
+      <!-- Kanban (NGRP only) -------------------------------------------------
+           The level Core holds here in EMPTY carriers. A group with a level is a
+           kanban. Not a "buffer": a loader window with home_kind=buffer is a
+           different, existing thing. -->
+      <div id="nf-kanban" class="hide mb-2">
+        <label class="text-sm" style="display:block;margin-bottom:6px;font-weight:600">Kanban</label>
+        <div class="text-muted" style="font-size:0.75rem;margin-bottom:10px">
+          Declare a level and Core keeps that mix of empty carriers ready here, running or idle, so the
+          equipment this group supports never has to wait for one.
+        </div>
+
+        <label class="text-sm" style="display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer">
+          <input type="checkbox" id="nf-kanban-strict">
+          Strict: only the processes under Supports may take empties from here
+        </label>
+
+        <div class="text-sm">
+          <div class="form-group">
+            <label for="nf-kanban-station">Board these orders show on</label>
+            <select id="nf-kanban-station"></select>
+            <div class="form-hint">Needed with Supports: without one, the top-up orders show on no board
+              at all, so Core does not place them.</div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Level</label>
+          <div id="nf-kanban-levels"></div>
+          <div class="form-hint">How many of each bin type to hold ready here. Zero means none of that
+            type, on purpose. Under a type,
+            the heights wanted here tell the unloader what to send a cart back as; they do not change
+            how many Core keeps.</div>
+        </div>
+
+        <div class="form-group">
+          <label>Sources</label>
+          <div id="nf-kanban-sources"></div>
+          <div class="form-hint">Groups the keeper may pull from, first to last. With none, it searches
+            the plant.</div>
+        </div>
+
+        <!-- The keeper's last tick for this group (moved from /inventory,
+             2026-10-29): by family and by type, term by term.
+             Hidden until the group has a tick. nodes-kanban.js
+             renderKeeperLevels. -->
+        <div id="keeper-levels" class="form-group hide">
+                  <label>Families</label>
+          <div class="table-scroll-y">
+            <table class="rh-table">
+              <thead><tr><th>Family</th><th class="rh-num">Pool</th><th class="rh-num">Minimum</th><th class="rh-num">Found</th><th class="rh-num">Slots</th><th class="rh-num">Line</th><th class="rh-num">Windows</th><th class="rh-num">Flight</th><th class="rh-num">Room</th><th class="rh-num">Floaters</th></tr></thead>
+              <tbody id="keeper-families-body"></tbody>
+            </table>
+          </div>
+          <div id="keeper-families-note" class="form-hint"></div>
+          <div class="form-hint">Pool: carts the loop owns. Minimum: the mix and the line. Found: where they are now, in slots, on the line, at windows, in flight. Room: slots admitting the family. Floaters: pool less mix and line.</div>
+          <label>The keeper's last tick</label>
+          <div class="table-scroll-y">
+            <table class="rh-table">
+              <thead><tr><th>Bin type</th><th class="rh-num">Want</th><th class="rh-num">Level</th><th>Driven by</th><th class="rh-num">Here</th><th class="rh-num">On line</th><th class="rh-num">Asked</th><th class="rh-num">Coming</th><th class="rh-num">At windows</th><th class="rh-num">Short</th><th>Waiting on</th></tr></thead>
+              <tbody id="keeper-levels-body"></tbody>
+            </table>
+          </div>
+          <div id="keeper-levels-note" class="form-hint"></div>
+          <div class="form-hint">Want &minus; here &minus; on line &minus; asked &minus; coming &minus; at windows = short. Want is the level plus the positions the running style puts on the line.</div>
+        </div>
+        <div class="form-group">
+          <label>Supports</label>
+          <div id="nf-kanban-supports"></div>
+          <div class="form-hint">Pick the processes that pull empties from here. Their positions are
+            what gets saved.</div>
+        </div>
       </div>
-      <div class="form-error" id="lane-form-error" data-error-for="lane-form"></div>
+
+      </div>
     </div>
-    <div class="modal-footer">
-      <button type="button" class="btn" data-action="closeLaneModal">Cancel</button>
-      <button type="button" id="lane-submit-btn" class="btn btn-primary" data-action="submitAddLane">Add lane</button>
+  </div>
+</div>
+
+<!-- Make it a lane (nodes-group-map.js openLaneForm). No data-backdrop-close:
+     a stray click must not throw away the lane drawn. ×, Cancel and Esc close it. -->
+<div id="lane-form-modal" class="modal-overlay">
+  <div class="modal modal-wide set-ui grp-modal" role="dialog" aria-label="Make it a lane">
+    <div id="lane-form-body"></div>
+  </div>
+</div>
+
+{{end}}
+
+<!-- Show on map (nodes-group-map.js showGroupOnMap). -->
+<div id="group-map-modal" class="modal-overlay" data-backdrop-close>
+  <div class="modal grp-map-modal" role="dialog" aria-labelledby="group-map-title">
+    <div class="modal-header flex flex-between">
+      <h2 id="group-map-title">On the map</h2>
+      <button type="button" class="modal-close" aria-label="Close" data-action="closeGroupMap">&times;</button>
+    </div>
+    <div id="group-map-host" class="grp-map-host"></div>
+    <div class="grp-map-legend">
+      <span><i class="lg-wait"></i>Waiting spot</span>
+      <span><i class="lg-can"></i>Can be picked<span data-grp-map-shown hidden></span></span>
+      <span><i class="lg-cannot"></i>Cannot be picked</span>
     </div>
   </div>
 </div>

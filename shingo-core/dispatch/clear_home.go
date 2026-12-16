@@ -893,7 +893,11 @@ func (d *Dispatcher) tradeLegSendable(o, partner *orders.Order) (protocol.QueueC
 		return protocol.QueueWaitingForSlot, CauseAdmissionError, QueueParams{Destination: dst.Name}, false
 	}
 	if !v.Admitted() {
-		return protocol.QueueStorageRearranging, v.Cause(), QueueParams{Lane: v.Lane(), Payload: o.PayloadCode}, false
+		p := QueueParams{Lane: v.Lane(), Payload: o.PayloadCode}
+		if v.Cause() == CauseLaneTargetBuried {
+			p = buriedIn(d.db, p) // the buried-cart wait's words, as every other one's
+		}
+		return protocol.QueueStorageRearranging, v.Cause(), p, false
 	}
 	if cart, cerr := o.OnlyBin(); cerr != nil {
 		return protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{}, false

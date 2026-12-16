@@ -23,6 +23,7 @@ const (
 	NeedActive                    // pair and Material doors: the node, its runtime and its claim
 	NeedPair                      // pair door: the two legs and their classification
 	NeedInFlight                  // Material door: the order already working the node's bin
+	NeedOffer                     // a leg whose press pulls or states a count: its release's offer facts (G9, the count)
 )
 
 // Has reports whether every group in n is loaded.
@@ -55,9 +56,16 @@ type Leg struct {
 	Label    string
 	TaskNode string
 	Mode     string // the disposition's mode
-	// Pulled is the parts the disposition books to the bench: the sum of a
-	// capture-lineside's quantities, 0 for every other mode.
+	// Pulled is the parts the press books to the bench: the sum of a
+	// capture-lineside's quantities, 0 for every other mode. It is the press's
+	// pull even on a leg the press sends no disposition of its own (the pair's
+	// supply, the changeover act's legs that carry no count), so G9, its one
+	// reader, asks every leg of the press.
 	Pulled int
+	// PressCount: the leg's press stated a count, whichever leg it was
+	// handed to. When no going leg of the press takes it, the act records it
+	// as not applied (pressCountsNotApplied).
+	PressCount bool
 
 	// NeedOrder
 	Intent      *Intent // the leg's release intent, if any
@@ -93,10 +101,13 @@ type Leg struct {
 	Drop          bool // the evac of a changeover drop
 	ClaimResolved bool
 	Produce       bool
-	// ChangeoverEvac: the leg is a changeover task's evac, in any situation
-	// (GetChangeoverNodeTaskByEvacOrderID): the cart leaving a node whose
-	// style is changing.
-	ChangeoverEvac bool
+
+	// NeedOffer, read only for a leg whose press pulls or states a count:
+	// the facts its release's offer is decided from (OfferFor). OfferErr: one
+	// could not be read (the changeover task, the leg's steps).
+	// PIN: TestReleaseMatrix (G9's cells, the count's)
+	Offer    OfferFacts
+	OfferErr error
 
 	// NeedSupply
 	SupplyErr error
@@ -179,10 +190,10 @@ type Task struct {
 	PullNode string
 	Evac     *int64
 	Supply   *int64
-	// Lifts names the task's legs whose release lifts the cart standing on its
-	// node (release.Facts.DepartsFrom), under whichever pointer the task
-	// records them (a sequential or per-position press's one order is its
-	// Supply).
+	// Lifts names the task's legs whose release now (the one each is at or
+	// heading to) lifts the cart standing on its node (Facts.LiftsAt), under
+	// whichever pointer the task records them (a sequential or per-position
+	// press's one order is its Supply).
 	Lifts []int64
 	// Produce: the task's releases go through the produce arm (the to-style's
 	// claim at the node is produce, the trunk's ArmProduce), which ships no
@@ -191,7 +202,7 @@ type Task struct {
 }
 
 // Material is what the loader has read for the Material page's release of a
-// node's bin (doors 3 and 4).
+// node's bin (door 3).
 type Material struct {
 	Loaded Need
 
@@ -199,7 +210,7 @@ type Material struct {
 	LoadErr       error
 	NodeName      string
 	Qty           int64
-	ClaimResolved bool // the node's claim, or the door's fallback
+	ClaimResolved bool // the node's own claim resolved
 	OutboundDest  string
 
 	// NeedCurtain

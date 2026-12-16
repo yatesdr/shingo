@@ -20,6 +20,12 @@ const vm = require('vm');
 // (TestStaticTree_HoldsNoTestJS); the code it reads stays in www/static.
 const SRC_DIR = path.join(__dirname, '..', '..', '..', 'static', 'operator-station');
 
+// The station's LOAD refusal (operator-load-bin.js submitLoadBin). Its count is
+// 0 until one is typed, on PARTIAL ON and for a part with no standard pack, so
+// it asks for the count; it is not the shared "CLEAR it" sentence, which is
+// about a typed 0.
+const STATION_LOAD_REFUSAL = 'Type the count first: a LOAD needs 1 or more';
+
 let passed = 0, failed = 0;
 function eq(got, want, label) {
     const g = JSON.stringify(got), w = JSON.stringify(want);
@@ -1407,7 +1413,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(loadOpens, [{ node: 2, codes: ['PART-K'], cap: 0, opts: { typedCount: true } }],
         'PARTIAL ON opens the load modal for the lines\' parts, the count to be typed');
     await confirmLoad();
-    eq(posts(), [], 'PARTIAL ON with no count typed posts nothing');
+    eq([posts(), toastsUp().map(toastWords).slice(-1)], [[], [STATION_LOAD_REFUSAL]],
+        'PARTIAL ON with no count typed posts nothing and asks for the count');
     let keypad = null;
     const realKeypad = ctx.openKeypad;
     ctx.openKeypad = function (_node, _value, opts) { keypad = opts; };
@@ -1532,7 +1539,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await keypad.onOk(0, 0);
     await confirmLoad();
     const toasts = toastsUp().map(toastWords);
-    eq([posts(), toasts.slice(-1)], [[], ['Type the count first: a LOAD needs 1 or more']], 'LOAD: a count of 0 posts nothing');
+    eq([posts(), toasts.slice(-1)], [[], [STATION_LOAD_REFUSAL]], 'LOAD: a count of 0 posts nothing');
     ctx.openKeypad = realKeypad;
 }
 

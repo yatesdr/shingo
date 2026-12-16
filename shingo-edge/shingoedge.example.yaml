@@ -77,6 +77,7 @@ sim:
     swap_release: 3s
     lineside_pull_percent: 0
     pair_release: false
+    release_once: false
     changeovers: []                     # entries: process, to_style, at
     unloader_taps: []                   # entries: station, tap (lit or empty)
 
@@ -88,7 +89,6 @@ logging:
     - orders
     - plant_claims
     - plc
-    - production_ticks
     - protocol
     - release
 

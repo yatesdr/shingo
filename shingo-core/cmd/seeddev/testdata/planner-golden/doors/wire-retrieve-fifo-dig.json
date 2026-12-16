@@ -16,7 +16,7 @@
       {
         "external": "order 2 of this case",
         "blocks": [
-          "Lane_03-WAIT Wait"
+          "Lane_01-WAIT Wait"
         ]
       }
     ],
@@ -41,7 +41,7 @@
         "source": "SMN_001",
         "bin": "BIN-PA-01",
         "steps": [
-          "wait Lane_03-WAIT",
+          "wait Lane_01-WAIT",
           "pickup SMN_001",
           "wait SMN_001"
         ],

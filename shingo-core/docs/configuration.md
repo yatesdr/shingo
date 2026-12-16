@@ -1,6 +1,6 @@
 # Configuration Reference
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 ShinGo Core reads its configuration from a YAML file (default: `shingocore.yaml`). **No config file is written on first run.** If the file is absent, `config.Load` returns `config.Defaults()` and creates nothing; the file is written only by a save on the `/config` page (`PUT /api/config`, `apiConfigSave` in `www/handlers_config.go`), which is the one place Core writes it.
 
@@ -116,9 +116,11 @@ The table below is every key the YAML accepts: key and default from
 | `display.cycle_flush_interval` | duration | `5s` | CycleFlushInterval is the Edge accumulator's delta flush cadence. A key whose median cycle is at or below it is measuring the transport, not the cell, and the page says so instead of printing the number as a takt. |
 | `display.cycle_min_samples` | int | `10` | CycleMinSamples is the fewest gaps a (station, payload, direction) key needs before its p90 and p99 are reported at all. |
 | `display.cycle_spread_multiple` | float64 | `3` | CycleSpreadMultiple sets where a key's tail begins: median + k × (p90 − median). Expressed against the key's OWN spread rather than as a percentage of its takt, because dispersion inverts between a plant's fast and slow payload families and a percentage would over-trigger on one and under-trigger on the other. |
+| `display.far_below_zero_pct` | float64 | `20` | FarBelowZeroPct is the far-below-zero mark, in percent of a cart's pack: a cart whose folded count is under minus this much of its pack is "far below zero" on /inventory's doubt list. |
 | `display.min_bucket_orders` | int | `20` | MinBucketOrders is the smallest order count for which an orphan RATE is shown at full strength. Below it the rate is greyed and the raw orphan count carries the bucket. |
 | `display.min_expected_orders` | int | `2` | MinExpectedOrders is the smallest expected_orders for which a cost ratio is shown at full strength. Below it the ratio is greyed and the absolute order count carries the row. |
 | `display.orphan_bucket` | duration | `1h0m0s` | OrphanBucket is the time-bucket width for the orphan-rate trend. |
+| `display.over_range_pct` | float64 | `20` | OverRangePct is the over-its-range mark, in percent of a cart's pack: a cart whose folded count is over its pack plus this much is "over its range" on /inventory's doubt list. |
 | `display.overpack_binloads` | float64 | `1` | OverpackBinloads is where a negative ledger stops being explicable as ONE overpacked carrier, expressed in multiples of that carrier's own payload capacity rather than in units. |
 | `display.ramp_steps` | int | `5` | RampSteps is how many steps the magnitude ramp has. |
 | `display.route_index_min_robot_samples` | int | `10` | RouteIndexMinRobotSamples is the fewest indexed missions a robot needs before ITS index is shown at full strength. Below it the figure is greyed and the mission count carries the row — the same rule as MinExpectedOrders and MinBucketOrders, one surface along. |

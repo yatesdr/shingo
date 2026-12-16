@@ -32,8 +32,10 @@ func KanbanResidentsOfTypeSQL(typeExpr string) string {
 // codes a plant-wide find would answer with, in one statement, the finder's own WHERE, fence,
 // sources and dig arm for an ask that holds nothing (FindEmptyOfTypes with no destination, no
 // height said, reservations.Anyone). A carrier it would find buried counts: a dig reaches it.
-// A kanban giving only what stands above its pool counts no more than that.
+// A kanban giving only what stands above its pool counts no more than that, over all its slots
+// (abovePoolCartSQL), a cart under two such kanbans in the first's count only.
 // PIN: TestKanbanForecast_AgreesWithTheFinder, TestKanbanKeeper_MintsNoAskForATypeNothingOutsideCanSource
+// PIN: TestFence_AnAbovePoolCartInALane
 func SourceableCounts(db *sql.DB, codes []string, fence EmptyFence) (map[string]int, error) {
 	if len(codes) == 0 {
 		return nil, nil
@@ -44,15 +46,16 @@ func SourceableCounts(db *sql.DB, codes []string, fence EmptyFence) (map[string]
 	cte, arms, _ := fence.fenceArms(a)
 	where += arms + NotForeignDugArm(a.add(string(reservations.ModeDig)),
 		a.add(reservations.Anyone.OrderID), a.add(reservations.Anyone.LaneOwner)) + HeightArm(domain.Height{})
-	above := `NULL::bigint AS above`
+	kanban, above, by := `0::bigint`, `NULL::bigint`, `bt.code`
 	join := ``
 	if cte != "" {
-		above = `MAX(ap.above) AS above`
-		join = ` LEFT JOIN nodes an ON an.id = b.node_id
-		 LEFT JOIN above_pool ap ON ap.kanban = an.parent_id AND ap.family_id = bt.family_id`
+		kanban, above, by = `COALESCE(ap.kanban, 0)`, `MAX(ap.above)`, `bt.code, ap.kanban`
+		join = ` LEFT JOIN LATERAL (SELECT ap.kanban, ap.above FROM above_pool ap JOIN pool_slot ps ON ps.root = ap.kanban
+		                        WHERE ps.id = b.node_id AND ap.family_id = bt.family_id
+		                        ORDER BY ap.kanban LIMIT 1) ap ON true`
 	}
-	rows, err := db.Query(cte+`SELECT bt.code, COALESCE(n.parent_id, 0), COUNT(*), `+above+` `+BinFromClause+join+where+`
-		GROUP BY bt.code, n.parent_id`, a.vals...)
+	rows, err := db.Query(cte+`SELECT bt.code, `+kanban+`, COUNT(*), `+above+` `+BinFromClause+join+where+`
+		GROUP BY `+by, a.vals...)
 	if err != nil {
 		return nil, fmt.Errorf("sourceable counts %v: %w", codes, err)
 	}
@@ -61,11 +64,11 @@ func SourceableCounts(db *sql.DB, codes []string, fence EmptyFence) (map[string]
 	for rows.Next() {
 		var (
 			code   string
-			parent int64
+			kanban int64
 			n      int
 			limit  sql.NullInt64
 		)
-		if err := rows.Scan(&code, &parent, &n, &limit); err != nil {
+		if err := rows.Scan(&code, &kanban, &n, &limit); err != nil {
 			return nil, fmt.Errorf("scan sourceable count: %w", err)
 		}
 		if limit.Valid && int(limit.Int64) < n {
@@ -101,16 +104,38 @@ func EffectiveTypesCTE(name, where string) string {
 // else the nearest of itself and its ancestors with rows.
 // PIN: TestEffectiveTypesOfChildren_AgreesWithTheSingleRead
 func EffectiveTypesOfChildren(db *sql.DB, groupNodeID int64) (map[int64][]*BinType, error) {
-	rows, err := db.Query(`WITH RECURSIVE `+EffectiveTypesCTE("source", "n.parent_id = $1")+`
+	out, err := effectiveTypesWhere(db, "", "n.parent_id = $1", groupNodeID)
+	if err != nil {
+		return nil, fmt.Errorf("effective types of the children of %d: %w", groupNodeID, err)
+	}
+	return out, nil
+}
+
+// EffectiveTypesOfSlots is EffectiveTypesOfChildren for a kanban's slots
+// (nodetree.SlotsBelow), its lanes' slots included.
+// PIN: TestKanbanFamilies_ALaneKanbansRoom
+func EffectiveTypesOfSlots(db *sql.DB, groupNodeID int64) (map[int64][]*BinType, error) {
+	out, err := effectiveTypesWhere(db, nodetree.SlotsBelow("slot", "SELECT $1::bigint")+",",
+		"n.id IN (SELECT id FROM slot)", groupNodeID)
+	if err != nil {
+		return nil, fmt.Errorf("effective types of the slots of %d: %w", groupNodeID, err)
+	}
+	return out, nil
+}
+
+// effectiveTypesWhere is the effective types of the nodes where picks, with ctes ahead of
+// EffectiveTypesCTE in the statement's WITH RECURSIVE.
+func effectiveTypesWhere(db *sql.DB, ctes, where string, args ...any) (map[int64][]*BinType, error) {
+	rows, err := db.Query(`WITH RECURSIVE `+ctes+EffectiveTypesCTE("source", where)+`
 		SELECT s.child, bt.id, bt.code, bt.description, bt.width_in, bt.height_in, bt.length_in, bt.family_id,
 		       (SELECT f.code FROM carrier_families f WHERE f.id = bt.family_id),
 		       bt.required_robot_group, bt.bare, bt.bare_of, bt.totes_per_layer, bt.created_at, bt.updated_at
 		  FROM source s
 		  JOIN node_bin_types t ON t.node_id = s.at
 		  JOIN bin_types bt ON bt.id = t.bin_type_id
-		 ORDER BY s.child, bt.code`, groupNodeID)
+		 ORDER BY s.child, bt.code`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("effective types of the children of %d: %w", groupNodeID, err)
+		return nil, err
 	}
 	defer rows.Close()
 	out := map[int64][]*BinType{}
@@ -136,9 +161,10 @@ func (c childScan) Scan(dest ...any) error {
 }
 
 // ListKanbanSurplus is the population the surplus arm moves from: the empties of the
-// named types standing in a kanban that its count calls residents, oldest arrival first:
-// the last lift off any node, else the row's birth. updated_at is no arrival, any UPDATE moves
-// it.
+// named types standing in a kanban that its count calls residents, a cart a robot can lift
+// now first (liftableSQL: in a lane, the front one), then oldest arrival first: the last
+// lift off any node, else the row's birth. updated_at is no arrival, any UPDATE moves it.
+// PIN: TestKanbanLane_TheSurplusOrder
 //
 // THE COUNT'S OWN WHERE, SO THE ARM CANNOT MOVE WHAT THE KEEPER DOES NOT COUNT:
 // emptyCarrierWhere refuses a claimed, locked, reserved, staged, loaded, bare or
@@ -152,7 +178,7 @@ func ListKanbanSurplus(db *sql.DB, kanbanID int64, codes []string) ([]*Bin, erro
 	}
 	rows, err := db.Query(nodetree.DescendantsOf(1)+" "+BinJoinQuery+emptyCarrierWhere("NULL", "$1", "NULL")+`
 		  AND b.node_id IN (SELECT id FROM descendants)`+OfTypesArm(2)+HeightArm(domain.Height{})+`
-		ORDER BY COALESCE(b.last_lift_at, b.created_at), b.id`, kanbanID, codes)
+		ORDER BY `+liftableSQL("n")+` DESC, COALESCE(b.last_lift_at, b.created_at), b.id`, kanbanID, codes)
 	if err != nil {
 		return nil, fmt.Errorf("list kanban surplus %d: %w", kanbanID, err)
 	}

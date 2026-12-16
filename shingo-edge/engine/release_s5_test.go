@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"shingo/protocol/testutil"
@@ -82,6 +81,21 @@ func liftsElsewhere(leg, node string) func(h *relHarness) error {
 		h.eng.HandleBinPickedUp(h.order(leg).UUID, fxBin, "SYN-AISLE-9")
 		return nil
 	}
+}
+
+// remarks starts the outcome again: what the cell reports is the next act's.
+func remarks(h *relHarness) error { h.mark(); return nil }
+
+// pressedBy is d pressed by who.
+func pressedBy(d ReleaseDisposition, who string) ReleaseDisposition { d.CalledBy = who; return d }
+
+// pSupplyPressedBy is the press the supply's intent names (its called_by).
+func pSupplyPressedBy(h *relHarness) []string {
+	in, err := release.DecodeIntent(h.order("supply").ReleaseIntent)
+	if err != nil || in == nil {
+		return []string{"supply-pressed-by=-"}
+	}
+	return []string{"supply-pressed-by=" + in.CalledBy}
 }
 
 // held runs a click that must hold (not refuse, not fail) part-way through a
@@ -180,13 +194,25 @@ func TestReleaseS5Pins(t *testing.T) {
 			build: pairAt(twoRobot, "evac", S, "supply", D),
 			act:   seq(pairClick(dispEmpty), stagesAt("supply", 0), liftsElsewhere("evac", fxPress)),
 			probe: pIntents},
-		// G2: a leg parked at a lane wait is the lane's, not the button's.
-		{name: "S5/a leg at a lane wait is out of the act's scope",
+		// G2: Core releases a leg parked at a lane wait, and the pair's press
+		// holds it for its station wait, as it holds a leg not yet moving; the
+		// supply waits on its lift (G7).
+		{name: "S5/the pair's press holds a leg at a lane wait for its station wait",
 			gate:  "G2",
-			want:  "hold:lift | evac=staged supply=staged | rel=- | ingest=1 capred=0 | intent:evac=- | intent:supply=held@0",
+			want:  "hold:lane-wait | evac=staged supply=staged | rel=- | ingest=1 capred=0 | intent:evac=held@0 | intent:supply=held@0",
 			build: pairAt(twoRobot, "evac", S, "supply", S),
 			act:   seq(stagesAtLane("evac"), pairClick(dispEmpty)),
 			probe: pIntents},
+		// A second pair press, the supply still at its lane wait, declares
+		// nothing: the evac's release is out, nothing of the press goes, and the
+		// supply keeps the intent the first press wrote. No envelope, no paperwork.
+		{name: "S5/a second pair press over a leg at a lane wait declares nothing",
+			gate:  "G2",
+			want:  "ok | evac=in_transit supply=staged | rel=- | ingest=0 capred=0 | intent:evac=sent@0 | intent:supply=held@0 | supply-pressed-by=first",
+			build: pairAt(twoRobot, "evac", S, "supply", S),
+			act: seq(stagesAtLane("supply"), pairClick(pressedBy(dispEmpty, "first")), remarks,
+				pairClick(pressedBy(dispEmpty, "second"))),
+			probe: func(h *relHarness) []string { return append(pIntents(h), pSupplyPressedBy(h)...) }},
 		// The per-order click names one order: at a lane wait it refuses in
 		// Core's words instead of reporting a release that sent nothing.
 		{name: "S5/per-order click on a leg at a lane wait: refused",
@@ -270,7 +296,8 @@ func intentWorkerRunning(eng *Engine) bool {
 // with its own accumulator, counts six strokes at a consume seat, and holds
 // both legs of the seat's swap with an unsent intent (Core's point unreachable
 // at the click). A's floor then runs and releases nothing. B's own floor is the
-// control: it releases the same leg once, declaring the seat's 36 as of net -6.
+// control: it releases the same leg once, declaring the seat's 36 at its
+// RELEASE row, above the six strokes' draw rows.
 //
 // Scar: A kept its worker and floor for the process's life, re-planned the held
 // legs and released the cart with a fence of net 0; Core applied B's six draws
@@ -341,49 +368,13 @@ func TestIntentWorker_AStoppedEngineReleasesNothing(t *testing.T) {
 		t.Fatalf("the evac got %d OrderRelease envelopes, want 1 (the running engine's): %+v", len(envs), envs)
 	}
 	rel := envs[0]
-	if rel.AsOf == nil || rel.AsOf.AsOfNet != -6 {
-		t.Errorf("the evac's release fence = %+v, want as of net -6: the six draws the running engine holds unflushed", rel.AsOf)
+	if rel.AsOf != nil {
+		t.Errorf("the evac's release carries a stream fence %+v, want none: its count stands at its log row", rel.AsOf)
+	}
+	if d := rel.Disposition; d == nil || d.LogID == 0 {
+		t.Errorf("the evac's release names no RELEASE row (%+v): the six draws below it are in its count", d)
 	}
 	if rel.RemainingUOP == nil || *rel.RemainingUOP != fxCount-6 {
 		t.Errorf("the evac's declared count = %d, want %d", deref(rel.RemainingUOP), fxCount-6)
-	}
-}
-
-// TestEngineStop_TheLastFlushCarriesEveryCount: the delta accumulator is its
-// owner's, and the flush the owner runs after Stop carries every count the
-// engine took before it (cmd/shingoedge main stops the engine, then the
-// deferred accumulator stop flushes, uop.Mutator.Stop). A characterisation of
-// what the stop's join must keep.
-func TestEngineStop_TheLastFlushCarriesEveryCount(t *testing.T) {
-	t.Parallel()
-	h := newRelHarness(t)
-	pairAt(pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume},
-		"evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
-	style, err := h.db.GetActiveStyleID(h.processID)
-	testutil.MustNoErr(t, err, "read the active style")
-	eng, sink, _ := h.startOn()
-	h.mark()
-	for i := 0; i < 6; i++ {
-		eng.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: 1})
-	}
-	eng.Stop()
-	sink.Stop()
-	var net int
-	for _, m := range h.sinceMark() {
-		if m.MsgType != protocol.SubjectBinUOPDelta {
-			continue
-		}
-		var env struct {
-			P struct {
-				Data protocol.BinUOPDelta `json:"data"`
-			} `json:"p"`
-		}
-		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "decode BinUOPDelta envelope")
-		if env.P.Data.BinID == fxBin {
-			net += env.P.Data.Delta
-		}
-	}
-	if net != -6 {
-		t.Errorf("the flush after Stop sent bin %d a net of %d, want -6: every count taken before Stop", fxBin, net)
 	}
 }

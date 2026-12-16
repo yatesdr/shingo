@@ -162,14 +162,17 @@ func (f *fakeStore) CreateNode(n *nodes.Node) error {
 	return nil
 }
 
-func (f *fakeStore) UpdateNode(n *nodes.Node) error {
+func (f *fakeStore) SetNodeZone(id int64, zone string) error {
 	if f.errUpdate != nil {
 		return f.errUpdate
 	}
-	if _, ok := f.nodes[n.ID]; !ok {
-		return fmt.Errorf("node id %d not found", n.ID)
+	stored, ok := f.nodes[id]
+	if !ok {
+		return fmt.Errorf("node id %d not found", id)
 	}
-	f.nodes[n.ID] = n
+	c := *stored
+	c.Zone = zone
+	f.nodes[id] = &c
 	return nil
 }
 
@@ -675,6 +678,56 @@ func TestUpdateNodeZones_ListError(t *testing.T) {
 	UpdateNodeZones(db, rec.log, nil, map[string]string{"a": "X"}, true)
 	if len(rec.lines) == 0 {
 		t.Errorf("expected a log line on ListNodes error")
+	}
+}
+
+// staleListStore lists copies of the rows, as a database read does, then lets
+// a concurrent write land before the sync writes anything back.
+type staleListStore struct {
+	*fakeStore
+	afterList func()
+}
+
+func (s *staleListStore) ListNodes() ([]*nodes.Node, error) {
+	listed, err := s.fakeStore.ListNodes()
+	copies := make([]*nodes.Node, len(listed))
+	for i, n := range listed {
+		c := *n
+		copies[i] = &c
+	}
+	if s.afterList != nil {
+		s.afterList()
+		s.afterList = nil
+	}
+	return copies, err
+}
+
+// TestUpdateNodeZones_AParentWrittenMeanwhile: a node's parent and depth are
+// written (a lane layout saved) between the zone fix's read and its write. The
+// zone fix writes the zone alone, so the layout stands: the layout write's one
+// transaction is only whole if no other writer puts a stale parent or depth
+// back.
+func TestUpdateNodeZones_AParentWrittenMeanwhile(t *testing.T) {
+	t.Parallel()
+	db := &staleListStore{fakeStore: newFakeStore()}
+	_ = db.CreateNode(&nodes.Node{Name: "a", Zone: "OLD"})
+	lane, three := int64(7), 3
+	db.afterList = func() {
+		n, err := db.GetNodeByName("a")
+		testutil.MustNoErr(t, err, "read a before the zone write")
+		moved := *n
+		moved.ParentID, moved.Depth = &lane, &three
+		db.nodes[n.ID] = &moved
+	}
+	UpdateNodeZones(db, noopLog, nil, map[string]string{"a": "AREA1"}, true)
+
+	got, err := db.GetNodeByName("a")
+	testutil.MustNoErr(t, err, "read a after the zone fix")
+	if got.Zone != "AREA1" {
+		t.Errorf("zone = %q, want AREA1", got.Zone)
+	}
+	if got.ParentID == nil || *got.ParentID != lane || got.Depth == nil || *got.Depth != three {
+		t.Errorf("parent %v depth %v, want %d and %d: the zone fix writes the zone alone", got.ParentID, got.Depth, lane, three)
 	}
 }
 

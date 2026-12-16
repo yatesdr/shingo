@@ -3,7 +3,6 @@ package dispatch
 import (
 	"errors"
 	"fmt"
-	"log"
 
 	"shingo/protocol"
 	"shingocore/store/nodes"
@@ -33,6 +32,7 @@ type GateVerdict struct {
 	cause    QueueCause
 	lane     string
 	blocker  int64
+	inside   int64
 }
 
 // Admitted reports whether the move may proceed. False on the zero value.
@@ -41,14 +41,16 @@ func (v GateVerdict) Admitted() bool { return v.admitted }
 // Cause is the engineer-facing tag for a refusal, and "" when admitted.
 func (v GateVerdict) Cause() QueueCause { return v.cause }
 
-// Lane names the lane that refused, for the operator's "Waiting for a slot at
-// ‹lane›" sentence. "" when admitted, and "" on a refusal whose decider has no
-// single lane to name (the ordering gate).
+// Lane names the lane that refused, for the wait's sentence: a rearranging or
+// buried-cart wait names it, "Waiting for a slot" does not. "" when admitted,
+// and "" on a refusal whose decider has no single lane to name (the ordering
+// gate).
 func (v GateVerdict) Lane() string { return v.lane }
 
-// Admitted is the verdict that admits. It, RefusedAt and RefusedBy build a
-// verdict, so no call site spells "admitted" as a struct literal that a future
-// field would silently default. The zero value is a refusal without a cause.
+// Admitted is the verdict that admits. It, RefusedAt, RefusedBy and
+// RefusedHeldBy build a verdict, so no call site spells "admitted" as a struct
+// literal that a future field would silently default. The zero value is a
+// refusal without a cause.
 func Admitted() GateVerdict { return GateVerdict{admitted: true} }
 
 // RefusedAt is a refusal with its cause and the lane that did the refusing.
@@ -62,8 +64,24 @@ func RefusedBy(c QueueCause, blocker int64) GateVerdict {
 	return GateVerdict{cause: c, blocker: blocker}
 }
 
+// RefusedHeldBy is RefusedAt naming the order that holds the lane: the wait
+// ends at that order's own event (its pickup, its end).
+func RefusedHeldBy(c QueueCause, laneName string, holder int64) GateVerdict {
+	return GateVerdict{cause: c, lane: laneName, blocker: holder}
+}
+
 // Blocker is the order a refusal waits behind, 0 when none is named.
 func (v GateVerdict) Blocker() int64 { return v.blocker }
+
+// RefusedInside is RefusedAt naming an order inside the lane. It is named for
+// the engineer's answer (waitReason), not as the order the row waits behind,
+// so the row's sentence stays RefusedAt's.
+func RefusedInside(c QueueCause, laneName string, inside int64) GateVerdict {
+	return GateVerdict{cause: c, lane: laneName, inside: inside}
+}
+
+// Inside is the order inside the lane a refusal names, 0 when none is named.
+func (v GateVerdict) Inside() int64 { return v.inside }
 
 // admissionSituation is what admission is asked about. A nil source or
 // destination means the move does not touch one (a retrieve to a line node has
@@ -148,8 +166,8 @@ func skipsForEntry(kind EntryKind) admissionSkips {
 	return skipsForPlainEntry
 }
 
-// skipsForGatedStoreEntry is what the valve and the evaluator ask before
-// letting a gate-staged store into its lane (gateEntryVerdict): everything.
+// skipsForGatedStoreEntry is what the group's pass asks before letting a
+// gate-staged store into its lane (gateEntryVerdict): everything.
 // The dig is asked because a coordinated order does not pass the scanner's
 // admit. Occupancy is asked so the lane is single file: the first partner of a
 // same-origin pair takes its occupancy row at the tail append (appendGateTail),
@@ -240,6 +258,27 @@ func (d *Dispatcher) admit(s admissionSituation) (GateVerdict, error) {
 	return d.admitLane(s, s.destNode, false)
 }
 
+// sourceHolder is the lowest-numbered other order holding a pull's source
+// hold on the lane (outbound, the gate's tag), 0 when none does. The pulls
+// sourcing from a lane share it, and a store is kept out until the last has
+// lifted its cart, as one pull's whole-lane hold kept it out before they
+// shared; the burial guard keeps a store's slot choice off a cart still to be
+// collected. The lowest id makes the named holder deterministic. It is one
+// read, and its error is the caller's.
+func sourceHolder(q reservations.Queryer, order *orders.Order, laneID int64) (int64, error) {
+	rows, err := reservations.ActiveMouthRows(q, laneID)
+	if err != nil {
+		return 0, err
+	}
+	asker := digAskerFor(order)
+	for _, r := range rows { // ordered by order id
+		if r.Mode == reservations.ModeOutbound && r.ReservedBy == laneGateReservedBy && asker.ExcludedBy(r.OrderID) {
+			return r.OrderID, nil
+		}
+	}
+	return 0, nil
+}
+
 // lanesFrom is where admitLane asks a node's lane: the situation's read, or the
 // store.
 func (d *Dispatcher) lanesFrom(s admissionSituation) nodeReads {
@@ -290,20 +329,23 @@ func (d *Dispatcher) admitLane(s admissionSituation, node *nodes.Node, isSource 
 		return GateVerdict{}, fmt.Errorf("admission: dig owner for lane %d: %w", lane.ID, err)
 	}
 	if digOwner != 0 && !d.ownsDig(s.order.ID, digOwner) {
-		// The refusal is decided; the excavation read only names it:
-		// lane-held-source when the dig-mode row is a demand's source hold,
-		// lane-dig-active for an excavation or when the read fails.
-		// PIN: TestAdmit_ForeignSourceLockRefusesUnderItsOwnName
-		cause := CauseLaneDigActive
-		excavator, xErr := d.laneLock.ExcavationOwner(lane.ID)
-		switch {
-		case xErr != nil:
-			log.Printf("admission: could not tell whether lane %d's hold is an excavation: %v "+
-				"(labelling the refusal %s)", lane.ID, xErr, CauseLaneDigActive)
-		case excavator == 0:
-			cause = CauseLaneHeldSource
+		// A dig row is an excavation's: an order's own source hold is the
+		// shared outbound row (resolveOrderLaneHolds), which arm 1b reads.
+		// PIN: TestAdmit_AForeignDigRowRefusesAsADigWhateverItsTag
+		// PIN: TestDugLane_ASentRobotIsRefusedUntilThePlanHasItsBin (names the holder)
+		return RefusedHeldBy(CauseLaneDigActive, lane.Name, digOwner), nil
+	}
+
+	// 1b. A store waits while pulls are sourcing from the lane (sourceHolder).
+	// PIN: TestAdmit_AStoreWaitsBehindAPullsSourceHold
+	if !isSource {
+		holder, err := sourceHolder(d.db.DB, s.order, lane.ID)
+		if err != nil {
+			return GateVerdict{}, fmt.Errorf("admission: source holds on lane %d: %w", lane.ID, err)
 		}
-		return RefusedAt(cause, lane.Name), nil
+		if holder != 0 {
+			return RefusedHeldBy(CauseLaneHeldSource, lane.Name, holder), nil
+		}
 	}
 
 	// 2. Another order is inside (its occupancy row). The asker's own row does
@@ -315,7 +357,7 @@ func (d *Dispatcher) admitLane(s admissionSituation, node *nodes.Node, isSource 
 	}
 	for _, occ := range occupants {
 		if occ != s.order.ID {
-			return RefusedAt(CauseLaneOccupied, lane.Name), nil
+			return RefusedInside(CauseLaneOccupied, lane.Name, occ), nil
 		}
 	}
 

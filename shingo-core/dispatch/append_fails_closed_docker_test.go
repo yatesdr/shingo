@@ -37,7 +37,9 @@ func TestAppendSegment_UnreleasableOrderIsNotSuccess(t *testing.T) {
 		o.VendorOrderID = "sg-appendclosed-illegal"
 	})
 
-	err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "fails-closed probe")
+	c := mustClaim(t, d, ord)
+	ord = c.order
+	err := d.appendSegmentAndAdvance(c, aDropoffSegment(), false, 0, "fails-closed probe")
 	if err == nil {
 		t.Fatal("a release that could not move the order out of staging must not report success")
 	}
@@ -79,7 +81,9 @@ func TestAppendSegment_AlreadyInTransitIsIdempotentSuccess(t *testing.T) {
 		o.VendorOrderID = "sg-appendclosed-second"
 	})
 
-	testutil.MustNoErr(t, d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "fails-closed probe"), "a second append on an already-in-transit order is idempotent, not refused")
+	c := mustClaim(t, d, ord)
+	ord = c.order
+	testutil.MustNoErr(t, d.appendSegmentAndAdvance(c, aDropoffSegment(), false, 0, "fails-closed probe"), "a second append on an already-in-transit order is idempotent, not refused")
 	if ord.WaitIndex != 1 {
 		t.Fatalf("the witness must advance on a completed release; wait_index = %d", ord.WaitIndex)
 	}
@@ -111,7 +115,9 @@ func TestAppendSegment_UnwrittenWitnessIsNotSuccess(t *testing.T) {
 		}
 	})
 
-	err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "fails-closed probe")
+	c := mustClaim(t, d, ord)
+	ord = c.order
+	err := d.appendSegmentAndAdvance(c, aDropoffSegment(), false, 0, "fails-closed probe")
 	if err == nil {
 		t.Fatal("an append whose witness never persisted must not report success")
 	}
@@ -140,7 +146,9 @@ func TestAppendSegment_RefusedAppendIsNotAppendLanded(t *testing.T) {
 		o.VendorOrderID = "sg-appendclosed-refused"
 	})
 
-	err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "fails-closed probe")
+	c := mustClaim(t, d, ord)
+	ord = c.order
+	err := d.appendSegmentAndAdvance(c, aDropoffSegment(), false, 0, "fails-closed probe")
 	if err == nil {
 		t.Fatal("a refused append must be an error")
 	}

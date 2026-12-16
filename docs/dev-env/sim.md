@@ -1,6 +1,6 @@
 # The Shingo Sim (local dev environment)
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 A fully-local, Dockerized Shingo stack — core + edge + Postgres + Kafka, with
 simulated robots, PLCs, and operators — that runs the whole material flow
@@ -29,6 +29,7 @@ Real where it matters, faked only at the hardware seams.
 | Plant spec + validator | `shingo-core/plantspec` | Declarative plant schema (zones, stations, processes, styles, claims, bins, demands, kanbans, …) + validation. |
 | The plant | `plants/master.yaml` | The one plant (compose's default `SHINGO_PLANT`), in tagged sections: the demo loop, the 4x2-shaped cell and the lane-stress corridor, the kanban cells, line 2 on Edge 2. `plants/README.md` maps each section to the scenario family that proves it. |
 | Kanban rig | `plants/master.yaml` `[kanban]`/`[kanban5]`, `scripts/kanban-rig.sh` | The Kanban certification cells, their runs and their walk ([kanban-rig.md](kanban-rig.md)), on the master; the operator works their unloaders' panels (`sim.operators.unloader_taps`). |
+| Fault rigs | `shingo-edge/simrig`, `shingo-core/simrig`, `scripts/sim-rig.sh` | One case forced per switch: a word from Core dropped, delayed or killed before its handler, a station's log page failed at Core, the link cut, an Edge or Core restored from a backup, a cart moved by hand with the Edge down, a line with no claims, the wrong style, an in-place upgrade with unsent deltas ([rigs.md](rigs.md)). |
 | Seed tool | `shingo-core/cmd/seeddev` | Loads + validates a plant spec, seeds core (Postgres, via store accessors) + edge (SQLite, raw SQL), cross-validates. |
 | Dev configs | `shingocore.dev.yaml`, `shingoedge.dev.yaml`, `shingoedge.edge2.yaml` | Sim knobs (`sim.enabled`, speed, transit time, fleet, fault rate, per-process tick intervals, operator delays and changeovers). Separate from prod configs. |
 
@@ -39,7 +40,7 @@ Real where it matters, faked only at the hardware seams.
 ```
             ┌─────────────────────── Docker (docker-compose.dev.yml) ───────────────────────┐
             │                                                                               │
-  fake PLC ─┼─▶ shingo-edge ──counter deltas / production.ticks─▶ Kafka ──▶ shingo-core ────┼─▶ dashboards
+  fake PLC ─┼─▶ shingo-edge ──station log pages (log.page)──────▶ Kafka ──▶ shingo-core ────┼─▶ dashboards
  (simwarlink)│   (SQLite)        ◀── orders / node-list sync ──              (Postgres)      │   (HTTP/SSE)
             │      ▲                                                            │            │
  sim operator│     │ RELEASE / LOAD / CLEAR                    fleet simulator ─┘            │
@@ -59,9 +60,11 @@ Real where it matters, faked only at the hardware seams.
   and cross-checks the two.
 - **The material-flow loops** then run on their own: produce → finalize → swap;
   consume → drain → reorder; loader infeed; unloader / customer outfeed.
-- **The data flow** worth validating end-to-end: a fake PLC tick → edge counter
-  delta (applied to the bound bin's UOP) → `production.ticks` over Kafka → Core, which writes
-  `cell_part_events` → the dashboard HTTP/SSE surfaces.
+- **The data flow** worth validating end-to-end: a fake PLC tick → the Edge's counted read,
+  written to its station log as a reading and each seat's draw (applied to the bound bin's
+  UOP) → `log.page` over Kafka → Core, which stores the rows in its copy of the log
+  (`station_log`) and judges each draw (`station_log_verdicts`) → the dashboard HTTP/SSE
+  surfaces, whose production is the copy's readings (`heartbeat.ListEvents`).
 
 ---
 
@@ -83,6 +86,7 @@ docker compose -f docker-compose.dev.yml down -v
 bash scripts/sim-anchor.sh mint                       # only ever alongside down -v
 docker compose -f docker-compose.dev.yml --profile tools build
 SHINGO_BIND=0.0.0.0 docker compose -f docker-compose.dev.yml up -d postgres kafka core edge edge2
+until curl -s -m 3 http://127.0.0.1:8083/login >/dev/null; do sleep 2; done   # Core's baseline committed
 docker compose -f docker-compose.dev.yml stop core     # <- the rule
 docker compose -f docker-compose.dev.yml run --no-deps --rm seed
 docker compose -f docker-compose.dev.yml run --no-deps --rm seed-edge2
@@ -97,6 +101,13 @@ the dependency chain (seed → edge → core). Starting Core at the end runs its
 startup sweeps against the seeded registry, and restarting the Edges reloads the
 runtime states the seed wrote behind their startup cache; `dev-seed` does the
 same.
+
+To seed a line whose back position the Edge was never given a row for, export
+`SHINGO_SEED_UNSEEDED_PAIRED` (process names, comma-separated) before the seed: the Edge seed makes no
+`process_nodes` row for a position only a claim's `paired_core_node` names
+(`plantspec.Process.UnseededPairedNodes`), and logs each one it leaves. Core is seeded as always, cart
+included. `SHINGO_SEED_UNSEEDED_PAIRED=KP-PRESS` leaves the kanban press's PLN_022 and PLN_024. A name
+the plant lacks, or a process with no such position, stops the seed.
 
 ## Reading the Edge database: copy the WAL too
 
@@ -179,18 +190,18 @@ wait in a sim run is therefore something the code or the plant did, never a simu
 `integration/scenarios/catid_4x2_*_test.go` (`-tags docker`) run Core and an Edge in one process on a
 five-position, two-style weld (RUN and ALT share three parts and differ at two mirror positions, CATIDs
 1001/1002 pinned) whose PLC is `simwarlink.Line`, turned one machine cycle and one Edge poll pass at a
-time. Each shape checks the carts against the line's loads, the holds ledger, and the production record
-(counter_snapshots, hourly, what Core received), and that every order lands confirmed: S1 a steady run on
-the load station's counter and on the cell counter, S2 the late cutover (the declaration on a green gate,
-the counted-part force on a red one), S3 the early cutover, S4 a jump with no changeover (nothing moves; the
-wrong-part item offers the changeover, untapped and tapped), S5 an unmapped part (Charge and Write off), S6
-a mixed cell, S7 a restart, S8 the PLC moving its count to a sibling MES slot (the slot watch's item, the
-click that re-points and counts the strokes since the move), S9 the hand-placed cart; and
-`TestPinChangeover_ACommonPositionIsResuppliedWhileOpen` a common position supplied through an open
-changeover. `make dev-sim-4x2 SHAPE=S3` (`scripts/sim-4x2.sh`; `VARIANT=tap` taps S4's and S9's item) runs
-one shape on the dev stack for a person to watch and prints the same ledger line, and beside it
-`lost at the lift N` (Core's stale drops on a cart released in the window and the draws a release's count
-undid), asserted 0 and never summed.
+time. Each shape checks the carts against the line's loads, the draws no cart took (its draw rows), and the
+production record (the station log's readings, hourly, what Core received), and that every order lands
+confirmed: S1 a steady run on the load station's counter and on the cell counter, S2 the late cutover (the
+declaration on a green gate, the counted-part force on a red one), S3 the early cutover, S4 a jump with no
+changeover (nothing moves; the wrong-part item offers the changeover, untapped and tapped), S5 an unmapped
+part (`scripts/sim-4x2.sh` only; S6 and S7 here carry an unmapped spell), S6 a mixed cell, S7 a restart, S8
+the PLC moving its count to a sibling MES slot (the slot watch's item, the click that re-points and counts the
+strokes since the move), S9 the hand-placed cart; and `TestPinChangeover_ACommonPositionIsResuppliedWhileOpen`
+a common position supplied through an open changeover. `make dev-sim-4x2 SHAPE=S3` (`scripts/sim-4x2.sh`;
+`VARIANT=tap` taps S4's and S9's item) runs one shape on the dev stack for a person to watch and prints the
+same ledger line, and beside it `lost at the lift N` (the draws a release's count undid), asserted 0 and never
+summed.
 
 ```bash
 cd integration

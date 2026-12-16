@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 
 	"shingo/protocol"
+	"shingocore/dispatch/binresolver"
 	"shingocore/domain"
+	"shingocore/scenerow"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -298,4 +301,182 @@ func (d *Dispatcher) tryClaimExchange(digger *orders.Order, lane *nodes.Node, bu
 	}
 	d.dbg("dispatch: no claim exchange for order %d with order %d on %s: %s", digger.ID, holder.ID, lane.Name, why)
 	return false, cause, out
+}
+
+// reaimAtFront re-aims a waiting pull, on the pass's lane-target-buried
+// refusal and under its wait claim, at the shallowest unclaimed cart in front
+// when nobody collects that cart. A pull of an empty (liftsAnEmpty) takes it
+// when it is the same kind (sameKindOfCart) and the empty finders take it at
+// the pull's height (finderTakesFront); a full pull when fullPullTakes says
+// so; else it digs. store.ReaimHeldPickup swaps the claims in one transaction,
+// re-checked under locks; rebindGatedPickup then points the pickup.
+// PIN: TestReaim_CancellingTheFrontOrderReaimsTheWaitingPullAtTheFrontCart
+// PIN: TestReaim_WhenAFullPullTakesTheFrontCartInEachShapeOfGroup
+// PIN: TestReaim_AnEmptyPullTakesTheFrontCartOnlyAtTheHeightTheFinderTakes
+// PIN: TestComplexReaim_CancellingTheLeftBringReaimsTheRightAtTheFrontCart (engine)
+func (d *Dispatcher) reaimAtFront(claim *waitClaim, lane *nodes.Node) bool {
+	o := claim.order
+	want := wantedBin(o)
+	if !want.known || o.NamedBinID != nil {
+		return false // a station's named carrier is the one it is for
+	}
+	held, err := d.db.GetBin(want.binID)
+	if err != nil || held == nil || held.NodeID == nil {
+		return false
+	}
+	blockers, err := findBuriedBlockers(d.db, *held.NodeID)
+	if err != nil {
+		return false
+	}
+	i := slices.IndexFunc(blockers, func(b reshuffleBlocker) bool { return b.bin.ClaimedBy == nil })
+	if i < 0 {
+		return false
+	}
+	front := blockers[i]
+	if liftsAnEmpty(o) {
+		if !sameKindOfCart(front.bin, held) || !d.finderTakesFront(o, front.bin, held) {
+			return false
+		}
+	} else if !d.fullPullTakes(o, lane, held, front.bin) {
+		return false
+	}
+	r := store.HeldPickupReaim{
+		OrderID: o.ID, LaneOwner: digAskerFor(o).LaneOwner, WaitIndex: o.WaitIndex, UpdatedAt: o.UpdatedAt,
+		From: held.ID, To: front.bin.ID, FromNodeID: *held.NodeID, ToNodeID: front.slot.ID,
+		OrderNote: fmt.Sprintf("re-aimed from bin %s to bin %s at %s in lane %s: nobody collects the cart in front",
+			held.Label, front.bin.Label, front.slot.Name, lane.Name),
+		FromNote: fmt.Sprintf("pickup re-aimed: order %d gave it up for bin %s in front", o.ID, front.bin.Label),
+		ToNote:   fmt.Sprintf("pickup re-aimed: claimed by order %d in place of bin %s behind it", o.ID, held.Label),
+	}
+	if _, err := d.db.ReaimHeldPickup(r); err != nil {
+		d.waitLines.Say(d.dbg, o.ID, WaitOf(o), "lane gate: retrieve %d not re-aimed at bin %s in lane %s: %v",
+			o.ID, front.bin.Label, lane.Name, err)
+		return false
+	}
+	log.Printf("lane gate: retrieve %d re-aimed from bin %s to bin %s at %s (lane %s): nobody collects the cart in front",
+		o.ID, held.Label, front.bin.Label, front.slot.Name, lane.Name)
+	fresh, err := d.db.GetOrder(o.ID)
+	if err != nil || fresh == nil {
+		return false // the next pass reads the cart where it now stands
+	}
+	claim.order = fresh
+	return true
+}
+
+// fullPullTakes reports whether a waiting full pull takes front in place of
+// held, its cart behind it. In a group whose only storage is the lane it takes
+// front when front carries held's part and a fresh pull of its demand would
+// get it (freshPullGets), a partial too, however front came there. In any
+// other group it takes front only when front's order ended without it
+// (endedWithoutIt), front is the same kind of cart, and the group's retrieve
+// rule would not dig for held (DigsForBuried: under FIFO the front is no newer).
+// PIN: TestReaim_WhenAFullPullTakesTheFrontCartInEachShapeOfGroup
+func (d *Dispatcher) fullPullTakes(o *orders.Order, lane *nodes.Node, held, front *bins.Bin) bool {
+	if group := d.oneLaneGroupOf(lane); group != nil {
+		return front.PayloadCode == held.PayloadCode && d.freshPullGets(o, group, front.ID)
+	}
+	return sameKindOfCart(front, held) && d.endedWithoutIt(front.ID) && !d.ruleDigsFor(lane, held, front)
+}
+
+// oneLaneGroupOf is the lane's group when the lane is its only storage
+// (laneIsOnlyStorage). Nil for any other group, for a lane with none, and when
+// a read fails.
+func (d *Dispatcher) oneLaneGroupOf(lane *nodes.Node) *nodes.Node {
+	if !laneIsOnlyStorage(d.db, lane) {
+		return nil
+	}
+	group, err := d.db.GetNode(*lane.ParentID)
+	if err != nil {
+		return nil
+	}
+	return group
+}
+
+// laneIsOnlyStorage reports whether lane is a lane and its group's only
+// storage, the pop-up's oneLane over all the group's children
+// (scenerow.OneLane), as the group's retrieve rule reads it
+// (binresolver.GroupResolver). False when a read fails.
+func laneIsOnlyStorage(db *store.DB, lane *nodes.Node) bool {
+	if lane.NodeTypeCode != protocol.NodeClassLANE || lane.ParentID == nil {
+		return false
+	}
+	children, err := db.ListChildNodes(*lane.ParentID)
+	return err == nil && scenerow.OneLane(children)
+}
+
+// freshPullGets asks the finder what a fresh pull of the order's demand from
+// the group would get (sourceNeedOf, its source the group, asked as the order
+// so its own lane hold hides nothing) and reports whether it is the cart. The
+// demand's filter rides in the finder: a window that takes only fulls is
+// handed no partial.
+func (d *Dispatcher) freshPullGets(o *orders.Order, group *nodes.Node, binID int64) bool {
+	if d.finder == nil {
+		return false
+	}
+	need := sourceNeedOf(o, IntentFull)
+	need.SourceNode = group.Name
+	res := d.finder.FindSourceForNeed(need)
+	return res.Outcome == OutcomeFound && res.Bin != nil && res.Bin.ID == binID
+}
+
+// liftsAnEmpty reports whether the pickup an order's lane entry is for lifts an
+// empty carrier: an empty pull's (SourcesEmpty), or a complex order's pickup
+// step marked Empty, which is how a produce line's bring reaches Core in every
+// swap type. An empty carries no FIFO.
+func liftsAnEmpty(o *orders.Order) bool {
+	if SourcesEmpty(o.SourceIntent) {
+		return true
+	}
+	var steps []resolvedStep
+	if json.Unmarshal([]byte(o.StepsJSON), &steps) != nil {
+		return false
+	}
+	i, ok := entryStepIndex(o, steps)
+	return ok && i >= 0 && i < len(steps) && steps[i].Empty
+}
+
+// endedWithoutIt reports whether the newest order with a row for the cart was
+// cancelled or failed: the cart stands where that order was to collect it, and
+// nobody collects it now. A cart no order ever held, or one a later order
+// carried in, is read as not.
+func (d *Dispatcher) endedWithoutIt(binID int64) bool {
+	last, err := d.db.ListOrdersByBin(binID, 1)
+	if err != nil || len(last) == 0 {
+		return false
+	}
+	return last[0].Status == StatusCancelled || last[0].Status == StatusFailed
+}
+
+// ruleDigsFor asks the retrieve rule of the lane's group (the lane's own, with
+// no group, as ResolveRetrieveInLane reads it) whether it would dig for held
+// rather than take front.
+func (d *Dispatcher) ruleDigsFor(lane *nodes.Node, held, front *bins.Bin) bool {
+	at := lane.ID
+	if lane.ParentID != nil {
+		at = *lane.ParentID
+	}
+	return (&binresolver.GroupResolver{DB: d.db, DebugLog: d.dbg}).DigsForBuried(at, held, front)
+}
+
+// finderTakesFront reports whether the empty finders, asked the height a
+// fresh pull of the order's demand is ranked by (SourceFinder.WantedHeight),
+// take front ahead of held or level with it: the same rung of the height
+// ladder or a better one, front being the shallower cart
+// (store.DB.EmptyFinderFirst). A read that fails answers no: the pull keeps
+// its cart.
+func (d *Dispatcher) finderTakesFront(o *orders.Order, front, held *bins.Bin) bool {
+	if d.finder == nil {
+		return false
+	}
+	first, err := d.db.EmptyFinderFirst(d.finder.WantedHeight(sourceNeedOf(o, IntentEmpty)), front.ID, held.ID)
+	return err == nil && first == front.ID
+}
+
+// sameKindOfCart reports whether the front cart a can stand in for the pull's
+// cart b: the same part and bin type, the same status and manifest state, no
+// lock and no anomaly, and at least as many parts left.
+func sameKindOfCart(a, b *bins.Bin) bool {
+	return a.PayloadCode == b.PayloadCode && a.BinTypeID == b.BinTypeID && a.Status == b.Status &&
+		a.ManifestConfirmed == b.ManifestConfirmed && !a.Locked && a.AnomalyAt == nil &&
+		a.UOPRemaining >= b.UOPRemaining
 }

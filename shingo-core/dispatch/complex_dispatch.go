@@ -307,9 +307,10 @@ func (d *Dispatcher) handFromComplexPlan(order *orders.Order, plan *ComplexPlan,
 }
 
 // admitComplexLanesVerdict is the lane question with no row written: the
-// physical admission (and the dig it proposes for a buried pickup) and the
-// tripwire on a plan that revisits a lane it leaves. A coordinated order takes no
-// mouth hold: every lane is marked, and its entry is the gate's (refuseLaneRevisit).
+// physical admission, which admits every marked lane and can only fail to read
+// one, and the tripwire on a plan that revisits a lane it leaves
+// (refuseLaneRevisit). A coordinated order takes no mouth hold: every lane is
+// marked, and its entry is the gate's (gateEntryVerdict, at the tail append).
 func (d *Dispatcher) admitComplexLanesVerdict(order *orders.Order, resolvedSteps []resolvedStep, reads nodeReads) dispatchStep {
 	// THE ADMISSION IS A READ HERE. skipsForComplexEntry declares the gate owns the
 	// entry, and every lane is marked, so admitPlan admits every lane this plan
@@ -682,13 +683,14 @@ func (d *Dispatcher) buildComplexCommit(order *orders.Order, resolvedSteps []res
 }
 
 // afterComplexCreate is what follows a create the fleet took: a gated order's
-// valve half (its tail appended now if the lane is safe), or an ungated order
-// with no wait marked complete; then the wait cleared and the event emitted.
+// valve half (the group's pass, which appends its tail now if its turn has
+// come and the lane is safe), or an ungated order with no wait marked
+// complete; then the wait cleared and the event emitted.
 func (d *Dispatcher) afterComplexCreate(c *complexCommit) {
 	order := c.order
 	if c.gated {
 		// Cleared BEFORE the valve: the create ended the wait the order was told,
-		// and a valve that refuses entry writes its own (F2). Clearing after it
+		// and the pass, refusing entry, writes its own (F2). Clearing after it
 		// wiped that refusal, so a complex order held at the mark said nothing.
 		d.setQueueReason(order, "", "", QueueParams{})
 		d.afterGatedCreate(order, c.target, c.steps, c.req.OrderID)

@@ -27,7 +27,10 @@ var deliberatelyNotWritten = map[string]string{
 	"queue_code":      "same; read back by LifecycleService.historyReason (dispatch/lifecycle.go) to build the history reason",
 	"queue_cause":     "same",
 	"remaining_uop":   "operator-declared release correction, carried to the bin claim",
-	"orphan_aged_at":  "stamped by the orphan sweep long after creation; an order is never born aged",
+	// The row of the station's log that count stands at, written with it.
+	"remaining_uop_log_era": "written with remaining_uop at intake (UpdateRemainingUOP)",
+	"remaining_uop_log_id":  "written with remaining_uop at intake (UpdateRemainingUOP)",
+	"orphan_aged_at":        "stamped by the orphan sweep long after creation; an order is never born aged",
 	// NOT BINDABLE HERE, and the reason is an ordering rather than a preference.
 	// The moment it records happens BEFORE this INSERT runs -- intake's selector
 	// rewrites a destination on a struct that has no id yet -- so admission

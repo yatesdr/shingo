@@ -334,12 +334,14 @@ func TestV185_TheJSONGuardNeedsNoTempPrivilege(t *testing.T) {
 // the rename failed on, every boot: one carrying an expression-only index (no
 // column to be named for, so the catalog read scanned a NULL), and one whose
 // name needs quoting (mixed case, which an unquoted ALTER INDEX folds). Both
-// come through down 185 and the boot that brings v185 back: each child's
-// column indexes are named for the column of the moment, and the expression
-// index keeps the name it was given.
+// come through down 185 and v185's up: each child's column indexes are named
+// for the column of the moment, and the expression index keeps the name it was
+// given. The table is v211's to drop, so the children are made at v210 and
+// v185's up runs alone.
 func TestV185_PartitionIndexRenameTakesAnyChild(t *testing.T) {
 	t.Parallel()
 	raw, cfg := testdb.OpenWithConfig(t)
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 211), "down through 211: cell_part_events back")
 	for _, q := range []string{
 		`CREATE TABLE cell_part_events_2031_06 PARTITION OF cell_part_events FOR VALUES FROM ('2031-06-01') TO ('2031-07-01')`,
 		`CREATE INDEX zz_cpe_expr_idx ON cell_part_events_2031_06 ((lower(station_uid)))`,
@@ -379,8 +381,9 @@ func TestV185_PartitionIndexRenameTakesAnyChild(t *testing.T) {
 	check("at v185", "station_uid", "cell_id")
 	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 185), "migrate down 185 with these partitions")
 	check("after down", "cell_id", "station_uid")
-	db, err := store.Open(cfg)
-	testutil.MustNoErr(t, err, "v185 up with these partitions")
+	db, err := store.OpenWithoutMigrate(cfg)
+	testutil.MustNoErr(t, err, "")
+	testutil.MustNoErr(t, store.RunMigrationStepForTest(db, 185, false), "v185 up with these partitions")
 	db.Close()
 	check("after up", "station_uid", "cell_id")
 }

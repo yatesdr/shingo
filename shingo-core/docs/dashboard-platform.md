@@ -1,6 +1,6 @@
 # Wall Display Platform
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 > **Naming, and where the seam is.** The human-facing concept is **wall
 > displays**, so the PAGE routes are `/wall-display/{id}` and

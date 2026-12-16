@@ -168,12 +168,12 @@ func TestServer_AnswerExpired(t *testing.T) {
 	}
 
 	other := askEnv("x2")
-	payload, err := json.Marshal(protocol.Data{Subject: protocol.SubjectBinUOPDelta, Body: json.RawMessage(`{}`)})
+	payload, err := json.Marshal(protocol.Data{Subject: protocol.SubjectLogPage, Body: json.RawMessage(`{}`)})
 	testutil.MustNoErr(t, err, "marshal")
 	other.Payload = payload
 	r.s.AnswerExpired(other)
 	if len(r.answers) != 1 {
-		t.Errorf("an expired delta was answered: %+v", r.answers)
+		t.Errorf("an expired log page was answered: %+v", r.answers)
 	}
 
 	r.s.Handle(askEnv("x3"), &protocol.EdgeAsk{Kind: protocol.AskClearHome})

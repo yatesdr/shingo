@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -322,7 +323,7 @@ const (
 //     (ApplyNodeState): every leaving type into every entering type, the same
 //     positions and apart (a swap and a drop), both staged.
 //   - marks: the leaving style marks every position it may for a tool change.
-//     Read by the tool change (applyToolingChangeover): every leaving type
+//     Read by the tool change (planClearingAction): every leaving type
 //     into every entering type, the same positions, both staged.
 //   - equal-stagings: a 1-Robot Swap leaving whose two stagings are one node
 //     (own), or whose outbound staging is the entering style's inbound staging
@@ -733,11 +734,11 @@ func rulesInsertClaim(t *testing.T, tx *sql.Tx, c domain.NodeClaim) {
 	}
 	if _, err := tx.Exec(`INSERT INTO style_node_claims (style_id, core_node_name, role, swap_mode, payload_code,
 		inbound_source, outbound_destination, paired_core_node, inbound_staging,
-		outbound_staging, keep_staged_node, changeover_evac_nodes)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		outbound_staging, keep_staged_node, changeover_evac_nodes, changeover_carryover_disposition)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.StyleID, c.CoreNodeName, string(c.Role), string(c.SwapMode), c.PayloadCode, c.InboundSource,
 		c.OutboundDestination, c.PairedCoreNode, c.InboundStaging, c.OutboundStaging,
-		c.KeepStagedNode, marks); err != nil {
+		c.KeepStagedNode, marks, string(c.ChangeoverCarryoverDisposition)); err != nil {
 		t.Fatalf("claim %s: %v", c.CoreNodeName, err)
 	}
 }
@@ -807,6 +808,9 @@ func rulesSpec(o *changeover.OrderSpec) string {
 			}
 			if st.PayloadCode != "" {
 				x += "{" + st.PayloadCode + "}"
+			}
+			if st.Purpose != "" {
+				x += "(" + st.Purpose + ")"
 			}
 			s = append(s, x)
 		}
@@ -1450,7 +1454,7 @@ func TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging(t *testing.T) 
 			fetch = "pickup@SRC_PART-E+empty{PART-E}"
 		}
 		rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6, "+string(role), "-",
-			"["+fetch+" dropoff@ISTG_L_LINE wait@LINE pickup@LINE dropoff@OSTG_L_LINE pickup@ISTG_L_LINE dropoff@LINE "+
+			"["+fetch+" dropoff@ISTG_L_LINE wait@LINE(ready) pickup@LINE dropoff@OSTG_L_LINE pickup@ISTG_L_LINE dropoff@LINE "+
 				"pickup@OSTG_L_LINE dropoff@DST_PART-L]")
 	}
 }
@@ -1467,7 +1471,7 @@ func TestChangeoverRules_6_WithNoStagingTheNewBinWaitsAtItsSource(t *testing.T) 
 	leave := rulesClaimsOn(1, rulesVariant{protocol.SwapModeTwoRobot, 1}, protocol.ClaimRoleConsume, "LINE", "PART-L", false)
 	enter := rulesClaimsOn(2, rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
 	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6",
-		"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
+		"[wait@SRC_PART-E(ready) pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE(ready) pickup@LINE dropoff@DST_PART-L]")
 }
 
 // TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot: the
@@ -1486,7 +1490,7 @@ func TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot(t *testi
 		enter := append(rulesClaimsOn(2, seq, protocol.ClaimRoleConsume, "LINE", "PART-E", false),
 			rulesClaimsOn(2, seq, protocol.ClaimRoleConsume, "LINE2", "PART-E", false)...)
 		rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6",
-			"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
+			"[wait@SRC_PART-E(ready) pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE(ready) pickup@LINE dropoff@DST_PART-L]")
 	})
 	t.Run("a kept spot", func(t *testing.T) {
 		eng := testEngine(t, testEngineDB(t))
@@ -1499,7 +1503,7 @@ func TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot(t *testi
 		rulesTableSeed(t, eng, leave, enter, nil)
 		testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "SPOT"}), "the spot's read")
 		rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6",
-			"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
+			"[wait@SRC_PART-E(ready) pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE(ready) pickup@LINE dropoff@DST_PART-L]")
 	})
 }
 
@@ -1554,7 +1558,7 @@ func TestChangeoverRules_6_TheEnteringStylesOwnSetupComesFirst(t *testing.T) {
 	leave := rulesClaimsOn(1, twoR, protocol.ClaimRoleConsume, "LINE", "PART-L", true)
 	enter := rulesClaimsOn(2, twoR, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
 	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6",
-		"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
+		"[wait@SRC_PART-E(ready) pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE(ready) pickup@LINE dropoff@DST_PART-L]")
 }
 
 // TestChangeoverRules_6_AOneRobotSwapWaitsAtTheLeavingStaging: a staged
@@ -1569,7 +1573,7 @@ func TestChangeoverRules_6_AOneRobotSwapWaitsAtTheLeavingStaging(t *testing.T) {
 	leave := rulesClaimsOn(1, rulesVariant{protocol.SwapModeSingleRobot, 1}, protocol.ClaimRoleConsume, "LINE", "PART-L", true)
 	enter := rulesClaimsOn(2, rulesVariant{protocol.SwapModeTwoRobot, 1}, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
 	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6", "-",
-		"[pickup@SRC_PART-E{PART-E} dropoff@ISTG_L_LINE wait@LINE pickup@LINE dropoff@OSTG_L_LINE "+
+		"[pickup@SRC_PART-E{PART-E} dropoff@ISTG_L_LINE wait@LINE(ready) pickup@LINE dropoff@OSTG_L_LINE "+
 			"pickup@ISTG_L_LINE dropoff@LINE pickup@OSTG_L_LINE dropoff@DST_PART-L]")
 }
 
@@ -1626,7 +1630,7 @@ func TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo(t *testing.T) {
 	enter := rulesClaimsOn(2, rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
 	enter[0].InboundSource = "MKT"
 	a := rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE")
-	rulesExpectLegs(t, a, "rule 8", "[wait@LINE pickup@LINE dropoff@DST_PART-L pickup@MKT{PART-E} dropoff@LINE]", "-")
+	rulesExpectLegs(t, a, "rule 8", "[wait@LINE(ready) pickup@LINE dropoff@DST_PART-L pickup@MKT{PART-E} dropoff@LINE]", "-")
 	b, err := json.Marshal(changeover.ToPreviewAction(a))
 	testutil.MustNoErr(t, err, "")
 	var wire map[string]any
@@ -1638,12 +1642,11 @@ func TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo(t *testing.T) {
 
 // TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows: a
 // staged 1-Robot Swap that marks its position for a tool change, into a
-// one-node Sequential A/B with no staging (both save). The 1-Robot trip under
-// the tool change borrows the leaving style's staging (rule 6), so the
-// position plans, and the tool change gives it its one leg in place of the
-// trip: lift at START, take the old bin out, fetch the new one and hold it at
-// the staging until Tooling done. A marked position whose ordinary trip could
-// not be planned was left in error until rule 6 borrowed the staging.
+// one-node Sequential A/B with no staging (both save). The tool change's trip
+// holds the new bin at the leaving style's inbound staging, the entering style
+// picking none (toolChangeStaging), so the position plans: lift at START, take
+// the old bin out, fetch the new one and hold it at the staging until Tooling
+// done.
 func TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows(t *testing.T) {
 	t.Parallel()
 	eng := testEngine(t, testEngineDB(t))
@@ -1652,9 +1655,64 @@ func TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows(t *t
 	enter := rulesClaimsOn(2, rulesVariant{protocol.SwapModeSequential, 1}, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
 	a := rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE")
 	rulesExpectLegs(t, a, "tool change",
-		"[pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E{PART-E} wait@ISTG_L_LINE dropoff@LINE]", "-")
+		"[pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E{PART-E} wait@ISTG_L_LINE(tooling_done) dropoff@LINE]", "-")
 	if !a.ClearsAtStart {
 		t.Errorf("tool change: LINE's leg does not clear at START")
+	}
+}
+
+// TestChangeoverRules_ToolChange_AMarkedPositionNeedsOnlyItsTripsFields: a
+// staged 1-Robot Swap with no outbound staging that marks its position for a
+// tool change, into a staged 1-Robot Swap. Only the ordinary 1-Robot trip parks
+// the old bin at the outbound staging, and the planner never builds it for a
+// marked position: the tool change's trip takes the old bin straight to the
+// outbound destination, so the position plans.
+func TestChangeoverRules_ToolChange_AMarkedPositionNeedsOnlyItsTripsFields(t *testing.T) {
+	t.Parallel()
+	leave, enter := rulesMarkedOneRobot(true)
+	leave[0].OutboundStaging = ""
+	a := rulesActionAt(t, rulesPlan(t, testEngine(t, testEngineDB(t)), leave, enter), "LINE")
+	rulesExpectLegs(t, a, "tool change",
+		"[pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E{PART-E} wait@ISTG_E_LINE(tooling_done) dropoff@LINE]", "-")
+	if !a.ClearsAtStart {
+		t.Errorf("tool change: LINE's trip does not clear at START")
+	}
+}
+
+// rulesMarkedOneRobot is a 1-Robot Swap that marks LINE for a tool change into
+// a 1-Robot Swap, both staged or neither.
+func rulesMarkedOneRobot(staged bool) (leave, enter []domain.NodeClaim) {
+	oneR := rulesVariant{protocol.SwapModeSingleRobot, 1}
+	leave = rulesClaimsOn(1, oneR, protocol.ClaimRoleConsume, "LINE", "PART-L", staged)
+	leave[0].ChangeoverEvacNodes = []string{"LINE"}
+	return leave, rulesClaimsOn(2, oneR, protocol.ClaimRoleConsume, "LINE", "PART-E", staged)
+}
+
+// TestChangeoverRules_ToolChange_ItsTripIsRefusedForItsOwnFields: the tool
+// change's trip is refused for its own fields, naming the tool change (rule
+// 13): where the old bin goes, and a source to hold the new one at when no
+// staging holds it.
+func TestChangeoverRules_ToolChange_ItsTripIsRefusedForItsOwnFields(t *testing.T) {
+	t.Parallel()
+	noDestination, noDestinationEnter := rulesMarkedOneRobot(true)
+	noDestination[0].OutboundDestination = ""
+	noSource, noSourceEnter := rulesMarkedOneRobot(false)
+	noSourceEnter[0].InboundSource = ""
+	for _, tc := range []struct {
+		name         string
+		leave, enter []domain.NodeClaim
+		side         flowspec.Side
+		field        flowspec.Field
+	}{
+		{"no outbound destination", noDestination, noDestinationEnter, flowspec.SideFrom, flowspec.OutboundDestination},
+		{"no staging and no source", noSource, noSourceEnter, flowspec.SideTo, flowspec.InboundSource},
+	} {
+		a := rulesActionAt(t, rulesPlan(t, testEngine(t, testEngineDB(t)), tc.leave, tc.enter), "LINE")
+		var c *cannotPlanError
+		if !errors.As(a.Err, &c) || c.Trip != "the tool change" || c.Side != tc.side || c.Field != tc.field {
+			t.Errorf("tool change, %s: LINE plans %s / %s (err %v); want the tool change refused for the %s's %s",
+				tc.name, rulesSpec(a.SupplyOrder), rulesSpec(a.EvacOrder), a.Err, styleWord(tc.side), flowspec.Label(tc.field))
+		}
 	}
 }
 
@@ -1676,9 +1734,9 @@ func TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions(t *testin
 			fetch = "pickup@SRC_PART-E+empty{PART-E}"
 		}
 		rulesExpectLegs(t, rulesActionAt(t, plan, "LINE"), "rule 9, "+string(role),
-			"[wait@LINE pickup@LINE dropoff@DST_PART-L "+fetch+" dropoff@LINE]", "-")
+			"[wait@LINE(ready) pickup@LINE dropoff@DST_PART-L "+fetch+" dropoff@LINE]", "-")
 		rulesExpectLegs(t, rulesActionAt(t, plan, "LINE_B"), "rule 9, "+string(role),
-			"-", "[wait@LINE_B pickup@LINE_B dropoff@DST_PART-L]")
+			"-", "[wait@LINE_B(ready) pickup@LINE_B dropoff@DST_PART-L]")
 		if d := wholePlanFindings(plan, placesFor(leave, enter, domain.CoreNodeKinds{}).withLine(leave, enter, nil)); len(d) > 0 {
 			t.Errorf("rule 9, %s: %v", role, d)
 		}
@@ -1698,8 +1756,8 @@ func TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions(t *testing.T)
 	leave := rulesClaimsOn(1, idx, protocol.ClaimRoleProduce, "LINE", "PART-L", false)
 	enter := rulesClaimsOn(2, idx, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
 	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 9",
-		"[wait@LINE_B pickup@LINE_B+empty dropoff@LINE]",
-		"[wait@LINE pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E+empty{PART-E} dropoff@LINE_B]")
+		"[wait@LINE_B(ready) pickup@LINE_B+empty dropoff@LINE]",
+		"[wait@LINE(ready) pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E+empty{PART-E} dropoff@LINE_B]")
 }
 
 // TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift: an Index Swap
@@ -1717,7 +1775,7 @@ func TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift(t *testing.T) {
 	plan := rulesPlan(t, eng, leave, enter)
 	for _, pos := range []string{"LINE", "LINE_B"} {
 		rulesExpectLegs(t, rulesActionAt(t, plan, pos), "rule 9, "+pos,
-			"[wait@"+pos+" pickup@"+pos+" dropoff@DST_PART-L pickup@SRC_PART-E{PART-E} dropoff@"+pos+"]", "-")
+			"[wait@"+pos+"(ready) pickup@"+pos+" dropoff@DST_PART-L pickup@SRC_PART-E{PART-E} dropoff@"+pos+"]", "-")
 	}
 }
 

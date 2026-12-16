@@ -1,6 +1,6 @@
 ## Settings pages
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 A settings page is the shape of the Edge Processes page's Settings tab,
 shared so the Core and Edge Configuration pages are built from it too. The
@@ -142,11 +142,14 @@ const page = settingsPage(document.getElementById('config'), {
   page draws the answer. The answer is `{ok: false, error, errors: {field:
   msg}}` or `{ok: true, applied, restart, failed}`; a lapsed session is *Not
   saved. Signed out*, never a save.
-- **A section with its own `save(d)`** (a Promise of `{ok, errors?, error?}`)
+- **A section with its own `save(d)`** (a Promise of `{ok, errors?, error?, shown?, partway?}`)
   is saved after the shared request, on its own. Each part stands alone: a
   section is clean again only if its part saved, and a partial outcome is said
-  plainly in the refusal box (`Settings saved; shifts failed: …`). Every
-  dirty section is validated first; any client error and nothing is sent.
+  plainly in the refusal box (`Settings saved; shifts failed: …`). A save the
+  door wrote in part answers `partway` with an `error` naming only what it did
+  not write: the box says those words alone, or `shifts saved in part: …`
+  beside other parts, never *Not saved.* Every dirty section is validated
+  first; any client error and nothing is sent.
 - **Field errors** are drawn as `.set-err` right under the `.set-fld` row that
   holds `[data-field="<field>"]`; an error with no such field goes in the
   refusal box with the top-level `error`. Client `validate()` errors draw the

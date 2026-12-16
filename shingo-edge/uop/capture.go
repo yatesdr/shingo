@@ -21,15 +21,13 @@ type CaptureEvent struct {
 	// DispositionCaptureLineside captures.
 	Disposition ReleaseDisposition
 
-	// BinID and PayloadCode are the released bin, which the capture_reduction
-	// delta is charged to; BinID 0 skips it. PayloadCode is the order's
-	// recorded payload, not the to-style's, since Core refuses a delta whose
-	// payload does not match the bin.
+	// BinID and PayloadCode are the released bin the parts came off, and the
+	// order's recorded payload; BinID 0 is logged loud.
 	BinID       int64
 	PayloadCode string
 
 	// BinEpoch is the released bin's load-lifecycle epoch, from the seat at
-	// the release, stamped on the capture_reduction delta.
+	// the release.
 	BinEpoch int64
 
 	// InTx, when set, runs in the same transaction as the pile writes: the
@@ -41,7 +39,7 @@ type CaptureEvent struct {
 	// SuppressBinDelta is true for the supply leg (Order A) of a
 	// two-robot swap. The supply bin is fresh and had nothing pulled
 	// from it, so the leg captures nothing: no pile (a pile exists only
-	// for parts a bin paid for) and no capture_reduction.
+	// for parts a bin paid for).
 	SuppressBinDelta bool
 }
 
@@ -52,12 +50,12 @@ type CaptureEvent struct {
 //  2. Each (part, qty > 0) of the disposition's LinesideCapture is added to
 //     the node's active pile of the part (never a stranded one), and the
 //     pile's level marked.
-//  3. With capturedTotal > 0 and a BinID: a capture_reduction delta of
-//     -capturedTotal against the released bin.
+//  3. The bin's reduction is no delta here: it reaches Core as the release's
+//     capture row in the station log.
 //
-// It returns capturedTotal. A failed pile write returns with no bin reduction:
-// with InTx nothing was written; without, the piles written before it keep
-// their gain and marks. Nothing reaches Core before the release's flush.
+// It returns capturedTotal. A failed pile write returns: with InTx nothing was
+// written; without, the piles written before it keep their gain and marks.
+// No level reaches Core before the release's flush.
 func (m *Mutator) CaptureToLineside(ev CaptureEvent) (capturedTotal int, err error) {
 	if ev.SuppressBinDelta || ev.Disposition.Mode != DispositionCaptureLineside {
 		return 0, nil
@@ -94,16 +92,12 @@ func (m *Mutator) CaptureToLineside(ev CaptureEvent) (capturedTotal int, err err
 		capturedTotal += qty
 	}
 
-	if capturedTotal > 0 {
-		if ev.BinID > 0 {
-			m.acc.recordBin(ev.BinID, ev.PayloadCode, -capturedTotal, protocol.ReasonCaptureReduction, ev.BinEpoch)
-		} else {
-			// Logged loud: with no bin the release clears the manifest
-			// with RemainingUOP &0 (ComputeReleaseRemainingUOP), and a
-			// capture with no bin should show in the log.
-			log.Printf("ERROR: uop capture: capture_reduction skipped (BinID=0) node=%d payload=%q captured_total=%d disposition=%q",
-				ev.NodeID, ev.PayloadCode, capturedTotal, ev.Disposition.Mode)
-		}
+	if capturedTotal > 0 && ev.BinID == 0 {
+		// Logged loud: with no bin the release clears the manifest with
+		// RemainingUOP &0 (ComputeReleaseRemainingUOP), and a capture with
+		// no bin should show in the log.
+		log.Printf("ERROR: uop capture: captured with no bin (BinID=0) node=%d payload=%q captured_total=%d disposition=%q",
+			ev.NodeID, ev.PayloadCode, capturedTotal, ev.Disposition.Mode)
 	}
 	return capturedTotal, nil
 }

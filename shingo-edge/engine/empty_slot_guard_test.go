@@ -49,9 +49,9 @@ func newCountingCoverageEngine(t *testing.T) (*Engine, *store.QueryCounter) {
 
 // TestEmptySlotGuard_CostsNoStatement pins the statements on both halves of
 // the guard: emptying a slot through a Released adjustment, and a correction
-// arriving at the emptied slot. Released = 4: node lookup, runtime read, and
-// the carrier-left verb's two writes, pointer and count in one statement
-// (uop.ClearActiveBin, which also remembers the departed bin), then the
+// arriving at the emptied slot. Released = 5: node lookup, runtime read, and
+// the carrier-left verb's three writes, pointer and count in one statement
+// (uop.LeaveSeat, which also remembers the departed bin), its leave row, then the
 // identity through the lineside doorway (Engine.carrierLeft). Late correction
 // = 3 (node lookup, runtime read, the bind write): the guard's refusal
 // predicate rides the bind statement, not a read before it.
@@ -66,8 +66,8 @@ func TestEmptySlotGuard_CostsNoStatement(t *testing.T) {
 	eng.HandleUOPAdjustment(protocol.UOPAdjustment{
 		BinID: binX, CoreNodeName: "EPOCH-COST", Released: true, Epoch: 5, Actor: "admin-under-test",
 	})
-	if got := counter.Count(); got != 4 {
-		t.Errorf("Released adjustment issued %d statements, want 4 — remembering the departed "+
+	if got := counter.Count(); got != 5 {
+		t.Errorf("Released adjustment issued %d statements, want 5 — remembering the departed "+
 			"bin must ride the statement that clears the pointer, and the identity is one doorway write", got)
 	}
 

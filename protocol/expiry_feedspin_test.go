@@ -1,8 +1,11 @@
 package protocol
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // expiry_feedspin_test.go — the heartbeat and ack lifetime at the envelope end;
@@ -34,4 +37,34 @@ func TestFeedsPin_HeartbeatAndAckTTL(t *testing.T) {
 			t.Errorf("%s %v late was not dispatched; its %v lifetime covers it", subject, late, ttl)
 		}
 	}
+}
+
+// agedEnvelope builds a real data envelope for subject and then ages it: both
+// timestamps move back by age, the way an envelope stamped at enqueue looks
+// when it reaches Core `age` later. A zero expiry stays zero.
+func agedEnvelope(t *testing.T, subject string, age time.Duration) []byte {
+	t.Helper()
+	env, err := NewDataEnvelope(subject,
+		Address{Role: RoleEdge, Station: "stn-test"}, Address{Role: RoleCore}, struct{}{})
+	if err != nil {
+		t.Fatalf("NewDataEnvelope(%s): %v", subject, err)
+	}
+	env.Timestamp = env.Timestamp.Add(-age)
+	if !env.ExpiresAt.IsZero() {
+		env.ExpiresAt = env.ExpiresAt.Add(-age)
+	}
+	raw, err := json.Marshal(env)
+	testutil.MustNoErr(t, err, "marshal")
+	return raw
+}
+
+// dispatchedAfter reports whether the ingestor dispatches subject's envelope
+// reaching it age after the sender stamped it (agedEnvelope).
+func dispatchedAfter(t *testing.T, subject string, age time.Duration) bool {
+	t.Helper()
+	ing := NewIngestor(nil)
+	got := false
+	ing.Dispatch = func(*Envelope) { got = true }
+	ing.HandleRaw(agedEnvelope(t, subject, age))
+	return got
 }

@@ -73,51 +73,29 @@ func (h *Handlers) apiReleaseNodeEmpty(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid node id")
 		return
 	}
-	// Optional body: a non-nil partial_count is the operator's declared
-	// remaining count (the Production page's release prompt, production.js),
-	// routed through the explicit-override path so a stale runtime cache
-	// cannot wipe a partial bin. No body or no field takes the cache-driven
-	// path.
+	// The body's partial_count is the operator's declared remaining count (the
+	// Production page's release prompt, production.js, always sends it), a
+	// person's count by actor ("operator" when the body names none, as
+	// apiRecordCount's), so a stale runtime cache cannot wipe a partial bin. A
+	// body without one is refused: a release declares its count.
 	var req struct {
-		PartialCount *int `json:"partial_count,omitempty"`
+		PartialCount *int   `json:"partial_count,omitempty"`
+		Actor        string `json:"actor,omitempty"`
 	}
-	if r.Body != nil {
-		// Body is optional — ignore decode errors (empty body etc.) and
-		// fall through to the legacy ReleaseNodeEmpty path.
-		_ = json.NewDecoder(r.Body).Decode(&req)
-	}
-	if req.PartialCount != nil {
-		count := *req.PartialCount
-		if count < 0 {
-			writeError(w, http.StatusBadRequest, "partial_count must be >= 0")
-			return
-		}
-		_, err = h.orchestration.ReleaseNodeWithRemainingUOP(id, 1, count)
-	} else {
-		_, err = h.orchestration.ReleaseNodeEmpty(id)
-	}
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if json.NewDecoder(r.Body).Decode(&req) != nil || req.PartialCount == nil {
+		writeError(w, http.StatusBadRequest, "partial_count is required")
 		return
 	}
-	writeActionOK(w, r, "refreshMaterial")
-}
-
-func (h *Handlers) apiReleaseNodePartial(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
+	count := *req.PartialCount
+	if count < 0 {
+		writeError(w, http.StatusBadRequest, "partial_count must be >= 0")
 		return
 	}
-	var req struct {
-		Qty int64 `json:"qty"`
+	actor := req.Actor
+	if actor == "" {
+		actor = "operator"
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	_, err = h.orchestration.ReleaseNodePartial(id, req.Qty)
-	if err != nil {
+	if _, err = h.orchestration.ReleaseNodeWithRemainingUOP(id, 1, count, actor); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

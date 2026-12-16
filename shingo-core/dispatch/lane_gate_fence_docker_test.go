@@ -168,11 +168,11 @@ func TestStationWait_ReleaseStillWorks(t *testing.T) {
 }
 
 // TestGateTail_StaleStructDoesNotDoubleAppend pins the durable half of the
-// valve/evaluator guard: the two serialize on one per-lane key, and the one
+// valve/evaluator guard: the two serialize on one group's key, and the one
 // that waited learns what the other did only by a reload. An in-memory order
 // says wait_index 0 while the row says 1; appending on the stale struct is a
-// duplicate tail (SEER rejects duplicate block ids). It is not raced: the
-// per-lane mutex is not reentrant, so a deterministic red would deadlock.
+// duplicate tail. It is not raced: the group's mutex is not reentrant, so a
+// deterministic red would deadlock.
 //
 // MUTATION: delete the reload guard at the top of appendGateTail; the append
 // goes out on the stale struct and the append-count assertion fires.
@@ -213,14 +213,15 @@ func TestGateTail_StaleStructDoesNotDoubleAppend(t *testing.T) {
 			"test is not the thing being exercised")
 	}
 
-	if err := d.appendGateTail(&stale, "stale-struct probe"); !errors.Is(err, ErrAppendNotOwed) {
-		t.Fatalf("appendGateTail on a stale struct returned %v — it should decline with "+
+	if _, err := d.claimWait(stale.ID, stale.WaitIndex); !errors.Is(err, ErrAppendNotOwed) {
+		t.Fatalf("a claim from a stale struct returned %v — it should decline with "+
 			"ErrAppendNotOwed, which every caller stops on quietly", err)
 	}
 
 	if n := len(backend.ReleaseCalls()); n != before {
 		t.Fatalf("append calls = %d, want 0 — the tail went out twice for one order. The second "+
-			"carries block ids the first already used, which SEER rejects outright", n-before)
+			"carries block ids the first already used, which the fleet refuses (RDS documents it for addBlocks; "+
+			"the simulator refuses it too)", n-before)
 	}
 	final, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload after probe")

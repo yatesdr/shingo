@@ -1,6 +1,6 @@
 # UI Guide
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 Shingo Edge serves its browser interface at `http://<host>:8081` (`web.port`). The navigation bar names the
 station after the brand: its name as Core sends it, with the uid beside it (the uid alone until Core has answered a

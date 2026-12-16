@@ -26,14 +26,14 @@ import (
 // clearLaneFixture builds the walled lane and a parking lane:
 //
 //	GRP-HEAL
-//	├── HEAL-WALL (MARKED)   W0 depth 0  <- the unclaimed bin nobody wants
-//	│                        W1 depth 1  <- the dweller's slot, EMPTY and unreachable
-//	│                        W2 depth 2  <- the deeper store that puts it at the mark
-//	└── HEAL-PARK (unmarked) P0, P1      <- somewhere for the blocker to go
+//	├── HEAL-WALL   W0 depth 0  <- the unclaimed bin nobody wants
+//	│               W1 depth 1  <- the dweller's slot, EMPTY and unreachable
+//	│               W2 depth 2  <- the deeper store that puts it at the mark
+//	└── HEAL-PARK   P0, P1      <- somewhere for the blocker to go
 //
-// HEAL-PARK is unmarked: a dig out of a marked lane may not park a blocker in a
-// different marked lane (findShuffleSlots), which would make these tests about
-// that exclusion instead of the heal.
+// The group is marked, so both lanes are gated (a lane is never without a
+// mark); a dig may park its blocker in another gated lane
+// (TestGatedDig_BlockerMayGoToAnotherGatedLane).
 func clearLaneFixture(t *testing.T, db *store.DB, name string) (wall, park *nodes.Node, w, p []*nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -47,13 +47,10 @@ func clearLaneFixture(t *testing.T, db *store.DB, name string) (wall, park *node
 	grp := &nodes.Node{Name: name + "-GRP", NodeTypeID: &grpType.ID, Enabled: true, IsSynthetic: true}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 
-	mkLane := func(lname, mark string, depth int) (*nodes.Node, []*nodes.Node) {
+	mkLane := func(lname string, depth int) (*nodes.Node, []*nodes.Node) {
 		testdb.MarkGroup(t, db, grp.ID)
 		lane := &nodes.Node{Name: lname, NodeTypeID: &lanType.ID, ParentID: &grp.ID, Enabled: true, IsSynthetic: true}
 		testutil.MustNoErr(t, db.CreateNode(lane), "create "+lname)
-		if mark != "" {
-			testutil.MustNoErr(t, db.SetNodeProperty(lane.ID, PropLaneGatePoint, mark), "mark "+lname)
-		}
 		var slots []*nodes.Node
 		for i := 0; i < depth; i++ {
 			d := i
@@ -65,8 +62,8 @@ func clearLaneFixture(t *testing.T, db *store.DB, name string) (wall, park *node
 		testutil.MustNoErr(t, err, "db.GetNode(lane.ID)")
 		return reloaded, slots
 	}
-	wall, w = mkLane(name+"-WALL", name+"-WALL-WAIT", 3)
-	park, p = mkLane(name+"-PARK", "", 2)
+	wall, w = mkLane(name+"-WALL", 3)
+	park, p = mkLane(name+"-PARK", 2)
 	return wall, park, w, p, bp
 }
 
@@ -96,7 +93,7 @@ func siblingsRefuse(t *testing.T, db *store.DB, wall *nodes.Node) {
 	testutil.MustNoErr(t, err, "list the wall's group")
 	for _, k := range kids {
 		if k.ID != wall.ID && k.NodeTypeCode == protocol.NodeClassLANE {
-			testutil.MustNoErr(t, db.SetNodePayloads(k.ID, []int64{other.ID}), "declare "+k.Name)
+			testutil.MustNoErr(t, db.AssignPayloadToNode(k.ID, other.ID), "declare "+k.Name)
 		}
 	}
 }
@@ -420,7 +417,7 @@ func TestWindow3_OrdinaryMouthHoldRefusesTheHealBeforeMintingAParent(t *testing.
 	placeDeeperBlocker(t, db, d, deep.ID, w[2].Name)
 
 	// An ordinary, non-dig mouth hold on the same lane: an order dropping into
-	// the lane takes `inbound` (a source hold is the full lane lock).
+	// the lane takes `inbound` (a source hold is the shared `outbound` row).
 	dropper := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.SourceNode = line.Name
 		o.DeliveryNode = w[0].Name

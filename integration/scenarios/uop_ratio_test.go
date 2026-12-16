@@ -26,10 +26,10 @@ import (
 	coredomain "shingocore/domain"
 	corematerial "shingocore/material"
 	coreservice "shingocore/service"
-	"shingocore/store/audit"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	corepayloads "shingocore/store/payloads"
+	corestationlog "shingocore/store/stationlog"
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
@@ -218,9 +218,9 @@ func TestUOP_OwnersExample_StoresPartsReadsUOP(t *testing.T) {
 	w.flush()
 	u.hop("6 one cycle draws 4", assyNode, first, ksrPartA, 799, 199, 3, m, "-")
 
-	// 8 (the one-line bin at the new ratio). The Material page sends the bin
-	// back to the storeroom with the seat's count: CMS is booked 799 PANELs,
-	// not 799 × 4.
+	// 8 (the one-line bin at the new ratio). Door 3 sends the bin back to the
+	// storeroom with the seat's count (ReleaseNodePartial, no count typed):
+	// CMS is booked 799 PANELs, not 799 × 4.
 	m = c.ppMark()
 	o, err := c.edge.Engine.ReleaseNodePartial(assyNode, 1)
 	if err != nil || o == nil {
@@ -389,17 +389,23 @@ func (u *uopCell) cms(m ppMark, bin int64) string {
 }
 
 // ledgerOps is the ops Core's count ledger wrote for bin since m, in order
-// (ppOps: the lifts dropped), "-" for none.
+// (ppOps: the lifts dropped), "-" for none: the bin's rows as its timeline
+// reads them (stationlog.CartRowsSQL, which audit.ListBinUOPByBin pages), the
+// ledger's after m's ledger row and the station log's after m's log row.
 func (u *uopCell) ledgerOps(m ppMark, bin int64) string {
 	u.t.Helper()
-	rows, err := audit.ListBinUOPByBin(u.core.eng.DB().DB, bin, 500, 0)
+	rows, err := u.core.eng.DB().DB.Query(`SELECT r.op FROM (`+corestationlog.CartRowsSQL()+`) r
+		WHERE r.bin_id = $1 AND CASE WHEN r.era = $2 THEN r.id > $3 ELSE (r.era, r.id) > ($4::bigint, $5::bigint) END
+		ORDER BY r.applied_at, r.era, r.id`, bin, corestationlog.LedgerEra, m.ledger, m.logEra, m.logID)
 	mustNil(u.t, err, "the bin's ledger")
+	defer rows.Close()
 	var ops []string
-	for i := len(rows) - 1; i >= 0; i-- {
-		if rows[i].ID > m.ledger {
-			ops = append(ops, rows[i].Op)
-		}
+	for rows.Next() {
+		var op string
+		mustNil(u.t, rows.Scan(&op), "a row of the bin's ledger")
+		ops = append(ops, op)
 	}
+	mustNil(u.t, rows.Err(), "the bin's ledger")
 	return ppOps(ops)
 }
 

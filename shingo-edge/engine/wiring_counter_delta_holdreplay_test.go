@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -14,18 +15,17 @@ import (
 	"shingoedge/release"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
-// TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap: the inventory BinUOPDelta
-// stream destroys per-tick timing across a finalize-to-new-empty-bin gap.
-// Produce ticks while no bin is bound are held in pending_uop_delta and emit no
-// BinUOPDelta (handleProduceTick, applyHoldAndReplay); the first tick on the
-// next bound bin replays the held total as one delta, and the stream carries no
-// per-tick timestamp. production.tick keeps one event per tick, emitted in the
-// PLC manager upstream of the hold (plc/manager_production_tick_test.go), which
-// is why a per-part cadence reads production.tick. The gap is made by clearing
-// active_bin_id, the state RequestProduceSwap and the robot's pickup leave, to
-// keep the swap's dispatch out of the test.
+// TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap (named for the retired
+// message): the sink's bin calls lump across a finalize-to-new-empty-bin gap.
+// Produce ticks while no bin is bound are held in pending_uop_delta and make no
+// bin call (handleProduceTick, applyHoldAndReplay); the first tick on the next
+// bound bin replays the held total as one call, with no per-tick timestamp. A
+// per-part cadence should read the station log's rows, not these calls. The
+// gap is made by clearing active_bin_id, the state RequestProduceSwap and the
+// robot's pickup leave, to keep the swap's dispatch out of the test.
 func TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -50,12 +50,12 @@ func TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap(t *testing.T) {
 		}})
 	}
 
-	// ── 3 ticks while bin A is bound: each emits its own BinUOPDelta ──
+	// ── 3 ticks while bin A is bound: each makes its own bin call ──
 	tick()
 	tick()
 	tick()
 	if len(sink.binCalls) != 3 {
-		t.Fatalf("after 3 bound ticks: binCalls=%d, want 3 (one BinUOPDelta per tick): %+v",
+		t.Fatalf("after 3 bound ticks: binCalls=%d, want 3 (one bin call per tick): %+v",
 			len(sink.binCalls), sink.binCalls)
 	}
 	for i, bc := range sink.binCalls {
@@ -76,7 +76,7 @@ func TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap(t *testing.T) {
 	tick()
 	tick()
 	if len(sink.binCalls) != 3 {
-		t.Fatalf("after 3 gap ticks: binCalls=%d, want still 3 — gap ticks must NOT emit a BinUOPDelta (binID 0 is skipped, the count is held): %+v",
+		t.Fatalf("after 3 gap ticks: binCalls=%d, want still 3 — gap ticks must NOT make a bin call (binID 0 is skipped, the count is held): %+v",
 			len(sink.binCalls), sink.binCalls)
 	}
 	rt, err := db.GetProcessNodeRuntime(nodeID)
@@ -116,10 +116,9 @@ func TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap(t *testing.T) {
 		t.Errorf("PendingUOPDelta=%d after replay, want 0 (held delta consumed onto the new bin)", rt.PendingUOPDelta)
 	}
 
-	// 6 part-fire ticks produced 4 BinUOPDelta events, none with a per-tick
-	// timestamp, so a dashboard reading BinUOPDelta sees the cell idle for the
-	// gap and then 4 parts at once at rebind. production.tick (see the plc
-	// test) carries all 6, each with its own RecordedAt.
+	// 6 part-fire ticks made 4 bin calls, none with a per-tick timestamp: read
+	// by these calls, the cell is idle for the gap and then makes 4 parts at
+	// once at rebind.
 }
 
 // A produce node is delivered an empty, which Core reports as a known-empty
@@ -317,25 +316,156 @@ func strictSeat(t *testing.T, count, held int, heldPart string) (*Engine, *fakeD
 	return eng, sink, processID, nodeID, styleID
 }
 
-// holdDrops reads the hold_dropped messages queued in the outbox, in order.
+// holdDropsAfter reads the drops the log records, in order: each hold_dropped
+// row past after (the zero Ref for the whole log) that names a drop reason and
+// an actor
+// (holdDropRow), as the drop it records. A seat's own hold row of the kind
+// (processes.SetSeatHold's "was N", processes.DropSeatHold's with no reason)
+// is not one.
+func holdDropsAfter(t *testing.T, db *store.DB, after stationlog.Ref) []protocol.HoldDropped {
+	t.Helper()
+	rows, err := db.Query(`SELECT body FROM station_log WHERE kind = ? AND (era, id) > (?, ?)
+		AND json_extract(body, '$.by') IS NOT NULL AND json_extract(body, '$.reason') NOT LIKE 'was %'
+		ORDER BY era, id`, string(stationlog.KindHoldDropped), after.Era, after.ID)
+	testutil.MustNoErr(t, err, "read the hold_dropped rows")
+	defer rows.Close()
+	var out []protocol.HoldDropped
+	for rows.Next() {
+		var body string
+		testutil.MustNoErr(t, rows.Scan(&body), "scan")
+		var c stationlog.Change
+		testutil.MustNoErr(t, json.Unmarshal([]byte(body), &c), "decode drop")
+		out = append(out, protocol.HoldDropped{Node: c.Node, PayloadCode: c.Part, Qty: c.Parts, Reason: c.Reason,
+			CalledBy: c.By})
+	}
+	testutil.MustNoErr(t, rows.Err(), "hold_dropped rows")
+	return out
+}
+
+// holdDrops is every drop the log records (holdDropsAfter), in order.
 func holdDrops(t *testing.T, db *store.DB) []protocol.HoldDropped {
 	t.Helper()
-	msgs, err := db.ListPendingOutbox(100)
-	testutil.MustNoErr(t, err, "list outbox")
-	var out []protocol.HoldDropped
-	for _, m := range msgs {
-		if m.MsgType != protocol.SubjectHoldDropped {
-			continue
-		}
-		var env protocol.Envelope
-		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "decode envelope")
-		var data protocol.Data
-		testutil.MustNoErr(t, json.Unmarshal(env.Payload, &data), "decode data")
-		var d protocol.HoldDropped
-		testutil.MustNoErr(t, json.Unmarshal(data.Body, &d), "decode drop")
-		out = append(out, d)
+	return holdDropsAfter(t, db, stationlog.Ref{})
+}
+
+// holdDroppedRows is the number of the log's hold_dropped rows, a drop's
+// record or not (holdDrops reads the drops' alone).
+func holdDroppedRows(t *testing.T, db *store.DB) int {
+	t.Helper()
+	var n int
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM station_log WHERE kind = ?`,
+		string(stationlog.KindHoldDropped)).Scan(&n), "count the hold_dropped rows")
+	return n
+}
+
+// TestHoldDrop_EachDropIsOneRow: a drop is one fact, so the log holds one
+// hold_dropped row for it, the drop's own (its part, parts, reason and actor),
+// and not also a row of the seat's hold set to none by the same write. Each
+// path that sets a seat's hold to none beside its drops: the sweep, the
+// cutover, a stroke with no carrier coming, the pile thrown away past one pack
+// at an unbound seat (throwAway), and past the hold limit beside a cart.
+func TestHoldDrop_EachDropIsOneRow(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		run  func(t *testing.T) *store.DB
+	}{
+		{"the sweep", func(t *testing.T) *store.DB {
+			eng, _, sm, _, _, _, _ := sweepSeat(t, 3000)
+			sm.tick(time.Now())
+			return eng.db
+		}},
+		{"the cutover", func(t *testing.T) *store.DB {
+			eng, _, processID, _, _, _ := p2Seat(t, 5, "WIDGET-A")
+			to := cutoverStyle(t, eng.db, processID, "SYN-TO-B", "WIDGET-B")
+			testutil.MustNoErr(t, eng.flipActiveStyle(processID, &to), "cutover")
+			return eng.db
+		}},
+		{"a stroke with no carrier coming", func(t *testing.T) *store.DB {
+			eng, _, processID, _, styleID, _ := p2Seat(t, 5, "WIDGET-A")
+			charSPTick(eng, processID, styleID, 2)
+			return eng.db
+		}},
+		{"past one pack, unbound", func(t *testing.T) *store.DB {
+			eng, _, processID, _, styleID, claimID := betweenBinsSeat(t, false)
+			p2Supply(t, eng, claimID)
+			strokes(eng, processID, styleID, betweenBinsPack+1)
+			return eng.db
+		}},
+		{"past the hold limit", func(t *testing.T) *store.DB {
+			eng, _, processID, _, styleID := limitSeat(t, strictPack, holdLimit)
+			for range holdLimit + 1 {
+				charSPTick(eng, processID, styleID, 1)
+			}
+			return eng.db
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := c.run(t)
+			drops := holdDrops(t, db)
+			if rows := holdDroppedRows(t, db); len(drops) == 0 || rows != len(drops) {
+				t.Errorf("%d hold_dropped row(s) for %d drop(s) %+v: one drop, one row", rows, len(drops), drops)
+			}
+		})
 	}
-	return out
+}
+
+// TestDrawRow_ItsDropsAreTheRulesAnswer: a draw row's outcome is the rule's
+// answer for its input (drawRow), drops included: the drop's node, time and
+// actor are its hold_dropped row's (holdDropRow), not the rule's. Core runs
+// the rule again on each draw it re-places and stores whether it agrees
+// (shingo-core store/stationlog place, rule_agrees), and its Stations page
+// counts each disagreement; a drop stamped into the draw's outcome reads as
+// one. The rule's own drops: no carrier coming, and the strict backstop.
+func TestDrawRow_ItsDropsAreTheRulesAnswer(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		run  func(t *testing.T) *store.DB
+	}{
+		{"a stroke with no carrier coming", func(t *testing.T) *store.DB {
+			eng, _, processID, _, styleID, _ := p2Seat(t, 5, "WIDGET-A")
+			charSPTick(eng, processID, styleID, 2)
+			return eng.db
+		}},
+		{"the strict backstop", func(t *testing.T) *store.DB {
+			eng, _, processID, nodeID, styleID, claimID := charSPProduceSeat(t, 3000)
+			_, err := eng.db.DB.Exec(`UPDATE style_node_claims SET strict_pack=1 WHERE id=?`, claimID)
+			testutil.MustNoErr(t, err, "set strict_pack")
+			testutil.MustNoErr(t, seatCart(eng.db, nodeID, binPtr(7201)), "bind a bin of the part")
+			charSPTick(eng, processID, styleID, 1)
+			return eng.db
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := c.run(t)
+			rows, err := db.Query(`SELECT body FROM station_log WHERE kind = ? ORDER BY era, id`,
+				string(stationlog.KindDraw))
+			testutil.MustNoErr(t, err, "read the draws")
+			defer rows.Close()
+			n := 0
+			for rows.Next() {
+				var body []byte
+				testutil.MustNoErr(t, rows.Scan(&body), "scan a draw")
+				var d stationlog.Draw
+				testutil.MustNoErr(t, json.Unmarshal(body, &d), "decode a draw")
+				if len(d.Out.Drops) == 0 {
+					continue
+				}
+				n++
+				if rule := protocol.Stroke(d.In); !reflect.DeepEqual(rule, d.Out) {
+					t.Errorf("the draw's drops %+v, the rule's %+v: Core would read the rule as disagreeing",
+						d.Out.Drops, rule.Drops)
+				}
+			}
+			testutil.MustNoErr(t, rows.Err(), "the draws")
+			if n == 0 {
+				t.Fatal("no draw row with a drop: the case has nothing to check")
+			}
+		})
+	}
 }
 
 // emitted is the sum of the produce_tick deltas the sink recorded, each checked
@@ -452,8 +582,9 @@ func TestStrictPack_ForeignHoldIsNotRelabelledAndTheRestIsDropped(t *testing.T) 
 // TestStrictPack_PastOnePackThrowsThePileAwayAndStops: a bin at its pack with
 // 131 held takes a tick of 5. Nothing is charged; the hold would be 136, past
 // one pack, so the whole pile of 131 is thrown away with one hold_cap row, the
-// seat stops (D2/D3), and the 5 join the no-cart stretch. The strokes after it
-// are set aside nowhere: the seat's hold stays 0 and they join the stretch.
+// seat stops (D2/D3), and the 5 are set aside nowhere. The strokes after it
+// are set aside nowhere too: the seat's hold stays 0, and the draw rows record
+// all 8 (stretchDrawn).
 // (It held exactly one pack and dropped the 4 over it, until ALN_011.)
 func TestStrictPack_PastOnePackThrowsThePileAwayAndStops(t *testing.T) {
 	t.Parallel()
@@ -470,8 +601,8 @@ func TestStrictPack_PastOnePackThrowsThePileAwayAndStops(t *testing.T) {
 	}
 	assertDrops(t, eng.db, protocol.HoldDropped{Reason: protocol.HoldDropHoldCap, Qty: 131, PayloadCode: "WIDGET-A",
 		Node: "PRODUCE-NODE", CalledBy: "edge:tick"})
-	if got := eng.noBinRows(nodeID); len(got) != 1 || got[0].Qty != 8 {
-		t.Errorf("the no-cart stretch = %+v, want one row of 8", got)
+	if n := stretchDrawn(t, eng, nodeID); n != 8 {
+		t.Errorf("the draw rows record %d strokes no cart took, want 8", n)
 	}
 }
 
@@ -705,9 +836,9 @@ func p2Seat(t *testing.T, held int, heldPart string) (eng *Engine, sink *fakeDel
 	t.Helper()
 	db := testEngineDB(t)
 	processID, nodeID, styleID, claimID = seedProduceNode(t, db, protocol.SwapModeTwoRobot)
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, nil, 0), "empty the seat")
+	testutil.MustNoErr(t, seatBind(db, nodeID, &claimID, nil, 0), "empty the seat")
 	if held != 0 {
-		testutil.MustNoErr(t, processes.AddPendingUOPDelta(db.DB, nodeID, held, heldPart), "seed the hold")
+		testutil.MustNoErr(t, seatHold(db, nodeID, held, heldPart), "seed the hold")
 	}
 	eng = testEngine(t, db)
 	eng.wireEventHandlers()
@@ -908,54 +1039,6 @@ func TestUnboundProduceTick_AnUnreadableOrderKeepsThePile(t *testing.T) {
 	assertDrops(t, eng.db)
 }
 
-// TestUnboundProduceTick_StrokesWithNoBinAreOneRowAtTheNextBind — a
-// fork-truck-fed seat between bins: three ticks (1, 2, 4) on an unbound seat
-// with no live order are logged and not held, and nothing is sent while the
-// episode is open. The next bin binds; its first tick counts +1 and, in the
-// same transaction, the episode goes to Core as one no_bin row of 7. A later
-// tick sends nothing more.
-func TestUnboundProduceTick_StrokesWithNoBinAreOneRowAtTheNextBind(t *testing.T) {
-	t.Parallel()
-	eng, sink, processID, nodeID, styleID, _ := p2Seat(t, 0, "")
-	for _, d := range []int64{1, 2, 4} {
-		charSPTick(eng, processID, styleID, d)
-	}
-	assertSeat(t, eng, nodeID, 0, 0, "")
-	assertDrops(t, eng.db)
-
-	bin := int64(7601)
-	testutil.MustNoErr(t, eng.db.SetProcessNodeActiveBinID(nodeID, &bin), "the next bin binds")
-	assertDrops(t, eng.db)
-	charSPTick(eng, processID, styleID, 1)
-	assertSeat(t, eng, nodeID, 1, 0, "")
-	if len(sink.binCalls) != 1 || emitted(t, sink) != 1 {
-		t.Errorf("deltas = %+v, want one produce_tick of 1", sink.binCalls)
-	}
-	noBin := protocol.HoldDropped{Reason: protocol.HoldDropNoBin, Qty: 7, PayloadCode: "WIDGET-A",
-		Node: "PRODUCE-NODE", CalledBy: "edge:tick"}
-	assertDrops(t, eng.db, noBin)
-
-	charSPTick(eng, processID, styleID, 1)
-	assertSeat(t, eng, nodeID, 2, 0, "")
-	assertDrops(t, eng.db, noBin)
-}
-
-// TestUnboundProduceTick_StrokesWithNoBinEndWhenACarrierIsComing — the other
-// end of the episode: a supply leg starts placing a carrier, and the tick that
-// finds it is held for that carrier while the episode's 3 logged strokes go as
-// one no_bin row in the hold's transaction.
-func TestUnboundProduceTick_StrokesWithNoBinEndWhenACarrierIsComing(t *testing.T) {
-	t.Parallel()
-	eng, _, processID, nodeID, styleID, claimID := p2Seat(t, 0, "")
-	charSPTick(eng, processID, styleID, 3)
-	assertDrops(t, eng.db)
-	p2Supply(t, eng, claimID)
-	charSPTick(eng, processID, styleID, 2)
-	assertSeat(t, eng, nodeID, 0, 2, "WIDGET-A")
-	assertDrops(t, eng.db, protocol.HoldDropped{Reason: protocol.HoldDropNoBin, Qty: 3, PayloadCode: "WIDGET-A",
-		Node: "PRODUCE-NODE", CalledBy: "edge:tick"})
-}
-
 // TestUnboundProduceTick_AnUnreadableOrderReachesTheDiagnosticsPage — the
 // kept pile's journal line also goes to the Edge diagnostics page (debugFn),
 // the same text under the same once-per-episode gate: two ticks, one line.
@@ -988,35 +1071,3 @@ func TestUnboundProduceTick_AnUnreadableOrderReachesTheDiagnosticsPage(t *testin
 		t.Errorf("diagnostics lines for the unreadable order = %d, want 1; debug: %q", n, debug)
 	}
 }
-
-// TestTakeTicksAfterLift_AProduceHoldCarriesTheClaimsPart — the ticks counted
-// after the robot lifted a produce bin are held for the next bin with the
-// claim's part (producedPayload). The bin's resident payload is "" for the
-// whole fill (a known-empty delivery), and a "" hold is a wildcard that would
-// replay onto any part.
-func TestTakeTicksAfterLift_AProduceHoldCarriesTheClaimsPart(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	_, nodeID, _, claimID := seedProduceNode(t, db, protocol.SwapModeTwoRobot)
-	bin := int64(7401)
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &bin, 3, 40), "bind at generation 3")
-	eng := testEngine(t, db)
-	eng.SetInventoryDeltaSink(&afterLiftSink{sum: 4})
-	eng.recordLinesideCarrier(nodeID, "PRODUCE-NODE", domain.KnownCarrier(""), domain.CarrierFromDelivery)
-	node, err := db.GetProcessNode(nodeID)
-	testutil.MustNoErr(t, err, "read node")
-	rt := runtimeOf(t, eng, nodeID)
-
-	held, part := eng.takeTicksAfterLift(node, rt, protocol.BinPickedUp{BinID: bin, Epoch: 4, PickedUpAt: time.Now()})
-	if held != 4 || part != "WIDGET-A" {
-		t.Errorf("hold = %d of %q, want 4 of WIDGET-A (the claim's part, not the empty carrier's \"\")", held, part)
-	}
-}
-
-// afterLiftSink is a recording sink whose after-lift windows sum to sum.
-type afterLiftSink struct {
-	fakeDeltaSink
-	sum int
-}
-
-func (s *afterLiftSink) TakeAfterLift(int64, int64, time.Time) (int, error) { return s.sum, nil }

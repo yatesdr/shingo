@@ -1,6 +1,6 @@
 # Shingo Edge
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 Shop-floor client for the Shingo material tracking system. Runs at each production line to track PLC counters, manage material inventory, handle operator order workflows, and communicate with Shingo Core over Kafka.
 
@@ -74,7 +74,7 @@ Without a filter (`--log-debug`), all subsystems are logged.
 `--log-debug` controls the optional **file** (`shingo-debug.log`) only. What
 reaches **stderr**, and so journald under systemd, is `logging.stderr_subsystems`
 in the YAML, with Core's semantics: absent is the default list (every subsystem
-except `outbox`, `inventory_delta` and `kafka`, pinned by
+except `outbox`, `inventory_delta`, `kafka` and `station_log`, pinned by
 `TestLogGate_DefaultMutesThePerTickSubsystems`), `[all]` mirrors
 everything, `[]` mirrors nothing. The browser log UI (`/diagnostics`) shows every subsystem
 either way.
@@ -90,9 +90,9 @@ either way.
 | `outbox` | Outbox drain cycles |
 | `plant_claims` | The plant-claims publisher |
 | `plc` | PLC discovery, tag polling, counter deltas |
-| `production_ticks` | Production ticks shipped to Core |
 | `protocol` | Wire protocol decode of inbound envelopes |
 | `release` | Release decisions |
+| `station_log` | The station log's shipper: each page sent to Core |
 
 ## Command-Line Flags
 
@@ -134,7 +134,7 @@ regenerates it. Durations take Go duration strings (`5s`, `1h0m0s`).
 | `database_path` | string | `shingoedge.db` | the SQLite database file |
 | `demand.hysteresis_percent` | float64 | _(unset)_ | HysteresisPercent is the recovery margin, as a percentage of the claim's reorder_point: a cell episode opens when remaining UOP falls to or below reorder_point and closes only once it climbs back above reorder_point + margin. Unset is 10% (DefaultHysteresisPercent), floored at MinHysteresisUOP; raise it if a plant reports flapping episodes. |
 | `demand.idle_cancel_after` | duration | `1h0m0s` | IdleCancelAfter is how long a line counts no part before the Edge sends back the robots parked at its station waits and switches those positions' auto-reorder off (engine/idle_cancel.go). <= 0 uses DefaultIdleCancelAfter. A sim run shortens it in its own config to watch the rule fire. |
-| `logging.stderr_subsystems` | list of string | `[edge_handler engine heartbeat orders plant_claims plc production_ticks protocol release]` | StderrSubsystems is the allow-list of debuglog subsystems mirrored to stderr (under systemd, the journal). |
+| `logging.stderr_subsystems` | list of string | `[edge_handler engine heartbeat orders plant_claims plc protocol release]` | StderrSubsystems is the allow-list of debuglog subsystems mirrored to stderr (under systemd, the journal). |
 | `messaging.dispatch_topic` | string | `shingo.dispatch` | the topic Core publishes to edges on |
 | `messaging.ephemeral_topic` | string | `shingo.ephemeral` | the live robot feed's short-lived topic (protocol/ephemeral.go): used only while Core names this same topic; empty turns the feed off on this edge |
 | `messaging.kafka.brokers` | list of string | _(empty)_ | Kafka broker addresses, host:port |
@@ -163,6 +163,7 @@ regenerates it. Durations take Go duration strings (`5s`, `1h0m0s`).
 | `sim.operators.lineside_pull_percent` | int | `0` | LinesidePullPercent is how much of a pack the consume operator pulls into the lineside bucket to release a bin empty: at a release with the tracked count at or under this percent of the pack (rounded up), the remainder is captured to the pile and the bin goes empty; above it, a count release. 0 = never (a count release always). Read by simOperator.consumeDisposition. |
 | `sim.operators.loader_auto_load` | duration | `5s` | default 5s |
 | `sim.operators.pair_release` | bool | `false` | PairRelease routes a staged swap through ReleaseStagedOrders, the operator's RELEASE button, instead of releasing each leg on its own (ReleaseOrderWithLineside, the API door). Off by default. |
+| `sim.operators.release_once` | bool | `false` | ReleaseOnce stops the operator pressing RELEASE a second time for a leg at a station wait it has already pressed it for. Off, the zero value, the operator presses whatever the screen offers on every reconcile sweep, so a release Core rolls back (invalid_state) is pressed again; on, it is pressed once and left to whatever re-asks for it. Read by simOperator.pressedAtThisWait. |
 | `sim.operators.swap_release` | duration | `3s` | SwapRelease is the simulated reaction time between a swap reaching its wait (status "staged") and the operator pushing Release; default 3s. |
 | `sim.operators.unloader_auto_clear` | duration | `8s` | default 8s |
 | `sim.operators.unloader_taps` | list | _(empty)_ | UnloaderTaps says what the operator taps at an unloader's windows, per operator station. A station not listed keeps the plain CLEAR, and leaves an empty cart standing. |

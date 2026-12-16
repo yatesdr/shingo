@@ -52,10 +52,10 @@ const (
 	// binresolver.CarrierAllowedAt).
 	surplusArmToFirstMove = 21
 	// snapshotBuild is one bins feed build for the Edge watching the windows: the
-	// read snapshot (5: BEGIN, the names, the orders inbound, the bins, COMMIT), the
-	// picture of its groups, then UnloaderGroupLines (open episodes, types in play, the loops),
-	// however many groups and levels.
-	snapshotBuild = 9
+	// read snapshot (6: BEGIN, the names, the orders inbound, the bins, the
+	// placements' stamps, COMMIT), the picture of its groups, then UnloaderGroupLines
+	// (open episodes, types in play, the loops), however many groups and levels.
+	snapshotBuild = 10
 	// snapshotBodyBytes is that snapshot's body as it goes to the Edge with every cart
 	// lit for K: three assignments of a type (114 over the base's 1017, K whole and none
 	// said), and the fields a source's row carries cost no byte here. The base is 1000

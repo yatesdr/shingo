@@ -29,12 +29,35 @@ import (
 // any function whose name matches want, as "file:func" -> number of calls.
 func callSites(t *testing.T, dir string, want *regexp.Regexp) map[string]int {
 	t.Helper()
+	out := map[string]int{}
+	funcBodies(t, dir, func(site string, n ast.Node) {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return
+		}
+		var called string
+		switch fun := call.Fun.(type) {
+		case *ast.Ident:
+			called = fun.Name
+		case *ast.SelectorExpr:
+			called = fun.Sel.Name
+		}
+		if want.MatchString(called) {
+			out[site]++
+		}
+	})
+	return out
+}
+
+// funcBodies calls visit with every node of every function body in the
+// non-test files of dir, and the function's site, "file:func".
+func funcBodies(t *testing.T, dir string, visit func(site string, n ast.Node)) {
+	t.Helper()
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read %s: %v", dir, err)
 	}
-	out := map[string]int{}
 	for _, e := range entries {
 		name := e.Name()
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -49,26 +72,13 @@ func callSites(t *testing.T, dir string, want *regexp.Regexp) map[string]int {
 			if !ok || fn.Body == nil {
 				continue
 			}
+			site := name + ":" + fn.Name.Name
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				var called string
-				switch fun := call.Fun.(type) {
-				case *ast.Ident:
-					called = fun.Name
-				case *ast.SelectorExpr:
-					called = fun.Sel.Name
-				}
-				if want.MatchString(called) {
-					out[name+":"+fn.Name.Name]++
-				}
+				visit(site, n)
 				return true
 			})
 		}
 	}
-	return out
 }
 
 // checkCensus compares the call sites found against the table, both ways.
@@ -123,7 +133,7 @@ var releasePlanCallers = map[string]string{
 	"release_doors.go:runAct":                      "every act's legs (PlanAct: scope, the trunk, G1, G3, G6, G7)",
 	"release_doors.go:ReleaseStagedOrders":         "door 1's own gates (PlanPair)",
 	"release_doors.go:releaseChangeoverWaitScoped": "doors 5 and 6's tasks (PlanChangeover)",
-	"release_doors.go:releaseNodeWithClaim":        "door 3, and door 4's fallback, which no door sends since the hand-walked Evacuate went (PlanMaterial)",
+	"release_doors.go:releaseNodeWithClaim":        "door 3 (PlanMaterial)",
 }
 
 // orderCreationSites are the functions that create an order at the Edge. A
@@ -148,7 +158,7 @@ var orderCreationSites = map[string]string{
 	"operator_quality_hold.go:ReleaseFromContainment": "quality: release from containment (a creation, not a release door)",
 	"operator_quality_hold.go:SendBinToQualityHold":   "quality: send a bin to hold (a wait in front of a curtained pickup, S7)",
 	"operator_stations.go:applyConsumePlan":           "consume REQUEST: the swap legs (the builders' waits)",
-	"release_commit.go:commitMaterial":                "Material page RELEASE (door 3) and the position evac (door 4, no sender): a move created at the release",
+	"release_commit.go:commitMaterial":                "Material page RELEASE (door 3): a move created at the release",
 	"operator_window_pullback.go:PullFromMarket":      "loader window: pull from market",
 	"sequential_backfill.go:ensureSequentialBackfill": "sequential backfill B, made at Order A's release at the line (no wait: a drop finishes, S7)",
 }
@@ -164,7 +174,7 @@ var stationWaitSites = map[string]string{
 	"changeover_tooling.go:setCarryoverRoundTrip":   "tooling: the carried-over bin's return hold",
 	"material_orders.go:swapWait":                   "the normal swap's every wait, through swap.wait: at the line, where the new bin waits, the press's front and back (the Swap release)",
 	"material_orders.go:readyWait":                  "a changeover's every wait and the drop's, through swap.wait: the same places (Ready)",
-	"material_orders.go:buildToolingEvacSteps":      "the tool change's leg: the Tooling done hold at staging, or at its source",
+	"material_orders.go:bringAndHold":               "the tool change's trip: the Tooling done hold at staging, or at its source",
 }
 
 func TestReleaseEnvelopeSendersAreCensused(t *testing.T) {
@@ -258,5 +268,92 @@ func TestStationWaitsNameAPurpose(t *testing.T) {
 	}
 	if calls == 0 {
 		t.Fatal("no stationWait calls found")
+	}
+}
+
+// countRuleCallers are the functions that ask the count rule for an outcome
+// (protocol.Stroke, protocol.Release): every stroke's and every release's
+// decision is one of these, so a draw recorded at them carries all of them.
+var countRuleCallers = map[string]string{
+	"wiring_counter_delta.go:heldForItsPart": "the walk: a share of another part than the cart's goes to the ledger, before the pile",
+	"wiring_counter_delta.go:holdHeldTick":   "the walk: a part no one style makes, its draw to the ledger",
+	"wiring_counter_delta.go:chargeOrHold":   "the produce seat's stroke, once per attempt",
+	"consume_stroke.go:chargeOrLogOnce":      "the consume seat's stroke, once per attempt",
+	"consume_stroke.go:cartOfThePart":        "a consume cart of the stroke's part, for a reader outside the stroke",
+	"release_commit.go:declaredFull":         "the produce finalize: what the RELEASE declares",
+}
+
+// countRuleSeatStep are the seat step's functions: the walk, the seat arms and
+// their writers, and the release's declaration. They read the rule's input and
+// outcome, never the seat or the claim's settings themselves, so nothing is
+// decided beside the rule. The inputs are read in count_rule_input.go.
+var countRuleSeatStep = []string{
+	"wiring_counter_delta.go:walkTick", "wiring_counter_delta.go:heldForItsPart", "wiring_counter_delta.go:holdHeldTick",
+	"wiring_counter_delta.go:fallThrough", "wiring_counter_delta.go:handleConsumeTick",
+	"wiring_counter_delta.go:handleProduceTick", "wiring_counter_delta.go:handleABFallthrough",
+	"wiring_counter_delta.go:applyHoldAndReplay", "wiring_counter_delta.go:chargeOrHold",
+	"wiring_counter_delta.go:chargeBound", "wiring_counter_delta.go:holdStroke",
+	"wiring_counter_delta.go:chargeStrict", "wiring_counter_delta.go:strictWrite",
+	"produce_hold.go:dropPileAndLogTick", "produce_hold.go:throwAway",
+	"consume_stroke.go:chargeOrLog", "consume_stroke.go:chargeOrLogOnce", "release_commit.go:declaredFull",
+}
+
+// countRuleFields are the seat's fields and the claim's counting settings: a
+// seat-step function reads none of them. A call of the same name is the
+// rule's own (protocol.CountSettings.StrictPack) and is not a read.
+var countRuleFields = map[string]bool{
+	"ActiveBinID": true, "HoldStopped": true, "PendingUOPDelta": true, "PendingUOPPayload": true,
+	"RemainingUOPCached": true, "LinesidePayloadCode": true, "LinesideSource": true,
+	"LinesidePayloadKnown": true, "UOPCapacity": true, "StrictPack": true, "HoldLimit": true, "PackTolerancePct": true,
+}
+
+// countRuleDeciders are the seat's readers and the deciders the rule replaced
+// or now answers for: a seat-step function names none of them.
+var countRuleDeciders = map[string]bool{
+	"PartRecorded": true, "carrierGone": true, "AllowedPayloads": true,
+	"StrictPackApplies": true, "CappedPack": true, "HoldCap": true, "PackTolerance": true,
+	"DeclaresFullAt": true, "ReleaseFullAt": true, "ReleaseShort": true,
+	"strictPackFor": true, "holdCap": true, "betweenBins": true, "holdIsOf": true, "claimTakes": true,
+	"recordedOtherPart": true, "cartOfThePart": true,
+}
+
+func TestCountRuleCallersAreCensused(t *testing.T) {
+	t.Parallel()
+	found := callSites(t, ".", regexp.MustCompile(`^(Stroke|Release)$`))
+	checkCensus(t, "count rule caller", found, countRuleCallers)
+}
+
+// TestCountRule_TheSeatStepDecidesOnlyThroughTheRule: the seat step takes a
+// stroke's and a release's outcome from the count rule. None of its functions
+// reads a seat field, a counting setting or a replaced decider; the inputs are
+// read in count_rule_input.go, once, so a draw can record what it was decided
+// on. Every listed function must still exist, so a rename cannot drop it.
+func TestCountRule_TheSeatStepDecidesOnlyThroughTheRule(t *testing.T) {
+	t.Parallel()
+	seen := map[string]bool{}
+	read := map[string][]string{}
+	called := map[*ast.Ident]bool{} // a call's name is visited after its call
+	funcBodies(t, ".", func(site string, n ast.Node) {
+		seen[site] = true
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
+				called[sel.Sel] = true
+			}
+		case *ast.Ident:
+			if countRuleDeciders[n.Name] || (countRuleFields[n.Name] && !called[n]) {
+				read[site] = append(read[site], n.Name)
+			}
+		}
+	})
+	for _, site := range countRuleSeatStep {
+		if !seen[site] {
+			t.Errorf("%s is not in the tree: take it off countRuleSeatStep, or name what replaced it", site)
+			continue
+		}
+		if names := read[site]; len(names) > 0 {
+			t.Errorf("%s reads %v: the seat step decides through the count rule (protocol.Stroke, protocol.Release); "+
+				"read the input in count_rule_input.go and switch on the outcome", site, names)
+		}
 	}
 }

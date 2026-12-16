@@ -23,8 +23,8 @@ import (
 )
 
 // produce_writers_effects_docker_test.go — every write the two produce writers
-// make, row by row: the produce tick's bind (ApplyBinUOPDelta's identity
-// binding) and produce finalize (RecordProducedBin, and
+// make, row by row: a produce stroke's bind (counted from a station's log,
+// CountedTx's identity binding) and produce finalize (RecordProducedBin, and
 // RecordProducedBinFromTemplate through it), each on a carrier a dispatched
 // order holds. The pins list the bin columns that changed (old and new), every
 // bin_uop_ledger row appended and every outbox message queued for the bin; a
@@ -63,7 +63,7 @@ func setupEffectsFixture(t *testing.T) *effectsFixture {
 	ann := service.EpochAnnounce{Topic: effectsTopic, CoreStation: "core.test"}
 	mani := service.NewBinManifestService(db, ann)
 	f := &effectsFixture{
-		db: db, mani: mani, svc: uop.NewInventoryDeltaService(db, mani, ann),
+		db: db, mani: mani, svc: uop.NewInventoryDeltaService(db, mani),
 		nodeID: seat.ID, declared: "PWDECL", sparse: "PWSPARSE",
 		names: map[string]string{},
 	}
@@ -275,14 +275,19 @@ func assertEffects(t *testing.T, name string, got, want []string) {
 	}
 }
 
-// TestProduceTickBind_EffectsOntoAHeldCarrier pins the produce tick's bind,
-// both arms, on carriers a dispatched order holds.
+// TestProduceTickBind_EffectsOntoAHeldCarrier pins a produce stroke's bind,
+// both arms, on carriers a dispatched order holds, the stroke counted from a
+// station's log (countedAt; the cart's landing is written before the effects
+// are read). The stroke itself is a row of the log, so the ledger holds only
+// the bind's row.
 func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 	t.Parallel()
 	f := setupEffectsFixture(t)
 	tick := func(binID int64, code string, delta int) func() error {
+		arm := countedAt(t, f.db, f.svc, binID, f.nodeID, "PW-SEAT")
 		return func() error {
-			return f.svc.ApplyBinUOPDelta(testStation, makeBinDelta(binID, code, delta, 1, protocol.ReasonProduceTick))
+			arm.stroke(effectStroke{protocol.ReasonProduceTick, code, delta})
+			return nil
 		}
 	}
 
@@ -299,8 +304,7 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: null -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "" -> "PWDECL"`,
 				`bins.uop_remaining: 0 -> 3`,
-				`ledger: {"actor":"","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"","sequence_id":1},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station_uid":"ALN_001"}`,
-				`ledger: {"actor":"","after_uop":3,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":3,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":3,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":""},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station_uid":"ALN_001"}`,
 			}},
 		{"first tick over a stale label at zero",
 			func() int64 { return f.heldBin(t, "PW-T-STALE", f.fitsID, "PWOLD", 0) },
@@ -309,8 +313,7 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: {"items":[{"part_number":"OLD-PN"}]} -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 0 -> 2`,
-				`ledger: {"actor":"","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station_uid":"ALN_001"}`,
-				`ledger: {"actor":"","after_uop":2,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":2,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":2,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"PWOLD"},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station_uid":"ALN_001"}`,
 			}},
 		{"rebind with inventory aboard",
 			func() int64 { return f.heldBin(t, "PW-T-REBIND", f.fitsID, "PWOLD", 480) },
@@ -320,8 +323,7 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: {"items":[{"part_number":"OLD-PN"}]} -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 480 -> 483`,
-				`ledger: {"actor":"","after_uop":480,"before_uop":480,"detail":null,"loader_id":null,"metadata":{"delta":3,"inventory_at_rebind":480,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
-				`ledger: {"actor":"","after_uop":483,"before_uop":480,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":3,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":3,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":480,"before_uop":480,"detail":null,"loader_id":null,"metadata":{"delta":3,"inventory_at_rebind":480,"old_payload":"PWOLD"},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
 			}},
 		{"rebind keeps the first anomaly stamp",
 			func() int64 {
@@ -334,8 +336,7 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: {"items":[{"part_number":"OLD-PN"}]} -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 40 -> 41`,
-				`ledger: {"actor":"","after_uop":40,"before_uop":40,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":40,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
-				`ledger: {"actor":"","after_uop":41,"before_uop":40,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":1,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":1,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":40,"before_uop":40,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":40,"old_payload":"PWOLD"},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
 			}},
 		{"first tick onto an undeclared carrier",
 			func() int64 { return f.heldBin(t, "PW-T-UNDECL", f.foreign, "", 0) },
@@ -345,8 +346,7 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "" -> "PWDECL"`,
 				`bins.undeclared_carrier_at: null -> "<now>"`,
 				`bins.uop_remaining: 0 -> 4`,
-				`ledger: {"actor":"","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":"","sequence_id":1},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station_uid":"ALN_001"}`,
-				`ledger: {"actor":"","after_uop":4,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":4,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":4,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":0,"before_uop":0,"detail":null,"loader_id":null,"metadata":{"old_payload":""},"node_id":null,"op":"payload_bound_first_delta","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:firstDeltaBind","station_uid":"ALN_001"}`,
 			}},
 		{"rebind keeps the first undeclared stamp",
 			func() int64 {
@@ -360,8 +360,7 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.manifest: {"items":[{"part_number":"OLD-PN"}]} -> {"items":[{"part_number":"PWDECL-PN-Z"},{"part_number":"PWDECL-PN-A"}]}`,
 				`bins.payload_code: "PWOLD" -> "PWDECL"`,
 				`bins.uop_remaining: 12 -> 13`,
-				`ledger: {"actor":"","after_uop":12,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":12,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
-				`ledger: {"actor":"","after_uop":13,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":1,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":1,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWDECL","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":12,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":12,"old_payload":"PWOLD"},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWDECL","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
 			}},
 		{"rebind clears a stale undeclared stamp",
 			func() int64 {
@@ -376,8 +375,7 @@ func TestProduceTickBind_EffectsOntoAHeldCarrier(t *testing.T) {
 				`bins.payload_code: "PWOLD" -> "PWSPARSE"`,
 				`bins.undeclared_carrier_at: "2026-02-03T04:05:06Z" -> null`,
 				`bins.uop_remaining: 12 -> 13`,
-				`ledger: {"actor":"","after_uop":12,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":12,"old_payload":"PWOLD","sequence_id":1},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWSPARSE","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
-				`ledger: {"actor":"","after_uop":13,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"bin_epoch":1,"delta":1,"healed":0,"reason":"produce_tick","sequence_id":1,"window_end":"<now>","window_start":"<now>","wire_delta":1,"wire_epoch":0},"node_id":"<node>","op":"bin_uop_delta","order_id":null,"payload_code":"PWSPARSE","reason":"produce_tick","source":"service/inventory_delta_service.go","station_uid":"ALN_001"}`,
+				`ledger: {"actor":"","after_uop":12,"before_uop":12,"detail":null,"loader_id":null,"metadata":{"delta":1,"inventory_at_rebind":12,"old_payload":"PWOLD"},"node_id":null,"op":"payload_rebound_with_inventory","order_id":null,"payload_code":"PWSPARSE","reason":"","source":"service/inventory_delta_service.go:reboundWithInventory","station_uid":"ALN_001"}`,
 			}},
 	}
 	for _, c := range cases {
@@ -403,7 +401,7 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 		{"finalize with a manifest over a labelled carrier",
 			func() int64 { return f.heldBin(t, "PW-F-MANI", f.fitsID, "PWOLD", 5) },
 			func(id int64) func() error {
-				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 40, fixedProducedAt, nil) }
+				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 40, fixedProducedAt, nil, nil) }
 			},
 			[]string{
 				`bins.delta_epoch: 1 -> 2`,
@@ -418,7 +416,7 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 		{"finalize with no produced_at takes server time",
 			func() int64 { return f.heldBin(t, "PW-F-NOW", f.fitsID, "", 0) },
 			func(id int64) func() error {
-				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 40, "", nil) }
+				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 40, "", nil, nil) }
 			},
 			[]string{
 				`bins.delta_epoch: 1 -> 2`,
@@ -435,7 +433,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 		{"finalize from the template at standard pack",
 			func() int64 { return f.heldBin(t, "PW-F-TPL", f.fitsID, "", 0) },
 			func(id int64) func() error {
-				return func() error { return f.mani.RecordProducedBinFromTemplate(id, f.declared, nil, fixedProducedAt, nil) }
+				return func() error {
+					return f.mani.RecordProducedBinFromTemplate(id, f.declared, nil, fixedProducedAt, nil, nil)
+				}
 			},
 			[]string{
 				`bins.delta_epoch: 1 -> 2`,
@@ -453,7 +453,7 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 			func() int64 { return f.heldBin(t, "PW-F-TPL7", f.fitsID, "PWOLD", 2) },
 			func(id int64) func() error {
 				return func() error {
-					return f.mani.RecordProducedBinFromTemplate(id, f.declared, &seven, fixedProducedAt, nil)
+					return f.mani.RecordProducedBinFromTemplate(id, f.declared, &seven, fixedProducedAt, nil, nil)
 				}
 			},
 			[]string{
@@ -473,7 +473,7 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				return id
 			},
 			func(id int64) func() error {
-				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 9, fixedProducedAt, nil) }
+				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 9, fixedProducedAt, nil, nil) }
 			},
 			[]string{
 				`bins.delta_epoch: 1 -> 2`,
@@ -488,7 +488,7 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 		{"finalize onto an undeclared carrier stamps it",
 			func() int64 { return f.heldBin(t, "PW-F-UNDECL2", f.foreign, "", 0) },
 			func(id int64) func() error {
-				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 9, fixedProducedAt, nil) }
+				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 9, fixedProducedAt, nil, nil) }
 			},
 			[]string{
 				`bins.delta_epoch: 1 -> 2`,
@@ -510,7 +510,9 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				return id
 			},
 			func(id int64) func() error {
-				return func() error { return f.mani.RecordProducedBinFromTemplate(id, f.sparse, nil, fixedProducedAt, nil) }
+				return func() error {
+					return f.mani.RecordProducedBinFromTemplate(id, f.sparse, nil, fixedProducedAt, nil, nil)
+				}
 			},
 			[]string{
 				`bins.delta_epoch: 1 -> 2`,
@@ -530,7 +532,7 @@ func TestProduceFinalize_EffectsOntoAHeldCarrier(t *testing.T) {
 				return id
 			},
 			func(id int64) func() error {
-				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 11, fixedProducedAt, nil) }
+				return func() error { return f.mani.RecordProducedBin(id, manifest, f.declared, 11, fixedProducedAt, nil, nil) }
 			},
 			[]string{
 				`bins.delta_epoch: 1 -> 2`,

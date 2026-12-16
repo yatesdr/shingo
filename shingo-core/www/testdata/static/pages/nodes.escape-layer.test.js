@@ -52,17 +52,8 @@ function page(data) {
             mk('button', { type: 'button', class: 'btn', 'data-action': 'closeNgrpModal' }, ['Cancel']),
         ]),
     ]);
-    // The Add lane modal beside it, as nodes.html draws it (no backdrop close).
-    const lane = mk('div', { id: 'lane-modal', class: 'modal-overlay' }, [
-        mk('div', { class: 'modal' }, [
-            mk('input', { type: 'text', id: 'lane-name', class: 'form-input' }),
-            mk('div', { id: 'lane-name-error', class: 'form-error' }),
-            mk('div', { id: 'lane-form-error', class: 'form-error' }),
-        ]),
-    ]);
     d.body.appendChild(opener);
     d.body.appendChild(modal);
-    d.body.appendChild(lane);
     r.load('/static/pages/nodes-supermarket.js');
     const layer = r.load('/static/shared/layer.js');
     const ev = (type, extra) => new Event(type, Object.assign({ bubbles: true, cancelable: true }, extra || {}));

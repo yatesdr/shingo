@@ -1,11 +1,13 @@
 package plan
 
 import (
+	"errors"
 	"fmt"
 
 	"shingo/protocol"
 	"shingocore/dispatch/binresolver"
 	"shingocore/domain"
+	"shingocore/kanban"
 	"shingocore/store/nodes"
 )
 
@@ -18,7 +20,9 @@ import (
 //	each source in rank order, while short of the type (one hop, no ledger:
 //	  two kanbans sharing a source both see its count)
 //	nothing: the push parks named at the kanban as a full group does, visible,
-//	  re-asked every pass, and its cause names the family
+//	  re-asked every pass, and its cause names the family, or says the kanban
+//	  is not in use when its switch is off (PushChoice.NotInUse), or cannot be
+//	  resolved when its door or a slot at it could not be read (no RoomOnly)
 //
 // A cart from outside the loop answers no door here and keeps the cap; a
 // person's named drop does not come here (dispatch.WindowPushShaped). The
@@ -34,10 +38,13 @@ type PushDB interface {
 	ReadKanbanDoor(kanbanID, binTypeID int64, source string, self int64) (*nodes.KanbanDoor, error)
 }
 
-// PushRefusals is a pass's memo of the (group, type) resolves that found no slot,
+// PushRefusals is a pass's memo of the (group, type) resolves that took nothing,
 // shared by every push asked in it: a refusal for one type says nothing about
-// another's. Nil asks every time.
-type PushRefusals map[PushRefusal]bool
+// another's. The value is nil for a resolve that found no slot, and its error for
+// one that did not answer (unanswered), so a later push is told the same. Nil asks
+// every time.
+// PIN: TestChoosePush_ASlotReadThatFailsIsNotRoom
+type PushRefusals map[PushRefusal]error
 
 // PushRefusal keys the memo: the group a resolve was asked of, and the type.
 type PushRefusal struct {
@@ -74,10 +81,23 @@ type PushChoice struct {
 	// Err says why nothing took it: the capacity sentence a parked store reads.
 	Err error
 	// RoomOnly says the push parks because no slot admits it, as a full group
-	// does, not at a level: a loop cart is not refused at its level.
+	// does, not at a level: a loop cart is not refused at its level. A push with
+	// no slot and no RoomOnly is one whose door, or a slot at it, could not be
+	// resolved (slotInLine's unanswered), and the park (dispatch.PushParkBlock)
+	// and the cancel-return's refusal (engine's cancelledPushRefusal) say so,
+	// not that it has no slot.
+	// PIN: TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo (engine)
+	// PIN: TestChoosePush_ASlotReadThatFailsIsNotRoom
 	RoomOnly bool
 	// Family is the cart's family, named by the park.
 	Family string
+	// NotInUse says the kanban the push names is switched off (its group's
+	// In use), so its own slots took nothing (slotInLine): the park
+	// (dispatch.PushParkBlock) and the cancel-return's refusal (engine's
+	// cancelledPushRefusal) say so instead of a slot rule.
+	// PIN: TestKanbanPin_ALoopPushToAKanbanNotInUseWaits (engine)
+	// PIN: TestKanbanPin_ACancelReturnToAKanbanNotInUseSaysSo (engine)
+	NotInUse bool
 }
 
 // ChoosePush answers one push; see the file's head. A failed read parks the push
@@ -97,12 +117,16 @@ func (p *Planner) ChoosePush(ask PushAsk) PushChoice {
 	if door == nil {
 		return PushChoice{}
 	}
+	var unread error // the first line whose resolve did not answer
 	take := func(l *nodes.DoorLine, loop bool, why string) (PushChoice, bool) {
 		if l.FreeSlots == 0 {
 			return PushChoice{}, false
 		}
-		slot := p.slotInLine(l, ask, *typeID, loop)
+		slot, err := p.slotInLine(l, ask, *typeID, loop)
 		if slot == nil {
+			if unread == nil {
+				unread = err
+			}
 			return PushChoice{}, false
 		}
 		return PushChoice{Applies: true, Slot: slot, Into: l.Group, Why: why}, true
@@ -119,31 +143,50 @@ func (p *Planner) ChoosePush(ask PushAsk) PushChoice {
 			return c
 		}
 	}
+	// A LINE THAT DID NOT ANSWER IS NOT ROOM: nothing took the cart, and what that
+	// line has was not learned, so the push parks as one whose door went unread.
+	if unread != nil {
+		p.debug("plan: a slot at %s's door could not be resolved (%v) — the push parks", door.Kanban.Group.Name, unread)
+		return PushChoice{Applies: true, Err: fmt.Errorf("a slot at %s's door could not be resolved: %w", door.Kanban.Group.Name, unread)}
+	}
 	p.debug("plan: no slot admits a %s from %s — it parks named at %s", state, ask.Source, door.Kanban.Group.Name)
-	return PushChoice{Applies: true, Err: fmt.Errorf("no slot of %s admits a cart of %s", door.Kanban.Group.Name, door.Family), RoomOnly: true, Family: door.Family}
+	return PushChoice{Applies: true, Err: fmt.Errorf("no slot of %s admits a cart of %s", door.Kanban.Group.Name, door.Family), RoomOnly: true, Family: door.Family,
+		NotInUse: !door.Kanban.Group.Enabled}
 }
 
 // slotInLine is the free slot of one line's group, nil for none: the group's own
 // resolve over one read of its children, with the line in hand for its cap. A slot
 // that would take a stranger's paper is none here: intake has no order row to take
-// it with, and a parked push is asked again.
-func (p *Planner) slotInLine(l *nodes.DoorLine, ask PushAsk, typeID int64, loop bool) *nodes.Node {
+// it with, and a parked push is asked again. With none, the error is the resolve's
+// when it did not answer (unanswered), nil when it found no room.
+func (p *Planner) slotInLine(l *nodes.DoorLine, ask PushAsk, typeID int64, loop bool) (*nodes.Node, error) {
 	key := PushRefusal{Target: l.Group.ID, Type: typeID}
-	if ask.Refused[key] {
-		return nil
+	if unread, refused := ask.Refused[key]; refused {
+		return nil, unread
 	}
 	if !l.Group.Enabled || l.Group.NodeTypeCode != protocol.NodeClassNGRP {
-		return nil
+		return nil, nil
 	}
 	choice, err := p.overGroup(l.Group, l).ChooseDrop(l.Group, DropNeed{Stated: ask.Stated, Asker: ask.Asker, Loop: loop, direct: true})
 	if err != nil || choice.Take != nil || choice.Slot == nil {
+		unread := unanswered(err)
 		if ask.Refused != nil {
-			ask.Refused[key] = true
+			ask.Refused[key] = unread
 		}
 		p.debug("plan: %s has no slot for the push (%v)", l.Group.Name, err)
+		return nil, unread
+	}
+	return choice.Slot, nil
+}
+
+// unanswered is a resolve's error when it says nothing about room: a read that
+// failed, or any refusal that is neither the no-room shape (CapacityShape) nor the
+// level's (kanban.ErrAtLevel). Nil for those two and for no error.
+func unanswered(err error) error {
+	if err == nil || CapacityShape(err) != "" || errors.Is(err, kanban.ErrAtLevel) {
 		return nil
 	}
-	return choice.Slot
+	return err
 }
 
 // overGroup is the planner reading one group through one read of its children, when

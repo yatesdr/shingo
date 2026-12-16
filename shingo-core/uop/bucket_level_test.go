@@ -23,7 +23,7 @@ const (
 )
 
 func levelService(db *store.DB) *uop.InventoryDeltaService {
-	return uop.NewInventoryDeltaService(db, service.NewBinManifestService(db, service.EpochAnnounce{}), service.EpochAnnounce{})
+	return uop.NewInventoryDeltaService(db, service.NewBinManifestService(db, service.EpochAnnounce{}))
 }
 
 // pileRow reads Core's mirror row for one (node, payload, state): its qty and
@@ -239,3 +239,90 @@ func TestBucketLevel_RefusesWhatItCannotPlace(t *testing.T) {
 		t.Errorf("refused levels left %d dedup row(s), want 0", n)
 	}
 }
+
+// TestBucketLevel_TwoEdgeStreamsOnOneCoreName: Core keys a pile's seq
+// scope by core_node_name, so two Edge node ids sharing one core name, each
+// numbering its own seq stream, land on one Core high-water row. A lower seq
+// with a later window is the restored-Edge shape, so the second stream's levels
+// apply and re-anchor the row, and the row is whichever level arrived last: the
+// right row either way, the Edge's level being the sum over every local node
+// carrying the core name.
+func TestBucketLevel_TwoEdgeStreamsOnOneCoreName(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	svc := levelService(db)
+	nodeName := sd.StorageNode.Name
+	t0 := time.Now().UTC().Add(-time.Hour)
+	level := func(seq int64, qty int, at time.Duration) *protocol.LinesideBucketLevel {
+		l := makeBucketLevel(nodeName, "PART-G", active, qty, 0, seq)
+		l.WindowEnd = t0.Add(at)
+		return l
+	}
+
+	// Stream A (Edge node 34) has flushed five times.
+	for seq := int64(1); seq <= 5; seq++ {
+		testutil.MustNoErr(t, svc.ApplyLinesideBucketLevel(testStation,
+			level(seq, int(10*seq), time.Duration(seq)*time.Minute)), "stream A")
+	}
+	// Stream B (Edge node 45, same core name) starts at seq 1, later windows.
+	for seq := int64(1); seq <= 3; seq++ {
+		testutil.MustNoErr(t, svc.ApplyLinesideBucketLevel(testStation,
+			level(seq, int(7*seq), time.Duration(10+seq)*time.Minute)), "stream B")
+	}
+	if qty, _, _ := pileRow(t, db, nodeName, "PART-G", active); qty != 21 {
+		t.Errorf("pile qty = %d, want 21 (stream B's last level)", qty)
+	}
+	// Stream A's next level is above the re-anchored seq, so it applies too.
+	testutil.MustNoErr(t, svc.ApplyLinesideBucketLevel(testStation, level(6, 60, 20*time.Minute)), "stream A seq 6")
+	if qty, _, _ := pileRow(t, db, nodeName, "PART-G", active); qty != 60 {
+		t.Errorf("pile qty = %d, want 60 (stream A's seq 6)", qty)
+	}
+}
+
+// A pile carries no net: a level replaces the row. A lost middle level costs
+// nothing, because the next level is the row as it stands.
+func TestBucketLevel_LostMiddleLevelCostsNothing(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	svc := levelService(db)
+	node := sd.StorageNode.Name
+
+	testutil.MustNoErr(t, svc.ApplyLinesideBucketLevel(testStation, makeBucketLevel(node, "PART-N", active, 10, 0, 1)), "seq 1")
+	// seq 2 (15) is lost.
+	testutil.MustNoErr(t, svc.ApplyLinesideBucketLevel(testStation, makeBucketLevel(node, "PART-N", active, 13, 2, 3)), "seq 3")
+	if qty, _, ok := pileRow(t, db, node, "PART-N", active); !ok || qty != 13 {
+		t.Errorf("pile qty = %d (exists %v), want 13", qty, ok)
+	}
+}
+
+// TestBucketLevel_CoreStatementsPerLevel counts Core's statements per pile
+// level on the steady-state path (the dedup row exists; a capture's level) at
+// pgx's tracer, BEGIN and COMMIT included (store/query_count.go): 5, the node
+// lookup outside the tx, begin, the dedup UPSERT, the pile UPSERT, commit. One
+// with Drained adds the drain-ledger INSERT, which the capture measured here
+// does not.
+func TestBucketLevel_CoreStatementsPerLevel(t *testing.T) {
+	t.Parallel()
+	_, cfg := testdb.OpenWithConfig(t)
+	cdb, counter, err := store.OpenCounting(cfg)
+	testutil.MustNoErr(t, err, "open counting db")
+	t.Cleanup(func() { cdb.Close() })
+	sd := testdb.SetupStandardData(t, cdb)
+	svc := levelService(cdb)
+
+	nodeName := sd.StorageNode.Name
+	testutil.MustNoErr(t, svc.ApplyLinesideBucketLevel(testStation,
+		makeBucketLevel(nodeName, "PART-C", active, 5, 0, 1)), "level seq 1")
+	counter.Reset()
+	testutil.MustNoErr(t, svc.ApplyLinesideBucketLevel(testStation,
+		makeBucketLevel(nodeName, "PART-C", active, 10, 0, 2)), "level seq 2")
+	if got := counter.Count(); got != wantBucketLevelStatements {
+		t.Errorf("pile level: %d statements, want %d", got, wantBucketLevelStatements)
+	}
+}
+
+// wantBucketLevelStatements is the measured budget of a pile level
+// (TestBucketLevel_CoreStatementsPerLevel).
+const wantBucketLevelStatements = 5

@@ -372,8 +372,9 @@ type swapLeg struct {
 	// it takes the old bin away, a changeover's evac. Declared by the type's arm,
 	// never read off the steps: a 1-Robot Swap's one order and rule 8's direct
 	// trip both lift the old bin and then set the new one down, and a changeover
-	// gives them opposite slots (the release reads the evac slot as the
-	// changeover cart, release_load.go).
+	// gives them opposite slots (a drop's release and advanceEvacDropOnPickup
+	// read the evac slot; the release's count and G9 read the steps,
+	// liftsCartAt in release_load.go).
 	brings bool
 	steps  []protocol.ComplexOrderStep
 	// carriesLeaving: the order this leg opens names the leaving style's part,
@@ -439,8 +440,9 @@ type swapAsk struct {
 //	                       (buildPressIndexPerPositionSwap)
 //
 // A 1-Robot or 2-Robot Swap with no place for the new bin, or a 1-Robot Swap
-// with neither staging, is the direct trip (directTrip). A tool change at the
-// node replaces the pair (applyToolingChangeover). Any other type is refused,
+// with neither staging, is the direct trip (directTrip). The planner never
+// asks it for a position the tool change clears: it builds the tool change's
+// trip there (planClearingAction). Any other type is refused,
 // naming it (cannotPlanError, Field SwapMode), never planned as another type's;
 // a missing field is refused naming the field and the side (lacking).
 func swapAt(from, to *processes.NodeClaim, ask swapAsk) (positionSwap, error) {
@@ -647,42 +649,82 @@ func buildPressIndexPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, ask
 	return swap{from: fromClaim, to: toClaim, wait: ask.wait}.trip(false, true), nil
 }
 
-// buildToolingEvacSteps is a tool change's one leg at a marked position: take
-// the carrier that blocks the tool off the line at START, put the replacement
-// where it waits, and deliver it when the operator says the tool is done.
+// toolChangeTrip is a tool change's trip at one marked position, made of two
+// parts: takeOut, the old cart off the line, and bringAndHold, the new cart
+// fetched and held for Tooling done. One robot makes both in one order
+// (buildToolingEvacSteps); a choreography in which a second robot brings the
+// new cart would issue the two parts as two orders.
+type toolChangeTrip struct {
+	position string
+	// from and to are the position's claims: synthesized for a press position
+	// (domain.SynthesizePositionClaim), the claims standing on it otherwise.
+	from, to *processes.NodeClaim
+	// holdAt is where the new cart waits for Tooling done (toolChangeHoldAt),
+	// "" for its source.
+	holdAt string
+	// onDeckEmpty flags takeOut's lift as an empty: a produce Sequential pair's
+	// parked side holds an on-deck empty, as swap.trip's flag says.
+	onDeckEmpty bool
+}
+
+// takeOut lifts the cart that blocks the tool and takes it wherever this
+// cell's bins ordinarily go: the leaving claim's outbound destination.
 //
-//	pickup(position)      lift the carrier that blocks the tool
-//	dropoff(outbound)     get it off the line: the outgoing claim's outbound
+//	pickup(position)    lift the carrier that blocks the tool
+//	dropoff(outbound)   get it off the line
+func (c toolChangeTrip) takeOut() []protocol.ComplexOrderStep {
+	return []protocol.ComplexOrderStep{
+		{Action: "pickup", Node: c.position, Empty: c.onDeckEmpty},
+		buildStep("dropoff", c.from.OutboundDestination),
+	}
+}
+
+// bringAndHold fetches the entering style's cart (refillPickup), holds it for
+// Tooling done, and sets it down on the position.
+//
 //	pickup(inboundSource) fetch the incoming style's carrier
-//	wait(staging)         the Tooling done gate, AT inbound staging
+//	wait(holdAt)          the Tooling done gate, at inbound staging
 //	dropoff(position)     deliver on release
 //
-// The robot waits at inbound staging holding the carrier, out of the cell: a
-// tool change can take a shift, and a robot idling on the line apron blocks
-// the millwrights' access. With no staging picked the new bin waits at its
-// source (toolChangeHoldAt). Every line mode takes this shape
-// (toolingPositionAction); the claims let its refill use refillPickup.
-func buildToolingEvacSteps(position, outbound string, fromClaim, toClaim *processes.NodeClaim, staging string) []protocol.ComplexOrderStep {
-	refill := refillPickup(fromClaim, toClaim)
-	if staging == "" && refill.Node != "" {
-		// Held at its source (toolChangeHoldAt): the robot waits under the
-		// incoming bin where it sits and lifts it on the release, the
-		// No-staging shape (a wait, then the pickup at the same node).
+// The robot waits at the staging holding the carrier, out of the cell: a tool
+// change can take a shift, and a robot idling on the line apron blocks the
+// millwrights' access. Held at its source, the robot waits under the cart
+// where it sits and lifts it on the release (the No-staging shape: a wait,
+// then the pickup at the same node).
+func (c toolChangeTrip) bringAndHold() []protocol.ComplexOrderStep {
+	refill := refillPickup(c.from, c.to)
+	if c.holdAt == "" {
 		return []protocol.ComplexOrderStep{
-			{Action: "pickup", Node: position},
-			buildStep("dropoff", outbound),
 			stationWait(refill.Node, release.PurposeToolingDone),
 			refill,
-			{Action: "dropoff", Node: position},
+			{Action: "dropoff", Node: c.position},
 		}
 	}
 	return []protocol.ComplexOrderStep{
-		{Action: "pickup", Node: position},
-		buildStep("dropoff", outbound),
 		refill,
-		stationWait(staging, release.PurposeToolingDone),
-		{Action: "dropoff", Node: position},
+		stationWait(c.holdAt, release.PurposeToolingDone),
+		{Action: "dropoff", Node: c.position},
 	}
+}
+
+// needs is what the trip cannot be built without, its own fields and none of
+// the swap type's: where the old cart goes, and a place to hold the new one (a
+// staging, a kept spot, or a named source to wait at).
+func (c toolChangeTrip) needs() error {
+	switch {
+	case c.from.OutboundDestination == "":
+		return lacking(flowspec.SideFrom, flowspec.OutboundDestination)
+	case c.holdAt == "" && refillPickup(c.from, c.to).Node == "":
+		return lacking(flowspec.SideTo, flowspec.InboundSource)
+	}
+	return nil
+}
+
+// buildToolingEvacSteps is the tool change's trip as one robot makes it, in
+// one order: the take-out, then the bring-and-hold. Every line mode's marked
+// position takes this shape (planClearingAction), once needs passes.
+func buildToolingEvacSteps(c toolChangeTrip) []protocol.ComplexOrderStep {
+	return append(c.takeOut(), c.bringAndHold()...)
 }
 
 // buildSequentialPerPositionSwap builds one position's swap for a Sequential

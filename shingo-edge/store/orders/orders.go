@@ -6,8 +6,10 @@ package orders
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +25,13 @@ import (
 // and ResentCancel.
 type Execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// Querier is the database or a transaction, for a reader that can run inside
+// a caller's transaction (the counted poll's).
+type Querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
 }
 
 // Order and History are the edge-order types, declared in shingoedge/domain
@@ -223,6 +232,7 @@ func scanOrders(rows *sql.Rows) ([]Order, error) {
 		readWant(&o, want)
 		o.StagedAt = helpers.ScanTimePtr(stagedAt)
 		o.ReleaseSent = o.Status == protocol.StatusStaged && release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent)
+		o.ReleaseUnsettled = o.ReleaseSent && release.Unsettled(o.ReleaseIntent)
 		applyCancelIntent(&o)
 		o.LaneHeld = laneHeld == 1
 		o.StationWait = nullInt(stationWait)
@@ -274,6 +284,7 @@ func scanOrder(o *Order, scanner interface{ Scan(...any) error }) error {
 	readWant(o, want)
 	o.StagedAt = helpers.ScanTimePtr(stagedAt)
 	o.ReleaseSent = o.Status == protocol.StatusStaged && release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent)
+	o.ReleaseUnsettled = o.ReleaseSent && release.Unsettled(o.ReleaseIntent)
 	applyCancelIntent(o)
 	o.LaneHeld = laneHeld == 1
 	o.StationWait = nullInt(stationWait)
@@ -681,19 +692,39 @@ func applyFaultClock(o *Order, since, deadline, ref sql.NullString) {
 	}
 }
 
-// LinkSiblings sets a bidirectional sibling pointer between two orders
-// in a two-robot swap pair. Idempotent: re-linking the same pair is a
-// no-op. Either order can later be looked up by following its
-// SiblingOrderID; both halves see each other.
+// LinkSiblings sets a bidirectional sibling pointer between the two orders of
+// a pair, so either half finds the other by its SiblingOrderID: a two-robot
+// swap's, and a sequential line's Order A and its backfill B. Both halves are
+// written in one transaction, and each UPDATE must touch exactly one row: an
+// order that is not there refuses the link and nothing is written. Re-linking
+// the same pair succeeds (SQLite counts a matched row as changed); linking an
+// order to itself writes nothing and succeeds. It opens its own transaction on
+// db, so no caller may hold one: the store is one connection (store.Open), and
+// a transaction already open on it would leave this Begin waiting for ever.
+// PIN: TestLinkOrderSiblings_AMissingOrderRefusesTheLink, TestLinkOrderSiblings_RelinkingThePairSucceeds
 func LinkSiblings(db *sql.DB, orderA, orderB int64) error {
 	if orderA == orderB {
 		return nil
 	}
-	if _, err := db.Exec(`UPDATE orders SET sibling_order_id=?, updated_at=datetime('now') WHERE id=?`, orderB, orderA); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
 		return err
 	}
-	_, err := db.Exec(`UPDATE orders SET sibling_order_id=?, updated_at=datetime('now') WHERE id=?`, orderA, orderB)
-	return err
+	defer func() { _ = tx.Rollback() }()
+	for _, half := range [][2]int64{{orderA, orderB}, {orderB, orderA}} {
+		res, err := tx.Exec(`UPDATE orders SET sibling_order_id=?, updated_at=datetime('now') WHERE id=?`, half[1], half[0])
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("link orders %d and %d as siblings: order %d matched %d rows, want 1", orderA, orderB, half[0], n)
+		}
+	}
+	return tx.Commit()
 }
 
 // ClearSibling unidirectionally nulls the sibling pointer on one order. Tests
@@ -705,10 +736,16 @@ func ClearSibling(db *sql.DB, orderID int64) error {
 	return err
 }
 
-// InsertHistory writes one order_history row.
+// InsertHistory writes one order_history row, stamped on the engine's clock
+// (clock.Now, to the second, as datetime('now') wrote it): the clock the
+// ledger's rows and the seat's identity are stamped on, so a delivery's time
+// compares with them, and the server's now the board's wait clock counts from
+// (shared/clock.js serverNow). The column's datetime('now') default is the
+// wall's, which a sim clock runs away from.
+// PIN: TestOrders_HistoryIsOnTheEnginesClock
 func InsertHistory(db *sql.DB, orderID int64, oldStatus, newStatus, detail string) error {
-	_, err := db.Exec(`INSERT INTO order_history (order_id, old_status, new_status, detail) VALUES (?, ?, ?, ?)`,
-		orderID, oldStatus, newStatus, detail)
+	_, err := db.Exec(`INSERT INTO order_history (order_id, old_status, new_status, detail, created_at) VALUES (?, ?, ?, ?, ?)`,
+		orderID, oldStatus, newStatus, detail, clock.Now().UTC().Format(helpers.TimeLayout))
 	return err
 }
 
@@ -784,6 +821,70 @@ func LatestHistoryTimesForStatus(db *sql.DB, orderIDs []int64, status string) (m
 		if t := helpers.ScanTime(at); !t.IsZero() {
 			out[id] = t
 		}
+	}
+	return out, rows.Err()
+}
+
+// LastDeliveryOfBin is the order of process node processNodeID's that last
+// delivered bin binID (orders.bin_id, the bin Core named at the delivery), and
+// where in the history: the id of its first history row into delivered, else
+// into confirmed (Core's word may move an order past delivered with no
+// delivered row; the confirm is then no earlier than the delivery). found is
+// false when no order of the node carrying the bin has reached either. One
+// statement, narrowed by the node's index (idx_orders_process_node_id), not a
+// scan of every order the Edge keeps: an order delivering here under another
+// node's id is not found. It says nothing of where the order left the bin;
+// the caller asks.
+func LastDeliveryOfBin(db *sql.DB, processNodeID, binID int64) (orderID, historyID int64, found bool, err error) {
+	err = db.QueryRow(`SELECT o.id, MIN(h.id) FROM orders o
+		JOIN order_history h ON h.order_id = o.id AND h.new_status IN (?, ?)
+		WHERE o.process_node_id = ? AND o.bin_id = ?
+		GROUP BY o.id ORDER BY MIN(h.id) DESC LIMIT 1`,
+		string(protocol.StatusDelivered), string(protocol.StatusConfirmed), processNodeID, binID).Scan(&orderID, &historyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, false, nil
+	}
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("the last delivery of bin %d at process node %d: %w", binID, processNodeID, err)
+	}
+	return orderID, historyID, true, nil
+}
+
+// NodeMove is an order of a process node's that moved (MovedSince), with the
+// ids of its first history rows into a moving status (Moved: in_transit,
+// staged, delivered or confirmed) and into delivered or confirmed (Done, 0 for
+// none).
+type NodeMove struct {
+	OrderID, Moved, Done int64
+}
+
+// MovedSince is each order of process node processNodeID's but exceptOrderID
+// with a history row into a moving status after history row afterID
+// (NodeMove), by order id. One statement: the history rows after afterID by
+// their key, then each order's first rows by idx_order_history_order_id.
+func MovedSince(db *sql.DB, processNodeID, afterID, exceptOrderID int64) ([]NodeMove, error) {
+	moving := []any{string(protocol.StatusInTransit), string(protocol.StatusStaged),
+		string(protocol.StatusDelivered), string(protocol.StatusConfirmed)}
+	args := slices.Concat(moving, []any{string(protocol.StatusDelivered), string(protocol.StatusConfirmed),
+		processNodeID, exceptOrderID, afterID}, moving)
+	rows, err := db.Query(`SELECT o.id,
+		(SELECT MIN(x.id) FROM order_history x WHERE x.order_id = o.id AND x.new_status IN (?, ?, ?, ?)),
+		COALESCE((SELECT MIN(x.id) FROM order_history x WHERE x.order_id = o.id AND x.new_status IN (?, ?)), 0)
+		FROM orders o
+		WHERE o.process_node_id = ? AND o.id <> ? AND o.id IN (
+			SELECT h.order_id FROM order_history h WHERE h.id > ? AND h.new_status IN (?, ?, ?, ?))
+		ORDER BY o.id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("the orders of process node %d moved since history row %d: %w", processNodeID, afterID, err)
+	}
+	defer rows.Close()
+	var out []NodeMove
+	for rows.Next() {
+		var m NodeMove
+		if err := rows.Scan(&m.OrderID, &m.Moved, &m.Done); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
 	}
 	return out, rows.Err()
 }
@@ -911,7 +1012,7 @@ var placingAtSQL = `SELECT a.value, COALESCE(MAX(CASE
 // carrier is already coming to). One statement and one snapshot for the whole
 // set; see placingAtSQL for how each row is read. Every asked node has an
 // entry; no nodes asks nothing.
-func PlacingAt(db *sql.DB, nodes ...string) (map[string]Placing, error) {
+func PlacingAt(db Querier, nodes ...string) (map[string]Placing, error) {
 	if len(nodes) == 0 {
 		return nil, nil
 	}
@@ -1224,15 +1325,31 @@ func SetReleaseIntent(db *sql.DB, id int64, intent string) error {
 	return err
 }
 
-// MarkReleaseIntentSent stamps the intent's sent_at, through ex: the
-// transaction the release's outbox row is written in. An order with no
-// intent is left alone.
+// MarkReleaseIntentSent stamps the intent's sent_at and the release's envelope
+// id (release.Intent.Env), through ex: the transaction the release's outbox row
+// is written in. A new release is not one Core holds, so unsettled comes off.
+// An order with no intent is left alone.
 func MarkReleaseIntentSent(ex interface {
 	Exec(query string, args ...any) (sql.Result, error)
-}, id int64, at string) error {
-	_, err := ex.Exec(`UPDATE orders SET release_intent = json_set(release_intent, '$.sent_at', ?)
-		WHERE id = ? AND release_intent <> ''`, at, id)
+}, id int64, at, env string) error {
+	_, err := ex.Exec(`UPDATE orders SET release_intent =
+			json_remove(json_set(release_intent, '$.sent_at', ?, '$.env', ?), '$.unsettled')
+		WHERE id = ? AND release_intent <> ''`, at, env, id)
 	return err
+}
+
+// MarkReleaseIntentUnsettled marks the sent release whose sent_at is sentAt
+// as one Core holds while it settles (release.Intent.Unsettled). It reports
+// whether the row still held that release.
+func MarkReleaseIntentUnsettled(db *sql.DB, id int64, sentAt string) (bool, error) {
+	res, err := db.Exec(`UPDATE orders SET release_intent = json_set(release_intent, '$.unsettled', json('true')),
+			updated_at = datetime('now')
+		WHERE id = ? AND release_intent <> '' AND json_extract(release_intent, '$.sent_at') = ?`, id, sentAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // SetReleaseHeld writes the sentence the board's chip shows for an order's

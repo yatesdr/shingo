@@ -3,7 +3,8 @@
 import { esc } from '/static/shared/esc.js';
 import { countBracketed, countOfSaid, countReading, countSaid, typedNote } from '/static/shared/count-words.js';
 import { ratioFor } from './operator-board-model.js';
-import { postAction } from './operator-util.js';
+import { postAction, STATION_TOASTS } from './operator-util.js';
+import { toast } from '/static/shared/notice.js';
 import { getView, getSelectedNodeID, findNodeByID } from './operator-state.js';
 import { openKeypad } from './operator-keypad.js';
 
@@ -41,15 +42,19 @@ export function isReleasePromptOpen() {
     return releasePromptState !== null;
 }
 
-function allowedPayloadsForEntry(entry) {
-    if (!entry) return [];
-    const claim = entry.active_claim;
-    if (!claim) return [];
-    if (claim.allowed_payload_codes && claim.allowed_payload_codes.length > 0) {
-        return claim.allowed_payload_codes.slice();
+// releaseOfferOf is the offer the server decided for the release a button
+// opens (release.OfferFor, through service.ReleaseOffers), by the key the
+// button carries: "purpose:<purpose>" for a changeover RELEASE, "pair" for
+// the pair released as one, an order ID for a leg's own. null when the view
+// carries none.
+function releaseOfferOf(entry, key) {
+    if (!entry || !key) return null;
+    if (key.startsWith('purpose:')) {
+        const purpose = key.slice('purpose:'.length);
+        const rp = (entry.release_purposes || []).find(p => p.purpose === purpose);
+        return (rp && rp.offer) || null;
     }
-    if (claim.payload_code) return [claim.payload_code];
-    return [];
+    return (entry.release_offers || {})[key] || null;
 }
 
 // calledBy is the station name, trimmed. A whitespace-only station name (a
@@ -63,9 +68,9 @@ function calledByFromView() {
     return stationName || 'operator';
 }
 
-// capture_lineside with nothing pulled — the body a consume release at zero
-// with no payload chips posts: the disposition names what was pulled to
-// lineside, and the answer is "nothing". A produce release posts releaseBody
+// releasedNothingBody is RELEASE EMPTY's body, capture_lineside with nothing
+// pulled: the disposition names what was pulled to lineside, and the answer
+// is "nothing", so the cart goes back at 0. RELEASE posts releaseBody
 // instead.
 function releasedNothingBody(calledBy) {
     return {
@@ -76,8 +81,9 @@ function releasedNothingBody(calledBy) {
     };
 }
 
-// releaseBody is a produce release's body: no disposition, which Core reads as
-// "no manifest action", so the carrier's contents are left alone. It declares
+// releaseBody is RELEASE's body (a produce release's, and a changeover's that
+// ships no count): no disposition, which Core reads as "no manifest action",
+// so the carrier's contents are left alone. It declares
 // nothing either: whether the bin is booked full is the engine's, at the
 // finalize (declaredFull, from the claim's pack tolerance), as the tile's
 // RELEASE / RELEASE SHORT reads it. An empty capture_lineside here would be
@@ -87,51 +93,35 @@ function releaseBody(calledBy) {
     return { called_by: calledBy };
 }
 
-// ── A RELEASE WITH ONE OUTCOME DOES NOT ASK ─────────────────────────────
-// singleOutcomeReleaseBody returns the body a prompt with a single actionable
-// button would post, so RELEASE does not ask the operator to tap again, or
-// null when the modal holds a real choice. The prompt collects a disposition,
-// and two shapes have none:
-//   produce role           the engine discards the disposition for produce, so
-//                          RELEASE posts releaseBody and the prompt (consume
-//                          framing throughout) does not open. RELEASE SHORT's
-//                          own screen (offersReleaseFull) is checked first.
-//   consume, no payloads,  no chip grid, and the PARTIAL and UNDER COUNT arms
-//   remaining_uop == 0     need remaining_uop > 0: RELEASE EMPTY + CANCEL.
-// remaining_uop > 0 renders the choice between PULL PARTS, RELEASE PARTIAL and
-// BIN EMPTY (UNDER COUNT). Consume at zero WITH payload chips also renders:
-// a chip is keypad-editable, the one path for "the bin said zero but I took
-// parts off it". PIN: TestJSUnits/operator-release-single-outcome.test.js
-function singleOutcomeReleaseBody(entry, payloads) {
-    const claim = entry && entry.active_claim;
-    if (!claim) return null;
-    if (claim.role === 'produce') return releaseBody(calledByFromView());
-    if (payloads.length > 0) return null;
-    // Stricter than the renderer: renderReleasePromptStep1 reads a missing
-    // remaining_uop_cached as 0 to choose a label, but here that default would
-    // auto-post a manifest-clearing disposition for a bin whose count never
-    // loaded. Unknown is not zero: the modal opens and the operator looks.
-    const rt = entry && entry.runtime;
-    if (!rt || rt.remaining_uop_cached == null) return null;
-    if (rt.remaining_uop_cached > 0) return null;
-    return releasedNothingBody(calledByFromView());
+// releaseButtonBody is the body one of the offer's buttons posts, by its key
+// (release.Button): RELEASE PARTIAL the cart's count as the keypad holds it,
+// RELEASE EMPTY a count of 0 (releasedNothingBody), RELEASE none
+// (releaseBody). BIN EMPTY (UNDER COUNT) confirms first and posts
+// release_underpack; RELEASE SHORT's screen posts its own two.
+// PIN: TestJSUnits/operator-release-single-outcome.test.js
+function releaseButtonBody(button, state, calledBy) {
+    if (button === 'release_partial') {
+        return {
+            disposition: 'send_partial_back',
+            partial_count: state.partialCount,
+            partial_count_suggested: state.partialCountSuggested,
+            called_by: calledBy,
+        };
+    }
+    if (button === 'release_empty') return releasedNothingBody(calledBy);
+    if (button === 'release') return releaseBody(calledBy);
+    return null;
 }
 
 // ── RELEASE SHORT asks: partial or full ─────────────────────────────────
-// A produce RELEASE that would ship its bin short (the tile reads RELEASE
-// SHORT: a strict claim, a count short of the pack and outside its tolerance)
-// is the one produce release with a choice: the count is the PLC's, and a cart
-// the person at the line sees is full can count short. RELEASE PARTIAL posts
-// releaseBody: the count ships and Core sends the cart to its partial home.
-// RELEASE FULL posts releaseFullBody: the finalize declares the claim's pack
-// (NodeClaim.ReleaseFullAt). Neither carries a disposition, so neither can
-// clear the bin; a changeover's release does not offer it (it ships the real
-// count). PIN: TestJSUnits/operator-release-single-outcome.test.js
-function offersReleaseFull(entry, url) {
-    const claim = entry && entry.active_claim;
-    return !!(claim && claim.role === 'produce' && entry.release_short && !isChangeoverRelease(url));
-}
-
+// RELEASE SHORT's screen (the offer's header "short": a produce RELEASE that
+// would ship its bin short) is the one produce release with a choice: the
+// count is the PLC's, and a cart the person at the line sees is full can count
+// short. RELEASE PARTIAL posts releaseBody: the count ships and Core sends the
+// cart to its partial home. RELEASE FULL posts releaseFullBody: the finalize
+// declares the claim's pack (NodeClaim.ReleaseFullAt). Neither carries a
+// disposition, so neither can clear the bin.
+// PIN: TestJSUnits/operator-release-single-outcome.test.js
 function releaseFullBody(calledBy) {
     return { called_by: calledBy, declare_full: true };
 }
@@ -182,26 +172,37 @@ function linesideSoftThresholdForEntry(entry) {
     return isNaN(v) || v < 0 ? 0 : v;
 }
 
-export async function openReleasePrompt(url, entry) {
-    if (offersReleaseFull(entry, url)) {
-        releasePromptState = { url, entry, posting: false, screen: renderReleaseFullPrompt };
+// openReleasePrompt opens what the release a button names (key,
+// releaseOfferOf) offers, posting to url: RELEASE SHORT's screen, the post of
+// its one button when it asks nothing, or the prompt. The offer is the
+// server's; nothing here decides any part of it again.
+// PIN: TestJSUnits/operator-release-single-outcome.test.js
+export async function openReleasePrompt(url, entry, key) {
+    const offer = releaseOfferOf(entry, key);
+    if (!offer) {
+        toast('This RELEASE is not on the board yet: wait for the board to refresh, then press it again',
+            'warning', STATION_TOASTS);
+        return;
+    }
+    if (offer.header === 'short') {
+        releasePromptState = { url, entry, offer, posting: false, screen: renderReleaseFullPrompt };
         renderReleaseFullPrompt();
         return;
     }
-    const payloads = allowedPayloadsForEntry(entry);
 
-    // Nothing to ask, so no ask: it posts the body the modal's single button
-    // would have posted, so the wire shape and the engine's reading are the
-    // same. releasePromptState is not set, so the modal does not open and
+    // Nothing to ask, so no ask: it posts the body its one button would have
+    // posted, so the wire shape and the engine's reading are the same.
+    // releasePromptState is not set, so the modal does not open and
     // isReleasePromptOpen() stays false for the SSE re-render guard.
-    const direct = singleOutcomeReleaseBody(entry, payloads);
-    if (direct) {
+    if (!offer.asks) {
         const opening = modalOpening();
-        const ok = await postAction(url, direct, loadViewRef);
+        const ok = await postAction(url, releaseButtonBody(offer.buttons[0], {}, calledByFromView()), loadViewRef);
         if (ok) closeModalFrom(opening);
         return;
     }
 
+    // The chips are the offer's parts, there only when it offers PULL PARTS.
+    const payloads = offer.pull ? (offer.parts || []) : [];
     const selected = {};
     // Every allowed-payload chip is prefilled, so the operator sees a qty on
     // each and PULL PARTS is enabled; the common case, the whole bin pulled to
@@ -230,31 +231,20 @@ export async function openReleasePrompt(url, entry) {
         ? rtSnapshot.remaining_uop_cached : 0;
 
     releasePromptState = {
-        url, entry, payloads, selected, suggested,
+        url, entry, offer, payloads, selected, suggested,
         partialCount: partialCountSuggested,
         partialCountSuggested,
-        changeover: isChangeoverRelease(url),
         screen: renderReleasePromptStep1,
         posting: false,
     };
     renderReleasePromptStep1();
 }
 
-// isChangeoverRelease reports whether the prompt answers a changeover's
-// release (the tile's RELEASE: READY / TOOLING DONE, changeoverReleaseAction in
-// operator-modal.js). Its cart is leaving a node whose style is changing, so
-// nothing is pulled to the bench: the cutover freezes every bench pile, and the
-// server refuses the pull (release gate G9).
-function isChangeoverRelease(url) {
-    return /\/changeover\/release(\?|$)/.test(String(url || ''));
-}
-
-// renderReleasePromptStep1 draws the consume release's first screen. The
-// prompt is consume framing throughout — "anything pulled to lineside?",
-// RELEASE PARTIAL / RELEASE EMPTY, "bin returning to supermarket" — and a
-// produce release never reaches it: RELEASE SHORT opens its own screen
-// (renderReleaseFullPrompt), and singleOutcomeReleaseBody posts releaseBody for
-// every other produce release before the prompt opens.
+// renderReleasePromptStep1 draws the release's first screen, the offer's
+// (releasePromptStep1HTML). A produce release reaches it only at a
+// changeover, whose one RELEASE asks no count: RELEASE SHORT opens its own
+// screen (renderReleaseFullPrompt), and every other produce release asks
+// nothing and posts at the press (openReleasePrompt).
 function renderReleasePromptStep1() {
     const state = releasePromptState;
     if (!state) return;
@@ -267,23 +257,53 @@ function renderReleasePromptStep1() {
     nodeModal.classList.add('active');
 }
 
-// releasePromptStep1HTML is the consume release's first screen. A changeover
-// release shows no PULL PARTS: the cart goes back with its count (RELEASE
-// PARTIAL) or is declared empty (BIN EMPTY / RELEASE EMPTY).
+// releaseHeaderWords are the words over the screen for the offer's header
+// (release.Header). A changeover's say what the release does to the line,
+// true of every release that shows them: returns stands over RELEASE EMPTY
+// too, and the Edge does not know where the bin goes; sets_down stands over a
+// supply release whose robot carries the bin, where nothing waited.
+function releaseHeaderWords(header) {
+    switch (header) {
+    case 'returns': return 'Changeover: the bin on the line leaves on this release.';
+    case 'sets_down': return 'Changeover: the robot sets a bin down on the line. Nothing leaves the line on this release.';
+    case 'passes': return 'Changeover: nothing leaves or reaches the line on this release.';
+    default: return 'Anything pulled to lineside during the swap?';
+    }
+}
+
+// releaseButtonHTML is one of the offer's buttons (release.Button): its label,
+// and the action that posts it (releaseButtonBody), or for BIN EMPTY (UNDER
+// COUNT), that confirms first: it records the missing inventory as a
+// forensics signal, and the confirm says what it records.
+function releaseButtonHTML(button) {
+    const labels = {
+        release_partial: 'RELEASE PARTIAL',
+        release_empty: 'RELEASE EMPTY',
+        bin_empty: 'BIN EMPTY (UNDER COUNT)',
+        release: 'RELEASE',
+    };
+    if (!labels[button]) return '';
+    const action = button === 'bin_empty' ? 'release-underpack-confirm' : 'release-submit:' + button;
+    return '<button type="button" class="os-action-btn release-empty" data-action="' + action + '">' +
+        labels[button] + '</button>';
+}
+
+// releasePromptStep1HTML is the release's first screen, drawn from its offer
+// (state.offer, release.Offer) and nothing else of the release: the header's
+// words, PULL PARTS and its chips when the offer pulls, the count's keypad
+// when it asks one, and its buttons, then CANCEL.
+// PIN: TestJSUnits/operator-release-offer.test.js
 function releasePromptStep1HTML(state) {
+    const offer = state.offer;
     let html = '';
     html += '<div class="modal-header">';
     html += '<div class="modal-node-name">Release</div>';
-    html += state.changeover
-        ? '<div class="modal-payload">Changeover: the bin goes back to the supermarket with its parts.</div>'
-        : '<div class="modal-payload">Anything pulled to lineside during the swap?</div>';
+    html += '<div class="modal-payload">' + esc(releaseHeaderWords(offer.header)) + '</div>';
     html += '</div>';
 
-    // A changeover release has no primary pull group: the partial count and
-    // the buttons below say what the cart goes back with.
-    if (!state.changeover && state.payloads.length === 0) {
+    if (offer.pull && state.payloads.length === 0) {
         html += '<div class="os-release-prompt"><div style="color:#999;padding:12px 0;font-size:14px">No allowed payloads on this node.</div></div>';
-    } else if (!state.changeover) {
+    } else if (offer.pull) {
         // Primary group: the chip grid and the PULL PARTS button visually
         // belong together — the chips show what's about to be captured and
         // the button submits it. Highlighted so the operator's eye lands
@@ -305,47 +325,29 @@ function releasePromptStep1HTML(state) {
         html += '</div>';
     }
 
-    // RELEASE PARTIAL shows the operator-overridable count, keypad-edited on a
-    // tap. RELEASE EMPTY has no count: the bin is at zero by definition.
-    const rt = state.entry && state.entry.runtime;
-    const remainingUOP = rt && rt.remaining_uop_cached != null ? rt.remaining_uop_cached : 0;
-    const partialCount = state.partialCount != null ? state.partialCount : remainingUOP;
-    if (remainingUOP > 0) {
+    // RELEASE PARTIAL's count, keypad-edited on a tap: the bin the release
+    // takes off the line, wherever it goes.
+    if (offer.count) {
         html += '<div class="os-release-partial-count">';
-        html += '<div class="os-release-primary-label">Bin returning to supermarket with:</div>';
+        html += '<div class="os-release-primary-label">Bin leaving the line with:</div>';
         html += '<button type="button" class="os-release-qty-display"' +
             ' data-action="release-partial-edit">' +
-            esc(countSaid(partialCount, ratioFor(null, state.entry, ''), partialCount + ' UoP')) + '</button>';
+            esc(countSaid(state.partialCount, ratioFor(null, state.entry, ''), state.partialCount + ' UoP')) + '</button>';
         html += '</div>';
     }
 
     html += '<div class="modal-actions">';
-    // The label is the action: a bin with UoP returns as-is (RELEASE PARTIAL),
-    // a bin at zero has its manifest cleared (RELEASE EMPTY). No hover text (a
-    // touch panel has none): the count it returns with is the line above.
-    const submitLabel = remainingUOP > 0 ? 'RELEASE PARTIAL' : 'RELEASE EMPTY';
-    html += '<button type="button" class="os-action-btn release-empty"' +
-        ' data-action="release-submit">' +
-        submitLabel + '</button>';
-    // Underpack release: the bin physically empty before its count reaches
-    // zero, offered while the system still thinks the bin has UoP (else RELEASE
-    // EMPTY is the path). It confirms first, because the missing inventory is
-    // recorded as a forensics signal, and the confirm says what it records.
-    if (remainingUOP > 0) {
-        html += '<button type="button" class="os-action-btn release-empty"' +
-            ' data-action="release-underpack-confirm">' +
-            'BIN EMPTY (UNDER COUNT)</button>';
-    }
+    (offer.buttons || []).forEach(function(button) { html += releaseButtonHTML(button); });
     html += '<button type="button" class="os-action-btn close" data-action="release-cancel">CANCEL</button>';
     html += '</div>';
     return html;
 }
 
 // renderReleasePromptUnderpackConfirm shows the destructive-action
-// confirmation for the BIN EMPTY (UNDER COUNT) flow. Pre-condition:
-// remainingUOP > 0 at modal-open (the button only appears in that
-// case). Display the missing amount so the operator knows the
-// magnitude of what they're declaring missing.
+// confirmation for the BIN EMPTY (UNDER COUNT) flow, a button the offer
+// carries only with a count above 0 (release.OfferFor). Display the missing
+// amount so the operator knows the magnitude of what they're declaring
+// missing.
 function renderReleasePromptUnderpackConfirm() {
     const state = releasePromptState;
     if (!state) return;
@@ -508,22 +510,14 @@ async function handleReleasePromptAction(evt) {
         return;
     }
 
-    //   release-submit            "RELEASE PARTIAL" / "RELEASE EMPTY"
-    //                              → send_partial_back when the bin still has UoP
-    //                                (preserve manifest); capture_lineside empty
-    //                                when the bin is already empty (operator
-    //                                confirms zero, manifest cleared). Label is
-    //                                chosen at render time from remaining_uop so
-    //                                the operator sees what they're submitting.
+    //   release-submit:<button>   one of the offer's buttons (releaseButtonBody).
     //   release-submit-parts      "PULL PARTS LINESIDE, RELEASE" → capture_lineside, picked buckets.
     //   release-submit-underpack  "DECLARE EMPTY" (after confirmation) →
     //                              release_underpack disposition. Same wire
     //                              shape as RELEASE EMPTY (manifest clear);
     //                              distinct audit op so forensics can trend
     //                              missing-inventory patterns separately.
-    // A produce release's only arm is RELEASE SHORT's two answers
-    // (renderReleaseFullPrompt); every other produce release posts releaseBody
-    // without opening the prompt (singleOutcomeReleaseBody).
+    //   release-short-*           RELEASE SHORT's two answers (renderReleaseFullPrompt).
     if (action === 'release-short-partial' || action === 'release-short-full') {
         const calledBy = calledByFromView();
         const body = action === 'release-short-full' ? releaseFullBody(calledBy) : releaseBody(calledBy);
@@ -531,57 +525,39 @@ async function handleReleasePromptAction(evt) {
         return;
     }
 
-    if (action === 'release-submit' || action === 'release-submit-parts' || action === 'release-submit-underpack') {
-        const url = state.url;
-        const calledBy = calledByFromView();
-        const rt = state.entry && state.entry.runtime;
-        const remainingUOP = rt && rt.remaining_uop_cached != null ? rt.remaining_uop_cached : 0;
-        let body;
-        if (action === 'release-submit-underpack') {
-            // Underpack: same wire shape as RELEASE EMPTY. The
-            // disposition string is what flips the audit op at Core
-            // to released_underpack so forensics can trend
-            // missing-inventory separately.
-            body = {
-                disposition: 'release_underpack',
-                called_by: calledBy,
-            };
-        } else if (action === 'release-submit' && remainingUOP > 0) {
-            // The operator-entered count and the system-suggested baseline,
-            // so Core can audit an override.
-            body = {
-                disposition: 'send_partial_back',
-                partial_count: state.partialCount != null ? state.partialCount : remainingUOP,
-                partial_count_suggested: state.partialCountSuggested != null
-                    ? state.partialCountSuggested : remainingUOP,
-                called_by: calledBy,
-            };
-        } else {
-            // Zero-qty entries are dropped: every chip starts at 0 so the
-            // button is enabled, and a 0 bucket says nothing to the server.
-            const qtyByPart = {};
-            const qtyByPartSuggested = {};
-            if (action === 'release-submit-parts') {
-                Object.keys(state.selected || {}).forEach(function(code) {
-                    if (state.selected[code] > 0) qtyByPart[code] = state.selected[code];
-                });
-                // The override audit: the modal-open snapshot ships beside the
-                // operator's submit, every part the chip grid showed included
-                // (a zero suggested against a positive submit is an override,
-                // a part the system did not suggest, and the reverse too), and
-                // Core records every divergence.
-                Object.keys(state.suggested || {}).forEach(function(code) {
-                    qtyByPartSuggested[code] = state.suggested[code] || 0;
-                });
-            }
-            body = {
-                disposition: 'capture_lineside',
-                qty_by_part: qtyByPart,
-                qty_by_part_suggested: qtyByPartSuggested,
-                called_by: calledBy,
-            };
-        }
-        await submitRelease(state, url, body);
+    if (action.startsWith('release-submit:')) {
+        const body = releaseButtonBody(action.slice('release-submit:'.length), state, calledByFromView());
+        if (body) await submitRelease(state, state.url, body);
+        return;
+    }
+
+    if (action === 'release-submit-underpack') {
+        await submitRelease(state, state.url, { disposition: 'release_underpack', called_by: calledByFromView() });
+        return;
+    }
+
+    if (action === 'release-submit-parts') {
+        // Zero-qty entries are dropped: every chip starts at 0 so the button
+        // is enabled, and a 0 bucket says nothing to the server.
+        const qtyByPart = {};
+        const qtyByPartSuggested = {};
+        Object.keys(state.selected || {}).forEach(function(code) {
+            if (state.selected[code] > 0) qtyByPart[code] = state.selected[code];
+        });
+        // The override audit: the modal-open snapshot ships beside the
+        // operator's submit, every part the chip grid showed included (a zero
+        // suggested against a positive submit is an override, a part the
+        // system did not suggest, and the reverse too), and Core records
+        // every divergence.
+        Object.keys(state.suggested || {}).forEach(function(code) {
+            qtyByPartSuggested[code] = state.suggested[code] || 0;
+        });
+        await submitRelease(state, state.url, {
+            disposition: 'capture_lineside',
+            qty_by_part: qtyByPart,
+            qty_by_part_suggested: qtyByPartSuggested,
+            called_by: calledByFromView(),
+        });
         return;
     }
 }

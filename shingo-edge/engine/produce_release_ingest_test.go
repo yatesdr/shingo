@@ -1,13 +1,22 @@
 package engine
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/logship"
 	"shingoedge/store"
+	"shingoedge/store/catalog"
+	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // produce_release_ingest_test.go — Fix D: the produce manifest snapshots at
@@ -182,20 +191,13 @@ func TestCharSP_FinalizeShipsTheCountAtTheFinalize(t *testing.T) {
 
 	h.mutator.Flush()
 	var ingests []protocol.OrderIngestRequest
-	tickDeltaBeforeIngest := false
 	for _, m := range h.sinceMark() {
-		switch m.MsgType {
-		case protocol.TypeOrderIngest:
+		if m.MsgType == protocol.TypeOrderIngest {
 			var env protocol.Envelope
 			testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "unmarshal ingest envelope")
 			var req protocol.OrderIngestRequest
 			testutil.MustNoErr(t, env.DecodePayload(&req), "decode ingest")
 			ingests = append(ingests, req)
-		case protocol.SubjectBinUOPDelta:
-			d := decodeBinUOPDelta(t, m.Payload)
-			if d.Reason == protocol.ReasonProduceTick && d.BinID == fxBin && d.Delta == tick && len(ingests) == 0 {
-				tickDeltaBeforeIngest = true
-			}
 		}
 	}
 	if len(ingests) != 1 {
@@ -204,9 +206,6 @@ func TestCharSP_FinalizeShipsTheCountAtTheFinalize(t *testing.T) {
 	if ingests[0].Quantity != fxCount+tick {
 		t.Errorf("ingest quantity = %d, want %d: the finalize ships the seat as it stands at the finalize, the tick included",
 			ingests[0].Quantity, fxCount+tick)
-	}
-	if !tickDeltaBeforeIngest {
-		t.Errorf("want the interposed tick's produce_tick (+%d on bin %d) queued before the ingest", tick, fxBin)
 	}
 	rt := runtimeOf(t, h.eng, h.nodeID)
 	if rt.RemainingUOPCached != 0 || rt.PendingUOPDelta != 0 || rt.ActiveBinID != nil {
@@ -222,14 +221,6 @@ func TestCharSP_FinalizeShipsTheCountAtTheFinalize(t *testing.T) {
 	if rt.PendingUOPDelta != 2 || rt.PendingUOPPayload != fxPart || rt.ActiveBinID != nil {
 		t.Errorf("seat after a later tick = bin %v hold %d of %q, want unbound holding 2 of %s",
 			rt.ActiveBinID, rt.PendingUOPDelta, rt.PendingUOPPayload, fxPart)
-	}
-	for _, m := range h.sinceMark() {
-		if m.MsgType != protocol.SubjectBinUOPDelta {
-			continue
-		}
-		if d := decodeBinUOPDelta(t, m.Payload); d.BinID == fxBin {
-			t.Errorf("a tick after the release charged the departed bin: %+v", d)
-		}
 	}
 }
 
@@ -275,14 +266,530 @@ func TestFinalize_ATickRacingTheReleaseIsCountedOnce(t *testing.T) {
 	}
 }
 
-// decodeBinUOPDelta reads a BinUOPDelta data envelope from the outbox.
-func decodeBinUOPDelta(t *testing.T, payload []byte) protocol.BinUOPDelta {
+// ── The seat a produce RELEASE leaves, before the lift ──
+
+// releasedPack is the pack of fxPart in releasedProduce, the most a seat holds
+// between carts, and releasedEpoch the released cart's generation there.
+const (
+	releasedPack  = 100
+	releasedEpoch = 3
+)
+
+// releasedProduce is a two-robot produce pair of fxPart (a pack of
+// releasedPack) whose operator RELEASE has run: the ingest shipped the seat's
+// fxCount on fxBin, at generation releasedEpoch, and the robot has not lifted
+// the cart. It returns the harness and the active style.
+func releasedProduce(t *testing.T) (*relHarness, int64) {
 	t.Helper()
-	var env struct {
-		P struct {
-			Data protocol.BinUOPDelta `json:"data"`
-		} `json:"p"`
+	h := newRelHarness(t)
+	testutil.MustNoErr(t, h.db.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: 1, Name: fxPart, Code: fxPart,
+		UOPCapacity: releasedPack}), "the part's pack")
+	pairAt(pairSpec{mode: protocol.SwapModeTwoRobot}, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+	h.eng.HandleBinEpochRefresh(protocol.BinEpochRefresh{BinID: fxBin, CoreNodeName: fxPress, Epoch: releasedEpoch})
+	testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, dispNone), "RELEASE")
+	h.mutator.Flush()
+	return h, activeStyleOf(t, h.eng, h.processID)
+}
+
+// noChargeTo fails for any draw row since the harness's mark that charged
+// bin: one naming it as the seat's cart with a charge. A cart a RELEASE closed
+// takes no stroke, so its draws name it Closed and charge nothing. It fails as
+// well when no draw follows the mark, which leaves it nothing to judge.
+func noChargeTo(t *testing.T, h *relHarness, bin int64) {
+	t.Helper()
+	rows, err := h.db.Query(`SELECT body FROM station_log
+		WHERE kind = ? AND (era > ? OR (era = ? AND id > ?)) ORDER BY era, id`,
+		string(stationlog.KindDraw), h.logMark.Era, h.logMark.Era, h.logMark.ID)
+	testutil.MustNoErr(t, err, "the draws since the mark")
+	defer rows.Close()
+	draws := 0
+	for rows.Next() {
+		var body string
+		testutil.MustNoErr(t, rows.Scan(&body), "scan a draw")
+		var d stationlog.Draw
+		testutil.MustNoErr(t, json.Unmarshal([]byte(body), &d), "decode a draw")
+		draws++
+		if d.Cart == bin && d.Out.Charge != 0 {
+			t.Errorf("a stroke after the release was charged to the released cart: %+v", d)
+		}
 	}
-	testutil.MustNoErr(t, json.Unmarshal(payload, &env), "decode BinUOPDelta envelope")
-	return env.P.Data
+	testutil.MustNoErr(t, rows.Err(), "the draws since the mark")
+	if draws == 0 {
+		t.Error("no draw since the mark: there was no stroke to judge")
+	}
+}
+
+// TestProduceRelease_AStrokeBeforeTheLiftIsTheNextCarts: a produce stroke
+// after the operator's RELEASE and before the robot lifts the released cart is
+// held for the next cart, up to one pack, and said on that cart's count. With
+// the supply leg coming, 3 strokes before the lift and 2 after it are held, and
+// the cart the supply leg sets down at 0 reads 3 + 2 + 1 after its own first
+// stroke; with nothing coming, the departure holds them the same. The ingest
+// ships the seat's count, and nothing after it is charged to the released cart.
+func TestProduceRelease_AStrokeBeforeTheLiftIsTheNextCarts(t *testing.T) {
+	t.Parallel()
+	const before, after = 3, 2
+	for _, coming := range []bool{true, false} {
+		t.Run(fmt.Sprintf("carrier coming %t", coming), func(t *testing.T) {
+			t.Parallel()
+			h, styleID := releasedProduce(t)
+			if !coming {
+				h.setStatus("supply", protocol.StatusCancelled)
+			}
+			h.mark()
+			strokes(h.eng, h.processID, styleID, before)
+			h.pickedUp("evac")
+			strokes(h.eng, h.processID, styleID, after)
+			rt := runtimeOf(t, h.eng, h.nodeID)
+			if rt.ActiveBinID != nil || rt.RemainingUOPCached != 0 || rt.PendingUOPDelta != before+after || rt.PendingUOPPayload != fxPart {
+				t.Fatalf("seat before the next cart = bin %s count %d hold %d of %q, want no bin, 0, %d of %s",
+					binIDText(rt.ActiveBinID), rt.RemainingUOPCached, rt.PendingUOPDelta, rt.PendingUOPPayload, before+after, fxPart)
+			}
+			if ingests, _ := listIngests(t, h.db); len(ingests) != 1 || ingests[0].Quantity != fxCount {
+				t.Errorf("ingests = %+v, want one of %d: the release ships the seat's count and no stroke after it",
+					ingests, fxCount)
+			}
+			noChargeTo(t, h, fxBin)
+			if !coming {
+				return
+			}
+			const next = int64(9101)
+			h.eng.HandleBinLanded(protocol.BinLanded{BinID: next, CoreNodeName: fxPress, Epoch: 1,
+				OrderUUID: h.order("supply").UUID, PlacedSeq: testPlacedSeq.Add(1)})
+			charSPTick(h.eng, h.processID, styleID, 1)
+			rt = runtimeOf(t, h.eng, h.nodeID)
+			if rt.ActiveBinID == nil || *rt.ActiveBinID != next || rt.RemainingUOPCached != before+after+1 || rt.PendingUOPDelta != 0 {
+				t.Errorf("next cart = bin %v count %d hold %d, want bin %d at %d (the held strokes and its own) and none held",
+					rt.ActiveBinID, rt.RemainingUOPCached, rt.PendingUOPDelta, next, before+after+1)
+			}
+		})
+	}
+}
+
+// TestProduceRelease_ALiftLaterThanTwoSeatChecksDoesNotReopenTheCart: a
+// produce RELEASE at a seat being filled, its robot late: Core still has the
+// released cart at the node, and the seat repair compares the seat with Core's
+// copy through three confirmed acks (compareSeats asks after two), each with a
+// stroke, its asks answered as Core's Reseat answers them (answerSeatRepairs),
+// with the cart at the generation the RELEASE's ingest gave it.
+// The seat holds the cart closed throughout: the checks do not bind it open,
+// and none of the strokes is charged to it, each held for the next cart. The
+// lift that comes after the checks ends the closed cart, and the next cart
+// takes the hold with its own first stroke.
+func TestProduceRelease_ALiftLaterThanTwoSeatChecksDoesNotReopenTheCart(t *testing.T) {
+	t.Parallel()
+	const checks, after, next = 3, 2, int64(9101)
+	h, styleID := releasedProduce(t)
+	h.eng.setAskKinds([]string{protocol.AskSeatRepair})
+	h.eng.feeds.now = func() time.Time { return time.Now().Add(-time.Second) }
+	seat := func() string {
+		rt := runtimeOf(t, h.eng, h.nodeID)
+		return fmt.Sprintf("open %s, closed %s", binIDText(rt.ActiveBinID), binIDText(rt.ClosedBinID))
+	}
+	closed := fmt.Sprintf("open none, closed %d", fxBin)
+	h.mark()
+	testutil.MustNoErr(t, pushBins(h.eng, occupiedRow(fxPress, fxBin, releasedEpoch+1)), "Core still has the released cart")
+	var asked []protocol.SeatRepairRequest
+	for range checks {
+		strokes(h.eng, h.processID, styleID, 1)
+		ackHeld(h.eng)
+		floorPass(h.eng)
+		asked = append(asked, answerSeatRepairs(t, h.eng, cartAt(fxPress, fxBin, releasedEpoch+1, fxCount, fxPart), false)...)
+	}
+	if len(asked) != 0 {
+		t.Errorf("the seat checks asked %+v about a seat holding cart %d closed, want nothing asked: the seat repair "+
+			"reads the closed cart as no cart (seatSawOf, seatHolds), and Core's answer is a landing that opens it",
+			asked, fxBin)
+	}
+	if got := seat(); got != closed {
+		t.Errorf("after %d seat checks the seat holds %s, want %s: the checks re-opened the released cart",
+			checks, got, closed)
+	}
+	h.pickedUp("evac")
+	strokes(h.eng, h.processID, styleID, after)
+	rt := runtimeOf(t, h.eng, h.nodeID)
+	if got := seat(); got != "open none, closed none" || rt.PendingUOPDelta != checks+after || rt.PendingUOPPayload != fxPart {
+		t.Errorf("after the lift the seat holds %s with %d of %q held, want none and %d of %s held",
+			got, rt.PendingUOPDelta, rt.PendingUOPPayload, checks+after, fxPart)
+	}
+	noChargeTo(t, h, fxBin)
+	h.eng.HandleBinLanded(protocol.BinLanded{BinID: next, CoreNodeName: fxPress, Epoch: 1,
+		OrderUUID: h.order("supply").UUID, PlacedSeq: testPlacedSeq.Add(1)})
+	charSPTick(h.eng, h.processID, styleID, 1)
+	rt = runtimeOf(t, h.eng, h.nodeID)
+	if rt.ActiveBinID == nil || *rt.ActiveBinID != next || rt.RemainingUOPCached != checks+after+1 || rt.PendingUOPDelta != 0 {
+		t.Errorf("the next cart = bin %s count %d hold %d, want bin %d at %d (the held strokes and its own) and none held",
+			binIDText(rt.ActiveBinID), rt.RemainingUOPCached, rt.PendingUOPDelta, next, checks+after+1)
+	}
+}
+
+// TestProduceRelease_TheReleaseRowReachesCoreWhenTheReleaseRings: a produce
+// RELEASE at an idle line writes its RELEASE row (stationlog.KindRelease,
+// Close) in the transaction that ships the cart's count, and the log's shipper
+// (logship), rung by that write and by nothing else (it has no timer), sends
+// it to Core with no stroke since: a log.page carrying the row, the seat
+// after it holding the cart closed. The page is what Core's copy applies
+// (integration/scenarios holds the Edge-to-Core pin).
+func TestProduceRelease_TheReleaseRowReachesCoreWhenTheReleaseRings(t *testing.T) {
+	t.Parallel()
+	h := newRelHarness(t)
+	testutil.MustNoErr(t, h.db.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: 1, Name: fxPart, Code: fxPart,
+		UOPCapacity: releasedPack}), "the part's pack")
+	pairAt(pairSpec{mode: protocol.SwapModeTwoRobot}, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+	h.eng.HandleBinEpochRefresh(protocol.BinEpochRefresh{BinID: fxBin, CoreNodeName: fxPress, Epoch: releasedEpoch})
+	type releaseRow struct {
+		stationlog.Release
+		After *stationlog.Seat `json:"after"`
+	}
+	var (
+		mu   sync.Mutex
+		sent []releaseRow
+	)
+	sh := logship.New(h.db.DB, func(data []byte) error {
+		var env protocol.Envelope
+		var d protocol.Data
+		var p protocol.LogPage
+		if err := json.Unmarshal(data, &env); err != nil {
+			return err
+		}
+		if err := env.DecodePayload(&d); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(d.Body, &p); err != nil {
+			return err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, raw := range p.Rows {
+			var r protocol.LogRow
+			if err := json.Unmarshal(raw, &r); err != nil {
+				return err
+			}
+			if r.Kind == string(stationlog.KindRelease) {
+				var rel releaseRow
+				if err := json.Unmarshal(r.Body, &rel); err != nil {
+					return err
+				}
+				sent = append(sent, rel)
+			}
+		}
+		return nil
+	}, "test.station")
+	sh.Start()
+	t.Cleanup(sh.Stop)
+	var head *protocol.LogHead
+	for deadline := time.Now().Add(5 * time.Second); head == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the shipper named no log 5 s after it started")
+		}
+		testutil.MustNoErr(t, sh.Beat(func(lh *protocol.LogHead) error { head = lh; return nil }), "a beat")
+	}
+	// Core holds every row written so far.
+	sh.TakeAnswer(&protocol.LogAnswer{Capability: protocol.LogCapability, Era: head.Era, Applied: head.Head})
+	testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, dispNone), "RELEASE")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		for _, r := range sent {
+			if r.Close && r.Seat == h.nodeID && r.Cart == fxBin && r.Node == fxPress && r.Count == fxCount &&
+				r.Gen == releasedEpoch && r.After != nil && r.After.Closed && r.After.Cart == fxBin {
+				mu.Unlock()
+				return
+			}
+		}
+		got := fmt.Sprintf("%+v", sent)
+		mu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatalf("5 s after the RELEASE the shipper had sent Core release rows %s, want one closing cart %d at %s "+
+				"(seat %d) at %d, generation %d, the seat after it holding the cart closed: Core's copy has no "+
+				"closed state until a stroke", got, fxBin, fxPress, h.nodeID, fxCount, releasedEpoch)
+		}
+	}
+}
+
+// TestProduceRelease_CoresEchoDoesNotReopenTheReleasedCart: Core's own answers
+// to a produce RELEASE, its lifecycle count for the released cart's next life
+// and its generation refresh, leave the seat as the release left it: no cart to
+// charge, and the next stroke held for the next cart.
+func TestProduceRelease_CoresEchoDoesNotReopenTheReleasedCart(t *testing.T) {
+	t.Parallel()
+	h, styleID := releasedProduce(t)
+	h.mark()
+	h.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: fxBin, CoreNodeName: fxPress, NewRemaining: 0,
+		Epoch: releasedEpoch + 1, Actor: protocol.ActorCoreLifecycle})
+	h.eng.HandleBinEpochRefresh(protocol.BinEpochRefresh{BinID: fxBin, CoreNodeName: fxPress, Epoch: releasedEpoch + 1})
+	charSPTick(h.eng, h.processID, styleID, 1)
+	rt := runtimeOf(t, h.eng, h.nodeID)
+	if rt.ActiveBinID != nil || rt.RemainingUOPCached != 0 || rt.PendingUOPDelta != 1 {
+		t.Errorf("seat after Core's echo and a stroke = bin %s count %d hold %d, want no bin, 0, 1 held",
+			binIDText(rt.ActiveBinID), rt.RemainingUOPCached, rt.PendingUOPDelta)
+	}
+	noChargeTo(t, h, fxBin)
+}
+
+// TestProduceRelease_EveryReaderReadsTheSeatAsEmpty: after a produce RELEASE
+// and before the lift, each reader of an empty seat gives an empty seat's
+// answer: no cart to charge, count, place or show. One row per reader; the
+// stroke itself is TestProduceRelease_AStrokeBeforeTheLiftIsTheNextCarts, and
+// Core's answers TestProduceRelease_CoresEchoDoesNotReopenTheReleasedCart.
+func TestProduceRelease_EveryReaderReadsTheSeatAsEmpty(t *testing.T) {
+	t.Parallel()
+	h, _ := releasedProduce(t)
+	node, err := h.db.GetProcessNode(h.nodeID)
+	testutil.MustNoErr(t, err, "read the node")
+	rt := runtimeOf(t, h.eng, h.nodeID)
+	claim := requestedClaimAtNode(h.db, node)
+	if claim == nil {
+		t.Fatal("fixture: no claim at the node")
+	}
+	stepsJSON, err := h.db.GetOrderStepsJSON(h.leg("supply"))
+	testutil.MustNoErr(t, err, "the supply leg's steps")
+	steps, err := decodeSteps(stepsJSON)
+	testutil.MustNoErr(t, err, "decode the supply leg's steps")
+	now := time.Now()
+	for _, r := range []struct {
+		reader, want string
+		answer       func() string
+	}{
+		{"carrierGone", "true", func() string { return fmt.Sprint(carrierGone(rt)) }},
+		{"betweenBins", "true false", func() string {
+			hold, past := betweenBins(rt, fxPart, holdCap(claim), 1)
+			return fmt.Sprint(hold, past)
+		}},
+		{"recordedOtherPart", "false", func() string { return fmt.Sprint(recordedOtherPart(rt, claim)) }},
+		{"binAtNode", `0 "" 0`, func() string {
+			bin, part, epoch := h.eng.binAtNode(rt, claim)
+			return fmt.Sprintf("%d %q %d", bin, part, epoch)
+		}},
+		{"SeatPart", `""`, func() string { return fmt.Sprintf("%q", rt.SeatPart(fxPart)) }},
+		{"seatRatio", fmt.Sprint(claim.PiecesPerCycle), func() string { return fmt.Sprint(h.eng.seatRatio(rt, claim)) }},
+		{"cartOfThePart", "false", func() string { return fmt.Sprint(cartOfThePart(rt, claim)) }},
+		{"seatEpoch", "0", func() string { return fmt.Sprint(seatEpoch(rt, fxBin)) }},
+		{"drainOf", fmt.Sprint(DrainUnknown), func() string { return fmt.Sprint(drainOf(rt, true)) }},
+		{"nodeStateOf", fmt.Sprint(SeatEmpty, DrainUnknown, false, false), func() string {
+			st := nodeStateOf(rt, true, map[string]binAnswer{}, fxPress, now)
+			return fmt.Sprint(st.Seat, st.Drain, st.Empty, st.Answered)
+		}},
+		{"landedHere", "false", func() string { return fmt.Sprint(landedHere(rt, now)) }},
+		{"binOnNode", fmt.Sprint(binUnanswered), func() string {
+			return fmt.Sprint(binOnNode(map[string]binAnswer{}, fxPress, rt, now))
+		}},
+		{"cellPlacementOutstanding", "true", func() string {
+			return fmt.Sprint(h.eng.cellPlacementOutstanding(node, claim, steps))
+		}},
+		{"flipTargetReady", fxPress + " has no bin on it", func() string { return h.eng.flipTargetReady(node) }},
+		{"the board's tile (NO BIN, its ratio, countWaits)", `no bin key, ratio 0, ""`, func() string {
+			view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
+			testutil.MustNoErr(t, err, "BuildView")
+			for _, tile := range view.Nodes {
+				if tile.Node.CoreNodeName != fxPress {
+					continue
+				}
+				js, err := json.Marshal(tile.Runtime)
+				testutil.MustNoErr(t, err, "marshal the tile's runtime")
+				key := "no bin key"
+				if strings.Contains(string(js), `"active_bin_id"`) {
+					key = "a bin key"
+				}
+				return fmt.Sprintf("%s, ratio %d, %q", key, tile.BinRatio, tile.CountWaits)
+			}
+			return "no tile"
+		}},
+	} {
+		if got := r.answer(); got != r.want {
+			t.Errorf("%s = %s, want %s: an empty seat's answer", r.reader, got, r.want)
+		}
+	}
+}
+
+// TestProduceRelease_ACountOfZeroKeepsTheCartBound: a produce RELEASE with a
+// count of 0 or less ships no ingest and leaves the cart bound and charged
+// (the finalize's zero-count return): the next stroke lands on it.
+func TestProduceRelease_ACountOfZeroKeepsTheCartBound(t *testing.T) {
+	t.Parallel()
+	h := newRelHarness(t)
+	pairAt(pairSpec{mode: protocol.SwapModeTwoRobot}, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+	rt := runtimeOf(t, h.eng, h.nodeID)
+	testutil.MustNoErr(t, seatClaimCount(h.db, h.nodeID, rt.ActiveClaimID, 0), "the seat counts 0")
+	testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, dispNone), "RELEASE")
+	if ingests, _ := listIngests(t, h.db); len(ingests) != 0 {
+		t.Errorf("ingests = %d, want none at a count of 0", len(ingests))
+	}
+	charSPTick(h.eng, h.processID, activeStyleOf(t, h.eng, h.processID), 1)
+	rt = runtimeOf(t, h.eng, h.nodeID)
+	if rt.ActiveBinID == nil || *rt.ActiveBinID != fxBin || rt.RemainingUOPCached != 1 || rt.PendingUOPDelta != 0 {
+		t.Errorf("seat after a stroke = bin %v count %d hold %d, want bin %d charged to 1, none held",
+			rt.ActiveBinID, rt.RemainingUOPCached, rt.PendingUOPDelta, fxBin)
+	}
+}
+
+// TestConsumeRelease_KeepsTheCartBound: a consume RELEASE keeps its cart bound
+// at its count until the lift, at any count.
+func TestConsumeRelease_KeepsTheCartBound(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{7, 0} {
+		t.Run(fmt.Sprintf("count %d", n), func(t *testing.T) {
+			t.Parallel()
+			h, _ := dropConsumeRelease(t, dispPartial(n))
+			rt := runtimeOf(t, h.eng, h.nodeID)
+			if rt.ActiveBinID == nil || *rt.ActiveBinID != fxBin || rt.RemainingUOPCached != n {
+				t.Errorf("seat after the release = bin %v count %d, want bin %d at %d",
+					rt.ActiveBinID, rt.RemainingUOPCached, fxBin, n)
+			}
+		})
+	}
+}
+
+// TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves: a produce RELEASE
+// keeps its cart on the seat closed (RuntimeState.ClosedBinID), written in the
+// transaction that ships its count, with the pointer cleared. The closed cart
+// ends when it leaves (the lift, Core's Released naming it), when a pointer
+// write binds a cart (the next cart's landing, a person's count at the empty
+// seat, a LOAD), and when a count Core made for it lands (Record Count's and
+// CLEAR's write); Core's lifecycle count for it, its generation refresh, a
+// Released or a count for another cart, and the strokes leave it. A RELEASE at
+// a count of 0 and a consume RELEASE close nothing.
+func TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves(t *testing.T) {
+	t.Parallel()
+	seat := func(t *testing.T, h *relHarness) string {
+		t.Helper()
+		rt := runtimeOf(t, h.eng, h.nodeID)
+		return fmt.Sprintf("open %s, closed %s", binIDText(rt.ActiveBinID), binIDText(rt.ClosedBinID))
+	}
+	const other, next = int64(9999), int64(9101)
+	closedCart := fmt.Sprintf("open none, closed %d", fxBin)
+	for _, c := range []struct {
+		name, want string
+		act        func(t *testing.T, h *relHarness, styleID int64)
+	}{
+		{"nothing after the RELEASE", closedCart, func(*testing.T, *relHarness, int64) {}},
+		{"the lift", "open none, closed none", func(_ *testing.T, h *relHarness, _ int64) { h.pickedUp("evac") }},
+		{"Core's Released naming it", "open none, closed none", func(_ *testing.T, h *relHarness, _ int64) {
+			h.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: fxBin, CoreNodeName: fxPress, Released: true,
+				Actor: protocol.ActorCoreLifecycle})
+		}},
+		{"Core's Released naming another cart", closedCart, func(_ *testing.T, h *relHarness, _ int64) {
+			h.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: other, CoreNodeName: fxPress, Released: true,
+				Actor: protocol.ActorCoreLifecycle})
+		}},
+		{"the next cart's landing", fmt.Sprintf("open %d, closed none", next), func(_ *testing.T, h *relHarness, _ int64) {
+			h.eng.HandleBinLanded(protocol.BinLanded{BinID: next, CoreNodeName: fxPress, Epoch: 1,
+				OrderUUID: h.order("supply").UUID, PlacedSeq: testPlacedSeq.Add(1)})
+		}},
+		{"a person's count at the empty seat", fmt.Sprintf("open %d, closed none", fxBin), func(_ *testing.T, h *relHarness, _ int64) {
+			h.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: fxBin, CoreNodeName: fxPress, NewRemaining: 40,
+				Epoch: releasedEpoch + 1, Actor: "operator"})
+		}},
+		{"a count Core made for it (Record Count's, CLEAR's)", "open none, closed none", func(t *testing.T, h *relHarness, _ int64) {
+			rt := runtimeOf(t, h.eng, h.nodeID)
+			landed, err := h.eng.setSeatCountLocked(processes.CarrierOf(rt), rt.ActiveClaimID, 40, fxBin, releasedEpoch+1, "")
+			testutil.MustNoErr(t, err, "the count")
+			if !landed {
+				t.Error("the count did not land on the empty seat")
+			}
+		}},
+		{"a count Core made for another cart", closedCart, func(t *testing.T, h *relHarness, _ int64) {
+			rt := runtimeOf(t, h.eng, h.nodeID)
+			_, err := h.eng.setSeatCountLocked(processes.CarrierOf(rt), rt.ActiveClaimID, 40, other, 1, "")
+			testutil.MustNoErr(t, err, "the count")
+		}},
+		{"a LOAD", fmt.Sprintf("open %d, closed none", next), func(t *testing.T, h *relHarness, _ int64) {
+			node, err := h.db.GetProcessNode(h.nodeID)
+			testutil.MustNoErr(t, err, "read the node")
+			rt := runtimeOf(t, h.eng, h.nodeID)
+			bin := next
+			h.eng.seatManuallyLoadedBin(node, rt, rt.ActiveClaimID, &bin, 1, 10, fxPart)
+		}},
+		{"Core's lifecycle count and generation refresh", closedCart, func(_ *testing.T, h *relHarness, _ int64) {
+			h.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: fxBin, CoreNodeName: fxPress, NewRemaining: 0,
+				Epoch: releasedEpoch + 1, Actor: protocol.ActorCoreLifecycle})
+			h.eng.HandleBinEpochRefresh(protocol.BinEpochRefresh{BinID: fxBin, CoreNodeName: fxPress, Epoch: releasedEpoch + 1})
+		}},
+		{"strokes", closedCart, func(_ *testing.T, h *relHarness, styleID int64) { strokes(h.eng, h.processID, styleID, 3) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h, styleID := releasedProduce(t)
+			c.act(t, h, styleID)
+			if got := seat(t, h); got != c.want {
+				t.Errorf("seat = %s, want %s", got, c.want)
+			}
+		})
+	}
+	t.Run("a RELEASE at a count of 0", func(t *testing.T) {
+		t.Parallel()
+		h := newRelHarness(t)
+		pairAt(pairSpec{mode: protocol.SwapModeTwoRobot}, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+		rt := runtimeOf(t, h.eng, h.nodeID)
+		testutil.MustNoErr(t, seatClaimCount(h.db, h.nodeID, rt.ActiveClaimID, 0), "the seat counts 0")
+		testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, dispNone), "RELEASE")
+		if got, want := seat(t, h), fmt.Sprintf("open %d, closed none", fxBin); got != want {
+			t.Errorf("seat = %s, want %s", got, want)
+		}
+	})
+	for _, n := range []int{7, 0} {
+		t.Run(fmt.Sprintf("a consume RELEASE of %d", n), func(t *testing.T) {
+			t.Parallel()
+			h, _ := dropConsumeRelease(t, dispPartial(n))
+			if got, want := seat(t, h), fmt.Sprintf("open %d, closed none", fxBin); got != want {
+				t.Errorf("seat = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// TestFinalize_TheIngestIsAnchoredAtTheRowThatClosedTheSeat: a produce
+// RELEASE's ingest names the row of the station log its count was read at,
+// the RELEASE row that closed the seat on the released cart, so Core can tell
+// the strokes in the count from the strokes after it. With 2 strokes before
+// the RELEASE and 3 after, the ingest counts fxCount+2 and names the RELEASE
+// row of fxBin; every draw at or below that row charges fxBin, and none above
+// it does (they name the closed cart and hold their parts).
+func TestFinalize_TheIngestIsAnchoredAtTheRowThatClosedTheSeat(t *testing.T) {
+	t.Parallel()
+	const before, after = 2, 3
+	h := newRelHarness(t)
+	pairAt(pairSpec{mode: protocol.SwapModeTwoRobot}, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+	styleID := activeStyleOf(t, h.eng, h.processID)
+	strokes(h.eng, h.processID, styleID, before)
+	testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, dispNone), "RELEASE")
+	strokes(h.eng, h.processID, styleID, after)
+
+	ingests, _ := listIngests(t, h.db)
+	if len(ingests) != 1 {
+		t.Fatalf("ingests = %d, want 1", len(ingests))
+	}
+	in := ingests[0]
+	var kind string
+	var cart sql.NullInt64
+	err := h.db.QueryRow(`SELECT kind, json_extract(body, '$.cart') FROM station_log WHERE era = ? AND id = ?`,
+		in.LogEra, in.LogID).Scan(&kind, &cart)
+	if err != nil || kind != string(stationlog.KindRelease) || cart.Int64 != fxBin || in.Quantity != fxCount+before {
+		t.Fatalf("the ingest counts %d at row %d/%d, a %q of cart %d (%v); want %d at the RELEASE row of cart %d",
+			in.Quantity, in.LogEra, in.LogID, kind, cart.Int64, err, fxCount+before, fxBin)
+	}
+	rows, err := h.db.Query(`SELECT era, id, COALESCE(json_extract(body, '$.cart'), 0),
+		COALESCE(json_extract(body, '$.out.charge'), 0) FROM station_log WHERE kind = ? ORDER BY era, id`,
+		string(stationlog.KindDraw))
+	testutil.MustNoErr(t, err, "read the draws")
+	defer rows.Close()
+	var below, above []string
+	for rows.Next() {
+		var era, id, c, charge int64
+		testutil.MustNoErr(t, rows.Scan(&era, &id, &c, &charge), "scan a draw")
+		row := fmt.Sprintf("%d/%d cart %d charge %d", era, id, c, charge)
+		charged := c == fxBin && charge != 0
+		if era < in.LogEra || era == in.LogEra && id <= in.LogID {
+			below = append(below, row)
+		} else {
+			above = append(above, row)
+		}
+		if inCount := era < in.LogEra || era == in.LogEra && id <= in.LogID; inCount != charged {
+			t.Errorf("draw %s: at or below the ingest's row %t, charges cart %d %t; want both or neither",
+				row, inCount, fxBin, charged)
+		}
+	}
+	testutil.MustNoErr(t, rows.Err(), "the draws")
+	if len(below) != before || len(above) != after {
+		t.Errorf("draws at or below the ingest's row %v, above it %v: want %d and %d", below, above, before, after)
+	}
 }

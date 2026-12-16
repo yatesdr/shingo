@@ -25,11 +25,11 @@ import (
 // strandLinesidePiles folds every active pile at the process's nodes into its
 // (node, payload) stranded row, logs each as a count anomaly, and sends both
 // levels (active 0, stranded N) for each. In the same transaction it clears
-// the departing part's produce holds (cutoverHoldClears; a consume seat's hold
-// is not touched and waits for the next carrier of its part) and points each
-// node the incoming style claims at that claim (pointNodesAtStyle). proc is the
-// process as read before the flip, so its active style is the departing one;
-// styleID is the incoming style.
+// the departing part's produce holds (cutoverHoldClears; a consume seat holds
+// nothing: a stroke its pile and cart do not take is logged, chargeOrLog) and
+// points each node the incoming style claims at that claim (pointNodesAtStyle).
+// proc is the process as read before the flip, so its active style is the
+// departing one; styleID is the incoming style.
 func (e *Engine) strandLinesidePiles(proc *processes.Process, styleID *int64) error {
 	// The write and the mark are one change to the seat for the lineside
 	// report (countMu); PilesChanged takes the flush lock inside it.
@@ -116,9 +116,9 @@ type claimPointer struct{ nodeID, claimID int64 }
 
 // pointNodesAtStyle reads what the pointer verb writes: every node the style
 // claims BY NAME whose runtime points elsewhere. A node the style does not
-// claim keeps its pointer — never NULL: a NULL pointer drops the operator's
-// RELEASE PARTIAL/EMPTY with no count (resolveReleaseClaim), and a fanned-out
-// position carries its parent's claim under no name of its own. Nodes whose
+// claim keeps its pointer — never NULL: it names the cart still standing
+// there, the claim its release falls back to (service.OfferClaim), and a
+// fanned-out position carries its parent's claim under no name of its own. Nodes whose
 // task already advanced the pointer write nothing. One statement (the
 // style's claims); the nodes and runtimes are the caller's, read before the
 // transaction the writes ride (the store is one connection).

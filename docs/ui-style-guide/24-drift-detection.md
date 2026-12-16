@@ -1,6 +1,6 @@
 ## Drift detection
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 Every `*_drift_test.go` in the workspace's modules, each test with the first
 sentence of its doc comment. A rule chapter names the guard that holds it; this
@@ -58,9 +58,8 @@ is the whole set.
 | `shingo-core/www/js_status_maps_drift_test.go` | `TestTestOrdersIsActiveIsTheNonTerminalSet` | — |
 | `shingo-core/www/mission_state_vocabulary_drift_test.go` | `TestMissionDetailStageClassIsTheStatusSet` | TestMissionDetailStageClassIsTheStatusSet pins the stage table's class map to the protocol status enum, in both directions, and the four classes to their labels and colours. |
 | `shingo-core/www/mission_state_vocabulary_drift_test.go` | `TestMissionDetailCarriesNoVendorStateMap` | TestMissionDetailCarriesNoVendorStateMap fails if the page translates vendor states. |
-| `shingo-core/www/node_algorithm_vocabulary_drift_test.go` | `TestNodeAlgorithmVocabularyMatchesResolver` | TestNodeAlgorithmVocabularyMatchesResolver pins the nodes page to the resolver's constants: the retrieve/store algorithm codes the page offers and the node-property keys it reads and writes. |
+| `shingo-core/www/node_algorithm_vocabulary_drift_test.go` | `TestNodeAlgorithmVocabularyMatchesResolver` | TestNodeAlgorithmVocabularyMatchesResolver pins the group pop-up to the resolver's constants: the retrieve and store algorithm codes it offers (nodes-group.js RETRIEVE, STORE) and the settings it posts them under. |
 | `shingo-core/www/template_var_drift_test.go` | `TestNoUndefinedCSSVarsInTemplates` | TestNoUndefinedCSSVarsInTemplates guards the blind spot that let a `var(--card-bg)` reference sit in a template long after the token was renamed away — it rendered as unset with no error. |
-| `shingo-core/www/undeclared_carrier_watcher_drift_test.go` | `TestInventoryPageReadsTheUndeclaredCarrierCount` | TestInventoryPageReadsTheUndeclaredCarrierCount holds, as source text, the count history page's half of the carrier-rule watcher. |
 | `shingo-core/www/zlayer_drift_test.go` | `TestNoRawZIndexInCoreAssets` | TestNoRawZIndexInCoreAssets holds every stylesheet, page script and template this surface ships to the layer scale in shared/tokens.css. |
 | `shingo-edge/domain/flow_preset_word_drift_test.go` | `TestSwapModeWordsMatchTheModel` | TestSwapModeWordsMatchTheModel holds composer-model.js's MODES block, the JavaScript copy the Edge's screens render their chips and cards from, to the one table (shared/swapwords, read through SwapModeWord), which builds a preset's suggested name and names each type on Core's Test Orders page. |
 | `shingo-edge/domain/flow_preset_word_drift_test.go` | `TestSwapModeWordsAreTitleCase` | TestSwapModeWordsAreTitleCase is which words the table and its copy hold: title case, "1‑Robot Swap" and never "1 robot swap". |

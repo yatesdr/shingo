@@ -98,8 +98,10 @@ type BinLoadRequest struct {
 	Expect      string `json:"expect,omitempty"`
 	PayloadCode string `json:"payload_code"`
 	// UOPCount is absent-or-value: nil means nobody declared one and Core
-	// answers from the payload's standard pack; a value is the count somebody
-	// counted, and 0 is a bin with nothing in it.
+	// answers from the payload's standard pack (it refuses instead in a partial
+	// home of the part, and for a part with no standard pack: a count is
+	// required there); a value is the count somebody counted, 1 or more: Core
+	// refuses a LOAD of 0 (to mark a carrier empty, CLEAR it).
 	UOPCount *int64        `json:"uop_count,omitempty"`
 	Manifest []BinLoadItem `json:"manifest"`
 }
@@ -152,6 +154,15 @@ type BinCountRequest struct {
 	ActualUOP int   `json:"actual_uop"`
 	// Actor has no omitempty: the key is written even for "".
 	Actor string `json:"actor"`
+	// LogEra and LogID are the head of the Edge's station log, read under its
+	// count lock as the count was asked: the count's row, written from Core's
+	// reply, follows it. Gen is the generation the seat held then (Epoch is
+	// the counted carrier's). Core counts at that row (the line's count door,
+	// service.BinService.RecordCountAtLogRow); it reads no Gen.
+	// Additive: an older Core ignores them.
+	LogEra int64 `json:"log_era,omitempty"`
+	LogID  int64 `json:"log_id,omitempty"`
+	Gen    int64 `json:"gen,omitempty"`
 }
 
 // BinCountResponse is Core's reply to a count declared from the line.

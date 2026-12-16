@@ -79,7 +79,7 @@ func toteGroupAdd(t *testing.T, db interface {
 }, grpID int64, code, label string, totesOnCart int) int64 {
 	t.Helper()
 	var slot, id int64
-	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO nodes (name, is_synthetic, enabled, parent_id) VALUES ($1, false, true, $2) RETURNING id`,
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO nodes (name, is_synthetic, enabled, parent_id, depth) VALUES ($1, false, true, $2, 1) RETURNING id`,
 		label+"-SLOT", grpID).Scan(&slot), "slot")
 	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bins (bin_type_id, label, node_id, status, totes_on_cart)
 		SELECT id, $2, $3, 'available', $4 FROM bin_types WHERE code = $1 RETURNING id`,

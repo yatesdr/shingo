@@ -45,7 +45,8 @@ func (s *AuditService) ListBinUOPByBin(binID int64, limit, offset int) ([]audit.
 // ListBinUOPDiscrepancies exposes the discrepancy ledger — a view over
 // bin_uop_ledger UNION bin_uop_exception (dropped stale ticks, negative
 // crossings from the exceptions ledger, and release-empties that still
-// carried counted parts). See audit.ListBinUOPDiscrepancies for the arms.
+// carried counted parts, less those a catch-up's split took as used). See
+// audit.ListBinUOPDiscrepancies for the arms.
 func (s *AuditService) ListBinUOPDiscrepancies(limit, offset int) ([]audit.BinUOPRow, error) {
 	return audit.ListBinUOPDiscrepancies(s.db.DB, limit, offset)
 }

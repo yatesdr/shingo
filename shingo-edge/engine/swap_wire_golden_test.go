@@ -211,8 +211,8 @@ func renderPlanActions(diffs []ChangeoverNodeDiff) []map[string]any {
 }
 
 // renderToolChangePlan is a tool change from from to to, through the pipeline
-// planChangeover runs and the decorator (applyToolingChangeover): the
-// outgoing claim marks every position it may (ToolChangePositions).
+// planChangeover runs, with the tool change's facts (planToolingChangeover):
+// the outgoing claim marks every position it may (ToolChangePositions).
 func renderToolChangePlan(from, to *processes.NodeClaim) []map[string]any {
 	f := *from
 	f.ChangeoverEvacNodes = f.ToolChangePositions()
@@ -271,7 +271,7 @@ func buildSwapWireGolden(t *testing.T) map[string]any {
 					"swap": renderPlanActions([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: from, ToClaim: to}}),
 					"add":  renderPlanActions([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationAdd, ToClaim: to}}),
 					"drop": renderPlanActions([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationDrop, FromClaim: from}}),
-					// A tool change: the decorator's rows, the only place a
+					// A tool change: its trip's rows, the only place a
 					// Tooling done wait is written.
 					"toolChange": renderToolChangePlan(from, to),
 				}

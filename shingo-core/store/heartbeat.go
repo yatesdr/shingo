@@ -1,7 +1,7 @@
 package store
 
 // Delegate file: production-heartbeat persistence lives in store/heartbeat/.
-// Preserves the *store.DB method surface for the tick handlers (messaging)
+// Preserves the *store.DB method surface for the log page's pulse (messaging)
 // and the read service (service/heartbeat_service.go).
 
 import (
@@ -10,21 +10,12 @@ import (
 	"shingocore/store/heartbeat"
 )
 
-// InsertCellPartEvents projects ticks in one statement and returns the rows
-// actually inserted (a re-sent tick is skipped by the table's unique key), and
-// the rows the database refused when the page had to be retried row by row.
-func (db *DB) InsertCellPartEvents(events []heartbeat.PartEvent) ([]heartbeat.PartEvent, []heartbeat.RejectedTick) {
-	return heartbeat.InsertPartEvents(db.DB, events)
-}
-
 func (db *DB) ListCellPartEvents(cellID string, since, until time.Time) ([]heartbeat.PartEvent, error) {
 	return heartbeat.ListEvents(db.DB, cellID, since, until)
 }
 
-func (db *DB) EnsureHeartbeatPartitions(ref time.Time) error {
-	return heartbeat.EnsurePartitions(db.DB, ref)
-}
-
-func (db *DB) DropOldHeartbeatPartitions(keepDays int, now time.Time) (int, error) {
-	return heartbeat.DropOldPartitions(db.DB, keepDays, now)
+// StoredLogTicks is the ticks that count among the rows ids of era a page of
+// station's log stored (heartbeat.StoredTicks).
+func (db *DB) StoredLogTicks(station string, era int64, ids []int64) ([]heartbeat.PartEvent, error) {
+	return heartbeat.StoredTicks(db.DB, station, era, ids)
 }

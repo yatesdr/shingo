@@ -1,6 +1,7 @@
 {{define "content"}}
 {{/*
-  cycle-time.html — cycle time from the BinUOPDelta truth path (5.10).
+  cycle-time.html — cycle time from the strokes that moved a cart's count
+  (audit.ListCycleEvents).
 
   THE TEMPLATE DOES NO ARITHMETIC AND MAKES NO DECISIONS. Every figure, band,
   label and absence state arrives already rendered from cycle_time_view.go,
@@ -21,7 +22,7 @@
 
   {{if .LoadError}}
   <div class="card mb-2">
-    <strong>Could not read the delta audit trail.</strong>
+    <strong>Could not read the strokes.</strong>
     <div class="text-muted mt-1">{{.LoadError}}</div>
     <div class="text-muted mt-1">
       This is a read failure, not an idle floor. The table below is not showing
@@ -107,7 +108,9 @@
   </table>
 
   <p class="ct-note">
-    Read from {{.Events}} applied delta rows.
+    Read from {{.Events}} strokes: before a station's log, the deltas Core
+    applied, each when Core applied it; on the log, its draws, each at its
+    reading's time on the Edge's clock.
     {{if gt .Unattributable 0}}
     <strong>{{.UnattributableText}}</strong> carried no part number and could not
     join any distribution — they are excluded from every figure above and counted
@@ -122,9 +125,10 @@
   <div class="card">
     <strong>No cycles in the last {{.WindowHours}} hours.</strong>
     <div class="text-muted mt-1">
-      The query ran and returned no applied produce or consume ticks. That is a
+      The query ran and returned no produce or consume strokes. That is a
       measured result, not a missing feed — but on a running plant it is also
-      what a stalled delta path looks like, so it is worth confirming against the
+      what a station whose deltas or log stopped reaching Core looks like, so it
+      is worth confirming against the
       bins page before reading it as an idle floor.
     </div>
   </div>

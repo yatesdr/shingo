@@ -248,6 +248,9 @@ type FinderDB interface {
 	FedPressFor(part, outside string) (string, error)
 
 	IsSlotAccessible(slotNodeID int64) (bool, error)
+	// IsSlotInTurn is the empty search's buried question (Finder tier 6):
+	// every cart in front of the slot is being collected by a sent order.
+	IsSlotInTurn(slotNodeID int64) (bool, error)
 	GetLoaderHomeByPositionNode(positionNodeID int64) (*loaders.Home, error)
 	// GetLoaderHomeCarriers is the home with the carrier types its payloads may
 	// ride (nil = any), one read: the type derivation's home read.

@@ -77,8 +77,7 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 	// The evaluator must be blind to it. This is the direction that has no
 	// operator-visible symptom: an evaluator that saw this order would append
 	// past a wait a human still owes, silently.
-	cands, err := d.gateStagedForLane(mustNode(t, db, laneID))
-	testutil.MustNoErr(t, err, "gateStagedForLane")
+	cands := stagedOnLane(t, d, mustNode(t, db, laneID))
 	if containsOrder(cands, order.ID) {
 		t.Fatal("the lane evaluator listed an order parked at an OPERATOR wait as its candidate. It " +
 			"would append past a wait a human owes — and would run rebindGatedDropoff first, " +
@@ -116,8 +115,7 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 	}
 
 	// Now the evaluator sees it.
-	cands, err = d.gateStagedForLane(mustNode(t, db, laneID))
-	testutil.MustNoErr(t, err, "gateStagedForLane (at lane wait)")
+	cands = stagedOnLane(t, d, mustNode(t, db, laneID))
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("the lane evaluator cannot see an order parked at ITS wait. Nothing else advances a " +
 			"lane wait, so the robot dwells until a person finds it")
@@ -254,4 +252,23 @@ func containsOrder(cands []gateCandidate, orderID int64) bool {
 		}
 	}
 	return false
+}
+
+// stagedOnLane is the group evaluator's candidates (gateStagedForGroup) that
+// wait for lane: the per-lane view these tests read, through the derivation a
+// release runs.
+func stagedOnLane(t *testing.T, d *Dispatcher, lane *nodes.Node) []gateCandidate {
+	t.Helper()
+	if lane.ParentID == nil {
+		t.Fatalf("fixture: lane %s stands in no group", lane.Name)
+	}
+	cands, _, err := d.gateStagedForGroup(*lane.ParentID)
+	testutil.MustNoErr(t, err, "gateStagedForGroup")
+	var out []gateCandidate
+	for _, c := range cands {
+		if c.lane.ID == lane.ID {
+			out = append(out, c)
+		}
+	}
+	return out
 }

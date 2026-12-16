@@ -11,6 +11,7 @@ import (
 	"shingo/protocol/resend"
 	"shingoedge/internal/lockorder"
 	"shingoedge/store"
+	"shingoedge/store/stationlog"
 )
 
 // feeds.go — the Edge's half of the feed digests (protocol/feeds.go has the rule).
@@ -69,6 +70,9 @@ type feedBook struct {
 	// Core's stamp on it.
 	lastAck      time.Time
 	lastServerTS time.Time
+	// linkLogged is the Core link as the station log last said it: 0 nothing
+	// said this run, 1 heard, -1 not heard (linkChangeLocked).
+	linkLogged int8
 	// sent and flags are the Edge's side of the resend guard, for the data
 	// this Edge owns and sends to Core (owned.go: its plant claims, its bins
 	// watch list, its cell catalog): the same rule Core applies to its feeds
@@ -241,12 +245,48 @@ func (e *Engine) announceCrossings(board, containment bool) {
 	}
 }
 
-// ageFeeds is the heartbeat tick's look at the aged feeds.
+// ageFeeds is the heartbeat tick's look at the aged feeds, and at the Core
+// link: an ack older than FeedAsOfAfter after one was heard is Core not heard.
 func (e *Engine) ageFeeds() {
 	e.feeds.mu.Lock()
-	board, containment := e.feeds.crossingsLocked(e.feeds.clock())
+	now := e.feeds.clock()
+	board, containment := e.feeds.crossingsLocked(now)
+	link := e.feeds.linkChangeLocked(-1, now, !e.feeds.lastAck.IsZero() && now.Sub(e.feeds.lastAck) > FeedAsOfAfter)
 	e.feeds.mu.Unlock()
 	e.announceCrossings(board, containment)
+	e.logLink(link)
+}
+
+// linkChange is a Core link row to write: its kind and body; kind "" for none.
+type linkChange struct {
+	kind stationlog.Kind
+	body stationlog.Link
+}
+
+// linkChangeLocked is the row for the link becoming state (1 heard, -1 not
+// heard) when it is (now) and the log last said otherwise: once per change. A
+// run's first word is an ack's (heard); not heard follows only a heard.
+func (b *feedBook) linkChangeLocked(state int8, now time.Time, is bool) linkChange {
+	if !is || b.linkLogged == state || (state == -1 && b.linkLogged == 0) {
+		return linkChange{}
+	}
+	b.linkLogged = state
+	c := linkChange{kind: stationlog.KindCoreHeard, body: stationlog.Link{At: stationlog.Stamp(now)}}
+	if state == -1 {
+		c.kind = stationlog.KindCoreNotHeard
+		c.body.LastAck = stationlog.Stamp(b.lastAck)
+	}
+	return c
+}
+
+// logLink writes a Core link row (linkChangeLocked), outside the book's lock.
+func (e *Engine) logLink(c linkChange) {
+	if c.kind == "" {
+		return
+	}
+	if _, err := stationlog.Append(e.db.DB, c.kind, c.body); err != nil {
+		e.logFn("station log: %s: %v", c.kind, err)
+	}
 }
 
 // clock is this Edge's feed clock: the time an ack is stamped with, the held
@@ -498,7 +538,10 @@ func (e *Engine) CoreSpeaksFeeds() bool {
 }
 
 // OnCoreAck takes Core's answer to a heartbeat: whether Core speaks feeds,
-// for each feed whose digest equals the one held, the confirmation, Core's
+// for each feed whose digest equals the one held, the confirmation (the bins
+// copy's counted on each seat repair difference: confirmSeatWatches; a bins
+// digest other than the held one is owed to the next snapshot:
+// ackSeatWatches), Core's
 // answer for each family this Edge owns (answerOwned: its plant claims, its
 // bins watch list, its cell catalog), the ask kinds, the ephemeral topic Core
 // names and the station's name; then it tells the ack observer
@@ -513,15 +556,22 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	// Monotonic: a wall-clock step on the Pi must not fake or hide a gap. No
 	// previous ack since boot is not a gap; boot runs its own reconcile.
 	gap := !e.feeds.lastAck.IsZero() && now.Sub(e.feeds.lastAck) > feedAckGap
+	link := e.feeds.linkChangeLocked(1, now, true)
+	if link.kind != "" && !e.feeds.lastAck.IsZero() {
+		link.body.LastAck = stationlog.Stamp(e.feeds.lastAck)
+	}
 	reconcile := e.feeds.reconcile
 	e.feeds.coreSpeaksFeeds = ack.Feeds != nil
 	e.feeds.lastAck, e.feeds.lastServerTS = now, ack.ServerTS
+	binsConfirmed, binsMovedOn := false, false
 	for key, d := range ack.Feeds {
 		h := e.feeds.held[key]
 		if h == nil || h.digest != d {
+			binsMovedOn = binsMovedOn || (h != nil && key == protocol.FeedBins)
 			continue
 		}
 		h.confirmedAt = now
+		binsConfirmed = binsConfirmed || key == protocol.FeedBins
 		if feedRowOf(key).keepRow && now.Sub(h.persistedAt) >= feedConfirmPersistEvery {
 			h.persistedAt = now
 			persist = append(persist, persistedRow(key, h))
@@ -530,11 +580,17 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	board, containment := e.feeds.crossingsLocked(now)
 	observer := e.feeds.ackObserver
 	e.feeds.mu.Unlock()
+	e.logLink(link)
 	e.announceCrossings(board, containment)
 	for _, row := range persist {
 		if err := e.db.SaveFeedCopy(row); err != nil {
 			e.logFn("feeds: save %s confirmation: %v", row.Feed, err)
 		}
+	}
+	if binsConfirmed {
+		e.confirmSeatWatches()
+	} else if binsMovedOn {
+		e.ackSeatWatches()
 	}
 	e.answerOwned(ack)
 	e.setAskKinds(ack.Asks)
@@ -543,6 +599,10 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	e.OfferEphemeralTopic(ack.EphemeralTopic)
 	// The station's name for people, held in memory (takeStationName).
 	e.takeStationName(ack.DisplayName)
+	// The log's answer: the row Core applied, or a re-key (logship).
+	if sh := e.logShipper.Load(); sh != nil {
+		sh.TakeAnswer(ack.Log)
+	}
 	if observer != nil {
 		observer()
 	}

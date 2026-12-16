@@ -111,6 +111,10 @@ type Driver struct {
 	// dev HTTP routes write it from outside the driver goroutine.
 	robots robotState
 
+	// appendTimeouts is the append-timeout injection (deck_sim.go): its rate is
+	// set from outside, and its draws and late segments are the backend's lock's.
+	appendTimeouts appendTimeouts
+
 	// pinWaitLogged remembers which pinned orders have already said they are
 	// waiting for their robot, so a long wait logs once and not every tick.
 	pinWaitLogged map[string]bool
@@ -170,6 +174,8 @@ func NewDriver(sim *SimulatorBackend, cfg config.SimConfig, clk clock.Clock, rng
 		pinWaitLogged: make(map[string]bool),
 	}
 	d.robots.init()
+	// Its own source, so the driver's draws stay the sequence its seed gives.
+	d.appendTimeouts.rng = rand.New(rand.NewSource(cfg.Seed))
 	// Mint the named fleet up front for a finite pool (sim.fleet_size; the
 	// infinite fleet mints on demand, see freeRobots).
 	for i := 0; i < cfg.FleetSize; i++ {
@@ -230,6 +236,7 @@ func (d *Driver) run(ctx context.Context) {
 func (d *Driver) step(now time.Time) {
 	d.accrue(now)
 	defer d.publishFleet()
+	d.landLateAppends(now) // before the walk, so a segment landed now runs this tick
 	for _, vid := range d.sim.VendorOrderIDs() {
 		ov := d.sim.GetOrder(vid)
 		if ov == nil {

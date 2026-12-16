@@ -160,51 +160,110 @@ func TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses(t *testing.T) {
 	}
 }
 
-// TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder pins the completion's
-// classification: RDS answering AND refusing the blockless mark (an envelope
-// refusal, fleet.VendorError) is fleet.ErrOrderEnded - the order is unknown or
-// already terminal, no mission holds anyone, and a caller finding it with
-// errors.Is carries on (a maintenance release still closes the call). A
-// transport failure takes the plain error: nothing answered, and the order may
-// still hold its robot.
-func TestReleaseOrder_MarkCompleteRefusedByRDSIsAnEndedOrder(t *testing.T) {
-	t.Parallel()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/markComplete" {
-			w.Write([]byte(`{"code":7,"msg":"no such order"}`))
-			return
+// heldOrderServer is an RDS whose order detail lists blocks, counting addBlocks.
+func heldOrderServer(t *testing.T, id, blocksJSON string, addBlocksCalls *int32) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/orderDetails/" + id:
+			w.Write([]byte(`{"code":0,"msg":"ok","id":"` + id + `","state":"WAITING","vehicle":"AMB-01","blocks":` + blocksJSON + `}`))
+		case "/addBlocks":
+			atomic.AddInt32(addBlocksCalls, 1)
+			w.Write([]byte(`{"code":0,"msg":"ok"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
 		}
-		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-		w.WriteHeader(http.StatusNotFound)
 	}))
-	defer srv.Close()
+}
 
+// TestReleaseOrder_ASegmentRDSAlreadyHoldsIsNotSentAgain: the vehicle read
+// lists the order's blocks, and a segment whose every block it already holds
+// as sent (id, location, bin task) is not sent again: the append landed before.
+func TestReleaseOrder_ASegmentRDSAlreadyHoldsIsNotSentAgain(t *testing.T) {
+	t.Parallel()
+	var addBlocksCalls int32
+	srv := heldOrderServer(t, "sg-9-held",
+		`[{"blockId":"sg-9-head","location":"A","state":"FINISHED","binTask":"JackLoad"},`+
+			`{"blockId":"sg-9-tail","location":"OUTBOUND-STG","state":"RUNNING","binTask":"JackUnload"}]`, &addBlocksCalls)
+	defer srv.Close()
 	adapter := New(Config{BaseURL: srv.URL, Timeout: 5 * time.Second, DebugLog: func(string, ...any) {}})
 
-	err := adapter.ReleaseOrder("sg-9-gone", nil, true)
+	err := adapter.ReleaseOrder("sg-9-held", tailBlocks(), true)
 	if err == nil {
-		t.Fatal("a refused mark must not report success")
+		t.Fatal("a segment RDS already holds must not be reported as a fresh append")
 	}
-	if !errors.Is(err, fleet.ErrOrderEnded) {
-		t.Fatalf("RDS's own refusal of the mark is an ended order: got %q", err)
+	if ans, ok := fleet.AsHeld(err); !ok || ans.Held != fleet.HeldAll {
+		t.Fatalf("the answer must say the segment is held as sent, so Core settles it as landed; got %v", err)
+	}
+	if n := atomic.LoadInt32(&addBlocksCalls); n != 0 {
+		t.Fatalf("a segment RDS already holds is not sent again; addBlocks called %d times", n)
 	}
 }
 
-// TestReleaseOrder_MarkCompleteTransportFailureIsNotEnded pins the other half:
-// nothing answering is not ErrOrderEnded, because the order may still hold its
-// robot and the caller must refuse. (An HTTP refusal IS an answer - a
-// VendorError by the client's own vocabulary - so it classifies as ended.)
-func TestReleaseOrder_MarkCompleteTransportFailureIsNotEnded(t *testing.T) {
+// TestReleaseOrder_ASegmentHeldAtAnotherLocationIsRefused: block ids are
+// positional, so a re-pointed plan re-uses them. RDS holding this id at another
+// location is a disagreement, not a landing: refused, nothing sent, naming it.
+func TestReleaseOrder_ASegmentHeldAtAnotherLocationIsRefused(t *testing.T) {
+	t.Parallel()
+	var addBlocksCalls int32
+	srv := heldOrderServer(t, "sg-9-moved",
+		`[{"blockId":"sg-9-tail","location":"OLD-STG","state":"RUNNING","binTask":"JackUnload"}]`, &addBlocksCalls)
+	defer srv.Close()
+	adapter := New(Config{BaseURL: srv.URL, Timeout: 5 * time.Second, DebugLog: func(string, ...any) {}})
+
+	err := adapter.ReleaseOrder("sg-9-moved", tailBlocks(), true)
+	if err == nil {
+		t.Fatal("a segment whose id RDS holds at another location must be refused")
+	}
+	if !strings.Contains(err.Error(), "sg-9-tail") {
+		t.Fatalf("the refusal must name the block that differs; got %q", err)
+	}
+	if ans, ok := fleet.AsHeld(err); !ok || ans.Held != fleet.HeldMismatch {
+		t.Fatalf("an id held at another location is a mismatch, never a landing; got %v", err)
+	}
+	if n := atomic.LoadInt32(&addBlocksCalls); n != 0 {
+		t.Fatalf("nothing may be appended after a refusal; addBlocks called %d times", n)
+	}
+}
+
+// TestGetVendorOrderDetail_NoSuchOrderIsItsOwnAnswer pins that RDS answering
+// an order read with no order in the data (code 0, no id: its shape for an
+// order it does not hold) is fleet.ErrNoSuchOrder, which a maintenance release
+// takes as the order being over, while a read that fails is not, and a live
+// order reads as live. The text stays the read's own.
+func TestGetVendorOrderDetail_NoSuchOrderIsItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 
-	adapter := New(Config{BaseURL: "http://127.0.0.1:1", Timeout: 2 * time.Second, DebugLog: func(string, ...any) {}})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/orderDetails/sg-9-gone":
+			w.Write([]byte(`{"code":0,"msg":"ok"}`))
+		case "/orderDetails/sg-9-down":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/orderDetails/sg-9-live":
+			w.Write([]byte(`{"code":0,"msg":"ok","id":"sg-9-live","state":"WAITING","vehicle":"AMB-01"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	adapter := New(Config{BaseURL: srv.URL, Timeout: 5 * time.Second, DebugLog: func(string, ...any) {}})
 
-	err := adapter.ReleaseOrder("sg-9-silent", nil, true)
-	if err == nil {
-		t.Fatal("a transport failure must not report success")
+	_, err := adapter.GetVendorOrderDetail("sg-9-gone")
+	if !errors.Is(err, fleet.ErrNoSuchOrder) {
+		t.Fatalf("RDS holding no such order is fleet.ErrNoSuchOrder; got %v", err)
 	}
-	if errors.Is(err, fleet.ErrOrderEnded) {
-		t.Fatalf("nothing answered - the order may still hold its robot: got %q", err)
+	if err.Error() != "order sg-9-gone: empty response data" {
+		t.Errorf("the read's text changed: %q", err)
+	}
+	if _, err := adapter.GetVendorOrderDetail("sg-9-down"); err == nil || errors.Is(err, fleet.ErrNoSuchOrder) {
+		t.Fatalf("a read that failed must be an error and not an answer; got %v", err)
+	}
+	d, err := adapter.GetVendorOrderDetail("sg-9-live")
+	testutil.MustNoErr(t, err, "read a live order")
+	if d.State != "WAITING" || d.IsTerminal {
+		t.Fatalf("a live order reads %+v, want WAITING and not terminal", d)
 	}
 }

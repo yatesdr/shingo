@@ -32,16 +32,17 @@ type KanbanFamilyRow struct {
 }
 
 // KanbanRoom is the one room function: how many of the kanban's enabled slots admit each family
-// (bins.EffectiveTypesOfChildren). A slot with no list takes anything, so it admits them all,
+// (bins.EffectiveTypesOfSlots). A slot with no list takes anything, so it admits them all,
 // and a slot admitting any type of a family is room for that family. One statement, and the
-// children the caller already holds.
-func (s *NodeService) KanbanRoom(groupNodeID int64, children []*domain.Node, families map[int64]bool) (map[int64]int, error) {
-	types, err := s.db.EffectiveTypesOfChildren(groupNodeID)
+// slots the caller already holds (store.DB.ListKanbanSlots), a lane's included.
+// PIN: TestKanbanFamilies_ALaneKanbansRoom
+func (s *NodeService) KanbanRoom(groupNodeID int64, slots []*domain.Node, families map[int64]bool) (map[int64]int, error) {
+	types, err := s.db.EffectiveTypesOfSlots(groupNodeID)
 	if err != nil {
 		return nil, err
 	}
 	room := map[int64]int{}
-	for _, c := range children {
+	for _, c := range slots {
 		if !c.Enabled {
 			continue
 		}
@@ -77,15 +78,15 @@ func (s *NodeService) ListKanbanFamilies(groupNodeID int64) ([]KanbanFamilyRow, 
 	if err != nil {
 		return nil, err
 	}
-	children, err := s.db.ListChildNodes(groupNodeID)
+	slots, err := s.db.ListKanbanSlots(groupNodeID)
 	if err != nil {
-		return nil, fmt.Errorf("read children of %d: %w", groupNodeID, err)
+		return nil, fmt.Errorf("read slots of %d: %w", groupNodeID, err)
 	}
 	families := map[int64]bool{}
 	for _, m := range mins {
 		families[m.FamilyID] = true
 	}
-	room, err := s.KanbanRoom(groupNodeID, children, families)
+	room, err := s.KanbanRoom(groupNodeID, slots, families)
 	if err != nil {
 		return nil, err
 	}
@@ -104,8 +105,9 @@ func (s *NodeService) ListKanbanFamilies(groupNodeID int64) ([]KanbanFamilyRow, 
 }
 
 // familyRefusal refuses the save that would leave two kanbans levelling one family on one
-// support. Read before anything is written, over the configuration the save would leave.
-func (s *NodeService) familyRefusal(cfg KanbanConfig, refuse func(string, ...any)) error {
+// support. Read before the save writes, or inside its transaction (ValidateKanbanTx), over
+// the configuration the save would leave.
+func familyRefusal(r kanbanReads, cfg KanbanConfig, refuse func(string, ...any)) error {
 	if len(cfg.Levels) == 0 || len(cfg.Supports) == 0 {
 		return nil
 	}
@@ -117,7 +119,7 @@ func (s *NodeService) familyRefusal(cfg KanbanConfig, refuse func(string, ...any
 	for _, sp := range cfg.Supports {
 		supports = append(supports, sp.ProcessNodeID)
 	}
-	clashes, err := s.db.KanbansLevellingAFamilyOn(cfg.GroupNodeID, types, supports)
+	clashes, err := r.KanbansLevellingAFamilyOn(cfg.GroupNodeID, types, supports)
 	if err != nil {
 		return err
 	}
@@ -205,16 +207,16 @@ func (s *NodeService) partialSlotWarnings(groupNodeID int64, levels []store.Kanb
 			levelledByFamily[t.FamilyID] = append(levelledByFamily[t.FamilyID], t.ID)
 		}
 	}
-	children, err := s.db.ListChildNodes(groupNodeID)
+	slots, err := s.db.ListKanbanSlots(groupNodeID)
 	if err != nil {
 		return nil, err
 	}
-	effective, err := s.db.EffectiveTypesOfChildren(groupNodeID)
+	effective, err := s.db.EffectiveTypesOfSlots(groupNodeID)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, c := range children {
+	for _, c := range slots {
 		list, typed := effective[c.ID]
 		if !typed || !c.Enabled {
 			continue

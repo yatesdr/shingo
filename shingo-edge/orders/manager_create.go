@@ -10,7 +10,10 @@ import (
 
 	"shingo/protocol"
 	"shingoedge/release"
+	"shingoedge/store"
+	storemessaging "shingoedge/store/messaging"
 	"shingoedge/store/orders"
+	"shingoedge/store/stationlog"
 )
 
 // RetrieveSpec is what a retrieve is created from: the order's facts, named,
@@ -113,14 +116,39 @@ func (m *Manager) CreateMoveOrderWithPayloadCode(processNodeID *int64, quantity 
 	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, nil, autoConfirm, false, namedBin{}, "", origin)
 }
 
-// CreateMoveOrderWithUOP creates a move order carrying remainingUOP, so Core
-// clears or syncs the bin's manifest at the claim; autoConfirm as
-// CreateMoveOrder's; origin is required (Origin). A caller that knows the
-// payload should pass it: an empty one is backfilled from the claim, which
-// mid-changeover is the incoming style's, and a carrier already standing on
-// the cell would go out stamped with the incoming part.
-func (m *Manager) CreateMoveOrderWithUOP(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, remainingUOP *int, autoConfirm bool, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, remainingUOP, autoConfirm, false, namedBin{}, "", origin)
+// CreateMoveOrderWithUOP creates a move order carrying the count counted
+// reads and writes in the create's transaction (CountRow), so Core clears or
+// syncs the bin's manifest at the claim; autoConfirm as CreateMoveOrder's;
+// origin is required (Origin). A caller that knows the payload should pass it:
+// an empty one is backfilled from the claim, which mid-changeover is the
+// incoming style's, and a carrier already standing on the cell would go out
+// stamped with the incoming part.
+func (m *Manager) CreateMoveOrderWithUOP(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, counted *CountRow, autoConfirm bool, origin Origin) (*orders.Order, error) {
+	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, counted, autoConfirm, false, namedBin{}, "", origin)
+}
+
+// CountRow is a move's count of the carrier it lifts, read and written in the
+// transaction that creates the move.
+// PIN: TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames
+type CountRow struct {
+	// Write runs after the order's row, in its transaction: it answers the
+	// count the move carries (protocol.OrderRequest.RemainingUOP, nil for none)
+	// and the row of the station log it wrote that count as (LogEra and LogID,
+	// zero for none). Its error rolls the create back.
+	Write func(tx *sql.Tx) (count *int, at stationlog.Ref, err error)
+	// Under runs the create's transaction (createAndQueueIn's under) inside
+	// what Write's writes need around it: the engine's count lock, which is
+	// taken before the database's one connection, and what the count does
+	// after its commit. Nil runs it bare.
+	Under func(create func() error) error
+}
+
+// under is counted's Under, nil for none.
+func (counted *CountRow) under() func(func() error) error {
+	if counted == nil {
+		return nil
+	}
+	return counted.Under
 }
 
 // CreateMoveOrderCarrying moves the carrier standing on sourceNode and names
@@ -193,9 +221,11 @@ func (m *Manager) CreateMoveOrderCarryingTo(processNodeID *int64, sourceNode, de
 // blank (CreateMoveOrderCarrying). bin names the one bin the move is for, none
 // when zero (CreateMoveOrderForBin), and the hold it asks for (CreateHoldMoveOrder).
 // press is the press the move serves; blank reads it from processNodeID's
-// claim (pressOf).
+// claim (pressOf). counted is the move's count and its row, written after the
+// order's row in the same transaction, under what it runs around it
+// (CreateMoveOrderWithUOP); nil for none.
 func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
-	sourceNode, deliveryNode, payloadCode string, remainingUOP *int,
+	sourceNode, deliveryNode, payloadCode string, counted *CountRow,
 	autoConfirm, carried bool, bin namedBin, press string, origin Origin) (*orders.Order, error) {
 	orderUUID := uuid.New().String()
 
@@ -210,7 +240,7 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 		press = pressOf(claim)
 	}
 
-	env, envErr := m.sender.build(protocol.TypeOrderRequest, &protocol.OrderRequest{
+	req := protocol.OrderRequest{
 		OrderUUID:     orderUUID,
 		OrderType:     TypeMove,
 		PayloadDesc:   payloadDesc,
@@ -219,19 +249,18 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 		DeliveryNode:  deliveryNode,
 		SourceNode:    sourceNode,
 		ProcessNode:   press,
-		RemainingUOP:  remainingUOP,
 		OriginID:      origin.ID,
 		OriginClass:   origin.Class,
 		BinID:         bin.id,
 		QualityHoldBy: bin.holdBy,
-	})
-	orderID, err := m.createAndQueue(env, envErr, func(tx *sql.Tx) (int64, error) {
+	}
+	orderID, err := m.createAndQueueIn(protocol.TypeOrderRequest, counted.under(), func(tx *sql.Tx) (int64, *protocol.Envelope, error) {
 		id, err := orders.Create(tx, orderUUID, TypeMove,
 			processNodeID, false,
 			quantity, deliveryNode, "", sourceNode, protocol.Height{}, autoConfirm, payloadCode,
 			origin.ID, origin.Class)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		// A move that names its bin carries it from its birth: the unloader's
 		// double-tap guard (emptyOutInFlight) asks for a live move carrying
@@ -241,17 +270,64 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 				log.Printf("create move order %d: record bin %d: %v", id, bin.id, err)
 			}
 		}
-		return id, nil
+		if counted != nil {
+			count, at, err := counted.Write(tx)
+			if err != nil {
+				return 0, nil, fmt.Errorf("the move's count: %w", err)
+			}
+			req.RemainingUOP, req.LogEra, req.LogID = count, at.Era, at.ID
+		}
+		env, err := m.sender.build(protocol.TypeOrderRequest, &req)
+		if err != nil {
+			return 0, nil, fmt.Errorf("build envelope: %w", err)
+		}
+		return id, env, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create move order: %w", err)
 	}
 	m.autoSubmit(orderID, orderUUID)
 
-	m.DebugLog.Log("create: type=%s id=%d uuid=%s source=%s delivery=%s payload=%s remainingUOP=%v bin=%d hold=%q press=%s origin=%s",
-		TypeMove, orderID, orderUUID, sourceNode, deliveryNode, payloadCode, remainingUOP, bin.id, bin.holdBy, press, origin.ID)
+	m.DebugLog.Log("create: type=%s id=%d uuid=%s source=%s delivery=%s payload=%s remainingUOP=%v at=%d/%d bin=%d hold=%q press=%s origin=%s",
+		TypeMove, orderID, orderUUID, sourceNode, deliveryNode, payloadCode, req.RemainingUOP, req.LogEra, req.LogID, bin.id, bin.holdBy, press, origin.ID)
 	m.emitter.EmitOrderCreated(orderID, orderUUID, TypeMove, nil, processNodeID)
 	return m.db.GetOrder(orderID)
+}
+
+// createAndQueueIn is createAndQueue for a message built inside the
+// transaction from what write read or wrote there (a move's count and its
+// row: createMoveOrder): write adds the row and answers it with its envelope,
+// which goes into the outbox in the same tx. Both commit or neither does, as
+// createAndQueue's; an envelope that will not build or marshal makes no row.
+// under, when not nil, runs the transaction and nothing else
+// (CountRow.Under). The drainer is woken after the commit.
+// PIN: TestCreate_ARefusedMessageLeavesNoOrderCoreNeverHearsOf
+func (m *Manager) createAndQueueIn(msgType string, under func(func() error) error, write func(tx *sql.Tx) (int64, *protocol.Envelope, error)) (int64, error) {
+	if under == nil {
+		under = func(create func() error) error { return create() }
+	}
+	var orderID int64
+	inTx := func(tx *sql.Tx) error {
+		id, env, err := write(tx)
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(env)
+		if err != nil {
+			return fmt.Errorf("marshal envelope: %w", err)
+		}
+		if _, err := store.EnqueueOutboxIn(tx, data, env.Type); err != nil {
+			return fmt.Errorf("enqueue %s: %w", env.Type, err)
+		}
+		orderID = id
+		return nil
+	}
+	if err := under(func() error { return m.db.InTx(inTx) }); err != nil {
+		m.DebugLog.Log("create failed: %s: %v (no row, nothing queued)", msgType, err)
+		return 0, err
+	}
+	storemessaging.NotifyEnqueued()
+	return orderID, nil
 }
 
 // CreateComplexOrder creates a multi-step order with auto_confirm off: a
@@ -389,8 +465,9 @@ type IngestDeclaration struct {
 // order carries the bin. An ingest never expires and never dead-letters
 // (protocol.TypeOrderIngest's TTL). binID (0 = absent) names Core's bin;
 // binEpoch (0 = absent) fences a late ingest to the life of the bin it
-// counted; declared is the station's declaration, when there is one.
-func (m *Manager) IngestEnvelope(payloadCode, binLabel string, binID, binEpoch int64, sourceNode string, quantity int64, producedAt string, declared IngestDeclaration) ([]byte, string, error) {
+// counted; declared is the station's declaration, when there is one; at is
+// the row of the station log the count was read at (zero: none).
+func (m *Manager) IngestEnvelope(payloadCode, binLabel string, binID, binEpoch int64, sourceNode string, quantity int64, producedAt string, declared IngestDeclaration, at stationlog.Ref) ([]byte, string, error) {
 	env, err := m.sender.build(protocol.TypeOrderIngest, &protocol.OrderIngestRequest{
 		OrderUUID:   uuid.New().String(),
 		BinID:       binID,
@@ -403,6 +480,8 @@ func (m *Manager) IngestEnvelope(payloadCode, binLabel string, binID, binEpoch i
 		DeclaredQty: declared.Qty,
 		CalledBy:    declared.CalledBy,
 		OrderID:     declared.OrderID,
+		LogEra:      at.Era,
+		LogID:       at.ID,
 	})
 	if err != nil {
 		return nil, "", err
@@ -412,27 +491,6 @@ func (m *Manager) IngestEnvelope(payloadCode, binLabel string, binID, binEpoch i
 		return nil, "", fmt.Errorf("marshal envelope: %w", err)
 	}
 	return data, env.Type, nil
-}
-
-// HoldDroppedEnvelope encodes one dropped produce hold for Core
-// (protocol.SubjectHoldDropped) and returns it with the outbox msg type, for a
-// caller that writes the outbox row inside the transaction that dropped the
-// hold (store.EnqueueOutboxIn), so the drop and its message commit together.
-// The caller rings the drainer after its commit (messaging.NotifyEnqueued).
-//
-// The row never expires and never dead-letters (protocol.SubjectHoldDropped),
-// and Core writes one hold_dropped row per envelope id, so a re-send writes
-// nothing twice.
-func (m *Manager) HoldDroppedEnvelope(d protocol.HoldDropped) ([]byte, string, error) {
-	env, err := protocol.NewDataEnvelope(protocol.SubjectHoldDropped, m.sender.src(), m.sender.dst(), &d)
-	if err != nil {
-		return nil, "", fmt.Errorf("build hold-dropped envelope node %s: %w", d.Node, err)
-	}
-	data, err := env.Encode()
-	if err != nil {
-		return nil, "", fmt.Errorf("encode hold-dropped envelope node %s: %w", d.Node, err)
-	}
-	return data, protocol.SubjectHoldDropped, nil
 }
 
 // QueueIngestManifest sends the same manifest-only ingest through the

@@ -26,10 +26,9 @@ the belief gets corrected:
 - A **cycle count** compares the declared count against the physical pieces
 - A discrepancy writes a note on the bin ("expected 132, actual 116") and
   corrects the count to the physical
-- The count-history ledger (Inventory → Count history) lists every
-  correction, who made it, and when - a bin whose counts are corrected every
-  week is telling you something about its part's counting, not about the
-  cart
+- The bin's detail page lists every correction, who made it, and when - a
+  bin whose counts are corrected every week is telling you something about
+  its part's counting, not about the cart
 
 ## Moves
 

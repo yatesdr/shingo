@@ -5,7 +5,10 @@
 //
 // The pop-up opens on defaults and fills in the node's stored settings after,
 // so, as on the payloads page, it writes nothing until the detail for the node
-// it shows has loaded, and then writes what the person changed.
+// it shows has loaded, and then writes what the person changed. A node group
+// opens its own pop-up (nodes-group.js, nodes-group.popup.test.js), which took
+// this file's group cases with it: the four group settings, the waiting
+// spots, the kanban, and what a group's save posts.
 //
 // Scar: the fill died on a ReferenceError, and every Save on a group wrote the
 // defaults over its retrieve and store algorithms, its ASRS switch and
@@ -114,12 +117,8 @@ function newDocument() {
         querySelectorAll() { return []; },
     };
     doc.getElementById('page-data').dataset = { authenticated: 'true', binTypes: '[]', edges: '[]' };
-    // As the template draws them: the group sections start hidden, the two
-    // switches are checkboxes.
-    ['ngrp-algorithms', 'nf-table-turn', 'nf-kanban', 'lane-gate', 'nf-asrs-controls'].forEach((id) => doc.getElementById(id).classList.add('hide'));
-    doc.getElementById('nf-asrs-enabled').type = 'checkbox';
-    doc.getElementById('nf-resolve-around').type = 'checkbox';
-    doc.getElementById('lane-gate').appendChild(doc.getElementById('lane-gate-list'));
+    // As the template draws it: the table turn starts hidden.
+    doc.getElementById('nf-table-turn').classList.add('hide');
     return doc;
 }
 
@@ -145,10 +144,12 @@ function nodeAdapter() {
 }
 
 // run evaluates one page module in its own context, its imports taken from
-// lent and its exports left as the context's globals.
+// lent and its exports left as the context's globals. An import() resolves to
+// the module lent under its URL (globals.__lazy).
 function run(name, globals, lent) {
     const file = path.join(SRC_DIR, name);
     const src = fs.readFileSync(file, 'utf8')
+        .replace(/\bimport\('([^']*)'\)/g, (_, spec) => '__lazy(' + JSON.stringify(spec) + ')')
         .replace(/^import \{([^}]*)\} from '([^']*)';$/mg, (_, names) => {
             // `confirm as uiConfirm` binds uiConfirm: lend by the name the page uses.
             names.split(',').map((n) => n.trim().split(/\s+as\s+/).pop()).filter(Boolean).forEach((n) => {
@@ -167,12 +168,8 @@ function run(name, globals, lent) {
 // answer for that GET (the rest never answer); posts are recorded and
 // answered by post(url, body), which defaults to success.
 function load(gets, post) {
-    // A group's kanban section answers an empty kanban unless a test says otherwise.
-    gets = Object.assign({
-        [KANBAN]: () => Promise.resolve({}),
-        '/api/nodes/process-options': () => Promise.resolve({ processes: [] }),
-    }, gets);
     const posts = [];
+    const opened = [];
     const toasts = [];
     const doc = newDocument();
     const answer = (url, body) => {
@@ -195,26 +192,21 @@ function load(gets, post) {
         },
         apiPost: answer,
     });
+    const lazy = { '/static/pages/nodes-group.js': { openGroupModal(tile) { opened.push(tile); } } };
     const globals = () => ({
         document: doc,
         console: { log() {}, warn() {}, error() {} },
         setTimeout() {}, clearTimeout() {},
         JSON, Promise, Error, Set, Map, Array, Object, Number, String, Math,
         parseInt, parseFloat, isFinite, encodeURIComponent,
-        // The kanban's confirmable posts go through fetch, not apiPost. A post
-        // refused answers non-2xx with the server's {error}, as Core does.
-        fetch(url, opts) {
-            const reply = (ok, body) => ({ ok, text: () => Promise.resolve(JSON.stringify(body || {})) });
-            return answer(url, JSON.parse(opts.body)).then(
-                (res) => reply(true, res), (err) => reply(false, { error: String(err) }));
-        },
+        __lazy: (spec) => (lazy[spec] ? Promise.resolve(lazy[spec]) : Promise.reject(new Error('nothing lent at ' + spec))),
     });
     const fromApp = (n) => app[n];
     const kanban = run('nodes-kanban.js', globals(), fromApp);
     // An older nodes-detail.js may import a name nodes-kanban.js no longer has.
     const ctx = run('nodes-detail.js', globals(), (n) => app[n] ||
         (typeof kanban[n] === 'function' ? (...a) => kanban[n](...a) : () => Promise.resolve(true)));
-    return { ctx, doc, posts, toasts, form: doc.getElementById('node-form') };
+    return { ctx, doc, posts, toasts, opened, form: doc.getElementById('node-form') };
 }
 
 // props are the posts that write a node property.
@@ -222,86 +214,58 @@ function props(posts) {
     return posts.filter((p) => p.url === '/api/nodes/properties/set').map((p) => p.body);
 }
 
-// group is a group's tile, as the nodes page draws it.
+// spot is a plain node's tile, as the nodes page draws it; group a group's.
+function spot(id, name) {
+    return { dataset: { id: String(id), name: name, typeCode: 'NODE', nodeTypeId: '1', synthetic: 'false', enabled: 'true', count: '0' } };
+}
 function group(id, name) {
     return { dataset: { id: String(id), name: name, typeCode: 'NGRP', nodeTypeId: '3', synthetic: 'true', enabled: 'true', count: '0' } };
 }
 
-// detail is /api/nodes/detail's answer for a group with these properties.
+// detail is /api/nodes/detail's answer for a spot with these properties.
 function detail(id, props) {
     return {
-        node: { id: id, node_type_code: 'NGRP', parent_id: null },
+        node: { id: id, node_type_code: 'NODE', parent_id: null },
         bin_type_mode: 'all', station_mode: 'all',
         stations: [], effective_stations: [], bin_types: [], effective_bin_types: [],
         properties: Object.keys(props).map((k) => ({ key: k, value: props[k] })),
     };
 }
 
-// The settings a group has stored that are none of the defaults (FIFO, LKND,
-// ASRS on, resolve-around off).
-const STORED = { retrieve_algorithm: 'COST', store_algorithm: 'DPTH', asrs_enabled: 'off', resolve_around: 'on' };
-const DEFAULTS = { retrieve: 'FIFO', store: 'LKND', asrs: true, resolveAround: false };
+// A spot's stored table turn: a quarter turn, before the set-down.
+const STORED = { table_turn_rad: String(Math.PI / 2), table_turn_side: 'set_down' };
+const DEFAULTS = { deg: '', side: 'lift' };
 const DETAIL = '/api/nodes/detail';
-const LANE_GATE = '/api/nodes/lane-gate-points';
-const KANBAN = '/api/nodes/kanban?id=';
 const FAILED = "Could not load this node's saved settings. Nothing will be saved. Close and reopen.";
 
-// idOf is the node id a URL asks about (?id= or ?group_id=).
+// idOf is the node id a URL asks about.
 const idOf = (url) => Number(/id=(\d+)/.exec(url)[1]);
 
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 
 function shown(doc) {
-    return {
-        retrieve: doc.getElementById('nf-retrieve-algo').value,
-        store: doc.getElementById('nf-store-algo').value,
-        asrs: doc.getElementById('nf-asrs-enabled').checked,
-        resolveAround: doc.getElementById('nf-resolve-around').checked,
-    };
+    return { deg: doc.getElementById('nf-turn-deg').value, side: doc.getElementById('nf-turn-side').value };
 }
 
-// opened is a page with group 12 open and its detail answered.
+// opened is a page with spot 12 open and its detail answered.
 async function opened(props, post) {
-    const page = load({
-        [DETAIL]: () => Promise.resolve(detail(12, props)),
-        [LANE_GATE]: () => Promise.resolve({ group_wait_points: 'AISLE-A-WAIT', lanes: [] }),
-    }, post);
-    page.ctx.openNodeModal(group(12, 'SMN-A'));
+    const page = load({ [DETAIL]: () => Promise.resolve(detail(12, props)) }, post);
+    page.ctx.openNodeModal(spot(12, 'SPOT-A'));
     await settle();
     return page;
 }
 
 async function main() {
-    console.log("opening a group shows its stored settings");
+    console.log("opening a spot shows its stored table turn");
     {
         const { doc } = await opened(STORED);
-        same('stored algorithms, ASRS switch and resolve-around in the form', shown(doc),
-            { retrieve: 'COST', store: 'DPTH', asrs: false, resolveAround: true });
-        check('ASRS off hides the algorithm controls', doc.getElementById('nf-asrs-controls').classList.contains('hide'));
+        same('the stored turn in the form', shown(doc), { deg: '90', side: 'set_down' });
+        check('the section is shown', !doc.getElementById('nf-table-turn').classList.contains('hide'));
     }
 
-    console.log("opening a group draws its waiting spots");
-    {
-        const { doc } = await opened(STORED);
-        const box = doc.getElementById('lane-gate');
-        check('the section is shown', !box.classList.contains('hide'));
-        const row = box.querySelector('[data-group-id]');
-        check('the group row is drawn against the group', row && String(row.dataset.groupId) === '12');
-        same('with its stored spots', row && row.querySelector('.group-wait-input').value, 'AISLE-A-WAIT');
-    }
-
-    console.log("Save with nothing changed writes none of the four settings");
+    console.log("Save with nothing changed writes no property");
     {
         const { ctx, posts, form } = await opened(STORED);
-        await ctx.handleNodeSave(null, null);
-        same('no property posts', props(posts), []);
-        check('the form is submitted', form.submitted === 1, 'submitted ' + form.submitted);
-    }
-
-    console.log("a group with nothing stored shows the defaults and writes nothing");
-    {
-        const { ctx, doc, posts, form } = await opened({});
-        same('the defaults in the form', shown(doc), { retrieve: 'FIFO', store: 'LKND', asrs: true, resolveAround: false });
         await ctx.handleNodeSave(null, null);
         same('no property posts', props(posts), []);
         check('the form is submitted', form.submitted === 1, 'submitted ' + form.submitted);
@@ -311,10 +275,10 @@ async function main() {
     {
         const write = deferred();
         const { ctx, doc, posts, form } = await opened(STORED, () => write.p);
-        doc.getElementById('nf-retrieve-algo').value = 'FAVL';
+        doc.getElementById('nf-turn-side').value = 'lift';
         const saving = ctx.handleNodeSave(null, null);
         await settle();
-        same('exactly the changed key', props(posts), [{ node_id: 12, key: 'retrieve_algorithm', value: 'FAVL' }]);
+        same('exactly the changed key', props(posts), [{ node_id: 12, key: 'table_turn_side', value: 'lift' }]);
         check('not submitted while the write is out', form.submitted === 0, 'submitted ' + form.submitted);
         write.resolve({});
         await saving;
@@ -324,19 +288,17 @@ async function main() {
     console.log("a write that fails stops the save");
     {
         const { ctx, doc, posts, toasts, form } = await opened(STORED, () => Promise.reject('fleet is offline'));
-        doc.getElementById('nf-resolve-around').checked = false;
+        doc.getElementById('nf-turn-side').value = 'lift';
         await ctx.handleNodeSave(null, null);
-        same('the one write was tried', posts.map((p) => p.body), [{ node_id: 12, key: 'resolve_around', value: 'off' }]);
+        same('the one write was tried', posts.map((p) => p.body), [{ node_id: 12, key: 'table_turn_side', value: 'lift' }]);
         check('the form is not submitted', form.submitted === 0, 'submitted ' + form.submitted);
         check('the reason is shown', toasts.some((t) => t.level === 'error' && t.message.indexOf('fleet is offline') >= 0), JSON.stringify(toasts));
     }
 
     console.log("a detail that fails to load: Save writes nothing and says why");
     {
-        const { ctx, doc, posts, toasts, form } = load({
-            [DETAIL]: () => Promise.reject('502 Bad Gateway'),
-        });
-        ctx.openNodeModal(group(12, 'SMN-A'));
+        const { ctx, doc, posts, toasts, form } = load({ [DETAIL]: () => Promise.reject('502 Bad Gateway') });
+        ctx.openNodeModal(spot(12, 'SPOT-A'));
         await settle();
         same('the pop-up says so', doc.getElementById('nf-load-error').textContent, FAILED);
         await ctx.handleNodeSave(null, null);
@@ -350,7 +312,7 @@ async function main() {
         const broken = detail(12, STORED);
         broken.bin_types = {}; // not a list: the fill throws before the properties
         const { ctx, doc, posts, form } = load({ [DETAIL]: () => Promise.resolve(broken) });
-        ctx.openNodeModal(group(12, 'SMN-A'));
+        ctx.openNodeModal(spot(12, 'SPOT-A'));
         await settle();
         same('the pop-up says so', doc.getElementById('nf-load-error').textContent, FAILED);
         await ctx.handleNodeSave(null, null);
@@ -360,57 +322,32 @@ async function main() {
     console.log("a Save before the detail answers writes nothing and says so");
     {
         const { ctx, posts, toasts, form } = load({ [DETAIL]: () => new Promise(() => {}) });
-        ctx.openNodeModal(group(12, 'SMN-A'));
+        ctx.openNodeModal(spot(12, 'SPOT-A'));
         await ctx.handleNodeSave(null, null);
         same('nothing posted', posts, []);
         check('the form is not submitted', form.submitted === 0, 'submitted ' + form.submitted);
         check('Save says why', toasts.length === 1, JSON.stringify(toasts));
-    }
-
-    console.log("a Save while the group's kanban section is still loading writes nothing");
-    {
-        const kanban = deferred();
-        const { ctx, posts, toasts, form } = load({
-            [DETAIL]: () => Promise.resolve(detail(12, STORED)),
-            [KANBAN]: () => kanban.p,
-        });
-        ctx.openNodeModal(group(12, 'SMN-A'));
-        await settle();
-        await ctx.handleNodeSave(null, null);
-        same('nothing posted', posts, []);
-        check('the form is not submitted', form.submitted === 0, 'submitted ' + form.submitted);
-        check('Save says why', toasts.length === 1, JSON.stringify(toasts));
-        kanban.resolve({});
-        await settle();
-        await ctx.handleNodeSave(null, null);
-        check('once it answers, Save goes through', form.submitted === 1, 'submitted ' + form.submitted);
-        check('and saves the kanban it loaded', posts.some((p) => p.url === '/api/nodes/kanban/settings'), JSON.stringify(posts.map((p) => p.url)));
     }
 
     console.log("a late answer for the last node opened changes nothing in the next");
     {
         const answers = { 12: deferred(), 13: deferred() };
-        const { ctx, doc, posts, form } = load({
-            [DETAIL]: (url) => answers[/id=(\d+)/.exec(url)[1]].p,
-        });
-        ctx.openNodeModal(group(12, 'SMN-A'));
-        ctx.openNodeModal(group(13, 'SMN-B'));
+        const { ctx, doc, posts, form } = load({ [DETAIL]: (url) => answers[idOf(url)].p });
+        ctx.openNodeModal(spot(12, 'SPOT-A'));
+        ctx.openNodeModal(spot(13, 'SPOT-B'));
         answers[12].resolve(detail(12, STORED));
         await settle();
-        same("12's settings are not in 13's form", shown(doc), { retrieve: 'FIFO', store: 'LKND', asrs: true, resolveAround: false });
+        same("12's settings are not in 13's form", shown(doc), DEFAULTS);
         await ctx.handleNodeSave(null, null);
         check("12's answer does not count as 13's load", form.submitted === 0 && posts.length === 0, 'submitted ' + form.submitted + ', posts ' + posts.length);
-
     }
 
     console.log("a late failure for the last node opened does not block the next");
     {
         const answers = { 12: deferred(), 13: deferred() };
-        const { ctx, doc, posts, form } = load({
-            [DETAIL]: (url) => answers[/id=(\d+)/.exec(url)[1]].p,
-        });
-        ctx.openNodeModal(group(12, 'SMN-A'));
-        ctx.openNodeModal(group(13, 'SMN-B'));
+        const { ctx, doc, posts, form } = load({ [DETAIL]: (url) => answers[idOf(url)].p });
+        ctx.openNodeModal(spot(12, 'SPOT-A'));
+        ctx.openNodeModal(spot(13, 'SPOT-B'));
         answers[13].resolve(detail(13, {}));
         await settle();
         answers[12].reject('timeout');
@@ -421,120 +358,24 @@ async function main() {
             'submitted ' + form.submitted + ', ' + JSON.stringify(props(posts)));
     }
 
-    console.log("a group opened after one with resolve-around on shows its own settings");
+    console.log("a spot's Save posts the tile's name, enabled, type and parent with the form (nodes-detail.js, the comment at its top)");
     {
-        const answers = { 12: detail(12, STORED), 13: detail(13, {}) };
-        const { ctx, doc, posts, form } = load({ [DETAIL]: (url) => Promise.resolve(answers[idOf(url)]) });
-        ctx.openNodeModal(group(12, 'SMN-A'));
-        await settle();
-        same("12's resolve-around is on", shown(doc).resolveAround, true);
-        ctx.openNodeModal(group(13, 'SMN-B'));
-        await settle();
-        same("13 shows the defaults, none of 12's settings", shown(doc), DEFAULTS);
+        const { ctx, doc, form } = await opened(STORED);
         await ctx.handleNodeSave(null, null);
-        same('Save writes none of the four', props(posts), []);
+        same('the form carries the tile', {
+            name: doc.getElementById('nf-name').value, enabled: doc.getElementById('nf-enabled').checked,
+            type: doc.getElementById('nf-node-type-id').value, parent: doc.getElementById('nf-parent-id').value,
+        }, { name: 'SPOT-A', enabled: true, type: '1', parent: '' });
         check('the form is submitted', form.submitted === 1, 'submitted ' + form.submitted);
     }
 
-    console.log("a late waiting-spots answer for the last group opened is dropped");
+    console.log("a group's tile opens the group's own pop-up, not this one");
     {
-        const spots = { 12: deferred(), 13: deferred() };
-        const { ctx, doc, posts } = load({
-            [DETAIL]: (url) => Promise.resolve(detail(idOf(url), {})),
-            [LANE_GATE]: (url) => spots[idOf(url)].p,
-        });
-        ctx.openNodeModal(group(12, 'SMN-A'));
+        const { ctx, posts, opened: groups } = load({ [DETAIL]: () => Promise.resolve(detail(12, {})) });
+        ctx.openNodeModal(group(12, 'GRP-A'));
         await settle();
-        ctx.openNodeModal(group(13, 'SMN-B'));
-        await settle();
-        spots[12].resolve({ group_wait_points: 'AISLE-A-WAIT', lanes: [{ lane_id: 21, name: 'LANE-A1', point: 'A1-WAIT' }] });
-        await settle();
-        spots[13].resolve({ group_wait_points: 'AISLE-B-WAIT', lanes: [] });
-        await settle();
-        const box = doc.getElementById('lane-gate');
-        same("only 13's spots are drawn", box.querySelectorAll('[data-group-id]').map((r) => String(r.dataset.groupId)), ['13']);
-        same("and none of 12's lanes", box.querySelectorAll('[data-lane-id]').length, 0);
-        box.querySelector('[data-group-id]').querySelector('.group-wait-input').value = 'AISLE-B-WAIT, AISLE-B-WAIT2';
-        await ctx.handleNodeSave(null, null);
-        same("Save writes the spots typed, against 13", props(posts),
-            [{ node_id: 13, key: 'group_wait_points', value: 'AISLE-B-WAIT, AISLE-B-WAIT2' }]);
-    }
-
-    console.log("a late waiting-spots failure for the last group opened leaves the next one's shown");
-    {
-        const spots = { 12: deferred(), 13: deferred() };
-        const { ctx, doc } = load({
-            [DETAIL]: (url) => Promise.resolve(detail(idOf(url), {})),
-            [LANE_GATE]: (url) => spots[idOf(url)].p,
-        });
-        ctx.openNodeModal(group(12, 'SMN-A'));
-        await settle();
-        ctx.openNodeModal(group(13, 'SMN-B'));
-        await settle();
-        spots[13].resolve({ group_wait_points: 'AISLE-B-WAIT', lanes: [] });
-        await settle();
-        spots[12].reject('timeout');
-        await settle();
-        check("13's waiting spots are still shown", !doc.getElementById('lane-gate').classList.contains('hide'));
-    }
-
-    console.log("a kanban refusal stops the save and shows the reason");
-    {
-        const REFUSAL = 'SMN-A is already the staging group for loader CT-L';
-        let refuse = true;
-        const { ctx, posts, toasts, form } = await opened(STORED, (url) =>
-            (refuse && url === '/api/nodes/kanban/settings' ? Promise.reject(REFUSAL) : Promise.resolve({})));
-        await ctx.handleNodeSave(null, null);
-        check('the kanban post was made', posts.some((p) => p.url === '/api/nodes/kanban/settings'));
-        check('the form is not submitted', form.submitted === 0, 'submitted ' + form.submitted);
-        check('the reason is shown', toasts.some((t) => t.level === 'error' && t.message === REFUSAL), JSON.stringify(toasts));
-        refuse = false;
-        await ctx.handleNodeSave(null, null);
-        check('Save again, once it is allowed, goes through', form.submitted === 1, 'submitted ' + form.submitted);
-    }
-
-    // kanbanLoads answers each kanban load in turn from the list it returns.
-    function kanbanLoads() {
-        const loads = [];
-        return { loads, get: () => { const d = deferred(); loads.push(d); return d.p; } };
-    }
-
-    console.log("a kanban load failure for a group no longer on screen changes nothing");
-    for (const [first, then] of [[12, 13], [12, 12]]) {
-        const k = kanbanLoads();
-        const { ctx, doc, posts, toasts, form } = load({
-            [DETAIL]: (url) => Promise.resolve(detail(idOf(url), {})),
-            [KANBAN]: k.get,
-        });
-        ctx.openNodeModal(group(first, 'SMN-' + first));
-        ctx.openNodeModal(group(then, 'SMN-' + then));
-        k.loads[1].resolve({});
-        await settle();
-        k.loads[0].reject('timeout');
-        await settle();
-        const was = first === then ? "this group's earlier open" : 'group ' + first;
-        check(was + ": the kanban section is still shown", !doc.getElementById('nf-kanban').classList.contains('hide'));
-        same(was + ": no load error is shown", toasts, []);
-        await ctx.handleNodeSave(null, null);
-        same(was + ": Save writes the kanban on screen", posts.filter((p) => p.url === '/api/nodes/kanban/settings')
-            .map((p) => p.body.group_node_id), [then]);
-        check(was + ': the form is submitted', form.submitted === 1, 'submitted ' + form.submitted);
-    }
-
-    console.log("a late kanban answer for this group's earlier open does not count as this one's");
-    {
-        const k = kanbanLoads();
-        const { ctx, posts, form } = load({
-            [DETAIL]: (url) => Promise.resolve(detail(idOf(url), {})),
-            [KANBAN]: k.get,
-        });
-        ctx.openNodeModal(group(12, 'SMN-A'));
-        ctx.openNodeModal(group(12, 'SMN-A'));
-        k.loads[0].resolve({});
-        await settle();
-        await ctx.handleNodeSave(null, null);
-        check('Save writes nothing while this open is loading', form.submitted === 0 && posts.length === 0,
-            'submitted ' + form.submitted + ', posts ' + posts.length);
+        same('the group pop-up is opened for it', groups.map((t) => t.dataset.name), ['GRP-A']);
+        same('this pop-up reads nothing for it', posts, []);
     }
 
     if (failures) {

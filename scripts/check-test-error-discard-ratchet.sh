@@ -137,7 +137,20 @@ cd "$(dirname "$0")/.."
 # with them (brief J J2), with their eight discards.
 # 1315 → 1295: the RDS client wrappers nothing called went, and their tests'
 # twenty discards with them.
-FROZEN=1295
+# 1295 → 1294: TestApiBinLoad_DeclaredZeroIsHonoured went when a LOAD of 0
+# became a refusal, with the bin read it discarded.
+# 1294 → 1279: the delta applier's bin path, Core's production.ticks handler
+# and their tests went once the station log counted, with fifteen discards.
+# 1279 → 1278: insertSnapshotAt, the snapshot purge test's helper, went with
+# the purge, with the insert id it discarded.
+# 1278 → 1277: TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord went with
+# counter_snapshots (Edge v73), with the reporting point it discarded.
+# 1277 → 1272: group-setup merged in: TestAuditLaneGeometry went with the boot
+# audit it pinned (two discards), and the reparent door's service tests
+# (SetNodePayloads, SetNodeStations) with the door (three).
+# 1272 → 1271: TestDigMarkExemption_TheInLaneMoveCycleBreaksEndToEnd, re-based
+# on the lane lock for in-lane moves, checks the move's lane holds it read.
+FROZEN=1271
 
 if ! command -v golangci-lint >/dev/null 2>&1; then
   echo "FAIL test-error-discard ratchet — golangci-lint not on PATH"

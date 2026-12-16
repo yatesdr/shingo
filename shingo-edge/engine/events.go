@@ -49,11 +49,15 @@ const (
 	// effects (state machine, side-cycle dispatch).
 	EventOrderDelivered
 
-	// EventUOPAdjusted fires when a seat's count is written from Core: a UOP
-	// adjustment (handler_uop_adjustment.go) or a landing's bind
-	// (HandleBinLanded). The SSE broadcaster turns it into a counter-update
-	// so the operator screen refreshes. It is not subscribed in wiring.go, so
-	// it runs none of the PLC counter processing EventCounterDelta does.
+	// EventUOPAdjusted fires when a seat's count is written: from Core (a UOP
+	// adjustment, HandleUOPAdjustment, whose Released, releasedWord, sends 0
+	// as the cart leaves; a landing's bind, HandleBinLanded; a correction,
+	// HandleLogCorrection) or from a person's count (the count door's,
+	// RecordBinCount, from Core's reply; the Material page's RELEASE,
+	// materialCount, at the move's create). The SSE broadcaster turns it into
+	// a counter-update so the operator screen refreshes. It is not subscribed
+	// in wiring.go, so it runs none of the PLC counter processing
+	// EventCounterDelta does.
 	EventUOPAdjusted
 
 	// EventDeliveredNotBound fires when a bin arrives at one of our nodes but
@@ -189,6 +193,11 @@ type CounterDeltaEvent struct {
 	// threshold, "reset" backward (Delta is then the new count). A record
 	// only; every consumer counts the delta whatever it says.
 	Anomaly string `json:"anomaly"`
+	// Counted: the strokes were counted before the event (a counted poll's
+	// transaction, Engine.countRead), so the engine's subscriber counts
+	// nothing again. An event emitted without it is counted by the subscriber
+	// in a count of its own (countTickEvent).
+	Counted bool `json:"-"`
 }
 
 // LineCounterDeltaEvent is one station counter's counted strokes, with the
@@ -203,6 +212,9 @@ type LineCounterDeltaEvent struct {
 	Kind      plc.TickKind `json:"kind,omitempty"`
 	Delta     int64        `json:"delta"`
 	Anomaly   string       `json:"anomaly"`
+	// Counted says the strokes were counted in their read's transaction
+	// (Engine.countLineRead): the engine's subscriber does not count them again.
+	Counted bool `json:"-"`
 }
 
 // OrderCreatedEvent is emitted when a new order is placed.
@@ -391,8 +403,8 @@ type OrderDeliveredEvent struct {
 	// single-bin orders.
 	BinDestNode string `json:"bin_dest_node,omitempty"`
 	// FromNotice says an order.delivered is behind this event: the notice's
-	// handler (orders.HandleDeliveredNotice) sets it, whatever the message's
-	// landing_sent says. Either way the event binds nothing.
+	// handler (orders.HandleDeliveredNotice) sets it. Either way the event
+	// binds nothing.
 	// False is a delivered no notice carried (a version-0 reconcile snapshot):
 	// always said, and no auto-clear.
 	FromNotice bool `json:"from_notice,omitempty"`

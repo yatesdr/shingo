@@ -42,17 +42,20 @@ func (db *DB) PlaceBinTx(tx *sql.Tx, p BinPlacement) (Placed, error) {
 	return helpers.PlaceBinTx(tx, p)
 }
 
-// Placed and OnPlaced re-export the placement's result and the landing hook
-// (helpers.Placed, helpers.OnPlaced) for the service layer, which owns the
-// landing verb (service.BinService.announceLanding) and cannot import
-// store/internal.
+// Placed, OnPlaced, Left and OnLeft re-export the placement's result, the
+// landing hook and their departure twins (helpers.Placed, helpers.OnPlaced,
+// helpers.Left, helpers.OnLeft) for the service layer, which owns the cart
+// word (service.BinService.sendCartWord) and cannot import store/internal.
 type (
 	Placed   = helpers.Placed
 	OnPlaced = helpers.OnPlaced
+	Left     = helpers.Left
+	OnLeft   = helpers.OnLeft
 )
 
 // ApplyMultiBinArrival moves multiple bins to their per-step destinations and
-// unclaims them in one transaction, from the caller's arrival instructions.
+// unclaims them in one transaction, from the caller's arrival instructions,
+// every bin's stations locked first, in station order (helpers.LockMovesTx).
 // Each instruction is one helpers.PlaceBinTx, the placement every writer runs,
 // so a compound child's unclaim is scoped here too (the engine's refuseArrival
 // waves compound children past its ownership check). Returns the ids of any
@@ -68,6 +71,21 @@ func (db *DB) ApplyMultiBinArrival(placedByOrder int64, instructions []orders.Bi
 	}
 	defer tx.Rollback()
 
+	intents := make([]helpers.MoveIntent, len(instructions))
+	for i, inst := range instructions {
+		intents[i] = helpers.MoveIntent{BinID: inst.BinID, To: inst.ToNodeID}
+	}
+	moves, err := helpers.LockMovesTx(tx, intents...)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(instructions))
+	for i, inst := range instructions {
+		ids[i] = inst.BinID
+	}
+	if err := moves.PinTx(tx, ids...); err != nil {
+		return nil, err
+	}
 	var evictedGhosts []int64
 	for _, inst := range instructions {
 		// ONE PLACEMENT. This loop used to spell the whole arrival itself —
@@ -82,6 +100,7 @@ func (db *DB) ApplyMultiBinArrival(placedByOrder int64, instructions []orders.Bi
 			ReleaseDestinationSlot: true,
 			Staged:                 inst.Staged,
 			ExpiresAt:              inst.ExpiresAt,
+			Moves:                  moves,
 		})
 		if err != nil {
 			return nil, err
@@ -119,10 +138,11 @@ func (db *DB) OrderOwnsNoCargo(orderID int64) (bool, error) {
 	return owns, nil
 }
 
-// SetOpenLiftDrop gives the order's open lift its set-down at plan step drop
-// (orders.SetOpenLiftDrop): a dwelling dig leg's tail, bound at its release.
-func (db *DB) SetOpenLiftDrop(orderID int64, drop int) error {
-	return orders.SetOpenLiftDrop(db.DB, orderID, drop)
+// BindOrderTail writes a dwelling dig leg's destination, the plan's drop at
+// step drop and its open lift's set-down there, in one transaction
+// (orders.BindTail).
+func (db *DB) BindOrderTail(orderID int64, stepsJSON string, drop int, deliveryNode string) error {
+	return orders.BindTail(db.DB, orderID, stepsJSON, drop, deliveryNode)
 }
 
 // RecordAppendedLift writes the row of a lift the order's plan grew after its

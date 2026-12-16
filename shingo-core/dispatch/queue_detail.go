@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"shingo/protocol"
+	"shingocore/dispatch/plan"
 	"shingocore/store/orders"
 )
 
@@ -45,7 +46,33 @@ func WaitOf(o *orders.Order) QueueWait {
 func WriteQueueDetail(db QueueDetailStore, logf func(string, ...any), who string,
 	order *orders.Order, code protocol.QueueCode, cause QueueCause, params QueueParams) bool {
 	return writeQueueWait(db, logf, who, order,
-		QueueWait{Code: string(code), Cause: string(cause), Reason: FormatQueueSentence(code, params)})
+		QueueWait{Code: string(code), Cause: string(cause),
+			Reason: FormatQueueSentence(code, withCartsInFront(cause, withWantedKind(order, params)))})
+}
+
+// withCartsInFront is p marked as a wait for the carts in front to leave when
+// cause says the dig was refused on other orders' carts (waitsOnOthersCarts):
+// no dig is planned for the wait, so the rearranging words would promise one.
+// Every site that parks on such a cause writes through here, and a wait error's
+// params are read through it (ReshuffleWaitParams).
+// PIN: TestWriteQueueDetail_ABinBehindOthersCartsWaitsForThemWhereNoDigIsPlanned
+func withCartsInFront(cause QueueCause, p QueueParams) QueueParams {
+	if cause.waitsOnOthersCarts() {
+		p.CartsInFront = true
+	}
+	return p
+}
+
+// withWantedKind is p with the kind of cart an empty pull wants (plan.ParkKind,
+// the finder's own rule) when the site that parked it left Kind unset: its wait
+// names the empty bin it waits for, never the part the empty is for, whichever
+// site parked it.
+// PIN: TestWriteQueueDetail_AnEmptyPullsWaitNamesNoPart
+func withWantedKind(order *orders.Order, p QueueParams) QueueParams {
+	if p.Kind == "" && order != nil && SourcesEmpty(order.SourceIntent) {
+		p.Kind = plan.ParkKind(sourceNeedOf(order, IntentEmpty))
+	}
+	return p
 }
 
 // writeQueueWait is WriteQueueDetail for a sentence that is already formatted:

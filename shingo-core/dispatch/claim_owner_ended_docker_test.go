@@ -216,3 +216,42 @@ func TestHandover_AnOrderEndedAfterItsClaimsSendsNothing(t *testing.T) {
 		t.Fatalf("fleet saw %d create(s) for an order ended before its handover", n)
 	}
 }
+
+// TestDeclaration_AHandWaitsForTheStationBeforeItHoldsTheCart: a hand whose
+// bin carries a count (HandBin.RemainingUOP: a clear- or sync-and-claim, a
+// count declared at Core) on a cart at a node a station on the log publishes
+// waits for a page apply holding that station's applied row before it holds
+// the cart, and takes the hand once the page ends: the service doors' pin
+// (TestDeclaration_EveryDoorAtCoreWaitsForTheStationBeforeItHoldsTheCart) on
+// the same harness, testdb.DeclaresAfterTheStation.
+func TestDeclaration_AHandWaitsForTheStationBeforeItHoldsTheCart(t *testing.T) {
+	t.Parallel()
+	uop := func(n int) *int { return &n }
+	for _, c := range []struct {
+		name string
+		uop  *int
+	}{{"clear-and-claim", uop(0)}, {"sync-and-claim", uop(5)}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := seedEndedOwner(t, "HLK-"+c.name[:4])
+			const station = "edge-hand-lock.line"
+			testdb.OnTheLog(t, f.db, station, f.src.Name, 3)
+			o := testdb.CreateOrder(t, f.db, func(o *orders.Order) {
+				o.OrderType, o.Status, o.SourceNode, o.DeliveryNode = OrderTypeMove, StatusPending, f.src.Name, f.slot.Name
+			})
+			testutil.MustNoErr(t, reservations.Acquire(f.db.DB, o.ID, o.ID, f.bin, "test"), "hold the bin")
+			hand := Hand{Bins: []HandBin{{BinID: f.bin, RemainingUOP: c.uop}}}
+			if err := testdb.DeclaresAfterTheStation(t, f.db, station, f.bin, "the hand", func() error {
+				return f.d.acquireHand(o, hand, nil, "sg-"+o.EdgeUUID)
+			}); err != nil {
+				t.Fatalf("the hand after the page: %v", err)
+			}
+			testdb.ExpectAskLeftOpen(t, "a taken hand stands for the create in flight")
+			b, err := f.db.GetBin(f.bin)
+			testutil.MustNoErr(t, err, "read the bin")
+			if b.ClaimedBy == nil || *b.ClaimedBy != o.ID || b.UOPRemaining != *c.uop {
+				t.Errorf("the hand left the bin claimed by %v at %d, want order %d at %d", b.ClaimedBy, b.UOPRemaining, o.ID, *c.uop)
+			}
+		})
+	}
+}

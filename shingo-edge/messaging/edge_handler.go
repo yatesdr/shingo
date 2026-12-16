@@ -162,25 +162,26 @@ func (h *EdgeHandler) HandleOrderError(env *protocol.Envelope, p *protocol.Order
 
 	// Recoverable: Core could not sync the bin manifest at release (claim
 	// mismatch, locked bin, a transient DB error) and the bin is as it was, so
-	// the order rolls back to staged with a "release error" chip and the
-	// operator can fix the cause and release again, rather than the order
-	// going to the failed pile.
+	// the release rolls back with a "release error" chip for the operator to
+	// fix the cause and release again; a refusal of an earlier release than
+	// the one out changes nothing (RollbackForRetry).
 	if p.ErrorCode == "manifest_sync_failed" {
 		detail := "Manifest sync failed at Core: " + p.Detail + ". Click release to retry."
-		if err := h.orderMgr.RollbackForRetry(p.OrderUUID, detail); err != nil {
+		if err := h.orderMgr.RollbackForRetry(corIDOf(env), p.OrderUUID, detail); err != nil {
 			log.Printf("edge_handler: rollback for retry %s: %v", p.OrderUUID, err)
 		}
 		return
 	}
 
-	// Recoverable: Core rejected a release precondition (invalid_state), as
-	// when the two-robot release reaches a leg already finished. A rejection
-	// does not end the Edge's row: RollbackReleaseRejection rolls an in_transit
-	// leg back to staged and ignores a terminal or pre-release one, and writes
-	// the sentence, since it loads the order and can name the blocker.
+	// Recoverable: Core refused a release (invalid_state), as when the
+	// two-robot release reaches a leg already finished. A refusal does not end
+	// the Edge's row: AnswerReleaseRefusal rolls back the release the reply
+	// names (RollbackReleaseRejection), with the sentence naming the blocker,
+	// and ignores a terminal or pre-release leg.
 	// PIN: TestRollbackReleaseRejection_TerminalIgnored, TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry
+	// PIN: TestVersionedRelease_CoreHoldsAnUnsettledRelease
 	if p.ErrorCode == "invalid_state" {
-		if err := h.orderMgr.RollbackReleaseRejection(p.OrderUUID, p.Detail); err != nil {
+		if err := h.orderMgr.AnswerReleaseRefusal(corIDOf(env), p.OrderUUID, p.Detail); err != nil {
 			log.Printf("edge_handler: rollback release rejection %s: %v", p.OrderUUID, err)
 		}
 		return
@@ -231,11 +232,28 @@ func (h *EdgeHandler) HandleOrderCancelled(env *protocol.Envelope, p *protocol.O
 	}
 }
 
+// corIDOf is the correlation id of a reply, "" for none.
+func corIDOf(env *protocol.Envelope) string {
+	if env == nil {
+		return ""
+	}
+	return env.CorID
+}
+
 func (h *EdgeHandler) HandleOrderStaged(env *protocol.Envelope, p *protocol.OrderStaged) {
 	h.DebugLog.Log("order_staged uuid=%s detail=%s", p.OrderUUID, p.Detail)
 	log.Printf("edge_handler: order staged: uuid=%s detail=%s", p.OrderUUID, p.Detail)
 	if err := h.orderMgr.HandleDispatchReply(p.OrderUUID, orders.ReplyStaged, "", "", p.Detail); err != nil {
 		log.Printf("edge_handler: handle staged for %s: %v", p.OrderUUID, err)
+	}
+	// Core holds this station's sent release while it asks the fleet whether
+	// it took it: the release is kept, and the point stays the station wait it
+	// was sent for (HoldRelease). The kind is never recorded as the wait's.
+	if p.WaitKind == protocol.WaitKindSettle {
+		if _, err := h.orderMgr.HoldRelease(corIDOf(env), p.OrderUUID); err != nil {
+			log.Printf("edge_handler: hold release for %s: %v", p.OrderUUID, err)
+		}
+		return
 	}
 	// Where it is parked, when this Core says (an older Core sends no kind,
 	// and the point last recorded stands), then the release layer's wake.

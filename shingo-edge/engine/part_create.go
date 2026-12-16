@@ -112,7 +112,7 @@ func checkNewPart(req *protocol.PartCreateRequest, families map[string]string) e
 // applyPartCreate is the part.create answer's applier, run on arrival whether
 // or not the tap still waits (HandleEdgeAnswer): a yes, made or a repeat, puts
 // the part on this Edge (applyNewPart); a refusal applies nothing.
-func applyPartCreate(e *Engine, a *protocol.EdgeAnswer) {
+func applyPartCreate(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk) {
 	r, err := askInto[protocol.PartCreateResponse](a)
 	if err != nil {
 		log.Printf("new part: Core refused it: %v — nothing applied", err)

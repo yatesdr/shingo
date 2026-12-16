@@ -212,8 +212,8 @@ func TestPinEcho_CrossNodeMoves(t *testing.T) {
 			// outbound, here another node on this Edge.
 			name: "release_move", role: protocol.ClaimRoleConsume,
 			create: func(t *testing.T, n *echoNodes) *storeorders.Order {
-				o, err := n.eng.ReleaseNodeEmpty(n.aID)
-				testutil.MustNoErr(t, err, "ReleaseNodeEmpty")
+				o, err := n.eng.ReleaseNodePartial(n.aID, 1)
+				testutil.MustNoErr(t, err, "ReleaseNodePartial")
 				return o
 			},
 			want: moveAfterEcho,

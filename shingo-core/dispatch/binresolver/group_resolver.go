@@ -12,6 +12,7 @@ import (
 	"shingo/protocol"
 	"shingocore/dispatch/binsource"
 	"shingocore/kanban"
+	"shingocore/scenerow"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 )
@@ -53,7 +54,8 @@ const (
 	PropStoreAlgorithm    = "store_algorithm"
 )
 
-// Retrieval algorithm codes.
+// Retrieval algorithm codes. A group whose only storage is one lane runs COST
+// in FIFO's place (retrieveRule).
 const (
 	RetrieveFIFO = "FIFO" // strict FIFO: globally oldest bin, proactive reshuffle when buried is older
 	RetrieveCOST = "COST" // cost-optimized: oldest accessible bin, reshuffle only when none accessible
@@ -159,19 +161,41 @@ func (r *GroupResolver) dbg(format string, args ...any) {
 }
 
 // getGroupAlgorithm reads an algorithm property from the node group,
-// returning defaultVal if unset. When ASRS is explicitly disabled on the
-// group (asrs_enabled="off"), the configured algorithm is ignored and the
-// default applies: that is what the operator's "Enable ASRS" toggle means at
-// runtime. An unset asrs_enabled reads the configured algorithm.
+// returning defaultVal if unset. No other key sets it aside. It is the stored
+// value: the retrieve rule's readers ask retrieveRule, which sets FIFO aside
+// for a group whose only storage is one lane.
+// PIN: TestGroupAlgorithm_TheASRSSwitch
 func (r *GroupResolver) getGroupAlgorithm(groupID int64, key, defaultVal string) string {
-	if r.DB.GetNodeProperty(groupID, "asrs_enabled") == "off" {
-		return defaultVal
-	}
 	v := r.DB.GetNodeProperty(groupID, key)
 	if v == "" {
 		return defaultVal
 	}
 	return v
+}
+
+// retrieveRule is the group's retrieve strategy, the one answer every reader
+// of the rule gets (ResolveRetrieve, ResolveRetrieveInLane, DigsForBuried):
+// the stored rule, FIFO when none is stored, but COST's in FIFO's place for a
+// group whose only storage is one lane. That lane's oldest cart should be its
+// deepest, and a dig parks only outside the lane it digs
+// (TestFindShuffleSlots_MustNotParkInTheDugLane, dispatch). COST and FAVL
+// stand as stored: FAVL never digs. One lane is the group pop-up's oneLane over
+// all the group's children (scenerow.OneLane), a dig-held lane included. The
+// stored value is never written; only FIFO reads the children, and a failed
+// read keeps FIFO.
+// PIN: TestOneLaneGroup_AFullPullTakesTheFrontCart (dispatch)
+func (r *GroupResolver) retrieveRule(groupID int64) retrieveStrategy {
+	algo := r.getGroupAlgorithm(groupID, PropRetrieveAlgorithm, RetrieveFIFO)
+	if algo != RetrieveFIFO {
+		return retrieveStrategies[algo]
+	}
+	children, err := r.DB.ListChildNodes(groupID)
+	if err != nil {
+		r.dbg("retrieve rule: ListChildNodes(%d): %v — keeping the stored rule %s", groupID, err, algo)
+	} else if scenerow.OneLane(children) {
+		algo = RetrieveCOST
+	}
+	return retrieveStrategies[algo]
 }
 
 // ResolveRetrieve finds the best accessible bin across all lanes and direct children.
@@ -181,9 +205,20 @@ func (r *GroupResolver) getGroupAlgorithm(groupID int64, key, defaultVal string)
 // order behind the call: it is the owner-blind answer.
 func (r *GroupResolver) ResolveRetrieve(group *nodes.Node, payloadCode string, asker domain.DigAsker,
 	accept BinFilter) (*ResolveResult, error) {
-	algo := r.getGroupAlgorithm(group.ID, PropRetrieveAlgorithm, RetrieveFIFO)
-	strategy := retrieveStrategies[algo]
-	return r.scanForBestBin(group, payloadCode, strategy, asker, accept)
+	return r.scanForBestBin(group, payloadCode, r.retrieveRule(group.ID), asker, accept)
+}
+
+// DigsForBuried reports whether the group's retrieve rule (retrieveRule),
+// between buried, a cart behind accessible, and accessible itself, would dig
+// for buried: the rule's own comparison (shouldTriggerBuried) over
+// binTimestamp. FIFO digs when buried is the older, except in a group whose
+// only storage is one lane; COST and FAVL take the accessible cart. The lane
+// gate asks it before it re-aims a waiting full pull at the cart in front.
+// PIN: TestReaim_WhenAFullPullTakesTheFrontCartInEachShapeOfGroup (dispatch)
+func (r *GroupResolver) DigsForBuried(groupID int64, buried, accessible *bins.Bin) bool {
+	s := r.retrieveRule(groupID)
+	return s.shouldTriggerBuried != nil &&
+		s.shouldTriggerBuried(buried, binTimestamp(buried), accessible, binTimestamp(accessible))
 }
 
 // retrieveStrategy controls how a retrieve algorithm scores accessible bins,
@@ -479,13 +514,13 @@ func (r *GroupResolver) scanLoaderGroup(children []*nodes.Node, payloadCode stri
 // ResolveRetrieveInLane resolves a retrieve inside one lane, for a need that
 // named the lane as its source. It is the group scan over a one-element child
 // list, so a lane behaves as it does inside its own group: the mouth bin via
-// FindSourceBinInLane, the caller's filter, the parent group's retrieve
-// algorithm, and the buried check that digs for a usable bin behind an
-// unusable mouth. The dig lock is the group's: a lane missing from the
-// parent's ListChildNodesUnlocked is not searched, and a lane with no parent
-// is searched as is. Under FIFO it reads six times, one fewer than the same
-// lane as an NGRP's only child. Nothing found is a plain error, not
-// structural: the caller queues scoped.
+// FindSourceBinInLane, the caller's filter, the parent's retrieveRule (a lane
+// with no parent asks its own), and the buried check that digs for a usable
+// bin behind an unusable mouth. The dig lock is the group's: a lane missing
+// from the parent's ListChildNodesUnlocked is not searched, and a lane with no
+// parent is searched as is. It reads once fewer than the same lane reached
+// through its group. Nothing found is a plain error, not structural: the
+// caller queues scoped.
 // PIN: TestResolveRetrieveInLane_ReadsNoMoreThanTheGroupPath
 // PIN: TestResolveRetrieveInLane_EmptyLaneWaits
 func (r *GroupResolver) ResolveRetrieveInLane(lane *nodes.Node, payloadCode string, asker domain.DigAsker,
@@ -508,8 +543,7 @@ func (r *GroupResolver) ResolveRetrieveInLane(lane *nodes.Node, payloadCode stri
 			return nil, fmt.Errorf("no bin of requested payload in lane %s: the lane is held by a dig", lane.Name)
 		}
 	}
-	strategy := retrieveStrategies[r.getGroupAlgorithm(algoAt, PropRetrieveAlgorithm, RetrieveFIFO)]
-	res, err := r.scanChildren([]*nodes.Node{lane}, payloadCode, strategy, asker, accept)
+	res, err := r.scanChildren([]*nodes.Node{lane}, payloadCode, r.retrieveRule(algoAt), asker, accept)
 	if err != nil || res != nil {
 		return res, err
 	}
@@ -1030,7 +1064,10 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 				laneCompatible = cErr != nil || ok
 			}
 
-			candidates = append(candidates, storageCandidate{node: slot, hasMatch: hasMatch, count: count, depth: nodeDepth(child), laneCompatible: laneCompatible})
+			// A LANE's own depth is not read: lanes tie at 0, so a separate spot
+			// (depth 1) fills before a lane, and lanes go emptiest first.
+			// PIN: TestLKND_ALanesOwnDepthRanksNothing, TestLKND_AFlatSpotFillsBeforeALane
+			candidates = append(candidates, storageCandidate{node: slot, hasMatch: hasMatch, count: count, laneCompatible: laneCompatible})
 		} else if !child.IsSynthetic {
 			if child.ClaimedBy != nil {
 				continue // slot already claimed by another order's dispatch

@@ -111,12 +111,14 @@ sim:
     # Every key below is read: loader_auto_load (simOperator.loaderDelay),
     # unloader_auto_clear (unloaderDelay), swap_release (swapReleaseDelay, and
     # the cutover's reaction time), lineside_pull_percent (consumeDisposition),
-    # changeovers (driveChangeovers).
+    # release_once (pressedAtThisWait), changeovers (driveChangeovers).
     loader_auto_load: 30s
     unloader_auto_clear: 30s
     swap_release: 60s
     # The floor's pull, as EDGE 1 (simOperator.consumeDisposition).
     lineside_pull_percent: 5
+    # Off, as EDGE 1: a release Core rolls back is pressed again on the next sweep.
+    release_once: false
     # LINE-2 to L2-B, then back to L2-A, in sim time after the operator starts.
     changeovers:
       - {process: LINE-2, to_style: L2-B, at: 40m}

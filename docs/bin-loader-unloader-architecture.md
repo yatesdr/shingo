@@ -1,6 +1,6 @@
 # Bin Loader / Unloader
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 This document covers the bin loader and unloader: the forklift-worked staging points where material enters and
 leaves the AMR system. Loaders bring material in (an operator fills empties); unloaders take it out (an operator

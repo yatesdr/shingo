@@ -55,7 +55,7 @@ func TestSequentialConsume_RemovalMintsOneBackfill(t *testing.T) {
 }
 
 // TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier: a tool change's
-// leg on a sequential position (toolingPositionAction) has the same
+// trip on a sequential position (toolChangeTrip) has the same
 // self-refilling tail as the changeover swap, so it must not get a backfill
 // either. Its comment says the same read covers it; nothing checked.
 func TestSequentialChangeoverEvacuate_OnePositionGetsOneCarrier(t *testing.T) {

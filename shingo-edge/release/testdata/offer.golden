@@ -1,0 +1,320 @@
+# The release offer over named facts (release/offer_golden_test.go): the page's
+# answer before (recorded from operator-release.js at the base) and OfferFor's.
+
+steady swap, per-order RELEASE, consume, count 30
+    before: asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+    after:  asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+
+steady swap, per-order RELEASE, consume, count 0
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  asks steady pull=SYN-PART buttons=release_empty
+
+steady swap, per-order RELEASE, produce, count 30
+    before: posts release
+    after:  posts release
+
+steady swap, per-order RELEASE, produce, count 0
+    before: posts release
+    after:  posts release
+
+steady two_robot, pair click, consume, count 30
+    before: asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+    after:  asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+
+steady two_robot, pair click, consume, count 0
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  asks steady pull=SYN-PART buttons=release_empty
+
+steady two_robot, pair click, produce, count 30
+    before: posts release
+    after:  posts release
+
+steady two_robot, pair click, produce, count 0
+    before: posts release
+    after:  posts release
+
+steady two_robot supply, per-order RELEASE, consume, count 30
+    before: asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+    after:  asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+
+steady two_robot supply, per-order RELEASE, consume, count 0
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  asks steady pull=SYN-PART buttons=release_empty
+
+steady two_robot supply, per-order RELEASE, produce, count 30
+    before: posts release
+    after:  posts release
+
+steady two_robot supply, per-order RELEASE, produce, count 0
+    before: posts release
+    after:  posts release
+
+part change, tile RELEASE: READY, consume, count 30
+    before: asks returns keypad buttons=release_partial,bin_empty
+    after:  asks returns keypad buttons=release_partial,bin_empty
+
+part change, tile RELEASE: READY, consume, count 0
+    before: asks returns buttons=release_empty
+    after:  posts release_empty  (moved)
+
+part change, tile RELEASE: READY, produce, count 30
+    before: posts release
+    after:  posts release
+
+part change, tile RELEASE: READY, produce, count 0
+    before: posts release
+    after:  posts release
+
+part change two_robot supply, per-order RELEASE, consume, count 30
+    before: asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+    after:  asks sets_down buttons=release  (moved)
+
+part change two_robot supply, per-order RELEASE, consume, count 0
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+part change two_robot supply, per-order RELEASE, produce, count 30
+    before: posts release
+    after:  posts release
+
+part change two_robot supply, per-order RELEASE, produce, count 0
+    before: posts release
+    after:  posts release
+
+part change, pair click, consume, count 30
+    before: asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+    after:  asks returns keypad buttons=release_partial,bin_empty  (moved)
+
+part change, pair click, consume, count 0
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  posts release_empty  (moved)
+
+part change, pair click, produce, count 30
+    before: posts release
+    after:  posts release
+
+part change, pair click, produce, count 0
+    before: posts release
+    after:  posts release
+
+carry-over, tile RELEASE: TOOLING DONE, consume, count 30
+    before: asks sets_down keypad buttons=release_partial,bin_empty
+    after:  asks sets_down buttons=release  (moved)
+
+carry-over, tile RELEASE: TOOLING DONE, consume, count 0
+    before: asks sets_down buttons=release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+carry-over, tile RELEASE: TOOLING DONE, produce, count 30
+    before: posts release
+    after:  posts release
+
+carry-over, tile RELEASE: TOOLING DONE, produce, count 0
+    before: posts release
+    after:  posts release
+
+carry-over, per-order RELEASE, consume, count 30
+    before: asks sets_down keypad buttons=release_partial,bin_empty
+    after:  asks sets_down buttons=release  (moved)
+
+carry-over, per-order RELEASE, consume, count 0
+    before: asks sets_down buttons=release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+carry-over, per-order RELEASE, produce, count 30
+    before: posts release
+    after:  posts release
+
+carry-over, per-order RELEASE, produce, count 0
+    before: posts release
+    after:  posts release
+
+tool change, tile RELEASE: TOOLING DONE, consume, count 30
+    before: asks sets_down keypad buttons=release_partial,bin_empty
+    after:  asks sets_down buttons=release  (moved)
+
+tool change, tile RELEASE: TOOLING DONE, consume, count 0
+    before: asks sets_down buttons=release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+tool change, tile RELEASE: TOOLING DONE, produce, count 30
+    before: posts release
+    after:  posts release
+
+tool change, tile RELEASE: TOOLING DONE, produce, count 0
+    before: posts release
+    after:  posts release
+
+tool change, per-order RELEASE, consume, count 30
+    before: asks sets_down keypad buttons=release_partial,bin_empty
+    after:  asks sets_down buttons=release  (moved)
+
+tool change, per-order RELEASE, consume, count 0
+    before: asks sets_down buttons=release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+tool change, per-order RELEASE, produce, count 30
+    before: posts release
+    after:  posts release
+
+tool change, per-order RELEASE, produce, count 0
+    before: posts release
+    after:  posts release
+
+held one_robot, tile RELEASE: READY, consume, count 30
+    before: asks returns keypad buttons=release_partial,bin_empty
+    after:  asks returns keypad buttons=release_partial,bin_empty
+
+held one_robot, tile RELEASE: READY, consume, count 0
+    before: asks returns buttons=release_empty
+    after:  posts release_empty  (moved)
+
+held one_robot, tile RELEASE: READY, produce, count 30
+    before: posts release
+    after:  posts release
+
+held one_robot, tile RELEASE: READY, produce, count 0
+    before: posts release
+    after:  posts release
+
+held one_robot, tile RELEASE: TOOLING DONE, consume, count 30
+    before: asks sets_down keypad buttons=release_partial,bin_empty
+    after:  asks sets_down buttons=release  (moved)
+
+held one_robot, tile RELEASE: TOOLING DONE, consume, count 0
+    before: asks sets_down buttons=release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+held one_robot, tile RELEASE: TOOLING DONE, produce, count 30
+    before: posts release
+    after:  posts release
+
+held one_robot, tile RELEASE: TOOLING DONE, produce, count 0
+    before: posts release
+    after:  posts release
+
+held one_robot TOOLING DONE, per-order RELEASE, consume, count 30
+    before: asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+    after:  asks sets_down buttons=release  (moved)
+
+held one_robot TOOLING DONE, per-order RELEASE, consume, count 0
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+held one_robot TOOLING DONE, per-order RELEASE, produce, count 30
+    before: posts release
+    after:  posts release
+
+held one_robot TOOLING DONE, per-order RELEASE, produce, count 0
+    before: posts release
+    after:  posts release
+
+held two_robot, tile RELEASE: TOOLING DONE, consume, count 30
+    before: asks sets_down keypad buttons=release_partial,bin_empty
+    after:  asks sets_down buttons=release  (moved)
+
+held two_robot, tile RELEASE: TOOLING DONE, consume, count 0
+    before: asks sets_down buttons=release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+held two_robot, tile RELEASE: TOOLING DONE, produce, count 30
+    before: posts release
+    after:  posts release
+
+held two_robot, tile RELEASE: TOOLING DONE, produce, count 0
+    before: posts release
+    after:  posts release
+
+held two_robot supply READY, per-order RELEASE, consume, count 30
+    before: asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+    after:  asks passes buttons=release  (moved)
+
+held two_robot supply READY, per-order RELEASE, consume, count 0
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  asks passes buttons=release  (moved)
+
+held two_robot supply READY, per-order RELEASE, produce, count 30
+    before: posts release
+    after:  posts release
+
+held two_robot supply READY, per-order RELEASE, produce, count 0
+    before: posts release
+    after:  posts release
+
+drop, tile RELEASE: READY, consume, count 30
+    before: asks returns keypad buttons=release_partial,bin_empty
+    after:  asks returns keypad buttons=release_partial,bin_empty
+
+drop, tile RELEASE: READY, consume, count 0
+    before: asks returns buttons=release_empty
+    after:  posts release_empty  (moved)
+
+drop, tile RELEASE: READY, produce, count 30
+    before: posts release
+    after:  posts release
+
+drop, tile RELEASE: READY, produce, count 0
+    before: posts release
+    after:  posts release
+
+steady swap, per-order RELEASE, consume, count 0, no payloads
+    before: posts release_empty
+    after:  posts release_empty
+
+part change, tile RELEASE: READY, consume, count 0, no payloads
+    before: posts release_empty
+    after:  posts release_empty
+
+carry-over, tile RELEASE: TOOLING DONE, consume, count 0, no payloads
+    before: posts release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+held one_robot, tile RELEASE: TOOLING DONE, consume, count 0, no payloads
+    before: posts release_empty
+    after:  asks sets_down buttons=release  (moved)
+
+steady swap, per-order RELEASE, consume, count 30, no payloads
+    before: asks steady pull=none keypad buttons=release_partial,bin_empty
+    after:  asks steady pull=none keypad buttons=release_partial,bin_empty
+
+steady swap, per-order RELEASE, consume, count unknown
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  asks steady pull=SYN-PART buttons=release_empty
+
+steady swap, per-order RELEASE, consume, count unknown, no payloads
+    before: asks steady pull=none buttons=release_empty
+    after:  asks steady pull=none buttons=release_empty
+
+steady swap, per-order RELEASE, no claim, count 30, no payloads
+    before: asks steady pull=none keypad buttons=release_partial,bin_empty
+    after:  asks steady pull=none keypad buttons=release_partial,bin_empty
+
+part change, tile RELEASE: READY, no claim, count 0, no payloads
+    before: asks returns buttons=release_empty
+    after:  asks returns buttons=release_empty
+
+steady swap, per-order RELEASE, produce, count 20, RELEASE SHORT
+    before: asks short buttons=release_full
+    after:  asks short buttons=release_full
+
+steady two_robot, pair click, produce, count 20, RELEASE SHORT
+    before: asks short buttons=release_full
+    after:  asks short buttons=release_full
+
+part change, tile RELEASE: READY, produce, count 20, RELEASE SHORT
+    before: posts release
+    after:  posts release
+
+tool change, per-order RELEASE, produce, count 20, RELEASE SHORT
+    before: asks short buttons=release_full
+    after:  posts release  (moved)
+
+steady swap, per-order RELEASE, consume, count 30, two payloads
+    before: asks steady pull=SYN-PART,SYN-PART-B keypad buttons=release_partial,bin_empty
+    after:  asks steady pull=SYN-PART,SYN-PART-B keypad buttons=release_partial,bin_empty
+
+part change, tile RELEASE: READY, consume, count 30, two payloads
+    before: asks returns keypad buttons=release_partial,bin_empty
+    after:  asks returns keypad buttons=release_partial,bin_empty
+
+# 79 rows, 26 moved

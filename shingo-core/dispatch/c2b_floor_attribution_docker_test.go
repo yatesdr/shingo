@@ -11,6 +11,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
+	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
@@ -45,6 +46,11 @@ func floorWaiterAtHeldLane(t *testing.T, prefix string) (*Dispatcher, *store.DB,
 	if !d.laneLock.TryLock(laneID, digger.ID) {
 		t.Fatal("fixture: the dig could not take the lane")
 	}
+	// The bin the dig's holder is coming for sits behind the waiter's drop.
+	depth := 2
+	deep := &nodes.Node{Name: prefix + "-S2", Enabled: true, ParentID: &laneID, Depth: &depth}
+	testutil.MustNoErr(t, db.CreateNode(deep), "create the lane's deep slot")
+	keepsItsLane(t, db, digger, deep, "")
 	fresh, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload the waiter")
 	if !IsGateStaged(fresh) {

@@ -15,18 +15,18 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/domain/flowspec"
 	"shingoedge/engine/changeover"
 	"shingoedge/release"
 	"shingoedge/store/processes"
 )
 
 // ---------------------------------------------------------------------------
-// A tool change decorates a changeover; it does not compete with it
-// (docs/changeover-rules.md, "A tool change"). Shingo does no tooling: it owes
-// the people at the asset floor space and timing. A marked position is cleared
-// by normal routing (the leaving claim's outbound, the leg already planned), and
-// every bin coming back waits out of the cell until the operator marks the
-// change done. Bin type never disqualifies it, nor does the incoming style
+// A tool change is a fact on a position, which the planner reads before the
+// swap type (docs/changeover-rules.md, "A tool change"). Shingo does no tooling:
+// it owes the people at the asset floor space and timing. A marked position is
+// cleared by normal routing (the leaving claim's outbound), and every bin
+// coming back waits out of the cell until the operator marks the change done. Bin type never disqualifies it, nor does the incoming style
 // running on other nodes. The three shapes below are the three ways a
 // changeover presents that rule.
 // ---------------------------------------------------------------------------
@@ -82,7 +82,7 @@ func allSteps(a changeover.NodeAction) string {
 // outboundOf is where this action disposes of the bin it lifts off its own
 // position: the first dropoff after the pickup at the position, across both orders.
 //
-// It exists because "did the decorator steer the outbound leg" is now a
+// It exists because "did the tool change steer the outbound leg" is a
 // question about ONE step, and comparing whole shapes cannot answer it — a
 // marked and an unmarked position differ on the inbound half by design.
 func outboundOf(t *testing.T, a changeover.NodeAction) string {
@@ -107,8 +107,8 @@ func outboundOf(t *testing.T, a changeover.NodeAction) string {
 
 // toolingTestPlan runs the changeover pipeline exactly as planChangeover does —
 // every diff post-processor, then the plan build — and returns the finished
-// plan. This is the seam the decorator has to work at: whatever the pipeline
-// produced, tooling edits it.
+// plan. This is the seam the tool change has to work at: whatever the pipeline
+// did to the diffs, the planner reads the tool change from the claims.
 func toolingTestPlan(t *testing.T, from, to []processes.NodeClaim, binTypes map[string]string, nodeNames ...string) changeover.Plan {
 	t.Helper()
 	return toolingTestPlanSeated(t, from, to, binTypes, nil, nodeNames...)
@@ -129,6 +129,18 @@ func toolingTestPlanSeated(t *testing.T, from, to []processes.NodeClaim, binType
 		nodes = append(nodes, processes.Node{ID: int64(i + 1), CoreNodeName: n, Name: n})
 	}
 	return BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(from, to), changeoverPlaces{})
+}
+
+// clearingAction is the planner's action at a position its tool change clears
+// and refills, its new cart held at holdAt: from and to synthesized at the
+// position for a press, as PlanPressPositions hands them to the planner.
+func clearingAction(from, to *processes.NodeClaim, position, holdAt string) changeover.NodeAction {
+	if from.WorksSecondPosition() {
+		from, to = synthesizePressPositionClaim(from, position), synthesizePressPositionClaim(to, position)
+	}
+	diff := ChangeoverNodeDiff{CoreNodeName: position, Situation: SituationEvacuate, FromClaim: from, ToClaim: to}
+	at := toolingAt{marked: true, clears: true, held: true, holdAt: holdAt}
+	return planNodeActionIn(changeoverPlaces{}, at, diff, &processes.Node{ID: 1, CoreNodeName: position, Name: position}, false, nil)
 }
 
 // pressClaim builds a press-index claim. Marks belong on the OUTGOING claim;
@@ -182,7 +194,7 @@ func TestToolingBeatsRelabel(t *testing.T) {
 		t.Errorf("marked position PRESS lost its ordinary clearance destination.\n"+
 			"steps = %s\n"+
 			"A marked position is cleared by NORMAL ROUTING — wherever this cell's bins "+
-			"ordinarily go. The decorator does not own the outbound side.", got)
+			"ordinarily go. The tool change does not own the outbound side.", got)
 	}
 
 	// An UNMARKED position of the marked press is not part of the tool change:
@@ -202,8 +214,42 @@ func TestToolingBeatsRelabel(t *testing.T) {
 	if outboundOf(t, marked) != outboundOf(t, unmarked) {
 		t.Errorf("marked position PRESS clears to %q but unmarked PRESS_B to %q.\n"+
 			"Both are ordinary evacuations to the same place; a difference here means the "+
-			"decorator is steering the outbound leg.",
+			"tool change is steering the outbound leg.",
 			outboundOf(t, marked), outboundOf(t, unmarked))
+	}
+}
+
+// TestToolingSurvivesTheDiffPipeline: a marked produce press making the same
+// part, its front drained. A drained produce bin is one a next style could go
+// on filling, but a tool change clears the positions it marks whatever their
+// bins hold: through the planner's whole diff pipeline
+// (applyChangeoverDiffPostProcessorsAt), the marked front is still lifted at
+// START. No pass of the pipeline may plan a marked position back to Unchanged.
+func TestToolingSurvivesTheDiffPipeline(t *testing.T) {
+	t.Parallel()
+	from := pressClaim("PRESS", "PRESS_B", "PART-A")
+	from.ChangeoverEvacNodes = []string{"PRESS"}
+	to := pressClaim("PRESS", "PRESS_B", "PART-A")
+	to.InboundStaging = "IN-STAGE"
+	fromClaims, toClaims := []processes.NodeClaim{from}, []processes.NodeClaim{to}
+
+	eng := testEngine(t, testEngineDB(t))
+	eng.SetPayloadBinTypes([]protocol.PayloadBinTypeInfo{{PayloadCode: "PART-A", BinTypeCode: "TOTE"}})
+	drainedFront := func(node string) NodeState {
+		if node == "PRESS" {
+			return NodeState{Seat: SeatBin, Drain: Drained}
+		}
+		return NodeState{Seat: SeatBin, Drain: NotDrained}
+	}
+	diffs, err := eng.applyChangeoverDiffPostProcessorsAt(1, drainedFront, DiffStyleClaims(fromClaims, toClaims))
+	testutil.MustNoErr(t, err, "the diff pipeline")
+	nodes := []processes.Node{{ID: 1, CoreNodeName: "PRESS", Name: "PRESS"}, {ID: 2, CoreNodeName: "PRESS_B", Name: "PRESS_B"}}
+	plan := BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims), changeoverPlaces{})
+
+	a := actionFor(t, plan, "PRESS")
+	if a.Err != nil || a.Situation != string(SituationEvacuate) || !a.ClearsAtStart {
+		t.Errorf("marked PRESS is planned %s (clears at START %v, err %v): %s; want the tool change's leg, lifted at START",
+			a.Situation, a.ClearsAtStart, a.Err, allSteps(a))
 	}
 }
 
@@ -217,8 +263,8 @@ func TestToolingBeatsRelabel(t *testing.T) {
 // destination and the new material still holds behind Tooling done. It is also
 // the cross-mode pin. DiffStyleClaims yields only the claim rows (PLN_001 drop,
 // PLN_005 add), and PLN_002 and PLN_006 exist because PlanPressPositions
-// synthesizes them, so their assertions show the decorator edits legs planned
-// from synthesized diffs. PLN_006 has had no carrier leave it, so it is an Add,
+// synthesizes them, so their assertions show the tool change reaches legs
+// planned from synthesized diffs. PLN_006 has had no carrier leave it, so it is an Add,
 // not a swap that would lift at a node nothing stands on.
 func TestToolingAcrossDisjointNodes(t *testing.T) {
 	t.Parallel()
@@ -305,7 +351,7 @@ func TestToolingSameBinTypeKeepsTheProvenShape(t *testing.T) {
 		if got := stepString(a.SupplyOrder); got != wantSteps {
 			t.Errorf("%s supply steps =\n  %s\nwant\n  %s\n"+
 				"This is the shape the sim proved on the floor; the refactor must reproduce it "+
-				"exactly, and it must come out of the decorator rather than a second mechanism.",
+				"exactly, and it must come out of the tool change's one trip rather than a second mechanism.",
 				position, got, wantSteps)
 		}
 		if a.EvacOrder != nil {
@@ -940,26 +986,13 @@ func TestSequential_ALandingOnALitPairChangesNothing(t *testing.T) {
 // and the rest is held; the pair click ships the pack (no declaration: the bin
 // is at it) and the seat unbinds keeping the hold; a stroke while R2 is placing
 // the next carrier is held with it; the next bin binds at the front and the
-// next stroke replays the hold onto it as one produce_tick.
+// next stroke replays the hold onto it.
 func TestStrictPack_PressIndexPacksHoldsAndReplaysOntoTheNextBin(t *testing.T) {
 	t.Parallel()
 	const pack = fxCount + 2
 	h := newRelHarness(t)
 	strictPackAt(pack, true, pairAt(pairSpec{mode: protocol.SwapModeTwoRobotPressIndex}, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged))(h)
 	style := activeStyleOf(t, h.eng, h.processID)
-	produceTicks := func() []string {
-		h.mutator.Flush()
-		out := []string{}
-		for _, m := range h.sinceMark() {
-			if m.MsgType != protocol.SubjectBinUOPDelta {
-				continue
-			}
-			if d := decodeBinUOPDelta(t, m.Payload); d.Reason == protocol.ReasonProduceTick {
-				out = append(out, fmt.Sprintf("bin %d %+d", d.BinID, d.Delta))
-			}
-		}
-		return out
-	}
 	seat := func(want string) {
 		t.Helper()
 		rt := runtimeOf(t, h.eng, h.nodeID)
@@ -976,9 +1009,6 @@ func TestStrictPack_PressIndexPacksHoldsAndReplaysOntoTheNextBin(t *testing.T) {
 	h.mark()
 	charSPTick(h.eng, h.processID, style, 5)
 	seat(fmt.Sprintf("bin %d count %d hold 3 of %q", fxBin, pack, fxPart))
-	if got, want := produceTicks(), []string{fmt.Sprintf("bin %d +2", fxBin)}; fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("crossing stroke emitted %v, want %v", got, want)
-	}
 
 	// The pair click: R1 takes the full bin, R2 indexes the next carrier in.
 	h.mark()
@@ -992,9 +1022,6 @@ func TestStrictPack_PressIndexPacksHoldsAndReplaysOntoTheNextBin(t *testing.T) {
 	h.mark()
 	charSPTick(h.eng, h.processID, style, 2)
 	seat(fmt.Sprintf("bin none count 0 hold 5 of %q", fxPart))
-	if got := produceTicks(); len(got) != 0 {
-		t.Errorf("a held stroke emitted %v, want nothing", got)
-	}
 
 	// R2's carrier binds at the front; the next stroke replays the hold onto it.
 	next := fxBin + 50
@@ -1002,9 +1029,6 @@ func TestStrictPack_PressIndexPacksHoldsAndReplaysOntoTheNextBin(t *testing.T) {
 	h.mark()
 	charSPTick(h.eng, h.processID, style, 1)
 	seat(fmt.Sprintf("bin %d count 6 hold 0 of %q", next, ""))
-	if got, want := produceTicks(), []string{fmt.Sprintf("bin %d +6", next)}; fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("the replay emitted %v, want %v", got, want)
-	}
 }
 
 // TestToolChange_StartLocksTheDepartingCount: a tool change's clearing leg
@@ -1083,36 +1107,55 @@ func TestToolChange_AMarkedDropClearsAtStart(t *testing.T) {
 // TestToolChange_TheTileNamesTheDecisionOnEveryMode: the tile's RELEASE is
 // named from the purpose of the wait a leg is parked at (release_purposes;
 // changeoverReleaseAction draws RELEASE: TOOLING DONE from it), never from the
-// mode. A single-robot, a two-robot and a sequential cell standing at their
-// tool change's wait owe Tooling done, and a press marked at its front only
-// owes Ready at its unmarked back position, where its ordinary per-position
-// swap stands.
+// mode. A single-robot, a two-robot and a sequential cell at their tool
+// change's wait owe Tooling done, which sets the waiting bin down and offers
+// one RELEASE, no count ("posts": a produce cell's asks nothing); a press
+// marked at its front only owes Ready at its unmarked back position, where
+// its ordinary per-position swap stands. Each purpose reads as its name,
+// whether parked, and its offer (service.ReleaseOffers, from the steps).
 func TestToolChange_TheTileNamesTheDecisionOnEveryMode(t *testing.T) {
 	t.Parallel()
-	tile := func(h *relHarness, nodeID int64) []domain.ReleasePurpose {
+	tile := func(h *relHarness, nodeID int64) []string {
 		t.Helper()
 		view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
 		testutil.MustNoErr(t, err, "BuildView")
 		for i := range view.Nodes {
-			if view.Nodes[i].Node.ID == nodeID {
-				return view.Nodes[i].ReleasePurposes
+			if view.Nodes[i].Node.ID != nodeID {
+				continue
 			}
+			var out []string
+			for _, p := range view.Nodes[i].ReleasePurposes {
+				offer := "-"
+				switch {
+				case p.Offer != nil && !p.Offer.Asks:
+					offer = fmt.Sprintf("posts %v", p.Offer.Buttons)
+				case p.Offer != nil:
+					offer = fmt.Sprintf("%s %v", p.Offer.Header, p.Offer.Buttons)
+				}
+				out = append(out, fmt.Sprintf("%s ready=%v offer=%s", p.Purpose, p.Ready, offer))
+			}
+			return out
 		}
 		t.Fatalf("no tile for node %d", nodeID)
 		return nil
 	}
-	toolingDone := []domain.ReleasePurpose{{Purpose: string(release.PurposeToolingDone), Ready: true}}
+	toolingDone := map[protocol.ClaimRole][]string{
+		protocol.ClaimRoleConsume: {string(release.PurposeToolingDone) + " ready=true offer=sets_down [release]"},
+		protocol.ClaimRoleProduce: {string(release.PurposeToolingDone) + " ready=true offer=posts [release]"},
+	}
 	for _, mode := range []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeTwoRobot, protocol.SwapModeSequential} {
-		h := newRelHarness(t)
-		coAt(coSpec{mode: mode, tooling: true}, "supply", protocol.StatusStaged)(h)
-		h.coreStagesAt("supply", 0)
-		if got := tile(h, h.nodeID); !reflect.DeepEqual(got, toolingDone) {
-			t.Errorf("%s at its tool change's wait: the tile owes %+v, want %+v", mode, got, toolingDone)
-		}
-		// And the button's door releases it, whatever the mode.
-		testutil.MustNoErr(t, nodeCOClick(dispNone)(h), string(mode)+": the node's Tooling done")
-		if got := h.order("supply").Status; got != protocol.StatusInTransit {
-			t.Errorf("%s: the leg is %s after Tooling done, want in_transit", mode, got)
+		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+			h := newRelHarness(t)
+			coAt(coSpec{mode: mode, role: role, tooling: true}, "supply", protocol.StatusStaged)(h)
+			h.coreStagesAt("supply", 0)
+			if got := tile(h, h.nodeID); !reflect.DeepEqual(got, toolingDone[role]) {
+				t.Errorf("%s %s at its tool change's wait: the tile owes %+v, want %+v", mode, role, got, toolingDone[role])
+			}
+			// And the button's door releases it, whatever the mode.
+			testutil.MustNoErr(t, nodeCOClick(dispNone)(h), string(mode)+": the node's Tooling done")
+			if got := h.order("supply").Status; got != protocol.StatusInTransit {
+				t.Errorf("%s %s: the leg is %s after Tooling done, want in_transit", mode, role, got)
+			}
 		}
 	}
 
@@ -1130,8 +1173,262 @@ func TestToolChange_TheTileNamesTheDecisionOnEveryMode(t *testing.T) {
 	h.addLeg("back", *task.NextMaterialOrderID)
 	h.setStatus("back", protocol.StatusStaged)
 	h.coreStagesAt("back", 0)
-	ready := []domain.ReleasePurpose{{Purpose: string(release.PurposeReady), Ready: true}}
+	ready := []string{string(release.PurposeReady) + " ready=true offer=posts [release]"}
 	if got := tile(h, back.ID); !reflect.DeepEqual(got, ready) {
 		t.Errorf("the unmarked back position at its swap's wait: the tile owes %+v, want %+v", got, ready)
 	}
+}
+
+// updateToolChangeStart rewrites testdata/tool-change-start.golden.txt from the
+// preview and START.
+var updateToolChangeStart = flag.Bool("update-tool-change-start", false,
+	"rewrite testdata/tool-change-start.golden.txt from the preview and START")
+
+// The shapes a marked position takes in tcStartCases.
+const (
+	tcReplaced = "replaced"          // the part changes: the position is cleared and refilled
+	tcCarried  = "carried-over"      // the part stays and the cell chose outbound staging
+	tcDropped  = "dropped"           // the entering style has no claim on the cell
+	tcAdded    = "added"             // the entering style keeps the cell and adds one beside it
+	tcAtSource = "held-at-source"    // replaced, neither style stages: the new bin waits at its source
+	tcSpareOut = "spare-carried-out" // replaced; the leaving spare stands where the new bin is held
+)
+
+// tcStartCase is one changeover of the START golden: one swap type's cell, in
+// one role, in one shape (tcReplaced...).
+type tcStartCase struct {
+	role protocol.ClaimRole
+	mode protocol.SwapMode
+	kind string
+}
+
+func (c tcStartCase) String() string { return fmt.Sprintf("%s/%s/%s", c.role, c.mode, c.kind) }
+
+// tcStartCases is every swap type a claim can be saved with, in both roles,
+// in every shape.
+func tcStartCases() []tcStartCase {
+	var out []tcStartCase
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		for _, mode := range protocol.ConfigurableSwapModes() {
+			for _, kind := range []string{tcReplaced, tcCarried, tcDropped, tcAdded, tcAtSource, tcSpareOut} {
+				out = append(out, tcStartCase{role, mode, kind})
+			}
+		}
+	}
+	return out
+}
+
+// claims is the case's two styles on the rules table's line (rulesClaims):
+// the cell at LINE, with its partner at LINE_B for a type with a second
+// position or an A/B partner, every leaving position marked.
+func (c tcStartCase) claims() (leave, enter []domain.NodeClaim) {
+	n := 1
+	if f, _ := flowspec.FactsOf(c.mode); f.SecondPosition || f.ABPartner {
+		n = 2
+	}
+	v := rulesVariant{c.mode, n}
+	part := "PART-E"
+	if c.kind == tcCarried {
+		part = "PART-L"
+	}
+	leave = rulesClaims(1, v, c.role, rulesLine("LINE", 0, n), "PART-L", c.kind != tcAtSource)
+	enter = rulesClaims(2, v, c.role, rulesLine("LINE", 0, n), part, c.kind != tcAtSource && c.kind != tcSpareOut)
+	for i := range leave {
+		leave[i].ChangeoverEvacNodes = leave[i].ToolChangePositions()
+		switch c.kind {
+		case tcCarried:
+			leave[i].ChangeoverCarryoverDisposition = domain.CarryoverOutboundStaging
+		case tcSpareOut:
+			leave[i].KeepStagedNode = leave[i].InboundStaging
+		}
+	}
+	switch c.kind {
+	case tcDropped:
+		enter = nil
+	case tcAdded:
+		enter = append(enter, rulesClaims(2, v, c.role, rulesLine("LINE2", 0, n), "PART-E", true)...)
+	}
+	return leave, enter
+}
+
+// TestToolChange_TheFullActionAtStart is the tool change's full action for
+// every case (tcStartCases): both order specs, the situation, the log tag, the
+// next state, clears-at-start, curtain waits and follow-ons. Each case is
+// planned by the preview, START's own pipeline, then STARTed on the same Edge,
+// and every order START makes must be the planned one (tcStartOrdered). Built
+// twice on fresh Edges and compared, then held to
+// testdata/tool-change-start.golden.txt. Regenerate: go test ./engine -run
+// TestToolChange_TheFullActionAtStart -update-tool-change-start
+func TestToolChange_TheFullActionAtStart(t *testing.T) {
+	t.Parallel()
+	got := tcStartGolden(t)
+	if again := tcStartGolden(t); again != got {
+		t.Fatalf("two builds of the tool change's actions differ:\n%s\n----\n%s", got, again)
+	}
+	path := filepath.Join("testdata", "tool-change-start.golden.txt")
+	if *updateToolChangeStart {
+		testutil.MustNoErr(t, os.WriteFile(path, []byte(got), 0o644), "")
+	}
+	raw, err := os.ReadFile(path)
+	testutil.MustNoErr(t, err, "read "+path+" (create it with -update-tool-change-start)")
+	want := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if want == got {
+		return
+	}
+	was := map[string]string{}
+	for _, block := range strings.Split(want, "\n== ")[1:] {
+		head, _, _ := strings.Cut(block, "\n")
+		was[head] = block
+	}
+	for _, block := range strings.Split(got, "\n== ")[1:] {
+		if head, _, _ := strings.Cut(block, "\n"); was[head] != block {
+			t.Errorf("moved: %s\n  was:\n%s\n  now:\n%s", head, was[head], block)
+		}
+	}
+	t.Errorf("%s does not hold; regenerate with -update-tool-change-start only for a named change", path)
+}
+
+// tcStartGolden renders every case on an Edge of its own: each action the
+// preview plans (tcStartAction), or the preview's or START's refusal.
+func tcStartGolden(t *testing.T) string {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString("# The tool change's full actions, as START plans and orders them (TestToolChange_TheFullActionAtStart):\n")
+	b.WriteString("# per case, each action's node, situation, log tag, next state, clears-at-start and follow-ons, then\n")
+	b.WriteString("# its supply and evac order specs as JSON; or the refusal.\n")
+	for _, c := range tcStartCases() {
+		fmt.Fprintf(&b, "\n== %s\n", c)
+		eng := testEngine(t, testEngineDB(t))
+		leave, enter := c.claims()
+		rulesTableSeed(t, eng, leave, enter, [][2]string{{"PART-L", "TOTE"}, {"PART-E", "TOTE"}})
+		rulesRow{}.rowSeed(t, eng, leave, enter)
+		plan, err := eng.PreviewChangeoverPlan(1, 2)
+		if err != nil {
+			fmt.Fprintf(&b, "preview refused: %v\n", err)
+			continue
+		}
+		for _, a := range plan.Actions {
+			b.WriteString(tcStartAction(a))
+		}
+		co, err := eng.StartProcessChangeover(1, 2, "test", "")
+		if err != nil {
+			fmt.Fprintf(&b, "START refused: %v\n", err)
+			continue
+		}
+		for _, miss := range tcStartOrdered(t, eng, co.ID, plan) {
+			t.Errorf("%s: %s", c, miss)
+		}
+	}
+	return b.String()
+}
+
+// tcStartAction is one planned action in the golden's words.
+func tcStartAction(a changeover.NodeAction) string {
+	head := a.CoreNodeName + " " + a.Situation
+	if a.Err != nil {
+		return head + " ERROR(" + a.Err.Error() + ")\n"
+	}
+	head += fmt.Sprintf(" log=%s next=%s", a.LogTag, a.NextState)
+	if a.ClearsAtStart {
+		head += " clears-at-start"
+	}
+	if a.FollowOns > 0 {
+		head += fmt.Sprintf(" follow-ons=%d%v", a.FollowOns, a.FollowOnPositions)
+	}
+	if a.Warning != "" {
+		head += " warning=" + a.Warning
+	}
+	return head + "\n  supply " + tcStartSpec(a.SupplyOrder) + "\n  evac   " + tcStartSpec(a.EvacOrder) + "\n"
+}
+
+// tcStartSpec is an order spec as JSON, every field it has.
+func tcStartSpec(o *changeover.OrderSpec) string {
+	if o == nil {
+		return "-"
+	}
+	b, err := json.Marshal(o)
+	if err != nil {
+		return "unrenderable: " + err.Error()
+	}
+	return string(b)
+}
+
+// tcStartOrdered is every way START's rows differ from the plan: each action's
+// task in the action's situation and next state, holding the orders the
+// action specifies and no other, each as specified (tcStartLeg).
+func tcStartOrdered(t *testing.T, eng *Engine, coID int64, plan changeover.Plan) []string {
+	t.Helper()
+	nodes, err := eng.db.ListProcessNodesByProcess(1)
+	testutil.MustNoErr(t, err, "the process's nodes")
+	ids := map[string]int64{}
+	for _, n := range nodes {
+		ids[n.CoreNodeName] = n.ID
+	}
+	var out []string
+	for _, a := range plan.Actions {
+		task, err := eng.db.GetChangeoverNodeTaskByNode(coID, ids[a.CoreNodeName])
+		if err != nil || task == nil {
+			out = append(out, fmt.Sprintf("%s has no task (%v)", a.CoreNodeName, err))
+			continue
+		}
+		if task.Situation != a.Situation || task.State != a.NextState {
+			out = append(out, fmt.Sprintf("%s's task is %s/%s, planned %s/%s", a.CoreNodeName, task.Situation,
+				task.State, a.Situation, a.NextState))
+		}
+		for _, leg := range []struct {
+			name string
+			spec *changeover.OrderSpec
+			id   *int64
+		}{{"supply", a.SupplyOrder, task.NextMaterialOrderID}, {"evac", a.EvacOrder, task.OldMaterialReleaseOrderID}} {
+			if why := tcStartLeg(eng, leg.spec, leg.id); why != "" {
+				out = append(out, a.CoreNodeName+" "+leg.name+": "+why)
+			}
+		}
+	}
+	return out
+}
+
+// tcStartLeg is how the order START made differs from its spec, "" for not at
+// all. A complex order's process node and curtain flag are the spec's: the row
+// keeps neither, and no node here is curtained, so the steps carry no wait of
+// the flag's.
+func tcStartLeg(eng *Engine, spec *changeover.OrderSpec, id *int64) string {
+	switch {
+	case spec == nil && id == nil:
+		return ""
+	case spec == nil:
+		return fmt.Sprintf("START made order %d, the plan none", *id)
+	case id == nil:
+		return "the plan specifies an order, START made none"
+	}
+	o, err := eng.db.GetOrder(*id)
+	if err != nil {
+		return err.Error()
+	}
+	if r := spec.Retrieve; r != nil {
+		got := changeover.RetrieveOrderSpec{RetrieveEmpty: o.RetrieveEmpty, DeliveryNode: o.DeliveryNode,
+			SourceNode: o.SourceNode, StagingNode: o.StagingNode, PayloadCode: o.PayloadCode, AutoConfirm: o.AutoConfirm}
+		if got != *r {
+			return fmt.Sprintf("ordered %+v, planned %+v", got, *r)
+		}
+		return ""
+	}
+	c := spec.Complex
+	raw, err := eng.db.GetOrderStepsJSON(*id)
+	if err != nil {
+		return err.Error()
+	}
+	var steps []protocol.ComplexOrderStep
+	if err := json.Unmarshal([]byte(raw), &steps); err != nil {
+		return err.Error()
+	}
+	got := changeover.ComplexOrderSpec{DeliveryNode: o.DeliveryNode, ProcessNode: c.ProcessNode, Steps: steps,
+		AutoConfirm: o.AutoConfirm, PayloadCode: o.PayloadCode, CurtainWaits: c.CurtainWaits}
+	if c.PayloadCode == "" {
+		got.PayloadCode = ""
+	}
+	if !reflect.DeepEqual(got, *c) {
+		return "ordered " + tcStartSpec(&changeover.OrderSpec{Complex: &got}) + ", planned " + tcStartSpec(spec)
+	}
+	return ""
 }

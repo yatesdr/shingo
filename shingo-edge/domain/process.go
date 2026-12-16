@@ -162,6 +162,15 @@ type Node struct {
 	// StationService.TakeLoaders marks it). Not on the wire: every node rides
 	// the station poll, and only the process list reads it, server side.
 	LoaderWindow bool `json:"-"`
+	// Derived marks a seat row no person put on a screen: a node a live claim
+	// of a live style names as its own or its pair, made a row by the claims'
+	// seat derivation (StationService.DeriveSeats, process_nodes.derived). It
+	// is a seat to every reader of seats (a landing, a changeover plan, a
+	// sequential pair) and absent from every reader of positions (the
+	// processes.ListPositions paths). A person's save that names it clears
+	// the mark. Not on the wire, as LoaderWindow is not.
+	// PIN: TestBoard_AClaimOnlyBackPosition, TestLanding_AtAClaimOnlyPairedNode
+	Derived bool `json:"-"`
 	// Joined fields
 	StationName string `json:"station_name"`
 	ProcessName string `json:"process_name"`
@@ -183,19 +192,21 @@ type NodeInput struct {
 // RuntimeState is the per-process-node runtime row: the active NodeClaim, the
 // bin standing at the slot, its live UOP count, and the active and staged
 // orders the station's swap-ready answer reads. ActiveBinID is the bin at the
-// slot, set when a delivery lands and cleared when the bin is picked up;
-// Engine.binAtNode reads it, not the order pointer. RemainingUOPCached is the
-// durable local count for that bin, not a cache of a Core value: PLC ticks move
-// it (Engine.handleCounterDelta) and the deltas ship to Core; a delta Core
-// refuses is recorded at Core, not corrected here.
+// slot whose count is open: set when a carrier binds, cleared when it leaves,
+// and at a produce seat cleared by the RELEASE that ships its count, which
+// keeps the cart as ClosedBinID until it leaves. Engine.binAtNode reads it,
+// not the order pointer. RemainingUOPCached is the durable local count for
+// that bin, not a cache of a Core value: PLC ticks move it
+// (Engine.handleCounterDelta), and each stroke reaches Core as the station
+// log's draw row.
 type RuntimeState struct {
 	ID            int64  `json:"id"`
 	ProcessNodeID int64  `json:"process_node_id"`
 	ActiveClaimID *int64 `json:"active_claim_id,omitempty"`
 	ActiveBinID   *int64 `json:"active_bin_id,omitempty"`
-	// ActiveBinEpoch mirrors Core's bins.delta_epoch for ActiveBinID. The Edge
-	// stamps every outgoing BinUOPDelta with it, so Core's dedup takes the
-	// delta against the right load generation. Its values come from Core: the
+	// ActiveBinEpoch mirrors Core's bins.delta_epoch for ActiveBinID: the
+	// bound carrier's load generation, which the lineside report carries to
+	// Core (LinesideLevelEntry.BinEpoch). Its values come from Core: the
 	// answers to the LOAD, CLEAR and count asks, the landing
 	// (transit.bin_landed) and the BinEpochRefresh push. For one bin it does
 	// not go backward. PIN: TestActiveBinEpoch_NeverGoesBackwardForTheSameBin.
@@ -237,11 +248,30 @@ type RuntimeState struct {
 	// onto a bound carrier of that part; "" replays onto any carrier (holdIsOf).
 	// PIN: TestPinR2_HeldTicksAreNotReplayedOntoADifferentPart.
 	PendingUOPPayload string `json:"pending_uop_payload,omitempty"`
-	// ReleasedEmpty: the bound carrier was released as empty and is not
-	// charged afterwards. Meaningful only while it is bound; cleared when it
-	// leaves or another carrier binds.
-	// PIN: TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged.
-	ReleasedEmpty bool `json:"released_empty,omitempty"`
+	// ClosedBinID is the produce cart whose count a RELEASE closed and shipped
+	// (processes.Leave.Close) and that has not left the seat: no stroke is
+	// charged to it, and the seat reads as empty to every reader of
+	// ActiveBinID. Read from the log (stationlog.ClosedCartSQL): the RELEASE's
+	// row closes it; the seat's next bind, leave or seat row ends it, and so
+	// does a count Core made for it (processes.SetRuntimeClaimCountAndEpoch).
+	// Read only in engine carrier_left.go: by the verbs that end it and by the
+	// seat repair's view of the seat (seatSawOf). Not on the wire: the board
+	// shows the seat as the release left it.
+	// PIN: TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves, TestArch_TheClosedCartHasOneReader
+	ClosedBinID *int64 `json:"-"`
+	// PlacedSeq is the placement stamp of the landing the seat last bound
+	// (protocol.BinLanded.PlacedSeq; nil: none yet), which a landing not newer
+	// is refused against. Read by the seat repair, which names it in what the
+	// seat held (protocol.SeatSaw), so a repair lands only on the stay its ask
+	// saw. Not on the wire.
+	// PIN: TestRepairLanding_BindsOnlyOverWhatTheAskSaw
+	PlacedSeq *int64 `json:"-"`
+	// ToldSeq is the seat's told stamp (processes.TellSeats; nil: none yet):
+	// the highest placement stamp of a cart word the Edge applied at its node.
+	// Read by the seat repair's compare, against the bins copy's stamp
+	// (protocol.NodeBinsRow.PlacedSeq). Not on the wire.
+	// PIN: TestSeatRepair_AStampAboveTheToldStampIsAsked
+	ToldSeq *int64 `json:"-"`
 	// HoldStopped: the produce seat threw away a pile that would have passed
 	// one pack and sets nothing aside until another cart binds here or a
 	// person enters a count. Written with the hold, under the engine's count
@@ -453,9 +483,8 @@ type NodeClaim struct {
 	// inventory.
 	LinesideSoftThreshold int `json:"lineside_soft_threshold"`
 	// ReuseCompatibleBins is stored, copied and edited with the claim, but no
-	// decision reads it: the changeover's reuse shortcut
-	// (engine.ApplyReuseCompatibleBinsShortcut) runs without an opt-in.
-	// PIN: TestApplyReuseCompatibleBinsShortcut_SkipsWithoutAnOptIn.
+	// decision reads it: a changeover plans a position keeping its part
+	// Unchanged without an opt-in (ChangeoverSituation).
 	ReuseCompatibleBins bool `json:"reuse_compatible_bins"`
 	// AutoPush opts a consume manual_swap (unloader) claim into push-driven
 	// dispatch: when the window frees and a full of an allowed payload is in
@@ -764,11 +793,12 @@ func (c *NodeClaim) DemandLevel() int {
 
 // ── STRICT PACK: THE CAP, THE TOLERANCE, THE RELEASE ────────────────────────
 //
-// One decider for a strict claim's numbers. The PLC tick's cap
-// (engine strictPackFor), the RELEASE's declaration (engine declaredFull) and the
-// tile's label (StationNodeView.ReleaseShort) all read these, so the tile
-// cannot say RELEASE where the release ships short, nor RELEASE SHORT where
-// it declares full.
+// One decider for a strict claim's numbers, the count rule's
+// (protocol.CountSettings, protocol.Release), read through CountSettings. The
+// PLC tick's cap (engine strictPackFor), the RELEASE's declaration (engine
+// declaredFull) and the tile's label (StationNodeView.ReleaseShort) all read
+// it, so the tile should not say RELEASE where the release ships short, nor
+// RELEASE SHORT where it declares full.
 
 // MaxPackTolerancePct is the largest miscount tolerance a claim may carry, a
 // percent of the pack: the cap stops a typo from booking half-empty bins full.
@@ -815,9 +845,22 @@ func NegativeCountRefusal(label string, n int) string {
 // is capped at the incoming pack for the ticks that land before it leaves. A
 // strict claim with no pack is logged where the claim is read
 // (store/processes logStrictPackWithoutPack). The mode is not read: the cap is
-// per seat. Nil-safe: no claim, no cap.
+// per seat. Nil-safe: no claim, no cap. The rule's own answer
+// (protocol.CountSettings.StrictPack).
 func (c *NodeClaim) StrictPackApplies() bool {
-	return c != nil && c.StrictPack && c.Role == protocol.ClaimRoleProduce && c.UOPCapacity > 0
+	return c.CountSettings().StrictPack() > 0
+}
+
+// CountSettings is the claim's counting settings as the count rule reads them
+// (protocol.Stroke, protocol.Release): the role, the pack (UOPCapacity),
+// strict_pack, the hold limit and the pack tolerance. Nil-safe: no claim, the
+// zero settings, which cap nothing and declare nothing.
+func (c *NodeClaim) CountSettings() protocol.CountSettings {
+	if c == nil {
+		return protocol.CountSettings{}
+	}
+	return protocol.CountSettings{Role: c.Role, Pack: c.UOPCapacity, Strict: c.StrictPack, HoldLimit: c.HoldLimit,
+		TolerancePct: c.PackTolerancePct}
 }
 
 // ConsumeDrawAt is the pieces a consume stroke of step counted cycles takes at
@@ -833,24 +876,16 @@ func (c *NodeClaim) ConsumeDrawAt(step, ratio int) int {
 // CappedPack is the pack the strict arm caps the seat's bound bin at, or 0
 // when StrictPackApplies says it does not apply.
 func (c *NodeClaim) CappedPack() int {
-	if !c.StrictPackApplies() {
-		return 0
-	}
-	return c.UOPCapacity
+	return c.CountSettings().StrictPack()
 }
 
 // HoldCap is the most the claim's seat may set aside: one pack (UOPCapacity,
 // 0 with no pack), or less where the claim is strict and names a HoldLimit
-// below the pack. Nil-safe: no claim, 0. The engine's holdCap reads it, so the
-// strict split, the hold between bins and the flip carry stop at one number.
+// below the pack (protocol.CountSettings.HoldCap). Nil-safe: no claim, 0. The
+// engine's holdCap reads it, so the hold between bins, the sweep and the flip
+// carry stop at the number the rule's stroke stops at.
 func (c *NodeClaim) HoldCap() int {
-	if c == nil {
-		return 0
-	}
-	if c.StrictPackApplies() && c.HoldLimit > 0 && c.HoldLimit < c.UOPCapacity {
-		return c.HoldLimit
-	}
-	return c.UOPCapacity
+	return c.CountSettings().HoldCap()
 }
 
 // PackTolerance is the claim's miscount tolerance in parts:
@@ -858,37 +893,29 @@ func (c *NodeClaim) HoldCap() int {
 // Floor, so it never forgives more than the percent typed; at least one, so a
 // percentage on a small pack never silently means none (5% of 10 is 1). 132 at
 // 5% is 6, at 10% is 13. The save refuses a percent past MaxPackTolerancePct
-// (ValidateNodeClaim).
+// (ValidateNodeClaim). The rule's own answer (protocol.CountSettings.Tolerance).
 func (c *NodeClaim) PackTolerance() int {
-	pack := c.CappedPack()
-	if pack == 0 || c.PackTolerancePct <= 0 {
-		return 0
-	}
-	return max(1, pack*c.PackTolerancePct/100)
+	return c.CountSettings().Tolerance()
 }
 
 // DeclaresFullAt is the pack a station's RELEASE of a bin counted at n
 // declares the bin full at, or 0 for none (the counted number ships alone): a
 // strict claim, a bin short of its pack (0 < n < pack), a tolerance, and the
 // shortfall within it (pack − n ≤ PackTolerance). A count at or above the pack
-// is never declared; it ships as counted. Which doors may declare (a station's
-// RELEASE, never a changeover's evac) is the engine's (declaredFull).
+// should not be declared; it ships as counted. Which doors may declare (a
+// station's RELEASE, not a changeover's evac) is the engine's (declaredFull).
+// The rule's answer (protocol.Release).
 func (c *NodeClaim) DeclaresFullAt(n int) int {
-	pack, tol := c.CappedPack(), c.PackTolerance()
-	if pack == 0 || tol == 0 || n <= 0 || n >= pack || pack-n > tol {
-		return 0
-	}
-	return pack
+	return protocol.Release(c.CountSettings(), n).DeclaredAt(false)
 }
 
 // ReleaseShort says a station's RELEASE of a bin counted at n ships short: a
 // strict claim, a bin short of its pack (0 < n < pack), and no declaration
 // (DeclaresFullAt is 0) — the bin leaves at its real count and Core judges it
 // unfinished. The tile's button reads RELEASE SHORT then, so the operator can
-// wait for the pack.
+// wait for the pack. The rule's answer (protocol.Release).
 func (c *NodeClaim) ReleaseShort(n int) bool {
-	pack := c.CappedPack()
-	return pack > 0 && n > 0 && n < pack && c.DeclaresFullAt(n) == 0
+	return protocol.Release(c.CountSettings(), n).Kind == protocol.ReleaseShort
 }
 
 // ReleaseFullAt is the pack a person's RELEASE FULL declares a bin counted at
@@ -897,13 +924,10 @@ func (c *NodeClaim) ReleaseShort(n int) bool {
 // the person at the line says the cart is full when the count says it is not
 // (the count is the PLC's, and a stroke it never counted is not on it). Core
 // stamps the pack and keeps the counted number on the stamp's row, so the gap
-// is on record. A count at or above the pack is never declared.
+// is on record. A count at or above the pack should not be declared. The
+// rule's answer (protocol.Release).
 func (c *NodeClaim) ReleaseFullAt(n int) int {
-	pack := c.CappedPack()
-	if pack == 0 || n <= 0 || n >= pack {
-		return 0
-	}
-	return pack
+	return protocol.Release(c.CountSettings(), n).DeclaredAt(true)
 }
 
 // Ptr returns a pointer to v. It exists for the absent-means-untouched fields

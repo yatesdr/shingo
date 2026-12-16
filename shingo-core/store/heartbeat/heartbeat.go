@@ -1,5 +1,5 @@
-// Package heartbeat holds the production-heartbeat data layer: the
-// cell_part_events projection (SQL, in store.go) and the analytical math over
+// Package heartbeat holds the production-heartbeat data layer: the reads of
+// the stations' readings (SQL, in store.go) and the analytical math over
 // a stream of part-fire timestamps (this file). The math is a pure functional
 // core: ComputeCellState, ComputeStops and ComputeMetrics take an ordered
 // []PartEvent and return derived metrics with no DB access, so it is
@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-// PartEvent is one projected PLC counter tick (a cell_part_events row).
+// PartEvent is one PLC counter tick, read from a reading on Core's copy of a
+// station's log.
 type PartEvent struct {
 	ID             int64     `json:"id"`
 	StationUID     string    `json:"cell_id"`

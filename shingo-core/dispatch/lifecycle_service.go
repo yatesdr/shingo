@@ -561,9 +561,12 @@ func (s *LifecycleService) resolveIngestBin(p *protocol.OrderIngestRequest) (*bi
 // ApplyIngestManifest records a produce-finalize on the target bin: an audited
 // manifest write (manifest, UOP and confirm, through BinManifestService). It
 // creates no order. The count is written as given: 0 is an empty bin, and a
-// negative is refused before anything is read or written.
+// negative is refused before anything is read or written. station is the
+// sender: the count is anchored at the row of its log the ingest names
+// (LogEra, LogID), when it names one.
 // PIN: TestApplyIngestManifest_ZeroIsEmptyNegativeRefused
-func (s *LifecycleService) ApplyIngestManifest(p *protocol.OrderIngestRequest) *lifecycleError {
+// PIN: TestApplyIngestManifest_TheCountIsAnchoredAtTheRowItNames
+func (s *LifecycleService) ApplyIngestManifest(station string, p *protocol.OrderIngestRequest) *lifecycleError {
 	if p.Quantity < 0 {
 		return lifecycleErr("invalid_quantity", fmt.Sprintf("ingest quantity %d is negative: a count is 0 or more", p.Quantity), nil)
 	}
@@ -577,15 +580,11 @@ func (s *LifecycleService) ApplyIngestManifest(p *protocol.OrderIngestRequest) *
 	}
 	// The epoch fence: a late ingest counts the life of the bin it was taken
 	// from (the Edge stamps the epoch it counted under; absent, 0, is the
-	// manual door). A lift is not a new life: an ingest one generation behind
-	// a bin whose generation ended at a lift (lifted_at) applies. One read, on
-	// a mismatch.
+	// manual door). A lift is not a new life and ends no generation
+	// (bins.LiftToTransitTx), so an ingest that reaches Core after the robot
+	// took the bin is at the bin's generation.
+	// PIN: TestS1bIngest_AnIngestAfterTheLiftAppliesAndOneAGenerationBehindIsRefused
 	countedEpoch := p.BinEpoch
-	if countedEpoch != 0 && bin.DeltaEpoch == countedEpoch+1 {
-		if at, err := s.db.BinLiftedAt(bin.ID); err == nil && at != nil {
-			countedEpoch = bin.DeltaEpoch
-		}
-	}
 	if countedEpoch != 0 && bin.DeltaEpoch != countedEpoch {
 		if err := s.binManifest.RecordIngestRefused(bin.ID, p.PayloadCode, bin.UOPRemaining,
 			p.BinEpoch, bin.DeltaEpoch, p.Quantity); err != nil {
@@ -608,6 +607,10 @@ func (s *LifecycleService) ApplyIngestManifest(p *protocol.OrderIngestRequest) *
 		}
 	}
 	full := declaredFull(p, tmpl.UOPCapacity)
+	var at *service.LogAnchor
+	if p.LogEra != 0 || p.LogID != 0 {
+		at = &service.LogAnchor{Station: station, Era: p.LogEra, ID: p.LogID}
+	}
 	// Set the manifest and confirm it in one transaction: a full bin that is
 	// counted but unconfirmed is no drain or retrieve source. The epoch bump's
 	// return is discarded (no Edge response here); the bump announces itself.
@@ -625,7 +628,7 @@ func (s *LifecycleService) ApplyIngestManifest(p *protocol.OrderIngestRequest) *
 		// count at the release), never tmpl.UOPCapacity: a finalized bin may
 		// hold fewer than its standard pack, and 0 is an empty bin.
 		uop := int(p.Quantity)
-		if err := s.binManifest.RecordProducedBin(bin.ID, string(manifestJSON), part, uop, p.ProducedAt, full); err != nil {
+		if err := s.binManifest.RecordProducedBin(bin.ID, string(manifestJSON), part, uop, p.ProducedAt, full, at); err != nil {
 			return lifecycleErr("internal_error", err.Error(), err)
 		}
 	} else {
@@ -633,7 +636,7 @@ func (s *LifecycleService) ApplyIngestManifest(p *protocol.OrderIngestRequest) *
 		// bin_uop_ledger. No lines: the release-time ingest sends none, and the
 		// count is the Edge's (Quantity), with 0 an empty bin.
 		q := int(p.Quantity)
-		if err := s.binManifest.RecordProducedBinFromTemplate(bin.ID, part, &q, p.ProducedAt, full); err != nil {
+		if err := s.binManifest.RecordProducedBinFromTemplate(bin.ID, part, &q, p.ProducedAt, full, at); err != nil {
 			return lifecycleErr("internal_error", err.Error(), err)
 		}
 	}

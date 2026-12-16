@@ -101,14 +101,24 @@ func (s *CoreDataService) buildNodeList(stationID string, strict bool) (*protoco
 		}
 		log.Printf("core_handler: list accept-partials windows for %s: %v", stationID, perr)
 	}
-	// Nodes other stations claim, by uid, for the Edge's picker. A failed read
-	// sends no marks on a reply, as the kanbans read does: they refuse nothing.
+	// Nodes other stations claim, by uid: the Edge's picker greys them and its
+	// claim save refuses them. A failed read sends no marks on a reply, as the
+	// kanbans read does, and the Edge refuses no claim on this account then.
 	claimed, cerr := s.db.NodesClaimedElsewhere(stationID)
 	if cerr != nil {
 		if strict {
 			return nil, fmt.Errorf("list nodes claimed elsewhere: %w", cerr)
 		}
 		log.Printf("core_handler: list nodes claimed elsewhere for %s: %v", stationID, cerr)
+	}
+	// Nodes Core refused this station's report at, with their holders by uid:
+	// the Edge says so on the claim. A failed read sends no marks on a reply.
+	refused, rerr := s.db.RefusedPlantClaimNodes(stationID)
+	if rerr != nil {
+		if strict {
+			return nil, fmt.Errorf("list refused nodes: %w", rerr)
+		}
+		log.Printf("core_handler: list refused nodes for %s: %v", stationID, rerr)
 	}
 
 	// The loader config rides with the topology into the Edge's durable cache.
@@ -119,11 +129,12 @@ func (s *CoreDataService) buildNodeList(stationID string, strict bool) (*protoco
 	if lerr != nil {
 		return nil, fmt.Errorf("build loader infos: %w", lerr)
 	}
-	// Edge display names for the loaders and the claimants, from one registry
-	// read (none when nothing names an Edge), before the digest so a rename
-	// moves it. Display only: a reply that cannot read them sends the uids.
+	// Edge display names for the loaders, the claimants and the holders of a
+	// refused node, from one registry read (none when nothing names an Edge),
+	// before the digest so a rename moves it. Display only: a reply that cannot
+	// read them sends the uids.
 	var edges []domain.RegistryEdge
-	if loadersNameAnEdge(loaderInfos) || len(claimed) > 0 {
+	if loadersNameAnEdge(loaderInfos) || len(claimed) > 0 || len(refused) > 0 {
 		var eerr error
 		edges, eerr = s.db.ListEdges()
 		if eerr != nil {
@@ -134,7 +145,8 @@ func (s *CoreDataService) buildNodeList(stationID string, strict bool) (*protoco
 		}
 		nameLoaderEdges(loaderInfos, edges)
 	}
-	infos := nodeInfos(nodeList, stationScoped, kanbans, partials, claimantNames(claimed, edges))
+	infos := nodeInfos(nodeList, stationScoped, kanbans, partials,
+		holders{claimed: claimantNames(claimed, edges), refused: claimantNames(refused, edges)})
 	// Payload to carrier pairs, one query, for the Edge's picker options. A
 	// reply does not fail on this read, unlike the loaders': the slice is
 	// memory-only on the Edge, while the loaders back a durable cache.
@@ -248,16 +260,24 @@ func binTypeFamilies(types []*bins.BinType) map[string]string {
 	return out
 }
 
+// holders is what a node list says of other stations at a node, each by the
+// node's own name, as claims spell it, never the dotted one: claimed, the
+// stations that claim it (NodeInfo.ClaimedBy); refused, the stations holding a
+// node Core refused the receiving station at (NodeInfo.RefusedHolder).
+type holders struct {
+	claimed, refused map[string][]string
+}
+
 // nodeInfos projects the node rows for the wire: a station-scoped list names
 // group children "Group.Child"; the plant-wide fallback sends the roots and the
-// children of node groups. claimed is by the node's own name, as claims spell
-// it, never the dotted one.
+// children of node groups.
 func nodeInfos(nodeList []*nodes.Node, stationScoped bool, kanbans, partials map[int64]bool,
-	claimed map[string][]string) []protocol.NodeInfo {
+	others holders) []protocol.NodeInfo {
 	var infos []protocol.NodeInfo
 	info := func(n *nodes.Node, name string) protocol.NodeInfo {
 		return protocol.NodeInfo{Name: name, NodeType: n.NodeTypeCode, Kanban: kanbans[n.ID],
-			AcceptsPartials: partials[n.ID], ClaimedBy: strings.Join(claimed[n.Name], ", ")}
+			AcceptsPartials: partials[n.ID], ClaimedBy: strings.Join(others.claimed[n.Name], ", "),
+			RefusedHolder: strings.Join(others.refused[n.Name], ", ")}
 	}
 	if stationScoped {
 		for _, n := range nodeList {

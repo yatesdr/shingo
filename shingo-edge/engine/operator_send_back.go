@@ -43,7 +43,7 @@ func (e *Engine) sendBackCellOf(node *processes.Node, claim *processes.NodeClaim
 	if claim == nil || claim.PairedCoreNode == "" {
 		return c, nil
 	}
-	nodes, err := e.db.ListProcessNodesByProcess(node.ProcessID)
+	nodes, err := e.db.ListProcessPositionsByProcess(node.ProcessID)
 	if err != nil {
 		return c, fmt.Errorf("process nodes of %s: %w", node.Name, err)
 	}

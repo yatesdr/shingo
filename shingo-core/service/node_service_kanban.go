@@ -119,7 +119,15 @@ type KanbanSave struct {
 	RemoveLevels []int64
 	Supports     *[]int64
 	Sources      *[]int64
+	// WasSupports, when set, is the supports the saver loaded: a save made over a read
+	// they no longer match writes nothing and answers ErrKanbanChanged.
+	// PIN: TestKanban_TheOneSaveDoor
+	WasSupports *[]int64
 }
+
+// ErrKanbanChanged answers a save whose WasSupports are not what is stored
+// (store.ErrKanbanChanged).
+var ErrKanbanChanged = store.ErrKanbanChanged
 
 // KanbanLevelSave is one level line of a save. A line with no Want changes only
 // what it names, on a level that exists.
@@ -136,20 +144,10 @@ type KanbanLayerWant = store.KanbanLayerWant
 // SaveKanban is the one write of a kanban's configuration: it builds the
 // configuration the save would leave behind, asks the rules, and hands what
 // passed to store.SaveKanban. A refusal writes nothing and is the returned check,
-// not the error, which is for a read or write that failed.
+// not the error, which is for a read or write that failed or for a stale save
+// (ErrKanbanChanged, which also writes nothing).
 func (s *NodeService) SaveKanban(save KanbanSave) (KanbanCheck, error) {
-	post, err := s.GetKanban(save.GroupNodeID)
-	if err != nil {
-		return KanbanCheck{}, err
-	}
-	refusals, err := s.applyKanbanSave(post, save)
-	if err != nil {
-		return KanbanCheck{}, err
-	}
-	if len(refusals) > 0 {
-		return KanbanCheck{Refusals: refusals}, nil
-	}
-	chk, err := s.ValidateKanban(*post)
+	post, chk, err := s.judgeKanbanSave(save)
 	if err != nil || chk.Err() != nil {
 		return chk, err
 	}
@@ -176,6 +174,35 @@ func (s *NodeService) SaveKanban(save KanbanSave) (KanbanCheck, error) {
 		s.notifyLevelChanged(save.GroupNodeID)
 	}
 	return chk, nil
+}
+
+// CheckKanbanSave runs a save's rules WITHOUT writing it: the one save door asks it ahead of
+// the floor guard, so a stale read or a refusal is named before the guard's question.
+func (s *NodeService) CheckKanbanSave(save KanbanSave) (KanbanCheck, error) {
+	_, chk, err := s.judgeKanbanSave(save)
+	return chk, err
+}
+
+// judgeKanbanSave builds the configuration save would leave behind and asks the rules:
+// SaveKanban's half before the write, and CheckKanbanSave's whole. A save whose WasSupports
+// are not what is stored answers ErrKanbanChanged here, and again under the store's lock.
+func (s *NodeService) judgeKanbanSave(save KanbanSave) (*KanbanConfig, KanbanCheck, error) {
+	post, err := s.GetKanban(save.GroupNodeID)
+	if err != nil {
+		return nil, KanbanCheck{}, err
+	}
+	if save.WasSupports != nil && !store.SameSupports(post.Supports, *save.WasSupports) {
+		return nil, KanbanCheck{}, ErrKanbanChanged
+	}
+	refusals, err := s.applyKanbanSave(post, save)
+	if err != nil {
+		return nil, KanbanCheck{}, err
+	}
+	if len(refusals) > 0 {
+		return post, KanbanCheck{Refusals: refusals}, nil
+	}
+	chk, err := s.ValidateKanban(*post)
+	return post, chk, err
 }
 
 // changesTheLine says the save changes what an Edge shown the group's line
@@ -334,6 +361,7 @@ func (s *NodeService) kanbanChange(post *KanbanConfig, save KanbanSave) store.Ka
 		RemoveLevels: save.RemoveLevels,
 		Supports:     save.Supports,
 		Sources:      save.Sources,
+		WasSupports:  save.WasSupports,
 	}
 	for _, lv := range save.Levels {
 		change.Levels = append(change.Levels, store.KanbanLevelChange{
@@ -384,8 +412,8 @@ func (s *NodeService) SetKanbanSupports(groupNodeID int64, processNodeIDs []int6
 }
 
 // CheckKanbanSettings runs the save-time rules against a settings change
-// WITHOUT writing it. The settings endpoint runs this and the floor guard before
-// it saves, so a refusal is named ahead of the question the guard asks.
+// WITHOUT writing it. The group settings save asks it of an overflow
+// (CheckPlainOverflow) before anything is written.
 func (s *NodeService) CheckKanbanSettings(groupNodeID int64, set KanbanSettings) (KanbanCheck, error) {
 	post, err := s.GetKanban(groupNodeID)
 	if err != nil {

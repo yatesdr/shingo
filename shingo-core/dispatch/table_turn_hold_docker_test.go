@@ -15,6 +15,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/internal/testdb"
+	"shingocore/rds"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/orders"
@@ -247,6 +248,58 @@ func TestTableTurn_PressDuringTheTurn(t *testing.T) {
 	}
 }
 
+// TestTableTurn_TheTurnedAppendMeetsTheFleet: the lift after the turn meets the
+// fleet. A refusal the fleet answered goes on the row in its words, under the
+// hold's code and cause, and the hold stands for the next status change; an
+// append that landed, Core's own write after it failing, counts as appended:
+// the robot has the lift.
+func TestTableTurn_TheTurnedAppendMeetsTheFleet(t *testing.T) {
+	t.Parallel()
+	held := func(t *testing.T, r turnRig, prefix string) *orders.Order {
+		t.Helper()
+		o, _ := ttEvac(t, r, prefix, "", StatusStaged)
+		r.turnAt(t, prefix+"-LINE")
+		r.d.RedriveTableTurns(o.ID)
+		r.table.turn(0.6, true)
+		if got := r.press(t, o, 4); got != "appends=0 wait_index=0 status=staged errors=[]" {
+			t.Fatalf("a press mid-turn: %s, want taken and held", got)
+		}
+		r.table.turn(1.569, false)
+		return o
+	}
+	t.Run("refused", func(t *testing.T) {
+		t.Parallel()
+		r := newTurnRig(t)
+		o := held(t, r, "TTRF")
+		r.backend.SetReleaseError(fmt.Errorf("append: %w", &rds.APIError{Code: 60009, Msg: "Cannot find path"}))
+		if got := r.d.RedriveTableTurns(0); len(got) != 0 {
+			t.Fatalf("appended %v on a refused append", got)
+		}
+		fresh := prReload(t, r.db, o.ID)
+		const want = "Fleet refused: RDS error 60009: Cannot find path — retrying"
+		if QueueCause(fresh.QueueCause) != CauseTableTurning || fresh.QueueReason != want {
+			t.Errorf("the row reads %q under %q, want %q under %q", fresh.QueueReason, fresh.QueueCause, want, CauseTableTurning)
+		}
+		if fresh.WaitIndex != 0 || fresh.Status != StatusStaged {
+			t.Errorf("wait_index %d status %s, want 0 staged: nothing went", fresh.WaitIndex, fresh.Status)
+		}
+	})
+	t.Run("landed", func(t *testing.T) {
+		t.Parallel()
+		r := newTurnRig(t)
+		o := held(t, r, "TTLD")
+		r.backend.SetOnRelease(func() {
+			mustExecDispatch(t, r.db, `UPDATE orders SET status=$1 WHERE id=$2`, string(StatusFaulted), o.ID)
+		})
+		if got := r.d.RedriveTableTurns(0); len(got) != 1 || got[0] != o.ID {
+			t.Fatalf("appended %v, want [%d]: the fleet took the lift", got, o.ID)
+		}
+		if n := r.appends(); n != 1 {
+			t.Errorf("%d appends, want 1", n)
+		}
+	})
+}
+
 // TestTableTurn_PressWhileDriving: a press while the robot is still driving to
 // the wait is held, the arrival sends the turn, and the lift follows it.
 func TestTableTurn_PressWhileDriving(t *testing.T) {
@@ -386,9 +439,12 @@ func TestTableTurn_AngleClearedWhileHeld(t *testing.T) {
 	}
 }
 
-// TestTableTurn_HardReleaseOffAngle: the engineer's override appends with the
-// table off its angle, and the audit line says what was read and wanted.
-func TestTableTurn_HardReleaseOffAngle(t *testing.T) {
+// TestTableTurn_TheEngineersReleaseOffAngleStaysHeldAndSaysWhy: the engineer's
+// release of a lift held for a table that has not turned asks the turn's
+// re-driver and appends nothing: the order stays held and the engineer is told
+// the turn's cause at the node. Once the table reads the angle, the same
+// release appends the lift, once.
+func TestTableTurn_TheEngineersReleaseOffAngleStaysHeldAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	r := newTurnRig(t)
 	o, _ := ttEvac(t, r, "TT8", "", StatusStaged)
@@ -398,20 +454,23 @@ func TestTableTurn_HardReleaseOffAngle(t *testing.T) {
 		t.Fatalf("press: %s", got)
 	}
 	r.table.turn(0.05, false)
-	testutil.MustNoErr(t, r.d.HardReleaseStagedOrder(o.ID, "engineer"), "hard release")
+	err := r.d.HardReleaseStagedOrder(o.ID, "engineer")
+	if err == nil || !strings.Contains(err.Error(), "still held (table-turn") ||
+		!strings.Contains(err.Error(), "TT8-LINE") || r.appends() != 0 {
+		t.Fatalf("the engineer's release off angle: err %v, %d appends; want it held, naming the turn's "+
+			"cause and TT8-LINE, nothing appended", err, r.appends())
+	}
+	if row := hardReleaseRow(t, r.db, o.ID); !strings.Contains(row, "asked by engineer") ||
+		!strings.Contains(row, "still held (table-turn") {
+		t.Errorf("the audit row %q does not say who asked and that the turn held it", row)
+	}
+
+	r.table.turn(1.569, false)
+	testutil.MustNoErr(t, r.d.HardReleaseStagedOrder(o.ID, "engineer"), "the engineer's release on angle")
+	if r.appends() != 1 {
+		t.Fatalf("%d appends after the table read the angle, want the lift once", r.appends())
+	}
 	lastAppendIsTheLift(t, r, "TT8")
-	rows, err := r.db.ListEntityAudit("order", o.ID)
-	testutil.MustNoErr(t, err, "audit")
-	found := false
-	for _, a := range rows {
-		if a.Action == "hard_release" && strings.Contains(a.NewValue, "TABLE TURN BYPASSED at TT8-LINE") &&
-			strings.Contains(a.NewValue, "reads 2.9°, wanted 90.0°") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("no hard_release audit row names the bypassed turn with its angles: %+v", rows)
-	}
 }
 
 // TestTableTurn_HeldForBothGoesWhenBoth: a leg owed a vacate hold and a turn is
@@ -480,8 +539,7 @@ func TestTableTurn_NoAngleNodeIsUntouched(t *testing.T) {
 
 // TestTableTurn_AppendDoorRefusesOffAngle: the backstop. An append that would
 // lift at a turn node with the table off its angle goes nowhere and leaves the
-// order where it was, whoever calls; on angle it goes; the hard release's
-// bypass is the one way past it.
+// order where it was, whoever calls; on angle it goes. Nothing passes it.
 func TestTableTurn_AppendDoorRefusesOffAngle(t *testing.T) {
 	t.Parallel()
 	r := newTurnRig(t)
@@ -492,15 +550,12 @@ func TestTableTurn_AppendDoorRefusesOffAngle(t *testing.T) {
 		t.Fatal("fixture plan does not decode")
 	}
 	seg, more, off := splitSegment(steps, 0)
-	if err := r.d.appendSegmentAndAdvance(o, seg, more, off, "probe"); !errors.Is(err, ErrTurnNotDone) {
+	c := mustClaim(t, r.d, o)
+	if err := r.d.appendSegmentAndAdvance(c, seg, more, off, "probe"); !errors.Is(err, ErrTurnNotDone) {
 		t.Fatalf("an off-angle lift at a turn node: %v, want ErrTurnNotDone", err)
 	}
 	if fresh := prReload(t, r.db, o.ID); r.appends() != 0 || fresh.WaitIndex != 0 || fresh.Status != StatusStaged {
 		t.Fatalf("the refused append moved something: %d appends, wait_index %d, %s", r.appends(), fresh.WaitIndex, fresh.Status)
-	}
-	testutil.MustNoErr(t, r.d.appendSegment(o, seg, more, off, "probe bypass", true), "the bypass was refused")
-	if r.appends() != 1 {
-		t.Errorf("%d appends through the bypass, want 1", r.appends())
 	}
 
 	o2, _ := ttEvac(t, r, "TT12", "", StatusStaged)
@@ -511,7 +566,7 @@ func TestTableTurn_AppendDoorRefusesOffAngle(t *testing.T) {
 		t.Fatal("fixture plan does not decode")
 	}
 	seg2, more2, off2 := splitSegment(steps2, 0)
-	if err := r.d.appendSegmentAndAdvance(o2, seg2, more2, off2, "probe on angle"); err != nil {
+	if err := r.d.appendSegmentAndAdvance(mustClaim(t, r.d, o2), seg2, more2, off2, "probe on angle"); err != nil {
 		t.Errorf("an on-angle lift was refused: %v", err)
 	}
 }

@@ -67,6 +67,12 @@ type PlantClaimsPublisher struct {
 	// with the ones whose read failed. nil (tests) tells nobody.
 	Reported    func(process, digest string, styled bool)
 	ReportedAll func(members map[string]string, unread map[string]bool)
+	// Sent is told the processes whose reports this publisher has just put in
+	// the outbox, after the enqueue (PublishChanged, SendClaims, PublishAll):
+	// the engine asks the seat repair about the seats a claim write made in
+	// them behind the report, so Core takes the claim first (engine
+	// ClaimsSent). nil (tests) tells nobody.
+	Sent func(processIDs []int64)
 
 	DebugLog DebugLogFunc
 }
@@ -149,7 +155,18 @@ func (p *PlantClaimsPublisher) PublishChanged(processID int64) error {
 	if p.Reported != nil {
 		p.Reported(report.ProcessID, report.Digest, len(report.Styles) > 0)
 	}
-	return p.publishOne(report)
+	if err := p.publishOne(report); err != nil {
+		return err
+	}
+	p.sent(proc.ID)
+	return nil
+}
+
+// sent tells Sent the processes whose reports are in the outbox.
+func (p *PlantClaimsPublisher) sent(processIDs ...int64) {
+	if p.Sent != nil && len(processIDs) > 0 {
+		p.Sent(processIDs)
+	}
 }
 
 // publishOne enqueues one process's report on plain Enqueue — see
@@ -181,6 +198,7 @@ func (p *PlantClaimsPublisher) PublishAll() error {
 	// delete the payloads the previous ones just wrote, and Core would end up
 	// mirroring a single process.
 	payloads := make([][]byte, 0, len(procs))
+	ids := make([]int64, 0, len(procs))
 	members, unread := map[string]string{}, map[string]bool{}
 	for _, proc := range procs {
 		report, err := p.reportFor(proc)
@@ -199,6 +217,7 @@ func (p *PlantClaimsPublisher) PublishAll() error {
 			members[proc.Name] = report.Digest
 		}
 		payloads = append(payloads, data)
+		ids = append(ids, proc.ID)
 	}
 	if p.ReportedAll != nil {
 		p.ReportedAll(members, unread)
@@ -206,7 +225,11 @@ func (p *PlantClaimsPublisher) PublishAll() error {
 	if len(payloads) == 0 {
 		return nil
 	}
-	return p.db.EnqueueSnapshotOutbox(payloads, protocol.SubjectPlantClaims)
+	if err := p.db.EnqueueSnapshotOutbox(payloads, protocol.SubjectPlantClaims); err != nil {
+		return err
+	}
+	p.sent(ids...)
+	return nil
 }
 
 // buildProcess reads one process's spec in TWO queries — its live styles and

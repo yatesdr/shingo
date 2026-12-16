@@ -147,7 +147,7 @@ func TestContainmentCopy_SurvivesARestart(t *testing.T) {
 func TestContainment_NewEdgeOnOldCore(t *testing.T) {
 	t.Parallel()
 	e := testEngine(t, testEngineDB(t))
-	e.OnCoreAck(&protocol.EdgeHeartbeatAck{StationID: "edge.test", ServerTS: time.Now().UTC()})
+	e.OnCoreAck(&protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC()})
 	if e.CoreSpeaksFeeds() {
 		t.Error("an ack with no Feeds map reads as a Core that speaks feeds")
 	}

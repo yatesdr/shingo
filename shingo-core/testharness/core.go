@@ -47,6 +47,7 @@ type Core struct {
 type Hook string
 
 const (
+	HookLogCorrections     Hook = "log corrections"     // coreDataService.SetLogCorrectionSender
 	HookThresholdMonitor   Hook = "threshold monitor"   // coreDataService.SetThresholdMonitor
 	HookSourcingReport     Hook = "sourcing report"     // coreDataService.SetSourcingReport
 	HookPlantTimezone      Hook = "plant timezone"      // coreDataService.SetPlantTimezone
@@ -156,6 +157,12 @@ func NewCore(t testing.TB, eng *engine.Engine, opts ...CoreOption) *Core {
 		Topic:       cfg.Messaging.DispatchTopic,
 		CoreStation: cfg.Messaging.StationID,
 	})
+	if o.on(HookLogCorrections) {
+		coreDataService.SetLogCorrectionSender(messaging.NewLogCorrectionSender(db, service.EpochAnnounce{
+			Topic:       cfg.Messaging.DispatchTopic,
+			CoreStation: cfg.Messaging.StationID,
+		}))
+	}
 	setHooks(eng, coreDataService, cfg, o)
 
 	doors := www.NewDoors(eng)
@@ -346,10 +353,11 @@ var coreRoutes = []string{
 	protocol.TypeOrderRequest, protocol.TypeOrderCancel, protocol.TypeOrderReceipt, protocol.TypeOrderRedirect,
 	protocol.TypeComplexOrderRequest, protocol.TypeOrderRelease, protocol.TypeOrderIngest,
 	protocol.SubjectEdgeRegister, protocol.SubjectEdgeHeartbeat, protocol.SubjectNodeListRequest,
-	protocol.SubjectCatalogPayloadsRequest, protocol.SubjectOrderStatusRequest, protocol.SubjectBinUOPDelta,
-	protocol.SubjectLinesideBucketLevel, protocol.SubjectProductionTicks, protocol.SubjectPlantClaims,
-	protocol.SubjectLinesideLevelReport, protocol.SubjectDemandOrigin, protocol.SubjectSupplyRefusal,
-	protocol.SubjectHoldDropped, protocol.SubjectBinsWatch, protocol.SubjectEdgeAsk, protocol.SubjectEdgeCells,
+	protocol.SubjectCatalogPayloadsRequest, protocol.SubjectOrderStatusRequest,
+	protocol.SubjectLinesideBucketLevel, protocol.SubjectLogPage,
+	protocol.SubjectPlantClaims, protocol.SubjectLinesideLevelReport, protocol.SubjectDemandOrigin,
+	protocol.SubjectSupplyRefusal, protocol.SubjectBinsWatch, protocol.SubjectEdgeAsk,
+	protocol.SubjectEdgeCells,
 }
 
 // buildSubjectRouter is routers.go's, each registration behind the cell's
@@ -371,14 +379,11 @@ func buildSubjectRouter(svc *messaging.CoreDataService, askServer *asks.Server, 
 	if o.routed(protocol.SubjectOrderStatusRequest) {
 		router.RegisterSubject(r, protocol.SubjectOrderStatusRequest, svc.HandleOrderStatusRequest)
 	}
-	if o.routed(protocol.SubjectBinUOPDelta) {
-		router.RegisterSubject(r, protocol.SubjectBinUOPDelta, svc.HandleBinUOPDelta)
-	}
 	if o.routed(protocol.SubjectLinesideBucketLevel) {
 		router.RegisterSubject(r, protocol.SubjectLinesideBucketLevel, svc.HandleLinesideBucketLevel)
 	}
-	if o.routed(protocol.SubjectProductionTicks) {
-		router.RegisterSubject(r, protocol.SubjectProductionTicks, svc.HandleProductionTicks)
+	if o.routed(protocol.SubjectLogPage) {
+		router.RegisterSubject(r, protocol.SubjectLogPage, svc.HandleLogPage)
 	}
 	if o.routed(protocol.SubjectPlantClaims) {
 		router.RegisterSubject(r, protocol.SubjectPlantClaims, svc.HandlePlantClaims)
@@ -392,9 +397,6 @@ func buildSubjectRouter(svc *messaging.CoreDataService, askServer *asks.Server, 
 	if o.routed(protocol.SubjectSupplyRefusal) {
 		router.RegisterSubject(r, protocol.SubjectSupplyRefusal, svc.HandleSupplyRefusal)
 	}
-	if o.routed(protocol.SubjectHoldDropped) {
-		router.RegisterSubject(r, protocol.SubjectHoldDropped, svc.HandleHoldDropped)
-	}
 	if o.routed(protocol.SubjectBinsWatch) {
 		router.RegisterSubject(r, protocol.SubjectBinsWatch, svc.HandleBinWatch)
 	}
@@ -404,6 +406,9 @@ func buildSubjectRouter(svc *messaging.CoreDataService, askServer *asks.Server, 
 	if o.routed(protocol.SubjectEdgeCells) {
 		router.RegisterSubject(r, protocol.SubjectEdgeCells, svc.HandleEdgeCells)
 	}
+	router.RegisterSubjectBare(r, "inventory.bin_uop_delta", func(*protocol.Envelope) {})
+	router.RegisterSubjectBare(r, "production.ticks", func(*protocol.Envelope) {})
+	router.RegisterSubjectBare(r, "inventory.hold_dropped", func(*protocol.Envelope) {})
 	return r
 }
 

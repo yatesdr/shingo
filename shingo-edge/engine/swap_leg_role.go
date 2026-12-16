@@ -54,7 +54,7 @@ func (e *Engine) orderPlacesBinAtAny(o *orders.Order, nodes []string) bool {
 //	                                     pickup(IN) dropoff(N)
 //	  a round trip — it fetches the new style's carrier and sets it down on
 //	  the same position. true, and a backfill would be a SECOND carrier for
-//	  one slot. (A tool change's leg, toolingPositionAction, has the same
+//	  one slot. (A tool change's trip, toolChangeTrip, has the same
 //	  tail and is covered by the same read.)
 //
 // Asking the shape rather than "is a changeover running" keeps the two answers

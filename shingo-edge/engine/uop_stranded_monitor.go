@@ -4,7 +4,9 @@
 // live order placing a carrier at the node has the hold dropped with a
 // hold_dropped row (Engine.sweepProduceHold, produce_hold.go), every scan and
 // once at boot (sweepAtBoot). A consume seat holds nothing to watch: a stroke
-// with no cart of its part is logged in the ledger, which the strip shows.
+// with no cart of its part is logged in the ledger, which the strip shows. The
+// same scan is the seat repair's floor pass (Engine.compareSeats), on the rows
+// it already read.
 
 package engine
 
@@ -62,7 +64,7 @@ func (sm *strandedMonitor) run() {
 // the claims of their styles and the nodes' runtime rows. A node whose
 // process_id names no row is absent from the map, and NodeClaimSet.Resolve
 // answers nil for a nil process. Each unbound holding produce seat adds its
-// one placing read, and a drop.
+// one placing read, and a drop; each seat repair ask its outbox row.
 func (sm *strandedMonitor) tick(time.Time) {
 	sm.sweepAtBoot()
 }
@@ -82,6 +84,7 @@ func (sm *strandedMonitor) sweepAtBoot() {
 		node := &nodes[i]
 		sm.eng.sweepProduceHold(node, resolve(node), runtimes[node.ID])
 	}
+	sm.eng.compareSeats(nodes, runtimes, true)
 }
 
 // read is a scan's four statements: every node, every process, the claims of

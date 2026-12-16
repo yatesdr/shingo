@@ -10,12 +10,12 @@ import (
 // chooser (plan.KanbanSlot) reading through one read of the group, so a burst of
 // asks pays for the group once and a free child costs no statement.
 //
-// A kanban is flat, so the chooser asks the flat-child arm's questions per free
-// child (its bins, the live orders naming it, whose slot row, the types it
-// admits), answered from the one group read and one read of the children's
-// types. They live here, not on GroupPassReads, because the keeper is this
-// view's only asker and notes what it asks (NoteAsked). A fresh one per kanban
-// per tick.
+// The chooser asks per free child (its bins, the live orders naming it, whose
+// slot row, the types it admits), answered from the one group read; a direct
+// child's types come from one read of the children's types, any other node's
+// from GroupPassReads, one memoised read each. They live here, not on
+// GroupPassReads, because the keeper is this view's only asker and notes what
+// it asks (NoteAsked). A fresh one per kanban per tick.
 
 // KanbanAskReads is the view; see above.
 type KanbanAskReads struct {

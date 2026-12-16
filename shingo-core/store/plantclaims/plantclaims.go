@@ -1,7 +1,8 @@
 // Package plantclaims holds Core's mirror of Edge's plant-spec claim set (the
 // plant.claims feed, Edge → Core). process_styles and style_claims are replaced
 // per process on every message, so they reflect Edge's plant spec at a point in
-// time; the sourceability recompute derives its payload → (process, style)
+// time, less what names a node another station holds (one node, one station:
+// refuseHeld); the sourceability recompute derives its payload → (process, style)
 // dirty index from style_claims. Loader and unloader claims never reach the
 // mirror: the Edge publisher sends their seats as the report's Positions,
 // mirrored in process_positions for addressing only (ClaimingStationsSQL).
@@ -98,24 +99,32 @@ type Replaced struct {
 	// (ClaimedElsewhere), so a report that moves only a part or a level is
 	// false here.
 	ClaimedNodesMoved bool
+	// Refused is each node of the report the mirror did not take because
+	// another station holds it (refuseHeld), by node; nil when none was.
+	Refused []Refusal
 }
 
 // ReplaceProcessFromStation is ReplaceProcess recording which station published
 // the process (process_styles.station_uid, where the sourceability feed sends
-// its verdicts); stationID "" records NULL, and the feed then sends the process
-// to every station. It returns what it replaced: the station the mirror named
-// before, and whether the claimed nodes moved (read off the claims' own DELETE).
-// A different, non-empty previous station means two stations publish one
-// process: the caller logs it, and this last write is what the mirror keeps.
-// positions are the report's Positions (seats no claim names: loader windows and
-// homes, FG drains), replaced in process_positions in the same transaction; nil
-// clears them.
+// its verdicts; "" records NULL, sent to every station) and its positions
+// (seats no claim names: loader windows and homes, FG drains; nil clears them),
+// in one transaction, which places each cart at a node the station newly
+// claims (placeClaimedCarts). It returns the station named before (another: the
+// caller logs it, this last write wins), whether the claimed nodes moved and
+// the nodes refused: one node, one station (refuseHeld). Under the mirror's
+// lock from its first read, of two stations racing to one node one holds it; a
+// node it frees asks a station refused there to report again.
+// PIN: TestPlantClaims_TwoStationsRacingToOneNodeOneHoldsIt
+// PIN: TestPlacement_AClaimUndoneAndMadeAgainPlacesItsCartEachTime
 func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles []StyleRow, claims []ClaimRow, positions []string, staleGuardConfigGen int64) (out Replaced, err error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return out, fmt.Errorf("plantclaims replace %s: begin: %w", processID, err)
 	}
 	defer tx.Rollback()
+	if err := lockMirror(tx); err != nil {
+		return out, fmt.Errorf("plantclaims replace %s: %w", processID, err)
+	}
 
 	var prev sql.NullString
 	if err := tx.QueryRow(
@@ -138,6 +147,15 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 		}
 	}
 
+	if out.Refused, err = refuseHeld(tx, processID, stationID, claims, positions); err != nil {
+		return out, fmt.Errorf("plantclaims replace %s: %w", processID, err)
+	}
+	claims, positions = withoutRefused(out.Refused, claims, positions)
+	after := map[string]bool{}
+	for _, c := range claims {
+		addClaimedNodes(after, c.CoreNodeName, c.PairedCoreNode)
+	}
+
 	if _, err := tx.Exec(`DELETE FROM process_styles WHERE process_id = $1`, processID); err != nil {
 		return out, fmt.Errorf("plantclaims replace %s: delete styles: %w", processID, err)
 	}
@@ -145,8 +163,16 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 	if err != nil {
 		return out, fmt.Errorf("plantclaims replace %s: delete claims: %w", processID, err)
 	}
-	if err := replacePositions(tx, processID, positions); err != nil {
+	positionsBefore, err := replacePositions(tx, processID, positions)
+	if err != nil {
 		return out, err
+	}
+	// Between the styles' delete and insert: the mirror holds the other
+	// processes only, which cartsAtNewlyClaimed reads.
+	carts, err := cartsAtNewlyClaimed(tx, stationID,
+		newlyClaimed(out.PreviousStation, stationID, before, positionsBefore, after, positions))
+	if err != nil {
+		return out, fmt.Errorf("plantclaims replace %s: %w", processID, err)
 	}
 
 	for _, s := range styles {
@@ -194,12 +220,14 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 		}
 	}
 
+	if err := placeClaimedCarts(tx, carts); err != nil {
+		return out, fmt.Errorf("plantclaims replace %s: %w", processID, err)
+	}
+	if err := resendRefused(tx, freedNodes(before, positionsBefore, after, positions)); err != nil {
+		return out, fmt.Errorf("plantclaims replace %s: %w", processID, err)
+	}
 	if err := tx.Commit(); err != nil {
 		return out, err
-	}
-	after := map[string]bool{}
-	for _, c := range claims {
-		addClaimedNodes(after, c.CoreNodeName, c.PairedCoreNode)
 	}
 	out.ClaimedNodesMoved = !maps.Equal(before, after) || (len(after) > 0 && out.PreviousStation != stationID)
 	return out, nil
@@ -235,14 +263,16 @@ func addClaimedNodes(set map[string]bool, names ...string) {
 }
 
 // replacePositions replaces one process's process_positions rows on tx: one
-// DELETE, and one multi-row INSERT only when there are positions. It runs only
-// when a report arrives, which the claims digest makes a change.
-func replacePositions(tx *sql.Tx, processID string, positions []string) error {
-	if _, err := tx.Exec(`DELETE FROM process_positions WHERE process_id = $1`, processID); err != nil {
-		return fmt.Errorf("plantclaims replace %s: delete positions: %w", processID, err)
+// DELETE, which returns the positions it removed, and one multi-row INSERT
+// only when there are positions. It runs only when a report arrives, which the
+// claims digest makes a change.
+func replacePositions(tx *sql.Tx, processID string, positions []string) ([]string, error) {
+	gone, err := deletePositions(tx, processID)
+	if err != nil {
+		return nil, fmt.Errorf("plantclaims replace %s: delete positions: %w", processID, err)
 	}
 	if len(positions) == 0 {
-		return nil
+		return gone, nil
 	}
 	values := make([]string, 0, len(positions))
 	args := make([]any, 0, len(positions)+1)
@@ -253,9 +283,28 @@ func replacePositions(tx *sql.Tx, processID string, positions []string) error {
 	}
 	if _, err := tx.Exec(`INSERT INTO process_positions (process_id, core_node_name) VALUES `+
 		strings.Join(values, ", ")+` ON CONFLICT DO NOTHING`, args...); err != nil {
-		return fmt.Errorf("plantclaims replace %s: insert positions: %w", processID, err)
+		return nil, fmt.Errorf("plantclaims replace %s: insert positions: %w", processID, err)
 	}
-	return nil
+	return gone, nil
+}
+
+// deletePositions deletes one process's positions on tx and returns them, from
+// the same statement.
+func deletePositions(tx *sql.Tx, processID string) ([]string, error) {
+	rows, err := tx.Query(`DELETE FROM process_positions WHERE process_id = $1 RETURNING core_node_name`, processID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
 }
 
 // WipeAll deletes every mirror row. No production code calls it: Core never
@@ -303,12 +352,14 @@ type ProcessNodeOption struct {
 }
 
 // ListProcessNodeOptions returns every process in the mirror with the Core nodes
-// its claims name, resolved to ids, so a config screen can offer processes and
-// persist nodes: a process is what a person points at, and what the fence and
-// the door read is nodes. A claim set that changes after a save leaves the
-// stored set describing the old topology; the editor shows what is stored. A
-// claim's paired and second paired positions count: the lift divert keys on the
-// node a cart was lifted from.
+// its claims name, a claim's position and its paired position (the lift divert
+// keys on the node a cart was lifted from), resolved to ids, so a config screen
+// can offer processes and persist nodes: a process is what a person points at,
+// and what the fence and the door read is nodes. A claim set that changes after a
+// save leaves the stored set describing the old topology. The kanban editor
+// (www/static/pages/nodes-kanban.js) ticks a process only when all its nodes are
+// stored, says how many of one covered in part are, and keeps them through a
+// save that does not touch them (TestJSUnits, nodes-group.popup.test.js).
 // PIN: TestListProcessNodeOptions_APairedPositionIsAPosition
 // A process whose claims name nodes Core does not know contributes fewer nodes;
 // one with no resolvable node is omitted.

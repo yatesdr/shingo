@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -78,37 +79,41 @@ func pressPositionClaimsForBoard(
 		if !ok {
 			continue
 		}
-		// Drop and Swap carry the position's material on FromClaimID, Add only
-		// ToClaimID; From names what sits there, which an evac release acts on.
-		claimID := task.FromClaimID
-		if claimID == nil {
-			claimID = task.ToClaimID
-		}
-		if claimID == nil {
-			continue
-		}
-		parent, loaded := parents[*claimID]
-		if !loaded {
-			p, err := processes.GetClaim(db, *claimID)
-			if err != nil {
-				p = nil
+		position := pressPositionClaim(task, node.CoreNodeName, func(id int64) *processes.NodeClaim {
+			parent, loaded := parents[id]
+			if !loaded {
+				parent, _ = processes.GetClaim(db, id)
+				parents[id] = parent
 			}
-			parents[*claimID] = p
-			parent = p
+			return parent
+		})
+		if position != nil {
+			out[node.ID] = position
 		}
-		if parent == nil {
-			continue
-		}
-		// domain.PositionClaimFromParent is the derivation the changeover's
-		// actions use too, so the view never draws buttons that refuse; nil
-		// (not a position this press-index parent names) stays claimless.
-		position := domain.PositionClaimFromParent(parent, node.CoreNodeName)
-		if position == nil {
-			continue
-		}
-		out[node.ID] = position
 	}
 	return out
+}
+
+// pressPositionClaim is a fanned-out press position's claim, derived from its
+// changeover task's parent press-index claim (parentOf reads it, nil when it
+// cannot), or nil. Drop and Swap carry the position's material on
+// FromClaimID, Add only ToClaimID; From names what sits there, which an evac
+// release acts on. domain.PositionClaimFromParent is the derivation the
+// changeover's actions use too, so the view never draws buttons that refuse;
+// nil (not a position this press-index parent names) stays claimless.
+func pressPositionClaim(task processes.NodeTask, coreNode string, parentOf func(int64) *processes.NodeClaim) *processes.NodeClaim {
+	claimID := task.FromClaimID
+	if claimID == nil {
+		claimID = task.ToClaimID
+	}
+	if claimID == nil {
+		return nil
+	}
+	parent := parentOf(*claimID)
+	if parent == nil {
+		return nil
+	}
+	return domain.PositionClaimFromParent(parent, coreNode)
 }
 
 // LoaderResolver resolves the Core-owned loader a node belongs to, for the
@@ -170,6 +175,18 @@ type StationService struct {
 	// piles with it rather than only tombstoning the row. Optional: nil keeps
 	// the plain store retire, for the lighter test constructors.
 	nodeRetirer func(int64) error
+	// seatsMade is told the seats a write that changes no claim made (each
+	// runtime row with its seat-created row, committed:
+	// processes.EnsureRuntimeRow), installed by the engine (SetSeatsMade),
+	// which asks Core's seat repair about each at once; a claim write's seats
+	// wait for its claims report instead (DeriveSeatsMade). Optional: nil, for
+	// the lighter test constructors, tells nothing.
+	seatsMade func(processNodeIDs []int64)
+	// positionSeatsMade is told the seats a positions write made, with their
+	// process, installed by the engine (SetPositionSeatsMade): a position is a
+	// claim at Core, so they wait for the process's claims report, as a claim
+	// write's do. Optional: nil tells nothing.
+	positionSeatsMade func(processID int64, processNodeIDs []int64)
 	// plantGeneration is the engine's counter for the two caches a node-list
 	// response replaces (the scene geometry, the NGRP membership): a poll says
 	// "the plant moved" without calling either resolver, since CoreNodeGroups
@@ -239,6 +256,26 @@ func (s *StationService) SetLoaderResolver(r LoaderResolver) { s.loaders = r }
 // zero-sends) instead of the bare store delete. The engine calls this once at
 // startup.
 func (s *StationService) SetNodeRetirer(r func(int64) error) { s.nodeRetirer = r }
+
+// SetSeatsMade installs what a committed write that made seats and changed no
+// claim calls with them (DeriveSeats). Installed once, at engine
+// construction, before any write.
+func (s *StationService) SetSeatsMade(fn func(processNodeIDs []int64)) { s.seatsMade = fn }
+
+// SetPositionSeatsMade installs what a positions write that made seats calls
+// with them and their process (writePositionRows). Installed once, at engine
+// construction, before any write.
+func (s *StationService) SetPositionSeatsMade(fn func(processID int64, processNodeIDs []int64)) {
+	s.positionSeatsMade = fn
+}
+
+// tellSeatsMade hands the seats a committed write made to the engine
+// (seatsMade); nothing for none, or with none installed.
+func (s *StationService) tellSeatsMade(ids []int64) {
+	if s.seatsMade != nil && len(ids) > 0 {
+		s.seatsMade(ids)
+	}
+}
 
 // SetBinTypeResolver injects the payload-to-bin-type lookup a served row's
 // carrier reads. Optional; unset leaves every carrier blank.
@@ -718,11 +755,14 @@ func (s *StationService) SetLoosePositions(processID int64, nodeNames []string) 
 	return s.setPositions(processID, 0, nodeNames)
 }
 
-// onNoScreen is the rows of nodes that no screen holds, in nodes' order.
+// onNoScreen is the positions of nodes that no screen holds, in nodes' order:
+// a derived seat is no position (processes.Node.Derived), so the loose save
+// neither lists nor retires one.
+// PIN: TestLooseSave_LeavesADerivedSeat
 func onNoScreen(nodes []processes.Node) []processes.Node {
 	var out []processes.Node
 	for _, n := range nodes {
-		if n.OperatorStationID == nil {
+		if n.OperatorStationID == nil && !n.Derived {
 			out = append(out, n)
 		}
 	}
@@ -845,14 +885,19 @@ func (s *StationService) setPositions(processID, stationID int64, nodeNames []st
 		}
 	}
 
-	return s.releaseRemovedPositions(owned, desired)
+	return s.releaseRemovedPositions(processID, owned, desired)
 }
 
 // writePositionRows is setPositions' write: each name of clean, in order, on
 // the station (or on no screen for stationID 0), adopting the process's own
 // row for it (byCoreName) or creating one. The rows whose node a Core loader
 // holds are then marked loader windows (as the take marks what it reads): a
-// window put on a screen now is known as one when Core removes it later.
+// window put on a screen now is known as one when Core removes it later. Each
+// row given its seat here (a new row, or an adopted one that had none) is a
+// seat made, told to the engine with its process as the write ends
+// (positionSeatsMade), an error part way included: each seat committed with
+// its own row.
+// PIN: TestSeatRepair_EveryDoorThatMakesASeatAsksForIt
 func (s *StationService) writePositionRows(processID, stationID int64, clean []string, byCoreName map[string]processes.Node) error {
 	// The screen every row of the list is written onto: the station, or NULL
 	// for the loose write (database/sql writes a nil any as NULL).
@@ -861,7 +906,12 @@ func (s *StationService) writePositionRows(processID, stationID int64, clean []s
 	if stationID != 0 {
 		screen, screenID = stationID, &stationID
 	}
-	var windows []int64
+	var windows, made []int64
+	defer func() {
+		if s.positionSeatsMade != nil && len(made) > 0 {
+			s.positionSeatsMade(processID, made)
+		}
+	}()
 	for i, name := range clean {
 		if n, exists := byCoreName[name]; exists {
 			if !n.LoaderWindow && s.LoaderHolds(name) {
@@ -877,12 +927,19 @@ func (s *StationService) writePositionRows(processID, stationID int64, clean []s
 					log.Printf("station: moving process_node %d (%s) from station %d to station %d", n.ID, name, *n.OperatorStationID, stationID)
 				}
 			}
-			if _, err := s.db.Exec(`UPDATE process_nodes SET operator_station_id=?, sequence=?, enabled=1, updated_at=datetime('now')
-				WHERE id=?`, screen, i+1, n.ID); err != nil {
+			// A derived seat a person names becomes a position (derived=0).
+			if _, err := s.db.Exec(`UPDATE process_nodes SET operator_station_id=?, sequence=?, enabled=1, derived=0,
+				updated_at=datetime('now') WHERE id=?`, screen, i+1, n.ID); err != nil {
 				return err
 			}
-			if _, err := s.db.EnsureProcessNodeRuntime(n.ID); err != nil {
+			// A row that has no seat (the process-node API makes none:
+			// ProcessService.CreateNode) gets it here.
+			seat, err := s.ensureSeat(n.ID)
+			if err != nil {
 				return err
+			}
+			if seat {
+				made = append(made, n.ID)
 			}
 			continue
 		}
@@ -897,14 +954,27 @@ func (s *StationService) writePositionRows(processID, stationID int64, clean []s
 		if err != nil {
 			return err
 		}
+		// A row just made has no seat (process_nodes ids are never reused),
+		// so its seat is made here.
 		if _, err := s.db.EnsureProcessNodeRuntime(id); err != nil {
 			return err
 		}
+		made = append(made, id)
 		if s.LoaderHolds(name) {
 			windows = append(windows, id)
 		}
 	}
 	return s.db.MarkProcessNodesLoaderWindow(windows)
+}
+
+// ensureSeat is EnsureProcessNodeRuntime for a row that may have no seat,
+// reporting whether it made one (processes.EnsureRuntimeRow): one read when
+// the row has its seat, as EnsureProcessNodeRuntime's.
+func (s *StationService) ensureSeat(processNodeID int64) (made bool, err error) {
+	if _, err := s.db.GetProcessNodeRuntime(processNodeID); !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	return processes.EnsureRuntimeRow(s.db.DB, processNodeID, true)
 }
 
 // wantedNames is how SetNodes and SetLoosePositions read a list: groups
@@ -929,9 +999,17 @@ func (s *StationService) wantedNames(nodeNames []string) ([]string, map[string]b
 // leaves out is retired, unless it has an active order — that one can only be
 // disabled, because retiring it would orphan the order. Those kept positions
 // are returned by name, in owned's order (sequence), so the save's reply can
-// say which positions are still there.
-func (s *StationService) releaseRemovedPositions(owned []processes.Node, desired map[string]bool) ([]string, error) {
+// say which positions are still there. A position its process's live claims
+// name is kept as a derived seat (processes.DemoteNode), its cart with it.
+// The claims are read once (processes.ClaimSeatProcesses), only when a
+// position is taken off; another process whose claims name it gets its seat
+// in the same save (DeriveSeats), the slot being free.
+// PIN: TestLooseSave_KeepsAClaimedBackRow
+// PIN: TestSeat_ASaveThatReleasesASlotSeatsTheClaimsWaitingOnIt
+func (s *StationService) releaseRemovedPositions(processID int64, owned []processes.Node, desired map[string]bool) ([]string, error) {
 	var kept []string
+	var seats map[string][]int64
+	var waiting []int64
 	for _, n := range owned {
 		if desired[n.CoreNodeName] {
 			continue
@@ -947,12 +1025,38 @@ func (s *StationService) releaseRemovedPositions(owned []processes.Node, desired
 			kept = append(kept, n.CoreNodeName)
 			continue
 		}
+		if seats == nil {
+			if seats, err = processes.ClaimSeatProcesses(s.db.DB, processID); err != nil {
+				return nil, err
+			}
+		}
+		ours := false
+		for _, pid := range seats[n.CoreNodeName] {
+			if pid == processID {
+				ours = true
+			} else if !slices.Contains(waiting, pid) {
+				waiting = append(waiting, pid)
+			}
+		}
+		if ours {
+			if err := processes.DemoteNode(s.db.DB, n.ID); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if s.nodeRetirer != nil {
 			if err := s.nodeRetirer(n.ID); err != nil {
 				return nil, err
 			}
 		} else if err := s.db.DeleteProcessNode(n.ID); err != nil {
 			return nil, err
+		}
+	}
+	// The save is written; a waiting process that fails is logged, and boot's
+	// pass (DeriveAllSeats) seats it.
+	for _, pid := range waiting {
+		if err := s.DeriveSeats(pid); err != nil {
+			log.Printf("seats: %v", err)
 		}
 	}
 
@@ -1081,6 +1185,16 @@ func (s *StationService) PartRatio(code string) int {
 	return protocol.UOPRatio(t.Items)
 }
 
+// PartRatioOn is PartRatio with the catalog copy, when it must be read, read
+// on q: a count's transaction, which holds the database's one connection.
+func (s *StationService) PartRatioOn(q catalogQuerier, code string) int {
+	t, ok := s.heldLoadTemplatesOn(q)[code]
+	if !ok {
+		return 0
+	}
+	return protocol.UOPRatio(t.Items)
+}
+
 // stampBinRatios sets a tile's BinRatio where the bin bound at it is not the
 // claim's part and its ratio differs from the claim's (RuntimeState.SeatPart,
 // PartRatio), so the board shows that bin at its own part's ratio. Every other
@@ -1116,11 +1230,22 @@ type heldTemplates struct {
 // its manifest read) and the next build reads again. Two builds that find it
 // stale together both read; the later store wins, and both read the same rows.
 func (s *StationService) heldLoadTemplates() map[string]domain.LoadTemplate {
+	return s.heldLoadTemplatesOn(s.db.DB)
+}
+
+// catalogQuerier is the database or a transaction, for the catalog read.
+type catalogQuerier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+// heldLoadTemplatesOn is heldLoadTemplates reading the catalog on q when the
+// copy held is stale.
+func (s *StationService) heldLoadTemplatesOn(q catalogQuerier) map[string]domain.LoadTemplate {
 	gen := catalog.Generation()
 	if held := s.loadTemplates.Load(); held != nil && held.gen == gen {
 		return held.byCode
 	}
-	rows, err := s.db.ListPayloadCatalog()
+	rows, err := catalog.ListCatalog(q)
 	if err != nil {
 		log.Printf("station view: read the payload catalog for the load templates: %v", err)
 		return nil
@@ -1268,7 +1393,7 @@ func (s *StationService) cellPicture(stationID int64, process *processes.Process
 
 	if nodes == nil {
 		var err error
-		nodes, err = s.db.ListProcessNodesByProcess(process.ID)
+		nodes, err = s.db.ListProcessPositionsByProcess(process.ID)
 		if err != nil {
 			log.Printf("cell picture: list process nodes for %d: %v", process.ID, err)
 		}
@@ -1466,6 +1591,12 @@ type boardData struct {
 	// (newStationView's read), nil when none: SEND BACK's "a changeover is
 	// armed", as its route asks it.
 	changeover *processes.Changeover
+	// changeoverLegs are the orders its tasks name (changeoverLegs): the
+	// release offers' changeover fact.
+	changeoverLegs map[int64]bool
+	// storedBefore holds the steps of each board order stored before
+	// per-release facts (storedBeforeSteps), for its offer.
+	storedBefore map[int64]string
 }
 
 // prefetchBoardData performs every board-wide read the tile loop depends on.
@@ -1512,6 +1643,15 @@ func (s *StationService) prefetchBoardData(
 	boardOrders, err := orders.ListActiveByNodeKeys(s.db.DB, nodeKeys)
 	if err != nil {
 		boardOrders = nil
+	}
+	var storedBefore map[int64]string
+	for _, legs := range boardOrders {
+		for id, raw := range storedBeforeSteps(s.db.DB, legs) {
+			if storedBefore == nil {
+				storedBefore = map[int64]string{}
+			}
+			storedBefore[id] = raw
+		}
 	}
 	// Standing supply refusals, one read for the board, indexed loader node,
 	// payload, refusal: the table holds only what is open, so the whole-table
@@ -1564,6 +1704,8 @@ func (s *StationService) prefetchBoardData(
 		strandedBuckets:     strandedBuckets,
 		outsides:            outsides,
 		changeover:          changeover,
+		changeoverLegs:      changeoverLegs(nodeTaskMap),
+		storedBefore:        storedBefore,
 	}
 }
 
@@ -1644,6 +1786,71 @@ func (s *StationService) adoptChangeoverParticipants(
 	return nodes, nodeTaskMap, childOf, nil
 }
 
+// tileClaim is the claim a tile holds (StationNodeView.ActiveClaim), which its
+// swap_ready and other claim-keyed gates read: a Core loader's, else the active
+// style's, else a fanned-out press position's.
+func tileClaim(f OfferClaimFacts) *processes.NodeClaim {
+	return cmp.Or(f.Loader, f.Active, f.Position)
+}
+
+// NodeSwapReady is a tile's swap_ready for one node, for a reader with no
+// board (the sim operator): store.ComputeSwapReady against the tile's claim
+// and the node's task in its process's active changeover, read as BuildView
+// reads them (buildNodeTile). A row it cannot read is an error.
+//
+// PIN: TestNodeSwapReady_AnswersAsTheTile
+func (s *StationService) NodeSwapReady(nodeID int64) (bool, error) {
+	node, err := s.db.GetProcessNode(nodeID)
+	if err != nil {
+		return false, fmt.Errorf("node %d: %w", nodeID, err)
+	}
+	process, err := s.db.GetProcess(node.ProcessID)
+	if err != nil {
+		return false, fmt.Errorf("node %d: read its process: %w", nodeID, err)
+	}
+	// As the tile: a node with no runtime row yet gets one (buildNodeTile).
+	runtime, err := s.db.EnsureProcessNodeRuntime(nodeID)
+	if err != nil {
+		return false, fmt.Errorf("node %d: read its runtime: %w", nodeID, err)
+	}
+	var task *processes.NodeTask
+	co, err := s.db.GetActiveProcessChangeover(process.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("node %d: read its process's changeover: %w", nodeID, err)
+	}
+	if co != nil {
+		task, err = s.db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("node %d: read its changeover task: %w", nodeID, err)
+		}
+	}
+	return store.ComputeSwapReady(s.db, s.nodeTileClaim(node, process, task), runtime, task), nil
+}
+
+// nodeTileClaim reads tileClaim's facts for one node as the board's prefetch
+// does: a press position's claim only where neither the active style nor the
+// target style claims the node (pressPositionClaimsForBoard).
+func (s *StationService) nodeTileClaim(node *processes.Node, process *processes.Process, task *processes.NodeTask) *processes.NodeClaim {
+	f := OfferClaimFacts{Loader: s.loaderClaim(node.CoreNodeName)}
+	if node.CoreNodeName == "" {
+		return tileClaim(f)
+	}
+	var target *processes.NodeClaim
+	if process.ActiveStyleID != nil {
+		f.Active, _ = s.db.GetStyleNodeClaimByNode(*process.ActiveStyleID, node.CoreNodeName)
+	}
+	if process.TargetStyleID != nil {
+		target, _ = s.db.GetStyleNodeClaimByNode(*process.TargetStyleID, node.CoreNodeName)
+	}
+	if f.Active == nil && target == nil && task != nil {
+		f.Position = pressPositionClaim(*task, node.CoreNodeName, func(id int64) *processes.NodeClaim {
+			parent, _ := s.db.GetStyleNodeClaim(id)
+			return parent
+		})
+	}
+	return tileClaim(f)
+}
+
 // buildNodeTile assembles one tile: its claims, runtime, orders, swap-readiness,
 // lineside buckets, release error, stranded chip, refusals, and -- for a
 // loader window or position -- the loader as the board reads it.
@@ -1667,16 +1874,16 @@ func (s *StationService) buildNodeTile(
 	// the resolver the engine uses, and carries the loader's facts (Loader).
 	// A node no loader names takes its stored active claim.
 	// PIN: TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim
+	var claims OfferClaimFacts
 	if s.loaders != nil && node.CoreNodeName != "" {
 		if l, lerr := s.loaders.LoaderForNode(domain.NodeID(node.CoreNodeName)); lerr == nil && l != nil {
-			nodeView.ActiveClaim = l.SynthClaim(domain.NodeID(node.CoreNodeName))
+			claims.Loader = l.SynthClaim(domain.NodeID(node.CoreNodeName))
 			nodeView.Loader = s.tileLoader(l, node.CoreNodeName)
 		}
 	}
-	if nodeView.ActiveClaim == nil && process.ActiveStyleID != nil && node.CoreNodeName != "" {
+	if process.ActiveStyleID != nil && node.CoreNodeName != "" {
 		if c, ok := b.activeClaims[node.CoreNodeName]; ok {
-			claim := c
-			nodeView.ActiveClaim = &claim
+			claims.Active = &c
 		}
 	}
 	if process.TargetStyleID != nil && node.CoreNodeName != "" {
@@ -1689,9 +1896,8 @@ func (s *StationService) buildNodeTile(
 	// claim the planner built (pressPositionClaimsForBoard), or every
 	// claim-keyed gate on the tile fails closed.
 	// PIN: TestBuildView_FannedOutPositionGetsSynthesizedClaim
-	if nodeView.ActiveClaim == nil {
-		nodeView.ActiveClaim = b.pressPositionClaims[node.ID]
-	}
+	claims.Position = b.pressPositionClaims[node.ID]
+	nodeView.ActiveClaim = tileClaim(claims)
 	if nodeTask, ok := nodeTaskMap[node.ID]; ok {
 		taskCopy := nodeTask
 		nodeView.ChangeoverTask = &taskCopy
@@ -1719,7 +1925,18 @@ func (s *StationService) buildNodeTile(
 	// The chip and the buttons: from the node's live orders, which the
 	// board's prefetch already holds (release_render.go).
 	nodeView.LastReleaseError = releaseHeld(nodeView.Orders)
-	nodeView.ReleasePurposes = releasePurposes(nodeView.Orders)
+	// What each button offers is decided against OfferClaim's claim, the
+	// door's: the to-style's during a changeover, else the tile's own.
+	if b.changeover != nil {
+		claims.To = nodeView.TargetClaim
+	}
+	s.pointerClaim(&claims, runtime)
+	task := nodeView.ChangeoverTask
+	nodeView.ReleasePurposes, nodeView.ReleaseOffers = ReleaseOffers(ReleaseOfferRows{
+		NodeID: node.ID, CoreNode: node.CoreNodeName, Claim: OfferClaim(claims), Runtime: runtime,
+		Legs: nodeView.Orders, Changeover: b.changeoverLegs, Steps: b.storedBefore,
+		TaskChanges: task != nil && task.Situation != string(domain.SituationUnchanged),
+	}, releasePurposes(nodeView.Orders))
 	if s.keepStaged != nil {
 		nodeView.KeepStagedNote = s.keepStaged(node.CoreNodeName)
 	}

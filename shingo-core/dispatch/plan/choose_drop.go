@@ -15,7 +15,7 @@ import (
 // rules first, then the group's configured store algorithm (binresolver's LKND
 // and DPTH), no scoring. It is asked at plan time (intake, asker Anyone), at
 // acquiring (the replay and asIntent's re-made choices) and at release (the
-// group gate pass, the valve, the own-dig resume), so the three agree.
+// group gate pass, which the valve at create runs), so the three agree.
 // PIN: TestC2cPin_EveryDropInAGroupGoesThroughChooseDrop (dispatch)
 //
 //	enabled, payload and carrier allowed, empties-only, the declared level,

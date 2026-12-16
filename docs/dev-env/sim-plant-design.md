@@ -1,6 +1,6 @@
 # Designing a Sim Plant
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 Reference for building a section of `plants/master.yaml`, the one plant spec, so it **flows end-to-end in the
 local-dev simulator** (the dockerized `shingo-dev` stack + `//go:build sim`
@@ -171,7 +171,12 @@ the station does, through the same doors:
   that stop the machine, below), after `sim.operators.swap_release` — the operator
   pushing RELEASE. Covers `single_robot`, `two_robot`, `two_robot_press_index`,
   `sequential` (any mode that stages). With `pair_release` it presses the station's RELEASE for the pair
-  instead of releasing each leg.
+  instead of releasing each leg. It presses a leg only while the screen offers its RELEASE (staged, its
+  release not sent), and a pair's one RELEASE only on the tile's `swap_ready`
+  (`StationService.NodeSwapReady`): a `two_robot` pair whose supply parks first is pressed when its evac
+  parks. A release Core rolls back is offered again, and the operator presses it again on its
+  next sweep; with `release_once` it presses each leg once per station wait, so the leg waits for
+  whatever re-asks for it.
 - **Confirm** a delivered swap leg that serves a line node (the Edge receipt), so the Edge and Core orders
   both reach `confirmed`.
 - **LOAD** (empty→produce) / **CLEAR** (full→consume) — **only for `manual_swap`**

@@ -1,0 +1,2 @@
+{"styles":[{"id":1,"name":"SYN-FROM","claim_count":1,"claim_modes":["two_robot_press_index"]},{"id":2,"name":"SYN-TO","claim_count":1,"claim_modes":["two_robot_press_index"]}],"cell":{"positions":[{"core_node_name":"SYN-FRONT","sequence":1,"role":"front","kind":"front","claim":{"swap_mode":"two_robot_press_index","payload_code":"SYN-PART-OLD","paired_core_node":"SYN-BACK","inbound_source":"SYN-EMPTIES","outbound_destination":"SYN-MARKET"},"station_id":1}],"geometry":false,"version":"-"},"part_rows":[{"code":"SYN-PART-NEW"},{"code":"SYN-PART-OLD"}]}
+

@@ -5,30 +5,17 @@
   <span class="muted" title="The schema_migrations version this Core has applied. Each station's Schema column is its own SQLite version, read against this.">Core schema v{{.CoreSchemaVersion}}</span>
 </div>
 
-<p class="muted mb-2">
-  One row per enrolled edge station. The <strong>name</strong> is yours to change —
-  it is read by nothing but a person, it travels on the wire only as a label for the
-  station to show, and renaming updates every screen including past orders, because
-  no stored row holds it. The
-  <strong>uid</strong> is the identity everything is keyed on; it is fixed at
-  enrollment and is not editable here or anywhere else.
-</p>
-
-<p class="muted mb-2">
-  An edge that has never been configured mints its own uid and comes up
-  <strong>working</strong> — it appears here as <strong>Unclaimed</strong>. That
-  is a question, not a fault: the box has said it exists, and nobody has said
-  what it is. Name it and it becomes an ordinary station.
-  <br>
-  <strong>If it is REPLACING a station that already exists, do not name it.</strong>
-  Put the existing station's uid on that box instead — from the list below, or
-  by restoring its backup — so its history stays attached. The unclaimed row
-  can be removed once it is stale. Naming it would leave the old station's history under one uid
-  and everything after the swap under another.
-</p>
-
 {{if .RegistryError}}
 <div class="alert alert-error mb-2">Could not read the station registry: {{.RegistryError}}</div>
+{{end}}
+{{if .HeldErasError}}
+<div class="alert alert-error mb-2">Could not read the log eras Core holds: {{.HeldErasError}}. Behind counts each station's own era only, and a station whose last heartbeat named no log is not told apart from one on the old stream.</div>
+{{end}}
+{{if .NotHeardError}}
+<div class="alert alert-error mb-2">Could not read which stations hear Core: {{.NotHeardError}}</div>
+{{end}}
+{{if .SetAsideError}}
+<div class="alert alert-error mb-2">Could not read the rows Core set aside: {{.SetAsideError}}</div>
 {{end}}
 
 {{if .Edges}}
@@ -42,7 +29,10 @@
       <th title="The applied edge schema version this station last reported on register — its SQLite migration state, shown beside Core's own. A station behind on a migration is a station whose dispatch surface may not match what Core sends.">Schema</th>
       <th>Status</th>
       <th title="The plant display zone this edge reports being on. Blank means its shingoedge.yaml has no timezone: set one (Edge → System Config → Plant Timezone) and restart it.">Zone</th>
-      <th title="The station's clock minus Core's, from its last heartbeat (the broker's delay is in it, reading as the station behind). Flagged above the {{.FlushWindow}} flush window: the lift's time rule compares the station's tick windows with Core's lift time.">Clock</th>
+      <th title="The station's clock minus Core's, from its last heartbeat (the broker's delay is in it, reading as the station behind). Flagged above {{.FlushWindow}}: the station stamps its readings on its own clock, and Core's cycle times read those stamps.">Clock</th>
+      <th title="The era of the station's log at Core, as of its last heartbeat. A station on the old stream, whose log Core has never held, sends no log: it ships its counts as before. One whose last heartbeat named no log, as an Edge's does while it starts, says so.">Log era</th>
+      <th title="The highest row of the station's log Core has applied in that era, as of its last heartbeat: the row the station sends again from.">Applied</th>
+      <th title="Rows the station had written in its era that Core had not applied, at its last heartbeat. An older era Core still holds open is named beneath: the heartbeat names no head there, so its rows are not in the count.">Behind</th>
       <th title="Registers that arrived from a machine other than the one this station is bound to. A climbing count means two machines are alive on one identity.">Conflicts</th>
       <th></th>
     </tr>
@@ -64,12 +54,12 @@
         {{end}}
       </td>
       <td><code>{{.StationUID}}</code></td>
-      <td>{{if .Hostname}}{{.Hostname}}{{else}}-{{end}}</td>
+      <td class="edge-host">{{if .Hostname}}{{.Hostname}}{{else}}-{{end}}</td>
       <td>
         {{with index $.Versions .StationUID}}{{if .Below}}<code>{{.Text}}</code> <span class="badge badge-warn edge-below-floor" title="Older than {{$.EdgeFloor}}, the oldest Edge this Core supports. Nothing is refused: update the station to the current release.">below floor</span>{{else if .Text}}<code>{{.Text}}</code>{{else}}-{{end}}{{end}}
       </td>
       <td title="The applied edge schema version this station last reported on register — its SQLite migration state, shown beside Core's own. A station behind on a migration is a station whose dispatch surface may not match what Core sends.">{{if .SchemaVersion}}v{{.SchemaVersion}}{{else}}<span class="badge badge-warn" title="No register has carried a schema version: an edge older than the wire field, or a Core row predating v137.">unknown</span>{{end}}</td>
-      <td>{{.Status}}{{with index $.FeedFlags .StationUID}}{{range .}}<div class="text-muted">{{.}}</div>{{end}}{{end}}</td>
+      <td>{{.Status}}{{with index $.NotHearingCore .StationUID}}<div class="edge-core-not-heard" title="The station's log says Core's answers stopped reaching it after the one at this time. It clears when the station hears Core again."><span class="badge badge-warn">not hearing Core</span>{{if not .IsZero}}<div class="text-muted nowrap">since {{formatDayClock .}}</div>{{end}}</div>{{end}}{{with index $.FeedFlags .StationUID}}{{range .}}<div class="text-muted">{{.}}</div>{{end}}{{end}}</td>
       <td>
         {{/* Wire-reported, never hand-set. Blank = the edge is unconfigured —
              shown as the warning it is, because a guessed zone is exactly the
@@ -78,8 +68,28 @@
         {{if .Timezone}}<code>{{.Timezone}}</code>{{else}}<span class="badge badge-warn" title="shingoedge.yaml has no timezone:">unset</span>{{end}}
       </td>
       <td class="col-num tnum">
-        {{with index $.Clocks .StationUID}}{{if .Flagged}}<span class="badge badge-warn edge-clock-flag" title="Above the {{$.FlushWindow}} flush window: a tick at a lift can be charged to the wrong carrier. Check the station's time sync.">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{else}}-{{end}}
+        {{with index $.Clocks .StationUID}}{{if .Flagged}}<span class="badge badge-warn edge-clock-flag" title="Above {{$.FlushWindow}}: the station stamps its readings on its own clock, and Core's cycle times read those stamps. Check the station's time sync.">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{else}}-{{end}}
       </td>
+      {{$uid := .StationUID}}
+      {{with index $.Logs .StationUID}}
+      {{if .Old}}
+      <td class="col-num"><span class="text-muted edge-log-old">old stream</span></td>
+      <td></td>
+      <td></td>
+      {{else if .NoLog}}
+      <td class="col-num"><span class="text-muted edge-log-unnamed" title="The station's last heartbeat named no log, as an Edge's does while it starts, until it has read its log through; its next heartbeat should name it.">not in last heartbeat</span></td>
+      <td class="col-num"><span class="text-muted" title="Not in its last heartbeat.">—</span></td>
+      <td class="col-num"><span class="text-muted" title="Not in its last heartbeat.">—</span></td>
+      {{else if not .Answered}}
+      <td class="col-num"><span class="text-muted" title="The station's heartbeat names a log Core has not answered: Core could not read its applied row.">—</span></td>
+      <td class="col-num"><span class="text-muted" title="Not answered.">—</span></td>
+      <td class="col-num"><span class="text-muted" title="Not answered.">—</span></td>
+      {{else}}
+      <td class="col-num tnum">{{.Era}}{{with .EdgeEra}}<div class="text-muted" title="The station still writes in era {{.}}, which Core closed when its log went back. No row applies until it moves its rows to the next era.">station in era {{.}}</div>{{end}}{{range index $.Closes $uid}}<div class="text-muted edge-log-close" title="Core closed era {{.Era}} when the station's log went back, as after its Pi is restored from a backup. What Core counted from the era's rows stays counted; parts made while the station was down are not counted until a person counts its bins, which /inventory lists as station restored."><span class="nowrap">era {{.Era}} closed</span> <span class="nowrap">before row {{.ClosedBefore}},</span> <span class="nowrap">{{formatDayClock .ClosedAt}}</span></div>{{end}}</td>
+      <td class="col-num tnum">{{.Applied}}{{with index $.Verdicts $uid}}{{if .OnEdgesWord}}<div class="text-muted" title="Counts placed on the station's word alone: its position's last cart move is newer than any Core holds, as after Core is restored from a backup.">{{.OnEdgesWord}} on the station's word</div>{{end}}{{if .RuleDisagrees}}<div class="text-muted" title="Counts Core placed differently where the count rule, run again at Core, decided otherwise than the station did. Counted only; nothing is corrected by it.">{{.RuleDisagrees}} the rule disagreed</div>{{end}}{{end}}{{$aside := index $.SetAside $uid}}{{with $aside.Rows}}<div class="text-muted edge-log-set-aside"><a href="#set-aside-{{$uid}}" data-action="openSetAside" title="Rows of the station's log Core could not store. What they carried counts on no bin at Core: the list below the table names each.">{{if $aside.More}}more than {{len .}} rows{{else if eq (len .) 1}}1 row{{else}}{{len .}} rows{{end}} set aside</a></div>{{end}}</td>
+      <td class="col-num tnum">{{with .Behind}}{{.}}{{else}}<span class="text-muted" title="The station writes in an era Core closed: none of its rows applies until it moves them to the next era.">—</span>{{end}}{{range .Older}}<div class="text-muted edge-log-older" title="Core holds era {{.Era}} open, applied through row {{.Applied}}, and the station sends its rows there before its own era's. Its heartbeat names its own era's head only, so Core cannot count them. The station's own Logs page says if a row Core wants there is gone.">+ era {{.Era}}</div>{{end}}</td>
+      {{end}}
+      {{end}}
       <td class="col-num tnum">
         {{if gt .ConflictCount 0}}<span class="badge badge-warn">{{.ConflictCount}}</span>{{else}}0{{end}}
       </td>
@@ -99,13 +109,38 @@
     {{end}}
   </tbody>
 </table>
+{{if .SetAside}}
+<details class="card mt-2" id="edges-set-aside">
+  <summary>Rows set aside</summary>
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Station</th>
+        <th title="The era of the station's log the row was written in.">Log era</th>
+        <th title="The row's place in the station's log, in that era.">Row</th>
+        <th title="What the row recorded, as it named it: a draw, a count, a cart word.">Kind</th>
+        <th title="Why Core could not store the row.">Reason</th>
+      </tr>
+    </thead>
+    {{range .Edges}}{{$uid := .StationUID}}{{$name := .DisplayName}}{{with (index $.SetAside $uid).Rows}}
+    <tbody id="set-aside-{{$uid}}">
+      {{range .}}
+      <tr>
+        <td>{{$name}}</td>
+        <td class="col-num tnum">{{.Era}}</td>
+        <td class="col-num tnum">{{.ID}}</td>
+        <td>{{if .Kind}}{{.Kind}}{{else}}<span class="text-muted" title="The row could not be read, so it names no kind.">—</span>{{end}}</td>
+        <td>{{.Reason}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+    {{end}}{{end}}
+  </table>
+</details>
+{{end}}
 {{else}}
 {{if not .RegistryError}}
-<p class="muted">
-  No stations are enrolled yet. An edge appears here once it has been enrolled on
-  Core and its <code>station_uid</code> put in that Pi's
-  <code>/etc/shingo/shingoedge.yaml</code>.
-</p>
+<p class="muted">No stations are enrolled yet.</p>
 {{end}}
 {{end}}
 

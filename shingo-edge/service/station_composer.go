@@ -96,7 +96,7 @@ func (s *StationService) composerForProcess(processID int64, whole bool) (*domai
 	claims := s.liveClaimsByStyle(processID)
 	// One node-list read, handed to the picture and to the preset cards'
 	// position order.
-	nodes, err := s.db.ListProcessNodesByProcess(processID)
+	nodes, err := s.db.ListProcessPositionsByProcess(processID)
 	if err != nil {
 		log.Printf("composer: list process nodes for %d: %v", processID, err)
 	}
@@ -272,7 +272,7 @@ func memoNodes(read func() []processes.Node) func() []processes.Node {
 
 // processNodes is the node list, fail-open with a line.
 func (s *StationService) processNodes(processID int64) []processes.Node {
-	nodes, err := s.db.ListProcessNodesByProcess(processID)
+	nodes, err := s.db.ListProcessPositionsByProcess(processID)
 	if err != nil {
 		log.Printf("composer: list process nodes for %d: %v", processID, err)
 	}

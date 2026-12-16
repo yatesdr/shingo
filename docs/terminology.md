@@ -1,6 +1,6 @@
 # Terminology Reference
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 The canonical glossary: one statement per term, in Shingo's vendor-neutral words, mapped to the equivalent in common
 fleet management systems where one exists. Other docs link here for a definition; where a term has a mechanism,
@@ -410,10 +410,10 @@ version, `TestCountMessages_Golden`). Read each as "count".
 
 | Where | Names |
 |---|---|
-| Core columns | `bins.uop_remaining`, `orders.remaining_uop`, `tte_samples.uop_remaining`, `payloads.uop_capacity` (the pack), `payloads.uop_per_tote`, `style_claims.uop_capacity`, `bin_loader_homes.uop_threshold`, `bin_loader_payloads.uop_threshold`, `demand_registry.replenish_uop_threshold`, `bin_uop_ledger.before_uop`/`after_uop`, `bin_uop_exception.*_uop`, `bin_uop_delta_daily.*_uop` |
+| Core columns | `bins.uop_remaining`, `orders.remaining_uop`, `tte_samples.uop_remaining`, `payloads.uop_capacity` (the pack), `payloads.uop_per_tote`, `style_claims.uop_capacity`, `bin_loader_homes.uop_threshold`, `bin_loader_payloads.uop_threshold`, `demand_registry.replenish_uop_threshold`, `bin_uop_ledger.before_uop`/`after_uop`, `bin_uop_exception.*_uop` |
 | Edge columns | `process_node_runtime_states.remaining_uop_cached`, `pending_uop_delta`, `payload_catalog.uop_capacity` |
 | Wire keys and subjects | `remaining_uop`, `uop_remaining`, `uop_count`, `actual_uop`, `cleared_uop`, `held_uop`, `display_uop`, `uop_capacity`, `bin_uop`, `uop`, `uop_per_tote`; `inventory.bin_uop_delta`, `inventory.uop_adjustment` |
-| Go fields | `RemainingUOPCached`, `UOPRemaining`, `RemainingUOP`, `UOPCapacity`, `UOPCount`, `ActualUOP`, `ClearedUOP`, `HeldUOP`, `DisplayUOP`, `BinUOP`; types `BinUOPDelta`, `UOPAdjustment` |
+| Go fields | `RemainingUOPCached`, `UOPRemaining`, `RemainingUOP`, `UOPCapacity`, `UOPCount`, `ActualUOP`, `ClearedUOP`, `HeldUOP`, `DisplayUOP`, `BinUOP`; type `UOPAdjustment` |
 
 ### Pieces per Cycle
 
@@ -509,8 +509,8 @@ same-mode match. An order holds one mode per lane.
 
 An excavation: moving blockers out of a lane so a buried bin can be reached. The `mode='dig'` mouth row is the
 admission claim (one dig per lane); the occupancy row is the corridor mutex. A dig dwells in the lane it is digging
-and yields to the dig already there. A `dig` row does not by itself mean an excavation is running — every demand's
-source hold is a dig; `reserved_by` tells an excavation from ordinary sourcing.
+and yields to the dig already there. Only an excavation writes a `dig` row: an order's source hold, a pull's or an
+in-lane move's, is the `outbound` row the lane's other orders sourcing from it share.
 
 ### Occupancy
 
@@ -525,8 +525,8 @@ The decision "may this move happen at all", asked in one place (`dispatch/admiss
 
 ### Gate / Mark
 
-A lane is **gated** iff its node group carries a dwell point (`PropGroupWaitPoints` on the NGRP) — the **mark**. A
-per-lane `PropLaneGatePoint` still wins when set. The mark chooses where an order waits: parked pre-dispatch, or
+A lane is **gated** iff its node group carries a dwell point (`PropGroupWaitPoints` on the NGRP) — the **mark**, the only
+waiting spots there are. The mark chooses where an order waits: parked pre-dispatch, or
 dwelling at a point. It is not a safety setting. See [lanes.md](lanes.md).
 
 **Waiting spot** — a map point beside a group of lanes where a robot stands while Core decides whether it may enter
@@ -661,8 +661,8 @@ a stranger is in it.
 ### Coming
 The empty carts of one type on their way into a kanban that its keeper did not ask for: an unloader's drained
 empty, a changeover's evac, a person's move (`orders.ListTypedInboundToGroup`, counted by `orders.LevelComing`). A
-cart is coming when a live order's row sets it down in the group or a child of it (the row's drop step), or, with no
-row, it is the cart the order names and the order delivers to the group or a child of it; a cart an order lifts out
+cart is coming when a live order's row sets it down in the group or a node below it (the row's drop step), or, with no
+row, it is the cart the order names and the order delivers to the group or a node below it; a cart an order lifts out
 is not coming, and a relayed cart counts once. An order with no cart chosen is not counted: crediting it could
 subtract a cart that never arrives, and an over-ask is bounded by the family's deficit. An order still naming the
 group counts, since one admitted while the group was full keeps the group's name until the scanner's settle resolves

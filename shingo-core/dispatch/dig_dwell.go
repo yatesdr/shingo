@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,19 +38,27 @@ func awaitsReleaseTimeDestination(o *orders.Order) bool {
 	return o != nil && o.ParentOrderID != nil && o.DeliveryNode == ""
 }
 
-// waitGatesAnAppend reports whether the lane wait at waitIndex is an outbound
-// one: its tail is not chosen yet, so it gates the append rather than an entry.
-// The plan's shape answers it with no second field: spliceLaneWait inserts an
-// inbound wait immediately before the step that enters its lane
-// (assertEachWaitGatesItsEntry refuses a plan where none follows), and a dwell
-// plan ends at its wait. It stops being true when the tail is appended.
-func waitGatesAnAppend(steps []resolvedStep, waitIndex int) bool {
+// dwellsInItsLane reports whether the lane wait at waitIndex is a dwell, and
+// the slot it stands at: the wait stands inside the lane it names (digDwellPlan
+// puts it at the dug lane's shallowest slot), where an inbound wait stands at a
+// mark outside its lane, often a fleet point with no node at all. It reads the
+// wait, never what follows it, so it stays true once bindDwellTail has bound
+// the tail ahead of an append the fleet may refuse, and goes false when an
+// append moves the row past the wait. err is a read that did not answer.
+// PIN: TestDwell_ARefusedAppendIsRetriedOnTheNextPass
+func (d *Dispatcher) dwellsInItsLane(steps []resolvedStep, waitIndex int) (*nodes.Node, bool, error) {
 	w, ok := waitAt(steps, waitIndex)
-	if !ok || w.WaitKind != WaitKindLane {
-		return false
+	if !ok || w.WaitKind != WaitKindLane || w.WaitLane == 0 {
+		return nil, false, nil
 	}
-	_, _, _, hasEntry := laneEntryAfterWait(steps, waitIndex)
-	return !hasEntry
+	at, err := d.db.GetNodeByDotName(w.Node)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && at == nil) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read lane wait %q: %w", w.Node, err)
+	}
+	return at, at.ParentID != nil && *at.ParentID == w.WaitLane, nil
 }
 
 // dwellSlotFor returns the slot a dig leg waits in: the shallowest enabled,
@@ -109,24 +118,20 @@ func (d *Dispatcher) digDwellPlan(order *orders.Order, sourceNode *nodes.Node) (
 // releaseDwellingDigLeg is the release-time resolver: it chooses where a
 // dwelling leg's blocker goes, binds it, and appends the tail. It asks the one
 // parking walk (findShuffleSlots, through dwellDestination), walks its
-// candidates until admission admits one, and claims the chosen slot at once
-// (bindChosenDestination). It chooses once: a leg that already has a
-// destination goes straight to the append, since its own claim would
-// otherwise exclude that destination on a retry. A refusal is a wait with a
-// cause and the robot stays where it dwells; an error is a read or a write
-// that did not answer.
+// candidates until one's admission lets it go, and
+// claims the chosen slot at once (bindChosenDestination). It chooses once: a
+// leg that already has a destination goes straight to the append, since its
+// own claim would otherwise exclude that destination on a retry. A refusal is
+// a wait with a cause and the robot stays where it dwells; an error is a read
+// or a write that did not answer.
 // PIN: TestDwell_WalksPastASlotAdmissionRefuses
-func (d *Dispatcher) releaseDwellingDigLeg(order *orders.Order, lane *nodes.Node) (GateVerdict, int64, error) {
-	fresh, err := d.db.GetOrder(order.ID)
-	if err != nil {
-		return GateVerdict{}, 0, fmt.Errorf("reload dwelling leg %d: %w", order.ID, err)
-	}
-	// SAME DOUBLE-APPEND GUARD AS EVERY OTHER RELEASE. wait_index is the durable
-	// witness: the shared append helper advances it only after the fleet accepted
-	// the segment, so a second pass that raced this one reloads, sees the order is
-	// no longer awaiting a tail, and returns without touching the fleet.
-	if fresh == nil || !IsGateStaged(fresh) {
-		d.dbg("dig dwell: leg %d is no longer awaiting a tail — another pass released it", order.ID)
+// PIN: TestDwell_ARefusedAppendIsRetriedOnTheNextPass
+func (d *Dispatcher) releaseDwellingDigLeg(claim *waitClaim, lane *nodes.Node) (GateVerdict, int64, error) {
+	// The caller's claim (waitClaim) read the row once; a leg no longer at a
+	// lane wait under it is not owed.
+	fresh := claim.order
+	if !IsGateStaged(fresh) {
+		d.dbg("dig dwell: leg %d is no longer awaiting a tail", fresh.ID)
 		return GateVerdict{}, 0, ErrAppendNotOwed
 	}
 
@@ -141,13 +146,12 @@ func (d *Dispatcher) releaseDwellingDigLeg(order *orders.Order, lane *nodes.Node
 	if err := d.TakeLaneOccupancy(fresh.ID, dest); err != nil {
 		return GateVerdict{}, 0, err
 	}
-	if err := d.appendGateTail(fresh, "dig dwell release"); err != nil {
-		// The robot never got the tail, so it is still in the dug lane: drop
-		// only the row this call took. Unless the append landed (the robot is
-		// driving to dest, and the row is all that declares it) or another pass
-		// appended it (the row is that pass's, for the same robot): then nothing
-		// is given back and the error goes up.
-		if !IsAppendLanded(err) && !errors.Is(err, errTailAppendedElsewhere) {
+	if err := d.appendGateTail(claim, "dig dwell release"); err != nil {
+		// The robot never got the tail, so it is still in the dug lane: drop only
+		// the row this call took. Not when the append may have landed (the robot
+		// may be driving to dest; the row declares it). The error goes up either way.
+		// PIN: TestAppendRollback_DwellerKeepsItsSourceLaneRow
+		if !appendMayHaveLanded(err) {
 			d.releaseOccupancyForLaneOf(fresh.ID, dest)
 		}
 		return GateVerdict{}, 0, err
@@ -171,7 +175,7 @@ func (d *Dispatcher) releaseDwellingDigLeg(order *orders.Order, lane *nodes.Node
 
 // dwellDestination answers where this leg's blocker goes, binding the answer as
 // it makes it. Returns the destination node, or a refusal that leaves the robot
-// dwelling.
+// dwelling. Each candidate goes on its admission.
 func (d *Dispatcher) dwellDestination(leg *orders.Order, lane *nodes.Node) (*nodes.Node, GateVerdict, error) {
 	if leg.DeliveryNode != "" {
 		// Already chosen on an earlier pass whose append failed — see the doc above
@@ -211,7 +215,7 @@ func (d *Dispatcher) dwellDestination(leg *orders.Order, lane *nodes.Node) (*nod
 			// first or the specific cause is swallowed by the general one.
 			var held *DigParkingHeldError
 			if errors.As(err, &held) {
-				// The holder is a reshuffle or a demand sourcing from the lane,
+				// The holder is a reshuffle or a dig row that is not an excavation's,
 				// and they clear on different events (CauseDemandHoldsParking).
 				if !held.HolderIsExcavation {
 					return nil, RefusedAt(CauseDemandHoldsParking, held.Lane), nil
@@ -328,11 +332,15 @@ func (d *Dispatcher) bindChosenDestination(leg *orders.Order, lane, dest *nodes.
 	return dest, Admitted(), nil
 }
 
-// bindDwellTail writes the chosen destination onto the leg: the delivery_node
-// column and the dropoff step the append is about to emit, both in one place
-// (they are two copies of one fact). The plan ends at the dwell wait, so the
-// appended step is the first actionable one after it, which is what
-// splitSegment hands the fleet.
+// bindDwellTail writes the chosen destination onto the leg: the dropoff step
+// the append is about to emit, the open lift's set-down at that step (the
+// blocker was lifted with no drop yet), and the delivery_node column. They
+// are three copies of one fact, written in one transaction (BindOrderTail):
+// a write that fails leaves the leg unbound, and the next pass, which reads
+// the column (dwellDestination), chooses from the start and binds one drop.
+// The plan ends at the dwell wait, so the appended step is the first
+// actionable one after it, which is what splitSegment hands the fleet.
+// PIN: TestDwell_ABindThatFailsHalfwayLeavesOneDrop
 func bindDwellTail(db *store.DB, leg *orders.Order, dest *nodes.Node) error {
 	var steps []resolvedStep
 	if err := json.Unmarshal([]byte(leg.StepsJSON), &steps); err != nil {
@@ -343,21 +351,10 @@ func bindDwellTail(db *store.DB, leg *orders.Order, dest *nodes.Node) error {
 	if err != nil {
 		return fmt.Errorf("dwelling leg %d: marshal plan with its tail: %w", leg.ID, err)
 	}
-	// The plan first, then the column: appendGateTail rebuilds the segment
-	// from steps_json, so a crash between the two is read right on the next
-	// pass. The reverse would leave a column naming a slot no step mentions.
-	if err := db.UpdateOrderStepsJSON(leg.ID, string(patched)); err != nil {
-		return fmt.Errorf("dwelling leg %d: persist plan with its tail: %w", leg.ID, err)
+	if err := db.BindOrderTail(leg.ID, string(patched), len(steps)-1, dest.Name); err != nil {
+		return fmt.Errorf("dwelling leg %d: bind its tail at %s: %w", leg.ID, dest.Name, err)
 	}
 	leg.StepsJSON = string(patched)
-	// The leg's blocker was lifted on an open lift (a pick step, no drop yet):
-	// the appended step is where it is set down.
-	if err := db.SetOpenLiftDrop(leg.ID, len(steps)-1); err != nil {
-		return fmt.Errorf("dwelling leg %d: %w", leg.ID, err)
-	}
-	if err := db.UpdateOrderDeliveryNode(leg.ID, dest.Name); err != nil {
-		return fmt.Errorf("dwelling leg %d: record destination %s: %w", leg.ID, dest.Name, err)
-	}
 	leg.DeliveryNode = dest.Name
 	log.Printf("dig dwell: leg %d bound at release to %s", leg.ID, dest.Name)
 	return nil

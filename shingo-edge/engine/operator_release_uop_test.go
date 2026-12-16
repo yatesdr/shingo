@@ -126,10 +126,10 @@ func TestReleaseOrderWithLineside_WireRemainingUOP_PerDisposition(t *testing.T) 
 
 // TestRegression_CaptureReleaseSingleWriter: on PULL PARTS LINESIDE (capture
 // with a non-empty captures map) the OrderRelease envelope carries no
-// RemainingUOP, and exactly one BinUOPDelta(capture_reduction) lands on the
-// sink, totalling the operator's captures: the count rides that stream alone,
-// and Core's capture-reduction-to-zero trigger clears the manifest
-// (TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse). Empty
+// RemainingUOP, and exactly one capture_reduction bin call lands on the sink,
+// totalling the operator's captures: the count rides the station log's capture
+// row alone, and Core's capture-to-zero clears the manifest
+// (TestCountFromLog_EachEffectWritesTheApplierRows). Empty
 // captures (RELEASE EMPTY) keep the &0 path
 // (TestReleaseOrderWithLineside_WireRemainingUOP_PerDisposition).
 func TestRegression_CaptureReleaseSingleWriter(t *testing.T) {
@@ -179,7 +179,7 @@ func TestRegression_CaptureReleaseSingleWriter(t *testing.T) {
 			*rel.RemainingUOP)
 	}
 
-	// Delta half: exactly one BinUOPDelta(capture_reduction) for -30
+	// The sink's half: exactly one capture_reduction bin call for -30
 	// against the bin.
 	if len(sink.binCalls) != 1 {
 		t.Fatalf("bin calls = %d, want 1: %+v", len(sink.binCalls), sink.binCalls)

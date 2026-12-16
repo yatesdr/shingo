@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"strconv"
 	"time"
 
 	"shingo/protocol"
@@ -14,18 +13,18 @@ import (
 	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/demands"
-	"shingocore/store/heartbeat"
 	"shingocore/store/plantclaims"
 	"shingocore/store/registry"
 )
 
-// heartbeatRetentionDays is the cell_part_events retention window.
-const heartbeatRetentionDays = 90
-
 // binUOPDeltaRetentionDays is the raw bin_uop_delta retention window. The
-// permanent records that outlive it are bin_uop_exception and
-// bin_uop_delta_daily.
+// permanent record that outlives it is bin_uop_exception.
 const binUOPDeltaRetentionDays = 90
+
+// placementRetentionDays is the bin_placements retention window; the latest
+// placement of every cart and at every node outlives it
+// (store.DB.PurgeOldPlacements).
+const placementRetentionDays = 90
 
 // coreDataResponder is how CoreDataService publishes: CoreHandler, through
 // the outbox.
@@ -36,9 +35,9 @@ type coreDataResponder interface {
 }
 
 // ThresholdMonitor is the surface CoreDataService needs from the engine's
-// threshold monitor. The count handlers notify it with the payload code
-// (OnBinUOPDelta, OnBucketApplied), and it re-reads the payload's total
-// itself. Nothing in this package calls OnThresholdChanges.
+// threshold monitor. A counted log page and a pile level notify it with the
+// payload code (OnBinUOPDelta, OnBucketApplied), and it re-reads the payload's
+// total itself. Nothing in this package calls OnThresholdChanges.
 type ThresholdMonitor interface {
 	OnThresholdChanges(changes []demands.RegistryChange)
 	OnBinUOPDelta(payloadCode string, delta int)
@@ -74,11 +73,12 @@ type CoreDataService struct {
 	// ephemeralTopic is the ephemeral topic this Core verified, "" for none
 	// (SetEphemeralTopic); nil names none.
 	ephemeralTopic func() string
-	// cellTickEmitter, if set, fires once per tick row inserted
+	// cellTickEmitter, if set, fires once per tick row inserted for a station
+	// on the old stream and per stored log-page tick that counts
 	// (SetCellTickEmitter); nil in tests and headless runs.
 	cellTickEmitter func(station string, processID, styleID int64, recordedAt time.Time)
-	// binCountEmitter, if set, fires once per count delta applied to a bin
-	// (SetBinCountEmitter); nil in tests and headless runs.
+	// binCountEmitter, if set, fires once per change a counted log page made
+	// to a bin (SetBinCountEmitter); nil in tests and headless runs.
 	binCountEmitter func(binID int64)
 	// faultGrace / faultNoticeAfter are config durations echoed onto faulted
 	// order snapshots so a reconciling Edge can render the fault line and its
@@ -95,10 +95,22 @@ type CoreDataService struct {
 	// lines answers a levelled group's line for the bins snapshot
 	// (SetGroupLinesFunc). Optional; nil: no groups.
 	lines groupLinesFunc
+	// logPageFault fails a log page's transaction (SetLogPageFault); nil in
+	// production.
+	logPageFault LogPageFault
+	// binManifest is the manifest service a counted log page clears a cart
+	// through (inventoryDelta's CountedTx); its bin hook pushes this service's
+	// bins feed (BinsChanged).
+	// Built by NewCoreDataService.
+	binManifest *service.BinManifestService
+	// corrections sends a station the log corrections due to it
+	// (SetLogCorrectionSender); nil sends none.
+	corrections *LogCorrectionSender
 }
 
-// SetThresholdMonitor wires the engine's threshold monitor: the count
-// handlers notify it, and a re-derived station is re-engaged in it (Resync).
+// SetThresholdMonitor wires the engine's threshold monitor: a counted log page
+// and a pile level notify it, and a re-derived station is re-engaged in it
+// (Resync).
 // Optional; nil notifies nothing.
 func (s *CoreDataService) SetThresholdMonitor(tm ThresholdMonitor) {
 	s.thresholdMonitor = tm
@@ -119,16 +131,17 @@ func (s *CoreDataService) SetFaultWindow(grace, noticeAfter time.Duration) {
 	s.faultGrace, s.faultNoticeAfter = grace, noticeAfter
 }
 
-// SetCellTickEmitter wires a callback invoked for each tick row inserted into
-// cell_part_events. The composition root points it at the engine event bus,
-// which SetupEngineListeners rebroadcasts as the SSE cell-heartbeat. Optional;
-// may be nil. Set before messages are consumed.
+// SetCellTickEmitter wires a callback invoked for each tick that counts a log
+// page stored in Core's copy (emitStoredTicks). The composition root points it
+// at the engine event bus, which
+// SetupEngineListeners rebroadcasts as the SSE cell-heartbeat. Optional; may be
+// nil. Set before messages are consumed.
 func (s *CoreDataService) SetCellTickEmitter(fn func(station string, processID, styleID int64, recordedAt time.Time)) {
 	s.cellTickEmitter = fn
 }
 
-// SetBinCountEmitter wires a callback invoked for each count delta applied to
-// a bin (HandleBinUOPDelta). The composition root points it at the engine
+// SetBinCountEmitter wires a callback invoked for each change a counted log
+// page made to a bin's count (emitCounted). The composition root points it at the engine
 // event bus as EventBinRowChanged, which SetupEngineListeners rebroadcasts as
 // the SSE bin-row. Optional; may be nil. Set before messages are consumed.
 func (s *CoreDataService) SetBinCountEmitter(fn func(binID int64)) {
@@ -137,16 +150,24 @@ func (s *CoreDataService) SetBinCountEmitter(fn func(binID int64)) {
 
 // NewCoreDataService constructs a CoreDataService. It registers no subject:
 // the composition root registers each HandleX method (buildSubjectRouter), so
-// every subject Core handles is listed in cmd/shingocore.
+// every subject Core handles is listed in cmd/shingocore. The manifest service
+// a counted log page clears a cart through pushes its own bins feed
+// (BinsChanged) for each bin the page's caller tells of after the commit
+// (NotifyBinChanged): a clear.
+// PIN: TestHandleLogPage_AClearedCartPushesTheBinsFeed
 func NewCoreDataService(db *store.DB, resp coreDataResponder, announce service.EpochAnnounce) *CoreDataService {
-	return &CoreDataService{
+	manifest := service.NewBinManifestService(db, announce)
+	s := &CoreDataService{
 		db:                 db,
-		inventoryDelta:     service.NewInventoryDeltaService(db, service.NewBinManifestService(db, announce), announce),
+		inventoryDelta:     service.NewInventoryDeltaService(db, manifest),
 		linesideDivergence: service.NewLinesideDivergenceService(db),
 		resp:               resp,
 		feeds:              newFeedState(),
 		bins:               newBinsFeed(),
+		binManifest:        manifest,
 	}
+	manifest.SetBinChangedFunc(func(binID int64) { s.BinsChanged(binID) })
+	return s
 }
 
 // SetPlantTimezone installs the configured plant zone echoed to edges on every
@@ -186,172 +207,49 @@ func (s *CoreDataService) asksFor() []string {
 	return nil
 }
 
-// StartHeartbeatMaintenance creates the cell_part_events partitions for this
-// month and next, then launches the daily pass: partitions ahead, the 90-day
-// partition drop, and the bin_uop_delta roll-up and purge on the same ticker.
+// StartHeartbeatMaintenance launches the daily pass: the bin_uop_delta purge,
+// and the placements' and the station logs' 90-day purges on the same ticker,
+// the log's verdicts, corrections and the carts' declared counts after the
+// log's.
 // Call once at the composition root; the goroutine lives as long as the
 // process.
 func (s *CoreDataService) StartHeartbeatMaintenance() {
-	if err := s.db.EnsureHeartbeatPartitions(clock.Now().UTC()); err != nil {
-		log.Printf("core_handler: ensure heartbeat partitions at boot: %v", err)
-	}
 	go func() {
 		t := time.NewTicker(24 * time.Hour)
 		defer t.Stop()
 		for range t.C {
 			now := clock.Now().UTC()
-			if err := s.db.EnsureHeartbeatPartitions(now); err != nil {
-				log.Printf("core_handler: ensure heartbeat partitions: %v", err)
-			}
-			if dropped, err := s.db.DropOldHeartbeatPartitions(heartbeatRetentionDays, now); err != nil {
-				log.Printf("core_handler: drop old heartbeat partitions: %v", err)
-			} else if dropped > 0 {
-				log.Printf("core_handler: dropped %d expired heartbeat partition(s)", dropped)
-			}
-			// Yesterday's roll-up: complete, still inside the raw window,
-			// and redone by the next pass if this one fails (the upsert is
-			// idempotent per day).
-			if rolled, err := s.db.RollupBinUOPDeltaDay(now.AddDate(0, 0, -1)); err != nil {
-				log.Printf("core_handler: rollup bin_uop_delta_daily: %v", err)
-			} else if rolled > 0 {
-				log.Printf("core_handler: rolled up %d bin_uop_delta_daily row(s) for %s",
-					rolled, now.AddDate(0, 0, -1).UTC().Format("2006-01-02"))
-			}
-			// The raw delta purge: delta rows only, the exceptions ledger and
-			// the daily roll-up being the permanent record
-			// (audit.PurgeOldBinUOPDelta).
+			// The raw delta purge: delta rows only, the exceptions ledger
+			// being the permanent record (audit.PurgeOldBinUOPDelta).
 			if purged, err := s.db.PurgeOldBinUOPDelta(binUOPDeltaRetentionDays, now); err != nil {
 				log.Printf("core_handler: purge old bin_uop_ledger delta rows: %v", err)
 			} else if purged > 0 {
 				log.Printf("core_handler: purged %d expired bin_uop_delta audit row(s)", purged)
 			}
+			if purged, err := s.db.PurgeOldPlacements(placementRetentionDays, now); err != nil {
+				log.Printf("core_handler: purge old placements: %v", err)
+			} else if purged > 0 {
+				log.Printf("core_handler: purged %d expired placement row(s)", purged)
+			}
+			if purged, err := s.db.PurgeOldStationLog(stationLogRetentionDays, now); err != nil {
+				log.Printf("core_handler: purge old station log rows: %v", err)
+			} else if purged > 0 {
+				log.Printf("core_handler: purged %d expired station log row(s)", purged)
+			}
+			// Verdicts and corrections past 90 days. The purge keeps every verdict
+			// a cart's fold counts (TestFold_ACartFoldsTheSameAfterThePurge).
+			if purged, err := s.db.PurgeOldLogVerdicts(stationLogRetentionDays, now); err != nil {
+				log.Printf("core_handler: purge old station log verdicts: %v", err)
+			} else if purged > 0 {
+				log.Printf("core_handler: purged %d expired verdict and correction row(s)", purged)
+			}
+			if purged, err := s.db.PurgeOldDeclarations(stationLogRetentionDays, now); err != nil {
+				log.Printf("core_handler: purge old declarations: %v", err)
+			} else if purged > 0 {
+				log.Printf("core_handler: purged %d expired declaration row(s)", purged)
+			}
 		}
 	}()
-}
-
-// HandleProductionTicks projects one Edge poll pass's ticks (production.ticks)
-// into cell_part_events for the heartbeat dashboards: one multi-row INSERT,
-// synchronously, keyed on (station_uid, edge_snapshot_id, recorded_at), and one
-// cell-tick emit per row inserted. A re-sent page is a no-op; a restored Edge's
-// reused ids carry new timestamps and are new rows. Synchronous because a
-// dropped tick reads as a stop (ComputeStops), which MTBF and Lost count. A page
-// the INSERT refuses is retried row by row (heartbeat.InsertPartEvents), as the
-// Edge has moved past it: each row still refused is logged and counted on
-// edge_registry.tick_rejected (the count history page's tick feed panel). The
-// station is the envelope's; the body names none.
-// PIN: TestProductionTicks_BatchProjectsSynchronously, TestProductionTicks_BadRowDoesNotSinkThePage,
-// TestProductionTick_ReusedIDAfterRestore
-func (s *CoreDataService) HandleProductionTicks(env *protocol.Envelope, p *protocol.ProductionTicks) {
-	station := env.Src.Station
-	events := make([]heartbeat.PartEvent, len(p.Ticks))
-	for i, t := range p.Ticks {
-		events[i] = heartbeat.PartEvent{
-			StationUID:     station,
-			RecordedAt:     t.RecordedAt,
-			EdgeSnapshotID: t.EdgeSnapshotID,
-			CountValue:     t.CountValue,
-			Delta:          t.Delta,
-			Anomaly:        t.Anomaly,
-			ProcessID:      t.ProcessID,
-			StyleID:        t.StyleID,
-		}
-	}
-	s.projectTicks(station, events)
-}
-
-// projectTicks inserts and emits for the rows that were new.
-func (s *CoreDataService) projectTicks(station string, events []heartbeat.PartEvent) {
-	if len(events) == 0 {
-		return
-	}
-	inserted, rejected := s.db.InsertCellPartEvents(events)
-	for _, r := range rejected {
-		log.Printf("core_handler: production tick rejected station=%s edge_snapshot_id=%d recorded_at=%s: %v",
-			station, r.Event.EdgeSnapshotID, r.Event.RecordedAt.UTC().Format(time.RFC3339Nano), r.Err)
-	}
-	if len(rejected) > 0 {
-		if err := s.db.AddTickRejected(station, len(rejected)); err != nil {
-			log.Printf("core_handler: count %d rejected production tick(s) station=%s: %v", len(rejected), station, err)
-		}
-	}
-	if replays := len(events) - len(inserted) - len(rejected); replays > 0 {
-		s.resp.dbg("production ticks station=%s: %d new, %d already projected", station, len(inserted), replays)
-	}
-	if s.cellTickEmitter == nil {
-		return
-	}
-	for _, e := range inserted {
-		s.cellTickEmitter(e.StationUID, e.ProcessID, e.StyleID, e.RecordedAt)
-	}
-}
-
-// HandleBinUOPDelta routes a count message from the envelope's station to the
-// InventoryDeltaService, which applies it to bins.uop_remaining. Errors go to
-// the log (the Edge sends these from its outbox and gets no reply), and the
-// applier records a payload mismatch and a stale generation as exceptions. A
-// skip (uop.ErrInventoryDeltaSkipped, which lists its kinds) is debug-logged
-// with the applier's reason. There is no reconciler: Core's count reaches the
-// Edge only through declarations (docs/uop-architecture.md, "Operational
-// characteristics").
-func (s *CoreDataService) HandleBinUOPDelta(env *protocol.Envelope, d *protocol.BinUOPDelta) {
-	station := env.Src.Station
-	if err := s.inventoryDelta.ApplyBinUOPDelta(station, d); err != nil {
-		if errors.Is(err, service.ErrInventoryDeltaSkipped) {
-			s.resp.dbg("bin_uop_delta skipped station=%s bin=%d seq=%d epoch=%d: %v",
-				station, d.BinID, d.SequenceID, d.Epoch, err)
-			return
-		}
-		log.Printf("core_handler: apply BinUOPDelta station=%s bin=%d seq=%d delta=%d reason=%s: %v",
-			station, d.BinID, d.SequenceID, d.Delta, d.Reason, err)
-		return
-	}
-	s.resp.dbg("bin_uop_delta applied station=%s bin=%d seq=%d wire_delta=%d net=%s reason=%s",
-		station, d.BinID, d.SequenceID, d.Delta, netString(d.Net), d.Reason)
-	if s.binCountEmitter != nil {
-		s.binCountEmitter(d.BinID)
-	}
-
-	// Notify the UOP-threshold monitor, which hands the check off the reader:
-	// it re-reads the payload's authoritative total (the just-applied write
-	// included) a moment later and checks its thresholds.
-	if s.thresholdMonitor != nil && d.PayloadCode != "" {
-		s.thresholdMonitor.OnBinUOPDelta(d.PayloadCode, d.Delta)
-	}
-
-	// A debug line for a delta that is production (isProductionReason). The
-	// production history is bin_uop_ledger and its daily roll-up.
-	if isProductionReason(d.Reason) && d.PayloadCode != "" && d.Delta != 0 {
-		qty := int64(d.Delta)
-		if qty < 0 {
-			qty = -qty
-		}
-		s.resp.dbg("production via bin_uop_delta: payload=%s station=%s qty=%d reason=%s",
-			d.PayloadCode, station, qty, d.Reason)
-	}
-}
-
-// netString renders a count message's running net for a log line: "none" for
-// a message from an Edge that does not send one.
-func netString(net *int64) string {
-	if net == nil {
-		return "none"
-	}
-	return strconv.FormatInt(*net, 10)
-}
-
-// isProductionReason reports whether a bin_uop_delta reason is production, for
-// HandleBinUOPDelta's debug line: produce_tick (a part is made), and
-// consume_tick and its A/B-cycling variant ab_fallthrough (a sub drawn down as
-// it goes into a downstream assembly). capture_reduction (a pull to lineside
-// on release) and operator_correction (a count fix) move or correct material
-// and are not production.
-func isProductionReason(reason protocol.BinUOPDeltaReason) bool {
-	switch reason {
-	case protocol.ReasonProduceTick, protocol.ReasonConsumeTick, protocol.ReasonABFallthrough:
-		return true
-	default:
-		return false
-	}
 }
 
 // HandleLinesideBucketLevel routes a lineside pile level to the
@@ -451,7 +349,7 @@ func (s *CoreDataService) HandleEdgeRegister(env *protocol.Envelope, p *protocol
 			" — enroll the second edge as its own station on Core and put ITS station_uid in that Pi's shingoedge.yaml"
 	}
 	s.resp.replyData(env, protocol.SubjectEdgeRegistered,
-		&protocol.EdgeRegistered{StationID: uid, Message: msg, EphemeralTopic: s.ephemeralTopicName()})
+		&protocol.EdgeRegistered{Message: msg, EphemeralTopic: s.ephemeralTopicName()})
 	s.resp.dbg("reply published: subject=edge.registered station=%s", uid)
 
 	// Idempotent, and it logs its own outcome, a failure included. Its change
@@ -497,9 +395,10 @@ func edgeCellsOf(catalog []protocol.CellCatalogEntry) []store.EdgeCell {
 	return cells
 }
 
-// HandleEdgeHeartbeat marks the envelope's station alive (the body names none)
-// and acks it with the feeds and the owned map. It creates no row: from a uid
-// Core holds no row for it sends edge.register_request instead.
+// HandleEdgeHeartbeat marks the envelope's station alive (the body names none),
+// acks it with the feeds, the owned map and the log's answer (answerLog), and
+// after an answered log sends the corrections due (sendLogCorrections); it
+// adds no registry row: an unknown uid is sent edge.register_request instead.
 // PIN: TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing,
 // TestHandleEdgeRegister_ANewEdgeIsIntroducedAndThenKnown
 //
@@ -516,13 +415,18 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 		ms := env.Timestamp.Sub(clock.Now()).Milliseconds()
 		clockOffsetMS = &ms
 	}
-	displayName, found, err := s.db.UpdateHeartbeat(station, p.Timezone,
-		store.TickLag{Pending: p.TickPending, OldestUnsentAgeMS: p.TickOldestUnsentAgeMS}, clockOffsetMS)
+	// The log's answer first: the registry write records it beside the head.
+	logAnswer, logBeat := s.answerLog(station, p.Log)
+	displayName, found, err := s.db.UpdateHeartbeat(station, p.Timezone, clockOffsetMS, p.PlacedSeqHigh, logBeat)
 	if err != nil {
 		// Acked anyway: withheld, every Edge would read a database fault as an
 		// outage and run its gap reconcile. The feeds answer only what could
 		// be read, and no register request goes out on a row not checked.
 		log.Printf("core_handler: update heartbeat for %s: %v — acking without the registry write", station, err)
+	}
+
+	if p.PlacedSeqHigh > 0 {
+		s.catchUpPlacementSeq(station, p.PlacedSeqHigh)
 	}
 
 	// Feeds: Core's digest for every key the heartbeat named that Core could
@@ -544,7 +448,6 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 	}
 	s.resp.replyData(env, protocol.SubjectEdgeHeartbeatAck,
 		&protocol.EdgeHeartbeatAck{
-			StationID:   station,
 			ServerTS:    clock.Now().UTC(),
 			Timezone:    s.plantTimezone,
 			DisplayName: name,
@@ -554,12 +457,35 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 			// Core's verified topic, afresh on every ack: absent, the Edge
 			// closes its ephemeral reader and writer (protocol/ephemeral.go).
 			EphemeralTopic: s.ephemeralTopicName(),
+			Log:            logAnswer,
 		})
 
 	if err == nil && !found {
 		log.Printf("core_handler: heartbeat from unenrolled station %s, requesting registration", station)
 		s.resp.sendData(protocol.SubjectEdgeRegisterRequest, station,
 			&protocol.EdgeRegisterRequest{Reason: "station not enrolled"})
+	}
+	// The sweep of the station's log corrections, after the ack: one a page's
+	// send left due goes on the next beat whose log Core answered.
+	if logAnswer != nil {
+		s.sendLogCorrections(station)
+	}
+}
+
+// catchUpPlacementSeq moves the placement sequence up to high, the highest
+// stamp station's seats were told, when the sequence is behind it, and says
+// so: the sequence only falls behind a stamp it issued when Core was restored
+// from a backup, and until it catches up every landing at a seat holding a
+// newer stamp is refused. One statement per heartbeat that names a stamp.
+// PIN: TestHeartbeat_AStampPastTheSequenceMovesItUp
+func (s *CoreDataService) catchUpPlacementSeq(station string, high int64) {
+	from, moved, err := s.db.CatchUpPlacementSeq(high)
+	switch {
+	case err != nil:
+		log.Printf("core_handler: catch the placement sequence up to %s's stamp %d: %v", station, high, err)
+	case moved:
+		log.Printf("core_handler: station %s holds placement stamp %d, past this Core's sequence at %d — "+
+			"moved the sequence up to it (a Core restored from a backup?)", station, high, from)
 	}
 }
 
@@ -707,7 +633,9 @@ func (s *CoreDataService) HandlePlantClaims(env *protocol.Envelope, report *prot
 		return
 	}
 	previous := replaced.PreviousStation
-	s.recordClaimsReport(env, report)
+	if s.recordClaimsReport(env, report, refusedNodes(report.ProcessID, station, replaced.Refused)) && station != "" {
+		s.FeedsChanged([]string{station}) // its node list names the holder of each refused node
+	}
 	if replaced.ClaimedNodesMoved {
 		s.claimedNodesMoved(station, previous)
 	}

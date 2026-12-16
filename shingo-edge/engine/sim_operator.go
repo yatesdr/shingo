@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strconv"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 	"time"
 
@@ -44,6 +45,9 @@ type simOperator struct {
 	pending    map[int64]bool // nodes with a LOAD/CLEAR scheduled/in-flight (idempotence)
 	releasing  map[int64]bool // orders with a swap-ready release scheduled/in-flight
 	confirming map[int64]bool // delivered swap legs with a confirm scheduled/in-flight
+	// pressed is the station wait each leg's RELEASE went out for, kept only
+	// with release_once (notePressed, pressedAtThisWait). Made on first use.
+	pressed map[int64]pressedWait
 
 	// changeovers are the scheduled changeovers (sim_changeover.go), counted
 	// from startedAt on the sim clock. Read and written by the reconcile
@@ -710,6 +714,21 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 	if o, err := op.e.db.GetOrder(orderID); err == nil && o.LaneHeld {
 		return
 	}
+	// WHAT THE SCREEN OFFERS: a leg's RELEASE while it stands staged with no
+	// release out for its wait (isStationReleasable in operator-modal.js). A
+	// staged sibling is pressed on its own trigger. With release_once, a leg
+	// pressed at this wait already is not pressed again.
+	// PIN: TestSimOperator_PressesOnlyALegTheScreenOffers, TestSimOperator_ReleaseOncePressesARolledBackReleaseOnce
+	if o, err := op.e.db.GetOrder(orderID); err == nil {
+		if o.Status != protocol.StatusStaged || o.ReleaseSent {
+			op.e.debugFn("[sim] operator leaves order %d: the screen offers no RELEASE for it (%s, release sent %v)",
+				orderID, o.Status, o.ReleaseSent)
+			return
+		}
+		if op.pressedAtThisWait(o) {
+			return
+		}
+	}
 	// A same-part swap waits for its bin to be done; the sweep looks again.
 	// PIN: TestSimOperator_ReleasesASamePartSwapWhenTheBinIsDone
 	if o, err := op.e.db.GetOrder(orderID); whenDone && err == nil && o.ProcessNodeID != nil {
@@ -719,17 +738,19 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 		}
 	}
 	// THE TILE'S CHANGEOVER RELEASE, where the screen shows one: RELEASE:
-	// TOOLING DONE or RELEASE: READY, through the changeover's release door.
+	// TOOLING DONE or RELEASE: READY, through the changeover's release door,
+	// sending what its offer takes.
 	if o, err := op.e.db.GetOrder(orderID); err == nil && o.ProcessNodeID != nil {
 		if node, nerr := op.e.db.GetProcessNode(*o.ProcessNodeID); nerr == nil && node != nil {
-			if purpose := op.changeoverReleasePurpose(node); purpose != "" {
-				disp, _ := op.consumeDisposition(node.ID)
+			if purpose, offer, ok := op.changeoverRelease(node.ID); ok {
+				disp, _ := op.consumeDisposition(node.ID, offer)
 				disp.CalledBy = "sim-operator"
 				if _, err := op.e.ReleaseChangeoverWaitFor(node.ProcessID, node.ID, purpose, disp); err != nil {
 					op.e.debugFn("[sim] operator changeover release (%s) at node %d rejected: %v", purpose, node.ID, err)
 					return
 				}
 				op.e.logFn("[sim] operator changeover release (%s) at node %s (order %d)", purpose, node.CoreNodeName, orderID)
+				op.notePressed(orderID)
 				return
 			}
 		}
@@ -750,7 +771,12 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 			op.releaseAsPair(orderID)
 			return
 		}
-		if d, ok := op.consumeDisposition(*order.ProcessNodeID); ok {
+		offer, read := op.releaseOffer(*order.ProcessNodeID, strconv.FormatInt(orderID, 10))
+		if !read {
+			op.e.debugFn("[sim] operator leaves order %d staged: its release's offer is unread", orderID)
+			return
+		}
+		if d, ok := op.consumeDisposition(*order.ProcessNodeID, offer); ok {
 			disp = d
 		}
 	}
@@ -760,12 +786,77 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 		return
 	}
 	op.e.logFn("[sim] operator auto-release order %d (swap-ready)", orderID)
+	op.notePressed(orderID)
+}
+
+// pressedWait is the station wait a leg's RELEASE went out for, and whether
+// the operator has said it will not press there again.
+type pressedWait struct {
+	wait int
+	told bool
+}
+
+// pressedAtThisWait reports whether, with release_once, the operator pressed
+// RELEASE for this leg at the station wait it stands at, and logs that once. A
+// leg with no numbered wait (an older Core's) is never held back.
+func (op *simOperator) pressedAtThisWait(o *storeorders.Order) bool {
+	if !op.ops.ReleaseOnce || o.StationWait == nil {
+		return false
+	}
+	op.mu.Lock()
+	p, ok := op.pressed[o.ID]
+	held := ok && p.wait == *o.StationWait
+	tell := held && !p.told
+	if tell {
+		p.told = true
+		op.pressed[o.ID] = p
+	}
+	op.mu.Unlock()
+	if tell {
+		op.e.logFn("[sim] operator does not press order %d again at station wait %d (release_once)", o.ID, *o.StationWait)
+	}
+	return held
+}
+
+// notePressed records, with release_once, the station wait of each leg a
+// press just released: every leg at the order's node that reads released from
+// its wait (a pair's press covers both), or the order alone with no node.
+func (op *simOperator) notePressed(orderID int64) {
+	if !op.ops.ReleaseOnce {
+		return
+	}
+	o, err := op.e.db.GetOrder(orderID)
+	if err != nil || o == nil {
+		op.e.debugFn("[sim] operator: order %d unread after its press (release_once): %v", orderID, err)
+		return
+	}
+	legs := []storeorders.Order{*o}
+	if o.ProcessNodeID != nil {
+		if legs, err = op.e.db.ListActiveOrdersByProcessNode(*o.ProcessNodeID); err != nil {
+			op.e.debugFn("[sim] operator: node %d's legs unread after its press (release_once): %v", *o.ProcessNodeID, err)
+			return
+		}
+	}
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	if op.pressed == nil {
+		op.pressed = map[int64]pressedWait{}
+	}
+	for _, l := range legs {
+		if l.StationWait == nil || !release.ReleasedFromWait(l.Status, l.StationWait, l.ReleaseIntent) {
+			continue
+		}
+		if p, ok := op.pressed[l.ID]; !ok || p.wait != *l.StationWait {
+			op.pressed[l.ID] = pressedWait{wait: *l.StationWait}
+		}
+	}
 }
 
 // consumeDisposition returns the disposition a person would declare for the
-// carrier leaving a consume node, and whether the node is one. Both release
-// paths ask it: Core settles a count only at release, and a blank disposition
-// leaves the carrier labelled, so it never reads as an empty again.
+// carrier leaving a consume node on a release offering offer (the station's,
+// service.ReleaseOffers), and whether the node is one. Every release path
+// asks it: Core settles a count only at release, and a blank disposition
+// leaves the carrier labelled. A release taking no count gets none.
 // Scar: edge-engine-sim-consume-disposition-unshared
 //
 //	tracked <= 0  -> RELEASE UNDERPACK. The carrier is empty; the tracked count
@@ -776,19 +867,22 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 //	0 < tracked <= the pull (LinesidePullPercent of the pack, rounded up)
 //	              -> CAPTURE LINESIDE. The operator pulls the last parts into the
 //	                 lineside bucket and releases the bin empty; the weld runs on
-//	                 the bucket through the exchange (SimMachineReady). Not on a
-//	                 node that is changing over: that cart goes back with its
-//	                 parts (release gate G9), so it takes the next arm.
+//	                 the bucket through the exchange (SimMachineReady). Only
+//	                 where the offer has PULL PARTS (a changeover's has none:
+//	                 release gate G9), else it takes the next arm.
 //	tracked >  the pull -> SEND PARTIAL BACK. Stock is left; the bin returns to the pool
 //	                 with its count and manifest intact, which is what makes it
 //	                 re-sourceable oldest-first.
 //
 // Produce is not handled here: the per-leg path's produce branch skips the
 // manifest sync, and sequential produce nodes stay per leg.
-func (op *simOperator) consumeDisposition(nodeID int64) (ReleaseDisposition, bool) {
+func (op *simOperator) consumeDisposition(nodeID int64, offer release.Offer) (ReleaseDisposition, bool) {
 	node, _, claim, err := loadActiveNode(op.e.db, nodeID)
 	if err != nil || claim == nil || claim.Role != protocol.ClaimRoleConsume {
 		return ReleaseDisposition{}, false
+	}
+	if !offer.TakesCount() {
+		return ReleaseDisposition{CalledBy: "sim-operator"}, true
 	}
 	disp := ReleaseDisposition{CalledBy: "sim-operator", Mode: DispositionSendPartialBack}
 	// AN ORACLE READ: the parts a person counts in the bin in front of them,
@@ -799,7 +893,7 @@ func (op *simOperator) consumeDisposition(nodeID int64) (ReleaseDisposition, boo
 	switch {
 	case ferr == nil && b.Occupied && b.UOPRemaining <= 0:
 		disp.Mode = DispositionReleaseUnderpack
-	case ferr == nil && b.Occupied && b.PayloadCode != "" && !op.changingOver(node) &&
+	case ferr == nil && b.Occupied && b.PayloadCode != "" && offer.Pull &&
 		b.UOPRemaining <= op.linesidePullAt(b.PayloadCode, claim.UOPCapacity):
 		// The floor's pull: the last few parts go into the lineside bucket and
 		// the bin is released empty, so the weld runs on the bucket through the
@@ -844,10 +938,11 @@ func (op *simOperator) linesidePullAt(payload string, claimCap int) int {
 // leg, so the sim covers what only the pair path owns: the lift hold on a
 // placing leg while its sibling is still coming, the press paperwork, the
 // intent a held leg carries, and the disposition split (the evac leg gets the
-// operator's choice, the supply leg a bare one). A produce node declares
-// capture_lineside, so the U1 side-cycle trigger can fire; a station's produce
-// RELEASE is a bare body (releasedFullBody in operator-release.js), so a sim
-// run sees full-ins at the unloaders that a plant's releases do not order.
+// operator's choice, the supply leg a bare one), as the pair's offer allows
+// it. A produce node declares capture_lineside, so the U1 side-cycle trigger
+// can fire; a station's produce RELEASE is a bare body (releaseBody in
+// operator-release.js), so a sim run sees full-ins at the unloaders that a
+// plant's releases do not order.
 func (op *simOperator) releaseAsPair(orderID int64) {
 	order, err := op.e.db.GetOrder(orderID)
 	if err != nil || order == nil || order.ProcessNodeID == nil {
@@ -855,7 +950,22 @@ func (op *simOperator) releaseAsPair(orderID int64) {
 		return
 	}
 	nodeID := *order.ProcessNodeID
-	disp, isConsume := op.consumeDisposition(nodeID)
+	// WHAT THE SCREEN OFFERS, for the pair: its one RELEASE shows on the tile's
+	// swap_ready (operator-modal.js), not on any staged leg. A two_robot pair's
+	// supply parked first waits for the evac; that leg's staging asks again.
+	// PIN: TestSimOperator_PressesAPairOnlyOnSwapReady
+	ready, err := op.e.stationService.NodeSwapReady(nodeID)
+	if err != nil || !ready {
+		op.e.debugFn("[sim] operator leaves node %d's pair: the screen offers no pair RELEASE (order %d; swap_ready %v, %v)",
+			nodeID, orderID, ready, err)
+		return
+	}
+	offer, read := op.releaseOffer(nodeID, "pair")
+	if !read {
+		op.e.debugFn("[sim] operator pair-release: node %d's pair offer is unread; the sweep looks again", nodeID)
+		return
+	}
+	disp, isConsume := op.consumeDisposition(nodeID, offer)
 	if !isConsume {
 		disp = ReleaseDisposition{CalledBy: "sim-operator"}
 		if _, _, claim, lerr := loadActiveNode(op.e.db, nodeID); lerr == nil && claim != nil &&
@@ -876,6 +986,7 @@ func (op *simOperator) releaseAsPair(orderID int64) {
 		return
 	}
 	op.e.logFn("[sim] operator pair-release node %d (order %d was swap-ready)", nodeID, orderID)
+	op.notePressed(orderID)
 }
 
 // classifyFromClaim inspects the node's active claim and returns the

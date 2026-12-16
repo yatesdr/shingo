@@ -46,7 +46,7 @@ func bucketLevel(node, payload string, qty, drained int, seq int64) *protocol.Li
 
 func applyBucket(t *testing.T, w *rateWorld, level *protocol.LinesideBucketLevel) {
 	t.Helper()
-	svc := service.NewInventoryDeltaService(w.sdb, service.NewBinManifestService(w.sdb, service.EpochAnnounce{}), service.EpochAnnounce{})
+	svc := service.NewInventoryDeltaService(w.sdb, service.NewBinManifestService(w.sdb, service.EpochAnnounce{}))
 	testutil.MustNoErr(t, svc.ApplyLinesideBucketLevel("ALN_RATE", level), "apply bucket level")
 }
 

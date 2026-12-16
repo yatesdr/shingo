@@ -3,136 +3,25 @@
 package dispatch
 
 import (
+	"strconv"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
-	"shingocore/store"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
 
-// TestSelfHandoff_ACoordinatedDemandKeepsItsOwnCorridorAsOutbound names
-// handOffDugLane's converting arm: a coordinated demand sent and standing at
-// the lane's mark that finishes excavating its own lane keeps it as an outbound
-// row, excluding a drop into the lane while the uncovered bin stands at an open
-// mouth. A demand not yet sent keeps no corridor: its dig soft-reserved the
-// uncovered bin at birth, which both burial guards read (the second sub-test).
+// TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting: a holder that
+// dispatched and lifted its bin before the release evaluates lets go of the
+// lane, as nothing of its dig and no bin it is coming for is left in it. No dig
+// row is converted (TestCensus_NoOrderTheFleetHasIsStillAPlan).
 //
-// MUTATION: make handOffDugLane return false unconditionally; the first
-// sub-test reports the lane holding nothing.
-//
-// Scar: the arm was once listed for deletion as a no-op, yet this mutation
-// failed four tests, two of them end-to-end tests named for something else
-// (TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan,
-// TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup).
-func TestSelfHandoff_ACoordinatedDemandKeepsItsOwnCorridorAsOutbound(t *testing.T) {
-	t.Parallel()
-
-	t.Run("gate-staged: the dig row becomes the picker's own outbound hold", func(t *testing.T) {
-		t.Parallel()
-		db := testDBShared(t)
-		d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-		lane, _, w, _, _ := clearLaneFixture(t, db, "SELFHO")
-
-		demand := gateStagedPicker(t, db, "selfho-demand", lane.ID, w[2].Name)
-		if !d.laneLock.TryLock(lane.ID, demand.ID) {
-			t.Fatal("the demand could not take the lane it is about to excavate")
-		}
-
-		if handed := d.handOffDugLane(demand, lane.ID); !handed {
-			t.Fatalf("demand %d finished its own excavation of %s and handOffDugLane said it had "+
-				"nothing to hand over. The caller reads that as 'the lane is mine to release', and "+
-				"releasing it opens the corridor with the uncovered bin standing at the mouth — the "+
-				"naked-target re-burial window this arm exists to close.", demand.ID, lane.Name)
-		}
-
-		holders, err := reservations.ActiveMouthRows(db.DB, lane.ID)
-		testutil.MustNoErr(t, err, "read the lane's holders")
-		if len(holders) != 1 || holders[0].OrderID != demand.ID ||
-			holders[0].Mode != reservations.ModeOutbound {
-			t.Fatalf("lane %s holds %+v, want ONE OUTBOUND row for the demand %d itself. Outbound is "+
-				"the mode because what must be excluded is a DROP into this lane; it also makes the "+
-				"demand's own dispatch idempotent, since AcquireLanes asks for outbound and finds "+
-				"this row.", lane.Name, holders, demand.ID)
-		}
-	})
-
-	t.Run("pending: the lane is released and the soft hold covers the bin", func(t *testing.T) {
-		t.Parallel()
-		db := testDBShared(t)
-		d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-		lane, _, w, _, bp := clearLaneFixture(t, db, "SELFHS")
-
-		demand := testdb.CreateOrder(t, db, func(o *orders.Order) {
-			o.EdgeUUID = "selfhs-demand"
-			o.Coordinated = true
-		})
-		// What the dig's birth leaves behind: a leg under the demand, and the
-		// demand's pending row on the bin the dig uncovered (digLaneTake.aim).
-		testdb.CreateOrder(t, db, func(o *orders.Order) {
-			o.EdgeUUID = "selfhs-leg"
-			o.ParentOrderID = &demand.ID
-			o.Status = StatusConfirmed
-		})
-		target := createTestBinAtNode(t, db, bp.Code, w[2].ID, "BIN-SELFHS-TGT")
-		if !d.laneLock.TryLock(lane.ID, demand.ID) {
-			t.Fatal("the demand could not take the lane it is about to excavate")
-		}
-		testutil.MustNoErr(t, reservations.Acquire(db.DB, demand.ID, demand.ID, target.ID, "reserveForDispatch"),
-			"the dig's soft hold on its target")
-
-		if handed := d.handOffDugLane(demand, lane.ID); handed {
-			t.Fatalf("demand %d has not been sent and handOffDugLane kept lane %s as its hold — a "+
-				"hold at rest; its soft hold on the bin is what covers the window", demand.ID, lane.Name)
-		}
-		d.maybeReleaseDigOnLastBlockerOut(lane.ID)
-		holders, err := reservations.ActiveMouthRows(db.DB, lane.ID)
-		testutil.MustNoErr(t, err, "read the lane's holders")
-		if len(holders) != 0 {
-			t.Fatalf("lane %s holds %+v after the release evaluated, want nothing", lane.Name, holders)
-		}
-		requireSoftHoldCovers(t, db, demand.ID, w[2].ID)
-	})
-
-	t.Run("plain: a demand whose fetch was its own leg has nothing standing", func(t *testing.T) {
-		t.Parallel()
-		db := testDBShared(t)
-		d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-		lane, _, _, _, _ := clearLaneFixture(t, db, "SELFHOP")
-
-		demand := testdb.CreateOrder(t, db, func(o *orders.Order) {
-			o.EdgeUUID = "selfhop-demand"
-			o.Coordinated = false
-		})
-		if !d.laneLock.TryLock(lane.ID, demand.ID) {
-			t.Fatal("the demand could not take the lane")
-		}
-
-		if handed := d.handOffDugLane(demand, lane.ID); handed {
-			t.Fatalf("a PLAIN demand kept the corridor on lane %s. Its fetch is one of its own legs — "+
-				"the bin leaves the lane inside the compound — so nothing is left standing at the "+
-				"mouth to protect, and holding here is a lane shut with nothing running in it.",
-				lane.Name)
-		}
-	})
-}
-
-// TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting: a demand that
-// dispatched and lifted its bin before the release evaluates is released, not
-// converted. legStillNeedsLane is claim-keyed and returns false both for a
-// naked target (not dispatched, no claim yet: must hold) and for a collected
-// one (lifted: nothing at the mouth), so handOffDugLane keys on dispatch state
-// (swapLegCommittedToFleet, or faulted). A demand dispatching between the
-// status read and the conversion is converted; the per-block handoff at its
-// pickup (ReleaseLaneHandoff) reaps that row unless the lift also lands in
-// that window.
-//
-// Scar: on the houseserver the conversion fired with the holder in_transit and
-// pinned a lane for its whole drive; on the collision draw a swap sibling that
-// had to deliver into the held lane waited on it, each on the other, with
-// nothing in the corridor.
+// Scar: on the houseserver a conversion of the dig row fired with the holder
+// in_transit and pinned a lane for its whole drive; on the collision draw a
+// swap sibling that had to deliver into the held lane waited on it, each on
+// the other, with nothing in the corridor.
 func TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting(t *testing.T) {
 	t.Parallel()
 
@@ -149,7 +38,7 @@ func TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting(t *testing.T) {
 		// it. A bin set down again is seen by legStillNeedsLane first.
 		{"faulted", StatusFaulted},
 	} {
-		t.Run(tc.name+": the corridor is released, not converted", func(t *testing.T) {
+		t.Run(tc.name+": the corridor is released", func(t *testing.T) {
 			t.Parallel()
 			db := testDBShared(t)
 			d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
@@ -167,16 +56,6 @@ func TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting(t *testing.T) {
 				t.Fatal("the demand could not take the lane it excavated")
 			}
 
-			if handed := d.handOffDugLane(demand, lane.ID); handed {
-				t.Fatalf("demand %d is %s — it has already collected and its bin is out of lane %s — "+
-					"yet handOffDugLane kept the corridor as its own outbound hold. There is no naked "+
-					"target left to protect: the row now pins an empty corridor for the whole transport "+
-					"leg, and forever when the holder cannot terminate.", demand.ID, tc.status, lane.Name)
-			}
-
-			// AND THE LANE ENDS HELD BY NOBODY. handOffDugLane only reports; the
-			// caller's release arm is what acts on the report, so the end state is
-			// the claim that matters to the plant.
 			d.maybeReleaseDigOnLastBlockerOut(lane.ID)
 			holders, err := reservations.ActiveMouthRows(db.DB, lane.ID)
 			testutil.MustNoErr(t, err, "read the lane's holders")
@@ -191,14 +70,15 @@ func TestSelfHandoff_ACollectedDemandReleasesInsteadOfConverting(t *testing.T) {
 }
 
 // TestSelfHandoff_AHolderMovingWithinTheLaneKeepsIt: an order that picks from a
-// lane and sets its bin down again in the same lane (the operator bin-move
-// door's two-step shape) needs the corridor throughout, though between lift and
-// drop its bin is in the gripper and legStillNeedsLane sees nothing; its
-// DeliveryNode names the lane. The holder is in_transit, so the dispatch-state
-// release would free the lane; the caller asks holderStillOwesTheLane first and
-// returns before it. This drives the caller, so reordering the walk or its
-// questions fails here. A plan that leaves a lane and revisits it is refused at
-// plan time (TestLaneGate_ResolveHoldsRefusesAPlanThatRevisitsALaneItLeaves).
+// lane and sets the bin down again in it needs the corridor while the bin is in
+// the gripper, where legStillNeedsLane sees nothing; holderStillOwesTheLane
+// reads its plan. Both rows such an order holds are kept: a self-dug lane's
+// dig row (the release walk) and the shared source row (sweepSourceRows),
+// which keeps a dig out while its robot carries the bin inside. A plan that
+// revisits a lane it left is refused at plan time
+// (TestLaneGate_ResolveHoldsRefusesAPlanThatRevisitsALaneItLeaves).
+// MUTATION: drop the holderStillOwesTheLane question from ownerStillWorksLane;
+// both rows go.
 func TestSelfHandoff_AHolderMovingWithinTheLaneKeepsIt(t *testing.T) {
 	t.Parallel()
 
@@ -217,78 +97,80 @@ func TestSelfHandoff_AHolderMovingWithinTheLaneKeepsIt(t *testing.T) {
 			`{"action":"dropoff","node":"` + wallSlots[2].Name + `"}]`
 		o.DeliveryNode = wallSlots[2].Name
 	})
+	keptBy := func(what string) {
+		t.Helper()
+		holders, err := reservations.ActiveMouthRows(db.DB, lane.ID)
+		testutil.MustNoErr(t, err, "read the lane's holders")
+		if len(holders) != 1 || holders[0].OrderID != demand.ID {
+			t.Fatalf("lane %s holds %+v after %s, want demand %d's own row kept. It lifted a bin at %s "+
+				"and is carrying it to %s IN THIS LANE — the corridor is owed a drop, and the only thing "+
+				"that knows is its plan, asked BEFORE gate 3 gets to release a committed holder. If this "+
+				"fails, check that ordering first.",
+				lane.Name, holders, what, demand.ID, wallSlots[0].Name, wallSlots[2].Name)
+		}
+	}
+
+	// The dig row of a move that dug its own lane open.
 	if !d.laneLock.TryLock(lane.ID, demand.ID) {
 		t.Fatal("the demand could not take the lane it is moving a bin within")
+	}
+	d.maybeReleaseDigOnLastBlockerOut(lane.ID)
+	keptBy("a release pass")
+
+	// The shared source row every in-lane move takes.
+	d.laneLock.Unlock(lane.ID, demand.ID)
+	testutil.MustNoErr(t, reservations.AcquireLanesFor(db.DB, demand.ID, reservations.ModeOutbound,
+		reservations.Anyone, nil, laneGateReservedBy, lane.ID), "the move's source row")
+	d.sweepSourceRows()
+	keptBy("the floor's sweep of source rows")
+}
+
+// TestSelfHandoff_ARelayHolderKeepsItsDugLaneUntilItsDrop: a holder parked at
+// its mark whose drop into the dug lane is an interior step (a relay: it sets
+// its bin down in the lane, picks it up again and ends at the line) owes the
+// lane that drop, though its DeliveryNode is the line and no bin of its is in
+// the lane yet. The last blocker's exit must keep its row; a holder check that
+// reads DeliveryNode opens the lane in front of the holder's own drop.
+func TestSelfHandoff_ARelayHolderKeepsItsDugLaneUntilItsDrop(t *testing.T) {
+	t.Parallel()
+
+	db := testDBShared(t)
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+	lane, _, wallSlots, parkSlots, _ := clearLaneFixture(t, db, "SELFRL")
+	line := lineNode(t, db, "SELFRL-LINE")
+
+	holder := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID = "selfrl-holder"
+		o.Status = StatusStaged // parked at its mark: every step after the wait is owed
+		o.StepsJSON = `[{"action":"pickup","node":"` + parkSlots[0].Name + `"},` +
+			`{"action":"wait","node":"SELFRL-MARK","wait_kind":"lane","wait_lane":` +
+			strconv.FormatInt(lane.ID, 10) + `},` +
+			`{"action":"dropoff","node":"` + wallSlots[0].Name + `"},` +
+			`{"action":"pickup","node":"` + wallSlots[0].Name + `"},` +
+			`{"action":"dropoff","node":"` + line.Name + `"}]`
+		o.DeliveryNode = line.Name
+	})
+	if !d.laneLock.TryLock(lane.ID, holder.ID) {
+		t.Fatal("the holder could not take the lane it dug")
 	}
 
 	d.maybeReleaseDigOnLastBlockerOut(lane.ID)
 
 	holders, err := reservations.ActiveMouthRows(db.DB, lane.ID)
 	testutil.MustNoErr(t, err, "read the lane's holders")
-	if len(holders) != 1 || holders[0].OrderID != demand.ID {
-		t.Fatalf("lane %s holds %+v after a release pass, want demand %d's own row kept. It lifted a "+
-			"bin at %s and is carrying it to %s IN THIS LANE — the corridor is owed a drop, and the "+
-			"only thing that knows is DeliveryNode, asked BEFORE gate 3 gets to release a committed "+
-			"holder. If this fails, check that ordering first.",
-			lane.Name, holders, demand.ID, wallSlots[0].Name, wallSlots[2].Name)
-	}
-}
-
-// TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated:
-// maybeReleaseDigOnLastBlockerOut runs outside the lane evaluator's mutex
-// (waking a lane from inside it self-deadlocks), so two blocker-out events can
-// both walk; only the conversion is serialized (HandOffLaneToPicker's advisory
-// lock). The second arrival finds no dig row and reports the lane handed, so
-// its caller does not release: LaneLock.Unlock's ReleaseLane is mode-blind and
-// would delete the outbound row the first arrival created. The calls are
-// ordered rather than raced, as the advisory lock orders them.
-func TestSelfHandoff_ASecondReleaseKeepsTheRowTheFirstOneCreated(t *testing.T) {
-	t.Parallel()
-
-	db := testDBShared(t)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-	lane, _, w, _, _ := clearLaneFixture(t, db, "SELFHR")
-
-	// The arm that converts: a gate-staged picker, sent and standing at the mark.
-	demand := gateStagedPicker(t, db, "selfhr-demand", lane.ID, w[2].Name)
-	if !d.laneLock.TryLock(lane.ID, demand.ID) {
-		t.Fatal("the demand could not take the lane it excavated")
-	}
-
-	if handed := d.handOffDugLane(demand, lane.ID); !handed {
-		t.Fatalf("the first arrival did not convert lane %s — the fixture is wrong, not the code "+
-			"under test", lane.Name)
-	}
-
-	// THE SECOND ARRIVAL. It finds no dig row, because the first arrival's
-	// conversion took it.
-	if handed := d.handOffDugLane(demand, lane.ID); !handed {
-		t.Fatalf("a second release pass over lane %s reported the lane as the caller's to release. "+
-			"There is no dig row left because the FIRST pass converted it into demand %d's outbound "+
-			"hold — so releasing here deletes that fresh row (ReleaseLane is mode-blind and matches "+
-			"the same owner), and the bin the excavation uncovered is left standing at an open mouth.",
-			lane.Name, demand.ID)
-	}
-
-	// AND THE ROW IS STILL THERE. The return value is the mechanism; this is the
-	// consequence, and it is the one the plant feels.
-	holders, err := reservations.ActiveMouthRows(db.DB, lane.ID)
-	testutil.MustNoErr(t, err, "read the lane's holders")
-	if len(holders) != 1 || holders[0].OrderID != demand.ID ||
-		holders[0].Mode != reservations.ModeOutbound {
-		t.Fatalf("lane %s holds %+v after a second release pass, want the ONE OUTBOUND row the first "+
-			"pass created for demand %d. A second pass must not be able to undo the handoff it finds.",
-			lane.Name, holders, demand.ID)
+	if len(holders) != 1 || holders[0].OrderID != holder.ID {
+		t.Fatalf("lane %s holds %+v after a release pass, want holder %d's own row kept. It is parked "+
+			"at its mark and its plan still drops into this lane at %s before it ends at %s: the "+
+			"corridor is owed that drop, whatever DeliveryNode names",
+			lane.Name, holders, holder.ID, wallSlots[0].Name, line.Name)
 	}
 }
 
 // TestSelfHandoff_ADispatchedHolderWithItsBinStillInTheLaneKeepsIt: a
-// `dispatched` holder may still be driving in with its target at the mouth.
-// The dispatch-state release is safe only because control reaches
-// handOffDugLane after legStillNeedsLane, claim-keyed over the order's bins,
-// returned false; this drives the whole walk with the bin in the corridor, so
-// moving those calls, reordering the walk, or adding a caller of
-// handOffDugLane fails here.
+// `dispatched` holder may still be driving in with its target at the mouth,
+// claimed: legStillNeedsLane, claim-keyed over the order's bins, keeps the
+// lane. This drives the whole walk with the bin in the corridor, so moving that
+// call or reordering the walk fails here.
 func TestSelfHandoff_ADispatchedHolderWithItsBinStillInTheLaneKeepsIt(t *testing.T) {
 	t.Parallel()
 
@@ -321,26 +203,4 @@ func TestSelfHandoff_ADispatchedHolderWithItsBinStillInTheLaneKeepsIt(t *testing
 			"demand is on its way to fetch.",
 			lane.Name, holders, demand.ID, target.ID, wallSlots[0].Name)
 	}
-}
-
-// gateStagedPicker is a coordinated order sent to the fleet and parked at a
-// lane's mark, waiting to pick inside it: the one holder handOffDugLane still
-// converts. `acknowledged` is a sent status the dispatch-state release does not
-// free.
-func gateStagedPicker(t *testing.T, db *store.DB, uuid string, laneID int64, pick string) *orders.Order {
-	t.Helper()
-	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
-		o.EdgeUUID = uuid
-		o.Coordinated = true
-		o.Status = StatusAcknowledged
-	})
-	testutil.MustNoErr(t, db.UpdateOrderVendor(o.ID, "v-"+uuid, "RUNNING", ""), "send the picker")
-	o = setSteps(t, db, o, []resolvedStep{
-		{Action: protocol.ActionWait, Node: uuid + "-WAIT", WaitKind: WaitKindLane, WaitLane: laneID},
-		{Action: protocol.ActionPickup, Node: pick},
-	})
-	if !IsGateStaged(o) {
-		t.Fatalf("fixture: order %d is not gate-staged (vendor %q, wait %d)", o.ID, o.VendorOrderID, o.WaitIndex)
-	}
-	return o
 }

@@ -25,8 +25,8 @@ func TestCatid4x2_S1_SteadyRun(t *testing.T) {
 			c.cycle(n)
 			l := c.ledger("station-counted", true)
 			c.wantRecord("station-counted", l, c.counted(), 0)
-			if l.holdsOpen != 0 {
-				t.Fatalf("station-counted: %d held, want none", l.holdsOpen)
+			if l.shares != 0 {
+				t.Fatalf("station-counted: %d left on no cart as shares, want none", l.shares)
 			}
 		}
 		l := c.ledger("station-counted", true)
@@ -66,8 +66,8 @@ func TestCatid4x2_S1_SteadyRun(t *testing.T) {
 		c.offsets("running on", 0)
 		l := c.ledger("cell-counted", true)
 		c.wantRecord("cell-counted", l, c.counted(), 0)
-		if l.holdsOpen != 0 {
-			t.Fatalf("cell-counted: %d held, want none", l.holdsOpen)
+		if l.shares != 0 {
+			t.Fatalf("cell-counted: %d left on no cart as shares, want none", l.shares)
 		}
 		c.confirmedAll("cell-counted")
 		c.line("S1 cell-counted", l)

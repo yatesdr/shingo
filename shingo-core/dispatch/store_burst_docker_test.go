@@ -21,15 +21,15 @@ import (
 // one resolved store re-aiming (TestStoreRedirect_DugLaneWithAFreeSibling_ReSelects)
 // are pinned one store at a time; a burst adds that the second store is not
 // handed the slot the first just took, and an exhaustion boundary. The sibling
-// carries a mark, so a diverted order still has to get into its new lane past
-// the gate. The sixth store parks, as it must: nowhere else is left.
+// is gated (its group is marked), so a diverted order still has to get into its
+// new lane past the gate. The sixth store parks, as it must: nowhere else is left.
 
-// storeBurstGroup builds a group with a lane a dig will take and one MARKED
-// sibling of the same depth:
+// storeBurstGroup builds a group with a lane a dig will take and one sibling of
+// the same depth, both gated by the group's mark:
 //
 //	‹prefix›-GRP
 //	├── LANE-DUG:  D1…D5   (where the burst was aimed before the dig)
-//	└── LANE-MARK: M1…M5   (the only sibling, with a mark at ‹prefix›-WAIT)
+//	└── LANE-MARK: M1…M5   (the only sibling)
 //
 // Equal depth is deliberate: the sibling can absorb the whole burst and not one
 // bin more, so the divert boundary lands exactly at store six.
@@ -46,13 +46,10 @@ func storeBurstGroup(t *testing.T, db *store.DB, prefix string, depth int) (grp,
 	grp = &nodes.Node{Name: prefix + "-GRP", NodeTypeID: &grpType.ID, Enabled: true, IsSynthetic: true}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 
-	mkLane := func(name, mark string) (*nodes.Node, []*nodes.Node) {
+	mkLane := func(name string) (*nodes.Node, []*nodes.Node) {
 		testdb.MarkGroup(t, db, grp.ID)
 		lane := &nodes.Node{Name: name, NodeTypeID: &lanType.ID, ParentID: &grp.ID, Enabled: true, IsSynthetic: true}
 		testutil.MustNoErr(t, db.CreateNode(lane), "create "+name)
-		if mark != "" {
-			testutil.MustNoErr(t, db.SetNodeProperty(lane.ID, PropLaneGatePoint, mark), "place the mark")
-		}
 		var slots []*nodes.Node
 		for i := 1; i <= depth; i++ {
 			at := i
@@ -64,8 +61,8 @@ func storeBurstGroup(t *testing.T, db *store.DB, prefix string, depth int) (grp,
 		testutil.MustNoErr(t, err, "db.GetNode(lane.ID)")
 		return reloaded, slots
 	}
-	laneDug, dugSlots = mkLane(prefix+"-LANE-DUG", "")
-	laneMark, markSlots = mkLane(prefix+"-LANE-MARK", prefix+"-WAIT")
+	laneDug, dugSlots = mkLane(prefix + "-LANE-DUG")
+	laneMark, markSlots = mkLane(prefix + "-LANE-MARK")
 
 	grpRaw, err := db.GetNode(grp.ID)
 	grp = testutil.Must(t, grpRaw, err, "db.GetNode(grp.ID)")
@@ -257,11 +254,10 @@ func TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking(t *testing.T)
 		t.Fatalf("%d tails appended, want exactly 1 — one entry per lane-clear is what single-file "+
 			"means, and it is the assertion five concurrent stores exist to make", got)
 	}
-	staged, err := d.GateStagedCount(laneMark.ID)
-	testutil.MustNoErr(t, err, "count gate-staged orders")
-	if staged != burst-1 {
+	staged := stagedOnLane(t, d, laneMark)
+	if len(staged) != burst-1 {
 		t.Fatalf("%d orders are gate-staged, want %d — the four that did not get in must be DWELLING "+
-			"at the mark, not parked", staged, burst-1)
+			"at the mark, not parked", len(staged), burst-1)
 	}
 	occ, err := reservations.OccupantsOf(db.DB, laneMark.ID)
 	testutil.MustNoErr(t, err, "occupants of the marked lane")
@@ -298,10 +294,9 @@ func TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking(t *testing.T)
 		t.Fatalf("%d tails after the lane cleared, want 2 — a dweller with no releaser is a stall "+
 			"wearing a queue reason", got)
 	}
-	staged, err = d.GateStagedCount(laneMark.ID)
-	testutil.MustNoErr(t, err, "count gate-staged after the clear")
-	if staged != burst-2 {
-		t.Errorf("%d orders still gate-staged, want %d — exactly one more should have gone in", staged, burst-2)
+	staged = stagedOnLane(t, d, laneMark)
+	if len(staged) != burst-2 {
+		t.Errorf("%d orders still gate-staged, want %d — exactly one more should have gone in", len(staged), burst-2)
 	}
 
 	// And nobody ever aimed into the excavation, the negative an end-state check

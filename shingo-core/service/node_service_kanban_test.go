@@ -108,27 +108,6 @@ func TestKanban_RefusesSupportsWithoutStation(t *testing.T) {
 	}
 }
 
-// Kanbans are depth-1. A lane child means carriers can be buried, and
-// a level counted over buried carriers is a number whose meaning changes with
-// what is parked in front of it.
-func TestKanban_RefusesNonFlatGroup(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	svc := NewNodeService(db)
-
-	grpID, _ := mgGroup(t, db, "GRP-DEEP", 1)
-	_, err := nodes.AddLane(db.DB, grpID, "GRP-DEEP-LANE-1")
-	testutil.MustNoErr(t, err, "AddLane")
-
-	chk, err := svc.CheckKanbanSettings(grpID, KanbanSettings{
-		MaintenanceStation: "EDGE-1",
-	})
-	testutil.MustNoErr(t, err, "CheckKanbanSettings")
-	if !mgRefusedBy(chk, "GRP-DEEP-LANE-1") {
-		t.Fatalf("refusals = %v, want one naming the lane", chk.Refusals)
-	}
-}
-
 // A declared level whose carrier type no enabled position accepts is a
 // permanent, silent shortfall: the keeper would ask forever and every placement
 // would be refused.
@@ -458,5 +437,161 @@ func TestKanbanGuard_TypeNarrowingNamesOnlyStranded(t *testing.T) {
 	testutil.MustNoErr(t, err, "keep both")
 	if g.Blocked != "" {
 		t.Errorf("keeping every resident's type was blocked: %q", g.Blocked)
+	}
+}
+
+// mgLaneGroup makes an NGRP whose only storage is one lane of depth slots, front (depth 1)
+// to back, and returns the group and the slots: no position hangs off the group, so a read
+// of its direct children sees the LANE node alone.
+func mgLaneGroup(t *testing.T, db *store.DB, name string, depth int) (int64, []*nodes.Node) {
+	t.Helper()
+	grpID, _ := mgGroup(t, db, name, 0)
+	lane, err := nodes.AddLane(db.DB, grpID, name+"-L")
+	testutil.MustNoErr(t, err, "AddLane")
+	var slots []*nodes.Node
+	for d := 1; d <= depth; d++ {
+		depth := d
+		s := &nodes.Node{Name: name + "-S" + string(rune('0'+d)), Enabled: true, ParentID: &lane, Depth: &depth}
+		testutil.MustNoErr(t, db.CreateNode(s), "create slot")
+		slots = append(slots, s)
+	}
+	return grpID, slots
+}
+
+// TestKanbanGuard_ALaneKanbansCarts: the holds-bins guards on a kanban whose carts stand in a
+// lane, two of them, behind no position of the group's own. Each guard asked the transition
+// that would strand them names both: narrowing the supports, narrowing the types, turning the
+// reserve on; and the reserve's drain report names an order sourcing from a lane slot.
+func TestKanbanGuard_ALaneKanbansCarts(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	svc := NewNodeService(db)
+	grpID, slots := mgLaneGroup(t, db, "GRP-LANEK", 3)
+	bt := mgBinType(t, db, "LANEK-TOTE")
+	other := mgBinType(t, db, "LANEK-OTHER")
+	mgPutBin(t, db, "BIN-LANEK-1", bt, slots[0].ID)
+	mgPutBin(t, db, "BIN-LANEK-2", bt, slots[1].ID)
+	pressA := &nodes.Node{Name: "PRESS-LANEK-A", Enabled: true}
+	pressB := &nodes.Node{Name: "PRESS-LANEK-B", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(pressA), "create A")
+	testutil.MustNoErr(t, db.CreateNode(pressB), "create B")
+	testutil.MustNoErr(t, db.SetKanbanSupports(grpID, []int64{pressA.ID, pressB.ID}), "seed supports")
+	o := &orders.Order{EdgeUUID: "lanek-drain", StationUID: "EDGE-1", OrderType: "retrieve",
+		Status: "queued", SourceNode: slots[2].Name, Quantity: 1}
+	testutil.MustNoErr(t, db.CreateOrder(o), "an order sourcing from a lane slot")
+	namesBoth := func(what, blocked string) {
+		t.Helper()
+		if !strings.Contains(blocked, "BIN-LANEK-1") || !strings.Contains(blocked, "BIN-LANEK-2") {
+			t.Errorf("%s: blocked = %q, want both carts in the lane named", what, blocked)
+		}
+	}
+
+	g, err := svc.CheckKanbanSupportsChange(grpID, []int64{pressA.ID}, false)
+	testutil.MustNoErr(t, err, "narrow supports")
+	namesBoth("supports", g.Blocked)
+	g, err = svc.CheckKanbanTypesChange(grpID, []int64{other}, false)
+	testutil.MustNoErr(t, err, "narrow types")
+	namesBoth("types", g.Blocked)
+	g, err = svc.CheckKanbanSettingsChange(grpID, KanbanSettings{StrictSourcing: true}, false)
+	testutil.MustNoErr(t, err, "reserve")
+	namesBoth("reserve", g.Blocked)
+	if len(g.Drain) != 1 || !strings.Contains(g.Drain[0], slots[2].Name) {
+		t.Errorf("drain = %v, want the order sourcing from %s", g.Drain, slots[2].Name)
+	}
+}
+
+// TestKanban_ALaneKanbansLevelCheck: a kanban may hold its level and its station in a lane.
+// The level check reads the lane's slots, every one admitting another type only: the level of
+// a type no slot admits is refused, and the lane itself is not. A station on the same shape is
+// refused nothing.
+func TestKanban_ALaneKanbansLevelCheck(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	svc := NewNodeService(db)
+	grpID, slots := mgLaneGroup(t, db, "GRP-LANEL", 2)
+	big := mgBinType(t, db, "LANEL-BIG")
+	small := mgBinType(t, db, "LANEL-SMALL")
+	for _, s := range slots {
+		testutil.MustNoErr(t, db.SetNodeProperty(s.ID, "bin_type_mode", "specific"), "bin_type_mode")
+		testutil.MustNoErr(t, db.SetNodeBinTypes(s.ID, []int64{small}), "SetNodeBinTypes")
+	}
+	chk, err := svc.ValidateKanban(KanbanConfig{GroupNodeID: grpID,
+		Levels: []store.KanbanLevel{{GroupNodeID: grpID, BinTypeID: big, BinTypeCode: "LANEL-BIG", Want: 1}}})
+	testutil.MustNoErr(t, err, "ValidateKanban")
+	if !mgRefusedBy(chk, "LANEL-BIG is allowed at none") {
+		t.Errorf("refusals = %v, want the big level refused: no slot of the lane admits it", chk.Refusals)
+	}
+	if mgRefusedBy(chk, "GRP-LANEL-L") {
+		t.Errorf("refusals = %v; a lane is no refusal", chk.Refusals)
+	}
+	chk, err = svc.ValidateKanban(KanbanConfig{GroupNodeID: grpID,
+		Levels: []store.KanbanLevel{{GroupNodeID: grpID, BinTypeID: small, BinTypeCode: "LANEL-SMALL", Want: 2}}})
+	testutil.MustNoErr(t, err, "ValidateKanban small")
+	if chk.Err() != nil {
+		t.Errorf("refusals = %v, want none: the lane's slots admit the small type", chk.Refusals)
+	}
+	chk, err = svc.CheckKanbanSettings(grpID, KanbanSettings{MaintenanceStation: "EDGE-1"})
+	testutil.MustNoErr(t, err, "CheckKanbanSettings")
+	if chk.Err() != nil {
+		t.Errorf("a station on a lane kanban: refusals %v, want none", chk.Refusals)
+	}
+}
+
+// TestValidateKanbanTx_JudgesTheTransactionsLayout: the rules asked through a
+// transaction judge what it has written and not committed. A lane kanban levels
+// a big type that only its second slot admits (that slot takes any type). Each
+// case changes the layout inside a transaction: the tx form refuses the level
+// while the stored form, asked at the same moment, does not. Committed, the
+// same change draws the same words from the stored form.
+func TestValidateKanbanTx_JudgesTheTransactionsLayout(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	svc := NewNodeService(db)
+	grpID, slots := mgLaneGroup(t, db, "GRP-TXV", 2)
+	big := mgBinType(t, db, "TXV-BIG")
+	small := mgBinType(t, db, "TXV-SMALL")
+	for _, s := range slots {
+		testutil.MustNoErr(t, db.SetNodeBinTypes(s.ID, []int64{small}), "SetNodeBinTypes")
+	}
+	testutil.MustNoErr(t, db.SetNodeProperty(slots[0].ID, "bin_type_mode", "specific"), "slot 1 mode")
+	testutil.MustNoErr(t, db.SetNodeProperty(slots[1].ID, "bin_type_mode", "all"), "slot 2 mode")
+	cfg := KanbanConfig{GroupNodeID: grpID,
+		Levels: []store.KanbanLevel{{GroupNodeID: grpID, BinTypeID: big, BinTypeCode: "TXV-BIG", Want: 1}}}
+	const refusal = "TXV-BIG is allowed at none"
+	out := `UPDATE nodes SET parent_id = NULL, depth = NULL WHERE id = $1`
+
+	for _, c := range []struct{ name, sql string }{
+		{"the slot that admits it leaves the lane", out},
+		{"that slot is narrowed to the small type", `UPDATE node_properties SET value = 'specific' WHERE node_id = $1 AND key = 'bin_type_mode'`},
+	} {
+		tx, err := db.DB.Begin()
+		testutil.MustNoErr(t, err, "begin")
+		_, err = tx.Exec(c.sql, slots[1].ID)
+		testutil.MustNoErr(t, err, c.name)
+		inTx, err := svc.ValidateKanbanTx(tx, cfg)
+		testutil.MustNoErr(t, err, "ValidateKanbanTx")
+		stored, err := svc.ValidateKanban(cfg)
+		testutil.MustNoErr(t, err, "ValidateKanban")
+		testutil.MustNoErr(t, tx.Rollback(), "rollback")
+		if !mgRefusedBy(inTx, refusal) {
+			t.Errorf("%s: tx refusals = %v, want the big level refused", c.name, inTx.Refusals)
+		}
+		if stored.Err() != nil {
+			t.Errorf("%s: stored refusals = %v while the change is uncommitted, want none", c.name, stored.Refusals)
+		}
+	}
+
+	tx, err := db.DB.Begin()
+	testutil.MustNoErr(t, err, "begin")
+	_, err = tx.Exec(out, slots[1].ID)
+	testutil.MustNoErr(t, err, "take the slot out")
+	inTx, err := svc.ValidateKanbanTx(tx, cfg)
+	testutil.MustNoErr(t, err, "ValidateKanbanTx")
+	testutil.MustNoErr(t, tx.Commit(), "commit")
+	stored, err := svc.ValidateKanban(cfg)
+	testutil.MustNoErr(t, err, "ValidateKanban committed")
+	if strings.Join(stored.Refusals, "|") != strings.Join(inTx.Refusals, "|") || len(stored.Refusals) == 0 {
+		t.Errorf("committed: stored refusals %v, tx refusals %v; want the same words, the big level refused",
+			stored.Refusals, inTx.Refusals)
 	}
 }

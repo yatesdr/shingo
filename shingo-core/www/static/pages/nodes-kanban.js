@@ -2,7 +2,8 @@ import { delegateActions, escapeHtml } from '/static/shared/dom.js';
 import { confirm as uiConfirm } from '/static/shared/layer.js';
 import { toast } from '/static/shared/notice.js';
 import { apiGet, apiPost } from '/static/app.js';
-import { nodePicker, nodeSource, nodeWhy } from '/static/shared/node-picker.js';
+import { send } from '/static/shared/http.js';
+import { nodePicker, nodeRows, nodeSource, nodeWhy } from '/static/shared/node-picker.js';
 
 // Kanban section of the node group settings modal: load, render, stage, save.
 // A kanban is a node group that declares a level per bin type and a pool per
@@ -47,33 +48,33 @@ function blank(nodeID) {
     // moved after somebody saved, and silently deleting a supported position is
     // not a thing a render should do.
     orphans: [],
+    // storedSupports: the support positions the read answered, sorted. A save
+    // posts them as was_supports, and posts process_node_ids only when a
+    // process box was touched (touched): the supports are never re-derived
+    // from what is drawn. PIN: TestJSUnits (nodes-group.popup.test.js, "the
+    // kanban door posts the supports read and never re-derives them")
+    storedSupports: [],
+    touched: new Set(),
+    // savedDraft: kanbanDraft() as the read left it, what a save diffs against.
+    savedDraft: null,
     // loaded: the server's answer is in. Until then the section shows this
     // blank state, and a save would write its empty sources and supports.
     loaded: false
   };
 }
 
-// kanbanLoading says whether the open group's section is still waiting on its
-// load. The pop-up's Save writes nothing while it is (nodes-detail.js
-// handleNodeSave). A load that failed hides the section, and Save leaves the
-// kanban alone.
-export function kanbanLoading() {
-  return !!_kanban && !_kanban.loaded;
-}
-
-// renderKanbanSection loads and draws the section, or hides it.
+// renderKanbanSection loads and draws the section, or hides it, and answers
+// the load (resolved once the answer is drawn or refused).
 //
-// Hidden for anything that is not a node group. It is also hidden for an
-// unauthenticated viewer, because the whole section lives inside the auth-only
-// half of the modal and does not exist in the read-only one.
+// Hidden for anything that is not a node group. The group pop-up's Set up…
+// opens it (nodes-group.js); it lives in the auth-only #group-modal.
 export function renderKanbanSection(isGroupType, nodeID) {
   var box = document.getElementById('nf-kanban');
-  if (!box) return;
+  if (!box) return Promise.resolve();
   _kanban = null;
   if (!isGroupType || !nodeID) {
     box.classList.add('hide');
-    setAlgoNote(false);
-    return;
+    return Promise.resolve();
   }
   box.classList.remove('hide');
   // mine is this open's state. An answer that finds another in _kanban is for
@@ -83,7 +84,7 @@ export function renderKanbanSection(isGroupType, nodeID) {
   _kanban = mine;
   kanbanNodes.set(pageNodes());
 
-  Promise.all([
+  return Promise.all([
     apiGet('/api/nodes/kanban?id=' + nodeID),
     // The picker's contents are a plant-wide fact, not a per-group one, but it
     // is fetched per open rather than once: a claim set that changed while the
@@ -126,14 +127,15 @@ export function renderKanbanSection(isGroupType, nodeID) {
       }
     });
     _kanban.orphans = Array.from(storedNodes).filter(function (id) { return !claimed.has(id); });
+    _kanban.storedSupports = Array.from(storedNodes).sort(function (a, b) { return a - b; });
 
     document.getElementById('nf-kanban-strict').checked = !!cfg.strict_sourcing;
     fillStations(cfg.maintenance_station || '');
-    fillOverflow(cfg.overflow_destination || '');
     renderLevels();
     renderSources();
     renderSupports();
     _kanban.loaded = true;
+    _kanban.savedDraft = kanbanDraft();
   }).catch(function (err) {
     if (_kanban !== mine) return; // modal moved on
     console.error('renderKanbanSection', err);
@@ -149,15 +151,6 @@ export function renderKanbanSection(isGroupType, nodeID) {
 // savedLevel is what a save diffs a level line against.
 function savedLevel(l) {
   return { bin_type_id: l.bin_type_id, want: l.want };
-}
-
-// setAlgoNote annotates the ASRS/algorithm controls instead of hiding them. They
-// still decide everything about LOADED carriers here; what a level takes over is
-// the empty pull. Saying which half stopped applying is information — a control
-// that vanished would just be a question.
-function setAlgoNote(on) {
-  var note = document.getElementById('nf-kanban-algo-note');
-  if (note) note.classList.toggle('hide', !on);
 }
 
 // THE PAGE'S NODES, as nodes.html drew them (every node but _TRANSIT), read
@@ -223,14 +216,19 @@ function fillStations(current) {
   sel.value = current;
 }
 
-// fillOverflow draws the Overflow picker with the stored value. A stored
-// group no longer on the page is kept as it was: its chip names it, and Save
-// writes it back unchanged.
-var overflowPicker = null;
-function fillOverflow(current) {
-  var host = document.getElementById('nf-kanban-overflow');
-  if (!host) return;
-  overflowPicker = nodePicker(host, kanbanNodes, groupField('name'), { selected: current, placeholder: 'No overflow' });
+// overflowRows is the groups a plain group's Overflow may name, as the node
+// adapter's rows (a row's value is the group's name) over the page's node
+// groups, this group and a disabled one greyed. The group pop-up's General
+// offers them under its Overflow button, in the picker its Stations and Bin
+// types open (nodes-group.js pickOverflow); a kanban has none.
+export function overflowRows(groupID) {
+  kanbanNodes.set(pageNodes());
+  var self = String(groupID);
+  return nodeRows(kanbanNodes.rows(), {
+    value: 'name', sections: false,
+    only: function (n) { return n.type === 'NGRP'; },
+    rule: nodeWhy.any(function (n) { return String(n.id) === self ? 'this group' : ''; }, nodeWhy.disabled),
+  });
 }
 
 // renderLevels draws the declared level, one row per carrier type with its
@@ -240,10 +238,6 @@ function fillOverflow(current) {
 function renderLevels() {
   var host = document.getElementById('nf-kanban-levels');
   if (!host || !_kanban) return;
-  setAlgoNote(_kanban.levels.length > 0);
-  // A kanban has no overflow: a sized loop always has a slot. A plain group keeps its field.
-  var overflowBox = document.getElementById('nf-kanban-overflow-box');
-  if (overflowBox) overflowBox.classList.toggle('hide', _kanban.levels.length > 0);
   var declared = {};
   _kanban.levels.forEach(function (l) { declared[l.bin_type_id] = true; });
 
@@ -493,8 +487,15 @@ function renderSupports() {
       + 'No processes have reported claims yet.</div>';
     return;
   }
+  var stored = new Set(_kanban.storedSupports);
   var html = _kanban.processes.map(function (p) {
     var names = p.nodes.map(function (n) { return n.name; }).join(', ');
+    // A partly covered process is drawn unticked, and says what is stored:
+    // its positions stay as read until its box is touched (kanbanDraft).
+    // PIN: TestJSUnits (nodes-group.popup.test.js, "a partly covered process
+    // says what is stored")
+    var have = p.nodes.filter(function (n) { return stored.has(Number(n.id)); }).length;
+    if (have && have < p.nodes.length) names += ' \u00b7 ' + have + ' of ' + p.nodes.length + ' saved';
     return '<label class="text-sm" style="display:flex;align-items:flex-start;gap:8px;margin-bottom:6px;cursor:pointer">'
       + '<input type="checkbox" data-action-change="toggleKanbanSupport"'
       + ' data-process-id="' + escapeHtml(p.process_id) + '"'
@@ -515,25 +516,9 @@ function renderSupports() {
 export function toggleKanbanSupport(el) {
   if (!_kanban) return;
   var pid = el.getAttribute('data-process-id');
+  _kanban.touched.add(pid);
   if (el.checked) _kanban.selected.add(pid);
   else _kanban.selected.delete(pid);
-}
-
-// rawPost is apiPost without the envelope-unwrapping: app.js's apiPost rejects a
-// non-2xx with the server's `error` sentence alone, and the holds-bins refusal
-// carries `needs_force` and `drain` beside it, which this keeps.
-function rawPost(url, body) {
-  return fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  }).then(function (r) {
-    return r.text().then(function (t) {
-      var parsed = null;
-      try { parsed = JSON.parse(t); } catch (e) { /* not JSON: fall through */ }
-      return { ok: r.ok, body: parsed, text: t };
-    });
-  });
 }
 
 // postConfirmable posts, and when the server answers "carriers are standing
@@ -543,12 +528,17 @@ function rawPost(url, body) {
 // holds-bins guard is the confirmable one: a rule refusal carries no
 // needs_force and throws, since "this group is already a loader's staging
 // group" does not become untrue when somebody clicks again.
+//
+// It posts through shared/http.js's send, notice off: the answer keeps the
+// refusal's body (needs_force and drain beside the sentence), and a refusal
+// with no sentence of its own reads as send words it (Signed out, Server error
+// (502), No answer from the server), never as the proxy's page.
 async function postConfirmable(url, body) {
-  var res = await rawPost(url, body);
+  var res = await send('POST', url, body, { notice: false });
   if (res.ok) return res.body;
 
   var b = res.body || {};
-  if (!b.needs_force) throw (b.error || res.text);
+  if (!b.needs_force) throw res.error;
 
   var msg = b.error || 'This change affects carriers standing in the group.';
   if (b.drain && b.drain.length) {
@@ -563,8 +553,8 @@ async function postConfirmable(url, body) {
   var forced = {};
   Object.keys(body).forEach(function (k) { forced[k] = body[k]; });
   forced.force = true;
-  var again = await rawPost(url, forced);
-  if (!again.ok) throw ((again.body && again.body.error) || again.text);
+  var again = await send('POST', url, forced, { notice: false });
+  if (!again.ok) throw again.error;
   return again.body;
 }
 
@@ -603,104 +593,100 @@ export async function confirmAllowedBinsNarrowing(nodeID, binTypeIDs, form) {
   return true;
 }
 
-// saveKanban flushes the section, from the modal's Save before the form posts:
-// settings first, then the level, then the supports and sources, so a refusal
-// lands against the switch just flipped, not a level row nobody touched; the
-// station comes ahead of the supports, which need it. It returns false when a
-// post was refused or failed, with the reason shown: the modal's Save stops
-// there, since the form post would reload the page over it. A "no" to a "Save
-// anyway?" refuses nothing.
+// kanbanDraft is the open group's editor as it stands, for the pop-up's dirty
+// test and for kanbanSaveBody: null until its read is in. supports is what a
+// save would leave stored: the positions read, with every position of a
+// process box touched added (ticked) or taken out (unticked); an untouched
+// box changes nothing, a partly covered process included. pools lists only
+// the family pools edited.
+export function kanbanDraft() {
+  if (!_kanban || !_kanban.loaded) return null;
+  var ids = new Set(_kanban.storedSupports);
+  _kanban.processes.forEach(function (p) {
+    if (!_kanban.touched.has(p.process_id)) return;
+    var on = _kanban.selected.has(p.process_id);
+    p.nodes.forEach(function (n) { if (on) ids.add(Number(n.id)); else ids.delete(Number(n.id)); });
+  });
+  var strict = document.getElementById('nf-kanban-strict');
+  var station = document.getElementById('nf-kanban-station');
+  return {
+    strict: !!(strict && strict.checked),
+    station: station ? station.value : '',
+    levels: _kanban.levels.map(function (l) {
+      return { bin_type_id: l.bin_type_id, want: l.want,
+        layer_wants: l.layer_wants.map(function (w) { return { layers: w.layers, want: w.want }; }) };
+    }),
+    sources: _kanban.sources.map(function (x) { return x.id; }),
+    supports: Array.from(ids).sort(function (x, y) { return x - y; }),
+    pools: Object.keys(_kanban.pools).filter(function (id) { return _kanban.pools[id] !== _kanban.savedPools[id]; })
+      .map(function (id) { return { family_id: Number(id), pool: _kanban.pools[id] }; }),
+  };
+}
+
+// kanbanSaveBody is the one KanbanSave POST /api/nodes/kanban/save takes: the
+// group, was_supports (the positions read, so a save over a change made since
+// is refused), and only the parts that differ from the read. null when the
+// editor is not loaded; a body with nothing but those two keys changes nothing.
+function kanbanSaveBody() {
+  var now = kanbanDraft();
+  if (!now) return null;
+  var was = _kanban.savedDraft;
+  var body = { group_node_id: _kanban.nodeID, was_supports: _kanban.storedSupports.slice() };
+  if (now.strict !== was.strict) body.strict_sourcing = now.strict;
+  if (now.station !== was.station) body.maintenance_station = now.station;
+  var before = {};
+  was.levels.forEach(function (l) { before[l.bin_type_id] = JSON.stringify(l); });
+  var lines = now.levels.filter(function (l) { return before[l.bin_type_id] !== JSON.stringify(l); });
+  if (lines.length) body.levels = lines;
+  var still = {};
+  now.levels.forEach(function (l) { still[l.bin_type_id] = true; });
+  var gone = was.levels.filter(function (l) { return !still[l.bin_type_id]; }).map(function (l) { return l.bin_type_id; });
+  if (gone.length) body.remove_levels = gone;
+  if (JSON.stringify(now.supports) !== JSON.stringify(was.supports)) body.process_node_ids = now.supports;
+  if (JSON.stringify(now.sources) !== JSON.stringify(was.sources)) body.source_node_ids = now.sources;
+  if (now.pools.length) body.pools = now.pools;
+  return body;
+}
+
+// saveKanban writes the open group's editor in one post, all or nothing
+// (POST /api/nodes/kanban/save, service.KanbanSave), and only when something in
+// it changed. It answers true once saved or with nothing to save; false when the
+// post was refused or failed, with the reason on the notice; and null when the
+// person answered no to "Save anyway?": nothing was written, and the editor
+// keeps its changes. Once saved, what it wrote is the read the next save diffs
+// against. PIN: TestJSUnits (nodes-group.popup.test.js, "answered no")
 export async function saveKanban() {
   var box = document.getElementById('nf-kanban');
-  if (!box || box.classList.contains('hide') || !_kanban) return true;
-
-  var nodeID = _kanban.nodeID;
-  var strict = document.getElementById('nf-kanban-strict').checked;
-  var station = document.getElementById('nf-kanban-station').value;
-  var overflow = overflowPicker ? overflowPicker.value() : '';
-
-  // Warnings collect across the whole flush and are shown once. Four toasts for
-  // one Save is four things to dismiss and one thing to read.
-  var warnings = [];
-  var collect = function (res) {
-    if (res && res.warnings) warnings = warnings.concat(res.warnings);
-    if (res && res.drain && res.drain.length) {
-      warnings.push(res.drain.length + ' order' + (res.drain.length === 1 ? '' : 's')
-        + ' already sourcing here will still be served: ' + res.drain.join('; '));
-    }
-    return res;
-  };
-
+  if (!box || box.classList.contains('hide') || !_kanban || !_kanban.loaded) return true;
+  var mine = _kanban;
+  var body = kanbanSaveBody();
+  if (Object.keys(body).length <= 2) return true;
+  var now = kanbanDraft();
+  var res;
   try {
-    collect(await postConfirmable('/api/nodes/kanban/settings', {
-      group_node_id: nodeID,
-      strict_sourcing: strict,
-      maintenance_station: station,
-      overflow_destination: overflow
-    }));
-
-    // Removals come off the DIFF against what the server had. Deleting every row
-    // and re-adding would be simpler and would also, for a moment, leave a
-    // kanban with no declared level at all.
-    var still = {};
-    _kanban.levels.forEach(function (l) { still[l.bin_type_id] = true; });
-    for (var i = 0; i < _kanban.savedLevels.length; i++) {
-      var was = _kanban.savedLevels[i];
-      if (!still[was.bin_type_id]) {
-        collect(await apiPost('/api/nodes/kanban/level/remove',
-          { group_node_id: nodeID, bin_type_id: was.bin_type_id }));
-      }
-    }
-    // Each level carries its wanted heights. They were loaded with the level
-    // (the section stays hidden when that load fails), so the list sent is
-    // the one on screen and replaces what is stored, an empty list included.
-    for (var j = 0; j < _kanban.levels.length; j++) {
-      var l = _kanban.levels[j];
-      collect(await apiPost('/api/nodes/kanban/level', {
-        group_node_id: nodeID, bin_type_id: l.bin_type_id, want: l.want,
-        layer_wants: l.layer_wants.map(function (w) { return { layers: w.layers, want: w.want }; })
-      }));
-    }
-
-    var nodeIDs = _kanban.orphans.slice();
-    _kanban.processes.forEach(function (p) {
-      if (!_kanban.selected.has(p.process_id)) return;
-      p.nodes.forEach(function (n) {
-        if (nodeIDs.indexOf(Number(n.id)) < 0) nodeIDs.push(Number(n.id));
-      });
-    });
-    collect(await postConfirmable('/api/nodes/kanban/supports',
-      { group_node_id: nodeID, process_node_ids: nodeIDs }));
-    collect(await apiPost('/api/nodes/kanban/sources',
-      { group_node_id: nodeID, source_node_ids: _kanban.sources.map(function (s) { return s.id; }) }));
-    var changed = Object.keys(_kanban.pools).filter(function (id) { return _kanban.pools[id] !== _kanban.savedPools[id]; })
-      .map(function (id) { return { family_id: Number(id), pool: _kanban.pools[id] }; });
-    if (changed.length) {
-      collect(await apiPost('/api/nodes/kanban/pools', { group_node_id: nodeID, pools: changed }));
-      _kanban.savedPools = Object.assign({}, _kanban.pools);
-    }
-
-    // The staged state now matches the server, so a second Save without
-    // reopening does not re-issue removals for rows already gone.
-    _kanban.savedLevels = _kanban.levels.map(savedLevel);
-
-    // Deduplicated: the same warning comes back from every endpoint that
-    // re-validated the whole configuration, which is all of them.
-    var seen = {};
-    warnings.filter(function (m) {
-      if (seen[m]) return false;
-      seen[m] = true;
-      return true;
-    // Sticky: a warning is a sentence about the plant's configuration, and the
-    // default toast is gone in three seconds — long enough to notice something
-    // appeared, not long enough to read what it said.
-    }).forEach(function (m) { toast(m, 'warning', { sticky: true }); });
+    res = await postConfirmable('/api/nodes/kanban/save', body);
   } catch (err) {
-    // A refusal (409) arrives as apiPost's ApiError, which prints as the
-    // server's sentence alone, shown as-is: it already names the setting ("GRP-A
-    // is already the staging group for loader CT-L" is the whole message).
+    // A refusal arrives as the server's sentence alone, shown as-is: it
+    // already names the setting ("GRP-A is already the staging group for
+    // loader CT-L" is the whole message).
     toast('' + err, 'error', { sticky: true });
     return false;
+  }
+  if (res === null) return null;
+  var warnings = (res && res.warnings) || [];
+  if (res && res.drain && res.drain.length) {
+    warnings.push(res.drain.length + ' order' + (res.drain.length === 1 ? '' : 's')
+      + ' already sourcing here will still be served: ' + res.drain.join('; '));
+  }
+  // Sticky: a warning is a sentence about the plant's configuration, and the
+  // default toast is gone in three seconds.
+  warnings.forEach(function (m) { toast(m, 'warning', { sticky: true }); });
+  if (_kanban === mine) {
+    mine.storedSupports = now.supports.slice();
+    mine.touched.clear();
+    mine.savedLevels = mine.levels.map(savedLevel);
+    mine.savedPools = Object.assign({}, mine.pools);
+    mine.savedDraft = kanbanDraft();
   }
   return true;
 }

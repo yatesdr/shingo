@@ -174,7 +174,7 @@ func TestCounterDelta_UnboundTickDrainsPileAndLogsOnlyTheRemainder(t *testing.T)
 	}
 	rt, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read runtime")
-	if s := readSeat55(t, eng, processID, nodeID); rt.PendingUOPDelta != 0 || rt.RemainingUOPCached != 100 || s.logged != 3 {
+	if s := seatDrawn(t, eng, nodeID); rt.PendingUOPDelta != 0 || rt.RemainingUOPCached != 100 || s.logged != 3 {
 		t.Errorf("runtime pending/remaining = %d/%d, logged %d; want 0/100 and 3: only the remainder is logged (decision 55)",
 			rt.PendingUOPDelta, rt.RemainingUOPCached, s.logged)
 	}

@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol"
 	"shingocore/store"
+	"shingocore/store/audit"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
@@ -117,9 +118,12 @@ func AsHandRefusal(err error) (*HandRefusal, bool) {
 }
 
 // ParkParams is the QueueParams a refusal parks under, filled from the order.
+// A lane conflict is another order's hold on the lane (laneRefusal), so its
+// wait says the lane is in use.
+// PIN: TestHandRefusal_ALaneConflictSaysTheLaneIsInUse
 func (r *HandRefusal) ParkParams(order *orders.Order) QueueParams {
 	if r.Leg == HandLegLane && r.Cause != CauseLaneAcquireError {
-		return QueueParams{Lane: r.Lane, Payload: order.PayloadCode}
+		return QueueParams{Lane: r.Lane, LaneInUse: true}
 	}
 	if r.Code == protocol.QueueWaitingForSlot {
 		return QueueParams{Destination: order.DeliveryNode}
@@ -206,11 +210,11 @@ type handTake struct {
 // error (acquireHand's returns, for that order): a pair's legs are held
 // together or not at all. The lock order: every lane any take holds is
 // advisory-locked first, sorted by id, before any order row, as
-// HandOffLaneToPicker takes a lane before the picker's row; then each take's
-// ask CAS (its first row lock), slots before bins (docs/reservations.md,
+// store.OpenCompoundTx locks a dig's lanes before its parent's row; then each
+// take's ask CAS (its first row lock), slots before bins (docs/reservations.md,
 // "Slots before bins"), lane mouths, occupancy. Each take's later statements
 // test only its own row (OwnerLiveSQL), and the partner cascade runs after a
-// terminalize commits. PIN: TestHandMeetsHandOff_NeitherSideAborts
+// terminalize commits.
 func (d *Dispatcher) acquireHands(takes []handTake) (int, error) {
 	tx, err := d.db.Begin()
 	if err != nil {
@@ -259,8 +263,9 @@ func (d *Dispatcher) acquireHands(takes []handTake) (int, error) {
 }
 
 // takeHandTx is one take on the hand's transaction, after its lanes' advisory
-// locks: the ask's compare-and-swap, slots, bins, lane mouths, occupancy. It
-// returns what to do to the order in hand after the commit.
+// locks: the ask's compare-and-swap, the stations of its counted bins, slots,
+// bins, lane mouths, occupancy. It returns what to do to the order in hand
+// after the commit.
 func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
 	order := t.order
 	if t.ask == "" {
@@ -283,6 +288,21 @@ func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
 		log.Printf("dispatch: order %d moved under us, or another caller is asking for it, before the fleet "+
 			"order was created — NOT dispatching (another caller owns it now): %v", order.ID, cerr)
 		return nil, cerr
+	}
+	// A bin claimed with a count declares it, at the order's count row or at
+	// Core (ConfirmClaimAtLogRowTx), so its stations are locked before any bins
+	// row, the house order (audit.LockAnchorsTx). A complex hand carries no
+	// count (handFromComplexPlan): a pair's second take locks none after its
+	// first's.
+	// PIN: TestDeclaration_AHandWaitsForTheStationBeforeItHoldsTheCart
+	var counted []int64
+	for _, b := range t.hand.Bins {
+		if !b.DigLeg && b.RemainingUOP != nil {
+			counted = append(counted, b.BinID)
+		}
+	}
+	if err := audit.LockAnchorsTx(tx, counted...); err != nil {
+		return nil, fmt.Errorf("hand: order %d: %w", order.ID, err)
 	}
 	for _, s := range t.hand.Slots {
 		if err := store.ConfirmSlotClaimWithPartnerTx(tx, s.Node.ID, order.ID, s.TakenFirst, s.Partner, s.PartnerTaken); err != nil {
@@ -309,7 +329,7 @@ func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
 			}
 			continue
 		}
-		if err := d.binManifest.ConfirmClaimTx(tx, b.BinID, order.ID, b.RemainingUOP); err != nil {
+		if err := d.binManifest.ConfirmClaimAtLogRowTx(tx, b.BinID, order.ID, b.RemainingUOP, countRowOf(order)); err != nil {
 			if NotAWait(err) {
 				return nil, fmt.Errorf("hand: confirm bin %d for order %d: %w", b.BinID, order.ID, err)
 			}
@@ -341,6 +361,20 @@ func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
 		}
 	}
 	return func() { order.AskedVendorOrderID = t.ask }, nil
+}
+
+// countRowOf is the row of the order's station's log its count stands at
+// (RemainingUOPLogEra and LogID, kept from the request at intake), nil for
+// none: no count, or a request that named no row (an older Edge's, or a door
+// other than the Material page's). takeHandTx claims with it
+// (service.BinManifestService.ConfirmClaimAtLogRowTx).
+// PIN: TestCountRow_TheRequestsRowUnderItsStation
+// PIN: TestMaterialMove_ALogStationsCountIsClaimedAtItsRow
+func countRowOf(order *orders.Order) *audit.LogAnchor {
+	if order.RemainingUOP == nil || (order.RemainingUOPLogEra == 0 && order.RemainingUOPLogID == 0) {
+		return nil
+	}
+	return &audit.LogAnchor{Station: order.StationUID, Era: order.RemainingUOPLogEra, ID: order.RemainingUOPLogID}
 }
 
 // StatusWriteFailed is a hand whose ask could not be opened for a reason that
@@ -393,12 +427,11 @@ func (d *Dispatcher) acquireLanesTx(tx *sql.Tx, orderID int64, holds []laneHold)
 	owner, _ := d.laneOwnerFor(orderID)
 	asker := reservations.AskerFor(orderID, owner)
 	for _, mode := range modes {
+		// No staged set, as in acquireOrderLanes: the order's own hold is the
+		// shared outbound row, which a holder at the spot shares.
+		// PIN: TestDigMarkExemption_TheInLaneMoveCycleBreaksEndToEnd
 		lanes := byMode[mode]
-		var staged reservations.StagedOutsideByLane
-		if mode == reservations.ModeDig {
-			staged = stagedAtMarkByLane(d.db, lanes...)
-		}
-		if aErr := reservations.AdmitLockedLanesTx(tx, orderID, mode, asker, staged, laneGateReservedBy, lanes...); aErr != nil {
+		if aErr := reservations.AdmitLockedLanesTx(tx, orderID, mode, asker, nil, laneGateReservedBy, lanes...); aErr != nil {
 			if errors.Is(aErr, reservations.ErrReservationConflict) {
 				return true, nil
 			}

@@ -259,6 +259,16 @@ func TestValidate_AKanbanWithNoSupportsNeedsNoStation(t *testing.T) {
 	testutil.MustNoErr(t, p.Validate(), "a kanban with no supports and no station should pass, got")
 }
 
+// A kanban may hold its level in a lane: a zone whose only storage is one lane is a kanban's
+// zone as a zone of positions is.
+func TestValidate_AKanbanMayHoldItsLevelInALane(t *testing.T) {
+	p := kanbanPlant()
+	p.Zones[1].Positions = nil
+	p.Zones[1].WaitPoints = []string{"PEB-WAIT"}
+	p.Zones[1].Lanes = []Lane{{Name: "PEB-LANE", Slots: []Slot{{Name: "PEB-L1", Depth: 1}, {Name: "PEB-L2", Depth: 2}}}}
+	testutil.MustNoErr(t, p.Validate(), "a kanban whose slots are a lane should pass, got")
+}
+
 func TestValidate_KanbanRefusals(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -267,12 +277,6 @@ func TestValidate_KanbanRefusals(t *testing.T) {
 	}{
 		{"unknown zone", func(p *Plant) { p.Kanbans[0].Group = "NOPE" }, "unknown zone"},
 		{"names a station", func(p *Plant) { p.Kanbans[0].Group = "PRESS-1" }, "a kanban is a zone"},
-		// Flat, because the save-time rule is flat: a lane means a carrier can be
-		// buried, and a level counted over buried carriers is a number whose
-		// meaning changes with what is parked in front of it.
-		{"not flat", func(p *Plant) {
-			p.Zones[1].Lanes = []Lane{{Name: "PEB-LANE", Slots: []Slot{{Name: "PEB-L1", Depth: 1}}}}
-		}, "a kanban is flat"},
 		{"no positions", func(p *Plant) { p.Zones[1].Positions = nil }, "no positions to hold a level"},
 		// projectOrder no-ops on a blank StationID.
 		{"supports and no station", func(p *Plant) { p.Kanbans[0].Station = "" }, "show on no board"},
@@ -338,9 +342,6 @@ func TestShippedDemoPlantHasKanban(t *testing.T) {
 	}
 	if zone == nil {
 		t.Fatalf("kanban %q names no declared zone", mg.Group)
-	}
-	if len(zone.Lanes) != 0 {
-		t.Errorf("kanban zone %q has lanes; a kanban is flat", zone.Name)
 	}
 	// A mixed level is the real shape ("four of one, two of another"), and a
 	// single-type level would not exercise the type-keyed half of anything.
@@ -435,5 +436,17 @@ func TestValidate_ALaneZoneNeedsAWaitPoint(t *testing.T) {
 		if refused != c.refuse {
 			t.Errorf("%s: refused = %v, want %v (%v)", c.name, refused, c.refuse, err)
 		}
+	}
+}
+
+// Two slots of one lane at one depth: the spec is refused, naming both, as
+// the database would refuse its seed (migration v215).
+func TestValidate_TwoSlotsOfALaneAtOneDepth(t *testing.T) {
+	t.Parallel()
+	p := validPlant()
+	p.Zones[0].Lanes[0].Slots[1].Depth = 1
+	err := p.Validate()
+	if err == nil || !strings.Contains(err.Error(), "are both at depth 1") {
+		t.Errorf("Validate = %v, want the two slots at depth 1 refused", err)
 	}
 }

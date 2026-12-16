@@ -93,9 +93,7 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 			// A tool change's leg on a sequential line is the claim's own: its
 			// refill lifts the spare from the spot too.
 			tool := func(to *processes.NodeClaim) []protocol.ComplexOrderStep {
-				a := toolingPositionAction(toolingPress{from: from, to: to, positions: []string{"LINE"},
-					staging: "STG"}, "LINE", node)
-				return a.SupplyOrder.Complex.Steps
+				return clearingAction(from, to, "LINE", "STG").SupplyOrder.Complex.Steps
 			}
 			assertOnlyTheFetchMoved(t, what+" changeover tool change", tool(to), tool(withSpot(to)), to)
 		}

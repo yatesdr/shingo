@@ -2,25 +2,26 @@ package www
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"shingo/protocol"
 	"shingocore/engine"
 	"shingocore/service"
 )
 
-// Kanban-group settings endpoints: the Kanban section of the node group
-// settings modal. A kanban is an NGRP whose loop of EMPTY carriers Core holds
+// Kanban-group endpoints: the Kanban tab of a node group's pop-up on the
+// Nodes page. A kanban is an NGRP whose loop of EMPTY carriers Core holds
 // near the equipment that consumes them; the level keeper
 // (engine/kanban_keeper.go) holds the levels written here (its layer rows:
 // docs/terminology.md, "Tops & Bottoms"). Nothing sources on them.
 //
-// One write endpoint per thing an operator edits (the settings, one level
-// line, a family's pool, the supported processes, the sources), so none has to
-// decide what an omitted field means; each carries its partial to
-// NodeService.SaveKanban, the one write, the session's user its audit actor.
+// apiKanbanSave takes every part in one save, an absent key leaving its part as
+// stored. It is the one kanban write: NodeService.SaveKanban, the session's user
+// its audit actor.
 
 // kanbanActor names the audit rows of this request: the session's user, or the
 // generic UI actor when there is none.
@@ -29,21 +30,6 @@ func (h *Handlers) kanbanActor(r *http.Request) string {
 		return u
 	}
 	return protocol.AuditActorUI
-}
-
-// kanbanSettings is the settings cluster, as one save: they are one
-// group of controls on one screen. The audit trail reads one row per setting that
-// changed.
-type kanbanSettings struct {
-	GroupNodeID         int64  `json:"group_node_id"`
-	StrictSourcing      bool   `json:"strict_sourcing"`
-	MaintenanceStation  string `json:"maintenance_station"`
-	OverflowDestination string `json:"overflow_destination"`
-	// Force carries the operator's answer to the holds-bins guard. It overrides
-	// the FLOOR check only — the save-time rules have no force, because "this
-	// group is already a loader's staging group" does not become true because
-	// somebody clicked again.
-	Force bool `json:"force"`
 }
 
 // apiKanban returns one group's whole kanban configuration.
@@ -94,33 +80,23 @@ func (h *Handlers) apiKanbanFamilies(w http.ResponseWriter, r *http.Request) {
 	h.jsonOK(w, map[string]any{"families": rows, "found": found})
 }
 
-// apiKanbanPoolsSet sets the pools of the families named: what the loop owns of each.
-//
-// POST /api/nodes/kanban/pools
-func (h *Handlers) apiKanbanPoolsSet(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		GroupNodeID int64 `json:"group_node_id"`
-		Pools       []struct {
-			FamilyID int64 `json:"family_id"`
-			Pool     int   `json:"pool"`
-		} `json:"pools"`
-	}
-	if !h.parseJSON(w, r, &req) {
-		return
-	}
-	if req.GroupNodeID == 0 {
-		h.jsonError(w, "group_node_id is required", http.StatusBadRequest)
-		return
-	}
-	pools := make(map[int64]int, len(req.Pools))
-	for _, p := range req.Pools {
+// kanbanPool is one family's pool on a save: what the loop owns of the family.
+type kanbanPool struct {
+	FamilyID int64 `json:"family_id"`
+	Pool     int   `json:"pool"`
+}
+
+// kanbanPools reads a save's pools, by family: each names its family and none is
+// negative, or the request is at fault (400).
+func kanbanPools(in []kanbanPool) (map[int64]int, error) {
+	pools := make(map[int64]int, len(in))
+	for _, p := range in {
 		if p.Pool < 0 || p.FamilyID == 0 {
-			h.jsonError(w, "a pool names its family and cannot be negative", http.StatusBadRequest)
-			return
+			return nil, errors.New("a pool names its family and cannot be negative")
 		}
 		pools[p.FamilyID] = p.Pool
 	}
-	h.saveKanbanAnswer(w, service.KanbanSave{GroupNodeID: req.GroupNodeID, Actor: h.kanbanActor(r), Pools: pools})
+	return pools, nil
 }
 
 // apiKanbanProcessOptions returns the picker's contents: each process
@@ -162,143 +138,11 @@ func (h *Handlers) apiKanbanCheckTypes(w http.ResponseWriter, r *http.Request) {
 	h.jsonOK(w, map[string]any{"blocked": g.Blocked})
 }
 
-// apiKanbanSettingsSet writes the settings: strict, station, and a plain group's overflow.
-//
-// POST /api/nodes/kanban/settings
-func (h *Handlers) apiKanbanSettingsSet(w http.ResponseWriter, r *http.Request) {
-	var req kanbanSettings
-	if !h.parseJSON(w, r, &req) {
-		return
-	}
-	if req.GroupNodeID == 0 {
-		h.jsonError(w, "group_node_id is required", http.StatusBadRequest)
-		return
-	}
-	set := service.KanbanSettings{
-		StrictSourcing:      req.StrictSourcing,
-		MaintenanceStation:  req.MaintenanceStation,
-		OverflowDestination: req.OverflowDestination,
-	}
-	// The rules first, so a refusal is named ahead of the question the guard asks.
-	chk, err := h.engine.NodeService().CheckKanbanSettings(req.GroupNodeID, set)
-	if err != nil {
-		h.jsonError(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if !h.kanbanRefused(w, chk) {
-		return
-	}
-	// The floor guard, second: turning the reserve on changes what the carriers
-	// standing in the group MEAN, and force is the operator saying they already
-	// know.
-	g, err := h.engine.NodeService().CheckKanbanSettingsChange(req.GroupNodeID, set, req.Force)
-	if err != nil {
-		h.jsonError(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if !h.kanbanHeld(w, g) {
-		return
-	}
-	chk, err = h.engine.NodeService().SaveKanban(service.KanbanSave{
-		GroupNodeID: req.GroupNodeID,
-		Actor:       h.kanbanActor(r),
-		Strict:      &req.StrictSourcing,
-		Station:     &req.MaintenanceStation,
-		Overflow:    &req.OverflowDestination,
-	})
-	if err != nil {
-		h.jsonError(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if !h.kanbanRefused(w, chk) {
-		return
-	}
-	h.kanbanOK(w, chk, g)
-}
-
-// apiKanbanSourcesSet replaces the sources: the groups the keeper may
-// pull from, the list order being the rank.
-//
-// POST /api/nodes/kanban/sources
-func (h *Handlers) apiKanbanSourcesSet(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		GroupNodeID   int64   `json:"group_node_id"`
-		SourceNodeIDs []int64 `json:"source_node_ids"`
-	}
-	if !h.parseJSON(w, r, &req) {
-		return
-	}
-	if req.GroupNodeID == 0 {
-		h.jsonError(w, "group_node_id is required", http.StatusBadRequest)
-		return
-	}
-	if req.SourceNodeIDs == nil {
-		req.SourceNodeIDs = []int64{}
-	}
-	h.saveKanbanAnswer(w, service.KanbanSave{GroupNodeID: req.GroupNodeID, Actor: h.kanbanActor(r), Sources: &req.SourceNodeIDs})
-}
-
-// saveKanbanAnswer runs a save with no floor guard and answers it.
-func (h *Handlers) saveKanbanAnswer(w http.ResponseWriter, save service.KanbanSave) {
-	chk, err := h.engine.NodeService().SaveKanban(save)
-	if err != nil {
-		h.jsonError(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if !h.kanbanRefused(w, chk) {
-		return
-	}
-	h.kanbanOK(w, chk, service.KanbanGuard{})
-}
-
 // kanbanLayerWant is one wanted height on a level's save: how many carts of
 // the level's type, standing this many layers high, the group wants.
 type kanbanLayerWant struct {
 	Layers int `json:"layers"`
 	Want   int `json:"want"`
-}
-
-// apiKanbanLevelSet declares how many empties of one type a group holds,
-// and, when the request carries layer_wants, replaces that type's wanted
-// heights in the same transaction.
-//
-// POST /api/nodes/kanban/level
-//
-// AN ABSENT layer_wants LEAVES THE STORED ONES STANDING; a list, empty
-// included, replaces them. So a caller that never loaded the heights cannot
-// clear them by saving the level.
-// PIN: TestKanbanLevel_LayerWants
-func (h *Handlers) apiKanbanLevelSet(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		GroupNodeID int64              `json:"group_node_id"`
-		BinTypeID   int64              `json:"bin_type_id"`
-		Want        int                `json:"want"`
-		LayerWants  *[]kanbanLayerWant `json:"layer_wants"`
-	}
-	if !h.parseJSON(w, r, &req) {
-		return
-	}
-	if req.GroupNodeID == 0 || req.BinTypeID == 0 {
-		h.jsonError(w, "group_node_id and bin_type_id are required", http.StatusBadRequest)
-		return
-	}
-	// want=0 is a legitimate declared value ("none of this type right now") and
-	// is NOT the same as removing the line, so it is not rejected. Negative is
-	// refused by the table's CHECK and, ahead of it, by the service — which
-	// gives the operator a sentence instead of a constraint-violation string.
-	line := service.KanbanLevelSave{BinTypeID: req.BinTypeID, Want: &req.Want}
-	if req.LayerWants != nil {
-		wants, werr := layerWantRows(*req.LayerWants)
-		if werr != nil {
-			h.jsonError(w, werr.Error(), http.StatusBadRequest)
-			return
-		}
-		line.LayerWants = &wants
-	}
-	// No floor guard on a level line: declaring or undeclaring a carrier type
-	// changes what Core HOLDS, not what a resident is allowed to be.
-	h.saveKanbanAnswer(w, service.KanbanSave{GroupNodeID: req.GroupNodeID, Actor: h.kanbanActor(r),
-		Levels: []service.KanbanLevelSave{line}})
 }
 
 // layerWantRows reads a level save's wanted heights: each 0 layers (the tops &
@@ -325,53 +169,89 @@ func layerWantRows(in []kanbanLayerWant) ([]service.KanbanLayerWant, error) {
 	return out, nil
 }
 
-// apiKanbanLevelRemove stops declaring a carrier type for a group; its
-// layer wants are removed with it.
-//
-// POST /api/nodes/kanban/level/remove
-func (h *Handlers) apiKanbanLevelRemove(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		GroupNodeID int64 `json:"group_node_id"`
-		BinTypeID   int64 `json:"bin_type_id"`
-	}
-	if !h.parseJSON(w, r, &req) {
-		return
-	}
-	if req.GroupNodeID == 0 || req.BinTypeID == 0 {
-		h.jsonError(w, "group_node_id and bin_type_id are required", http.StatusBadRequest)
-		return
-	}
-	// No floor guard on a level line: declaring or undeclaring a carrier type
-	// changes what Core HOLDS, not what a resident is allowed to be.
-	h.saveKanbanAnswer(w, service.KanbanSave{GroupNodeID: req.GroupNodeID, Actor: h.kanbanActor(r),
-		RemoveLevels: []int64{req.BinTypeID}})
+// kanbanSaveRequest is the card's one save (apiKanbanSave). An absent key leaves its part
+// as stored, and a list, empty included, replaces it. was_supports is the supports the card
+// loaded: required, so no save is made over a read it never had.
+type kanbanSaveRequest struct {
+	GroupNodeID        int64             `json:"group_node_id"`
+	WasSupports        *[]int64          `json:"was_supports"`
+	StrictSourcing     *bool             `json:"strict_sourcing"`
+	MaintenanceStation *string           `json:"maintenance_station"`
+	Levels             []kanbanLevelLine `json:"levels"`
+	RemoveLevels       []int64           `json:"remove_levels"`
+	ProcessNodeIDs     *[]int64          `json:"process_node_ids"`
+	SourceNodeIDs      *[]int64          `json:"source_node_ids"`
+	Pools              []kanbanPool      `json:"pools"`
+	// Force answers the holds-bins guard; the rules have none.
+	Force bool `json:"force"`
 }
 
-// apiKanbanSupportsSet replaces the set of process nodes a group serves.
-//
-// POST /api/nodes/kanban/supports
-//
-// NODE IDS ON THE WIRE, resolved by the browser from the process options it was
-// handed. The editor speaks process; what is stored and later enforced is nodes,
-// and the resolution happens once at save time because a claim lives on the Edge
-// and Core cannot read one when it matters.
-func (h *Handlers) apiKanbanSupportsSet(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		GroupNodeID    int64   `json:"group_node_id"`
-		ProcessNodeIDs []int64 `json:"process_node_ids"`
-		Force          bool    `json:"force"`
+// kanbanLevelLine is one level line of the card's save: an absent want or layer_wants
+// leaves the stored one (service.KanbanLevelSave).
+type kanbanLevelLine struct {
+	BinTypeID  int64              `json:"bin_type_id"`
+	Want       *int               `json:"want"`
+	LayerWants *[]kanbanLayerWant `json:"layer_wants"`
+}
+
+// save is the request as the service's one save, or the request's fault (400).
+func (req kanbanSaveRequest) save(actor string) (service.KanbanSave, error) {
+	save := service.KanbanSave{GroupNodeID: req.GroupNodeID, Actor: actor, WasSupports: req.WasSupports,
+		Strict: req.StrictSourcing, Station: req.MaintenanceStation, RemoveLevels: req.RemoveLevels,
+		Supports: req.ProcessNodeIDs, Sources: req.SourceNodeIDs}
+	for _, lv := range req.Levels {
+		if lv.BinTypeID == 0 {
+			return save, errors.New("a level names its bin_type_id")
+		}
+		line := service.KanbanLevelSave{BinTypeID: lv.BinTypeID, Want: lv.Want}
+		if lv.LayerWants != nil {
+			wants, err := layerWantRows(*lv.LayerWants)
+			if err != nil {
+				return save, err
+			}
+			line.LayerWants = &wants
+		}
+		save.Levels = append(save.Levels, line)
 	}
+	if req.Pools != nil {
+		pools, err := kanbanPools(req.Pools)
+		if err != nil {
+			return save, err
+		}
+		save.Pools = pools
+	}
+	return save, nil
+}
+
+// apiKanbanSave is the card's one save: every part it carries, all of it or none of it.
+//
+// POST /api/nodes/kanban/save
+//
+// Each refusal writes nothing: 400 for a malformed request; 409 {error: "Changed since you
+// opened it."} when was_supports is not what is stored; 409 {error} for a rule; 409
+// {needs_force, error, drain} for the holds-bins question, re-sent with force. The answer
+// is {ok: true, warnings?, drain?}.
+// PIN: TestKanban_TheOneSaveDoor
+func (h *Handlers) apiKanbanSave(w http.ResponseWriter, r *http.Request) {
+	var req kanbanSaveRequest
 	if !h.parseJSON(w, r, &req) {
 		return
 	}
-	if req.GroupNodeID == 0 {
-		h.jsonError(w, "group_node_id is required", http.StatusBadRequest)
+	if req.GroupNodeID == 0 || req.WasSupports == nil {
+		h.jsonError(w, "group_node_id and was_supports are required", http.StatusBadRequest)
 		return
 	}
-	// The floor guard runs BEFORE the write, and only on a narrowing: adding a
-	// process gives more people access to what is standing there and strands
-	// nobody.
-	g, err := h.engine.NodeService().CheckKanbanSupportsChange(req.GroupNodeID, req.ProcessNodeIDs, req.Force)
+	save, err := req.save(h.kanbanActor(r))
+	if err != nil {
+		h.jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// The rules first, so a stale read or a refusal is named ahead of the guard's question.
+	chk, err := h.engine.NodeService().CheckKanbanSave(save)
+	if !h.kanbanSaved(w, err) || !h.kanbanRefused(w, chk) {
+		return
+	}
+	g, err := h.kanbanSaveGuard(save, req.Force)
 	if err != nil {
 		h.jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -379,22 +259,57 @@ func (h *Handlers) apiKanbanSupportsSet(w http.ResponseWriter, r *http.Request) 
 	if !h.kanbanHeld(w, g) {
 		return
 	}
-	// An empty set is a legitimate save: it is what "this group serves nobody
-	// yet" looks like, and refusing it would leave no way to undo a mistake.
-	supports := req.ProcessNodeIDs
-	if supports == nil {
-		supports = []int64{}
+	chk, err = h.engine.NodeService().SaveKanban(save)
+	if !h.kanbanSaved(w, err) || !h.kanbanRefused(w, chk) {
+		return
 	}
-	chk, err := h.engine.NodeService().SaveKanban(service.KanbanSave{GroupNodeID: req.GroupNodeID, Actor: h.kanbanActor(r),
-		Supports: &supports})
-	if err != nil {
+	answer := map[string]any{"ok": true}
+	if len(chk.Warnings) > 0 {
+		answer["warnings"] = chk.Warnings
+	}
+	if len(g.Drain) > 0 {
+		answer["drain"] = g.Drain
+	}
+	h.jsonOK(w, answer)
+}
+
+// kanbanSaveGuard asks the holds-bins guards a save's parts trip, as one question: turning
+// the reserve on (CheckKanbanSettingsChange) and narrowing the supports
+// (CheckKanbanSupportsChange).
+func (h *Handlers) kanbanSaveGuard(save service.KanbanSave, force bool) (service.KanbanGuard, error) {
+	var g service.KanbanGuard
+	if save.Strict != nil {
+		var err error
+		g, err = h.engine.NodeService().CheckKanbanSettingsChange(save.GroupNodeID,
+			service.KanbanSettings{StrictSourcing: *save.Strict}, force)
+		if err != nil {
+			return g, err
+		}
+	}
+	if save.Supports != nil {
+		sg, err := h.engine.NodeService().CheckKanbanSupportsChange(save.GroupNodeID, *save.Supports, force)
+		if err != nil {
+			return g, err
+		}
+		if sg.Blocked != "" {
+			g.Blocked = strings.TrimPrefix(g.Blocked+"; "+sg.Blocked, "; ")
+		}
+	}
+	return g, nil
+}
+
+// kanbanSaved writes a failed save's answer and reports whether the caller should
+// CONTINUE: a stale save is a 409 the card shows as it is, anything else a 500.
+func (h *Handlers) kanbanSaved(w http.ResponseWriter, err error) bool {
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, service.ErrKanbanChanged):
+		h.jsonError(w, "Changed since you opened it.", http.StatusConflict)
+	default:
 		h.jsonError(w, err.Error(), http.StatusInternalServerError)
-		return
 	}
-	if !h.kanbanRefused(w, chk) {
-		return
-	}
-	h.kanbanOK(w, chk, g)
+	return false
 }
 
 // kanbanRefused writes the refusal response and reports whether the
@@ -417,34 +332,20 @@ func (h *Handlers) kanbanRefused(w http.ResponseWriter, chk service.KanbanCheck)
 // 409 with needs_force, which the browser turns into a confirm dialog and
 // re-sends with force. The distinction from a plain refusal matters to the
 // client and to nobody else: a rule refusal is final, this one has an answer.
+// drain and kanbans are written when the guard names any.
 func (h *Handlers) kanbanHeld(w http.ResponseWriter, g service.KanbanGuard) bool {
 	if g.Blocked == "" {
 		return true
 	}
+	ans := map[string]any{"error": g.Blocked, "needs_force": true}
+	if len(g.Drain) > 0 {
+		ans["drain"] = g.Drain
+	}
+	if len(g.Kanbans) > 0 {
+		ans["kanbans"] = g.Kanbans
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusConflict)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"error":       g.Blocked,
-		"needs_force": true,
-		"drain":       g.Drain,
-	})
+	_ = json.NewEncoder(w).Encode(ans)
 	return false
-}
-
-// kanbanOK answers a successful save, carrying any warnings with it.
-//
-// WARNINGS RIDE WITH SUCCESS. Every one of them describes a state a plant can
-// legitimately be in mid-configuration, so none may block the save — but an
-// operator who is one position short of room for a returning carrier should be
-// told at the moment they made it so, not the first time something parks.
-//
-// The drain list rides here too, and it is the reason it is not a warning: it is
-// not about the configuration being questionable, it is a list of orders already
-// on their way that the reserve does not reach back and stop.
-func (h *Handlers) kanbanOK(w http.ResponseWriter, chk service.KanbanCheck, g service.KanbanGuard) {
-	h.jsonOK(w, map[string]any{
-		"status":   "ok",
-		"warnings": chk.Warnings,
-		"drain":    g.Drain,
-	})
 }

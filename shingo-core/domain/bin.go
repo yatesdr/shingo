@@ -28,9 +28,8 @@ type Bin struct {
 	UOPRemaining    int        `json:"uop_remaining"`
 	// DeltaEpoch is the bin's count generation. Core bumps it at every count
 	// reset (service.BinManifestService's bumpEpoch) and at a lift
-	// (bins.LiftToTransitTx). BinUOPDelta carries it, so Core scopes replay
-	// protection per (station, bin, epoch) and drops a delta of a retired
-	// generation (uop.InventoryDeltaService.ApplyBinUOPDelta).
+	// (bins.LiftToTransitTx), and tells the station holding the bin of the
+	// new one (protocol.BinEpochRefresh).
 	DeltaEpoch        int64      `json:"delta_epoch"`
 	ManifestConfirmed bool       `json:"manifest_confirmed"`
 	Locked            bool       `json:"locked"`

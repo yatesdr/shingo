@@ -39,18 +39,24 @@ func (db *DB) SetNodeDisplayName(nodeID int64, displayName string) error {
 	return nodes.SetDisplayName(db.DB, nodeID, displayName)
 }
 
+// SetNodeZone writes a node's zone alone. See nodes.SetZone.
+func (db *DB) SetNodeZone(nodeID int64, zone string) error {
+	return nodes.SetZone(db.DB, nodeID, zone)
+}
+
 // db.ClaimSlot deleted with nodes.ClaimSlot — the live slot-claim path is
 // ConfirmSlotClaim below (reserve → guarded claim → confirm, one tx).
 
 // ConfirmSlotClaim commits an already-reserved slot to a hard claim and confirms
 // its reservation in one transaction, the slot mirror of
 // BinManifestService.claimAndConfirm; it does not acquire. ClaimSlotTx's
-// seatbelt (reservations.HeldByOwnerSQL) lands a claim only for an order
-// holding a live slot reservation on the node, so a caller that skipped the
-// reserve claims nothing. Callers: dispatch/allocator.go, dispatch/store_slot.go.
-// takenFirst is what the occupancy clause reads: the bins this order's own
-// earlier pickups take off the node before it drops there (dispatch's
-// binsAtStep); nil for every caller but the complex allocator.
+// seatbelt (reservations.HeldByOwnerSQL) claims only for an order holding a
+// live slot reservation on the node, so a caller that skipped the reserve
+// claims nothing. Callers: repointAtRelease (dispatch/place_by_contents.go) and
+// the docker tests' confirmDropoffSlot, both with takenFirst nil. takenFirst is
+// the bins this order's earlier pickups take off the node before it drops there
+// (binsAtStep), which the occupancy clause reads; the allocator's drops pass
+// theirs through ConfirmSlotClaimWithPartnerTx (dispatch/hand.go).
 func (db *DB) ConfirmSlotClaim(nodeID, orderID int64, takenFirst []int64) error {
 	return db.ConfirmSlotClaimWithPartner(nodeID, orderID, takenFirst, 0, nil)
 }
@@ -106,15 +112,18 @@ func (db *DB) ReserveGroupRoom(nodeID, orderID int64) error {
 	return reservations.AcquireSlot(db.DB, orderID, nodeID, reservations.GroupRoomTag)
 }
 
-// ReleaseSlotReservation drops a PENDING slot reservation the order no longer needs
-// (a stray left by a re-resolution) — the plain, uncoupled release (no claim yet).
+// ReleaseSlotReservation drops the order's slot reservation on the node, whatever
+// its state (the DELETE reads none); its callers use it for a pending stray left
+// by a re-resolution — the plain, uncoupled release (no claim yet).
 func (db *DB) ReleaseSlotReservation(nodeID, orderID int64) error {
 	return reservations.ReleaseSlot(db.DB, orderID, nodeID)
 }
 
 // ConfirmSlotReservation flips a slot reservation pending→confirmed WITHOUT
 // re-claiming, for the case where the slot is already claimed_by the order but
-// its reservation is still pending (dispatch's confirmDropoffSlot).
+// its reservation is still pending. No product path calls it: docker tests
+// (dispatch, engine, store) call it directly and through dispatch's
+// confirmDropoffSlot helper.
 func (db *DB) ConfirmSlotReservation(nodeID, orderID int64) error {
 	return reservations.ConfirmSlot(db.DB, orderID, nodeID)
 }
@@ -146,16 +155,10 @@ func (db *DB) UnclaimSlot(nodeID int64) error { return nodes.UnclaimSlot(db.DB, 
 func (db *DB) UnclaimOrderSlots(orderID int64) error { return nodes.UnclaimOrderSlots(db.DB, orderID) }
 
 // ReparentNode moves a node into a new parent (or removes it from a parent).
-// When adopting into a lane, it sets the depth based on position. When
-// orphaning, it clears depth and role properties.
+// See nodes.Reparent: into a lane at a position the node takes it and the
+// slots from there back shift one back; orphaned, it has no depth.
 func (db *DB) ReparentNode(nodeID int64, parentID *int64, position int) error {
 	return nodes.Reparent(db.DB, nodeID, parentID, position)
-}
-
-// ReorderLaneSlots updates depth for all slots in a lane based on the
-// provided ordered list of node IDs.
-func (db *DB) ReorderLaneSlots(laneID int64, orderedNodeIDs []int64) error {
-	return nodes.ReorderLaneSlots(db.DB, laneID, orderedNodeIDs)
 }
 
 // DeleteCarrierNodeIfEmpty removes an empty per-robot carrier node — see

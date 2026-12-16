@@ -3,11 +3,12 @@ package plc
 // The poll's station-counter arm. A station counter clicks once per assembly
 // where the part leaves the cart; its delta charges the positions bound to it
 // (the engine's walk), in place of the production counter. It writes no
-// snapshot, no hourly row and nothing to Core: the production counter is the
-// cell's record. Read in the same pass as the reporting points, after them. A
-// counter may read two tags (one fixture per hand, one hand running at a time)
-// and counts their sum: each tag seeds on its own first read and its reset or
-// jump is its own (CalculateDelta), and the counter emits the sum once.
+// snapshot, no hourly row and nothing to Core (the production counter is the
+// cell's record); its read is a reading row in the station log. Read in the
+// same pass as the reporting points, after them. A counter may read two tags
+// (one fixture per hand, one hand running at a time) and counts their sum:
+// each tag seeds on its own first read and its reset or jump is its own
+// (CalculateDelta), and the counter counts the sum once.
 
 import (
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"shingo/protocol/clock"
 	"shingoedge/store/counters"
+	"shingoedge/store/stationlog"
 )
 
 // lineCounterGap is how far a station counter's last poll may trail its
@@ -73,10 +75,11 @@ func (m *Manager) pollLineCounterSafe(lc counters.LineCounter) {
 }
 
 // pollLineCounter reads one station counter, each of its tags in turn
-// (pollLineTag), and emits the sum of what they counted, with the stroke's
-// identity, when it is any. Within a run a gap never re-seeds: a station read
-// that failed for an hour while the line ran was not charged by anything, and
-// its first good read counts the hour.
+// (pollLineTag), and counts the tags that moved, or whose read ends a stop, as
+// one read (CountLineRead): their readings, and the strokes' sum with its
+// identity. Within a run a gap never re-seeds: a station read that failed for
+// an hour while the line ran was not charged by anything, and its first good
+// read counts the hour.
 func (m *Manager) pollLineCounter(lc counters.LineCounter) {
 	tags := lineTags(lc)
 	// The verdicts are taken first, at the counter's first listing, before
@@ -88,43 +91,75 @@ func (m *Manager) pollLineCounter(lc counters.LineCounter) {
 	// A station's reads are raised as the reporting points' are (no point:
 	// id 0), for the health strip's "unreadable"; a PLC the manager does not
 	// hold or is not connected to is one, for each tag.
+	for _, t := range tags {
+		m.lookedAt(lineCounterKey{id: lc.ID, second: t.second})
+	}
 	if !m.IsConnected(lc.PLCName) {
 		why := m.notConnected(lc.PLCName)
 		for _, t := range tags {
+			m.stopCounting(lineCounterKey{id: lc.ID, second: t.second}, stationlog.CatchUpFailed)
 			m.emitter.EmitCounterReadError(0, lc.PLCName, t.name, why)
 			m.touchLineTag(lc, t)
 		}
 		return
 	}
-	var delta int64
+	read := CountedLineRead{CounterID: lc.ID, ProcessID: lc.ProcessID, PLCName: lc.PLCName, At: clock.Now().UTC()}
+	var moved []lineTag
 	var anomalies []string
 	for i, t := range tags {
-		d, anomaly := m.pollLineTag(lc, t, verdicts[i])
-		delta += d
+		tr, anomaly, ok := m.pollLineTag(lc, t, verdicts[i])
+		if !ok {
+			continue
+		}
+		moved = append(moved, t)
+		read.Tags = append(read.Tags, tr)
+		read.Delta += tr.Delta
 		if anomaly != "" {
 			anomalies = append(anomalies, anomaly)
 		}
+		if read.CatchUp == "" {
+			read.CatchUp = m.catchUp(lineCounterKey{id: lc.ID, second: t.second})
+		}
 	}
-	if delta > 0 {
-		id := m.emitter.AttributeTick(lc.ProcessID, lc.ActiveStyleID)
-		m.emitter.EmitLineCounterDelta(lc.ID, lc.ProcessID, delta, strings.Join(anomalies, ", "), id)
+	if len(moved) == 0 {
+		return
+	}
+	read.Anomaly = strings.Join(anomalies, ", ")
+	if read.Delta > 0 {
+		read.ID = m.emitter.AttributeTick(lc.ProcessID, lc.ActiveStyleID)
+	}
+	read.Write = func(ex counters.DBTX) (bool, error) {
+		for i, t := range moved {
+			wrote, err := counters.UpdateLineCounterRead(ex, lc.ID, lc.PLCName, t.name, t.second, read.Tags[i].Value, read.At)
+			if err != nil || !wrote {
+				log.Printf("update station counter %d (%s/%s): written=%t %v -- not counted", lc.ID, lc.PLCName, t.name, wrote, err)
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	if m.emitter.CountLineRead(read) {
+		for _, t := range moved {
+			m.counted(lineCounterKey{id: lc.ID, second: t.second})
+		}
 	}
 }
 
-// pollLineTag reads one of a counter's tags and reports what it counted. A
-// first read seeds, as does the first read of a boot that follows a rollback
-// (verdict); otherwise the difference is written, only while the row still
-// reads this tag, and counted. A reset counts its new reading, the clicks
-// since the tag restarted (CalculateDelta), never the drop. No write, no
-// count.
-func (m *Manager) pollLineTag(lc counters.LineCounter, t lineTag, verdict string) (int64, string) {
+// pollLineTag reads one of a counter's tags and reports whether it moved (or,
+// unchanged, ends its stop), with its reading and difference: the count writes
+// it (CountedLineRead.Write). A first read seeds, as does the first read of a
+// boot that follows a rollback (verdict), and counts nothing. A reset counts
+// its new reading, the clicks since the tag restarted (CalculateDelta), never
+// the drop.
+func (m *Manager) pollLineTag(lc counters.LineCounter, t lineTag, verdict string) (LineTagRead, string, bool) {
 	key := lineCounterKey{id: lc.ID, second: t.second}
 	val, err := m.ReadTag(lc.PLCName, t.name)
 	if err != nil {
 		m.DebugLog.Log("station counter read error: %s/%s lc=%d: %v", lc.PLCName, t.name, lc.ID, err)
+		m.stopCounting(key, stationlog.CatchUpFailed)
 		m.emitter.EmitCounterReadError(0, lc.PLCName, t.name, err.Error())
 		m.touchLineTag(lc, t)
-		return 0, ""
+		return LineTagRead{}, "", false
 	}
 	n, ok := toInt64(val)
 	if !ok {
@@ -132,9 +167,10 @@ func (m *Manager) pollLineTag(lc counters.LineCounter, t lineTag, verdict string
 			log.Printf("station counter %d (%s/%s): read is not a number (%T %v) — nothing is counted until it reads a number",
 				lc.ID, lc.PLCName, t.name, val, val)
 		}
+		m.stopCounting(key, stationlog.CatchUpFailed)
 		m.emitter.EmitCounterReadError(0, lc.PLCName, t.name, fmt.Sprintf("read is not a number: %T %v", val, val))
 		m.touchLineTag(lc, t)
-		return 0, ""
+		return LineTagRead{}, "", false
 	}
 	m.nonNumeric.Delete(key)
 	m.emitter.EmitCounterRead(0, lc.PLCName, t.name, n)
@@ -147,26 +183,26 @@ func (m *Manager) pollLineTag(lc counters.LineCounter, t lineTag, verdict string
 	if seed != "" {
 		if wrote, err := m.db.UpdateLineCounterRead(lc.ID, lc.PLCName, t.name, t.second, n, now); err != nil || !wrote {
 			log.Printf("seed station counter %d (%s/%s) at %d: written=%t %v", lc.ID, lc.PLCName, t.name, n, wrote, err)
-			return 0, ""
+			return LineTagRead{}, "", false
 		}
 		m.lineBoot.Store(key, "")
+		m.counted(key)
+		m.emitter.EmitCounterSeeded(lc.PLCName, t.name)
 		log.Printf("station counter %d (%s/%s): %s, %d — counting from here, nothing charged", lc.ID, lc.PLCName, t.name, seed, n)
-		return 0, ""
+		return LineTagRead{}, "", false
 	}
 
+	// An unchanged tag with a stop open is read as moved, 0 clicks: the
+	// stop's catch-up, which ends it.
+	// PIN: TestLinePoll_AStopEndsAtTheFirstReadAfterIt
 	delta, anomaly := CalculateDelta(t.last, n, m.counterJumpThreshold)
-	if delta == 0 && anomaly == "" {
+	if delta == 0 && anomaly == "" && m.catchUp(key) == "" {
 		m.touchLineTag(lc, t)
-		return 0, ""
+		return LineTagRead{}, "", false
 	}
 	m.DebugLog.Log("station counter delta: lc=%d %s/%s last=%d new=%d delta=%d anomaly=%s",
 		lc.ID, lc.PLCName, t.name, t.last, n, delta, anomaly)
-	// Written only while the row still reads this tag: no write, no count.
-	if wrote, err := m.db.UpdateLineCounterRead(lc.ID, lc.PLCName, t.name, t.second, n, now); err != nil || !wrote {
-		log.Printf("update station counter %d (%s/%s): written=%t %v — not counted", lc.ID, lc.PLCName, t.name, wrote, err)
-		return 0, ""
-	}
-	return delta, anomaly
+	return LineTagRead{Second: t.second, Name: t.name, Value: n, Delta: delta}, anomaly, true
 }
 
 // bootVerdict is a tag's rollback verdict for this boot, taken at its

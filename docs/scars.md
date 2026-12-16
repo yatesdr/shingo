@@ -1,6 +1,6 @@
 # Scars
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 The incidents behind a rule in the code that no test pins yet. This is the one record page under `docs/`
 ([ground rules](ground-rules.md), "Comments and scars"): an incident a test pins is told in that test's doc, and a
@@ -142,13 +142,6 @@ cancelled one cleared only the bin pointer, so at Springfield two nodes showed
 non-success terminal clears the node's order refs (ClearProcessNodeRuntimeOrderRefs).
 Owes a test: a skipped and a cancelled order each leave no runtime order ref.
 
-### edge-engine-changeover-pair-unlinked
-The changeover applier once created a two-robot swap's legs without the
-sibling link, so the supply bin guard could not tell the supply; at Springfield
-a per-order release wiped a changeover supply's full count. The applier links
-the pair (LinkOrderSiblings), log-and-continue.
-Owes a test: a changeover's two-robot pair is linked by SiblingOrderID both ways.
-
 ### edge-engine-evac-to-nowhere
 At Springfield a 2-Robot Swap claim had no outbound destination; its evac went
 out with a dropoff to no node and never got a Core row, while its supply leg was
@@ -235,10 +228,11 @@ on every skipped row) and the detail view left Terminate up for delivered and co
 canCancelStatus is false for every status in protocol.AllStatuses that is terminal or post-delivery, true otherwise.
 
 ### www-load-explicit-zero
-The load door's uop_override is a pointer so an explicit zero survives: absent means the template's capacity,
-present (zero included) is the operator's declared count. An int with zero as "absent" once forced every
-"labeled but empty" load at Hopkinsville to full capacity. Owes a test: a load with uop_override 0 leaves the bin's
-uop_remaining at 0.
+The load door's uop_override is a pointer so absent and 0 stay apart: absent means the template's capacity, refused
+for a part with none (uop_capacity 0, ErrNoStandardPack), and a declared 0 is refused, since a carrier holding nothing
+is an empty bin, which CLEAR records. An int with zero as "absent" once forced every "labeled but empty" load to full
+capacity.
+PIN: TestExecuteBinAction_LoadPayload_DeclaredZeroIsRefused (a declared 0 is refused and the bin is unchanged).
 
 ### www-sourceability-history-persisted
 The sourceability monitor's verdict changes are persisted (apiSourceabilityEvents reads them), not only computed.
@@ -390,8 +384,8 @@ PIN: TestDig_NeverParksIntoALaneAnotherDigIsHolding
 ### service-occupied-refusal-names-the-bin
 A refusal read "destination node 27 already has 1 bin(s)", and Springfield could not match it to the
 floor: the cart at the slot had been recorded there by a robot half an hour before, and nothing named it.
-The rule: refuseOccupied's sentence names the node and every bin recorded on it, and keeps "already has"
-for httpStatusForCreate. It forbids a refusal that names an id or a count instead of the labels.
+The rule: refuseOccupied's sentence names the node and every bin recorded on it, or every order on its way
+to it by id, and keeps "already has" for httpStatusForCreate. It forbids a count in place of the names.
 Owes a test: a hand Move onto an occupied physical node returns an error naming the occupant's label.
 
 ### service-move-off-transit-clears-the-anomaly
@@ -619,7 +613,7 @@ publishing one message at a time, a Hopkinsville Edge's wire ran near one
 message a second against 0.7-0.9 a second of telemetry: order.complex_request
 sat a 252 s mean (446 s worst) in the outbox, orders wedged in "submitted".
 The rule forbids leaving the writer's BatchTimeout at kafka-go's default.
-Owes a test: a Publish through the Client's writer to a broker that answers at once returns well inside a second.
+PIN: TestKafkaWriterSetsRequiredAcks (shingo-edge/messaging: every writer sets it, under the default)
 
 ### messaging-core-status-refusal-invisible
 A refused Core status push was logged to the process log only, which lands
@@ -634,14 +628,6 @@ with no heartbeats, Core's deadman tripped about 30 s later, and the Edge was
 marked stale over and over. The rule forbids the loop ending on a panic: it
 restarts after 5 s, with a warning each time.
 Owes a test: a Heartbeater whose heartbeat send panics once sends a heartbeat again after the backoff.
-
-### seeddev-lane-mark-survives-reseed
-seedCore wrote a lane's gate point only when the spec named one, so a spec that
-dropped a mark left the old property standing. A rig moved from per-lane marks
-to group wait points came up still lane-gated (the lane's own key wins
-Dispatcher.laneWaitPoints) and measured the old behaviour under a green run. A
-re-seed deletes a mark the spec no longer names.
-Owes a test: re-seed a plant with a lane's gate point removed and assert the lane holds no lane_gate_point.
 
 ### seeddev-manifest-names-the-part
 buildManifest marshalled a local struct (part_number) while domain.ManifestEntry

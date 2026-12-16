@@ -106,7 +106,7 @@ func (s *ProcessService) PresetsFor(processID int64) (*PresetsView, error) {
 	}
 	// The order every shape's positions are printed in. One read, handed to
 	// each row: see domain.PresetShapeNodes.
-	nodes, err := s.db.ListProcessNodesByProcess(processID)
+	nodes, err := s.db.ListProcessPositionsByProcess(processID)
 	if err != nil {
 		return nil, err
 	}

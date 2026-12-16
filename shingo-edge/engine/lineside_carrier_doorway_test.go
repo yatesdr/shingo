@@ -105,3 +105,54 @@ func TestRecordResidentCarrier_UnknownClearsRatherThanHoldsOver(t *testing.T) {
 			"be inherited by whatever lands next", rt.LinesidePayloadCode)
 	}
 }
+
+// TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote: the undo of an
+// early record (a LOAD's part ahead of the L1's confirm) puts back the identity
+// it replaced, its time included, and leaves alone one written since.
+func TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name         string
+		writtenSince bool
+		wantPart     domain.LinesidePayloadCode
+		wantSource   domain.CarrierSource
+	}{
+		{name: "undone at once", wantPart: "PART-PREVIOUS", wantSource: domain.CarrierFromDelivery},
+		{name: "a landing wrote since", writtenSince: true, wantPart: "PART-LANDED", wantSource: domain.CarrierFromLanding},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			_, nodeID, _, _ := seedConsumeNode(t, db, consumeNodeConfig{
+				Prefix: "UNDO-ID", PayloadCode: "PART-CLAIM", UOPCapacity: 100, InitialUOP: 0,
+			})
+			testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-PREVIOUS", true, string(domain.CarrierFromDelivery)), "seat one")
+			// Recorded long ago, so a restore stamped now cannot pass for it.
+			_, err := db.Exec(`UPDATE process_node_runtime_states SET lineside_at='2020-01-02 03:04:05' WHERE process_node_id=?`, nodeID)
+			testutil.MustNoErr(t, err, "date the identity")
+			before, err := db.GetProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "read runtime")
+			eng := testEngine(t, db)
+
+			undo := eng.recordLinesideCarrierUndoably(nodeID, "UNDO-ID-NODE", domain.KnownCarrier("PART-OP"), domain.CarrierFromOperator)
+			if undo == nil {
+				t.Fatal("the early record wrote nothing, want PART-OP from the operator and its undo")
+			}
+			if c.writtenSince {
+				eng.recordLinesideCarrier(nodeID, "UNDO-ID-NODE", domain.KnownCarrier("PART-LANDED"), domain.CarrierFromLanding)
+			}
+			undo()
+
+			rt, err := db.GetProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "read runtime")
+			if rt.LinesidePayloadCode != c.wantPart || rt.LinesideSource != string(c.wantSource) {
+				t.Errorf("after the undo the seat says %q from %q, want %q from %q",
+					rt.LinesidePayloadCode, rt.LinesideSource, c.wantPart, c.wantSource)
+			}
+			if !c.writtenSince && !rt.LinesideAt.Equal(before.LinesideAt) {
+				t.Errorf("the put-back identity is from %s, want its own time %s: a restore is not a new record",
+					rt.LinesideAt, before.LinesideAt)
+			}
+		})
+	}
+}

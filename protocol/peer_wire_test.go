@@ -34,22 +34,20 @@ type peerWireCase struct {
 }
 
 func peerWireCases() []peerWireCase {
-	return append(deployedPeerWireCases(), peerFloorWireCases()...)
+	return append(append(deployedPeerWireCases(), peerFloorWireCases()...), peerIngestWireCases()...)
 }
 
-// deployedPeerWireCases are the cases whose peers are a v0.18.0 Core and a
-// v0.17.2 Edge, below the floor (FloorCore, FloorEdge; the floor's own cases
-// are peerFloorWireCases). git diff v0.17.2 v0.18.0 changes none of these
-// types, so one frozen copy of each stands for both peers.
+// deployedPeerWireCases are the cases whose peer is a v0.18.0 Core, below the
+// floor (FloorCore; the v0.19.0 Core's cases are peerFloorWireCases). The
+// v0.17.2 Edge's cases went when FloorEdge passed v0.19.0.
 func deployedPeerWireCases() []peerWireCase {
-	const core, edge = "the v0.18.0 Core", "the v0.17.2 Edge"
+	const core = "the v0.18.0 Core"
 	return []peerWireCase{
-		{"BinUOPDelta", edge, []string{"station"},
-			func() any { return &BinUOPDelta{} }, func() any { return &peerBinUOPDelta{} }, nil},
 		{"EdgeRegistered", core, []string{"station_id"},
 			func() any { return &EdgeRegistered{} }, func() any { return &peerEdgeRegistered{} }, nil},
 		{"EdgeHeartbeatAck", core, []string{"station_id", "claims", "bin_watch"},
-			func() any { return &EdgeHeartbeatAck{} }, func() any { return &peerEdgeHeartbeatAck{} }, nil},
+			func() any { return &EdgeHeartbeatAck{} }, func() any { return &peerEdgeHeartbeatAck{} },
+			map[string]string{"log": `{"capability":"station-log/1","era":2,"applied":40,"rekey":{"era":1,"from":71},"eras":[{"era":1,"applied":30}]}`}},
 		{"EdgeStale", core, []string{"station_id"},
 			func() any { return &EdgeStale{} }, func() any { return &peerEdgeStale{} }, nil},
 		{"EdgeRegisterRequest", core, []string{"station_id"},
@@ -58,8 +56,6 @@ func deployedPeerWireCases() []peerWireCase {
 			func() any { return &OrderProjection{} }, func() any { return &peerOrderProjection{} }, nil},
 		{"OrderStatusSnapshot", core, []string{"station_id", "source_node", "delivery_node", "vendor_order_id", "fault_notice"},
 			func() any { return &OrderStatusSnapshot{} }, func() any { return &peerOrderStatusSnapshot{} }, nil},
-		{"LinesideLevelReport", edge, []string{"station"},
-			func() any { return &LinesideLevelReport{} }, func() any { return &peerLinesideLevelReport{} }, nil},
 		{"NodeStructureChanged", core, []string{"node_id", "old_parent_id", "new_parent_id"},
 			func() any { return &NodeStructureChanged{} }, func() any { return &peerNodeStructureChanged{} }, nil},
 		{"SupplyRefusalSnapshot", core, []string{"digest"},
@@ -299,19 +295,6 @@ func firstZeroField(v reflect.Value, path string) (string, bool) {
 
 // ── The deployed peers' types, as v0.17.2 and v0.18.0 declare them ────────
 
-type peerBinUOPDelta struct {
-	Station     string    `json:"station"`
-	BinID       int64     `json:"bin_id"`
-	PayloadCode string    `json:"payload_code"`
-	Delta       int       `json:"delta"`
-	Reason      string    `json:"reason"`
-	SequenceID  int64     `json:"sequence_id"`
-	Epoch       int64     `json:"epoch"`
-	WindowStart time.Time `json:"window_start"`
-	WindowEnd   time.Time `json:"window_end"`
-	Net         *int64    `json:"net,omitempty"`
-}
-
 type peerEdgeRegistered struct {
 	StationID      string `json:"station_id"`
 	Message        string `json:"message,omitempty"`
@@ -399,23 +382,6 @@ type peerOrderUpdate struct {
 	FaultNoticeAfterS int          `json:"fault_notice_after_s,omitempty"`
 	FaultRef          *peerTermRef `json:"fault_ref,omitempty"`
 	Version           int64        `json:"version,omitempty"`
-}
-
-type peerLinesideLevelEntry struct {
-	CoreNodeName string `json:"core_node_name"`
-	PayloadCode  string `json:"payload_code"`
-	BinCount     int    `json:"bin_count"`
-	BinUOP       int    `json:"bin_uop"`
-	BucketQty    int    `json:"bucket_qty"`
-	BinID        *int64 `json:"bin_id,omitempty"`
-	BinEpoch     int64  `json:"bin_epoch,omitempty"`
-	FlushedSeq   int64  `json:"flushed_seq,omitempty"`
-}
-
-type peerLinesideLevelReport struct {
-	Station    string                   `json:"station"`
-	ReportedAt time.Time                `json:"reported_at"`
-	Entries    []peerLinesideLevelEntry `json:"entries"`
 }
 
 type peerNodeStructureChanged struct {

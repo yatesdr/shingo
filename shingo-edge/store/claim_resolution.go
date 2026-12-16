@@ -122,7 +122,13 @@ func ClaimStyleIDs(procs ...*processes.Process) []int64 {
 
 // NodeClaimsForStyles reads every live claim on the given styles in one query.
 func (db *DB) NodeClaimsForStyles(styleIDs []int64) (*NodeClaimSet, error) {
-	byStyle, err := processes.ClaimsByNodeForStyles(db.DB, styleIDs)
+	return NodeClaimsForStylesOn(db.DB, styleIDs)
+}
+
+// NodeClaimsForStylesOn is NodeClaimsForStyles on ex, the database or a
+// transaction (the counted poll's).
+func NodeClaimsForStylesOn(ex processes.DBTX, styleIDs []int64) (*NodeClaimSet, error) {
+	byStyle, err := processes.ClaimsByNodeForStyles(ex, styleIDs)
 	if err != nil {
 		return nil, err
 	}

@@ -32,8 +32,9 @@ const (
 	EventOrderFaulted
 	EventOrderFaultedRecovered
 	EventGraceExpired
-	// EventCellTick: emitted after CoreDataService projects a production.tick
-	// into cell_part_events. SetupEngineListeners rebroadcasts it as the SSE
+	// EventCellTick: emitted after CoreDataService stores a log page's tick
+	// that counts in Core's copy of the station's log (emitStoredTicks).
+	// SetupEngineListeners rebroadcasts it as the SSE
 	// `cell-heartbeat`, so the /missions Cells section and the /heartbeat kiosk
 	// pulse without polling.
 	EventCellTick
@@ -61,7 +62,7 @@ const (
 	// event as a possible transition.
 	EventOrderRobotChanged
 	// EventBinRowChanged — what a bin shows changed through a write that emits
-	// no EventBinUpdated: a station's count tick (the UOP-delta applier) or a
+	// no EventBinUpdated: a stroke counted from a station's log (HandleLogPage) or a
 	// write behind the bin-changed hook (the station doors, a home clear, a CMS
 	// booking). SetupEngineListeners rebroadcasts it as the SSE `bin-row`, which
 	// the Bins page repaints that bin's row on.
@@ -255,7 +256,7 @@ type BinUpdatedEvent struct {
 // docs/sweeps-and-monitors.md, "Core — BinUpdatedEvent's two reader classes".
 
 // CellTickEvent carries one projected production tick to the SSE layer.
-// Station is cell_part_events.station_uid; the frontend matches it and
+// Station is the tick's station_uid; the frontend matches it and
 // ProcessID against the cells it read (/api/cells or a board's) to know which
 // cell to pulse.
 type CellTickEvent struct {

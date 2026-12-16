@@ -1,0 +1,23 @@
+div #os-header-info text="SYN-consume-LINE - Running SYN-consume-STYLE"
+div #os-header-actions html=""
+  span .os-health-badge.online
+  span .os-stale-sign.os-stale-sign--online text="Live"
+  div .os-header-style.os-header-style--tap aria-label="Show the flow of SYN-consume-STYLE"
+    span .os-header-style-label text="STYLE"
+    span .os-header-style-value text="SYN-consume-STYLE"
+  button .os-header-btn.changeover text="CHANGEOVER"
+  button .os-header-btn.refresh text="REFRESH"
+  button .os-header-btn.robots aria-label="Robots on this screen" aria-pressed="false" text="ROBOTS"
+div #os-grid style.--os-cols=3 style.--os-rows=2 html=""
+  div .os-node-btn.os-mid
+    span .os-node-name text="SYN-IN-1"
+    span .os-node-remaining text="29"
+    span .os-node-capacity text="/ 50"
+    span .os-node-payload text="SYN-PART-IN"
+  div .os-node-btn.os-mid
+    span .os-node-name text="SYN-IN-2"
+    span .os-node-remaining text="29"
+    span .os-node-capacity text="/ 50"
+    span .os-node-payload text="SYN-PART-IN"
+div #os-footer-badge .os-footer-badge.producing text="Running SYN-consume-STYLE"
+div #os-footer-status text="Operator screen ready"

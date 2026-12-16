@@ -101,3 +101,37 @@ func TestResolveSwapPair_RuntimePointersStillLead(t *testing.T) {
 			"the durable rung only answers when they do not.", evacID, supplyID, b, a)
 	}
 }
+
+// TestLinkOrderSiblings_AMissingOrderRefusesTheLink: a link to an order that
+// is not there is refused, and the half that is there is left as it was: the
+// two halves are one transaction.
+func TestLinkOrderSiblings_AMissingOrderRefusesTheLink(t *testing.T) {
+	t.Parallel()
+	db, _, a, _ := seedStagedPair(t, "LINKMISS", false)
+	missing := int64(1 << 40)
+
+	if err := db.LinkOrderSiblings(a, missing); err == nil {
+		t.Fatalf("linking order %d to order %d, which is not there, succeeded; want it refused", a, missing)
+	}
+	o, err := db.GetOrder(a)
+	testutil.MustNoErr(t, err, "read order")
+	if o.SiblingOrderID != nil {
+		t.Errorf("order %d names sibling %d after a refused link; a refusal writes neither half", a, *o.SiblingOrderID)
+	}
+}
+
+// TestLinkOrderSiblings_RelinkingThePairSucceeds: linking a pair that is
+// already linked succeeds, and each half still names the other.
+func TestLinkOrderSiblings_RelinkingThePairSucceeds(t *testing.T) {
+	t.Parallel()
+	db, _, a, b := seedStagedPair(t, "RELINK", true)
+
+	testutil.MustNoErr(t, db.LinkOrderSiblings(a, b), "re-link the pair")
+	for _, half := range [][2]int64{{a, b}, {b, a}} {
+		o, err := db.GetOrder(half[0])
+		testutil.MustNoErr(t, err, "read order")
+		if o.SiblingOrderID == nil || *o.SiblingOrderID != half[1] {
+			t.Errorf("order %d names sibling %v after a re-link, want %d", half[0], o.SiblingOrderID, half[1])
+		}
+	}
+}

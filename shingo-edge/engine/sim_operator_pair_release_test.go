@@ -3,11 +3,15 @@
 package engine
 
 import (
+	"context"
 	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
 )
@@ -117,5 +121,160 @@ func TestSimOperator_PairReleaseReportsAHoldAsAHold(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("a held release was not reported as HELD; log was %v", lines)
+	}
+}
+
+// pressCountingOperator is a sim operator over the harness's engine with the
+// given settings, and a count of the RELEASE presses it sends to a door
+// (accepted, held or refused), read from its own log lines.
+func pressCountingOperator(h *relHarness, ops config.SimOperatorsConfig) (*simOperator, func() int, func() []string) {
+	var mu sync.Mutex
+	presses := 0
+	var lines []string
+	count := func(f string, a ...any) {
+		line := fmt.Sprintf(f, a...)
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, line)
+		if strings.Contains(line, "operator pair-release node") || strings.Contains(line, "operator auto-release order") {
+			presses++
+		}
+	}
+	h.eng.logFn, h.eng.debugFn = count, count
+	ops.SwapRelease = time.Millisecond
+	op := &simOperator{
+		e: h.eng, ops: ops, clk: clock.Real(), ctx: context.Background(),
+		pending: make(map[int64]bool), releasing: make(map[int64]bool), confirming: make(map[int64]bool),
+	}
+	return op, func() int { mu.Lock(); defer mu.Unlock(); return presses },
+		func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), lines...) }
+}
+
+// TestSimOperator_PressesOnlyALegTheScreenOffers: the operator's RELEASE on a
+// two-robot pair Core holds staged at version 2 leaves both legs staged with
+// their release sent, and the screen lights no RELEASE for either
+// (isStationReleasable: release_sent). The operator's next look at either leg
+// presses nothing, where it used to press and have the door refuse it.
+func TestSimOperator_PressesOnlyALegTheScreenOffers(t *testing.T) {
+	t.Parallel()
+	h := versionedPairAtItsWaits(t)
+	op, presses, lines := pressCountingOperator(h, config.SimOperatorsConfig{})
+
+	op.release(h.leg("evac"), false)
+	if presses() != 1 {
+		t.Fatalf("control: the operator's first look pressed %d time(s), want the pair's one press; log %v", presses(), lines())
+	}
+	for _, leg := range []string{"evac", "supply"} {
+		if o := h.order(leg); o.Status != protocol.StatusStaged || !o.ReleaseSent {
+			t.Fatalf("fixture: after the press %s reads %s, release_sent %v; want staged and sent", leg, o.Status, o.ReleaseSent)
+		}
+	}
+	h.mark()
+	op.release(h.leg("evac"), false)
+	op.release(h.leg("supply"), false)
+	if n := presses() - 1; n != 0 {
+		t.Errorf("the operator pressed %d more time(s) for legs whose release is sent; the screen offers no "+
+			"RELEASE there, want none (simOperator.release, WHAT THE SCREEN OFFERS); log %v", n, lines())
+	}
+	if rel := h.releasedSinceMark(); len(rel) != 0 {
+		t.Errorf("released %v again; want nothing", rel)
+	}
+}
+
+// TestSimOperator_PressesAPairOnlyOnSwapReady: a two-robot pair's one RELEASE
+// shows on swap_ready (store.ComputeSwapReady: the staged-slot leg parked with
+// its release not sent, or for press-index either leg), and the operator
+// presses it only then. A two_robot pair whose supply parks first is pressed
+// once its evac parks; a press-index pair with either leg parked.
+func TestSimOperator_PressesAPairOnlyOnSwapReady(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		mode protocol.SwapMode
+		// first is the presses at the operator's look with only the supply parked.
+		first int
+	}{
+		{mode: protocol.SwapModeTwoRobot, first: 0},
+		{mode: protocol.SwapModeTwoRobotPressIndex, first: 1},
+	} {
+		t.Run(string(c.mode), func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			pairAt(pairSpec{mode: c.mode, role: protocol.ClaimRoleConsume},
+				"evac", protocol.StatusInTransit, "supply", protocol.StatusStaged)(h)
+			op, presses, lines := pressCountingOperator(h, config.SimOperatorsConfig{})
+			op.release(h.leg("supply"), false)
+			if got := presses(); got != c.first {
+				t.Fatalf("%s with only the supply parked: the operator pressed the pair %d time(s), want %d; "+
+					"the screen offers the pair's RELEASE on swap_ready alone (simOperator.releaseAsPair); log %v",
+					c.mode, got, c.first, lines())
+			}
+			if c.first != 0 {
+				return
+			}
+			statuses(h, "evac", protocol.StatusStaged)
+			op.release(h.leg("evac"), false)
+			if got := presses(); got != 1 {
+				t.Errorf("control: with the evac parked too the operator pressed %d time(s), want the pair's one press; log %v",
+					got, lines())
+			}
+		})
+	}
+}
+
+// TestSimOperator_ReleaseOncePressesARolledBackReleaseOnce pins both settings
+// of release_once. Core refuses a pressed release (invalid_state) and the Edge
+// rolls it back, so the screen offers RELEASE again at the same wait. Off, the
+// operator presses it again on each look; on, it presses once and says so. On
+// the pair, the press covered both legs, so neither is pressed again; per leg,
+// six looks with Core's refusal after each.
+func TestSimOperator_ReleaseOncePressesARolledBackReleaseOnce(t *testing.T) {
+	t.Parallel()
+	for _, once := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pair/release_once=%v", once), func(t *testing.T) {
+			t.Parallel()
+			h := versionedPairAtItsWaits(t)
+			op, presses, lines := pressCountingOperator(h, config.SimOperatorsConfig{ReleaseOnce: once})
+			op.release(h.leg("evac"), false)
+			if presses() != 1 {
+				t.Fatalf("control: the first look pressed %d time(s), want 1; log %v", presses(), lines())
+			}
+			for _, leg := range []string{"evac", "supply"} {
+				h.coreRefuses(leg, "invalid_state")
+				if o := h.order(leg); o.Status != protocol.StatusStaged || o.ReleaseSent {
+					t.Fatalf("fixture: after Core's refusal %s reads %s, release_sent %v; want staged, RELEASE offered again",
+						leg, o.Status, o.ReleaseSent)
+				}
+			}
+			op.release(h.leg("evac"), false)
+			op.release(h.leg("supply"), false)
+			want := 2
+			if once {
+				want = 1
+			}
+			if presses() != want {
+				t.Errorf("release_once=%v: %d press(es) over the refused release and two more looks, want %d; log %v",
+					once, presses(), want, lines())
+			}
+			told := 0
+			for _, l := range lines() {
+				if strings.Contains(l, "again at station wait 0 (release_once)") {
+					told++
+				}
+			}
+			if wantTold := map[bool]int{false: 0, true: 2}[once]; told != wantTold {
+				t.Errorf("release_once=%v: %d line(s) saying a press was held back, want %d (one per leg)", once, told, wantTold)
+			}
+		})
+		t.Run(fmt.Sprintf("leg/release_once=%v", once), func(t *testing.T) {
+			t.Parallel()
+			got := simPressesAt(t, protocol.WaitKindStation, config.SimOperatorsConfig{SwapRelease: time.Millisecond, ReleaseOnce: once})
+			want := 6
+			if once {
+				want = 1
+			}
+			if got != want {
+				t.Errorf("release_once=%v: %d press(es) over six looks with Core refusing each, want %d", once, got, want)
+			}
+		})
 	}
 }

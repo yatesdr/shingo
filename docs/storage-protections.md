@@ -1,6 +1,6 @@
 # Storage / handoff protections — mechanism map
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 An INDEX, not an explanation. The code comments at each anchor are the source of
 truth; this page only says which mechanism lives where, how the tiers compose,
@@ -52,8 +52,7 @@ is admitted only on an exact same-mode share.
 
 Note what the **gate** is not. A gate chooses only where an order waits —
 parked pre-dispatch, or dwelling at a point. Wait points live on the node
-group (`PropGroupWaitPoints`); `PropLaneGatePoint` on the lane is the legacy
-fallback and still wins where it is set. The physical questions above are asked
+group (`PropGroupWaitPoints`), the only waiting spots there are. The physical questions above are asked
 on every lane-entry path unconditionally, gated or not.
 
 Tier 6 is the ONE reconciliation shared by every arrival-writer so they cannot

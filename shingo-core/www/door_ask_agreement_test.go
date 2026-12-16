@@ -214,6 +214,53 @@ func TestDoorAsk_Reseat(t *testing.T) {
 		"{\"node\":\""+f.sd.StorageNode.Name+"\",\"landed\":false}\n")
 }
 
+// TestDoorAsk_SeatRepair is the seat repair's answers through the ask (it has
+// no HTTP door), beside the reseat's at a node another station also claims,
+// the answer a v0.21.1 Edge reads. A request naming no node is refused, a node
+// Core has no node for is refused not found, and an empty node answers with
+// no cart and echoes what the seat saw. At a node two stations claim (a double
+// claim made before Core refused the second), with a cart standing there, the seat repair answers not yours, naming the cart,
+// and the reseat refuses: the older Edge reads an OK with no carrier as its
+// cart gone, and leaves its seat as it is on a refusal. Neither sends a
+// landing. The landing a cart gets is service's
+// TestSeatRepair_TheLandingCarriesThePlacementsStampAndNamesWhatTheSeatSaw.
+func TestDoorAsk_SeatRepair(t *testing.T) {
+	t.Parallel()
+	a := doorAsk{kind: protocol.AskSeatRepair, door: func(d *Doors) asks.Door { return d.AskSeatRepair }}
+	stamp := int64(7)
+	saw := protocol.SeatSaw{BinID: 41, PlacedSeq: &stamp}
+	repair := func(node string) []byte {
+		b, err := json.Marshal(protocol.SeatRepairRequest{Node: node, Saw: saw})
+		testutil.MustNoErr(t, err, "marshal seat repair request")
+		return b
+	}
+	f := newDoorFix(t)
+	assertAnswerAgrees(t, askThrough(t, f, a, "edge.sr", repair("")), http.StatusBadRequest, doorErr("node is required"))
+	assertAnswerAgrees(t, askThrough(t, f, a, "edge.sr", repair("NO-SUCH-NODE")), http.StatusNotFound,
+		doorErr("Core has no node NO-SUCH-NODE"))
+	assertAnswerAgrees(t, askThrough(t, f, a, "edge.sr", repair(f.sd.StorageNode.Name)), http.StatusOK,
+		"{\"node\":\""+f.sd.StorageNode.Name+"\",\"saw\":{\"bin_id\":41,\"placed_seq\":7}}\n")
+
+	claimSeatFor(t, f.db, "edge.sr", f.sd.LineNode.Name)
+	testdb.MirrorBeforeOneStation(t, f.db, "edge.sr", func() { claimSeatFor(t, f.db, "edge.other", f.sd.LineNode.Name) })
+	bin := testdb.CreateBinAtNode(t, f.db, "PART-SR", f.sd.LineNode.ID, "SR-1")
+	var before int
+	testutil.MustNoErr(t, f.db.QueryRow(`SELECT COUNT(*) FROM outbox`).Scan(&before), "count outbox")
+	assertAnswerAgrees(t, askThrough(t, f, a, "edge.sr", repair(f.sd.LineNode.Name)), http.StatusOK,
+		fmt.Sprintf("{\"node\":\"%s\",\"saw\":{\"bin_id\":41,\"placed_seq\":7},\"bin_id\":%d,\"not_yours\":true}\n",
+			f.sd.LineNode.Name, bin.ID))
+	reseat, err := json.Marshal(protocol.ReseatRequest{Node: f.sd.LineNode.Name})
+	testutil.MustNoErr(t, err, "marshal reseat request")
+	old := doorAsk{kind: protocol.AskReseat, door: func(d *Doors) asks.Door { return d.AskReseat }}
+	assertAnswerAgrees(t, askThrough(t, f, old, "edge.sr", reseat), http.StatusConflict,
+		doorErr("the cart at "+f.sd.LineNode.Name+" is not this station's to bind"))
+	var after int
+	testutil.MustNoErr(t, f.db.QueryRow(`SELECT COUNT(*) FROM outbox`).Scan(&after), "count outbox")
+	if after != before {
+		t.Errorf("not yours: outbox rows %d → %d, want none written", before, after)
+	}
+}
+
 // TestDoorAsk_LoaderRetrieve: an ask for carriers at a loader is answered by
 // Core's own sizing and window choice (ReplenishLoader). A key that is not a
 // loader, a direction or an origin it does not name (a threshold is Core's own,

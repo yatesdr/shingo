@@ -45,6 +45,14 @@ CREATE TABLE node_lineside_bucket (
     updated_at   TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (node_id, payload_code, state)
 );
+-- The station log and the seat columns a pile's log row reads (stationlog.AppendSeat).
+CREATE TABLE station_log (era INTEGER NOT NULL, id INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
+    PRIMARY KEY (era, id)) WITHOUT ROWID;
+CREATE TABLE process_node_runtime_states (
+    process_node_id INTEGER PRIMARY KEY, active_bin_id INTEGER, closed_bin_id INTEGER,
+    remaining_uop_cached INTEGER NOT NULL DEFAULT 0, pending_uop_delta INTEGER NOT NULL DEFAULT 0,
+    pending_uop_payload TEXT NOT NULL DEFAULT '', hold_stopped INTEGER NOT NULL DEFAULT 0, told_seq INTEGER
+);
 
 INSERT INTO processes (id, name) VALUES (1, 'Line 1'), (2, 'Line 2');
 INSERT INTO process_nodes (id, process_id, core_node_name, code, name)
@@ -142,6 +150,38 @@ func TestCapture_NeverTouchesAStrandedPile(t *testing.T) {
 	}
 	if got, _ := pile(t, db, 100, "P-500", StateActive); got != 4 {
 		t.Errorf("active pile = %d, want 4", got)
+	}
+}
+
+// TestCapture_TheRowNamesTheSeatAndItsNode: a capture's log row names its seat
+// and the seat's Core node, which Core stores as the capture's node and reads
+// the cart's rows at. Node 102 shares its Core node with node 100, so the row
+// is read by the seat's own id, not by the name.
+func TestCapture_TheRowNamesTheSeatAndItsNode(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	for _, seat := range []int64{100, 102, 200} {
+		_, err := Capture(db, seat, "P-500", 4)
+		testutil.MustNoErr(t, err, "Capture")
+	}
+	rows, err := db.Query(`SELECT json_extract(body, '$.seat'), COALESCE(json_extract(body, '$.node'), '')
+		FROM station_log WHERE kind = 'capture' ORDER BY era, id`)
+	testutil.MustNoErr(t, err, "read the capture rows")
+	defer rows.Close()
+	want := map[int64]string{100: "ALN_002", 102: "ALN_002", 200: "ALN_900"}
+	seen := 0
+	for rows.Next() {
+		var seat int64
+		var node string
+		testutil.MustNoErr(t, rows.Scan(&seat, &node), "scan")
+		seen++
+		if node != want[seat] {
+			t.Errorf("seat %d's capture row names node %q, want %q", seat, node, want[seat])
+		}
+	}
+	testutil.MustNoErr(t, rows.Err(), "rows")
+	if seen != len(want) {
+		t.Errorf("%d capture rows, want %d", seen, len(want))
 	}
 }
 

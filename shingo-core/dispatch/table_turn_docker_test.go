@@ -203,7 +203,7 @@ func TestTableTurnDoor_AdmitsAndCaches(t *testing.T) {
 		t.Errorf("a set-down angle on a Wait that does not recognize: refused: %v", err)
 	}
 	// A non-turn property is not the door's business, on any node.
-	if err := f.d.CheckTableTurnProperty(f.slot.ID, "lane_gate_point", "X", false); err != nil {
+	if err := f.d.CheckTableTurnProperty(f.slot.ID, PropGroupWaitPoints, "X", false); err != nil {
 		t.Errorf("a non-turn key was refused: %v", err)
 	}
 

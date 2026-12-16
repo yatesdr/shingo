@@ -4,6 +4,9 @@ package audit_test
 
 import (
 	"database/sql"
+	"fmt"
+	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -27,11 +30,96 @@ func seedDelta(t *testing.T, db *sql.DB, op, payload, station, reason string, at
 	if reason != "" {
 		meta = `{"reason":"` + reason + `","delta":1,"sequence_id":7}`
 	}
-	if _, err := db.Exec(`INSERT INTO bin_uop_ledger
+	var id int64
+	if err := db.QueryRow(`INSERT INTO bin_uop_ledger
 		(bin_id, before_uop, after_uop, op, source, payload_code, station_uid, metadata, applied_at)
-		VALUES (901, 0, 1, $1, 'test', $2, $3, $4, $5)`,
-		op, payload, station, meta, at); err != nil {
+		VALUES (901, 0, 1, $1, 'test', $2, $3, $4, $5) RETURNING id`,
+		op, payload, station, meta, at).Scan(&id); err != nil {
 		t.Fatalf("seed bin_uop_ledger: %v", err)
+	}
+	// The deleted delta applier copied an applied delta into the draws history
+	// in its transaction (testdb.CopyDrawToHistory); the copy skips any other
+	// op.
+	testdb.CopyDrawToHistory(t, db, id)
+}
+
+// cycleEventsBefore is ListCycleEvents' statement as it read the ledger before
+// cycle time moved to Core's copy of the log: the agreement pin's old answer,
+// newest first.
+func cycleEventsBefore(t *testing.T, db *sql.DB, since time.Time) []domain.CycleEvent {
+	t.Helper()
+	rows, err := db.Query(`SELECT station_uid, payload_code, metadata->>'reason', applied_at FROM bin_uop_ledger
+		WHERE op = 'bin_uop_delta' AND applied_at >= $1 AND metadata->>'reason' IN ($2, $3) ORDER BY applied_at DESC`,
+		since, domain.CycleDirectionProduce, domain.CycleDirectionConsume)
+	testutil.MustNoErr(t, err, "the old statement")
+	defer rows.Close()
+	var out []domain.CycleEvent
+	for rows.Next() {
+		var e domain.CycleEvent
+		testutil.MustNoErr(t, rows.Scan(&e.Station, &e.Payload, &e.Direction, &e.At), "scan")
+		out = append([]domain.CycleEvent{e}, out...)
+	}
+	testutil.MustNoErr(t, rows.Err(), "rows")
+	return out
+}
+
+// TestListCycleEvents_ReadsTheCopyAsTheLedger: ListCycleEvents answers from
+// the draws history as its old statement answered from the ledger, over rows
+// at 1, 5, 10, 25 and 50% of a day inside and outside the window's start,
+// both directions, the other reasons and ops, and a blank payload. Then each
+// station's Edge starts shipping its log, and a delta Core applies after that
+// is copied marked before_log false: a stroke the station's log holds, read
+// there and not from the copy (stationlog.DrawsSQL), so the answer stands.
+// TestDraws_TheReadersReadTheSameBeforeAndAfterTheFlip pins the log's side.
+func TestListCycleEvents_ReadsTheCopyAsTheLedger(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t).DB
+	since := time.Now().UTC().Truncate(time.Millisecond).Add(-24 * time.Hour)
+	stations := []string{}
+	for i, pct := range []int{1, 5, 10, 25, 50} {
+		m := 24 * time.Hour * time.Duration(pct) / 100
+		station := fmt.Sprintf("CYCLE-AGREE-%d", i)
+		stations = append(stations, station)
+		seedDelta(t, db, "bin_uop_delta", "PART-A", station, "produce_tick", since.Add(m))
+		seedDelta(t, db, "bin_uop_delta", "PART-A", station, "produce_tick", since.Add(-m))
+		seedDelta(t, db, "bin_uop_delta", "PART-B", station, "consume_tick", since.Add(m/2))
+		seedDelta(t, db, "bin_uop_delta", "", station, "consume_tick", since.Add(m/3))
+		seedDelta(t, db, "bin_uop_delta", "PART-A", station, "operator_correction", since.Add(m))
+		seedDelta(t, db, "payload_mismatch_dropped", "PART-A", station, "produce_tick", since.Add(m))
+	}
+	want := cycleEventsBefore(t, db, since)
+	if len(want) != 15 {
+		t.Fatalf("the old statement reads %d events, want 15 (an input this pin needs)", len(want))
+	}
+	for i, station := range stations {
+		_, err := db.Exec(`INSERT INTO station_log_applied (station_uid, era) VALUES ($1, 1)`, station)
+		testutil.MustNoErr(t, err, "Core holds a live era for the station")
+		seedDelta(t, db, "bin_uop_delta", "PART-B", station, "consume_tick", since.Add(time.Duration(i+1)*time.Hour))
+	}
+	if n := len(cycleEventsBefore(t, db, since)); n != 20 {
+		t.Fatalf("the ledger holds %d cycle ticks, want 20: the old stream's 15 and a delta each station sent "+
+			"once Core held its live era (an input this pin needs)", n)
+	}
+	got, truncated, err := audit.ListCycleEvents(db, since, 0)
+	testutil.MustNoErr(t, err, "ListCycleEvents")
+	for i := range got {
+		got[i].At = got[i].At.UTC()
+	}
+	for i := range want {
+		want[i].At = want[i].At.UTC()
+	}
+	// Two rows at one time come back in id order; the old statement left them
+	// in the scan's order. Each is a zero gap either way.
+	for _, es := range [][]domain.CycleEvent{got, want} {
+		sort.SliceStable(es, func(i, j int) bool {
+			if !es[i].At.Equal(es[j].At) {
+				return es[i].At.Before(es[j].At)
+			}
+			return fmt.Sprint(es[i].CycleKey) < fmt.Sprint(es[j].CycleKey)
+		})
+	}
+	if truncated || !reflect.DeepEqual(got, want) {
+		t.Errorf("ListCycleEvents reads (truncated %t)\n  %+v\nwhere the old statement reads\n  %+v", truncated, got, want)
 	}
 }
 

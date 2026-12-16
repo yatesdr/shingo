@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"shingoedge/store/stationlog"
+	"strconv"
 	"strings"
-	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingoedge/domain"
 	"shingoedge/store/internal/helpers"
@@ -243,9 +245,18 @@ func Delete(db *sql.DB, id int64) error {
 			counter_enabled = 0, identity_tag_name = '', identity_warlink_managed = 0, group_id = NULL,
 			flow_composer_enabled = 0, auto_reorder_switch_hmi = 0 WHERE id=? AND deleted_at IS NULL`, id},
 	}
+	seats, err := seatsOfProcess(tx, id)
+	if err != nil {
+		return fmt.Errorf("process %d delete: %w", id, err)
+	}
 	for _, s := range steps {
 		if _, err := tx.Exec(s.q, s.arg); err != nil {
 			return fmt.Errorf("process %d delete: %w", id, err)
+		}
+	}
+	for _, seat := range seats {
+		if _, err := stationlog.AppendSeat(tx, stationlog.KindSeatDeleted, seat, stationlog.Change{Seat: seat, Reason: "process deleted"}); err != nil {
+			return fmt.Errorf("process %d delete: seat %d's row: %w", id, seat, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -308,13 +319,19 @@ func SetFlowComposerEnabled(db *sql.DB, processID int64, enabled bool) error {
 const nodeSelect = `n.id, n.process_id, n.operator_station_id, n.core_node_name, n.code, n.name,
 	n.sequence, n.enabled, n.created_at, n.updated_at, n.deleted_at,
 	n.curtain_enabled, n.curtain_plc_name, n.curtain_tag_name, n.curtain_safe_value,
-	COALESCE(s.name, ''), COALESCE(p.name, ''), lc.id, n.loader_window`
+	COALESCE(s.name, ''), COALESCE(p.name, ''), lc.id, n.loader_window, n.derived`
 
 // liveNodes is the WHERE fragment for "process_nodes that still exist as far as
 // the plant is concerned". Applied to the LIST paths, which are pickers and
 // board sources, and NOT to GetNode / GetNodeByCoreNodeName, which resolve an
 // id or a name somebody already holds — the same split as liveStyles.
 const liveNodes = ` n.deleted_at IS NULL`
+
+// positionNodes is the WHERE fragment for "a person's position": a live row
+// that is not a derived seat (Node.Derived). The readers of positions apply
+// it (ListPositions, ListPositionsByProcess, the one-slot rule's
+// LivePositionsOfOtherProcesses); the readers of seats do not.
+const positionNodes = liveNodes + ` AND n.derived = 0`
 
 // liveProcess is the WHERE fragment for "the node's process still exists", on
 // nodeJoin's p. A node whose process row is gone or tombstoned is retired to
@@ -347,7 +364,7 @@ func scanNode(scanner interface{ Scan(...any) error }) (Node, error) {
 		&n.ID, &n.ProcessID, &stationID, &n.CoreNodeName, &n.Code, &n.Name,
 		&n.Sequence, &n.Enabled, &createdAt, &updatedAt, &deletedAt,
 		&n.CurtainEnabled, &n.CurtainPLCName, &n.CurtainTagName, &curtainSafe,
-		&n.StationName, &n.ProcessName, &lineCounter, &n.LoaderWindow,
+		&n.StationName, &n.ProcessName, &lineCounter, &n.LoaderWindow, &n.Derived,
 	)
 	if err != nil {
 		return n, err
@@ -382,7 +399,8 @@ func scanNodes(rows helpers.RowScanner) ([]Node, error) {
 	return out, rows.Err()
 }
 
-// ListNodes returns every LIVE process_nodes row.
+// ListNodes returns every LIVE process_nodes row, derived seats included: the
+// readers of seats list here. A reader of positions lists ListPositions.
 func ListNodes(db *sql.DB) ([]Node, error) {
 	rows, err := db.Query(`SELECT ` + nodeSelect + ` ` + nodeJoin + ` WHERE` + liveNodes + ` ORDER BY n.process_id, n.sequence, n.name`)
 	if err != nil {
@@ -392,9 +410,35 @@ func ListNodes(db *sql.DB) ([]Node, error) {
 	return scanNodes(rows)
 }
 
-// ListNodesByProcess returns process_nodes rows for one process.
-func ListNodesByProcess(db *sql.DB, processID int64) ([]Node, error) {
+// ListNodesByProcess returns one process's live process_nodes rows, derived
+// seats included (ListNodes).
+func ListNodesByProcess(db DBTX, processID int64) ([]Node, error) {
 	rows, err := db.Query(`SELECT `+nodeSelect+` `+nodeJoin+` WHERE n.process_id=? AND`+liveNodes+` ORDER BY n.sequence, n.name`, processID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanNodes(rows)
+}
+
+// ListPositions is ListNodes without the derived seats: every live row a
+// person put on a screen or on no screen, or a changeover's mint made. The
+// readers of positions list here (positionNodes): what a person sees or picks
+// is what it was before the seat derivation.
+// PIN: TestBoard_AClaimOnlyBackPosition
+func ListPositions(db *sql.DB) ([]Node, error) {
+	rows, err := db.Query(`SELECT ` + nodeSelect + ` ` + nodeJoin + ` WHERE` + positionNodes + ` ORDER BY n.process_id, n.sequence, n.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanNodes(rows)
+}
+
+// ListPositionsByProcess is ListNodesByProcess without the derived seats
+// (ListPositions).
+func ListPositionsByProcess(db *sql.DB, processID int64) ([]Node, error) {
+	rows, err := db.Query(`SELECT `+nodeSelect+` `+nodeJoin+` WHERE n.process_id=? AND`+positionNodes+` ORDER BY n.sequence, n.name`, processID)
 	if err != nil {
 		return nil, err
 	}
@@ -533,12 +577,16 @@ func (s scanWith) Scan(dest ...any) error { return s.row.Scan(append(dest, s.tai
 // LivePositionsOfOtherProcesses maps each core_node_name a LIVE node of a live
 // process other than excludeProcessID holds to that process's name: the first
 // such row in ListNodes' order (process, sequence, name). The one-slot rule
-// reads it (StationService.setPositions). A node of a gone process
-// (liveProcess) holds nothing here. One statement.
+// reads it (StationService.setPositions, StationService.DeriveSeats). A node
+// of a gone process (liveProcess) holds nothing here, and neither does a
+// derived seat (positionNodes): another process's claims naming a node do not
+// refuse this process's screen.
+// PIN: TestSeat_AnotherProcessesSaveIsNotRefused
+// One statement.
 func LivePositionsOfOtherProcesses(db *sql.DB, excludeProcessID int64) (map[string]string, error) {
 	rows, err := db.Query(`SELECT n.core_node_name, p.name FROM process_nodes n
 		LEFT JOIN processes p ON p.id = n.process_id
-		WHERE n.process_id <> ? AND`+liveNodes+` AND`+liveProcess+`
+		WHERE n.process_id <> ? AND`+positionNodes+` AND`+liveProcess+`
 		ORDER BY n.process_id, n.sequence, n.name`, excludeProcessID)
 	if err != nil {
 		return nil, err
@@ -557,17 +605,18 @@ func LivePositionsOfOtherProcesses(db *sql.DB, excludeProcessID int64) (map[stri
 	return held, rows.Err()
 }
 
-// NodesHoldingBin returns every process_nodes row whose seat names binID as
-// its active bin, lowest id first: the pickup's question, a carrier lifted at
-// a place leaving every seat there that holds it (Engine.leaveSeatsAtLift;
-// the caller matches the place). Retired rows are included: the landing binds
-// a retired row when no live row carries the name (GetNodeByCoreNodeName), so
+// NodesHoldingBin returns every process_nodes row whose seat holds binID,
+// open (its active bin) or closed (stationlog.ClosedCartSQL: a produce RELEASE
+// shipped its count), lowest id first: the pickup's question, a carrier lifted at a
+// place leaving every seat there that holds it (Engine.leaveSeatsAtLift; the
+// caller matches the place). Retired rows are included: the landing binds a
+// retired row when no live row carries the name (GetNodeByCoreNodeName), so
 // the lift that ends that stay must find it. More than one row is a carrier
 // recorded at two places.
 func NodesHoldingBin(db *sql.DB, binID int64) ([]Node, error) {
 	rows, err := db.Query(`SELECT `+nodeSelect+` `+nodeJoin+`
 		JOIN process_node_runtime_states rs ON rs.process_node_id = n.id
-		WHERE rs.active_bin_id = ? ORDER BY n.id`, binID)
+		WHERE (rs.active_bin_id = ?1 OR `+stationlog.ClosedCartSQL("rs")+` = ?1) ORDER BY n.id`, binID)
 	if err != nil {
 		return nil, err
 	}
@@ -610,6 +659,50 @@ func CreateNode(db *sql.DB, in NodeInput) (int64, error) {
 	}
 	BumpNodeGeneration()
 	return res.LastInsertId()
+}
+
+// AdoptDerivedNode writes CreateNode's input onto the process's derived seat
+// at the input's node (Node.Derived), if it has one, and clears its mark:
+// the code and sequence as CreateNode makes them when the input leaves them
+// blank. Its runtime row (cart, count, pull side) stays the node's. adopted
+// false, with no write, when the process has no derived seat there. A door
+// that creates a person's row by name adopts first (ProcessService.CreateNode),
+// so a create cannot collide with the one live row per process and node.
+// PIN: TestCreateNode_AdoptsADerivedSeat
+func AdoptDerivedNode(db *sql.DB, in NodeInput) (id int64, adopted bool, err error) {
+	in.CoreNodeName = strings.TrimSpace(in.CoreNodeName)
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		in.Name = in.CoreNodeName
+	}
+	if in.OperatorStationID != nil && *in.OperatorStationID <= 0 {
+		in.OperatorStationID = nil
+	}
+	switch err := db.QueryRow(`SELECT id FROM process_nodes
+		WHERE process_id = ? AND core_node_name = ? AND deleted_at IS NULL AND derived = 1`,
+		in.ProcessID, in.CoreNodeName).Scan(&id); {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, false, nil
+	case err != nil:
+		return 0, false, err
+	}
+	if in.Code == "" {
+		if in.Code, err = generateNodeCode(db, in.ProcessID, in.CoreNodeName, in.Name); err != nil {
+			return 0, false, err
+		}
+	}
+	if in.Sequence <= 0 {
+		if in.Sequence, err = nextNodeSequence(db, in.ProcessID); err != nil {
+			return 0, false, err
+		}
+	}
+	if _, err := db.Exec(`UPDATE process_nodes SET operator_station_id = ?, code = ?, name = ?, sequence = ?,
+		enabled = ?, derived = 0, updated_at = datetime('now') WHERE id = ?`,
+		in.OperatorStationID, in.Code, in.Name, in.Sequence, in.Enabled, id); err != nil {
+		return 0, false, err
+	}
+	BumpNodeGeneration()
+	return id, true, nil
 }
 
 // UpdateNode modifies an existing process_node row, falling back to
@@ -708,10 +801,13 @@ func SetNodeCurtain(db *sql.DB, id int64, enabled bool, plcName, tagName string,
 // DeleteNode retires a process_node: in one transaction it sets deleted_at,
 // deletes the node's runtime row (stale runtime state for a node nobody can
 // address shows as a phantom badge) and deletes its lineside piles (stock at a
-// retired cell is a number Core would mirror with no place to put it). The row
-// stays because changeover history names it; why, with the process delete's
-// other children, is docs/data-model.md, "Deleting on the Edge".
-// PIN: TestRetireNode_DeletesThePileRowsAndKeepsTheNode
+// retired cell is a number Core would mirror with no place to put it). A
+// runtime row with a cart bound is kept, the cart's pointer and count with it,
+// so the lift should still flush the count and leave the seat
+// (Engine.leaveSeatsAtLift finds the seats by bin, retired or not). The node
+// row stays because changeover history names it; why, with the process
+// delete's other children, is docs/data-model.md, "Deleting on the Edge".
+// PIN: TestRetireNode_DeletesThePileRowsAndKeepsTheNode, TestRetireNode_ACartBound
 func DeleteNode(db *sql.DB, id int64) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -722,11 +818,37 @@ func DeleteNode(db *sql.DB, id int64) error {
 		WHERE id=? AND deleted_at IS NULL`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM process_node_runtime_states WHERE process_node_id = ?`, id); err != nil {
+	seat, err := oneRow(tx.Exec(`DELETE FROM process_node_runtime_states WHERE process_node_id = ? AND active_bin_id IS NULL`,
+		id))
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM node_lineside_bucket WHERE node_id = ?`, id); err != nil {
+	if seat {
+		if _, err := stationlog.AppendSeat(tx, stationlog.KindSeatDeleted, id, stationlog.Change{Seat: id, Reason: "node retired"}); err != nil {
+			return err
+		}
+	}
+	piles, err := tx.Query(`DELETE FROM node_lineside_bucket WHERE node_id = ? RETURNING payload_code, qty`, id)
+	if err != nil {
 		return err
+	}
+	var offs []stationlog.Change
+	for piles.Next() {
+		c := stationlog.Change{Seat: id, Reason: "node retired"}
+		if err := piles.Scan(&c.Part, &c.Parts); err != nil {
+			piles.Close()
+			return err
+		}
+		offs = append(offs, c)
+	}
+	piles.Close()
+	if err := piles.Err(); err != nil {
+		return err
+	}
+	for _, c := range offs {
+		if _, err := stationlog.AppendSeat(tx, stationlog.KindWriteOff, id, c); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -756,13 +878,18 @@ func generateNodeCode(db *sql.DB, processID int64, coreNodeName, name string) (s
 
 // --- process node runtime states ---
 
+// closedCart is a runtime row's closed cart in its SELECTs (scanRuntime's
+// ClosedBinID), read from the log.
+var closedCart = stationlog.ClosedCartSQL("process_node_runtime_states")
+
 func scanRuntime(scanner interface{ Scan(...any) error }) (RuntimeState, error) {
 	var r RuntimeState
 	var updatedAt, linesideAt, holdAt, goAt string
 	err := scanner.Scan(&r.ID, &r.ProcessNodeID, &r.ActiveClaimID, &r.ActiveBinID, &r.ActiveBinEpoch,
 		&r.LinesidePayloadCode, &r.LinesidePayloadKnown, &r.LinesideSource, &linesideAt, &r.RemainingUOPCached,
-		&r.PendingUOPDelta, &r.PendingUOPPayload, &r.ReleasedEmpty, &r.HoldStopped,
-		&r.ReorderHold, &holdAt, &r.ReorderHoldNote, &goAt, &r.ActiveOrderID, &r.StagedOrderID, &r.ActivePull, &updatedAt)
+		&r.PendingUOPDelta, &r.PendingUOPPayload, &r.HoldStopped,
+		&r.ReorderHold, &holdAt, &r.ReorderHoldNote, &goAt, &r.ActiveOrderID, &r.StagedOrderID, &r.ActivePull, &updatedAt,
+		&r.ClosedBinID, &r.PlacedSeq, &r.ToldSeq)
 	if err != nil {
 		return r, err
 	}
@@ -773,13 +900,67 @@ func scanRuntime(scanner interface{ Scan(...any) error }) (RuntimeState, error) 
 	return r, nil
 }
 
+// MaxToldSeq is the highest told stamp (told_seq, TellSeats) any seat holds,
+// or a placed_seq above it, 0 for none: what the heartbeat names from Start
+// (engine PlacedSeqHigh). A bind's stamp is told before it (the engine's
+// landCarrier), so placed_seq should matter only as the floor a failed tell
+// leaves.
+// PIN: TestPlacedSeqHigh_IsTheHighestToldStamp
+func MaxToldSeq(db *sql.DB) (int64, error) {
+	var high int64
+	err := db.QueryRow(`SELECT COALESCE(MAX(MAX(COALESCE(told_seq, 0), COALESCE(placed_seq, 0))), 0)
+		FROM process_node_runtime_states`).Scan(&high)
+	return high, err
+}
+
+// SeatStamp is a seat as it stood when its counter stopped: its told stamp
+// (told_seq, nil for none), its cart (active_bin_id, 0 for none) and the
+// cart's count (remaining_uop_cached).
+type SeatStamp struct {
+	Told  *int64
+	Cart  int64
+	Count int
+}
+
+// SeatStamps is every seat's SeatStamp, by process_node_id: what a catch-up's
+// draws carry from the stop or the start (engine catchUpTolds). A seat absent
+// was made after it.
+type SeatStamps map[int64]SeatStamp
+
+// ToldStamps is every seat's SeatStamp as it stands, one statement. A
+// catch-up's draws carry the stamps their seat had when the counter stopped
+// (engine noteCountStop).
+func ToldStamps(db DBTX) (SeatStamps, error) {
+	rows, err := db.Query(`SELECT process_node_id, told_seq, COALESCE(active_bin_id, 0), remaining_uop_cached
+		FROM process_node_runtime_states`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := SeatStamps{}
+	for rows.Next() {
+		var id int64
+		var told sql.NullInt64
+		var s SeatStamp
+		if err := rows.Scan(&id, &told, &s.Cart, &s.Count); err != nil {
+			return nil, err
+		}
+		if told.Valid {
+			v := told.Int64
+			s.Told = &v
+		}
+		out[id] = s
+	}
+	return out, rows.Err()
+}
+
 // RuntimesForNodes returns the existing runtime rows for a set of
 // process_nodes in one query, keyed by process_node_id; a node with no row is
 // absent. It is EnsureRuntime's read half without the insert, so a caller
 // walking a node set pays one SELECT, not one per node (store.Open sets
 // SetMaxOpenConns(1)). A caller standing in for EnsureRuntime ensures the ids
 // that come back missing; one standing in for GetRuntime skips them.
-func RuntimesForNodes(db *sql.DB, processNodeIDs []int64) (map[int64]*RuntimeState, error) {
+func RuntimesForNodes(db DBTX, processNodeIDs []int64) (map[int64]*RuntimeState, error) {
 	out := map[int64]*RuntimeState{}
 	if len(processNodeIDs) == 0 {
 		return out, nil
@@ -800,8 +981,8 @@ func RuntimesForNodes(db *sql.DB, processNodeIDs []int64) (map[int64]*RuntimeSta
 	}
 	rows, err := db.Query(`SELECT id, process_node_id, active_claim_id, active_bin_id, active_bin_epoch, lineside_payload_code,
 		lineside_payload_known, lineside_source, lineside_at, remaining_uop_cached,
-		pending_uop_delta, pending_uop_payload, released_empty, hold_stopped, reorder_hold, reorder_hold_at, reorder_hold_note, reorder_go_at,
-		active_order_id, staged_order_id, active_pull, updated_at
+		pending_uop_delta, pending_uop_payload, hold_stopped, reorder_hold, reorder_hold_at, reorder_hold_note, reorder_go_at,
+		active_order_id, staged_order_id, active_pull, updated_at, `+closedCart+`, placed_seq, told_seq
 		FROM process_node_runtime_states WHERE process_node_id IN (`+placeholders.String()+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -831,25 +1012,37 @@ func EnsureRuntime(db *sql.DB, processNodeID int64) (*RuntimeState, error) {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if _, err := db.Exec(`INSERT OR IGNORE INTO process_node_runtime_states (process_node_id, reorder_hold, reorder_hold_at, reorder_hold_note)
-		SELECT pn.id,
-		       CASE WHEN f.turned_on = 0 THEN ? ELSE '' END,
-		       CASE WHEN f.turned_on = 0 THEN f.at ELSE '' END,
-		       CASE WHEN f.turned_on = 0 THEN f.by ELSE '' END
-		FROM process_nodes pn
-		LEFT JOIN auto_reorder_flips f ON f.id = (SELECT MAX(id) FROM auto_reorder_flips WHERE process_id = pn.process_id)
-		WHERE pn.id = ?`, string(domain.ReorderHoldPersonOff), processNodeID); err != nil {
+	if _, err := EnsureRuntimeRow(db, processNodeID, true); err != nil {
 		return nil, err
 	}
 	return GetRuntime(db, processNodeID)
 }
 
+// writeEnsureRuntimeRow is EnsureRuntime's insert, for a caller in a transaction
+// or one that needs no row back: one INSERT OR IGNORE that takes the line's
+// auto-reorder switch, as EnsureRuntime says. activePull is the new row's
+// pull side; an existing row is left as it is. Every writer of a fresh seat
+// row inserts through here (EnsureRuntime, InsertSeat,
+// ChangeoverService.Create, StationService.ensureSeat), so none starts a
+// switched-off line's position on.
+func writeEnsureRuntimeRow(ex DBTX, processNodeID int64, activePull bool) (bool, error) {
+	return oneRow(ex.Exec(`INSERT OR IGNORE INTO process_node_runtime_states (process_node_id, reorder_hold, reorder_hold_at, reorder_hold_note, active_pull)
+		SELECT pn.id,
+		       CASE WHEN f.turned_on = 0 THEN ? ELSE '' END,
+		       CASE WHEN f.turned_on = 0 THEN f.at ELSE '' END,
+		       CASE WHEN f.turned_on = 0 THEN f.by ELSE '' END,
+		       ?
+		FROM process_nodes pn
+		LEFT JOIN auto_reorder_flips f ON f.id = (SELECT MAX(id) FROM auto_reorder_flips WHERE process_id = pn.process_id)
+		WHERE pn.id = ?`, string(domain.ReorderHoldPersonOff), activePull, processNodeID))
+}
+
 // GetRuntime returns the runtime row for a process_node.
-func GetRuntime(db *sql.DB, processNodeID int64) (*RuntimeState, error) {
+func GetRuntime(db DBTX, processNodeID int64) (*RuntimeState, error) {
 	r, err := scanRuntime(db.QueryRow(`SELECT id, process_node_id, active_claim_id, active_bin_id, active_bin_epoch, lineside_payload_code,
 		lineside_payload_known, lineside_source, lineside_at, remaining_uop_cached,
-		pending_uop_delta, pending_uop_payload, released_empty, hold_stopped, reorder_hold, reorder_hold_at, reorder_hold_note, reorder_go_at,
-		active_order_id, staged_order_id, active_pull, updated_at
+		pending_uop_delta, pending_uop_payload, hold_stopped, reorder_hold, reorder_hold_at, reorder_hold_note, reorder_go_at,
+		active_order_id, staged_order_id, active_pull, updated_at, `+closedCart+`, placed_seq, told_seq
 		FROM process_node_runtime_states WHERE process_node_id=?`, processNodeID))
 	if err != nil {
 		return nil, err
@@ -882,21 +1075,51 @@ func SetRuntimeClaim(db DBTX, processNodeID int64, activeClaimID *int64) error {
 	return err
 }
 
-// SetRuntimeClaimCountAndEpoch writes active_claim_id and
-// remaining_uop_cached and advances the stamp for the carrier the write
-// names, leaving the bin pointer alone: a count Core made for the bound
-// carrier with its new stamp (a clear's zero, an unfenced Record Count;
-// engine setSeatCountLocked), the carrier not moving. binID is the carrier
-// Core named; the epoch lands only if it is the one bound here
-// (epochAssignForBoundBin).
-func SetRuntimeClaimCountAndEpoch(db *sql.DB, processNodeID int64, activeClaimID *int64, remainingUOPCached int, binID, deltaEpoch int64) error {
+// writeRuntimeClaimCountAndEpoch writes active_claim_id and
+// remaining_uop_cached and moves the stamp forward (epochAssignForBoundBin)
+// for binID, the carrier Core named, leaving the bin pointer alone: a count
+// Core made with its new stamp (a clear's zero, an unfenced Record Count;
+// engine setSeatCountLocked). It lands while binID is bound, by the bin and
+// not the epoch (a clear for reuse is the same carrier's next generation), or,
+// when the act read the seat with no cart (read), while it holds none as read.
+// Its count row ends the seat's closed cart when it names it: the count is
+// open again, and the cart binds by Core's broadcast of the count, as at an
+// empty seat. landed is false otherwise: nothing is written.
+// PIN: TestClearBin_TheZeroLandsOnlyOnTheClearedCarrier, TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
+func writeRuntimeClaimCountAndEpoch(db DBTX, read Carrier, activeClaimID *int64, remainingUOPCached int, binID, deltaEpoch int64) (landed bool, err error) {
+	readNone := boolInt(read.binID == nil)
 	args := []any{activeClaimID, remainingUOPCached}
 	args = append(args, epochArgs(binID, deltaEpoch)...)
-	args = append(args, processNodeID)
-	_, err := db.Exec(`UPDATE process_node_runtime_states SET
+	args = append(args, read.nodeID, binID, readNone, read.epoch)
+	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET
 		active_claim_id=?, remaining_uop_cached=?, `+epochAssignForBoundBin+`, updated_at=datetime('now')
-		WHERE process_node_id=?`, args...)
-	return err
+		WHERE process_node_id=? AND (active_bin_id=? OR (?=1 AND active_bin_id IS NULL AND active_bin_epoch=?))`, args...))
+}
+
+// writeCountFromCore writes Core's count, the claim and Core's stamp (forward
+// only) for binID, the carrier Core named, only while it is the one bound
+// here; it moves no pointer. landed is false when another carrier, or none, is bound: nothing is written. db is a DBTX
+// so a person's count shares a transaction with the hold it clears.
+// PIN: TestUOPAdjustment_CoresCountBindsNothing, TestUOPAdjustment_OlderCoreKeepsItsEpoch
+func writeCountFromCore(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
+	args := []any{activeClaimID}
+	args = append(args, epochArgs(binID, deltaEpoch)...)
+	args = append(args, remainingUOPCached, processNodeID, binID)
+	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET
+		active_claim_id=?, `+epochAssignOnBind+`, remaining_uop_cached=?,
+		updated_at=datetime('now')
+		WHERE process_node_id=? AND active_bin_id=?`, args...))
+}
+
+// RefreshEpoch moves the stamp of binID forward to deltaEpoch, and writes
+// nothing else, only while binID is the one bound here and its stamp is
+// older (HandleBinEpochRefresh, and the seat repair's compare). landed is
+// false otherwise: another carrier or none bound, or a stamp already as new.
+// PIN: TestBinEpochRefresh_RebindsNothing, TestBinEpochRefresh_NeverWalksTheStampBackwards
+func RefreshEpoch(db *sql.DB, processNodeID, binID, deltaEpoch int64) (landed bool, err error) {
+	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET active_bin_epoch=?, updated_at=datetime('now')
+		WHERE process_node_id=? AND active_bin_id=? AND active_bin_epoch<?`,
+		deltaEpoch, processNodeID, binID, deltaEpoch))
 }
 
 // SetRuntimeWithBin writes active_claim_id, active_bin_id and
@@ -905,10 +1128,10 @@ func SetRuntimeClaimCountAndEpoch(db *sql.DB, processNodeID int64, activeClaimID
 // the engine's doorway (Engine.recordLinesideCarrier), which names who said it.
 func SetRuntimeWithBin(db *sql.DB, processNodeID int64, activeClaimID, activeBinID *int64, remainingUOPCached int) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET
-		`+releasedEmptyOnBind+`, active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, remaining_uop_cached=?,
+		active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, remaining_uop_cached=?,
 		updated_at=datetime('now')
 		WHERE process_node_id=?`,
-		activeBinID, remainingUOPCached, activeClaimID, activeBinID, remainingUOPCached, processNodeID)
+		activeClaimID, activeBinID, remainingUOPCached, processNodeID)
 	return err
 }
 
@@ -931,39 +1154,24 @@ const epochAssignOnBind = `active_bin_epoch=CASE
 // bin pointer: the stamp names a carrier and lands only if that carrier is the
 // one bound, and then only forward; otherwise the column keeps what it has. A
 // stamp-only write is about the carrier held, so a stamp for another carrier
-// would put one carrier's generation on another's counts. HandleBinEpochRefresh
-// writes through SetActiveBinIDAndEpoch (the binding rule), safe only because
-// it refuses a carrier not bound here before it reaches the store. Three bind
+// would put one carrier's generation on another's counts. Three bind
 // parameters (epochArgs).
 // PIN: TestClearBin_IgnoresTheEpochWhenADifferentCarrierIsBound
-// PIN: TestBinEpochRefresh_IgnoredWhenTheCarrierIsNotBoundHere
 const epochAssignForBoundBin = `active_bin_epoch=CASE
 			WHEN active_bin_id IS ? AND active_bin_epoch < ? THEN ?
 			ELSE active_bin_epoch END`
 
 // rememberDepartedBin rides every statement that writes active_bin_id but
-// LeaveAtPickup (which writes its own variant): last_bin_id / last_bin_epoch
+// LeaveSeat (which writes its own variant): last_bin_id / last_bin_epoch
 // become the bin the slot held before the write, at its stamp (right-hand
 // columns read the row as it was); an already-empty slot keeps what it had.
-// No bind parameters, no statement of its own. The departed guards of
+// Its writer's bind row ends a closed cart (RuntimeState.ClosedBinID, through
+// stationlog.AppendSeat): a pointer write is another stay at the seat, or the
+// closed cart bound again. No bind parameters, no statement of its own. The departed guards of
 // BindEmptySlotUnlessDeparted and BindLanding read it.
+// PIN: TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
 const rememberDepartedBin = `last_bin_id=CASE WHEN active_bin_id IS NOT NULL THEN active_bin_id ELSE last_bin_id END,
 		last_bin_epoch=CASE WHEN active_bin_id IS NOT NULL THEN active_bin_epoch ELSE last_bin_epoch END`
-
-// releasedEmptyOnBind keeps or clears released_empty on a statement that
-// writes active_bin_id and the count. The flag belongs to the carrier the
-// release declared empty: another carrier (or none) clears it, and so does the
-// same carrier given a count above 0 (a LOAD, or Core announcing parts in it).
-// The same carrier re-bound at 0 keeps it: the release's own echo (Core's
-// generation bump, uop_adjustment {B, 0, E+1}) re-binds it through
-// SetRuntimeWithBinAndEpoch, and clearing there would charge the released bin
-// again. Two bind parameters: the incoming bin, then the incoming count.
-const releasedEmptyOnBind = `released_empty=CASE WHEN active_bin_id IS ? AND ? <= 0 THEN released_empty ELSE 0 END`
-
-// releasedEmptyOnPointer is the same rule for a pointer write that carries no
-// count (SetActiveBinID, SetActiveBinIDAndEpoch): the same carrier keeps the
-// flag, any other clears it. One bind parameter: the incoming bin.
-const releasedEmptyOnPointer = `released_empty=CASE WHEN active_bin_id IS ? THEN released_empty ELSE 0 END`
 
 // epochArgs supplies either rule's three bind parameters: the bin the write
 // is for, then the incoming stamp twice (once to compare, once to store).
@@ -972,70 +1180,60 @@ func epochArgs(activeBinID any, deltaEpoch int64) []any {
 }
 
 // SetRuntimeWithBinAndEpoch is SetRuntimeWithBin that also writes the epoch
-// (under epochAssignOnBind), for an epoch that arrives outside the delivery
-// envelope. Two callers: ManualLoad (the operator's load, epoch from Core's
-// LoadBin reply) and BindFromCore (Core's count adjustment for the bound bin).
-// It leaves hold_stopped alone: a hand load lifts the stop, and Core's count
-// lifts it only when a person counted, each caller in the transaction it runs
-// this write in (LiftSeatStop). db is a DBTX so that transaction also holds the
-// hold's drop and its row.
+// (under epochAssignOnBind), by the node alone. Test fixtures seed a seat
+// with it; a LOAD writes the same columns through SetRuntimeForLoad.
 func SetRuntimeWithBinAndEpoch(db DBTX, processNodeID int64, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOPCached int) error {
-	args := []any{activeBinID, remainingUOPCached, activeClaimID, activeBinID}
+	args := []any{activeClaimID, activeBinID}
 	args = append(args, epochArgs(activeBinID, deltaEpoch)...)
 	args = append(args, remainingUOPCached, processNodeID)
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET
-		`+releasedEmptyOnBind+`, active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, remaining_uop_cached=?,
+		active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, remaining_uop_cached=?,
 		updated_at=datetime('now')
 		WHERE process_node_id=?`, args...)
 	return err
 }
 
-// SetCountFenced writes a count Core fenced (protocol.UOPAdjustment.AsOfNet)
-// for the carrier bound at this slot and records its AsOfSeq with that carrier
-// and generation, in one statement; it reports whether it landed. It does not
-// land when the slot no longer holds binID at deltaEpoch, or already took a
-// fenced count for the same carrier and generation at a higher AsOfSeq (a late
-// delivery of an older count); an equal AsOfSeq lands (a redelivery). The seq
-// is kept with its (bin, epoch) because writers that know nothing of it change
-// the carrier. db is a DBTX so a person's count shares a transaction with the
-// hold it clears.
-// PIN: TestFence_OlderAdjustmentIsIgnored
-func SetCountFenced(db DBTX, processNodeID, binID, deltaEpoch int64, remainingUOPCached int, asOfSeq int64) (bool, error) {
-	res, err := db.Exec(`UPDATE process_node_runtime_states SET
-		remaining_uop_cached=?, adj_bin_id=?, adj_bin_epoch=?, adj_as_of_seq=?, updated_at=datetime('now')
-		WHERE process_node_id=? AND active_bin_id=? AND active_bin_epoch=?
-		  AND NOT (adj_bin_id IS ? AND adj_bin_epoch=? AND adj_as_of_seq > ?)`,
-		remainingUOPCached, binID, deltaEpoch, asOfSeq,
-		processNodeID, binID, deltaEpoch,
-		binID, deltaEpoch, asOfSeq)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n == 1, nil
+// writeRuntimeForLoad writes a LOAD's claim, carrier, stamp (epochAssignOnBind)
+// and Core's count in one statement. A LOAD naming its carrier binds it
+// whatever the seat holds: Core loaded the carrier the tap read in its bins
+// table and refuses the LOAD when that changed. One naming none (activeBinID
+// nil, from a Core whose reply predates the bin) is a clear, so it lands only
+// while the seat holds the cart the tap read (read, by the bin, including
+// none); landed is false otherwise and nothing is written. It leaves
+// hold_stopped alone: the hand load lifts the stop in its own transaction
+// (LiftSeatStop), which db, a DBTX, shares.
+// PIN: TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead
+func writeRuntimeForLoad(db DBTX, read Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
+	args := []any{activeClaimID, activeBinID}
+	args = append(args, epochArgs(activeBinID, deltaEpoch)...)
+	args = append(args, remainingUOPCached, read.nodeID, activeBinID, read.binID)
+	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET
+		active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, remaining_uop_cached=?,
+		updated_at=datetime('now')
+		WHERE process_node_id=? AND (? IS NOT NULL OR active_bin_id IS ?)`, args...))
 }
 
-// BindEmptySlotUnlessDeparted is SetRuntimeWithBinAndEpoch for a bind into a
-// slot the caller read as empty, refused when binID last left this slot at a
-// newer stamp (the record rememberDepartedBin keeps): epochAssignOnBind cannot
-// guard it, an empty slot having no bound bin to compare. A different bin, or
-// the same bin at an equal or newer stamp, binds. The refusal is the bind's
-// WHERE (no statement of its own); a bind that lands clears hold_stopped. It
-// reports whether it landed; db is a DBTX so a person's count that binds over
-// a pile drops it in the same transaction (engine bindEndingHold).
-// PIN: TestEmptySlotBind_RefusesADepartedCarriersOldStamp
-func BindEmptySlotUnlessDeparted(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (bool, error) {
-	args := []any{binID, remainingUOPCached, activeClaimID, binID}
+// writeBindEmptySlotUnlessDeparted is SetRuntimeWithBinAndEpoch for a bind into a
+// slot the caller read as empty, landing only while it is still empty. It is
+// refused when binID last left this slot at the count's stamp or a newer one
+// (last_bin_id, last_bin_epoch): the word that the cart left ends that stay, so
+// a count of that load (a copy redelivered after the pickup, a late
+// correction) binds nothing. A different bin, or the same bin at a newer stamp (Core's
+// count for its next life, as after a produce RELEASE's ingest), binds. Both
+// refusals are the bind's WHERE; a bind that lands clears hold_stopped. It
+// reports whether it landed; db is a DBTX so a person's count that binds over a
+// pile drops it in the same transaction (engine bindEndingHold).
+// PIN: TestEmptySlotBind_RefusesADepartedCarriersOldStamp, TestUOPAdjustment_AStagedBindDisplacesNoCart
+// PIN: TestEmptySlotBind_TheCarrierThatLeftIsNotBoundAtTheStampItLeftAt, TestRunTwice_EveryInboundKey
+func writeBindEmptySlotUnlessDeparted(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (bool, error) {
+	args := []any{activeClaimID, binID}
 	args = append(args, epochArgs(binID, deltaEpoch)...)
 	args = append(args, remainingUOPCached, processNodeID, binID, deltaEpoch)
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
-		`+releasedEmptyOnBind+`, active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, remaining_uop_cached=?,
+		active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, remaining_uop_cached=?,
 		hold_stopped=0, updated_at=datetime('now')
-		WHERE process_node_id=?
-		  AND NOT (active_bin_id IS NULL AND last_bin_id IS ? AND last_bin_epoch > ?)`, args...)
+		WHERE process_node_id=? AND active_bin_id IS NULL
+		  AND NOT (last_bin_id IS ? AND last_bin_epoch >= ?)`, args...)
 	if err != nil {
 		return false, err
 	}
@@ -1057,29 +1255,71 @@ type LandingBind struct {
 	Epoch     int64
 	Count     int
 	PlacedSeq *int64
+	// Repair is a seat repair's bind (protocol.BinLanded.Repair): what the
+	// asking seat held. It lands only while the seat holds exactly that, the
+	// open cart, the closed cart and the stamp, none included, and may then
+	// replace the open cart, or the closed cart with another (never with
+	// itself: TestRepairLanding_NeverOpensTheSeatsClosedCart). Its PlacedSeq is the stamp of the placement that
+	// put the cart there, nil where Core had none (placed_seq then stays as it
+	// is); it lands onto a placed_seq equal to it as well as a lower one, so a
+	// move Core stamped after that placement still outranks it.
+	// PIN: TestRepairLanding_NeverOutranksAMove, TestRepairLanding_BindsOnlyOverWhatTheAskSaw, TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart
+	Repair *protocol.SeatSaw
+	// Told is the seat's told stamp as the landing's word read it before
+	// telling its own (Engine.landCarrier's read under the count lock), nil
+	// for none: the landing tells the seats first, in the bind's transaction,
+	// so the column no longer holds it. It decides the keep-or-take for the
+	// cart the seat holds (takesCoresCount).
+	Told *int64
+	// By names the word that bound, for the bind row (the landing and its
+	// order, a seat repair).
+	By string
 }
 
-// BindLanding is the landing's bind, one statement whose WHERE refuses a
-// stamped landing not newer than the seat's placed_seq (a redelivery or an
-// overtaken one), the carrier that last left this empty slot at a newer
-// generation, and an unstamped bind onto another carrier. It writes the
-// pointer, the generation (epochAssignOnBind) and, stamped, placed_seq (its
-// one writer). The same bin already bound at an equal or newer generation
-// keeps its count and released_empty (its ticks since arrival are the Edge's);
-// else the count is Core's and released_empty follows releasedEmptyOnBind.
-// hold_stopped stays for the same bin, clears for another. The claim stays; the
-// caller writes the identity (Engine.recordLinesideCarrier) and gets activePull.
-// PIN: TestPinH4_RedeliveredLandingKeepsTheTicks
-func BindLanding(db DBTX, processNodeID int64, l LandingBind) (landed, activePull bool, err error) {
+// takesCoresCount reports whether a landing of the cart a seat holds binds
+// Core's count over the seat's own by the stamps: its placement stamp (none:
+// 0) is above the told stamp the seat held before the landing's word (none:
+// 0). At an equal stamp or a lower one the seat keeps its own count. The
+// generation does not decide it; writeBindLanding reads it
+// only as the load's identity, so a landing of an older load never binds its
+// count over a newer one.
+// PIN: TestLanding_TheSameCartTakesCoresCountOnlyAboveTheToldStamp, TestUOPAdjustmentEpoch_BoundSiteNeverGoesBackward
+func takesCoresCount(l LandingBind) bool {
+	var seq, told int64
+	if l.PlacedSeq != nil {
+		seq = *l.PlacedSeq
+	}
+	if l.Told != nil {
+		told = *l.Told
+	}
+	return seq > told
+}
+
+// writeBindLanding is the landing's bind, one statement whose WHERE refuses a
+// stamped landing not newer than the seat's placed_seq (a repair's, only one
+// older), the carrier that last left this empty slot at a newer generation, an
+// unstamped bind onto another carrier but a repair's (l.Repair), a repair over
+// anything but what its ask saw, and a repair of the cart the seat holds
+// closed, whatever Core's copy of the log has applied. It writes the pointer,
+// the generation (epochAssignOnBind) and, stamped, placed_seq (its one writer).
+// The bin the seat holds keeps its count unless takesCoresCount, of a load not older; hold_stopped stays for it only.
+// The claim stays; Engine.recordLinesideCarrier writes the identity.
+// PIN: TestPinH4_RedeliveredLandingKeepsTheTicks, TestLanding_TheSameCartTakesCoresCountOnlyAboveTheToldStamp
+// PIN: TestUOPAdjustmentEpoch_BoundSiteNeverGoesBackward
+func writeBindLanding(db DBTX, processNodeID int64, l LandingBind) (landed, activePull bool, err error) {
 	var seq any
 	if l.PlacedSeq != nil {
 		seq = *l.PlacedSeq
 	}
+	take := 0
+	if takesCoresCount(l) {
+		take = 1
+	}
+	repair, sawOpen, sawClosed, sawSeq := sawArgs(l.Repair)
 	args := []any{
-		// released_empty: kept with the kept count, else releasedEmptyOnBind.
-		l.BinID, l.Epoch, l.BinID, l.Count,
-		// remaining_uop_cached: kept for the same bin at >= generation.
-		l.BinID, l.Epoch, l.Count,
+		// remaining_uop_cached: kept for the same bin unless take, but over a
+		// newer load.
+		l.BinID, take, l.Epoch, l.Count,
 		// hold_stopped: kept for the same bin, cleared by another carrier.
 		l.BinID,
 		l.BinID,
@@ -1087,20 +1327,20 @@ func BindLanding(db DBTX, processNodeID int64, l LandingBind) (landed, activePul
 	args = append(args, epochArgs(l.BinID, l.Epoch)...)
 	args = append(args, seq, seq,
 		processNodeID,
-		seq, seq,
-		seq, l.BinID,
+		seq, seq, repair, seq,
+		repair, seq, l.BinID,
+		repair, sawOpen, sawClosed, sawSeq, sawClosed, l.BinID,
 		l.BinID, l.Epoch)
 	err = db.QueryRow(`UPDATE process_node_runtime_states SET
-		released_empty=CASE WHEN active_bin_id IS ? AND active_bin_epoch >= ? THEN released_empty
-		                    ELSE (CASE WHEN active_bin_id IS ? AND ? <= 0 THEN released_empty ELSE 0 END) END,
-		remaining_uop_cached=CASE WHEN active_bin_id IS ? AND active_bin_epoch >= ? THEN remaining_uop_cached ELSE ? END,
+		remaining_uop_cached=CASE WHEN active_bin_id IS ? AND (? = 0 OR active_bin_epoch > ?) THEN remaining_uop_cached ELSE ? END,
 		hold_stopped=CASE WHEN active_bin_id IS ? THEN hold_stopped ELSE 0 END,
 		active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`,
 		placed_seq=CASE WHEN ? IS NULL THEN placed_seq ELSE ? END,
 		updated_at=datetime('now')
 		WHERE process_node_id=?
-		  AND (? IS NULL OR placed_seq IS NULL OR placed_seq < ?)
-		  AND (? IS NOT NULL OR active_bin_id IS NULL OR active_bin_id = ?)
+		  AND (? IS NULL OR placed_seq IS NULL OR placed_seq < ? OR (? = 1 AND placed_seq = ?))
+		  AND (? = 1 OR ? IS NOT NULL OR active_bin_id IS NULL OR active_bin_id = ?)
+		  AND (? = 0 OR (active_bin_id IS ? AND `+closedCart+` IS ? AND placed_seq IS ? AND ? IS NOT ?))
 		  AND NOT (active_bin_id IS NULL AND last_bin_id IS ? AND last_bin_epoch > ?)
 		RETURNING active_pull`, args...).Scan(&activePull)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1112,99 +1352,171 @@ func BindLanding(db DBTX, processNodeID int64, l LandingBind) (landed, activePul
 	return true, activePull, nil
 }
 
+// sawArgs is a seat's saw (protocol.SeatSaw) as a statement's guard binds it:
+// 1 with the open cart, the closed cart and the stamp, each NULL for none, or
+// 0 and NULLs for no saw.
+func sawArgs(saw *protocol.SeatSaw) (guarded int, open, closed, seq any) {
+	if saw == nil {
+		return 0, nil, nil, nil
+	}
+	if saw.BinID != 0 {
+		open = saw.BinID
+	}
+	if saw.ClosedBinID != 0 {
+		closed = saw.ClosedBinID
+	}
+	if saw.PlacedSeq != nil {
+		seq = *saw.PlacedSeq
+	}
+	return 1, open, closed, seq
+}
+
 // SetActiveBinID writes only the active_bin_id pointer on a runtime
 // row, leaving the claim, UOP, and order pointers untouched. NO PRODUCTION
-// CALLER: a carrier leaves through carrierLeft / carrierLeftAtPickup
-// (ClearActiveBinAndCount, LeaveAtPickup), which clear the count with the
-// pointer, and a carrier binds through the landing and bind writers. Test
-// fixtures bind and clear a seat with it.
+// CALLER: a cart leaves through the engine's leaveSeat (LeaveSeat), which
+// clears the count with the pointer, and a cart binds through the landing and
+// bind writers. Test fixtures bind and clear a seat with it.
 func SetActiveBinID(db *sql.DB, processNodeID int64, activeBinID *int64) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET
-		`+releasedEmptyOnPointer+`, active_bin_id=?, `+rememberDepartedBin+`, updated_at=datetime('now')
+		active_bin_id=?, `+rememberDepartedBin+`, updated_at=datetime('now')
 		WHERE process_node_id=?`,
-		activeBinID, activeBinID, processNodeID)
+		activeBinID, processNodeID)
 	return err
 }
 
 // ClearActiveBinAndCount clears active_bin_id and zeroes remaining_uop_cached
-// and released_empty in one statement, leaving the claim and the order
-// pointers alone: the pointer/count half of the carrier-left verb
-// (Engine.carrierLeft, through uop.Mutator.ClearActiveBin). One statement,
-// because a tick between two writes would see an empty slot still carrying the
-// departed bin's count. The identity half is the verb's, through the engine's
-// lineside doorway. wasBound reports whether a carrier was bound, as the
-// statement's own answer; an already-empty seat takes a second statement that
-// zeroes its count and flag.
+// in one statement, whatever is bound, leaving the claim and
+// the order pointers alone. Test fixtures only (store
+// ClearProcessNodeActiveBinAndCount): a cart leaves a seat in production
+// through LeaveSeat, which names the cart. wasBound reports whether a carrier
+// was bound; an already-empty seat takes a second statement that zeroes its
+// count. A closed cart stays: it ends by a row (EndClosedCart).
 func ClearActiveBinAndCount(db *sql.DB, processNodeID int64) (wasBound bool, err error) {
-	// released_empty goes with the carrier it describes.
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
-		active_bin_id=NULL, `+rememberDepartedBin+`, remaining_uop_cached=0, released_empty=0,
+		active_bin_id=NULL, `+rememberDepartedBin+`, remaining_uop_cached=0,
 		updated_at=datetime('now')
 		WHERE process_node_id=? AND active_bin_id IS NOT NULL`,
 		processNodeID)
 	if bound, err := oneRow(res, err); err != nil || bound {
 		return bound, err
 	}
-	_, err = db.Exec(`UPDATE process_node_runtime_states SET remaining_uop_cached=0, released_empty=0,
+	_, err = db.Exec(`UPDATE process_node_runtime_states SET remaining_uop_cached=0,
 		updated_at=datetime('now') WHERE process_node_id=?`, processNodeID)
 	return false, err
 }
 
-// ClearActiveBinIfBound is ClearActiveBinAndCount for one named carrier: the
-// pointer and the count go, in one statement, only while binID is bound, so a
-// carrier that landed after the caller's read (the admin Move's Released,
-// Order B's completion) keeps both, at no read of its own. endedSeq is the
-// placement stamp of the move that ended the stay
-// (protocol.UOPAdjustment.PlacedSeq on a Released), 0 for none: a seat bound at
-// a newer stamp is the carrier landed again and is not written; a seat with no
-// stamp is cleared. cleared reports whether binID was cleared.
-// PIN: TestCarrierLeftIfBound_ALandingInTheWindowStands
-// PIN: TestHandleUOPAdjustment_ALateReleasedDoesNotClearTheCarrierLandedAgain
-// PIN: TestEmptySlotGuard_CostsNoStatement
-func ClearActiveBinIfBound(db *sql.DB, processNodeID, binID, endedSeq int64) (cleared bool, err error) {
-	res, err := db.Exec(`UPDATE process_node_runtime_states SET
-		active_bin_id=NULL, `+rememberDepartedBin+`, remaining_uop_cached=0, released_empty=0,
-		updated_at=datetime('now')
-		WHERE process_node_id=? AND active_bin_id=?
-		  AND (? = 0 OR placed_seq IS NULL OR placed_seq <= ?)`,
-		processNodeID, binID, endedSeq, endedSeq)
-	return oneRow(res, err)
+// Leave is what a cart leaving a seat names (LeaveSeat): the cart the act
+// read bound (BinID; nil: none), and what the leave carries. EndedSeq is the
+// placement stamp of the move that ended the stay (a Released's or a pickup's
+// PlacedSeq; 0: none). PickupEpoch is the cart's generation as Core's pickup
+// names it (0: none): a seat that missed a load's word remembers the newer
+// one. Close is the produce RELEASE's leave: the cart's count is shipped and
+// closed, and the cart has not left, so the seat keeps it as its closed cart
+// (RuntimeState.ClosedBinID); its row is the RELEASE's (Release, a KindRelease
+// row), not a leave row.
+type Leave struct {
+	BinID       *int64
+	EndedSeq    int64
+	PickupEpoch int64
+	Close       bool
+	// Release is a Close leave's row: the RELEASE's count, settings, outcome
+	// and declaration, its seat, cart and Close set by LeaveSeat.
+	Release stationlog.Release
+	// Saw, when set, is what the act read beside BinID (a seat repair's or a
+	// reseat's ask): the leave lands only while the seat's closed cart and
+	// placed_seq are still exactly the read's, so a cart that landed again
+	// since, the same cart included, keeps its seat.
+	// PIN: TestReseatAnswer_ALateNoneClearsOnlyWhatTheAskSaw
+	Saw *protocol.SeatSaw
+	// By names the act that let the cart go, for the leave row.
+	By string
 }
 
-// LeaveAtPickup is ClearActiveBinAndCount for the robot's pickup, in one
-// statement. last_bin_epoch remembers max(active_bin_epoch, pickupEpoch): the
-// lift ended the carrier's generation, so a redelivered landing of it at the
-// generation it held here is refused as departed. hold ticks of holdPart are
-// added to pending_uop_delta: ticks counted after the lift and charged to the
-// carrier, which the part's next carrier takes; the caller decides hold (a hold
-// of another part is kept, and these are then not held). pickupEpoch 0 (from a
-// Core that predates it) and hold 0 write what ClearActiveBinAndCount writes.
-func LeaveAtPickup(db *sql.DB, processNodeID, pickupEpoch int64, hold int, holdPart string) error {
-	_, err := db.Exec(`UPDATE process_node_runtime_states SET
+// writeLeaveSeat is the one statement a cart leaves a seat by: the pointer goes,
+// the count is zeroed, last_bin_id / last_bin_epoch
+// remember the cart and max(its stamp, l.PickupEpoch); the claim and the order
+// pointers stay. Its row (LeaveSeat) keeps the cart closed for a Close leave
+// and ends a closed cart for any other. It lands only while the seat holds l.BinID (none: only
+// while still empty), by the bin and not the epoch; with l.EndedSeq, not on a
+// seat bound at a newer placement stamp; with l.Saw, only while its closed
+// cart and stamp are the read's. left is false otherwise: nothing is written.
+// db is a DBTX: the produce RELEASE closes its cart in the shipping transaction.
+// PIN: TestCarrierLeftIfBound_ALandingInTheWindowStands, TestBinPickedUp_ACartLandedSinceTheReadIsNotLeft
+// PIN: TestHandleUOPAdjustment_ALateReleasedDoesNotClearTheCarrierLandedAgain, TestCarrierLeft_TheProduceReleaseLeavesOnlyTheCartItRead
+// PIN: TestEmptySlotGuard_CostsNoStatement, TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
+func writeLeaveSeat(db DBTX, processNodeID int64, l Leave) (left bool, err error) {
+	saw, _, sawClosed, sawSeq := sawArgs(l.Saw)
+	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET
 		last_bin_id=CASE WHEN active_bin_id IS NOT NULL THEN active_bin_id ELSE last_bin_id END,
 		last_bin_epoch=CASE WHEN active_bin_id IS NOT NULL THEN MAX(active_bin_epoch, ?) ELSE last_bin_epoch END,
-		active_bin_id=NULL, remaining_uop_cached=0, released_empty=0,
-		pending_uop_delta=pending_uop_delta + ?,
-		pending_uop_payload=CASE WHEN ? != 0 THEN ? ELSE pending_uop_payload END,
+		active_bin_id=NULL, remaining_uop_cached=0,
 		updated_at=datetime('now')
-		WHERE process_node_id=?`,
-		pickupEpoch, hold, hold, holdPart, processNodeID)
-	return err
+		WHERE process_node_id=? AND active_bin_id IS ?
+		  AND (? = 0 OR placed_seq IS NULL OR placed_seq <= ?)
+		  AND (? = 0 OR (`+closedCart+` IS ? AND placed_seq IS ?))`,
+		l.PickupEpoch, processNodeID, l.BinID, l.EndedSeq, l.EndedSeq,
+		saw, sawClosed, sawSeq))
+}
+
+// writeEndClosedCart is the guard of a closed cart's end (EndClosedCart): the
+// lift of binID, or Core's Released naming it, which its leave row ends. It
+// lands (writing updated_at alone) only while the seat still holds binID
+// closed and no cart open, and, with endedSeq, not on a seat bound at a newer
+// placement stamp (a late lift of an earlier stay). ended is false otherwise:
+// nothing is written.
+// PIN: TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
+func writeEndClosedCart(db DBTX, processNodeID, binID, endedSeq int64) (ended bool, err error) {
+	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET updated_at=datetime('now')
+		WHERE process_node_id=? AND `+closedCart+`=? AND active_bin_id IS NULL
+		  AND (? = 0 OR placed_seq IS NULL OR placed_seq <= ?)`,
+		processNodeID, binID, endedSeq, endedSeq))
+}
+
+// writeTellSeats is a cart word's one statement on the told stamp (told_seq): it
+// moves the told stamp of every seat at coreNode, a runtime row of any
+// process_nodes row of that name, up to seq, the placement stamp the word
+// carries, whatever cart each seat holds, and never down. A seq of 0 or below
+// is a word with no stamp (an older Core's, a repair at a node with no
+// placement): no statement, and a seat with no told stamp keeps none. moved
+// reports whether any seat's stamp rose. updated_at is left alone: the stamp
+// is not a change to the seat's cart or count. Not placed_seq, which only
+// BindLanding writes.
+// PIN: TestToldStamp_APickupAndARetireOfAnotherCartMoveIt, TestToldStamp_OutOfOrderWordsLeaveTheHigher
+// PIN: TestToldStamp_TwoSeatsOnOneNodeBothMove, TestToldStamp_NeitherAFeedRowNorAnUnstampedWordMovesIt
+func writeTellSeats(db DBTX, coreNode string, seq int64) (moved bool, err error) {
+	if seq <= 0 {
+		return false, nil
+	}
+	res, err := db.Exec(`UPDATE process_node_runtime_states SET told_seq=?
+		WHERE (told_seq IS NULL OR told_seq < ?)
+		  AND process_node_id IN (SELECT id FROM process_nodes WHERE core_node_name=?)`,
+		seq, seq, coreNode)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // SetActiveBinIDAndEpoch writes active_bin_id and active_bin_epoch
-// together without touching claim or count. Two callers: BindActiveBin (L1
+// together without touching claim or count. Its caller is BindActiveBin (L1
 // retrieve confirm at a loader, epoch from Core's LoadBin reply, count already
-// set by the delivery handler) and HandleBinEpochRefresh (a stamp-only
-// re-anchor from Core's push, which passes the bound bin id straight back).
-// The epoch is subject to epochAssignOnBind.
+// set by the delivery handler); test fixtures seed with it. The epoch is
+// subject to epochAssignOnBind.
 func SetActiveBinIDAndEpoch(db *sql.DB, processNodeID int64, activeBinID *int64, deltaEpoch int64) error {
-	args := []any{activeBinID, activeBinID}
-	args = append(args, epochArgs(activeBinID, deltaEpoch)...)
-	args = append(args, processNodeID)
-	_, err := db.Exec(`UPDATE process_node_runtime_states SET
-		`+releasedEmptyOnPointer+`, active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, updated_at=datetime('now')
-		WHERE process_node_id=?`, args...)
+	var cart int64
+	if activeBinID != nil {
+		cart = *activeBinID
+	}
+	_, err := logged(db, func(ex DBTX) (bool, error) {
+		args := []any{activeBinID}
+		args = append(args, epochArgs(activeBinID, deltaEpoch)...)
+		args = append(args, processNodeID)
+		return oneRow(ex.Exec(`UPDATE process_node_runtime_states SET
+		active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, updated_at=datetime('now')
+		WHERE process_node_id=?`, args...))
+	}, seatRow(stationlog.KindBind, processNodeID, stationlog.Change{Seat: processNodeID, Cart: cart, Gen: deltaEpoch,
+		Reason: "load_confirmed", By: "edge:load-confirm"}))
 	return err
 }
 
@@ -1216,12 +1528,71 @@ func SetActiveBinIDAndEpoch(db *sql.DB, processNodeID int64, activeBinID *int64,
 // process clock's, as a changeover's started_at is: the flip compares the two
 // (a seat bound since the changeover it completes started).
 func SetRuntimeLinesidePayload(db DBTX, processNodeID int64, payloadCode string, known bool, source string) error {
-	_, err := db.Exec(`UPDATE process_node_runtime_states SET
+	_, err := writeRuntimeLineside(db, processNodeID, newLineside(payloadCode, known, source), nil)
+	return err
+}
+
+// Lineside is a seat's identity as its four columns store it, lineside_at
+// unparsed, so RestoreRuntimeLinesidePayload puts one back exactly.
+type Lineside struct {
+	Code   string
+	Known  bool
+	Source string
+	At     string
+}
+
+func newLineside(payloadCode string, known bool, source string) Lineside {
+	return Lineside{Code: payloadCode, Known: known, Source: source, At: clock.Now().UTC().Format(helpers.TimeLayout)}
+}
+
+// writeRuntimeLineside is the one statement that writes a seat's identity
+// (TestArch_ResidentPayloadHasOneDoorway): put, over whatever is there, or
+// (ifHolds not nil) only while the seat holds ifHolds. It reports a write.
+func writeRuntimeLineside(db DBTX, processNodeID int64, put Lineside, ifHolds *Lineside) (bool, error) {
+	guarded, held := 0, Lineside{}
+	if ifHolds != nil {
+		guarded, held = 1, *ifHolds
+	}
+	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		lineside_payload_code=?, lineside_payload_known=?, lineside_source=?, lineside_at=?,
 		updated_at=datetime('now')
-		WHERE process_node_id=?`,
-		payloadCode, known, source, clock.Now().UTC().Format(helpers.TimeLayout), processNodeID)
-	return err
+		WHERE process_node_id=? AND (?=0 OR
+			(lineside_payload_code, lineside_payload_known, lineside_source, lineside_at) = (?, ?, ?, ?))`,
+		put.Code, put.Known, put.Source, put.At,
+		processNodeID, guarded, held.Code, held.Known, held.Source, held.At)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// SwapRuntimeLinesidePayload is SetRuntimeLinesidePayload that returns, from
+// one transaction, the identity it replaced (was) and the one it wrote.
+func SwapRuntimeLinesidePayload(db *sql.DB, processNodeID int64, payloadCode string, known bool, source string) (was, wrote Lineside, err error) {
+	wrote = newLineside(payloadCode, known, source)
+	tx, err := db.Begin()
+	if err != nil {
+		return was, wrote, err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRow(`SELECT lineside_payload_code, lineside_payload_known, lineside_source, lineside_at
+		FROM process_node_runtime_states WHERE process_node_id=?`, processNodeID).
+		Scan(&was.Code, &was.Known, &was.Source, &was.At); err != nil {
+		return was, wrote, err
+	}
+	if _, err := writeRuntimeLineside(tx, processNodeID, wrote, nil); err != nil {
+		return was, wrote, err
+	}
+	return was, wrote, tx.Commit()
+}
+
+// RestoreRuntimeLinesidePayload undoes a SwapRuntimeLinesidePayload: it puts
+// was back only while the seat still holds wrote, so an identity written
+// since stays, and reports whether it put it back.
+// PIN: TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote
+func RestoreRuntimeLinesidePayload(db DBTX, processNodeID int64, was, wrote Lineside) (bool, error) {
+	return writeRuntimeLineside(db, processNodeID, was, &wrote)
 }
 
 // UpdateRuntimeOrders writes both order pointers on a runtime row, NULL
@@ -1288,23 +1659,6 @@ func UpdateRuntimeUOP(db *sql.DB, processNodeID int64, remainingUOPCached int) e
 	return err
 }
 
-// SetRuntimeReleaseCount writes the outgoing carrier's count at its release,
-// whether the release declared it empty, and the release itself, in the one
-// count statement the release runs. released_empty is set when the release
-// declares 0 or below (RELEASE EMPTY, an underpack, a send-back with nothing
-// left, a cart drawn past 0) and cleared for a count: a bin released empty is
-// not charged afterwards (its pile, then its strokes are logged), a counted one
-// is charged until the lift. released_bin_id / released_count / released_at
-// (at, the engine's clock) are the last cart off that LogNoCartStroke names.
-func SetRuntimeReleaseCount(db *sql.DB, processNodeID int64, remainingUOPCached int, at time.Time) error {
-	_, err := db.Exec(`UPDATE process_node_runtime_states SET
-		remaining_uop_cached=?, released_empty=?, released_bin_id=active_bin_id, released_count=?, released_at=?,
-		updated_at=datetime('now')
-		WHERE process_node_id=?`,
-		remainingUOPCached, remainingUOPCached <= 0, remainingUOPCached, at.UTC().Format(helpers.TimeLayout), processNodeID)
-	return err
-}
-
 // AddPendingUOPDelta accumulates count change held while no bin is bound
 // at the slot (hold-and-replay). Signed: consume holds positive magnitude
 // to subtract on bind, produce holds positive to add. Atomic increment.
@@ -1317,9 +1671,71 @@ func AddPendingUOPDelta(db *sql.DB, processNodeID int64, delta int, part string)
 	return err
 }
 
+// Carrier is the cart a write of a cart's fact is meant for, as a read of the
+// seat found it: the node, the bin bound there (nil: none) and its
+// generation. A statement that writes a cart's fact names that cart in its own
+// WHERE, so the fact lands only while the seat still holds it: the Edge's own
+// (a tick, a release's count) by the cart as read (carrierStandsSQL), Core's
+// by the bin Core named (SetCountFromCore, RefreshEpoch). The fields are
+// unexported, so the only way to have one is CarrierOf, from a seat read; the
+// zero Carrier names no seat. A place's fact (the claim, the order pointers,
+// the pull side) is keyed by the node alone.
+// PIN: TestCountWindow_AReleaseInTheWindowStands, TestCountWindow_AnUnchangedSeatIsOneWrite, TestReleaseCount_GoesOnlyToTheCartThePressRead
+type Carrier struct {
+	nodeID int64
+	binID  *int64
+	epoch  int64
+}
+
+// CarrierOf is the cart rt found at its seat.
+func CarrierOf(rt *RuntimeState) Carrier {
+	return Carrier{nodeID: rt.ProcessNodeID, binID: rt.ActiveBinID, epoch: rt.ActiveBinEpoch}
+}
+
+// carrierStandsSQL is the one spelling of "the seat still holds the cart as
+// read" (its args are Carrier.args). seatUnchangedSQL begins with it.
+const carrierStandsSQL = `process_node_id=? AND active_bin_id IS ? AND active_bin_epoch=?`
+
+func (c Carrier) args() []any {
+	var bin any
+	if c.binID != nil {
+		bin = *c.binID
+	}
+	return []any{c.nodeID, bin, c.epoch}
+}
+
+// NodeID is the seat the read was of.
+func (c Carrier) NodeID() int64 { return c.nodeID }
+
+// BinID is the bin the read found bound; ok is false when it found none.
+func (c Carrier) BinID() (bin int64, ok bool) {
+	if c.binID == nil {
+		return 0, false
+	}
+	return *c.binID, true
+}
+
+// Epoch is the generation the read found (active_bin_epoch).
+func (c Carrier) Epoch() int64 { return c.epoch }
+
+// String names the cart for a log line: "bin 4401 epoch 3", or "no cart".
+func (c Carrier) String() string {
+	if c.binID == nil {
+		return "no cart"
+	}
+	return fmt.Sprintf("bin %d epoch %d", *c.binID, c.epoch)
+}
+
+// CarrierStands is the WHERE that refuses a seat no longer holding c as read,
+// with its arguments, for a statement built outside this package
+// (store.DB.ReleaseCount): it reads process_node_runtime_states.
+func CarrierStands(c Carrier) (string, []any) {
+	return carrierStandsSQL, c.args()
+}
+
 // SeatAsRead is the seat a PLC tick read before it took the Edge's count lock:
-// the carrier bound (nil for none) and its generation, the released-empty
-// flag, the hold, the count and the stop flag (hold_stopped). The tick's write
+// the carrier bound (nil for none) and its generation, the hold, the count
+// and the stop flag (hold_stopped). The tick's write
 // names it in its WHERE (seatUnchangedSQL), so a release, pickup, landing,
 // replayed hold or stop written between the read and the write refuses the
 // write instead of being overwritten. Count is in the WHERE of
@@ -1327,38 +1743,39 @@ func AddPendingUOPDelta(db *sql.DB, processNodeID int64, delta int, part string)
 // it; the other writers move the count by a delta, so a count written in
 // between stands and the tick lands on top.
 type SeatAsRead struct {
-	BinID         *int64
-	Epoch         int64
-	ReleasedEmpty bool
-	Pending       int64
-	Count         int
-	Stopped       bool
+	Carrier
+	Pending int64
+	Count   int
+	Stopped bool
 }
 
 // SeatAsReadOf is the seat as rt holds it.
 func SeatAsReadOf(rt *RuntimeState) SeatAsRead {
-	return SeatAsRead{BinID: rt.ActiveBinID, Epoch: rt.ActiveBinEpoch, ReleasedEmpty: rt.ReleasedEmpty,
-		Pending: rt.PendingUOPDelta, Count: rt.RemainingUOPCached, Stopped: rt.HoldStopped}
+	return SeatAsRead{Carrier: CarrierOf(rt), Pending: rt.PendingUOPDelta, Count: rt.RemainingUOPCached,
+		Stopped: rt.HoldStopped}
 }
 
-// SeatUnchanged is the WHERE that refuses a seat changed since it was read,
-// with its arguments, for a statement on another table that is guarded by the
-// seat (store.DB.LogNoCartStroke): it reads process_node_runtime_states.
-func SeatUnchanged(processNodeID int64, seat SeatAsRead) (string, []any) {
-	return seatUnchangedSQL, seatArgs(processNodeID, seat)
+// SeatStillAsRead reports whether the seat is still as it was read
+// (seatUnchangedSQL), in one read on db, for a stroke that writes no seat
+// column but must not land on a seat changed since: a consume stroke with no
+// cart of its part, whose draw row is its record.
+// PIN: engine TestNoCart_AStrokeOnASeatChangedSinceItsReadReReadsIt
+func SeatStillAsRead(db DBTX, seat SeatAsRead) (bool, error) {
+	var one int
+	err := db.QueryRow(`SELECT 1 FROM process_node_runtime_states WHERE `+seatUnchangedSQL, seatArgs(seat)...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // seatUnchangedSQL is the WHERE that refuses a seat changed since it was read
 // (its args are seatArgs).
-const seatUnchangedSQL = `process_node_id=? AND active_bin_id IS ? AND active_bin_epoch=?
-		AND released_empty=? AND pending_uop_delta=? AND hold_stopped=?`
+const seatUnchangedSQL = carrierStandsSQL + `
+		AND pending_uop_delta=? AND hold_stopped=?`
 
-func seatArgs(processNodeID int64, seat SeatAsRead) []any {
-	var bin any
-	if seat.BinID != nil {
-		bin = *seat.BinID
-	}
-	return []any{processNodeID, bin, seat.Epoch, boolInt(seat.ReleasedEmpty), seat.Pending, boolInt(seat.Stopped)}
+func seatArgs(seat SeatAsRead) []any {
+	return append(seat.args(), seat.Pending, boolInt(seat.Stopped))
 }
 
 func boolInt(b bool) int {
@@ -1372,16 +1789,16 @@ func boolInt(b bool) int {
 // clears the hold the delta replays, in one statement, on the seat as the tick
 // read it. A delta, not a count: an operator's count written under the lock
 // before it stands, and the tick is charged on top. Reports whether the seat
-// was still as read; false writes nothing. db is a DBTX so the write can share
-// a transaction with the hold_dropped rows that end a no-bin episode.
-func ChargeSeatUOP(db DBTX, processNodeID int64, delta int, clearPending bool, seat SeatAsRead) (bool, error) {
+// was still as read; false writes nothing. db is a DBTX so the write rides the
+// caller's transaction (the open count's).
+func ChargeSeatUOP(db DBTX, delta int, clearPending bool, seat SeatAsRead) (bool, error) {
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		remaining_uop_cached = remaining_uop_cached + ?,
 		pending_uop_delta = CASE WHEN ? = 1 THEN 0 ELSE pending_uop_delta END,
 		pending_uop_payload = CASE WHEN ? = 1 THEN '' ELSE pending_uop_payload END,
 		updated_at=datetime('now')
 		WHERE `+seatUnchangedSQL,
-		append([]any{delta, boolInt(clearPending), boolInt(clearPending)}, seatArgs(processNodeID, seat)...)...)
+		append([]any{delta, boolInt(clearPending), boolInt(clearPending)}, seatArgs(seat)...)...)
 	return oneRow(res, err)
 }
 
@@ -1394,8 +1811,8 @@ func ChargeSeatUOP(db DBTX, processNodeID int64, delta int, clearPending bool, s
 // landing's) refuses the write and the tick splits again. A count at or past
 // the pack takes 0. db is a DBTX for the hold_dropped outbox rows; it reports
 // whether the seat was still as read (false writes nothing).
-func ChargeSeatUOPStrict(db DBTX, processNodeID int64, avail, pack, hold int, holdPart string, seat SeatAsRead) (bool, error) {
-	args := append([]any{avail, pack, hold, holdPart}, seatArgs(processNodeID, seat)...)
+func ChargeSeatUOPStrict(db DBTX, avail, pack, hold int, holdPart string, seat SeatAsRead) (bool, error) {
+	args := append([]any{avail, pack, hold, holdPart}, seatArgs(seat)...)
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		remaining_uop_cached = remaining_uop_cached + MAX(0, MIN(?, ? - remaining_uop_cached)),
 		pending_uop_delta = ?, pending_uop_payload = ?,
@@ -1410,15 +1827,15 @@ func ChargeSeatUOPStrict(db DBTX, processNodeID int64, avail, pack, hold int, ho
 // carrier bound since refuses it, and the tick charges that carrier instead.
 // Reports whether the seat was still as read. db is a DBTX for the same reason
 // as ChargeSeatUOP's.
-func HoldSeatUOP(db DBTX, processNodeID int64, delta int, part string, seat SeatAsRead) (bool, error) {
+func HoldSeatUOP(db DBTX, delta int, part string, seat SeatAsRead) (bool, error) {
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		pending_uop_delta = pending_uop_delta + ?, pending_uop_payload=?, updated_at=datetime('now')
 		WHERE `+seatUnchangedSQL,
-		append([]any{delta, part}, seatArgs(processNodeID, seat)...)...)
+		append([]any{delta, part}, seatArgs(seat)...)...)
 	return oneRow(res, err)
 }
 
-// SetSeatHold replaces the seat's hold with hold of part (0 and "" drop it),
+// writeSeatHold replaces the seat's hold with hold of part (0 and "" drop it),
 // on the seat as the caller read it: a carrier bound or left, a released-empty
 // flag or a hold written since refuses it (seatUnchangedSQL). It never moves
 // the count. The produce hold's
@@ -1426,20 +1843,20 @@ func HoldSeatUOP(db DBTX, processNodeID int64, delta int, part string, seat Seat
 // refused writes no hold_dropped row. db is a DBTX so the write shares a
 // transaction with the rows that describe it. Reports whether the seat was
 // still as read.
-func SetSeatHold(db DBTX, processNodeID int64, hold int, part string, seat SeatAsRead) (bool, error) {
+func writeSeatHold(db DBTX, hold int, part string, seat SeatAsRead) (bool, error) {
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		pending_uop_delta = ?, pending_uop_payload = ?, updated_at=datetime('now')
 		WHERE `+seatUnchangedSQL,
-		append([]any{hold, part}, seatArgs(processNodeID, seat)...)...)
+		append([]any{hold, part}, seatArgs(seat)...)...)
 	return oneRow(res, err)
 }
 
-// DropSeatHold drops a seat's standing hold of pile, which the caller read
+// writeDropSeatHold drops a seat's standing hold of pile, which the caller read
 // under the engine's count lock: a bind no order of this Edge's placed or a
 // person's count ends it. It runs on the transaction of that bind or
 // count, beside the hold_dropped row that records it; a hold that is no longer
 // pile refuses (false), and the caller rolls the whole transaction back.
-func DropSeatHold(db DBTX, processNodeID, pile int64) (bool, error) {
+func writeDropSeatHold(db DBTX, processNodeID, pile int64) (bool, error) {
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		pending_uop_delta = 0, pending_uop_payload = '', updated_at=datetime('now')
 		WHERE process_node_id=? AND pending_uop_delta=?`, processNodeID, pile)
@@ -1448,26 +1865,32 @@ func DropSeatHold(db DBTX, processNodeID, pile int64) (bool, error) {
 
 // StopSeatHold sets the produce seat's stop flag (hold_stopped): the seat
 // threw away a pile that would have passed one pack and sets nothing aside
-// until another cart binds here or a person enters a count. Unguarded:
-// its one caller, engine throwAwayPile, runs it on the transaction of the
-// seat's own guarded write, after that write landed, under the engine's count
-// lock.
-func StopSeatHold(db DBTX, processNodeID int64) error {
-	_, err := db.Exec(`UPDATE process_node_runtime_states SET hold_stopped=1, updated_at=datetime('now')
-		WHERE process_node_id=?`, processNodeID)
+// until another cart binds here or a person enters a count, with its stop row.
+// Guarded only on the flag (a stop already set writes nothing and no row): its
+// one caller, engine throwAwayPile, runs it on the transaction of the seat's
+// own guarded write, after that write landed, under the engine's count lock;
+// its row names by.
+func StopSeatHold(db DBTX, processNodeID int64, by string) error {
+	_, err := logged(db, func(ex DBTX) (bool, error) {
+		return oneRow(ex.Exec(`UPDATE process_node_runtime_states SET hold_stopped=1, updated_at=datetime('now')
+		WHERE process_node_id=? AND hold_stopped=0`, processNodeID))
+	}, seatRow(stationlog.KindStop, processNodeID, stationlog.Change{Seat: processNodeID, Reason: "past one pack", By: by}))
 	return err
 }
 
 // LiftSeatStop clears the produce seat's stop flag (hold_stopped): a person's
 // count, on any path, or a hand load lifts it. The landing and the staged bind
 // clear it in their own statements (another cart; a re-landing of the cart
-// bound keeps it). Unguarded: its caller (engine writeEndingHold, under
+// bound keeps it). Guarded only on the flag (a seat not stopped writes nothing
+// and no stop-lifted row): its caller (engine writeEndingHold, under
 // writeCountClearingHold and bindEndingHold) runs it on the transaction of
 // their write, after that write landed, under the engine's count lock, and
-// only for a seat read stopped.
-func LiftSeatStop(db DBTX, processNodeID int64) error {
-	_, err := db.Exec(`UPDATE process_node_runtime_states SET hold_stopped=0, updated_at=datetime('now')
-		WHERE process_node_id=?`, processNodeID)
+// only for a seat read stopped. Its row names by.
+func LiftSeatStop(db DBTX, processNodeID int64, by string) error {
+	_, err := logged(db, func(ex DBTX) (bool, error) {
+		return oneRow(ex.Exec(`UPDATE process_node_runtime_states SET hold_stopped=0, updated_at=datetime('now')
+		WHERE process_node_id=? AND hold_stopped=1`, processNodeID))
+	}, seatRow(stationlog.KindStopLifted, processNodeID, stationlog.Change{Seat: processNodeID, By: by}))
 	return err
 }
 
@@ -1509,4 +1932,228 @@ func SetActivePull(db activePullExecer, processNodeID int64, active bool) error 
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET active_pull=?, updated_at=datetime('now') WHERE process_node_id=?`,
 		active, processNodeID)
 	return err
+}
+
+// logged runs a seat's write and, when it changed the seat, the seat's log
+// row (row), in one transaction: ex when it is one, else one begun on it (a
+// *sql.DB, or a type embedding one). A row that fails fails the write with it.
+func logged(ex DBTX, write func(DBTX) (bool, error), row func(DBTX) error) (bool, error) {
+	db, ok := ex.(interface{ Begin() (*sql.Tx, error) })
+	if !ok {
+		done, err := write(ex)
+		if err != nil || !done {
+			return done, err
+		}
+		if err := row(ex); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	done, err := write(tx)
+	if err != nil || !done {
+		return done, err
+	}
+	if err := row(tx); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// seatRow is a row about seat on ex (stationlog.AppendSeat).
+func seatRow(kind stationlog.Kind, seat int64, body any) func(DBTX) error {
+	return func(ex DBTX) error {
+		_, err := stationlog.AppendSeat(ex, kind, seat, body)
+		return err
+	}
+}
+
+// BindLanding is a cart's bind at the seat (writeBindLanding) with its bind
+// row, one transaction.
+func BindLanding(db DBTX, processNodeID int64, l LandingBind) (landed, activePull bool, err error) {
+	count := l.Count
+	landed, err = logged(db, func(ex DBTX) (bool, error) {
+		var werr error
+		landed, activePull, werr = writeBindLanding(ex, processNodeID, l)
+		return landed, werr
+	}, seatRow(stationlog.KindBind, processNodeID, stationlog.Change{Seat: processNodeID, Cart: l.BinID,
+		Gen: l.Epoch, Count: &count, Reason: "landing", By: l.By}))
+	return landed, activePull, err
+}
+
+// LeaveSeat is a cart's leave (writeLeaveSeat) with its row, one transaction:
+// a leave row, or for a Close leave the RELEASE's row (l.Release, Close).
+// PIN: TestProduceRelease_TheReleaseRowReachesCoreWhenTheReleaseRings
+func LeaveSeat(db DBTX, processNodeID int64, l Leave) (left bool, err error) {
+	var cart int64
+	if l.BinID != nil {
+		cart = *l.BinID
+	}
+	row := seatRow(stationlog.KindLeave, processNodeID, stationlog.Change{Seat: processNodeID, Cart: cart, Reason: "leave", By: l.By})
+	if l.Close {
+		rel := l.Release
+		rel.Seat, rel.Cart, rel.Close = processNodeID, cart, true
+		row = seatRow(stationlog.KindRelease, processNodeID, rel)
+	}
+	return logged(db, func(ex DBTX) (bool, error) { return writeLeaveSeat(ex, processNodeID, l) }, row)
+}
+
+// EndClosedCart is a closed cart's leave (writeEndClosedCart) with its leave
+// row naming by, one transaction.
+func EndClosedCart(db DBTX, processNodeID, binID, endedSeq int64, by string) (ended bool, err error) {
+	return logged(db, func(ex DBTX) (bool, error) { return writeEndClosedCart(ex, processNodeID, binID, endedSeq) },
+		seatRow(stationlog.KindLeave, processNodeID, stationlog.Change{Seat: processNodeID, Cart: binID,
+			Reason: "closed_cart_left", By: by}))
+}
+
+// TellSeats is a cart word's stamp onto the seats at coreNode
+// (writeTellSeats) with its told row, naming the word (a stationlog Word*)
+// and the cart it names, one transaction, when a seat's stamp rose.
+func TellSeats(db DBTX, coreNode string, seq int64, word string, cart int64) (moved bool, err error) {
+	return logged(db, func(ex DBTX) (bool, error) { return writeTellSeats(ex, coreNode, seq) },
+		func(ex DBTX) error {
+			_, err := stationlog.Append(ex, stationlog.KindTold, stationlog.Told{Word: word, Node: coreNode, Stamp: seq, Cart: cart})
+			return err
+		})
+}
+
+// EnsureRuntimeRow makes the seat's runtime row when it has none
+// (writeEnsureRuntimeRow), with its seat-created row, one transaction, and
+// reports whether it made them: a seat just made, which a door that makes one
+// reports to the engine after its commit, for the seat repair
+// (Engine.askMadeSeats).
+func EnsureRuntimeRow(ex DBTX, processNodeID int64, activePull bool) (made bool, err error) {
+	return logged(ex, func(tx DBTX) (bool, error) { return writeEnsureRuntimeRow(tx, processNodeID, activePull) },
+		seatRow(stationlog.KindSeatCreated, processNodeID, stationlog.Change{Seat: processNodeID}))
+}
+
+// cartOf is a cart pointer's id, 0 for none.
+func cartOf(binID *int64) int64 {
+	if binID == nil {
+		return 0
+	}
+	return *binID
+}
+
+// SetRuntimeClaimCountAndEpoch is a count Core made for the seat's cart
+// (writeRuntimeClaimCountAndEpoch) with its count row naming by (the door that
+// asked Core), one transaction.
+func SetRuntimeClaimCountAndEpoch(db DBTX, read Carrier, activeClaimID *int64, remainingUOPCached int, binID, deltaEpoch int64, by string) (landed bool, err error) {
+	return logged(db, func(ex DBTX) (bool, error) {
+		return writeRuntimeClaimCountAndEpoch(ex, read, activeClaimID, remainingUOPCached, binID, deltaEpoch)
+	}, seatRow(stationlog.KindCount, read.nodeID, stationlog.Change{Seat: read.nodeID, Cart: binID, Gen: deltaEpoch,
+		Count: &remainingUOPCached, Reason: "core_count", By: by}))
+}
+
+// SetCountFromCore is Core's count for the bound cart (writeCountFromCore)
+// with its count row naming by (the adjustment's actor), one transaction.
+func SetCountFromCore(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int, by string) (landed bool, err error) {
+	return logged(db, func(ex DBTX) (bool, error) {
+		return writeCountFromCore(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOPCached)
+	}, seatRow(stationlog.KindCount, processNodeID, stationlog.Change{Seat: processNodeID, Cart: binID, Gen: deltaEpoch,
+		Count: &remainingUOPCached, Reason: "core", By: by}))
+}
+
+// SetRuntimeForLoad is a hand load (writeRuntimeForLoad) with its bind row,
+// one transaction. Its one door is the station's LOAD (by edge:manual-load).
+func SetRuntimeForLoad(db DBTX, read Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
+	return logged(db, func(ex DBTX) (bool, error) {
+		return writeRuntimeForLoad(ex, read, activeClaimID, activeBinID, deltaEpoch, remainingUOPCached)
+	}, seatRow(stationlog.KindBind, read.nodeID, stationlog.Change{Seat: read.nodeID, Cart: cartOf(activeBinID), Gen: deltaEpoch,
+		Count: &remainingUOPCached, Reason: "load", By: "edge:manual-load"}))
+}
+
+// SetCountAtRow is a person's count of the cart bound at the seat, written as
+// its count row: the seat's count set to count only while the seat holds
+// binID at deltaEpoch (no new generation), then the row naming reason and by,
+// whose after carries the count, and whose key it answers. Nothing is written,
+// and no row, when the seat holds another cart or generation. Two statements.
+// Its one door is the Material page's RELEASE (engine materialCount).
+// PIN: TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames
+func SetCountAtRow(db DBTX, processNodeID, binID, deltaEpoch int64, count int, reason, by string) (at stationlog.Ref, landed bool, err error) {
+	landed, err = logged(db, func(ex DBTX) (bool, error) {
+		res, err := ex.Exec(`UPDATE process_node_runtime_states SET remaining_uop_cached=?, updated_at=datetime('now')
+			WHERE process_node_id=? AND active_bin_id=? AND active_bin_epoch=?`,
+			count, processNodeID, binID, deltaEpoch)
+		if err != nil {
+			return false, err
+		}
+		n, err := res.RowsAffected()
+		return n == 1, err
+	}, func(ex DBTX) error {
+		var err error
+		at, err = stationlog.AppendSeat(ex, stationlog.KindCount, processNodeID, stationlog.Change{Seat: processNodeID,
+			Cart: binID, Gen: deltaEpoch, Count: &count, Reason: reason, By: by})
+		return err
+	})
+	if err != nil || !landed {
+		return stationlog.Ref{}, false, err
+	}
+	return at, true, nil
+}
+
+// BindEmptySlotUnlessDeparted is a bind by count at an empty seat
+// (writeBindEmptySlotUnlessDeparted) with its bind row naming by (the count's
+// actor), one transaction.
+func BindEmptySlotUnlessDeparted(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int, by string) (bool, error) {
+	return logged(db, func(ex DBTX) (bool, error) {
+		return writeBindEmptySlotUnlessDeparted(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOPCached)
+	}, seatRow(stationlog.KindBind, processNodeID, stationlog.Change{Seat: processNodeID, Cart: binID, Gen: deltaEpoch,
+		Count: &remainingUOPCached, Reason: "count", By: by}))
+}
+
+// SetSeatHold is a seat's hold set (writeSeatHold) with its row, one
+// transaction: hold dropped when it sets none, else hold carried.
+func SetSeatHold(db DBTX, hold int, part string, seat SeatAsRead) (bool, error) {
+	kind := stationlog.KindHoldCarried
+	if hold == 0 {
+		kind = stationlog.KindHoldDropped
+	}
+	return logged(db, func(ex DBTX) (bool, error) { return writeSeatHold(ex, hold, part, seat) },
+		seatRow(kind, seat.nodeID, stationlog.Change{Seat: seat.nodeID, Part: part, Parts: int64(hold),
+			Reason: "was " + strconv.FormatInt(seat.Pending, 10)}))
+}
+
+// SetSeatHoldBesideDrops is SetSeatHold for a write whose drops are recorded
+// beside it, one hold_dropped row each in the same transaction (engine
+// writeSeatAndDropsIn). When dropped and the hold is set to none, the drops'
+// rows are the hold's end, so it writes no row of its own: one drop, one row.
+// Otherwise it is SetSeatHold.
+// PIN: TestHoldDrop_EachDropIsOneRow
+func SetSeatHoldBesideDrops(db DBTX, hold int, part string, seat SeatAsRead, dropped bool) (bool, error) {
+	if hold != 0 || !dropped {
+		return SetSeatHold(db, hold, part, seat)
+	}
+	return writeSeatHold(db, 0, part, seat)
+}
+
+// DropSeatHold is a seat's hold of pile ended (writeDropSeatHold) with its row
+// of kind (hold cleared by a person's count, hold dropped by another cart's
+// bind) naming by, one transaction.
+func DropSeatHold(db DBTX, processNodeID, pile int64, kind stationlog.Kind, by string) (bool, error) {
+	return logged(db, func(ex DBTX) (bool, error) { return writeDropSeatHold(ex, processNodeID, pile) },
+		seatRow(kind, processNodeID, stationlog.Change{Seat: processNodeID, Parts: pile, By: by}))
+}
+
+// seatsOfProcess is the process node ids of processID's seats (runtime rows).
+func seatsOfProcess(ex DBTX, processID int64) ([]int64, error) {
+	rows, err := ex.Query(`SELECT process_node_id FROM process_node_runtime_states
+		WHERE process_node_id IN (SELECT id FROM process_nodes WHERE process_id=?) ORDER BY process_node_id`, processID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }

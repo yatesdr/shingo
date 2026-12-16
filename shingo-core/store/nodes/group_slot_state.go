@@ -60,7 +60,7 @@ type slotStateRow struct {
 	// Core is asking for it or the fleet has it) naming the node as delivery_node.
 	namers []int64
 	// live are the live orders naming it in any status, pre-dispatch included
-	// (orders.CountActiveByDeliveryNode's set).
+	// (orders.CountActiveByDeliveryNodeExcluding's set).
 	live      []int64
 	reachable bool
 	// coming are the live orders coming for a bin deeper in the node's lane

@@ -220,7 +220,7 @@ func TestDeleteProcess_MissingIsSilent(t *testing.T) {
 // counter lists the retires walk. The numbers are pinned, not bounded, so a
 // per-episode read appearing anywhere on this path fails.
 func TestDeleteProcess_StatementCount(t *testing.T) {
-	baseline := 17 // 13 in the store's delete (its claims retire with its styles; its routing and payload rows go) + the name, the node list, the station counter list, the open-episode list
+	baseline := 18 // 14 in the store's delete (its claims retire with its styles; its routing and payload rows go; its seats are read for their seat-deleted rows) + the name, the node list, the station counter list, the open-episode list
 	perEpisode := 4
 
 	for _, episodes := range []int{0, 1, 5} {

@@ -147,10 +147,12 @@ func checkRetiredChain(q *sql.DB) (fresh bool, err error) {
 // applyBaseline runs the baseline as one Exec. With no arguments pgx sends it
 // on the simple query protocol, which Postgres runs as one implicit
 // transaction: all of it commits or none. A Core that dies part-way does not
-// stop it: the orphaned backend commits it whole, a boot meanwhile fails on
-// lock_timeout (55P03), and the next restart boots the born database. The
-// baseline sets no session setting (the generator strips them), so the pool
-// connection that ran it keeps Core's caps.
+// stop it: the orphaned backend should commit it whole. A boot or seed that
+// applies it meanwhile fails: the dev rigs' seeders failed on a duplicate key
+// in pg_proc (23505), a CREATE FUNCTION waiting on the orphan's until it
+// committed (past lock_timeout it would be 55P03), and the next restart boots
+// the born database. The baseline sets no session setting (the generator
+// strips them), so the pool connection that ran it keeps Core's caps.
 // PIN: TestBaseline_AFailureLateInItLeavesNoTable
 // PIN: TestBaseline_PoolKeepsCoresSessionCaps
 func applyBaseline(db *sql.DB, baseline string) error {
@@ -216,20 +218,45 @@ func migrationList() []migration {
 		{196, "maintenance_setup.kiosk_key: the kiosk wall's write credential, accepted by the call-over and release doors as a session's alternative; empty is no key", v196Up, v196Verify, v196Down},
 		{197, "robot_globalparams_pulls - the Global Parameter tab's pull store: ONE row per robot, the LATEST pull (owner ruling 2026-12-11: a verification tool keeps no pull history) — params the FULL flattened #1400 set (default drift is only visible if every value is kept), raw_sha256 the pull-time response hash for provenance. Drafted as v185 on the branch; renumbered when the kiosk stream took v185-v196 (the v181-to-v184 lesson, again)", v197Up, v197Verify, v197Down},
 		{198, "robot_deviceconfig_pulls latest-only - the same 2026-12-11 ruling on v184's DEPLOYED table: prune each vehicle's older pull rows, pin one row per robot with a unique index (the store upsert's target), drop the now-dead vehicle_time index. Down restores the append-only SHAPE, not the pruned rows. Drafted as v186 on the branch; renumbered with v197", v198Up, v198Verify, v198Down},
+		{199, "station_log, station_log_applied and bin_placements: Core's copy of each station's log, its applied row, and one placement per stamp drawn at a claimed node; up writes one upgrade placement per cart at a claimed node", v199Up, v199Verify, v199Down},
+		{200, "station_log_exceptions and station_log_eras: the log rows a page apply could not store, with the bytes received and why, and where Core closed a station's era; edge_registry's log_* columns, each station's log on its last heartbeat and Core's answer", v200Up, v200Verify, v200Down},
+		{201, "station_log_eras holds every live era Core has left, open (closed_before NULL) or closed, with the row Core applied in it; edge_registry.placed_seq_high, each station's highest told placement stamp, read at boot", v201Up, v201Verify, v201Down},
+		{202, "the history eras of Core's copy of each station's log: the last 90 days of cell_part_events as readings keyed by the old snapshot id, and of the ledger's applied bin deltas as draws keyed by the ledger id, before the log and standing; the copy's readers' indexes", v202Up, v202Verify, v202Down},
+		{203, "station_log_verdicts, bin_declarations and station_log_corrections: each cart-moving row of a station's log judged once with its verdict, each count declared for a cart with its anchor, and the corrections Core built for a station's seats (none sent); station_log_applied.acks, the heartbeat acks a waiting draw counts", v203Up, v203Verify, v203Down},
+		{204, "one node, one station: plant_claims_reports.refused_nodes (the nodes of a station's last report Core did not mirror because another station holds them) and bin_placements.from_/to_claimed_by_several (a side whose node several stations claim)", v204Up, v204Verify, v204Down},
+		{205, "station_log_corrections.seat_cart and sent_at: a seat correction is one row per disagreement (the seat's cart and Core's), moved in place by its later draws, and sent once; up collapses each disagreement's rows to the row of its last draw", v205Up, v205Verify, v205Down},
+		{206, "read indexes: station_log_verdicts by station, kind, node and row (the no-cart read), a station's Core link rows in station_log (the Stations page's not-hearing-Core read), and a cart's ledger rows and verdicts newest first (the per-bin timeline's page), dropping the ledger's (bin_id, applied_at) prefix index; station_log_corrections keyed with sent_at, one unsent correction per row", v206Up, v206Verify, v206Down},
+		{207, "the log apply's count: station_log_verdicts.core_count (Core's count of the cart after a row it counted from the log), an index on each station's cutover row, and bin_declarations' comment naming the cutover's op", v207Up, v207Verify, v207Down},
+		{208, "bins.lifted_at's comment corrected: an arrival leaves it, and the next bump that is not a lift's clears it", v208Up, nil, v208Down},
+		{209, "orders.remaining_uop_log_era and remaining_uop_log_id: the row of a station's log a move's count stands at, kept from the order request to the bin claim", v209Up, v209Verify, v209Down},
+		{210, "an era close's next era and its declarations high-water on station_log_eras, and station_log_first_since_close, the first counts since a close", v210Up, v210Verify, v210Down},
+		{211, "drop cell_part_events, bin_uop_delta_daily and edge_registry's tick columns: the old stream's tick projection, the delta applier's daily roll-up and the tick lag, each with no reader since the station log", v211Up, v211Verify, v211Down},
+		{212, "drop bins.lifted_at and bins.lifted_from_node_id: the lift's stamp and the node it left, written with the generation bump a lift no longer makes, with no reader", v212Up, v212Verify, v212Down},
+		{213, "one declaration per bin that has none, at its count, op upgrade, anchored as a count made at Core: a cart's fold starts from its latest declaration, and a cart with none gets no count correction; down deletes the rows of op upgrade", v213Up, nil, v213Down},
+		{214, "a group's rows as the group pop-up keeps them: the ASRS switch and an off group's algorithm keys go, a group's physical children take depth 1, a LANE's own depth goes, the dead keys go; each change recorded in audit_log for down", v214Up, nil, v214Down},
+		{215, "a node's depth rules: a physical node with a parent has a depth (CHECK nodes_parented_has_depth), and no two slots of one lane share one (constraint trigger nodes_lane_depth_unique, deferred to commit); up refuses a database that breaks either, naming the nodes", v215Up, v215Verify, v215Down},
+		{216, "idx_station_log_verdicts_catch_up: the verdicts judged at row 2 (m6_row = 2), the rows the doubt list's catch-ups start from (stationlog.CatchUpBins); down drops it", v216Up, v216Verify, v216Down},
 	}
 }
 
 // tablesFrom names the tables a migration above RetiredChain brings into the
-// shipped set — by a RENAME TO (the baseline regenerated at the tip ships the
-// new name) or, since v197, by CREATE — with the version from which
-// checkTablesThere requires them: a vintage below the version rightly carries
-// the old name, or has not run the migration that creates the table yet, and
-// the check must not demand the new one of it. A migration that only alters
-// adds nothing.
+// shipped set, by a RENAME TO or a CREATE TABLE (the baseline regenerated at
+// the tip ships them), with the version from which checkTablesThere requires
+// them: a vintage below the version rightly lacks them, and the check must not
+// demand them of it. A migration that only alters adds nothing.
 var tablesFrom = map[string]int{
-	"maintenance_setup":        195,
-	"maintenance_calls":        195,
-	"robot_globalparams_pulls": 197,
+	"maintenance_setup":             195,
+	"maintenance_calls":             195,
+	"robot_globalparams_pulls":      197,
+	"station_log":                   199,
+	"station_log_applied":           199,
+	"bin_placements":                199,
+	"station_log_exceptions":        200,
+	"station_log_eras":              200,
+	"station_log_verdicts":          203,
+	"bin_declarations":              203,
+	"station_log_corrections":       203,
+	"station_log_first_since_close": 210,
 }
 
 // latestMigrationVersion is the highest version this build records: the last
@@ -284,8 +311,8 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 // release carries pg_attver column options an older one rejects.
 //
 // Every shipped table is required at every version this build takes, save
-// a rename and v197's CREATE: tablesFrom holds the names both bring in,
-// required only from their version on (TestSchemaConvergesAcrossVintages
+// those a migration above RetiredChain renamed or created: tablesFrom holds
+// them, required only from their version on (TestSchemaConvergesAcrossVintages
 // asks check of each vintage it walks up).
 func checkTablesThere(q *sql.DB, cur int) error {
 	shipped, err := snapshotObjects(schema.Baseline)

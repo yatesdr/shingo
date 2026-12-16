@@ -12,11 +12,13 @@ import (
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store"
+	"shingocore/store/audit"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/payloads"
 	"shingocore/store/reservations"
+	"shingocore/store/stationlog"
 )
 
 // TestEvacBindsResidentOffStyleBin pins that an evac/removal pickup binds whatever
@@ -835,7 +837,7 @@ func TestHandleOrderRelease_InTransitWithNoMoreSegmentsIsNoOp(t *testing.T) {
 	// in_transit (the lifecycle's Release) and WaitIndex has advanced past the
 	// only wait.
 	testutil.MustNoErr(t, d.lifecycle.Release(order, "test"), "the prior release")
-	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(order.ID, 1), "advance wait_index")
+	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(order.ID, 0, 1), "advance wait_index")
 
 	d.HandleOrderRelease(testEnvelope(), &protocol.OrderRelease{
 		OrderUUID: "uuid-in-transit-noop",
@@ -933,7 +935,7 @@ func TestHandleOrderRelease_InTransitPastAStationWaitIsANoOp(t *testing.T) {
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, "vendor-multi-wait", "DISPATCHED", ""), "set vendor")
-	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(order.ID, 1), "set wait_index")
+	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(order.ID, 0, 1), "set wait_index")
 
 	backend := testdb.NewTrackingBackend()
 	d, _ := newTestDispatcher(t, db, backend)
@@ -1068,5 +1070,201 @@ func TestDispatchPreparedComplex_BinClaimedElsewhereHolds(t *testing.T) {
 	got, _ := db.GetOrderByUUID("uuid-evac-claimed")
 	if got.Status != StatusPending {
 		t.Errorf("status = %q, want %q (bin present but claimed elsewhere now HOLDS for retry, not Fail)", got.Status, StatusPending)
+	}
+}
+
+// TestHandleOrderRelease_AnOldStreamStationsReleaseTakesTodaysPath: a release
+// that names no row of a station log, as every Edge before the log sends it,
+// is applied as before the log. With no AsOf it ends the line cart's
+// generation at the release; with an AsOf for the cart's generation it is
+// fenced at the stream and bumps nothing. Either way the cart, at the line at
+// 100, is written at the 40 declared.
+func TestHandleOrderRelease_AnOldStreamStationsReleaseTakesTodaysPath(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		asOf  bool
+		bumps int64
+	}{
+		{name: "no AsOf: the generation ends at the release", bumps: 1},
+		{name: "an AsOf: fenced at the stream, no bump", asOf: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db := testDB(t)
+			_, lineNode, bp := testdb.SetupTestData(t, db)
+			d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+			_, bin := stageComplexOrderWithLineBin(t, db, d, lineNode, bp, "uuid-old-stream", "BIN-OLD-STREAM")
+			before, err := db.GetBin(bin.ID)
+			testutil.MustNoErr(t, err, "the line cart before the release")
+			n := 40
+			rel := &protocol.OrderRelease{OrderUUID: "uuid-old-stream", RemainingUOP: &n,
+				Disposition: &protocol.UOPDisposition{Kind: protocol.DispositionReleasePartial, Count: n}}
+			if c.asOf {
+				rel.AsOf = &protocol.ReleaseFence{BinID: bin.ID, Epoch: before.DeltaEpoch}
+			}
+			d.HandleOrderRelease(testEnvelope(), rel)
+			got, err := db.GetBin(bin.ID)
+			testutil.MustNoErr(t, err, "the line cart after the release")
+			if got.DeltaEpoch != before.DeltaEpoch+c.bumps || got.UOPRemaining != n {
+				t.Errorf("the line cart reads %d at epoch %d after the release, want %d at epoch %d",
+					got.UOPRemaining, got.DeltaEpoch, n, before.DeltaEpoch+c.bumps)
+			}
+		})
+	}
+}
+
+// TestHandleOrderRelease_ALogStationsReleaseWithNoAsOfIsAppliedAtItsRow: a
+// release from a station on the log sends no AsOf and names its RELEASE's
+// row, row 3 of era 1. Its count of 10 is declared at that row under the
+// sender, the line cart (at the line at 100) is written at 10, and its
+// generation stays.
+func TestHandleOrderRelease_ALogStationsReleaseWithNoAsOfIsAppliedAtItsRow(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	_, lineNode, bp := testdb.SetupTestData(t, db)
+	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+	_, bin := stageComplexOrderWithLineBin(t, db, d, lineNode, bp, "uuid-log-row", "BIN-LOG-ROW")
+	before, err := db.GetBin(bin.ID)
+	testutil.MustNoErr(t, err, "the line cart before the release")
+	env, n := testEnvelope(), 10
+	d.HandleOrderRelease(env, &protocol.OrderRelease{OrderUUID: "uuid-log-row", RemainingUOP: &n,
+		Disposition: &protocol.UOPDisposition{Kind: protocol.DispositionReleasePartial, Count: n, LogEra: 1, LogID: 3}})
+	got, err := db.GetBin(bin.ID)
+	testutil.MustNoErr(t, err, "the line cart after the release")
+	if got.DeltaEpoch != before.DeltaEpoch || got.UOPRemaining != n {
+		t.Errorf("the line cart reads %d at epoch %d after the release, want %d at epoch %d: "+
+			"a release at its log row ends no generation", got.UOPRemaining, got.DeltaEpoch, n, before.DeltaEpoch)
+	}
+	f, err := stationlog.Fold(db.DB, bin.ID)
+	testutil.MustNoErr(t, err, "fold the line cart")
+	if !f.Declared || f.Count != n || f.From.Station != env.Src.Station || f.From.Era != 1 || f.From.Anchor != 3 || !f.From.Edge {
+		t.Errorf("the line cart folds to %+v, want %d declared at %s's row 3 of era 1", f, n, env.Src.Station)
+	}
+}
+
+// materialMove sends the Material page's move of a cart at 100 off a line
+// (name), with a count of 42 written as row id of era era of the sender's log
+// (no row for era 0), and runs it to its claim as the scanner does: the find,
+// the soft hold, then the hand (DispatchHand), whose claim is takeHandTx's. It
+// answers the dispatcher, the cart as it stood before the move, the envelope
+// and the request.
+func materialMove(t *testing.T, db *store.DB, name string, era, id int64) (*Dispatcher, *bins.Bin, *protocol.Envelope, *protocol.OrderRequest) {
+	t.Helper()
+	_, lineNode, bp := testdb.SetupTestData(t, db)
+	line := &nodes.Node{Name: name + "-LINE", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(line), "the line")
+	cart := &bins.Bin{BinTypeID: 1, Label: name + "-CART", NodeID: &line.ID, Status: "staged"}
+	testutil.MustNoErr(t, db.CreateBin(cart), "the cart")
+	testutil.MustNoErr(t, db.SetBinManifest(cart.ID, `{"items":[{"catid":"PART-A","qty":100}]}`, bp.Code, 100), "fill it")
+	testutil.MustNoErr(t, db.ConfirmBinManifest(cart.ID, ""), "confirm it")
+	before, err := db.GetBin(cart.ID)
+	testutil.MustNoErr(t, err, "the cart before the move")
+	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+	n := 42
+	req := &protocol.OrderRequest{OrderUUID: "uuid-" + name, OrderType: OrderTypeMove, Quantity: 1,
+		SourceNode: line.Name, DeliveryNode: lineNode.Name, PayloadCode: bp.Code, RemainingUOP: &n, LogEra: era, LogID: id}
+	body, err := json.Marshal(req)
+	testutil.MustNoErr(t, err, "the request")
+	env := testEnvelope()
+	env.Payload = body // an order request's payload is the request itself
+	d.HandleOrderRequest(env, req)
+	o, err := db.GetOrderByUUID(req.OrderUUID)
+	testutil.MustNoErr(t, err, "the move")
+	found := d.planner.finder.FindSource(o, IntentFull)
+	if found.Outcome != OutcomeFound || found.Bin.ID != cart.ID {
+		t.Fatalf("the move's find: %+v, want the cart %d", found, cart.ID)
+	}
+	testutil.MustNoErr(t, d.binManifest.ReserveForDispatch(cart.ID, o.ID), "soft-hold the cart")
+	testdb.HoldCart(t, db, o.ID, cart.ID)
+	o, err = db.GetOrder(o.ID)
+	testutil.MustNoErr(t, err, "the move after its soft hold")
+	_, err = d.DispatchHand(o, cart.ID, found.Node, lineNode)
+	testutil.MustNoErr(t, err, "the move's hand")
+	return d, before, env, req
+}
+
+// TestMaterialMove_AnOlderEdgesCountIsClaimedAsToday: a Material page's move
+// whose count names no row of its sender's log (an older Edge's, or a station
+// before the log) is claimed as before the row: the cart at 100 is written at
+// 42 with a new generation, the count declared at Core; the order keeps no row.
+func TestMaterialMove_AnOlderEdgesCountIsClaimedAsToday(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	_, before, _, req := materialMove(t, db, "MM-OLD", 0, 0)
+	got, err := db.GetBin(before.ID)
+	testutil.MustNoErr(t, err, "the cart after the claim")
+	if got.UOPRemaining != 42 || got.DeltaEpoch == before.DeltaEpoch || got.ClaimedBy == nil {
+		t.Errorf("the cart reads %d at epoch %d (was %d), claimed by %v; want 42 under a new generation, claimed",
+			got.UOPRemaining, got.DeltaEpoch, before.DeltaEpoch, got.ClaimedBy)
+	}
+	f, err := stationlog.Fold(db.DB, before.ID)
+	testutil.MustNoErr(t, err, "fold the cart")
+	if !f.Declared || f.From.Count != 42 || f.From.Edge {
+		t.Errorf("the cart folds from %+v, want 42 declared at Core", f.From)
+	}
+	o, err := db.GetOrderByUUID(req.OrderUUID)
+	testutil.MustNoErr(t, err, "the move")
+	if at := countRowOf(o); at != nil || o.RemainingUOPLogEra != 0 || o.RemainingUOPLogID != 0 {
+		t.Errorf("the move keeps row %d/%d (%+v), want none", o.RemainingUOPLogEra, o.RemainingUOPLogID, at)
+	}
+}
+
+// TestMaterialMove_TheCountsRowRidesTheOrderToTheClaim: a Material page's move
+// whose count is row 3 of era 1 of its sender's log keeps that row on the order
+// from intake (orders.remaining_uop_log_era, remaining_uop_log_id), where the
+// claim, which has no envelope, reads it under the order's station
+// (countRowOf). The same request again is a repeat: it moves neither the
+// order's row nor the cart, and declares nothing.
+func TestMaterialMove_TheCountsRowRidesTheOrderToTheClaim(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	d, before, env, req := materialMove(t, db, "MM-RIDES", 1, 3)
+	o, err := db.GetOrderByUUID(req.OrderUUID)
+	testutil.MustNoErr(t, err, "the move")
+	want := audit.LogAnchor{Station: env.Src.Station, Era: 1, ID: 3}
+	if got := countRowOf(o); o.StationUID != env.Src.Station || got == nil || *got != want {
+		t.Errorf("the move of %q names row %+v, want %+v", o.StationUID, got, want)
+	}
+	cart, err := db.GetBin(before.ID)
+	testutil.MustNoErr(t, err, "the cart after the claim")
+	declared := func() (n int) {
+		t.Helper()
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM bin_declarations WHERE bin_id = $1`, before.ID).Scan(&n),
+			"the cart's declarations")
+		return n
+	}
+	decls := declared()
+	d.HandleOrderRequest(env, req)
+	again, err := db.GetBin(before.ID)
+	testutil.MustNoErr(t, err, "the cart after the repeat")
+	o2, err := db.GetOrderByUUID(req.OrderUUID)
+	testutil.MustNoErr(t, err, "the move after the repeat")
+	if again.UOPRemaining != cart.UOPRemaining || again.DeltaEpoch != cart.DeltaEpoch || declared() != decls ||
+		o2.ID != o.ID || o2.RemainingUOPLogEra != 1 || o2.RemainingUOPLogID != 3 {
+		t.Errorf("the repeat left the cart at %d, epoch %d, %d declaration(s), and move %d at row %d/%d; want %d, "+
+			"epoch %d, %d, move %d at row 1/3", again.UOPRemaining, again.DeltaEpoch, declared(), o2.ID,
+			o2.RemainingUOPLogEra, o2.RemainingUOPLogID, cart.UOPRemaining, cart.DeltaEpoch, decls, o.ID)
+	}
+}
+
+// TestMaterialMove_ALogStationsCountIsClaimedAtItsRow: the Material page's
+// move of a cart at 100 with a count of 42 written as row 3 of era 1 of the
+// sender's log: the claim declares 42 at that row under the sender, writes the
+// cart at 42 and keeps its generation.
+func TestMaterialMove_ALogStationsCountIsClaimedAtItsRow(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	_, before, env, _ := materialMove(t, db, "MM-ROW", 1, 3)
+	got, err := db.GetBin(before.ID)
+	testutil.MustNoErr(t, err, "the cart after the claim")
+	if got.UOPRemaining != 42 || got.DeltaEpoch != before.DeltaEpoch {
+		t.Errorf("the cart reads %d at epoch %d after the claim, want 42 at epoch %d: "+
+			"a count at its log row ends no generation", got.UOPRemaining, got.DeltaEpoch, before.DeltaEpoch)
+	}
+	f, err := stationlog.Fold(db.DB, before.ID)
+	testutil.MustNoErr(t, err, "fold the cart")
+	if !f.Declared || f.Count != 42 || f.From.Station != env.Src.Station || f.From.Era != 1 || f.From.Anchor != 3 ||
+		!f.From.Edge {
+		t.Errorf("the cart folds to %+v, want 42 declared at %s's row 3 of era 1", f, env.Src.Station)
 	}
 }

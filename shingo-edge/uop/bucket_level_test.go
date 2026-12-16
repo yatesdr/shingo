@@ -72,7 +72,7 @@ func TestFlush_OneLevelPerDirtyKeyWithTheWindowsDrains(t *testing.T) {
 	levelsOnOutbox(t, db)
 
 	for _, d := range []int{3, 2} {
-		drained, err := db.DrainLinesideBucket(nodeA, "SYN-PART-1", d)
+		drained, err := lineside.Drain(db.DB, nodeA, "SYN-PART-1", d)
 		testutil.MustNoErr(t, err, "drain")
 		testutil.MustNoErr(t, m.Consumed(TickEvent{NodeID: nodeA, CoreNodeName: "LVL-WIN-A",
 			Drains: map[string]int{"SYN-PART-1": drained}}), "consumed")

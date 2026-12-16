@@ -66,7 +66,7 @@ var Causes = []Cause{
 // subset of dispatch.QueueParams the planner fills, field for field.
 type Params struct {
 	Payload string
-	// Kind is what the need waits for when it is not a full (parkKind):
+	// Kind is what the need waits for when it is not a full (ParkKind):
 	// KindEmpty, KindTopsAndBottoms, or "" for a full.
 	Kind          string
 	Group         string
@@ -180,16 +180,17 @@ func CapacityShape(err error) string {
 }
 
 // The Kind values a wait carries (Params.Kind). The operator sentence reads
-// them (dispatch materialSentence).
+// them (dispatch materialSentence and rearrangingSentence).
 const (
 	KindEmpty          = "empty"
 	KindTopsAndBottoms = "tops_bottoms"
 )
 
-// parkKind is the Kind a need's wait carries, at every park the finder writes:
-// tops & bottoms for a need stating that height, an empty for any other empty,
-// "" for a full.
-func parkKind(need Need) string {
+// ParkKind is the Kind a need's wait carries, at every park the finder writes
+// and at every other park of an empty pull (dispatch WriteQueueDetail): tops &
+// bottoms for a need stating that height, an empty for any other empty, "" for
+// a full.
+func ParkKind(need Need) string {
 	switch {
 	case need.Intent != IntentEmpty:
 		return ""

@@ -29,11 +29,13 @@ import (
 // — Known is false on no-rate exactly as it is for a cell line.
 func seedRateFor(t *testing.T, db *store.DB, binID int64, payload string, consumed int) {
 	t.Helper()
-	_, err := db.DB.Exec(`INSERT INTO bin_uop_ledger
-		(bin_id, before_uop, after_uop, op, payload_code, reason, applied_at)
-		VALUES ($1, $2, 0, 'bin_uop_delta', $3, 'consume_tick', NOW() - INTERVAL '1 minute')`,
-		binID, consumed, payload)
+	var id int64
+	err := db.DB.QueryRow(`INSERT INTO bin_uop_ledger
+		(bin_id, before_uop, after_uop, op, payload_code, station_uid, reason, applied_at)
+		VALUES ($1, $2, 0, 'bin_uop_delta', $3, 'RATE-STN', 'consume_tick', NOW() - INTERVAL '1 minute') RETURNING id`,
+		binID, consumed, payload).Scan(&id)
 	testutil.MustNoErr(t, err, "seed consumption tick")
+	testdb.CopyDrawToHistory(t, db.DB, id)
 }
 
 // TestLoaderSample_ThresholdEpisodeAtALoaderNodeIsScoreable: a threshold

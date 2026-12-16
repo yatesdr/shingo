@@ -181,6 +181,24 @@ func extractRemainingUOP(env *protocol.Envelope) *int {
 	return req.RemainingUOP
 }
 
+// extractCountRow reads the row of the sender's station log the OrderRequest's
+// remaining_uop stands at (its log_era and log_id): zero for none (an older
+// Edge's request, or a malformed one).
+// PIN: TestCountRow_TheRequestsRowUnderItsStation
+func extractCountRow(env *protocol.Envelope) (era, id int64) {
+	if env == nil || len(env.Payload) == 0 {
+		return 0, 0
+	}
+	var req struct {
+		LogEra int64 `json:"log_era,omitempty"`
+		LogID  int64 `json:"log_id,omitempty"`
+	}
+	if err := json.Unmarshal(env.Payload, &req); err != nil {
+		return 0, 0
+	}
+	return req.LogEra, req.LogID
+}
+
 func (s *PlanningService) dbg(format string, args ...any) {
 	if s.debug != nil {
 		s.debug(format, args...)
@@ -501,16 +519,21 @@ func (s *PlanningService) applyTransport(order *orders.Order, env *protocol.Enve
 	isEmpty := SourcesEmpty(order.SourceIntent)
 	isMove := order.SourceIntent == SourceIntentLocal
 
-	// Persist the operator's declared release-correction count so the
-	// scanner, the claim point with no envelope, seeds the same claim and
-	// manifest sync (ClaimForDispatch: nil plain, >0 syncs, <=0 clears). Only a
-	// move carries it; an empty carrier forces nil.
+	// Persist the operator's declared release-correction count, with the row
+	// of the station's log it stands at, so the scanner, the claim point with
+	// no envelope, seeds the same claim and manifest sync (ClaimForDispatch:
+	// nil plain, >0 syncs, <=0 clears). Only a move carries it; an empty
+	// carrier forces nil.
 	var remainingUOP *int
+	var logEra, logID int64
 	if !isEmpty {
 		remainingUOP = extractRemainingUOP(env)
 	}
-	order.RemainingUOP = remainingUOP
-	if err := s.db.UpdateOrderRemainingUOP(order.ID, remainingUOP); err != nil {
+	if remainingUOP != nil {
+		logEra, logID = extractCountRow(env)
+	}
+	order.RemainingUOP, order.RemainingUOPLogEra, order.RemainingUOPLogID = remainingUOP, logEra, logID
+	if err := s.db.UpdateOrderRemainingUOP(order.ID, remainingUOP, logEra, logID); err != nil {
 		log.Printf("dispatch: persist remaining_uop for order %d: %v", order.ID, err)
 	}
 
@@ -673,16 +696,16 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 		// is held yet). Other failures here are lane geometry and terminal.
 		var held *DigParkingHeldError
 		if errors.As(err, &held) {
-			// Name the holder of that parking, and its kind (a reshuffle or a
-			// demand's source hold, which clear on different events,
-			// CauseDemandHoldsParking).
+			// Name the holder of that parking, and its kind (a reshuffle, or a
+			// dig row that is not an excavation's, which clear on different
+			// events: CauseDemandHoldsParking).
 			parkingCause := CauseDigHoldsParking
 			if !held.HolderIsExcavation {
 				parkingCause = CauseDemandHoldsParking
 			}
 			s.setQueueReason(order, protocol.QueueStorageRearranging, parkingCause,
-				QueueParams{Lane: held.Lane, Payload: order.PayloadCode,
-					DigOrderID: digWaitByLaneName(s.db, s.laneLock, held.Lane)})
+				buriedIn(s.db, QueueParams{Lane: held.Lane, Payload: order.PayloadCode,
+					DigOrderID: digWaitByLaneName(s.db, s.laneLock, held.Lane)}))
 			return nil, &planningError{Code: codeNoShuffleSlot, Detail: fmt.Sprintf("cannot plan reshuffle yet: %v", err), Err: err}
 		}
 		// The mouth's two refusals, both transient: a lane another order owns,
@@ -690,7 +713,7 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 		// own granted mouth refuses with it too (plan.DugMouthGrantedError).
 		if errors.Is(err, ErrLaneMouthHeld) {
 			s.setQueueReason(order, protocol.QueueStorageRearranging, CauseLaneHeldTraffic,
-				QueueParams{Lane: mouthHeldLane(err), Payload: order.PayloadCode})
+				buriedIn(s.db, QueueParams{Lane: mouthHeldLane(err), Payload: order.PayloadCode}))
 			return nil, &planningError{Code: codeNoShuffleSlot, Detail: fmt.Sprintf("cannot plan reshuffle yet: %v", err), Err: err}
 		}
 		var unseen *MouthUnreadableError
@@ -741,8 +764,8 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 			// Two refusals, two releasers: digBlockerCause reads them apart, and
 			// the scanner re-derives the same cause off the wait error.
 			s.setQueueReason(order, protocol.QueueStorageRearranging, digBlockerCause(err),
-				QueueParams{Lane: lane.Name, Payload: order.PayloadCode,
-					HolderOrderID: promisedHolder(err)})
+				buriedIn(s.db, QueueParams{Lane: lane.Name, Payload: order.PayloadCode,
+					HolderOrderID: promisedHolder(err)}))
 			return nil, &planningError{
 				Code:   codeBlockerClaimed,
 				Detail: fmt.Sprintf("cannot dig yet: %v", err),
@@ -753,7 +776,7 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 		// same two refusals the plan-time arms above answer, answered the same way.
 		if errors.Is(err, ErrLaneMouthHeld) {
 			s.setQueueReason(order, protocol.QueueStorageRearranging, CauseLaneHeldTraffic,
-				QueueParams{Lane: mouthHeldLane(err), Payload: order.PayloadCode})
+				buriedIn(s.db, QueueParams{Lane: mouthHeldLane(err), Payload: order.PayloadCode}))
 			return nil, &planningError{Code: codeNoShuffleSlot, Detail: fmt.Sprintf("cannot dig yet: %v", err), Err: err}
 		}
 		if errors.Is(err, ErrNoShuffleSlot) {

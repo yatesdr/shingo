@@ -1,12 +1,14 @@
 package www
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"shingo/protocol"
 	"shingoedge/domain"
+	"shingoedge/release"
 )
 
 // TestEdgeOrders_AStagedOrderWhoseReleaseWentOutOffersNoRelease: a Core that
@@ -36,6 +38,45 @@ func TestEdgeOrders_AStagedOrderWhoseReleaseWentOutOffersNoRelease(t *testing.T)
 	} {
 		if got := strings.Contains(html, c.action); got != c.want {
 			t.Errorf("the rows carry %s: %v, want %v\n%s", c.action, got, c.want, html)
+		}
+	}
+}
+
+// TestEdgeOrders_TheReleaseButtonCarriesItsOffer: the Orders page's Release
+// reads the order's offer (StationService.OrderReleaseOffers) for what it
+// draws, as the station does: data-release-keypad "yes" where the offer shows
+// the count keypad (orders.js asks the count), "no" where it does not, with
+// the offer's one button in data-release-button (orders.js confirms and posts
+// that button's body), and nothing where the offer could not be read. A
+// changeover lift at 0 is RELEASE EMPTY's, with no keypad, though it takes a
+// count of 0 (release.Offer.TakesCount, the door's).
+func TestEdgeOrders_TheReleaseButtonCarriesItsOffer(t *testing.T) {
+	t.Parallel()
+	staged := func(id int64) domain.Order {
+		return domain.Order{ID: id, UUID: fmt.Sprintf("edge-staged-%d", id), OrderType: protocol.OrderTypeComplex,
+			Status: protocol.StatusStaged, DeliveryNode: "ALN_001"}
+	}
+	html := renderOrdersBody(t, map[string]any{
+		"ActiveOrders": []domain.Order{staged(51), staged(52), staged(53), staged(54)},
+		"WaitSince":    map[int64]string{},
+		"ReleaseOffers": map[int64]*release.Offer{
+			51: {Header: release.HeaderSetsDown, Buttons: []release.Button{release.ButtonRelease}, Asks: true},
+			52: {Header: release.HeaderSteady, Count: true, Buttons: []release.Button{release.ButtonReleasePartial, release.ButtonBinEmpty}, Asks: true},
+			54: {Header: release.HeaderReturns, Buttons: []release.Button{release.ButtonReleaseEmpty}},
+		},
+	})
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{`data-action="releaseOrder:51" data-payload-code="" data-release-keypad="no" data-release-button="release"`, true},
+		{`data-action="releaseOrder:52" data-payload-code="" data-release-keypad="yes"`, true},
+		{`data-action="releaseOrder:53" data-payload-code="">Release`, true},
+		{`data-action="releaseOrder:54" data-payload-code="" data-release-keypad="no" data-release-button="release_empty"`, true},
+		{`data-release-count`, false},
+	} {
+		if got := strings.Contains(html, c.text); got != c.want {
+			t.Errorf("the rows carry %s: %v, want %v\n%s", c.text, got, c.want, html)
 		}
 	}
 }

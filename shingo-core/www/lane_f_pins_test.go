@@ -4,6 +4,7 @@ package www
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -232,6 +234,43 @@ func TestPinOrders_CancelFailureAnswers(t *testing.T) {
 		}
 		if rec.Code != http.StatusConflict || resp.Error != want {
 			t.Errorf("%s order = %d %q, want 409 %q", status, rec.Code, resp.Error, want)
+		}
+	}
+}
+
+// heldReleaseEngine answers the engineer's release with err; nothing else is
+// reached (the nil embedded interface panics).
+type heldReleaseEngine struct {
+	EngineOrchestration
+	err error
+}
+
+func (e heldReleaseEngine) HardReleaseOrder(int64, string) error { return e.err }
+
+// TestPinOrders_AHeldEngineersReleaseIsAnAnswer: the order's Release If Clear
+// posts /api/orders/hard-release (orders.js hardReleaseOrder). An order its
+// wait's releaser still holds is an answer, not a fault: 200 with the cause
+// and the releaser's sentence (dispatch.StillHeldError), which the page shows
+// on the order's control line. Released is 200 ok; a failure stays a 500.
+func TestPinOrders_AHeldEngineersReleaseIsAnAnswer(t *testing.T) {
+	t.Parallel()
+	held := dispatch.StillHeldError{OrderID: 7, Cause: "lane-occupied", Answer: "still held (lane-occupied): order 5 is inside the lane"}
+	for _, c := range []struct {
+		name string
+		err  error
+		code int
+		body string
+	}{
+		{"still held", held, http.StatusOK,
+			`{"released":false,"cause":"lane-occupied","answer":"still held (lane-occupied): order 5 is inside the lane"}`},
+		{"released", nil, http.StatusOK, `{"status":"ok"}`},
+		{"a failure", errors.New("hard release: order 9 not found"), http.StatusInternalServerError,
+			`{"error":"hard release: order 9 not found"}`},
+	} {
+		h := &Handlers{orchestration: heldReleaseEngine{err: c.err}, sessions: newSessionStore("test-secret")}
+		rec := postJSON(t, h.apiHardReleaseOrder, "/api/orders/hard-release", map[string]any{"order_id": 7})
+		if rec.Code != c.code || strings.TrimSpace(rec.Body.String()) != c.body {
+			t.Errorf("%s = %d %s, want %d %s", c.name, rec.Code, rec.Body.String(), c.code, c.body)
 		}
 	}
 }

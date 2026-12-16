@@ -22,8 +22,10 @@ type QueueParams struct {
 	// an empty-carrier wait, and empty when the capacity shape could not be
 	// classified (see QueueParams.Group and the unclassified note below).
 	Payload string
-	// Kind is "full" (a loaded bin of payload) or "empty" (an empty carrier).
-	// Defaults to "full" when empty; only meaningful for QueueWaitingForMaterial.
+	// Kind is what the order waits for when it is not a full of Payload
+	// (plan.KindEmpty, plan.KindTopsAndBottoms), "" for a full. The material and
+	// rearranging sentences name it in place of the part; WriteQueueDetail sets
+	// it for an empty pull whose park left it unset.
 	Kind string
 	// Partial is true when the order holds part of a multi-bin set (a complex
 	// "3 of 5" reserve). Rendered, because "waiting holding nothing" and
@@ -32,8 +34,19 @@ type QueueParams struct {
 	// Destination is the delivery node the order is waiting on a slot at, or,
 	// for a leg parked at a station wait, the node it is parked at.
 	Destination string
-	// Lane is the storage lane being rearranged (burial / reshuffle).
+	// Lane is the storage lane a burial or reshuffle wait is on: the lane being
+	// rearranged, or, with CartsInFront, the lane the cart is buried in.
 	Lane string
+	// CartsInFront says the wait is for the carts in front of a cart buried in
+	// Lane to leave, with no dig planned for it: the lane is its group's only
+	// storage, where no dig can park (scenerow.OneLane, set by buriedIn), or the
+	// carts in front are other orders' to collect and the dig was refused on
+	// them (withCartsInFront).
+	CartsInFront bool
+	// LaneInUse says another order holds Lane's mouth or is inside it, and the
+	// wait is for that order, not for a dig of this one's: a hand refused at its
+	// lane leg (HandRefusal.ParkParams).
+	LaneInUse bool
 	// DigOrderID names the excavation this order is waiting on: the join key an
 	// operator needs to find which dig will release them. It does not name the
 	// slot being uncovered: nothing persists what a dig digs toward, and an
@@ -55,10 +68,13 @@ type QueueParams struct {
 	// pickup after a station wait it has not been released from. Set only with
 	// CauseDigBlockerHeldAtStation.
 	StationHolderOrderID int64
-	// BehindOrderID is the order a lane refusal waits behind: the deeper store or
-	// the active group whose own event releases this one. Zero when the refusal
-	// names no order.
+	// BehindOrderID is the order a lane refusal waits behind: the deeper store,
+	// the active group, or the order a dug lane is held for, whose own event
+	// releases this one. Zero when the refusal names no order.
 	BehindOrderID int64
+	// DugLaneHeld says Lane is this order's own dug lane, held for it until it
+	// has its bin; set only with CauseDugLaneHeld.
+	DugLaneHeld bool
 	// TakenByOrderID names the order that took this order's promised bin (a
 	// person's move, CauseBinTaken) or slot (a dig that outranks it,
 	// CauseSlotTaken). Zero on every other wait.
@@ -131,6 +147,13 @@ type QueueParams struct {
 	// Family is the carrier family a kanban's own cart waits for room for: every slot admitting
 	// it stands taken, and the sentence names what a person would make room for.
 	Family string
+	// NotInUse marks a kanban's own cart parked because the kanban is switched off (its In use)
+	// and no source short of the cart has a slot for it: its slots would take the cart, so "no
+	// slot admits" is false here. The sentence says "not in use", the switch's word, and does
+	// not say no source is short: one may be, with no slot.
+	// PIN: TestKanbanPin_ALoopPushToAKanbanNotInUseWaits (engine)
+	// PIN: TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole (engine)
+	NotInUse bool
 	// AtLevel marks a slot wait where the group is holding the number of empties
 	// it was configured to hold, rather than being physically out of space.
 	//
@@ -167,6 +190,10 @@ type QueueParams struct {
 	// with one (QueueFleetUnavailable). Empty means it did not answer, which is
 	// the only case "not responding" is true of. Set by FleetRefusalCause.
 	FleetReason string
+	// FleetUnanswered is an append whose outcome is not known
+	// (AppendUnknownError: no clear refusal, and the read of what the fleet
+	// holds did not settle it). Set by settleCause.
+	FleetUnanswered bool
 }
 
 // withHolder returns p with the holder named. A fluent setter rather than a
@@ -319,11 +346,12 @@ func tableSentence(p QueueParams) string {
 // carrying them here is what makes "go clear it" and "wait, one is coming"
 // distinguishable without reading queue_cause (which no surface renders).
 func slotSentence(p QueueParams) string {
-	// A HELD RELEASE THE FLEET REFUSED says so: the bin has left and the append
-	// was refused (vacate_hold.go). It keeps the slot code and the vacate cause —
-	// those are read back as state (chapter_floor.go, clear_home.go) — and says
-	// what is actually true.
-	if p.FleetReason != "" {
+	// A HELD RELEASE THE FLEET REFUSED, or whose outcome is not known, says
+	// so: its hold is met (the bin has left, the table is turned) and the
+	// append failed (appendHeldSegment). It keeps the slot code and the hold's
+	// cause — those are read back as state (chapter_floor.go, clear_home.go) —
+	// and says what is actually true.
+	if p.FleetReason != "" || p.FleetUnanswered {
 		return fleetSentence(p)
 	}
 	// A TABLE TURN names the node, because the table turning there is the
@@ -344,6 +372,10 @@ func slotSentence(p QueueParams) string {
 			return "Waiting on a destination that cannot be resolved right now"
 		}
 		return fmt.Sprintf("Waiting on destination %s — cannot be resolved right now", p.Destination)
+	}
+	if p.NotInUse {
+		return fmt.Sprintf("%s is not in use — waiting for it to be in use, or for one of its sources short of a cart of %s "+
+			"to have a slot for it", p.Destination, p.Family)
 	}
 	if p.Family != "" {
 		return fmt.Sprintf("No slot of %s admits a cart of %s — waiting for one to leave", p.Destination, p.Family)
@@ -390,20 +422,41 @@ func slotSentence(p QueueParams) string {
 
 // rearrangingSentence reads Lane and Payload, both of which callers already
 // pass. On a plant with many lanes, "storage is being rearranged" without
-// naming the lane or the part is not actionable.
+// naming the lane or the part is not actionable. Where no dig is planned, it
+// says what ends the wait: the carts in front leaving (CartsInFront). An empty
+// pull's names the empty it wants (Kind), and a lane another order holds says
+// so (LaneInUse): nothing is rearranging it for this order.
 //
 // AND IT NAMES THE DIG when the dig is known. The lane alone left the operator
 // with one word and a lookup: which excavation, uncovering what, and is it the
 // one that frees me. See QueueParams.DigOrderID.
 func rearrangingSentence(p QueueParams) string {
+	if p.DugLaneHeld && p.Lane != "" {
+		return fmt.Sprintf("Lane %s is dug out and held for this order until it has its bin", p.Lane)
+	}
+	if p.LaneInUse && p.Lane != "" {
+		return fmt.Sprintf("Waiting for lane %s — another order is using it", p.Lane)
+	}
+	// An empty pull waits for an empty bin, not for the part it is for.
+	wanted := p.Payload
+	switch p.Kind {
+	case plan.KindEmpty:
+		wanted = "an empty bin"
+	case plan.KindTopsAndBottoms:
+		wanted = "tops & bottoms"
+	}
 	s := "Rearranging storage to reach this material"
 	switch {
-	case p.Lane != "" && p.Payload != "":
-		s = fmt.Sprintf("Rearranging lane %s to reach %s", p.Lane, p.Payload)
+	case p.CartsInFront && p.Lane != "" && wanted != "":
+		s = fmt.Sprintf("Waiting for the carts in front of %s in lane %s to leave", wanted, p.Lane)
+	case p.CartsInFront && p.Lane != "":
+		s = fmt.Sprintf("Waiting for the carts in front of this material in lane %s to leave", p.Lane)
+	case p.Lane != "" && wanted != "":
+		s = fmt.Sprintf("Rearranging lane %s to reach %s", p.Lane, wanted)
 	case p.Lane != "":
 		s = fmt.Sprintf("Rearranging lane %s to reach this material", p.Lane)
-	case p.Payload != "":
-		s = fmt.Sprintf("Rearranging storage to reach %s", p.Payload)
+	case wanted != "":
+		s = fmt.Sprintf("Rearranging storage to reach %s", wanted)
 	}
 	return s + digClause(p) + holderClause(p) + stoppedOrderClause(p) + stationHolderClause(p)
 }
@@ -476,9 +529,14 @@ func partnerSentence(p QueueParams) string {
 
 // fleetSentence is the fleet-unavailable wait. It says "not responding" only
 // when the fleet did not answer: a refusal it answered names its own code,
-// which is what a person searches RDS for. Short, because the station shows it
-// on the order. PIN: TestFleetRefusalCause_CarriesTheFleetsAnswer
+// which is what a person searches RDS for, and an append whose outcome is not
+// known says that, not a refusal. Short, because the station shows it on the
+// order. PIN: TestFleetRefusalCause_CarriesTheFleetsAnswer,
+// TestSettleCause_AnUnknownOutcomeIsNoRefusal
 func fleetSentence(p QueueParams) string {
+	if p.FleetUnanswered {
+		return "Not known yet whether the fleet took the release — retrying"
+	}
 	if p.FleetReason != "" {
 		return "Fleet refused: " + p.FleetReason + " — retrying"
 	}
@@ -517,10 +575,10 @@ func plural(n int, one, many string) string {
 // the dig's order id, zero when no dig holds the lane or the read fails ("not
 // known" renders the sentence without the clause). It asks the lane lock,
 // whose rows are the record of which dig holds which lane, and asks
-// ExcavationOwner, not DigOwner: a demand's source hold is mode='dig' too, and
-// "dig N is working this lane" would announce a plain retrieve as an
-// excavation. A free function, because the Dispatcher and the PlanningService
-// both ask it. PIN: TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging
+// ExcavationOwner, not DigOwner: "dig N is working this lane" announces an
+// excavation, and a dig row not tagged as one is not announced. A free
+// function, because the Dispatcher and the PlanningService both ask it.
+// PIN: TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging
 func digWaitFor(laneLock *LaneLock, laneID int64) int64 {
 	if laneLock == nil || laneID == 0 {
 		return 0

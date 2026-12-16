@@ -818,3 +818,140 @@ func TestCheckChangelog_TheEdgesRetiredChainAddsNoMigration(t *testing.T) {
 		}
 	}
 }
+
+// ── The release floor ───────────────────────────────────────────────────
+
+func versions(t *testing.T, names ...string) []Version {
+	t.Helper()
+	var out []Version
+	for _, n := range names {
+		v, ok := ParseVersion(n)
+		if !ok {
+			t.Fatalf("fixture version %q does not parse", n)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// TestCheckFloors_TheFirstReleaseAtOrAboveAFloorIsTheFloor: while no release
+// reaches a floor, only a cut of the floor itself passes; a cut above it
+// (the floor would never exist) and below it (the build's own peer would read
+// below its floor) each fail, naming the constant to change. A floor a tag
+// reached when it was set, or one a release has carried, passes whatever is
+// cut. A floor set while no release reached it names the release that carries
+// it, so a release cut since on another line, without it, reaching its number
+// does not let it pass.
+func TestCheckFloors_TheFirstReleaseAtOrAboveAFloorIsTheFloor(t *testing.T) {
+	t.Parallel()
+	tags := versions(t, "v0.19.0", "v0.21.1", "v0.22.0")
+	cases := []struct {
+		name, cut string
+		tags      []Version
+		floor     Floor
+		want      string // "" for no finding
+	}{
+		{"a mismatched cut above the floor", "v0.24.0", tags, Floor{Name: "FloorEdge", Version: "v0.23.0"},
+			"Set FloorEdge in protocol/peer_floor.go to v0.24.0"},
+		{"the cut is the floor", "v0.23.0", tags, Floor{Name: "FloorEdge", Version: "v0.23.0"}, ""},
+		{"a cut below the floor", "v0.22.1", tags, Floor{Name: "FloorEdge", Version: "v0.23.0"},
+			"Set FloorEdge in protocol/peer_floor.go to v0.22.1, or cut v0.23.0"},
+		{"a floor a release reaches", "v0.22.1", tags, Floor{Name: "FloorCore", Version: "v0.19.0"}, ""},
+		{"a floor a later release passed", "v0.24.0", versions(t, "v0.22.0", "v0.23.1"), Floor{Name: "FloorEdge", Version: "v0.23.0"}, ""},
+		{"a floor set before a release on another line reached it", "v0.24.0", versions(t, "v0.22.0", "v0.23.1"),
+			Floor{Name: "FloorEdge", Version: "v0.23.0", SetAmong: versions(t, "v0.22.0")}, "Set FloorEdge in protocol/peer_floor.go to v0.24.0"},
+		{"a floor set when a release reached it", "v0.24.0", versions(t, "v0.22.0", "v0.23.1"),
+			Floor{Name: "FloorEdge", Version: "v0.23.0", SetAmong: versions(t, "v0.22.0", "v0.23.1")}, ""},
+		{"a floor a release carried", "v0.25.0", versions(t, "v0.23.1", "v0.24.0"),
+			Floor{Name: "FloorEdge", Version: "v0.24.0", SetAmong: versions(t, "v0.23.1"), Shipped: true}, ""},
+		{"a floor that names no release", "v0.23.0", tags, Floor{Name: "FloorEdge", Version: "dev"}, `FloorEdge "dev"`},
+	}
+	for _, c := range cases {
+		got := CheckFloors(versions(t, c.cut)[0], c.tags, []Floor{c.floor})
+		switch {
+		case c.want == "" && len(got) != 0:
+			t.Errorf("%s: findings %q, want none", c.name, got)
+		case c.want != "" && (len(got) != 1 || !strings.Contains(got[0], c.want)):
+			t.Errorf("%s: findings %q, want one saying %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestCheckReleaseFloor_JudgesThePlannedCut: the check reads the version a cut
+// would make now (PlanRelease) and the tags merged into HEAD, and judges
+// nothing, saying why, when there is nothing to release.
+func TestCheckReleaseFloor_JudgesThePlannedCut(t *testing.T) {
+	t.Parallel()
+	work, _ := clone(t) // v0.1.0
+	floors := []Floor{{Name: "FloorCore", Version: "v0.1.0"}, {Name: "FloorEdge", Version: "v0.1.1"}}
+	r, err := CheckReleaseFloor(work, floors)
+	testutil.MustNoErr(t, err, "")
+	if r.Skipped == "" || len(r.Problems) != 0 {
+		t.Errorf("an empty Unreleased: %+v, want skipped with no finding", r)
+	}
+
+	commitPush(t, work, map[string]string{
+		"shingo-core/engine/engine.go": "package engine\n\nvar X = 1\n",
+		ChangelogPath:                  withUnreleased("Deploy: no migration.\n\n- A fix"),
+	})
+	r, err = CheckReleaseFloor(work, floors)
+	testutil.MustNoErr(t, err, "")
+	var out bytes.Buffer
+	if !r.Print(&out, floors) || r.Cut.String() != "v0.1.1" {
+		t.Errorf("the cut v0.1.1 at FloorEdge v0.1.1 failed or was not judged: %+v\n%s", r, out.String())
+	}
+
+	floors[1].Version = "v0.2.0"
+	r, err = CheckReleaseFloor(work, floors)
+	testutil.MustNoErr(t, err, "")
+	out.Reset()
+	if r.Print(&out, floors) || !strings.Contains(out.String(), "FAIL release-floor  this cut is v0.1.1, below FloorEdge v0.2.0") {
+		t.Errorf("the cut v0.1.1 below FloorEdge v0.2.0 passed:\n%s", out.String())
+	}
+}
+
+// TestCheckReleaseFloor_AFloorSetAheadOfItsCutNamesTheCutThatCarriesIt: a
+// floor committed on a line where no release reached it names the release
+// that will carry it. When another line cuts that number first and is merged
+// in, a tag now reaches the floor, but not one that carries it: the check
+// fails, naming the version the cut makes, until the floor is set to it.
+func TestCheckReleaseFloor_AFloorSetAheadOfItsCutNamesTheCutThatCarriesIt(t *testing.T) {
+	t.Parallel()
+	work, _ := clone(t) // v0.1.0
+	floorFile := func(edge string) string {
+		return "package protocol\n\nconst (\n\tFloorCore = \"v0.1.0\"\n\tFloorEdge = \"" + edge + "\"\n)\n"
+	}
+	run(t, work, "checkout", "-q", "-b", "feature")
+	write(t, work, map[string]string{
+		"protocol/peer_floor.go": floorFile("v0.2.0"),
+		ChangelogPath:            withUnreleased("Deploy: no migration.\n\n- The floor"),
+	})
+	run(t, work, "add", "-A")
+	run(t, work, "commit", "-q", "-m", "raise the floor ahead of its cut")
+	run(t, work, "checkout", "-q", "main")
+	write(t, work, map[string]string{"shingo-core/engine/engine.go": "package engine\n\nvar Y = 1\n"})
+	run(t, work, "add", "-A")
+	run(t, work, "commit", "-q", "-m", "another line's change")
+	run(t, work, "tag", "-a", "v0.2.0", "-m", "v0.2.0")
+	run(t, work, "checkout", "-q", "feature")
+	run(t, work, "merge", "-q", "--no-edit", "main")
+
+	floors := []Floor{{Name: "FloorCore", Version: "v0.1.0"}, {Name: "FloorEdge", Version: "v0.2.0"}}
+	r, err := CheckReleaseFloor(work, floors)
+	testutil.MustNoErr(t, err, "")
+	var out bytes.Buffer
+	if r.Print(&out, floors) || r.Cut.String() != "v0.3.0" || !strings.Contains(out.String(), "Set FloorEdge in protocol/peer_floor.go to v0.3.0") {
+		t.Errorf("FloorEdge v0.2.0, set before another line cut v0.2.0, passed or named no fix for the cut %s:\n%s", r.Cut, out.String())
+	}
+
+	write(t, work, map[string]string{"protocol/peer_floor.go": floorFile("v0.3.0")})
+	run(t, work, "add", "-A")
+	run(t, work, "commit", "-q", "-m", "the floor is the cut")
+	floors[1].Version = "v0.3.0"
+	r, err = CheckReleaseFloor(work, floors)
+	testutil.MustNoErr(t, err, "")
+	out.Reset()
+	if !r.Print(&out, floors) {
+		t.Errorf("FloorEdge set to the cut v0.3.0 failed:\n%s", out.String())
+	}
+}

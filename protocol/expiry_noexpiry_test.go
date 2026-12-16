@@ -18,10 +18,9 @@ import (
 // The tests below of a message that carries no exp fail if the bare Add comes
 // back.
 
-// TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry: the inventory deltas, the
-// lineside level and a dropped hold are built with no exp, and a zero exp
-// survives the wire and reads as never expired, so the ingestor delivers them
-// however late.
+// TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry: the lineside level and the
+// station log's page are built with no exp, and a zero exp survives the wire
+// and reads as never expired, so the ingestor delivers them however late.
 //
 // Scar: at Springfield, before the Edge was hardwired, about 17 bin_uop_delta
 // a day arrived past the 5-minute default and the ingestor discarded them
@@ -32,7 +31,7 @@ func TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry(t *testing.T) {
 	src := Address{Role: RoleEdge, Station: "plant-a.line-1"}
 	dst := Address{Role: RoleCore}
 
-	for _, subject := range []string{SubjectBinUOPDelta, SubjectLinesideBucketLevel, SubjectHoldDropped} {
+	for _, subject := range []string{SubjectLinesideBucketLevel, SubjectLogPage} {
 		env, err := NewDataEnvelope(subject, src, dst, map[string]any{"bin_id": 27, "delta": -3})
 		if err != nil {
 			t.Fatalf("NewDataEnvelope(%s): %v", subject, err)
@@ -75,7 +74,7 @@ func TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry(t *testing.T) {
 func TestNoExpiry_SurvivesAnyAge(t *testing.T) {
 	t.Parallel()
 
-	env, err := NewDataEnvelope(SubjectBinUOPDelta,
+	env, err := NewDataEnvelope(SubjectLinesideBucketLevel,
 		Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		Address{Role: RoleCore},
 		map[string]any{"bin_id": 27})
@@ -206,11 +205,10 @@ var noExpiryWant = struct{ subjects, types []string }{
 		"demand.origin",
 		"edge.answer",
 		"inventory.bin_epoch_refresh",
-		"inventory.bin_uop_delta",
-		"inventory.hold_dropped",
 		"inventory.lineside_bucket_level",
 		"inventory.uop_adjustment",
-		"production.ticks",
+		"log.correction",
+		"log.page",
 		"transit.bin_landed",
 		"transit.bin_picked_up",
 	},

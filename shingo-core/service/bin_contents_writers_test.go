@@ -53,8 +53,8 @@ var binContentsWriters = map[string]writerEntry{
 		"the LOAD write: the loader's LOAD (LoadAtLine) and the admin Load Payload " +
 			"(SetFromTemplate) pass refuseHeld and the check runs before it"},
 	"store/bins/bin_manifest.go:RecordProducedTx": {produceWrite,
-		"the produce writer: produce finalize (RecordProducedBin) and the produce tick's " +
-			"bind record what a station made onto the carrier in hand, including one an " +
+		"the produce writer: produce finalize (RecordProducedBin) and the produce stroke's " +
+			"bind (bindProduced) record what a station made onto the carrier in hand, including one an " +
 			"order is carrying away; not a person's LOAD"},
 	"store/bins/bin_manifest.go:SetManifest": {exemptWrite,
 		"fixtures and the dev seeder only (pinned below); no plant door reaches it"},
@@ -62,12 +62,18 @@ var binContentsWriters = map[string]writerEntry{
 		"empties a carrier (clear, clear-and-claim, consumed): no payload is stamped"},
 	"store/bins/bins.go:RecordCount": {notALoad,
 		"a count of what the carrier holds; the payload is unchanged"},
-	"uop/applier.go:ApplyBinUOPDelta": {notALoad,
-		"a produce or consume tick's delta on the count; the payload is unchanged"},
+	"store/stationlog/cutover.go:writeCartCounts": {notALoad,
+		"the draws of a station's log Core counts (countDraws), and a capture's count before its effects " +
+			"(runEffects), on the count; the payload is unchanged"},
+	"store/stationlog/cutover.go:writeCarry": {notALoad,
+		"a cutover row's carry of the old stream's deltas Core had not applied, on the count; the payload is unchanged"},
 	"service/bin_manifest.go:syncUOPAndClaimTx": {notALoad,
 		"a partial release's count, written by the order claiming the bin; payload unchanged"},
 	"service/bin_manifest.go:syncOrClearForReleased": {notALoad,
 		"a release's declared count (or its zero) and the payload's part list; payload unchanged"},
+	"service/bin_manifest.go:foldAtLogRowTx": {notALoad,
+		"a count declared at a station's log row, folded from that declaration with the strokes " +
+			"Core already holds after the row; payload unchanged"},
 	"service/bin_manifest.go:stampDeclaredFullTx": {notALoad,
 		"a station's RELEASE within its miscount tolerance raising the count just booked to the pack, inside the produce " +
 			"writer's transaction; the payload is the one the produce write set"},
@@ -244,7 +250,8 @@ func TestBinContentsWriters_EveryLoadDoorRunsTheHeldCheck(t *testing.T) {
 // check, and the exemption to its users: writeProductionTx calls
 // refuseHeldCarrierTx, producedInPlace is named only by RecordProducedBin, and
 // the produce writer (bins.RecordProducedTx) is called only by writeProductionTx
-// (on the producedInPlace arm) and the produce tick's bind in ApplyBinUOPDelta.
+// (on the producedInPlace arm) and the produce stroke's bind (bindProduced, the
+// count from the log's).
 // refuseHeld is what every other caller passes (the parameter is typed, so a
 // caller cannot pass neither).
 func TestBinContentsWriters_TheLoadWriteRunsTheCheck(t *testing.T) {
@@ -292,7 +299,7 @@ func TestBinContentsWriters_TheLoadWriteRunsTheCheck(t *testing.T) {
 		t.Error("RecordProducedBin no longer names producedInPlace: produce finalize would refuse " +
 			"a carrier its removal order holds, writing down that a fill which happened did not")
 	}
-	wantProduce := []string{"service/bin_manifest.go:writeProductionTx", "uop/applier.go:ApplyBinUOPDelta"}
+	wantProduce := []string{"service/bin_manifest.go:writeProductionTx", "uop/applier.go:bindProduced"}
 	for k := range produceCallers {
 		if k != wantProduce[0] && k != wantProduce[1] {
 			t.Errorf("%s calls bins.RecordProducedTx, the produce writer, which skips the held check. "+

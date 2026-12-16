@@ -16,9 +16,9 @@ import (
 // cares that the poll loop reaches "Connected", not about emitted events.
 type nopEmitter struct{}
 
-func (nopEmitter) EmitCounterRead(int64, string, string, int64)                          {}
-func (nopEmitter) EmitCounterDelta(int64, int64, int64, int64, string, plc.TickIdentity) {}
-func (nopEmitter) EmitLineCounterDelta(int64, int64, int64, string, plc.TickIdentity)    {}
+func (nopEmitter) EmitCounterRead(int64, string, string, int64) {}
+func (nopEmitter) CountRead(plc.CountedRead) bool               { return false }
+func (nopEmitter) CountLineRead(plc.CountedLineRead) bool       { return false }
 func (nopEmitter) AttributeTick(_, styleID int64) plc.TickIdentity {
 	return plc.TickIdentity{StyleID: styleID, Kind: plc.TickToday}
 }
@@ -27,6 +27,7 @@ func (nopEmitter) EmitPLCDisconnected(string, error)                  {}
 func (nopEmitter) EmitPLCHealthAlert(string, string)                  {}
 func (nopEmitter) EmitPLCHealthRecover(string)                        {}
 func (nopEmitter) EmitCounterReadError(int64, string, string, string) {}
+func (nopEmitter) EmitCounterSeeded(string, string)                   {}
 func (nopEmitter) EmitWarLinkConnected()                              {}
 func (nopEmitter) EmitWarLinkDisconnected(error)                      {}
 func (nopEmitter) EmitCurtainChanged()                                {}

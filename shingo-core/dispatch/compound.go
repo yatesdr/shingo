@@ -976,9 +976,9 @@ func (d *Dispatcher) advanceCompoundChapterEnd(parentOrderID int64) error {
 		return nil
 	}
 
-	// The chapter's close does not decide the lane: the demand owns the corridor
-	// from resolve to collection, and maybeReleaseDigOnLastBlockerOut, the one
-	// decider (with the handoff and the wake inside it), is asked after the
+	// The chapter's close does not decide the lane: the dig row is the order's
+	// until its bin has left the lane, and maybeReleaseDigOnLastBlockerOut, the
+	// one decider (the release and its wake inside it), is asked after the
 	// disposition, as the second of the two events that can arrive first. After,
 	// because a staged parent's disposition is the tail append.
 
@@ -990,30 +990,19 @@ func (d *Dispatcher) advanceCompoundChapterEnd(parentOrderID int64) error {
 	// PIN: TestAdvanceCompoundOrder_AllChildrenConfirmed_Completes
 	if parent != nil {
 		if IsGateStaged(parent) {
-			// The second resume door: a gate-staged parent resumes by the splice-append
+			// The second resume door: a gate-staged parent resumes by the tail append
 			// where its robot stands, not ResumeCompound (staged to queued is illegal and
-			// would leave the robot at its mark). The lane is held from the chapter's
-			// first act. The cause is cleared first: the append can fail and write its own.
+			// would leave the robot at its mark). The cause is cleared first: the
+			// release can fail and write its own.
 			d.setQueueReason(parent, "", "", QueueParams{})
-			log.Printf("dispatch: order %d's own dig chapter is closed — releasing the robot standing at "+
-				"its mark through the gate's release", parentOrderID)
-			// THROUGH THE GATE'S RELEASE, NOT A BARE APPEND. The
-			// tail this order holds was chosen before the dig, and the lane has
-			// changed under it since; another order may have claimed a bin behind
-			// its slot. releaseAfterOwnDig re-asks the step against the lane as it
-			// stands, exactly as a release does, and only then appends.
-			if err := d.releaseAfterOwnDig(parent); err == nil {
-				// The resume may leave it at a later lane's wait: that lane's
-				// event (F1).
-				if fresh, gErr := d.db.GetOrder(parent.ID); gErr == nil && fresh != nil {
-					d.evaluateLaneWaitAfterAppend(fresh)
-				}
-			} else if errors.Is(err, errOwnDigNotACandidate) {
-				log.Printf("dispatch: order %d could not be released after its own dig: %v "+
-					"(it stays at the mark; the evaluator re-asks)", parentOrderID, err)
-				d.setQueueReason(parent, protocol.QueueWaitingForSlot, CauseGateAppendFailed,
-					QueueParams{Lane: d.firstLaneName(heldLanes)})
-			}
+			log.Printf("dispatch: order %d's own dig chapter is closed — its group's pass releases the "+
+				"robot standing at its mark", parentOrderID)
+			// THE PASS IS THE LANE'S ONE RELEASER. The tail was chosen before the
+			// dig and the lane changed under it; the pass re-asks it as the lane
+			// stands, with the group's other waiters. The lane's dig row is still
+			// this order's (the decider runs below), which admits it first.
+			// PIN: TestOwnDigClose_NoDoorHoldsTheGateLock
+			d.EvaluateGroupReleases(d.laneWaitGroup(parent))
 		} else if IsCoordinated(parent) {
 			if err := d.lifecycle.ResumeCompound(parent); err != nil {
 				log.Printf("dispatch: resume compound order %d: %v", parentOrderID, err)
@@ -1098,8 +1087,9 @@ func (d *Dispatcher) parkLegOnFleetRefusal(parentOrderID int64, leg *orders.Orde
 func (d *Dispatcher) handleStaleDigLeg(parentOrderID int64, leg *orders.Order, sourceNode *nodes.Node, lane string) error {
 	// The sentence names the refusal, which is on the source side: the leg's
 	// pickup is behind something, so it reads as rearranging the lane admission
-	// refused on (GateVerdict.Lane), not as a slot at a destination a dwelling leg
-	// does not have yet. A verdict with no lane says "storage".
+	// refused on (GateVerdict.Lane), or as the carts in front leaving when that
+	// lane is its group's only storage (buriedIn), not as a slot at a destination
+	// a dwelling leg does not have yet. A verdict with no lane says "storage".
 	claimed, err := d.obstructionIsSpokenFor(leg, sourceNode)
 	if err != nil {
 		log.Printf("dispatch: compound %d child %d is walled and its obstruction could not be read: %v "+
@@ -1113,7 +1103,7 @@ func (d *Dispatcher) handleStaleDigLeg(parentOrderID int64, leg *orders.Order, s
 		d.dbg("dispatch: compound %d child %d is walled by a bin another order has claimed — holding "+
 			"(the robot carrying it out is what clears this)", parentOrderID, leg.ID)
 		d.setQueueReason(leg, protocol.QueueStorageRearranging, CauseLaneTargetBuried,
-			QueueParams{Lane: lane})
+			buriedIn(d.db, QueueParams{Lane: lane}))
 		return nil
 	}
 	return d.dissolveCompound(parentOrderID, fmt.Sprintf(
@@ -1160,8 +1150,9 @@ func (d *Dispatcher) obstructionIsSpokenFor(leg *orders.Order, sourceNode *nodes
 // blockersSpokenFor is the one spelling of "is somebody coming for these
 // bins", for the stale-dig disposition and the gate's dig summons. Hard claims
 // only (claimed_by is written in the hand, just before the fleet call; a soft
-// reservation is a plan), and the claimant must be alive: non-terminal and
-// advancing inside claimantStallWindow. Not owner-scoped. A definite yes
+// reservation is a plan), and the claimant must be alive: non-terminal, and
+// advancing inside claimantStallWindow or waiting its turn at the lane's
+// waiting spot (claimantWaitsItsTurn). Not owner-scoped. A definite yes
 // outranks an unreadable row (one live claimant is enough); only when none is
 // live does an unreadable row decide, and it decides hold.
 // PIN: TestAcceptanceDig_TellsASlowClaimantFromAStoppedOne
@@ -1199,7 +1190,9 @@ func (d *Dispatcher) blockersSpokenFor(blockers []reshuffleBlocker) (bool, error
 const claimantStallWindow = 3 * 60 * time.Second
 
 // claimantIsMoving reports whether the order holding a hard claim is still a
-// releaser: non-terminal, and having advanced inside the stall window.
+// releaser: non-terminal, and having advanced inside the stall window or
+// waiting its turn at its lane's waiting spot (claimantWaitsItsTurn).
+// PIN: TestAcceptanceDig_AStagedClaimantPastTheStallWindowIsComing
 //
 // A missing order is NOT moving. A claim whose owner no longer exists is a row
 // nothing will ever clear, which is the strongest form of the thing this looks
@@ -1216,6 +1209,9 @@ func (d *Dispatcher) claimantIsMoving(claimantID int64) (bool, error) {
 	if protocol.IsTerminal(claimant.Status) {
 		return false, nil
 	}
+	if claimantWaitsItsTurn(claimant) {
+		return true, nil
+	}
 	return clock.Now().UTC().Sub(claimant.UpdatedAt.UTC()) < claimantStallWindow, nil
 }
 
@@ -1225,19 +1221,31 @@ func (d *Dispatcher) claimantIsMoving(claimantID int64) (bool, error) {
 // answers no for a stalled order, a terminal one not yet swept
 // (ReleaseOrphanedClaims sweeps those) and an unreadable one, and only the
 // first is anybody's job. It uses claimantStallWindow, so it can name a
-// healthy order on a long wait; the alarm carries the order id and the elapsed
-// time. A claim whose order row is missing answers false.
+// healthy order on a long station wait; the alarm carries the order id and the
+// elapsed time. A claimant waiting its turn at the lane's waiting spot
+// (claimantWaitsItsTurn) is not stopped, however long it has stood. A claim
+// whose order row is missing answers false.
 // PIN: TestSummonOwnDigs_StoppedBlockerNamesTheOrderAndCallsAHuman
 func (d *Dispatcher) claimantStopped(claimantID int64) (bool, time.Duration, error) {
 	claimant, err := d.db.GetOrder(claimantID)
 	if err != nil {
 		return false, 0, err
 	}
-	if claimant == nil || protocol.IsTerminal(claimant.Status) {
+	if claimant == nil || protocol.IsTerminal(claimant.Status) || claimantWaitsItsTurn(claimant) {
 		return false, 0, nil
 	}
 	still := clock.Now().UTC().Sub(claimant.UpdatedAt.UTC())
 	return still >= claimantStallWindow, still, nil
+}
+
+// claimantWaitsItsTurn is the one spelling, for the dig proposal and the
+// stopped-blocker alarm, of a claimant that is coming for its cart however long
+// it has stood: a robot staged at its lane's waiting spot (IsGateStaged), waiting
+// for the lane's pass to let it in. Its row does not advance while it waits, so
+// the stall window would read it as stopped.
+// PIN: TestAcceptanceDig_AStagedClaimantPastTheStallWindowIsComing
+func claimantWaitsItsTurn(claimant *orders.Order) bool {
+	return IsGateStaged(claimant)
 }
 
 // beginDissolve claims the right to decide parentID's dissolve, or reports that
@@ -1531,26 +1539,24 @@ func (d *Dispatcher) cancelCompoundChildren(parent *orders.Order, stationID, rea
 	d.unlockLaneForCompound(parent.ID, heldLanes)
 }
 
-// The expose bridge's lock transfer is gone: the terminal arm converts the
-// dig's own mouth row into the parent's outbound hold before releasing
-// anything (handOffDugLane), and releases only the lanes the handoff did not
-// take.
-
 // unlockLaneForCompound ends a compound's claim on each lane in held and
 // re-evaluates each one it freed: a dig lock dropping is a lane-clearing event
 // no bin or order event can produce, since those fire before this runs. The
 // lanes are passed in because by now they can be gone (TerminalizeOrder
 // deletes the reservations, TestMouth_TerminalizeOrderDeletesRow), and an
 // empty read wakes nobody. held may be empty (a no-op). Safe here: the
-// evaluator's per-lane mutex is not held on any path to it, and the pass is
-// idempotent. PIN: TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne
+// evaluator's mutex, the group's (laneGateSerializer), is not held on any path
+// to it, and the pass is idempotent.
+// PIN: TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne
+// PIN: TestOwnDigClose_NoDoorHoldsTheGateLock (no chapter-close door holds it)
+// PIN: TestCensus_TheLaneHasOneReleaser (who takes it)
 func (d *Dispatcher) unlockLaneForCompound(parentOrderID int64, held []int64) {
 	if d.laneLock == nil {
 		return
 	}
-	// It releases per lane (ReleaseLane, owner and lane scoped): a handoff leaves
-	// an outbound row on the parent's own id, which a per-owner release would
-	// delete. held comes from LanesHeldByOwner, so it names every lane.
+	// It releases per lane (Unlock: owner and lane scoped), the lanes in held:
+	// held comes from LanesHeldByOwner, so it names every lane the parent held
+	// when its teardown began.
 	for _, laneID := range held {
 		d.laneLock.Unlock(laneID, parentOrderID)
 	}

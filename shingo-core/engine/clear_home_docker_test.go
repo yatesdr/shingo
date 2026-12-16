@@ -1127,3 +1127,56 @@ func (f *refuseCreatesTo) CreateOrder(req fleet.CreateOrderRequest) (fleet.Trans
 	}
 	return f.SimulatorBackend.CreateOrder(req)
 }
+
+// TestDeclaration_EveryClearWaitsForTheStationBeforeItHoldsTheCart: a home's
+// clear (issueClear) and a CLEAR at a CMS boundary
+// (ClearForReuseStampAndBookDeparture, booking the departure), each on a cart
+// at a node a station on the log publishes, wait for a page apply holding that
+// station's applied row before they hold the cart, and clear it once the page
+// ends: the service doors' pin
+// (TestDeclaration_EveryDoorAtCoreWaitsForTheStationBeforeItHoldsTheCart) on
+// the same harness, testdb.DeclaresAfterTheStation.
+func TestDeclaration_EveryClearWaitsForTheStationBeforeItHoldsTheCart(t *testing.T) {
+	t.Parallel()
+	t.Run("a home's clear", func(t *testing.T) {
+		t.Parallel()
+		r := newClearRig(t, "CLK", false)
+		job, refusal := r.eng.resolveClearJob(r.home, clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name})
+		if refusal != nil {
+			t.Fatalf("resolve: %+v", refusal.Body)
+		}
+		testdb.OnTheLog(t, r.db, clearStation, r.home.Name, 3)
+		if err := testdb.DeclaresAfterTheStation(t, r.db, clearStation, job.Empty.ID, "the home's clear", func() error {
+			_, _, err := r.eng.issueClear(job)
+			return err
+		}); err != nil {
+			t.Fatalf("the home's clear after the page: %v", err)
+		}
+		if e, err := r.db.GetBin(job.Empty.ID); err != nil || e.PayloadCode != "" || e.UOPRemaining != 0 {
+			t.Errorf("the home's carrier after its clear: %+v (%v), want it empty", e, err)
+		}
+	})
+	t.Run("a CLEAR booking its departure", func(t *testing.T) {
+		t.Parallel()
+		db := testDB(t)
+		eng := newUnstartedEngine(t, db, testdb.NewTrackingBackend())
+		booked, nodeID := clearBoundaryBin(t, db, "LOCK-CLEAR-PAYLOAD", 1, 4)
+		n, err := db.GetNode(nodeID)
+		testutil.MustNoErr(t, err, "the boundary's node")
+		const station = "edge-clear-lock.line"
+		testdb.OnTheLog(t, db, station, n.Name, 3)
+		if err := testdb.DeclaresAfterTheStation(t, db, station, booked.ID, "the booked CLEAR", func() error {
+			_, err := eng.ClearForReuseStampAndBookDeparture(booked.ID, nodeID, nil, bins.StampNone, nil)
+			return err
+		}); err != nil {
+			t.Fatalf("the booked CLEAR after the page: %v", err)
+		}
+		var departures int
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM cms_transactions WHERE bin_id = $1`, booked.ID).Scan(&departures),
+			"the departure")
+		if b, err := db.GetBin(booked.ID); err != nil || b.UOPRemaining != 0 || departures == 0 {
+			t.Errorf("after the booked CLEAR: bin %+v (%v), %d departure row(s), want it empty with its departure booked",
+				b, err, departures)
+		}
+	})
+}

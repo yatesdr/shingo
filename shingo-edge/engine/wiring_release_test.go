@@ -9,13 +9,12 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestRegression_CaptureDeltaUsesActualBinPayload: the BinUOPDelta
-// (capture_reduction) a release-with-capture emits carries the bin's own
+// TestRegression_CaptureDeltaUsesActualBinPayload: the capture_reduction
+// bin call a release-with-capture makes carries the bin's own
 // payload code, from the order, not the active claim's. In a changeover the
 // two diverge: the bin holds the old style's parts while the node's claim is
-// the new style's, and Core's InventoryDeltaService.ApplyBinUOPDelta rejects a
-// mismatched payload (TestInventoryDelta_BinUOPDelta_RejectsMismatchedPayload
-// in shingo-core/uop/applier_test.go), leaving the bin's count stale on Core.
+// the new style's, and Core's delta applier, since deleted, rejected a
+// mismatched payload, leaving the bin's count stale on Core.
 func TestRegression_CaptureDeltaUsesActualBinPayload(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -73,7 +72,7 @@ func TestRegression_CaptureDeltaUsesActualBinPayload(t *testing.T) {
 // TestRegression_CaptureReleaseFlushBoundary pins the release-click
 // flush trigger: when the operator submits PULL PARTS LINESIDE, any
 // per-part captures send their piles' levels, the
-// summed bin reduction emits BinUOPDelta(capture_reduction), and
+// summed bin reduction is one capture_reduction bin call, and
 // Flush is called after the OrderRelease envelope is queued. Without
 // the explicit flush, an Edge restart between release and the next
 // 5s tick could lose the just-recorded deltas.

@@ -1,6 +1,6 @@
 # Shingo Local Dev Environment
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 **LOCAL DEV / SIMULATION ONLY — never run this against production data or hosts.**
 
@@ -108,11 +108,9 @@ binary, not the data, so a migration you just wrote runs against a database that
 it, and a `plants/master.yaml` edit does nothing until you reseed. `make dev-reset` (`down -v`)
 is the only command here that drops either volume.
 
-**Long-run disk:** `cell_part_events` is bounded at 90 days (a partition
-drop on a daily ticker; it carries its own dedup key, so there is no side
-table), and the edge's `counter_snapshots` at 14 days. None of
-those windows help a soak that fast-forwards weeks of production in hours —
-`make dev-reset` periodically.
+**Long-run disk:** Core's copy of each station's log (`station_log`) is
+bounded at 90 days by a daily purge. That window does not help a soak that
+fast-forwards weeks of production in hours — `make dev-reset` periodically.
 
 ## Tests and coverage
 

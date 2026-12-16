@@ -52,27 +52,6 @@ func TestHeartbeater_NodeListRequestQuotesTheCachedSceneRevision(t *testing.T) {
 	}
 }
 
-// TestHeartbeater_CarriesTickLag: the periodic heartbeat carries the
-// production-tick shipper's lag, read at send time, so Core can flag a station
-// whose feed is stuck without a message of its own. Unwired, or a failed read,
-// leaves the fields off the wire rather than reporting a zero nobody measured.
-func TestHeartbeater_CarriesTickLag(t *testing.T) {
-	t.Parallel()
-	h := NewHeartbeater(nil, "edge.test", "v-test", "inst-1", "shingo.orders")
-	if b := h.HeartbeatBody(); b.TickPending != nil || b.TickOldestUnsentAgeMS != nil {
-		t.Errorf("unwired: lag fields = %v/%v, want absent", b.TickPending, b.TickOldestUnsentAgeMS)
-	}
-	h.TickLagFn = func() (int64, int64, bool) { return 3, 4200, true }
-	b := h.HeartbeatBody()
-	if b.TickPending == nil || *b.TickPending != 3 || b.TickOldestUnsentAgeMS == nil || *b.TickOldestUnsentAgeMS != 4200 {
-		t.Errorf("lag fields = %v/%v, want 3/4200", b.TickPending, b.TickOldestUnsentAgeMS)
-	}
-	h.TickLagFn = func() (int64, int64, bool) { return 0, 0, false }
-	if b := h.HeartbeatBody(); b.TickPending != nil {
-		t.Errorf("failed read: lag fields present")
-	}
-}
-
 // TestHeartbeater_FeedsAndTheReAsk: the heartbeat carries the feed digests the
 // engine supplies, and the two-minute node and catalog re-ask is skipped only
 // while Core answers feeds. Unwired, and with an older Core, the re-ask runs as
@@ -244,6 +223,32 @@ func TestHeartbeater_ABootBurstThatMetNoBrokerGoesOutWhenItAnswers(t *testing.T)
 	// What main owes after the burst (its boot reconcile), once, after it.
 	if n := afterBursts.Load(); n != 1 {
 		t.Errorf("AfterOwedBurst ran %d times, want once, after the late burst", n)
+	}
+}
+
+// TestHeartbeater_TheHeartbeatLeavesInsideTheLogsHold: the heartbeat is sent
+// inside LogFn's use, where the shipper holds its pages
+// (logship.Shipper.Beat): a page sent between the head's read and the send
+// reaches Core first, and Core reads a head below a row it has applied as a
+// log that went back. A real Heartbeater on a real Client over the fake broker.
+func TestHeartbeater_TheHeartbeatLeavesInsideTheLogsHold(t *testing.T) {
+	t.Parallel()
+	broker := &fakeBroker{}
+	broker.up.Store(true)
+	c := NewClient(func() config.MessagingConfig { return config.MessagingConfig{} })
+	c.kafkaW = &kafkago.Writer{Addr: kafkago.TCP("broker.test:9092"), Transport: broker, Balancer: &kafkago.Hash{},
+		RequiredAcks: kafkago.RequireOne, BatchTimeout: time.Millisecond}
+	t.Cleanup(c.Close)
+	h := NewHeartbeater(c, "edge.log", "v-test", "inst-1", "shingo.orders")
+	inside := -1
+	h.LogFn = func(use func(*protocol.LogHead) error) error {
+		err := use(&protocol.LogHead{Era: 1, Head: 9})
+		inside = broker.took()[protocol.SubjectEdgeHeartbeat]
+		return err
+	}
+	h.sendHeartbeat()
+	if after := broker.took()[protocol.SubjectEdgeHeartbeat]; inside != 1 || after != 1 {
+		t.Errorf("the broker took %d heartbeats inside the log's hold and %d after it, want 1 and 1", inside, after)
 	}
 }
 

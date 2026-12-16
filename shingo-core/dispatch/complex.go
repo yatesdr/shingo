@@ -22,13 +22,14 @@ const (
 	WaitKindStation = plan.WaitKindStation
 	WaitKindVacate  = plan.WaitKindVacate
 	WaitKindTurn    = plan.WaitKindTurn
+	WaitKindSettle  = plan.WaitKindSettle
 )
 
 // CoreOwnsWaitAt reports whether the wait an order is parked at is CORE's to
 // advance: coreOwnsWait over a stored plan, for callers outside this package
-// (the hard-release button, www/helpers.go). An
-// unreadable plan, or an order parked at no wait, answers FALSE: nothing should
-// offer a Core override for a wait it cannot identify.
+// (the engineer's release button, www/helpers.go). An unreadable plan, or an
+// order parked at no wait, answers FALSE: nothing should offer Core's release
+// for a wait it cannot identify.
 func CoreOwnsWaitAt(stepsJSON string, waitIndex int) bool {
 	if stepsJSON == "" {
 		return false
@@ -41,12 +42,13 @@ func CoreOwnsWaitAt(stepsJSON string, waitIndex int) bool {
 }
 
 // coreOwnsWait answers whose turn it is at a wait, for every guard that keys
-// on the owner (HandleOrderRelease's refusal, the hard release and
-// HardReleaseStagedOrder's refusal, stationPoint). The wait is Core's when its
+// on the owner (HandleOrderRelease's refusal, HardReleaseStagedOrder's
+// refusal, stationPoint). The wait is Core's when its
 // stored kind is (protocol.IsCoreWaitKind: lane and vacate; an unrecognised
 // kind too, which assertEveryWaitDeclaresAnOwner refuses before persisting),
 // when its next drop carries a held vacate stamp, or when it carries the table
-// turn's held mark (TurnHeldAt). Station and untagged waits are the station's.
+// turn's held mark (TurnHeldAt) or the settle mark (Settle). Station and
+// untagged waits are the station's.
 // PIN: TestCoreOwnsWait
 // PIN: TestOnlyCoreOwnsWaitReadsTheHeldStamp
 func coreOwnsWait(steps []resolvedStep, waitIndex int) bool {
@@ -57,7 +59,7 @@ func coreOwnsWait(steps []resolvedStep, waitIndex int) bool {
 	if protocol.IsCoreWaitKind(w.WaitKind) {
 		return true
 	}
-	if w.TurnHeldAt != nil {
+	if w.TurnHeldAt != nil || w.Settle != nil {
 		return true
 	}
 	return heldVacateAfter(steps, waitIndex) != nil
@@ -94,15 +96,19 @@ func heldVacateAfter(steps []resolvedStep, waitIndex int) *plan.Vacate {
 // coreWaitKind is the kind Core reports for a wait coreOwnsWait answered true
 // for: the stored kind when it is a Core kind (lane, vacate, turn, or one this
 // build does not know, reported as written), turn for a station wait Core holds
-// for the table, and vacate for a station wait Core holds on a vacate stamp.
-// Held for both, it is turn: the Edge reads either as Core's, and the row's
-// cause says which is outstanding.
+// for the table, settle for one whose release Core holds while it settles, and
+// vacate for a station wait Core holds on a vacate stamp. Held for both turn
+// and vacate, it is turn: the Edge reads either as Core's, and the row's cause
+// says which is outstanding.
 func coreWaitKind(w resolvedStep) string {
 	if protocol.IsCoreWaitKind(w.WaitKind) {
 		return w.WaitKind
 	}
 	if w.TurnHeldAt != nil {
 		return WaitKindTurn
+	}
+	if w.Settle != nil {
+		return WaitKindSettle
 	}
 	return WaitKindVacate
 }

@@ -201,6 +201,7 @@ function drawBin(resp, reset) {
     journalFresh = false;
   }
   restoreTyped(saved);
+  showLoadCountWords();
 }
 
 // updateOpenBin redraws the open pop-up after the bin changed. With the
@@ -423,16 +424,18 @@ function renderContents(data) {
     html += '<hr style="margin:1rem 0;border:none;border-top:1px solid var(--border)">';
 
     // Load Payload: payloads whose bin-type allow-list is empty or holds this
-    // bin's type (BinService.LoadPayload's advisory rule). Withheld while an
-    // order holds the bin before delivery: Core would refuse the load
-    // (refuseHeldCarrierTx), and data.load_refusal is its sentence.
+    // bin's type (the carrier rule BinService.LoadPayload refuses a person's
+    // load on). Withheld while an order holds the bin before delivery: Core
+    // would refuse the load (refuseHeldCarrierTx), and data.load_refusal is its
+    // sentence.
     var held = data.load_refusal || '';
     var off = held ? ' disabled' : '';
     html += '<div class="action-group"><h4>Load Payload</h4>';
     if (held) html += '<p class="text-muted mb-1" id="bd-load-held">' + escapeHtml(held) + '</p>';
     html += '<div class="inline-form">';
     html += '<div class="form-group"><label>Payload</label><div id="bd-load-payload" class="bd-picker"></div></div>';
-    html += '<div class="form-group"><label>Count (blank = full)</label><input type="number" id="bd-load-uop" min="0" style="width:110px" placeholder="full pack"' + off +
+    var words = loadCountWords('');
+    html += '<div class="form-group"><label id="bd-load-uop-label">' + words.label + '</label><input type="number" id="bd-load-uop" min="1" style="width:110px" placeholder="' + words.placeholder + '"' + off +
       ' data-action-input="showLoadNote"><small id="bd-load-note" class="text-muted" style="display:block" hidden></small></div>';
     html += held ? '<button class="btn btn-primary btn-sm" disabled>Load</button>'
       : '<button class="btn btn-primary btn-sm" data-action="loadPayload">Load</button>';
@@ -477,7 +480,31 @@ function mountLoadPicker(b, held) {
       var allowed = (PAGE_PAYLOAD_BIN_TYPES || {})[p.code];
       return allowed && allowed.length > 0 && allowed.indexOf(b.bin_type_id) === -1 ? 'not on a ' + b.bin_type_code : '';
     },
-  }, { placeholder: 'Pick a payload' });
+  }, { placeholder: 'Pick a payload', onChange: showLoadCountWords });
+}
+
+// loadCountWords is Load Payload's count box, its label and placeholder, for
+// the part picked. A blank count loads the part's standard pack, so the box
+// says so; a part with no standard pack (uop_capacity 0) has none to load and
+// its box asks for the count, as Core refuses a blank there
+// (service.ErrNoStandardPack). With no part picked it reads as the first case.
+// Scar: www-load-explicit-zero
+function loadCountWords(code) {
+  var p = (PAGE_PAYLOADS || []).find(function(x) { return x.code === code; });
+  if (p && !(p.uop_capacity > 0)) return { label: 'Count (no standard pack)', placeholder: 'required' };
+  return { label: 'Count (blank = full)', placeholder: 'full pack' };
+}
+
+// showLoadCountWords draws loadCountWords for the part the picker holds: on a
+// pick, and after a redraw has put a picked part back (drawBin).
+function showLoadCountWords() {
+  var label = document.getElementById('bd-load-uop-label');
+  var input = document.getElementById('bd-load-uop');
+  if (!label || !input) return;
+  var picker = BD_PICKERS['bd-load-payload'];
+  var words = loadCountWords(picker ? picker.value() : '');
+  label.textContent = words.label;
+  input.placeholder = words.placeholder;
 }
 
 // mountMovePicker is Move's destination: any node but the one the bin is at,
@@ -575,13 +602,10 @@ async function renderActions(data) {
   html += '<button class="btn btn-sm" data-action="updateBinProps">Save</button>';
   html += '</div></div>';
 
-  // Retire
+  // Retire: the status group's verb (doBinAction), so its answer's line shows.
   html += '<div class="action-group">';
-  var confirmMsg = retireConfirmMsg(b);
-  html += '<form method="POST" action="/bins/retire" data-action-submit="confirmDeleteForm" data-confirm-msg="' + escapeHtml(confirmMsg) + '">';
-  html += '<input type="hidden" name="id" value="' + b.id + '">';
-  html += '<button type="submit" class="btn btn-sm btn-danger">Retire Bin</button>';
-  html += '</form></div>';
+  html += '<button class="btn btn-sm btn-danger" data-action="doBinAction:retire">Retire Bin</button>';
+  html += '</div>';
 
   document.getElementById('bd-actions').innerHTML = html;
   mountMovePicker(b);
@@ -636,9 +660,8 @@ function renderJournal(data) {
 }
 
 // ===== BIN ACTIONS =====
-// doBinAction is the Actions tab's status and unlock buttons
-// (data-action="doBinAction:<verb>"). Retire asks first, with the words the
-// Retire Bin button below it asks with.
+// doBinAction is the Actions tab's status, unlock and Retire Bin buttons
+// (data-action="doBinAction:<verb>"). Retire asks first (retireConfirmMsg).
 async function doBinAction(action) {
   if (action === 'retire' && currentBinData) {
     if (!await uiConfirm(retireConfirmMsg(currentBinData.bin))) return;
@@ -659,7 +682,8 @@ function runBinAction(action, params, reset) {
   postBinAction(id, action, params)
     .then(function(resp) {
       // A done action can carry a warning (a move onto a line whose parts
-      // take another carrier type): shown, not a refusal.
+      // take another carrier type; a retire at a node a station claims):
+      // shown, not a refusal.
       if (resp && resp.warning) toast(resp.warning, 'warning');
       // A typed count above the pack is taken as typed, and said: the same
       // sentence as every other typed box.
@@ -677,14 +701,16 @@ function runBinAction(action, params, reset) {
 function loadPayload() {
   var code = BD_PICKERS['bd-load-payload'] ? BD_PICKERS['bd-load-payload'].value() : '';
   if (!code) { toast('Select a payload', 'warning'); return; }
-  // Blank = template capacity (full pack). An explicit value, 0 included, is
-  // the operator's declared count and goes as typed.
+  // Blank = the part's standard pack, which Core refuses for a part with none
+  // (service.ErrNoStandardPack; the box says so: loadCountWords). A typed value
+  // is the operator's declared count and goes as typed: 1 or more, since a
+  // carrier holding nothing is an empty bin, which Clear Bin records.
   // Scar: www-load-explicit-zero
   var raw = document.getElementById('bd-load-uop').value.trim();
   var params = { payload_code: code };
   if (raw !== '') {
     var uop = parseInt(raw, 10);
-    if (isNaN(uop) || uop < 0) { toast('Count must be 0 or more', 'warning'); return; }
+    if (isNaN(uop) || uop < 1) { toast('a LOAD needs 1 or more; to mark it empty, CLEAR it', 'warning'); return; }
     params.uop_override = uop;
   }
   runBinAction('load_payload', params, ['bd-load-payload', 'bd-load-uop']);
@@ -777,11 +803,12 @@ function showLoadNote(input) {
 }
 
 function recordCount() {
-  // A blank box is not a count (0 would be an empty bin nobody counted). A
-  // typed 0 is an empty bin; a negative is refused here and at the door.
+  // A blank box is not a count (0 would be a count nobody took). A typed 0
+  // says none are left; Clear Bin empties the bin. A negative is refused here
+  // and at the door.
   var raw = document.getElementById('bd-count-uop').value.trim();
   var uop = parseInt(raw, 10);
-  if (raw === '' || isNaN(uop)) { toast('Type the count: 0 for an empty bin', 'warning'); return; }
+  if (raw === '' || isNaN(uop)) { toast('Type the count: 0 if none are left; CLEAR to empty it', 'warning'); return; }
   if (uop < 0) { toast('Count must be 0 or more', 'warning'); return; }
   var actor = document.getElementById('bd-count-actor').value.trim();
   runBinAction('record_count', { actual_uop: uop, actor: actor }, ['bd-count-uop', 'bd-count-actor']);
@@ -869,6 +896,8 @@ async function bulkAction(action) {
       if (failed.length > 0) {
         toast(failed.length + ' failed: ' + failed.map(function(f) { return '#' + f.id + ': ' + f.error; }).join(', '), 'error');
       }
+      // A done verb's warning shows as one does after a single action.
+      results.forEach(function(r) { if (r.warning) toast(r.warning, 'warning'); });
       // Each result carries its bin: repaint from the answer.
       results.forEach(function(r) {
         if (!r.bin) return;

@@ -2,12 +2,12 @@ package dispatch
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 
 	"shingo/protocol"
 	"shingocore/fleet"
+	"shingocore/scenerow"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/payloads"
@@ -21,30 +21,22 @@ import (
 //	[pickup@source, wait@laneGatePoint]      Complete:false   (unsealed)
 //	[dropoff@slot]                            complete:true    (seals it)
 //
-// When the lane is already safe the tail goes back to back with the create,
-// so the robot does not dwell. There is no bypass class: two dispatch shapes
-// would drift. The waybill, the durable state (the order row's status,
-// vendor_order_id, wait_index, steps_json) and the append are the complex
-// staging machinery's (docs/lanes.md, "The gate — where an order waits").
-
-// PropLaneGatePoint is the node-property key, read on the LANE node, naming the
-// RDS map point where a robot dwells while Core decides whether it may enter.
-//
-// It is a PROPERTY, not a Core node, on purpose. A Core node would join the node
-// graph — dropoff-capacity accounting, lane child listings, the shuffle-slot pool
-// — for a point that never holds a bin and is not part of the lane's geometry.
-// The value is passed through to the fleet as a block location verbatim and is
-// never resolved against nodes; only the fleet has to know it exists.
-const PropLaneGatePoint = nodes.PropLaneGatePoint
+// The group's pass runs after the create (afterGatedCreate): an order whose
+// turn has come into a safe lane gets its tail back to back with it. No bypass
+// class: two dispatch shapes would drift. The waybill, the durable state (the
+// row's status, vendor_order_id, wait_index, steps_json) and the append are the
+// complex staging machinery's (docs/lanes.md, "The gate — where an order waits").
 
 // PropGroupWaitPoints is the node-property key, read on the NODE GROUP, naming
 // the map points where robots with work anywhere in that group stand while Core
 // decides which of its lanes they may enter. Comma-separated; blanks dropped. A
 // robot at a waiting spot owns nothing, so the spot belongs to the group, which
 // lets the release re-ask the whole group; sharing spots between groups is
-// refused (a spot is near one block of lanes). A property, not Core nodes, as
-// PropLaneGatePoint is. N points is not a capacity model: Core allocates none
-// and counts nobody standing at one; the fleet queues the rest.
+// refused (a spot is near one block of lanes). A property, not Core nodes: a
+// Core node would join the node graph (dropoff capacity, lane child listings,
+// the shuffle-slot pool) for a point that never holds a bin; the value passes
+// to the fleet as a block location verbatim. N points is not a capacity model:
+// Core spreads orders over them (waitSpotFor) and holds none back for want of one.
 const PropGroupWaitPoints = nodes.PropGroupWaitPoints
 
 // ParseWaitPoints splits a group's configured wait points, dropping blanks and
@@ -59,37 +51,101 @@ func ParseWaitPoints(raw string) []string { return nodes.ParseWaitPoints(raw) }
 // picked.
 type laneGateTarget struct {
 	lane *nodes.Node
-	// gatePoint is the CHOSEN point. The splicer fills it via pointFor; the dig
+	// gatePoint is the CHOSEN point. The splicer fills it via waitSpotFor; the dig
 	// dwell sets it directly, because a dwell slot is a specific place rather
 	// than one of a group's spots.
 	gatePoint string
 	// points are the candidates gatePoint is chosen from, group order preserved.
 	points []string
-	// legacy records that these came from the LANE's own lane_gate_point rather
-	// than its group's list. Reported, not acted on: the key keeps working for
-	// one green cycle and is then deleted.
-	legacy bool
 }
 
-// pointFor picks this target's wait point for one order: order.ID %
-// len(points), deterministic so two runs of one seed stage the same robots at
-// the same marks and their throughput compares. It is not load balancing:
-// Core does not know how many robots stand where, and consulting occupancy
-// here would make Core allocate floor traffic.
-func (t laneGateTarget) pointFor(orderID int64) string {
+// pointFor picks this target's waiting spot for one order: the spot the
+// fewest other live orders are bound for (bound, by spot), so a spot none is
+// bound for comes first; of those, the nearest the lane's way in (drive, one
+// per point, +Inf for no route; nil with no scene synced); ties by the group's
+// order. Deterministic over what it is handed. It never answers "none": with
+// every spot bound an order still gets one, and with one spot every order is
+// sent to it. It counts orders, not robots: Core does not know who stands where.
+// PIN: TestWaitSpot_TheFirstOrderGetsTheSpotNearestTheWayIn
+func (t laneGateTarget) pointFor(bound map[string]int, drive []float64) string {
 	if len(t.points) == 0 {
 		return t.gatePoint // a dwell slot, set directly
 	}
-	if orderID <= 0 {
-		return t.points[0]
+	nearer := func(i, j int) bool { return drive != nil && drive[i] < drive[j] }
+	best := 0
+	for i := 1; i < len(t.points); i++ {
+		bi, bb := bound[t.points[i]], bound[t.points[best]]
+		if bi < bb || (bi == bb && nearer(i, best)) {
+			best = i
+		}
 	}
-	return t.points[int(orderID%int64(len(t.points)))]
+	return t.points[best]
+}
+
+// waitSpotFor picks the waiting spot for one order of t's lane (pointFor),
+// reading what the choice needs: the live orders bound for each spot (one
+// statement), and, only when two or more spots are equally free, the drive
+// from each to the lane's way in over the synced scene (the lane's slots and
+// the scene, three statements), derived here and never stored. With one spot
+// it reads nothing. A failed read leaves the group's order: the spot decides
+// no entry, so a create never fails over it.
+func (d *Dispatcher) waitSpotFor(t laneGateTarget, orderID int64) string {
+	if len(t.points) < 2 {
+		return t.pointFor(nil, nil)
+	}
+	bound, err := d.db.WaitSpotsBound(t.points, orderID)
+	if err != nil {
+		log.Printf("lane gate: order %d: spots bound in lane %s unread, the group's order stands: %v", orderID, t.lane.Name, err)
+		bound = nil
+	}
+	least, freest := -1, 0
+	for _, p := range t.points {
+		switch n := bound[p]; {
+		case least < 0 || n < least:
+			least, freest = n, 1
+		case n == least:
+			freest++
+		}
+	}
+	if freest < 2 {
+		return t.pointFor(bound, nil)
+	}
+	return t.pointFor(bound, d.driveToWayIn(t.lane, t.points))
+}
+
+// driveToWayIn is the drive from each of spots to lane's way in over the
+// synced scene (scenerow.Scene.DriveToWayIn), or nil when no scene is synced
+// or a read fails: the group's order then stands.
+func (d *Dispatcher) driveToWayIn(lane *nodes.Node, spots []string) []float64 {
+	slots, err := d.db.ListLaneSlots(lane.ID)
+	if err != nil {
+		log.Printf("lane gate: lane %s slots unread, the group's order stands: %v", lane.Name, err)
+		return nil
+	}
+	points, err := d.db.ListScenePoints()
+	if err != nil {
+		log.Printf("lane gate: scene points unread, the group's order stands: %v", err)
+		return nil
+	}
+	edges, err := d.db.ListSceneEdges()
+	if err != nil {
+		log.Printf("lane gate: scene edges unread, the group's order stands: %v", err)
+		return nil
+	}
+	scene := scenerow.New(points, edges)
+	if !scene.Synced() {
+		return nil
+	}
+	names := make([]string, len(slots))
+	for i, n := range slots {
+		names[i] = n.Name
+	}
+	return scene.DriveToWayIn(scenerow.MouthOf(lane.Name, scene.Read(names)), spots)
 }
 
 // gateTargetForLane reports whether this lane is gated, and if so returns it
 // with its candidate wait points: a lane is gated iff it has somewhere for its
-// robots to stand (laneWaitPoints: its own legacy lane_gate_point, else its
-// group's PropGroupWaitPoints). ok=false for a lane with no group or no point;
+// robots to stand (laneWaitPoints: its group's PropGroupWaitPoints). ok=false for a lane with no group or no point;
 // the store refuses a lane whose group has none, and spliceLaneWait refuses a
 // gated entry it meets without one. It takes the lane, which the splice holds.
 func (d *Dispatcher) gateTargetForLane(lane *nodes.Node) (laneGateTarget, bool, error) {
@@ -97,22 +153,17 @@ func (d *Dispatcher) gateTargetForLane(lane *nodes.Node) (laneGateTarget, bool, 
 		return laneGateTarget{}, false, nil
 	}
 	// The mark is the whole answer: a lane is gated iff there is somewhere for its
-	// robots to stand. The lane's own key is a logged legacy override.
-	points, legacy := d.laneWaitPoints(lane)
+	// robots to stand.
+	points := d.laneWaitPoints(lane)
 	if len(points) == 0 {
 		return laneGateTarget{}, false, nil
-	}
-	if legacy {
-		d.dbg("lane gate: %s is gated by its OWN lane_gate_point (%s) rather than its group's wait "+
-			"points — legacy, and the key is scheduled for deletion; move the point to the group",
-			lane.Name, points[0])
 	}
 	// gatePoint is pre-filled with the first candidate so a target is never
 	// half-built: every reader that just wants "where does this lane's robot
 	// stand" gets an answer, and the splicer overwrites it with the per-order
 	// pick. A struct whose meaning depends on whether somebody has called
 	// pointFor yet is a struct that will be read before somebody has.
-	return laneGateTarget{lane: lane, gatePoint: points[0], points: points, legacy: legacy}, true, nil
+	return laneGateTarget{lane: lane, gatePoint: points[0], points: points}, true, nil
 }
 
 // spliceLaneWait is the transform: it inserts a Core-owned wait immediately
@@ -123,7 +174,8 @@ func (d *Dispatcher) gateTargetForLane(lane *nodes.Node) (laneGateTarget, bool, 
 // the same lane in a row being one wait; the step after each wait must be the
 // entry it gates (asserted). A station wait under its lift is the entry, so
 // the gate goes in front of it. ok=false when no gated lane is on the path.
-// orderID picks the wait point; from is where the walk starts (spliceFrom).
+// orderID is the order the wait point is chosen for (waitSpotFor); from is
+// where the walk starts (spliceFrom).
 // PIN: TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry
 func (d *Dispatcher) spliceLaneWait(r nodeReads, steps []resolvedStep, orderID int64, from spliceFrom) ([]resolvedStep, laneGateTarget, bool, error) {
 	// gate is one inserted wait: where it goes, and which lane it guards.
@@ -197,7 +249,7 @@ func (d *Dispatcher) spliceLaneWait(r nodeReads, steps []resolvedStep, orderID i
 
 	waits := make([]insertedWait, len(gates))
 	for k := range gates {
-		gates[k].target.gatePoint = gates[k].target.pointFor(orderID)
+		gates[k].target.gatePoint = d.waitSpotFor(gates[k].target, orderID)
 		waits[k] = insertedWait{before: gates[k].idx, step: resolvedStep{
 			Action:   protocol.ActionWait,
 			Node:     gates[k].target.gatePoint,
@@ -444,13 +496,13 @@ func IsGateStaged(order *orders.Order) bool {
 
 // dispatchGated is the valve, one function for every direction and order type:
 // persist the spliced plan, create the unsealed waybill ending at the lane's
-// wait point, then append its tail at once if the lane is already safe. The
-// wait arrives spliced into whatever plan the order has, so splitAtWait finds
-// it and the pre-wait half is the create. The plan is persisted before the
-// create: the tail is rebuilt from steps_json at append time. A failed create
-// is returned; a failed append is not fatal (the robot is en route to the wait
-// point) and is left to the evaluator, since a retry here could duplicate
-// block ids.
+// wait point, then run the group's pass, which appends its tail at once when
+// its turn has come and the lane is safe. The wait arrives spliced into
+// whatever plan the order has, so splitAtWait finds it and the pre-wait half is
+// the create. The plan is persisted before the create: the tail is rebuilt from
+// steps_json at append time. A failed create is returned; a failed append is
+// not fatal (the robot is en route to the wait point) and is left to the next
+// pass, since a retry here could duplicate block ids.
 func (d *Dispatcher) dispatchGated(order *orders.Order, target laneGateTarget, plan []resolvedStep, loadSeq *payloads.LoadSequence, hand Hand) (string, error) {
 	req, preWait, err := d.buildGatedCreate(order, target, plan, loadSeq)
 	if err != nil {
@@ -527,87 +579,24 @@ func (d *Dispatcher) buildUnsealedCreate(order *orders.Order, plan []resolvedSte
 }
 
 // afterGatedCreate is the valve's second half, once the fleet has the create:
-// the dispatched event, then the tail appended at once if the lane is already
-// safe. It returns the vendor order id.
+// the dispatched event, then the group's pass (EvaluateGroupReleases), which
+// releases the new order now when its turn has come and the lane is safe,
+// ranked with the group's other waiters. The pass runs after the create, not
+// around it: the create's events are heard on this goroutine. It returns the
+// vendor order id.
+// PIN: TestValve_ACreateIsRankedWithTheGroupsWaiters
 func (d *Dispatcher) afterGatedCreate(order *orders.Order, target laneGateTarget, plan []resolvedStep, vendorOrderID string) string {
 	d.emitter.EmitOrderDispatched(order.ID, vendorOrderID, order.SourceNode, order.DeliveryNode)
 
-	// The valve: an admitted order gets its tail now; a contended one is left
-	// for the evaluator, under its own key (the order is already its candidate),
-	// not around the fleet create, whose events it hears on this goroutine. An
-	// append that leaves the order at another lane's wait is that lane's event,
-	// evaluated after this lane's unlock.
-	var nextLane int64
-	defer func() {
-		if nextLane != 0 {
-			d.EvaluateLaneReleases(nextLane)
-		}
-	}()
-	// Under the group's key, the one the evaluator takes: one group's waiters
-	// compete for one group's room.
-	groupID := groupIDOf(target.lane)
-	unlock := d.laneGates.lock(groupID)
-	defer unlock()
-
 	// THE VALVE IS THE LANE'S, AND IT READS WAIT 0 AS THE LANE'S. A plan whose
 	// first wait is another kind (a table turn in front of a lift, before the
-	// lane is reached) is not this lane's to append: its first wait's own
+	// lane is reached) is not this lane's to release: its first wait's own
 	// releaser appends it, and the append leaves the robot at the lane wait,
 	// which is that lane's event (evaluateLaneWaitAfterAppend).
 	if w, at := waitAt(plan, 0); !at || w.WaitKind != WaitKindLane {
 		return vendorOrderID
 	}
-
-	// Direction off the plan, exactly as the evaluator reads it.
-	entry, entryIdx, isRetrieve, ok := laneEntryAfterWait(plan, 0)
-	if !ok {
-		log.Printf("lane gate: order %d has no actionable step after its wait - leaving staged", order.ID)
-		return vendorOrderID
-	}
-	entryNode, err := d.db.GetNodeByDotName(entry.Node)
-	if err != nil || entryNode == nil {
-		log.Printf("lane gate: order %d lane entry %q unresolvable (%v) - leaving staged for the evaluator",
-			order.ID, entry.Node, err)
-		return vendorOrderID
-	}
-
-	// The valve is a release, and a store's release chooses its drop, through
-	// the same release the group pass runs.
-	if !isRetrieve {
-		group, gErr := d.db.GetNode(groupID)
-		if gErr != nil || group == nil {
-			log.Printf("lane gate: order %d's group %d unreadable (%v) - leaving staged for the evaluator",
-				order.ID, groupID, gErr)
-			return vendorOrderID
-		}
-		c := gateCandidate{order: order, node: entryNode, lane: target.lane, entryIndex: entryIdx}
-		if _, next, _ := d.releaseStoreCandidate(c, group, nil, nil, 0, nil, "lane gate open"); next != 0 {
-			nextLane = next
-		}
-		return vendorOrderID
-	}
-
-	v, err := d.gateEntryVerdict(target.lane, order, entryNode, isRetrieve)
-	if err != nil {
-		log.Printf("lane gate: order %d classifier errored (%v) - leaving staged for the evaluator", order.ID, err)
-		return vendorOrderID
-	}
-	if !v.Admitted() {
-		// The refusal goes on the row, with its blocker, through the evaluator's own
-		// write.
-		d.recordLaneWait(order, target.lane, v)
-		log.Printf("lane gate: order %d staged at %s for lane %s (%s) - awaiting release",
-			order.ID, target.gatePoint, target.lane.Name, v.Cause())
-		return vendorOrderID
-	}
-	if err := d.appendGateTail(order, "lane gate open"); err != nil {
-		if !errors.Is(err, ErrAppendNotOwed) {
-			log.Printf("lane gate: order %d created but tail append failed (%v) - left staged, robot holds at %s",
-				order.ID, err, target.gatePoint)
-		}
-		return vendorOrderID
-	}
-	nextLane = laneWaitAfterAppend(order)
+	d.EvaluateGroupReleases(groupIDOf(target.lane))
 	return vendorOrderID
 }
 
@@ -616,18 +605,16 @@ func (d *Dispatcher) afterGatedCreate(order *orders.Order, target laneGateTarget
 // dropoff block, and the tail's nodes are read from the plan, which a re-bind
 // patches through repoint. No redirect overlay (patchRedirectSegments) runs
 // here: the column names the last drop, and a step's node changes only with
-// its step. Four sites funnel here (the valve's two, the evaluator's two), and
-// every caller reloads the row and re-checks IsGateStaged under the lane's
-// mutex, so the guard is a property of the row: SEER rejects duplicate block
-// ids. PIN: TestGateTail_StaleStructDoesNotDoubleAppend
-func (d *Dispatcher) appendGateTail(order *orders.Order, what string) error {
-	if fresh, err := d.db.GetOrder(order.ID); err != nil {
-		return fmt.Errorf("reload gated order %d before append: %w", order.ID, err)
-	} else if fresh == nil || !IsGateStaged(fresh) {
+// its step. Three sites funnel here (releaseChosenDrop, releaseGatedRetrieve,
+// releaseDwellingDigLeg), each holding the order's claim (waitClaim), whose
+// one read of the row is the one this checks.
+// PIN: TestGateTail_StaleStructDoesNotDoubleAppend
+func (d *Dispatcher) appendGateTail(claim *waitClaim, what string) error {
+	order := claim.order
+	if !IsGateStaged(order) {
 		// Not owed, and said so: every caller stops quietly on ErrAppendNotOwed.
-		d.dbg("%s: order %d is no longer awaiting a tail (wait_index=%d) — another pass appended it",
-			what, order.ID, waitIndexOf(fresh))
-		return fmt.Errorf("%s: order %d: %w (%w)", what, order.ID, ErrAppendNotOwed, errTailAppendedElsewhere)
+		d.dbg("%s: order %d is no longer awaiting a tail (wait_index=%d)", what, order.ID, order.WaitIndex)
+		return fmt.Errorf("%s: order %d: %w", what, order.ID, ErrAppendNotOwed)
 	}
 
 	var steps []resolvedStep
@@ -656,11 +643,12 @@ func (d *Dispatcher) appendGateTail(order *orders.Order, what string) error {
 	if err != nil {
 		return err
 	}
-	if err := d.appendSegmentAndAdvance(order, segment, moreWaits, blockOffset, what); err != nil {
-		// The robot never got the tail. Inbound, this call's row on this lane goes;
-		// for a dweller nothing was taken. An AppendLandedError keeps the row either
-		// way: the fleet took the segment and the robot is driving in.
-		if took && !IsAppendLanded(err) {
+	if err := d.appendSegmentAndAdvance(claim, segment, moreWaits, blockOffset, what); err != nil {
+		// Inbound, this call's row on this lane goes when the fleet surely does not
+		// hold the tail; for a dweller nothing was taken. Kept when the robot may be
+		// driving in (appendMayHaveLanded).
+		// PIN: TestAppendRollback_InboundFailureReleasesOnlyTheTakenLane
+		if took && !appendMayHaveLanded(err) {
 			if relErr := reservations.ReleaseOccupancyForLane(d.db.DB, order.ID, w.WaitLane); relErr != nil {
 				log.Printf("lanegate: rollback occupancy for order %d on lane %d after failed append: %v",
 					order.ID, w.WaitLane, relErr)
@@ -669,15 +657,6 @@ func (d *Dispatcher) appendGateTail(order *orders.Order, what string) error {
 		return err
 	}
 	return nil
-}
-
-// waitIndexOf reports an order's wait index, or -1 when the row is gone. Only for
-// the log line above, where a nil row and a zero index must not read the same.
-func waitIndexOf(o *orders.Order) int {
-	if o == nil {
-		return -1
-	}
-	return o.WaitIndex
 }
 
 // withoutInsertedWaits is a stored plan less the waits a splice inserted: the

@@ -1,6 +1,6 @@
 # Order-Building & Source Dispatch
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 **Source of truth:** `shingo-core/dispatch/builder.go`, `shingo-core/dispatch/source_finder.go`,
 `shingo-core/dispatch/allocator.go`, `protocol/status.go`. This document is the
@@ -220,7 +220,7 @@ One builder makes every block an order sends the fleet: `orderBlocks`
 (`shingo-core/dispatch/carrier_keys_blocks.go`), the only caller of
 `stepsToBlocks`. The four sites that send an order's blocks call it: the sealed
 create (`dispatchToFleetCore`), the unsealed create (`buildUnsealedCreate`), the
-ungated complex create (`buildComplexCommit`) and the append (`appendSegment`).
+ungated complex create (`buildComplexCommit`) and the append (`appendSegmentAndAdvance`).
 `TestCensus_OneBlockBuilder` holds that, and names the orderless doors that build
 blocks of their own (the cleaning mission, the Robots page's send-to, the RDS
 adapter's command order).

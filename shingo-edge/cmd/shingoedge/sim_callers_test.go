@@ -139,22 +139,14 @@ func TestSimCallerTag_Table(t *testing.T) {
 			tag: tagSim,
 		},
 		{
-			name: "the heartbeat's tick-lag read is loop though TickShipper is tick",
+			name: "the heartbeat's lag read, the station log's since the flip, is loop",
 			frames: []callerFrame{
-				{fn: "shingoedge/messaging.(*TickShipper).Lag", file: "messaging/tick_shipper.go"},
+				{fn: "shingoedge/logship.(*Shipper).Lag", file: "logship/status.go"},
 				{fn: "shingoedge/engine.(*Engine).ProductionTickLag", file: "engine/engine.go"},
 				{fn: "main.setupKafkaSubscribers.func4", file: "cmd/shingoedge/main.go"},
 				{fn: "shingoedge/messaging.(*Heartbeater).sendHeartbeat", file: "messaging/heartbeat.go"},
 			},
 			tag: tagLoop,
-		},
-		{
-			name: "the tick shipper's send is tick",
-			frames: []callerFrame{
-				{fn: "shingoedge/messaging.(*TickShipper).ShipPending", file: "messaging/tick_shipper.go"},
-				{fn: "shingoedge/messaging.(*TickShipper).loop", file: "messaging/tick_shipper.go"},
-			},
-			tag: tagTick,
 		},
 		{
 			name: "a Core order message",

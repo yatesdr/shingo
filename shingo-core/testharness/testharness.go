@@ -12,6 +12,7 @@ package testharness
 import (
 	"testing"
 
+	"shingocore/config"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
@@ -26,6 +27,21 @@ import (
 func OpenDB(t *testing.T) *store.DB {
 	t.Helper()
 	return testdb.Open(t)
+}
+
+// OpenDBWithConfig is OpenDB plus the config that reaches the same database,
+// for a test that migrates it down and opens it again (store.MigrateDown,
+// store.Open). Mirrors internal/testdb.OpenWithConfig.
+func OpenDBWithConfig(t *testing.T) (*store.DB, *config.DatabaseConfig) {
+	t.Helper()
+	return testdb.OpenWithConfig(t)
+}
+
+// MigrateDownThrough mirrors internal/testdb.MigrateDownThrough: `migrate
+// down` on the database cfg names for every version from its newest down to
+// version, newest first.
+func MigrateDownThrough(cfg *config.DatabaseConfig, version int) error {
+	return testdb.MigrateDownThrough(cfg, version)
 }
 
 // StandardData mirrors internal/testdb.StandardData. Re-exported so
@@ -56,6 +72,14 @@ func CreateBinAtNode(t *testing.T, db *store.DB, payloadCode string, nodeID int6
 func ClaimBinForTest(t *testing.T, db *store.DB, binID, orderID int64) {
 	t.Helper()
 	testdb.ClaimBinForTest(t, db, binID, orderID)
+}
+
+// MirrorBeforeOneStation runs mirror as Core mirrored a report before one
+// node, one station, so the double claim it leaves is one an upgraded plant
+// carries. Wraps the internal testdb helper.
+func MirrorBeforeOneStation(t *testing.T, db *store.DB, holder string, mirror func()) {
+	t.Helper()
+	testdb.MirrorBeforeOneStation(t, db, holder, mirror)
 }
 
 // NewTrackingBackend returns the fleet.Backend stub that records every fleet

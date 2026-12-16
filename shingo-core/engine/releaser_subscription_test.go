@@ -27,12 +27,13 @@ func TestDeclaredReleaserEventsAreSubscribed(t *testing.T) {
 	// vendor status handler's staged arm and the robot poll call it); each of
 	// its events must appear in one of its files, and each file must call it.
 	wiringFor := map[string][]string{
-		"Dispatcher.EvaluateGroupReleases":   {"wiring_lane_gate.go"},
-		"Dispatcher.RedriveHeldCompoundLegs": {"wiring_lane_gate.go"},
-		"Dispatcher.RedriveVacateOnLift":     {"wiring_lane_gate.go"},
-		"fulfillment.Scanner.Trigger":        {"wiring.go"},
-		"Dispatcher.AdvanceCompoundOrder":    {"wiring.go"},
-		"Dispatcher.RedriveTableTurns":       {"wiring_vendor_status.go", "engine_background.go"},
+		"Dispatcher.EvaluateGroupReleases":    {"wiring_lane_gate.go"},
+		"Dispatcher.RedriveHeldCompoundLegs":  {"wiring_lane_gate.go"},
+		"Dispatcher.RedriveVacateOnLift":      {"wiring_lane_gate.go"},
+		"fulfillment.Scanner.Trigger":         {"wiring.go"},
+		"Dispatcher.AdvanceCompoundOrder":     {"wiring.go"},
+		"Dispatcher.RedriveTableTurns":        {"wiring_vendor_status.go", "engine_background.go"},
+		"Dispatcher.RedriveUnsettledReleases": {"wiring_vendor_status.go"},
 	}
 
 	sources := map[string]string{}

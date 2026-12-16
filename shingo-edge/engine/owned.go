@@ -104,8 +104,13 @@ type ownedHeld struct {
 	built, ok bool
 	ownedBuild
 	// digest is protocol.OwnedDigest of members; quoted is what the last
-	// heartbeat named for the family.
+	// heartbeat named for the family, and quotedMembers the members it named.
 	digest, quoted string
+	quotedMembers  map[string]string
+	// unsent: a save hook moved the family while no ack served it, so the hook
+	// sent nothing; the next ack that serves the family sends the move
+	// (answerOwned). PIN: TestBinWatch_AListThatMovedBeforeTheFirstAckGoesOnIt
+	unsent bool
 	// seq orders builds, so a slow build never replaces a newer one.
 	seq uint64
 	// served: the last ack answered the family; carried: some ack has since
@@ -203,22 +208,23 @@ func (e *Engine) OwnedDigests() map[string]string {
 		}
 		e.feeds.mu.Lock()
 		h := e.feeds.ownedLocked(row.key)
-		h.quoted = h.digest
+		h.quoted, h.quotedMembers = h.digest, h.members
 		out[row.key] = h.digest
 		e.feeds.mu.Unlock()
 	}
 	return out
 }
 
-// answerOwned takes the ack's answer for every family, ack.Owned.
-//
-// For each family the ack answers: equal to the heartbeat's quote, the family
-// has converged and every guard key of it settles (ClaimsSettled's rule, for
-// every family); different, Core's members are diffed against this Edge's,
-// each member that differs or that Core lacks is sent, each member Core holds
-// that this Edge lacks is sent empty, and the rest settle. A family the ack
-// does not answer sends and settles nothing. All of it from the cache: no
-// statement and no digest unless something is sent.
+// answerOwned takes the ack's answer for every family, ack.Owned. Equal to the
+// heartbeat's quote, the family has converged and every guard key of it
+// settles (ClaimsSettled's rule, for every family); a move since the quote
+// went from its hook, or, when no ack served the family as the hook ran
+// (unsent), is diffed against the quote's members and sent here. Different,
+// Core's members are diffed against this Edge's: each member that differs or
+// that Core lacks is sent, each Core holds that this Edge lacks is sent empty,
+// and the rest settle. A family the ack does not answer sends and settles
+// nothing. All from the cache: no statement and no digest unless something is
+// sent.
 func (e *Engine) answerOwned(ack *protocol.EdgeHeartbeatAck) {
 	for _, row := range ownedRows {
 		a, served := ack.Owned[row.key]
@@ -227,8 +233,12 @@ func (e *Engine) answerOwned(ack *protocol.EdgeHeartbeatAck) {
 		hp := e.feeds.ownedLocked(row.key)
 		equal := served && a.Digest == hp.quoted
 		first := served && !hp.carried
+		unsent := served && hp.unsent
 		hp.served = served
 		hp.carried = hp.carried || served
+		if served {
+			hp.unsent = false // this answer sends it, or Core holds it
+		}
 		e.feeds.mu.Unlock()
 		if !served {
 			continue
@@ -250,14 +260,20 @@ func (e *Engine) answerOwned(ack *protocol.EdgeHeartbeatAck) {
 		}
 		force := first && row.force != nil && row.force(e)
 		if equal {
-			if h.quoted != h.digest {
+			switch {
+			case h.quoted != h.digest && !unsent:
 				continue // a build after the quote moved the family; its hook sent the change
-			}
-			if !force {
+			case h.quoted != h.digest:
+				// A build after the quote moved the family while no ack served
+				// it, so its hook sent nothing: Core holds the quote, and what
+				// differs from it goes now, not at the next heartbeat.
+				core = h.quotedMembers
+			case !force:
 				e.settleOwned(row, nil)
 				continue
+			default:
+				core = h.members
 			}
-			core = h.members
 		}
 		mine := h.members
 		pending := map[string]bool{}
@@ -288,14 +304,23 @@ func (e *Engine) answerOwned(ack *protocol.EdgeHeartbeatAck) {
 
 // ownedChanged is a family's save hook: rebuild it now and, while Core serves
 // it, send each member that differs from what Core held at the last ack, so an
-// edit reaches Core at once rather than at the next ack.
+// edit reaches Core at once rather than at the next ack. While no ack serves
+// it (none yet since boot, or Core's last left it off) nothing is sent and the
+// move is marked unsent, for the next ack that serves the family to send
+// (answerOwned).
 func (e *Engine) ownedChanged(key string) {
 	row, ok := ownedRowOf(key)
 	if !ok {
 		return
 	}
 	h := e.buildOwned(row)
-	if !h.ok || !h.served {
+	if !h.ok {
+		return
+	}
+	if !h.served {
+		e.feeds.mu.Lock()
+		e.feeds.ownedLocked(key).unsent = true
+		e.feeds.mu.Unlock()
 		return
 	}
 	mine := h.members

@@ -14,7 +14,7 @@ package engine
 //	1  operator pair click          ReleaseStagedOrders
 //	2  operator per-order click     ReleaseOrderWithLineside (also the sim's auto-operator)
 //	3  Material page                ReleaseNodeWithRemainingUOP → releaseNodeWithClaim
-//	4  changeover position evac     releaseNodeWithClaim with a fallback claim, which no door sends
+//	4  (deleted)                    the changeover position evac: no door sent its fallback claim
 //	5  changeover sweep / per node  ReleaseChangeoverWait / ReleaseChangeoverWaitForNode
 //	6  a changeover node's station button: door 1 routes it to door 5
 //	7  drop-situation evac          the trunk's drop arm
@@ -26,7 +26,6 @@ import (
 
 	"shingoedge/release"
 	storeorders "shingoedge/store/orders"
-	"shingoedge/store/processes"
 )
 
 // actLeg is one leg a door hands an act: the order, the disposition it
@@ -37,6 +36,14 @@ type actLeg struct {
 	taskNode string
 	press    string
 	disp     ReleaseDisposition
+	// pull is the parts the press books to the bench, for a leg the press
+	// sends no disposition of its own (the pair's supply, the changeover act's
+	// legs that carry no count): G9 asks it of every leg of the press
+	// (release.Leg.Pulled). 0, and the leg's own disposition says.
+	pull int
+	// pressCount: the press stated a count, whichever leg it was handed to
+	// (release.Leg.PressCount): one that no going leg takes is recorded.
+	pressCount bool
 	// order is the leg's row when the door has read it already (the intent
 	// worker); nil, and the loader reads it.
 	order *storeorders.Order
@@ -52,6 +59,10 @@ func (e *Engine) runAct(act *releaseAct, in []actLeg) (release.ActPlan, []*legLo
 	for i, l := range in {
 		lls[i] = newLegLoad(l.orderID, l.label, l.taskNode, l.disp)
 		lls[i].press = l.press
+		if l.pull > 0 {
+			lls[i].snap.Pulled = l.pull
+		}
+		lls[i].snap.PressCount = l.pressCount
 		if l.order != nil {
 			e.takeOrder(act, lls[i], l.order)
 			lls[i].snap.Loaded |= release.NeedOrder
@@ -90,7 +101,7 @@ func (e *Engine) ReleaseOrderWithLineside(orderID int64, disp ReleaseDisposition
 	act.declareFull = disp.DeclareFull
 	unlock := e.lockOrderNode(orderID)
 	defer unlock()
-	_, _, err := e.runAct(act, []actLeg{{orderID: orderID, disp: disp}})
+	_, _, err := e.runAct(act, []actLeg{{orderID: orderID, disp: disp, pressCount: pressStatesCount(disp)}})
 	return err
 }
 
@@ -99,10 +110,13 @@ func (e *Engine) ReleaseOrderWithLineside(orderID int64, disp ReleaseDisposition
 // ReleaseStagedOrders is the operator's one click on a paired node: both legs
 // of the swap, in one act. The evac carries the operator's disposition and
 // the supply none (its freshly loaded bin's manifest is not cleared). A leg
-// that cannot go yet holds with an intent and goes by itself when it can. A
+// that cannot go yet holds with an intent and goes by itself when it can: one
+// not yet moving or at a wait Core releases when the other leg goes (G1, G2),
+// one a gate holds (G3, G6, G7) whatever the other does. A
 // changeover node whose work is not a coordinated two-robot swap (one leg, or
 // two of another mode or with no claim) goes to the changeover act
 // (release.PlanPair's Route, releaseChangeoverNode).
+// PIN: TestReleaseS5Pins, TestScenario_TwoRobotSupplyDiggingAtThePress_GoesOnThatPress (integration)
 func (e *Engine) ReleaseStagedOrders(nodeID int64, disp ReleaseDisposition) error {
 	act := e.newAct(release.OriginStationPair, nodeID, disp.CalledBy)
 	act.declareFull = disp.DeclareFull
@@ -124,10 +138,11 @@ func (e *Engine) ReleaseStagedOrders(nodeID int64, disp ReleaseDisposition) erro
 	press := fmt.Sprintf("pair:%d", nodeID)
 	var legs []actLeg
 	if p.Evac != nil {
-		legs = append(legs, actLeg{orderID: *p.Evac, label: "evac", press: press, disp: disp})
+		legs = append(legs, actLeg{orderID: *p.Evac, label: "evac", press: press, disp: disp, pressCount: pressStatesCount(disp)})
 	}
 	if p.Supply != nil {
-		legs = append(legs, actLeg{orderID: *p.Supply, label: "supply", press: press, disp: ReleaseDisposition{CalledBy: disp.CalledBy}})
+		legs = append(legs, actLeg{orderID: *p.Supply, label: "supply", press: press, disp: ReleaseDisposition{CalledBy: disp.CalledBy},
+			pull: pulledToBench(disp), pressCount: pressStatesCount(disp)})
 	}
 	act.pressPaperwork = func() error { return e.commitPairPaperwork(act, p, pl) }
 	_, _, err := e.runAct(act, legs)
@@ -206,12 +221,12 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 	}
 	e.logFn("release_changeover_wait: process=%d changeover=%d tasks=%d scope=%s called_by=%q",
 		processID, cl.coID, len(cl.tasks), scope, disp.CalledBy)
-	// A leg that carries the line's count (release.PlanChangeover: on a release
-	// that ships a count, the leg that lifts the cart on the task's node,
-	// whichever pointer it is under) carries the task's disposition; every
-	// other leg rides through with no manifest action, whatever the operator
-	// chose: the carrier it brings carries its real count.
+	// A leg that carries the line's count (release.PlanChangeover's Slot.Count)
+	// carries the task's disposition; every other leg rides through with no
+	// manifest action. Every leg is asked G9 with the press's pull (actLeg.pull),
+	// and knows the press stated a count (actLeg.pressCount).
 	supplyDisp := ReleaseDisposition{CalledBy: disp.CalledBy}
+	pull := pulledToBench(disp)
 	var res ReleaseChangeoverWaitResult
 	var legs []actLeg
 	for _, tp := range plan.Tasks {
@@ -231,7 +246,7 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 				d = cl.countDisp[tp.Task]
 			}
 			legs = append(legs, actLeg{orderID: s.Order, label: s.Kind, taskNode: task.NodeName,
-				press: fmt.Sprintf("task:%d", task.NodeID), disp: d})
+				press: fmt.Sprintf("task:%d", task.NodeID), disp: d, pull: pull, pressCount: pressStatesCount(disp)})
 		}
 	}
 	if len(legs) == 0 {
@@ -272,55 +287,43 @@ func nodesOfTasks(cl *changeoverLoad) []int64 {
 	return out
 }
 
-// ── Doors 3 and 4 ─────────────────────────────────────────────────────────
+// ── Door 3 ────────────────────────────────────────────────────────────────
 
-// ReleaseNodeEmpty releases the active claim's bin as consumed.
-func (e *Engine) ReleaseNodeEmpty(nodeID int64) (*storeorders.Order, error) {
-	return e.ReleaseNodePartial(nodeID, 1)
-}
-
-// ReleaseNodePartial releases the active claim's bin with the given quantity
-// consumed. The manifest sync uses the runtime's cached count; when the
-// operator has just declared the bin's count, ReleaseNodeWithRemainingUOP.
+// ReleaseNodePartial releases the active claim's bin as a move of qty with no
+// count declared: the manifest sync uses the runtime's cached count. No route
+// sends it (the release-empty route requires the count a person typed, and
+// sends ReleaseNodeWithRemainingUOP); the engine's tests and the integration
+// scenarios reach door 3 through it, TestUOP_OwnersExample_StoresPartsReadsUOP
+// among them.
 func (e *Engine) ReleaseNodePartial(nodeID int64, qty int64) (*storeorders.Order, error) {
-	return e.releaseNodeInternal(nodeID, qty, nil)
+	return e.releaseNodeWithClaim(nodeID, qty, nil, "")
 }
 
 // ReleaseNodeWithRemainingUOP is ReleaseNodePartial with the operator's count
 // of what is left in the bin (0 = empty, the manifest cleared), superseding a
-// cache that may be stale or zeroed.
-func (e *Engine) ReleaseNodeWithRemainingUOP(nodeID int64, qty int64, remainingUOP int) (*storeorders.Order, error) {
+// cache that may be stale or zeroed: a person's count, by actor, as the count
+// door's (materialCount).
+func (e *Engine) ReleaseNodeWithRemainingUOP(nodeID int64, qty int64, remainingUOP int, actor string) (*storeorders.Order, error) {
 	v := remainingUOP
-	return e.releaseNodeInternal(nodeID, qty, &v)
+	return e.releaseNodeWithClaim(nodeID, qty, &v, actor)
 }
 
-func (e *Engine) releaseNodeInternal(nodeID int64, qty int64, overrideRemainingUOP *int) (*storeorders.Order, error) {
-	return e.releaseNodeWithClaim(nodeID, qty, overrideRemainingUOP, nil)
-}
-
-// releaseNodeWithClaim is the Material page's release (door 3) and, with a
-// fallback claim, the changeover evacuation of a fanned-out press position
-// (door 4): a position owns changeover work but has no claim row under its own
-// name. The fallback is used when the node resolves no claim of its own; no
-// door passes one since the hand-walked Evacuate button went. The door is an
-// admin release and should stay free of a line-pull guard: it sends a bin to
-// the outbound destination without asking whether the line pulls from it, and
-// a line-pull guard belongs on the wait, not on a fourth door. It is gated on
-// the curtain at the node the bin leaves and on one robot per bin
-// (release.PlanMaterial: G6, G8).
-func (e *Engine) releaseNodeWithClaim(nodeID int64, qty int64, overrideRemainingUOP *int, fallback *processes.NodeClaim) (*storeorders.Order, error) {
-	origin := release.OriginMaterialPage
-	if fallback != nil {
-		origin = release.OriginPositionEvac
-	}
-	act := e.newAct(origin, nodeID, "")
-	ml := &materialLoad{nodeID: nodeID, fallback: fallback, snap: release.Material{Qty: qty}}
+// releaseNodeWithClaim is the Material page's release (door 3) of the bin the
+// node's own claim filled. The door is an admin release and should stay free
+// of a line-pull guard: it sends a bin to the outbound destination without
+// asking whether the line pulls from it, and a line-pull guard belongs on the
+// wait, not on another door. It is gated on the curtain at the node the bin
+// leaves and on one robot per bin (release.PlanMaterial: G6, G8). actor is
+// who typed overrideRemainingUOP ("" with none).
+func (e *Engine) releaseNodeWithClaim(nodeID int64, qty int64, overrideRemainingUOP *int, actor string) (*storeorders.Order, error) {
+	act := e.newAct(release.OriginMaterialPage, nodeID, "")
+	ml := &materialLoad{nodeID: nodeID, snap: release.Material{Qty: qty}}
 	p := release.PlanMaterial(ml.snap)
 	for p.Need != 0 {
 		e.loadMaterial(act, ml, p.Need)
 		p = release.PlanMaterial(ml.snap)
 	}
-	return e.commitMaterial(p, ml, qty, overrideRemainingUOP)
+	return e.commitMaterial(p, ml, qty, overrideRemainingUOP, actor)
 }
 
 // ── The intent worker ─────────────────────────────────────────────────────

@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"fmt"
 	"testing"
 
 	"shingo/protocol"
@@ -17,7 +18,8 @@ import (
 // twoLegCompound builds a parent with two pending children, both working the
 // same lane: leg one lifts the mouth slot, leg two the slot behind it. It
 // returns the parent, the children in sequence order, and the lane. The lane,
-// slots and children are real rows, and the scenario is driven through
+// slots, bins and children are real rows, each leg holding the bin it lifts
+// from birth as the planner's legs do, and the scenario is driven through
 // AdvanceCompoundOrder and the production occupancy release, never by writing
 // the state a test wants to see.
 func twoLegCompound(t *testing.T, db *store.DB, prefix string) (*orders.Order, []*orders.Order, int64, []*nodes.Node) {
@@ -37,12 +39,14 @@ func twoLegCompound(t *testing.T, db *store.DB, prefix string) (*orders.Order, [
 
 	var children []*orders.Order
 	for i := range 2 {
+		bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, slots[i].ID, fmt.Sprintf("%s-B%d", prefix, i))
 		c := &orders.Order{
 			EdgeUUID: prefix + "-child" + string(rune('1'+i)), StationUID: "line-1",
 			OrderType: OrderTypeMove, Status: StatusPending, Quantity: 1,
 			ParentOrderID: &parent.ID, Sequence: i + 1,
 			SourceNode: slots[i].Name, DeliveryNode: sd.LineNode.Name,
 		}
+		c.HoldFromBirth(bin.ID)
 		testutil.MustNoErr(t, db.CreateOrder(c), "create child")
 		children = append(children, c)
 	}
@@ -89,7 +93,12 @@ func TestCompound_TwoChildrenInFlightAtOnce(t *testing.T) {
 		t.Fatal("leg two entered a lane leg one is still inside — the Hold B gate did not hold")
 	}
 
-	// 3. Leg one PLACES its bin. Occupancy ends; the order does not.
+	// 3. Leg one PLACES its bin, which left the lane on its robot. Occupancy
+	// ends; the order does not.
+	drop, err := db.GetNodeByDotName(children[0].DeliveryNode)
+	testutil.MustNoErr(t, err, "resolve leg one's drop")
+	testutil.MustNoErr(t, db.MoveBinClearingStaging(*testdb.OnlyCart(t, children[0]), drop.ID, false),
+		"leg one's bin reaches its drop")
 	d.ReleaseLaneOccupancy(children[0].ID)
 	if occ, _ := reservations.OccupantsOf(db.DB, lane); len(occ) != 0 {
 		t.Fatalf("lane occupants after leg one placed = %v, want none", occ)

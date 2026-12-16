@@ -4,91 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"shingo/protocol/testutil"
-	"shingoedge/store/counters"
 )
-
-// insertSnapshotAt writes one counter_snapshots row with an explicit
-// recorded_at. InsertCounterSnapshot takes the column default
-// (datetime('now')), which is no use for testing a retention cutoff.
-// anomaly is written as SQL NULL when empty, matching InsertSnapshot.
-func insertSnapshotAt(t *testing.T, db *DB, rpID int64, recordedAt time.Time, anomaly string, confirmed bool) int64 {
-	t.Helper()
-	var anomalyPtr *string
-	if anomaly != "" {
-		anomalyPtr = &anomaly
-	}
-	res, err := db.Exec(
-		`INSERT INTO counter_snapshots (reporting_point_id, count_value, delta, anomaly, operator_confirmed, recorded_at)
-		 VALUES (?, 1, 1, ?, ?, ?)`,
-		rpID, anomalyPtr, confirmed, recordedAt.UTC().Format("2006-01-02 15:04:05"))
-	if err != nil {
-		t.Fatalf("insert snapshot at %s: %v", recordedAt, err)
-	}
-	id, _ := res.LastInsertId()
-	return id
-}
-
-func snapshotIDs(t *testing.T, db *DB) map[int64]bool {
-	t.Helper()
-	rows, err := db.Query(`SELECT id FROM counter_snapshots ORDER BY id`)
-	testutil.MustNoErr(t, err, "list ids")
-	defer rows.Close()
-	out := map[int64]bool{}
-	for rows.Next() {
-		var id int64
-		testutil.MustNoErr(t, rows.Scan(&id), "scan id")
-		out[id] = true
-	}
-	return out
-}
-
-// TestPurgeOldCounterSnapshots_KeepsTheWindowOnly is the retention contract:
-// everything older than the window goes, everything inside it stays. A jump is
-// no exception: it is counted at the poll, so an unconfirmed one an older build
-// left behind is a record like any row.
-func TestPurgeOldCounterSnapshots_KeepsTheWindowOnly(t *testing.T) {
-	t.Parallel()
-	db := coverageDB(t)
-	_, sid := seedProcessStyle(t, db, "P", "S")
-	rpID, err := db.CreateReportingPoint("PLC", "TAG", sid)
-	testutil.MustNoErr(t, err, "create rp")
-
-	now := time.Now().UTC()
-	old := now.Add(-30 * 24 * time.Hour)
-	recent := now.Add(-1 * time.Hour)
-
-	oldRows := []int64{
-		insertSnapshotAt(t, db, rpID, old, "", true),
-		insertSnapshotAt(t, db, rpID, old, "reset", true),
-		insertSnapshotAt(t, db, rpID, old, "jump", true),
-		insertSnapshotAt(t, db, rpID, old, "jump", false), // left unconfirmed by a previous build
-		insertSnapshotAt(t, db, rpID, old, "", false),
-	}
-	recentRows := []int64{
-		insertSnapshotAt(t, db, rpID, recent, "", true),
-		insertSnapshotAt(t, db, rpID, recent, "jump", false),
-	}
-
-	n, err := counters.PurgeOldSnapshots(db.DB, counters.SnapshotRetention)
-	testutil.MustNoErr(t, err, "purge")
-	if n != int64(len(oldRows)) {
-		t.Errorf("purged %d rows, want %d", n, len(oldRows))
-	}
-	left := snapshotIDs(t, db)
-	for _, id := range oldRows {
-		if left[id] {
-			t.Errorf("old row %d survived the purge", id)
-		}
-	}
-	for _, id := range recentRows {
-		if !left[id] {
-			t.Errorf("recent row %d was purged", id)
-		}
-	}
-}
 
 // TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt exercises both
 // arms of the threshold on a real file, and pins the one property that
@@ -117,16 +35,13 @@ func TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt(t *testing.T) {
 		t.Fatalf("vacuum ran on an unfragmented file: ran=%v err=%v", ran, err)
 	}
 
-	_, sid := seedProcessStyle(t, db, "P", "S")
-	rpID, err := db.CreateReportingPoint("PLC", "TAG", sid)
-	testutil.MustNoErr(t, err, "create rp")
-	old := time.Now().UTC().Add(-30 * 24 * time.Hour).Format("2006-01-02 15:04:05")
+	// The station log's rows, as a day's readings fill it, then deleted as
+	// its purge deletes them (logship.Shipper.Purge).
 	tx, err := db.Begin()
 	testutil.MustNoErr(t, err, "begin")
-	for i := 0; i < 20000; i++ {
-		if _, err := tx.Exec(
-			`INSERT INTO counter_snapshots (reporting_point_id, count_value, delta, anomaly, operator_confirmed, recorded_at)
-			 VALUES (?, ?, 1, NULL, 1, ?)`, rpID, i, old); err != nil {
+	for i := 1; i <= 20000; i++ {
+		if _, err := tx.Exec(`INSERT INTO station_log (era, id, kind, body) VALUES (1, ?, 'reading', json_object('value', ?))`,
+			i, i); err != nil {
 			tx.Rollback()
 			t.Fatalf("insert %d: %v", i, err)
 		}
@@ -135,7 +50,7 @@ func TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt(t *testing.T) {
 	testutil.MustNoErr(t, db.CheckpointWAL(), "checkpoint")
 	grown := fileSize(t, dbPath)
 
-	if _, err := counters.PurgeOldSnapshots(db.DB, counters.SnapshotRetention); err != nil {
+	if _, err := db.Exec(`DELETE FROM station_log WHERE era = 1`); err != nil {
 		t.Fatalf("purge: %v", err)
 	}
 	testutil.MustNoErr(t, db.CheckpointWAL(), "checkpoint after purge")

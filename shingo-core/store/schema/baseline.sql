@@ -1,4 +1,4 @@
--- Core's schema at v198 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v216 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -31,6 +31,39 @@ CREATE FUNCTION public.bin_types_family_of_one() RETURNS trigger
 		   RETURN NEW;
 		 END
 		 $$;
+
+CREATE FUNCTION public.nodes_lane_depth_unique() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  lane_type bigint := (SELECT id FROM node_types WHERE code = 'LANE');
+  row_parent bigint;
+  row_type bigint;
+  lane bigint;
+  taken text;
+BEGIN
+  -- The row as it stands now, not as the statement that fired left it: a
+  -- reorder writes a slot more than once before commit.
+  SELECT parent_id, node_type_id INTO row_parent, row_type FROM nodes WHERE id = NEW.id;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  FOREACH lane IN ARRAY ARRAY[row_parent, CASE WHEN row_type = lane_type THEN NEW.id END] LOOP
+    CONTINUE WHEN lane IS NULL;
+    CONTINUE WHEN NOT EXISTS (SELECT 1 FROM nodes l WHERE l.id = lane AND l.node_type_id = lane_type);
+    PERFORM pg_advisory_xact_lock(215, (lane % 2147483647)::int);
+    SELECT string_agg(format('%s and %s at depth %s', a.name, b.name, a.depth), '; ' ORDER BY a.depth)
+      INTO taken
+      FROM nodes a JOIN nodes b ON b.parent_id = a.parent_id AND b.depth = a.depth AND b.id > a.id
+     WHERE a.parent_id = lane;
+    IF taken IS NOT NULL THEN
+      RAISE EXCEPTION 'lane %: two slots at one depth (%)', (SELECT name FROM nodes WHERE id = lane), taken
+        USING ERRCODE = 'unique_violation', CONSTRAINT = 'nodes_lane_depth_unique';
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END
+$$;
 
 CREATE TABLE public.admin_users (
     id bigint NOT NULL,
@@ -89,6 +122,30 @@ CREATE SEQUENCE public.audit_log_id_seq
     CACHE 1;
 
 ALTER SEQUENCE public.audit_log_id_seq OWNED BY public.audit_log.id;
+
+CREATE TABLE public.bin_declarations (
+    id bigint NOT NULL,
+    bin_id bigint NOT NULL,
+    count integer NOT NULL,
+    op text NOT NULL,
+    station_uid text,
+    era bigint,
+    anchor bigint,
+    edge boolean DEFAULT false NOT NULL,
+    stamp bigint NOT NULL,
+    declared_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.bin_declarations IS 'Each count declared for a cart (v203, v207, v213): the count, the ledger op that wrote it (cutover for the count Core declared at a station''s cutover row, upgrade for the count v213 declared for each cart that had none, neither of which a ledger row writes), and its anchor: the log row an Edge count names (edge), the applied row of the one station claiming the node the cart stood at for a count made at Core (era 0 and row 0, before any row of its log, for a station that has sent no page), or none (station_uid NULL) elsewhere; stamp is the placement sequence as the count was recorded. The fold adds to the latest the verdicts above it.';
+
+CREATE SEQUENCE public.bin_declarations_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.bin_declarations_id_seq OWNED BY public.bin_declarations.id;
 
 CREATE TABLE public.bin_loader_homes (
     loader_id bigint NOT NULL,
@@ -169,6 +226,30 @@ CREATE SEQUENCE public.bin_placement_seq
 
 COMMENT ON SEQUENCE public.bin_placement_seq IS 'The placement stamp (v150): one value per placement Core records, taken in the arrival''s own UPDATE and carried on the landing. A seat refuses a landing whose stamp is not newer than the one it last bound, so a redelivered or overtaken landing binds nothing. A sequence, not a clock, because a clock can step.';
 
+CREATE TABLE public.bin_placements (
+    seq bigint NOT NULL,
+    bin_id bigint NOT NULL,
+    source text NOT NULL,
+    from_node_id bigint,
+    to_node_id bigint,
+    from_station_uid text,
+    from_era bigint,
+    from_applied bigint,
+    to_station_uid text,
+    to_era bigint,
+    to_applied bigint,
+    placed_at timestamp with time zone DEFAULT now() NOT NULL,
+    from_claimed_by_several boolean DEFAULT false NOT NULL,
+    to_claimed_by_several boolean DEFAULT false NOT NULL,
+    CONSTRAINT bin_placements_several_names_none CHECK ((((NOT from_claimed_by_several) OR (from_station_uid IS NULL)) AND ((NOT to_claimed_by_several) OR (to_station_uid IS NULL))))
+);
+
+COMMENT ON TABLE public.bin_placements IS 'One row per placement stamp (bin_placement_seq) Core drew moving a cart off or onto a node a station claims (v199): the cart, the node it left and the node it reached (NULL for none: a create, a retire), the writer (source; upgrade is the row v199 wrote per cart standing at a claimed node), and for each of the two nodes the one station claiming it with that station''s era and applied row as the move read them under its lock (NULL where no station, or more than one, claims the node). Stamps drawn at nodes no station claims have no row. Kept 90 days, and the latest row of every cart and at every node however old.';
+
+COMMENT ON COLUMN public.bin_placements.from_claimed_by_several IS 'The node left is claimed by several stations (v204): a node several stations named, by claims or positions, before Core refused a second station there, kept. from_station_uid is then NULL. A side reads one of three: one station (from_station_uid set), several (NULL and true), none (NULL and false).';
+
+COMMENT ON COLUMN public.bin_placements.to_claimed_by_several IS 'The node reached is claimed by several stations (v204), as from_claimed_by_several says of the node left: to_station_uid NULL and true is several, NULL and false is none.';
+
 CREATE TABLE public.bin_types (
     id bigint NOT NULL,
     code text NOT NULL,
@@ -199,24 +280,6 @@ CREATE SEQUENCE public.bin_types_id_seq
     CACHE 1;
 
 ALTER SEQUENCE public.bin_types_id_seq OWNED BY public.bin_types.id;
-
-CREATE TABLE public.bin_uop_delta_daily (
-    day date NOT NULL,
-    bin_id bigint NOT NULL,
-    epoch_seq bigint NOT NULL,
-    payload_code text DEFAULT ''::text NOT NULL,
-    reason text DEFAULT ''::text NOT NULL,
-    station_uid text DEFAULT ''::text NOT NULL,
-    ticks integer NOT NULL,
-    consumed integer NOT NULL,
-    added integer NOT NULL,
-    first_uop integer,
-    last_uop integer,
-    min_uop integer,
-    crossings integer DEFAULT 0 NOT NULL
-);
-
-COMMENT ON TABLE public.bin_uop_delta_daily IS 'The permanent daily roll-up of the raw delta stream (v94): growth accepted.';
 
 CREATE TABLE public.bin_uop_exception (
     id bigint NOT NULL,
@@ -305,10 +368,8 @@ CREATE TABLE public.bins (
     hold_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    lifted_at timestamp with time zone,
     totes_on_cart integer,
     last_lift_at timestamp with time zone,
-    lifted_from_node_id bigint,
     anomaly_note text DEFAULT ''::text NOT NULL,
     undeclared_carrier_at timestamp with time zone,
     held_since timestamp with time zone,
@@ -317,13 +378,9 @@ CREATE TABLE public.bins (
 
 COMMENT ON COLUMN public.bins.quality_hold IS 'Quality containment: the per-bin hold marker an operator''s Send to Quality Hold sets. A held bin is not re-sourceable and not re-releasable to FG while it waits for (or sits in) containment. Default false is every other bin.';
 
-COMMENT ON COLUMN public.bins.lifted_at IS 'When a streamed carrier''s generation ended at a lift (v151): set with the bump in the lift''s UPDATE and cleared at the arrival. A late window starting at or after it is not the lifted carrier''s (refused as after_lift).';
-
 COMMENT ON COLUMN public.bins.totes_on_cart IS 'The totes standing on the cart, filled or empty (v161). NULL is unknown; 0 is tops and bottoms. Every statement that empties a carrier writes NULL.';
 
 COMMENT ON COLUMN public.bins.last_lift_at IS 'When a robot last lifted the bin (v162). Every lift writes it, in the lift''s own UPDATE; nothing clears it. The vacate hold''s floor.';
-
-COMMENT ON COLUMN public.bins.lifted_from_node_id IS 'The node a streamed carrier was lifted from (v175), written with lifted_at. A late draw of the generation the lift ended is booked there.';
 
 CREATE SEQUENCE public.bins_id_seq
     START WITH 1
@@ -353,30 +410,6 @@ CREATE SEQUENCE public.carrier_families_id_seq
     CACHE 1;
 
 ALTER SEQUENCE public.carrier_families_id_seq OWNED BY public.carrier_families.id;
-
-CREATE TABLE public.cell_part_events (
-    id bigint NOT NULL,
-    station_uid text NOT NULL,
-    recorded_at timestamp with time zone NOT NULL,
-    edge_snapshot_id bigint NOT NULL,
-    count_value bigint DEFAULT 0 NOT NULL,
-    delta bigint DEFAULT 0 NOT NULL,
-    anomaly text DEFAULT ''::text NOT NULL,
-    process_id bigint DEFAULT 0 NOT NULL,
-    style_id bigint DEFAULT 0 NOT NULL
-)
-PARTITION BY RANGE (recorded_at);
-
-COMMENT ON TABLE public.cell_part_events IS 'One row per PLC counter tick, projected from production.ticks (and production.tick from older Edges). Partitioned monthly by recorded_at: store/heartbeat creates the current and next month''s partitions at boot and drops partitions older than the retention window nightly. The dedup key is the unique index uq_cell_part_events_tick (v128). station_uid is the sending Edge''s uid, the envelope''s station (cell_id until v185).';
-
-CREATE SEQUENCE public.cell_part_events_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-ALTER SEQUENCE public.cell_part_events_id_seq OWNED BY public.cell_part_events.id;
 
 CREATE TABLE public.cms_postings (
     id bigint NOT NULL,
@@ -553,10 +586,12 @@ CREATE TABLE public.edge_registry (
     schema_version integer,
     clock_offset_ms bigint,
     timezone text DEFAULT ''::text NOT NULL,
-    tick_pending bigint,
-    tick_oldest_unsent_age_ms bigint,
-    tick_reported_at timestamp with time zone,
-    tick_rejected bigint DEFAULT 0 NOT NULL,
+    log_era bigint,
+    log_head bigint,
+    log_core_era bigint,
+    log_applied bigint,
+    log_stood_acks integer DEFAULT 0 NOT NULL,
+    placed_seq_high bigint,
     CONSTRAINT edge_registry_station_uid_nonblank CHECK ((station_uid <> ''::text))
 );
 
@@ -571,6 +606,8 @@ COMMENT ON COLUMN public.edge_registry.claimed_at IS 'NULL until a human has sai
 COMMENT ON COLUMN public.edge_registry.schema_version IS 'The applied schema_migrations version the edge''s register payload last reported (protocol.EdgeRegister.SchemaVersion; v137), written only from the wire, never by a human. NULL means no register has carried one.';
 
 COMMENT ON COLUMN public.edge_registry.clock_offset_ms IS 'The edge''s clock minus Core''s, as its last heartbeat implied it: the envelope''s ts minus Core''s clock on receipt, the broker''s delay included (v154). Written by the heartbeat''s UPDATE; NULL until a heartbeat carried a ts.';
+
+COMMENT ON COLUMN public.edge_registry.placed_seq_high IS 'The highest placement stamp the station''s heartbeats have named (protocol.EdgeHeartbeat.PlacedSeqHigh; v201), kept by the heartbeat''s UPDATE, never lowered. A boot moves the placement sequence above the highest of them before its first move. NULL until a heartbeat named one.';
 
 COMMENT ON CONSTRAINT edge_registry_station_uid_nonblank ON public.edge_registry IS 'Every row has its uid. Until v185 a row could exist with none (a heartbeat from a legacy Edge not yet enrolled), and the uid key was partial; v185 folded each blank uid from the row''s station_id, whose value was the uid, and deleted the rows that could take none.';
 
@@ -949,7 +986,8 @@ CREATE TABLE public.nodes (
     parent_id bigint,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    claimed_by bigint
+    claimed_by bigint,
+    CONSTRAINT nodes_parented_has_depth CHECK ((is_synthetic OR (parent_id IS NULL) OR (depth IS NOT NULL)))
 );
 
 COMMENT ON COLUMN public.nodes.display_name IS 'The person-readable label (v144). The node''s own name is the fleet''s identity: scenesync matches the fleet''s location set by name and deletes a physical node the scene does not carry, so the cosmetic rename rides a column of its own; empty renders the name.';
@@ -1069,6 +1107,8 @@ CREATE TABLE public.orders (
     version bigint DEFAULT 1 NOT NULL,
     asked_vendor_order_id text DEFAULT ''::text NOT NULL,
     requested_by text DEFAULT ''::text NOT NULL,
+    remaining_uop_log_era bigint,
+    remaining_uop_log_id bigint,
     CONSTRAINT orders_one_requester CHECK (((station_uid = ''::text) OR (requested_by = ''::text))),
     CONSTRAINT orders_requested_by_known CHECK ((requested_by = ANY (ARRAY[''::text, 'core-operator'::text, 'core-direct'::text, 'core-test'::text]))),
     CONSTRAINT orders_station_uid_not_actor CHECK ((station_uid <> ALL (ARRAY['core-operator'::text, 'core-direct'::text, 'core-test'::text])))
@@ -1107,6 +1147,10 @@ COMMENT ON COLUMN public.orders.version IS 'One counter for everything the order
 COMMENT ON COLUMN public.orders.asked_vendor_order_id IS 'The vendor order id Core is asking the fleet to create, from the hand that takes the order''s holds until the fleet answers; blank when Core is not asking (v182). Core-only, never on the wire. An open ask is spoken for whatever the status says.';
 
 COMMENT ON COLUMN public.orders.requested_by IS 'Which Core door made an order no station asked for: core-operator (the manual and spot doors), core-direct (the direct doors), core-test (the test doors), or blank (a station''s order, or one Core made itself, such as a recovery or a cancel-return). Until v185 the three were written into the station column.';
+
+COMMENT ON COLUMN public.orders.remaining_uop_log_era IS 'The era of the row of the order''s station''s log its remaining_uop stands at, as the order request named it (v209): the Material page''s count, written as a row of the Edge''s log. NULL for a count that names no row (an older Edge, no count).';
+
+COMMENT ON COLUMN public.orders.remaining_uop_log_id IS 'The id within its era of the row of the order''s station''s log its remaining_uop stands at (v209); see remaining_uop_log_era.';
 
 CREATE SEQUENCE public.orders_id_seq
     START WITH 1
@@ -1236,10 +1280,13 @@ CREATE TABLE public.plant_claims_reports (
     process_id text NOT NULL,
     station_uid text NOT NULL,
     digest text NOT NULL,
-    received_at timestamp with time zone NOT NULL
+    received_at timestamp with time zone NOT NULL,
+    refused_nodes text[] DEFAULT '{}'::text[] NOT NULL
 );
 
 COMMENT ON TABLE public.plant_claims_reports IS 'One row per station and process: the digest of the last plant-claims report that station sent for the process (v143; keyed by station and process since v186). Each station is quoted its own rows on its heartbeat ack, so two stations reporting one process each stop re-sending; the mirror (process_styles, style_claims) holds the last writer''s report. Two rows for one process are the reported-by-both flag on the Edges page. An empty report deletes every row of its process, with the mirror.';
+
+COMMENT ON COLUMN public.plant_claims_reports.refused_nodes IS 'The nodes of this report Core did not mirror (v204): each a physical node another station held by a claim or a position when the report arrived, which this station did not hold already. Its claims naming one (own or paired) and its position there were left out; the rest was mirrored. Empty when nothing was refused. A replace that frees one of them empties this row''s digest, so the station sends the report again.';
 
 CREATE TABLE public.plant_confidence_daily (
     day date NOT NULL,
@@ -1694,6 +1741,123 @@ CREATE SEQUENCE public.sourceability_events_id_seq
 
 ALTER SEQUENCE public.sourceability_events_id_seq OWNED BY public.sourceability_events.id;
 
+CREATE TABLE public.station_log (
+    station_uid text NOT NULL,
+    era bigint NOT NULL,
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    body jsonb NOT NULL,
+    applied_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.station_log IS 'Each station''s Edge log as Core holds it (v199): one row per log row the station shipped, keyed by its station, era and id, as the Edge wrote it (kind: a reading, a draw, a cart word told, a seat change, a RELEASE, a count, a start and the other kinds the Edge log writes; body: the row). Applied a page at a time, in id order, above the station''s applied row (station_log_applied).';
+
+CREATE TABLE public.station_log_applied (
+    station_uid text NOT NULL,
+    era bigint DEFAULT 0 NOT NULL,
+    applied_id bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    acks bigint DEFAULT 0 NOT NULL
+);
+
+COMMENT ON TABLE public.station_log_applied IS 'Each station''s log era and the highest row Core has applied from it (v199); 0 and 0 for a station that has shipped nothing. A move takes the row FOR SHARE before it writes a bin and records era and applied_id on its placement; a page apply takes it FOR UPDATE first, so a page is judged with every placement that committed before it.';
+
+CREATE TABLE public.station_log_corrections (
+    id bigint NOT NULL,
+    station_uid text NOT NULL,
+    seat bigint,
+    node text NOT NULL,
+    kind text NOT NULL,
+    cart bigint DEFAULT 0 NOT NULL,
+    count integer,
+    as_of_era bigint NOT NULL,
+    as_of bigint NOT NULL,
+    cause text NOT NULL,
+    state text NOT NULL,
+    made_at timestamp with time zone DEFAULT now() NOT NULL,
+    seat_cart bigint DEFAULT 0 NOT NULL,
+    sent_at timestamp with time zone
+);
+
+COMMENT ON TABLE public.station_log_corrections IS 'Each correction Core built for a station''s seat (v203, v205): the cart at the seat (kind seat, 0 for none; one row per disagreement, its as_of the last draw''s row) or that cart''s count (kind count) as of the station''s row as_of, why, and its state: held (to be sent; sent_at once sent) or listed (never sent: the station has more than one live seat on the node).';
+
+COMMENT ON COLUMN public.station_log_corrections.made_at IS 'When Core made the row or last moved it in place (v205): the age the 90-day purge reads, so an open disagreement is kept while its draws go on.';
+
+COMMENT ON COLUMN public.station_log_corrections.seat_cart IS 'The cart the station''s seat held on a seat correction''s draws, where Core holds cart (v205); 0 for none, and on a count correction. A later draw at the seat with the same two carts, and no draw standing there or person''s count there since the row''s last row, moves this row instead of making one.';
+
+COMMENT ON COLUMN public.station_log_corrections.sent_at IS 'When the sender marked the correction sent (v205); NULL while it is to be sent. Moving the row in place leaves it, so a correction is sent once.';
+
+CREATE SEQUENCE public.station_log_corrections_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.station_log_corrections_id_seq OWNED BY public.station_log_corrections.id;
+
+CREATE TABLE public.station_log_eras (
+    station_uid text NOT NULL,
+    era bigint NOT NULL,
+    closed_before bigint,
+    closed_at timestamp with time zone DEFAULT now() NOT NULL,
+    applied_id bigint DEFAULT 0 NOT NULL,
+    next_era bigint,
+    declared_through bigint
+);
+
+COMMENT ON TABLE public.station_log_eras IS 'Each live era of a station''s log Core has left (v200, v201, v210): closed (closed_before, when the Edge''s file went back: Core''s rows from it on stay in the era and count as Core counted them; next_era, the era the close moved the station into, where the Edge re-keys its rows; declared_through, the highest bin_declarations id at the close; both NULL for a close before v210), or open (closed_before NULL: Core took a higher era the Edge named, or holds the era an Edge writes in below Core''s, and takes pages there); applied_id, the highest row Core has applied in the era. A closed era is named on the heartbeat ack to an Edge still writing in it, an open one on every ack (LogAnswer.Eras).';
+
+CREATE TABLE public.station_log_exceptions (
+    station_uid text NOT NULL,
+    era bigint NOT NULL,
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    raw bytea NOT NULL,
+    reason text NOT NULL,
+    set_aside_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.station_log_exceptions IS 'The rows of a station''s log page that Core could not store in station_log (v200): one per row, keyed by its station, era and place in the page, with the kind it named ('''' when unreadable), the bytes received (raw) and the reason. The page''s other rows apply, and its applied row counts these.';
+
+CREATE TABLE public.station_log_first_since_close (
+    station_uid text NOT NULL,
+    era bigint NOT NULL,
+    id bigint NOT NULL,
+    marked_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.station_log_first_since_close IS 'The rows of a station''s log the page apply judged a counter''s first counted reading since the station''s era closed, and that reading''s draws (v210): a reading in a close''s next era caught up from a start (catch_up "start") with no earlier reading of its counter (its point, or its station counter) in that era, and the draws after it in the era with no other reading between. Their draws are flagged (m6_row 9) and count nothing, and the readers of the rows that count leave them out. Kept with no purge: a row per counter and seat per restore.';
+
+CREATE TABLE public.station_log_verdicts (
+    station_uid text NOT NULL,
+    era bigint NOT NULL,
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    seat bigint,
+    node text,
+    m6_row smallint,
+    verdict text NOT NULL,
+    cart bigint,
+    parts integer DEFAULT 0 NOT NULL,
+    stay_seq bigint,
+    told bigint,
+    catch_up boolean DEFAULT false NOT NULL,
+    rule_agrees boolean,
+    correct_to bigint,
+    reason text DEFAULT ''::text NOT NULL,
+    lift_seq bigint,
+    lift_applied bigint,
+    ack_mark bigint,
+    decided_at timestamp with time zone DEFAULT now() NOT NULL,
+    settled_at timestamp with time zone,
+    core_count integer
+);
+
+COMMENT ON TABLE public.station_log_verdicts IS 'Each row of a station''s log that moves or may move a cart, judged once by its key (v203, v210): a draw by the table of whose parts (m6_row 0 to 8, or 9 for the first count of its counter since the station''s era closed, flagged with its parts kept; NULL for a row the fold reads unjudged, a capture), its verdict (stands, charged_to, waits, flagged), the cart it moves and by how many parts (signed, as the cart''s count moves), the stamp of the placement that began that cart''s stay, the seat''s told stamp, whether the rule re-run agrees with the Edge''s outcome, row 4''s cart for the seat, and a waiting row''s lift and ack mark.';
+
+COMMENT ON COLUMN public.station_log_verdicts.core_count IS 'The cart''s count at Core after this row, where the page apply counted the row (v207): a draw above the station''s cutover row, or from its log start with none; NULL where Core did not count it from the log.';
+
 CREATE TABLE public.style_claims (
     process_id text NOT NULL,
     style_id text NOT NULL,
@@ -1788,6 +1952,8 @@ ALTER TABLE ONLY public.admin_users ALTER COLUMN id SET DEFAULT nextval('public.
 
 ALTER TABLE ONLY public.audit_log ALTER COLUMN id SET DEFAULT nextval('public.audit_log_id_seq'::regclass);
 
+ALTER TABLE ONLY public.bin_declarations ALTER COLUMN id SET DEFAULT nextval('public.bin_declarations_id_seq'::regclass);
+
 ALTER TABLE ONLY public.bin_loaders ALTER COLUMN id SET DEFAULT nextval('public.bin_loaders_id_seq'::regclass);
 
 ALTER TABLE ONLY public.bin_types ALTER COLUMN id SET DEFAULT nextval('public.bin_types_id_seq'::regclass);
@@ -1799,8 +1965,6 @@ ALTER TABLE ONLY public.bin_uop_ledger ALTER COLUMN id SET DEFAULT nextval('publ
 ALTER TABLE ONLY public.bins ALTER COLUMN id SET DEFAULT nextval('public.bins_id_seq'::regclass);
 
 ALTER TABLE ONLY public.carrier_families ALTER COLUMN id SET DEFAULT nextval('public.carrier_families_id_seq'::regclass);
-
-ALTER TABLE ONLY public.cell_part_events ALTER COLUMN id SET DEFAULT nextval('public.cell_part_events_id_seq'::regclass);
 
 ALTER TABLE ONLY public.cms_postings ALTER COLUMN id SET DEFAULT nextval('public.cms_postings_id_seq'::regclass);
 
@@ -1869,6 +2033,8 @@ ALTER TABLE ONLY public.scene_points ALTER COLUMN id SET DEFAULT nextval('public
 ALTER TABLE ONLY public.scene_reflectors ALTER COLUMN id SET DEFAULT nextval('public.scene_reflectors_id_seq'::regclass);
 
 ALTER TABLE ONLY public.sourceability_events ALTER COLUMN id SET DEFAULT nextval('public.sourceability_events_id_seq'::regclass);
+
+ALTER TABLE ONLY public.station_log_corrections ALTER COLUMN id SET DEFAULT nextval('public.station_log_corrections_id_seq'::regclass);
 
 ALTER TABLE ONLY public.supply_refusals ALTER COLUMN id SET DEFAULT nextval('public.supply_refusals_id_seq'::regclass);
 
@@ -2081,10 +2247,30 @@ INSERT INTO public.schema_migrations VALUES (195, now());
 INSERT INTO public.schema_migrations VALUES (196, now());
 INSERT INTO public.schema_migrations VALUES (197, now());
 INSERT INTO public.schema_migrations VALUES (198, now());
+INSERT INTO public.schema_migrations VALUES (199, now());
+INSERT INTO public.schema_migrations VALUES (200, now());
+INSERT INTO public.schema_migrations VALUES (201, now());
+INSERT INTO public.schema_migrations VALUES (202, now());
+INSERT INTO public.schema_migrations VALUES (203, now());
+INSERT INTO public.schema_migrations VALUES (204, now());
+INSERT INTO public.schema_migrations VALUES (205, now());
+INSERT INTO public.schema_migrations VALUES (206, now());
+INSERT INTO public.schema_migrations VALUES (207, now());
+INSERT INTO public.schema_migrations VALUES (208, now());
+INSERT INTO public.schema_migrations VALUES (209, now());
+INSERT INTO public.schema_migrations VALUES (210, now());
+INSERT INTO public.schema_migrations VALUES (211, now());
+INSERT INTO public.schema_migrations VALUES (212, now());
+INSERT INTO public.schema_migrations VALUES (213, now());
+INSERT INTO public.schema_migrations VALUES (214, now());
+INSERT INTO public.schema_migrations VALUES (215, now());
+INSERT INTO public.schema_migrations VALUES (216, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.audit_log_id_seq', 1, false);
+
+SELECT pg_catalog.setval('public.bin_declarations_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.bin_loaders_id_seq', 1, false);
 
@@ -2099,8 +2285,6 @@ SELECT pg_catalog.setval('public.bin_uop_ledger_id_seq', 1, false);
 SELECT pg_catalog.setval('public.bins_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.carrier_families_id_seq', 1, false);
-
-SELECT pg_catalog.setval('public.cell_part_events_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.cms_postings_id_seq', 1, false);
 
@@ -2170,6 +2354,8 @@ SELECT pg_catalog.setval('public.scene_reflectors_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.sourceability_events_id_seq', 1, false);
 
+SELECT pg_catalog.setval('public.station_log_corrections_id_seq', 1, false);
+
 SELECT pg_catalog.setval('public.supply_refusals_id_seq', 1, false);
 
 SELECT pg_catalog.setval('public.test_commands_id_seq', 1, false);
@@ -2188,6 +2374,9 @@ ALTER TABLE ONLY public.area_confidence_daily
 ALTER TABLE ONLY public.audit_log
     ADD CONSTRAINT audit_log_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.bin_declarations
+    ADD CONSTRAINT bin_declarations_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.bin_loader_homes
     ADD CONSTRAINT bin_loader_homes_position_node_id_key UNIQUE (position_node_id);
 
@@ -2200,6 +2389,9 @@ ALTER TABLE ONLY public.bin_loader_quotas
 ALTER TABLE ONLY public.bin_loaders
     ADD CONSTRAINT bin_loaders_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.bin_placements
+    ADD CONSTRAINT bin_placements_pkey PRIMARY KEY (seq);
+
 ALTER TABLE ONLY public.bin_types
     ADD CONSTRAINT bin_types_bare_of_key UNIQUE (bare_of);
 
@@ -2208,9 +2400,6 @@ ALTER TABLE ONLY public.bin_types
 
 ALTER TABLE ONLY public.bin_types
     ADD CONSTRAINT bin_types_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.bin_uop_delta_daily
-    ADD CONSTRAINT bin_uop_delta_daily_pkey PRIMARY KEY (day, bin_id, epoch_seq, payload_code, reason, station_uid);
 
 ALTER TABLE ONLY public.bin_uop_exception
     ADD CONSTRAINT bin_uop_exception_pkey PRIMARY KEY (id);
@@ -2455,6 +2644,27 @@ ALTER TABLE ONLY public.schema_migrations
 ALTER TABLE ONLY public.sourceability_events
     ADD CONSTRAINT sourceability_events_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.station_log_applied
+    ADD CONSTRAINT station_log_applied_pkey PRIMARY KEY (station_uid);
+
+ALTER TABLE ONLY public.station_log_corrections
+    ADD CONSTRAINT station_log_corrections_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.station_log_eras
+    ADD CONSTRAINT station_log_eras_pkey PRIMARY KEY (station_uid, era);
+
+ALTER TABLE ONLY public.station_log_exceptions
+    ADD CONSTRAINT station_log_exceptions_pkey PRIMARY KEY (station_uid, era, id);
+
+ALTER TABLE ONLY public.station_log_first_since_close
+    ADD CONSTRAINT station_log_first_since_close_pkey PRIMARY KEY (station_uid, era, id);
+
+ALTER TABLE ONLY public.station_log
+    ADD CONSTRAINT station_log_pkey PRIMARY KEY (station_uid, era, id);
+
+ALTER TABLE ONLY public.station_log_verdicts
+    ADD CONSTRAINT station_log_verdicts_pkey PRIMARY KEY (station_uid, era, id);
+
 ALTER TABLE ONLY public.supply_refusals
     ADD CONSTRAINT supply_refusals_pkey PRIMARY KEY (id);
 
@@ -2470,7 +2680,15 @@ CREATE INDEX idx_area_confidence_daily_area ON public.area_confidence_daily USIN
 
 CREATE INDEX idx_audit_entity ON public.audit_log USING btree (entity_type, entity_id);
 
+CREATE INDEX idx_bin_declarations_bin ON public.bin_declarations USING btree (bin_id, id);
+
 CREATE INDEX idx_bin_loader_homes_loader ON public.bin_loader_homes USING btree (loader_id);
+
+CREATE INDEX idx_bin_placements_bin ON public.bin_placements USING btree (bin_id, seq);
+
+CREATE INDEX idx_bin_placements_from_node ON public.bin_placements USING btree (from_node_id, seq) WHERE (from_node_id IS NOT NULL);
+
+CREATE INDEX idx_bin_placements_to_node ON public.bin_placements USING btree (to_node_id, seq) WHERE (to_node_id IS NOT NULL);
 
 CREATE INDEX idx_bin_types_family ON public.bin_types USING btree (family_id);
 
@@ -2480,7 +2698,7 @@ CREATE INDEX idx_bin_uop_exception_occurred ON public.bin_uop_exception USING bt
 
 CREATE INDEX idx_bin_uop_exception_open ON public.bin_uop_exception USING btree (kind, occurred_at DESC) WHERE (recovered_at IS NULL);
 
-CREATE INDEX idx_bin_uop_ledger_bin_time ON public.bin_uop_ledger USING btree (bin_id, applied_at DESC);
+CREATE INDEX idx_bin_uop_ledger_bin_time_id ON public.bin_uop_ledger USING btree (bin_id, applied_at DESC, id DESC);
 
 CREATE INDEX idx_bin_uop_ledger_loader ON public.bin_uop_ledger USING btree (loader_id, applied_at) WHERE (loader_id IS NOT NULL);
 
@@ -2501,8 +2719,6 @@ CREATE INDEX idx_bins_status ON public.bins USING btree (status);
 CREATE INDEX idx_bins_type ON public.bins USING btree (bin_type_id);
 
 CREATE INDEX idx_bins_undeclared_carrier ON public.bins USING btree (id) WHERE (undeclared_carrier_at IS NOT NULL);
-
-CREATE INDEX idx_cell_part_events_station_uid_time ON ONLY public.cell_part_events USING btree (station_uid, recorded_at);
 
 CREATE INDEX idx_cms_postings_inflight ON public.cms_postings USING btree (id) WHERE (status = 'inflight'::text);
 
@@ -2634,6 +2850,34 @@ CREATE INDEX idx_sourceability_events_key_time ON public.sourceability_events US
 
 CREATE INDEX idx_sourceability_events_payload_time ON public.sourceability_events USING btree (missing_payload, observed_at DESC) WHERE (missing_payload <> ''::text);
 
+CREATE INDEX idx_station_log_applied_at ON public.station_log USING btree (applied_at);
+
+CREATE INDEX idx_station_log_core_link ON public.station_log USING btree (station_uid, era, id) WHERE (kind = ANY (ARRAY['core_heard'::text, 'core_not_heard'::text]));
+
+CREATE INDEX idx_station_log_corrections_due ON public.station_log_corrections USING btree (station_uid, id) WHERE ((sent_at IS NULL) AND (state = 'held'::text));
+
+CREATE INDEX idx_station_log_corrections_seat ON public.station_log_corrections USING btree (station_uid, node, seat, as_of_era, as_of) WHERE (kind = 'seat'::text);
+
+CREATE INDEX idx_station_log_cutover ON public.station_log USING btree (station_uid, era, id) WHERE (kind = 'cutover'::text);
+
+CREATE INDEX idx_station_log_draw_cart ON public.station_log USING btree (((body ->> 'cart'::text)), applied_at) WHERE (kind = 'draw'::text);
+
+CREATE INDEX idx_station_log_exceptions_set_aside_at ON public.station_log_exceptions USING btree (set_aside_at);
+
+CREATE INDEX idx_station_log_reading_at ON public.station_log USING btree (station_uid, ((body ->> 'at'::text))) WHERE (kind = 'reading'::text);
+
+CREATE INDEX idx_station_log_start ON public.station_log USING btree (station_uid, era, id) WHERE (kind = 'start'::text);
+
+CREATE INDEX idx_station_log_verdicts_cart ON public.station_log_verdicts USING btree (cart) WHERE (cart IS NOT NULL);
+
+CREATE INDEX idx_station_log_verdicts_cart_time ON public.station_log_verdicts USING btree (cart, decided_at DESC, era DESC, id DESC) WHERE (cart IS NOT NULL);
+
+CREATE INDEX idx_station_log_verdicts_catch_up ON public.station_log_verdicts USING btree (station_uid, era, id) WHERE (m6_row = 2);
+
+CREATE INDEX idx_station_log_verdicts_node ON public.station_log_verdicts USING btree (station_uid, kind, node, era, id);
+
+CREATE INDEX idx_station_log_verdicts_waits ON public.station_log_verdicts USING btree (station_uid) WHERE (verdict = 'waits'::text);
+
 CREATE INDEX idx_style_claims_payload ON public.style_claims USING btree (payload_code);
 
 CREATE INDEX idx_style_claims_process_style ON public.style_claims USING btree (process_id, style_id);
@@ -2654,7 +2898,7 @@ CREATE UNIQUE INDEX order_bins_drop ON public.order_bins USING btree (order_id, 
 
 CREATE UNIQUE INDEX order_bins_pick ON public.order_bins USING btree (order_id, pick_step);
 
-CREATE UNIQUE INDEX uq_cell_part_events_tick ON ONLY public.cell_part_events USING btree (station_uid, edge_snapshot_id, recorded_at);
+CREATE UNIQUE INDEX station_log_corrections_unsent_once ON public.station_log_corrections USING btree (station_uid, kind, node, cart, as_of_era, as_of) WHERE (sent_at IS NULL);
 
 CREATE UNIQUE INDEX uq_maintenance_calls_open ON public.maintenance_calls USING btree (vehicle_id) WHERE (released_at IS NULL);
 
@@ -2663,6 +2907,8 @@ CREATE UNIQUE INDEX uq_reservations_bin_active ON public.reservations USING btre
 CREATE UNIQUE INDEX uq_reservations_slot_active ON public.reservations USING btree (node_id) WHERE ((resource_kind = 'slot'::text) AND (state = ANY (ARRAY['pending'::text, 'confirmed'::text])));
 
 CREATE TRIGGER bin_types_family_of_one BEFORE INSERT ON public.bin_types FOR EACH ROW EXECUTE FUNCTION public.bin_types_family_of_one();
+
+CREATE CONSTRAINT TRIGGER nodes_lane_depth_unique AFTER INSERT OR UPDATE OF parent_id, depth, node_type_id ON public.nodes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.nodes_lane_depth_unique();
 
 ALTER TABLE ONLY public.bin_loader_homes
     ADD CONSTRAINT bin_loader_homes_loader_id_fkey FOREIGN KEY (loader_id) REFERENCES public.bin_loaders(id) ON DELETE CASCADE;
@@ -2693,9 +2939,6 @@ ALTER TABLE ONLY public.bin_types
 
 ALTER TABLE ONLY public.bins
     ADD CONSTRAINT bins_bin_type_id_fkey FOREIGN KEY (bin_type_id) REFERENCES public.bin_types(id);
-
-ALTER TABLE ONLY public.bins
-    ADD CONSTRAINT bins_lifted_from_node_id_fkey FOREIGN KEY (lifted_from_node_id) REFERENCES public.nodes(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.bins
     ADD CONSTRAINT bins_node_id_fkey FOREIGN KEY (node_id) REFERENCES public.nodes(id);

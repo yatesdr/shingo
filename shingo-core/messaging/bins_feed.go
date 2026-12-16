@@ -334,12 +334,13 @@ func (s *CoreDataService) HandleBinWatch(env *protocol.Envelope, list *protocol.
 
 // buildNodeBins is the FeedBins build for one Edge: known is false when Core
 // holds no list for it. The reads are one read snapshot (store.ReadSnapshot),
-// so the orders and the bins agree: a torn read can show a carrier inbound and
-// already occupied, never neither. Five statements whatever the list's length
-// (BEGIN, the names and the levelled groups' names, the orders inbound, the
-// bins at every place and window, COMMIT), a sixth when a group is watched (its
-// members); then, outside it, one per held partial (markHeldLines) and the
-// levelled groups' lines (groupLines).
+// so the orders, the bins and the stamps agree: a torn read can show a carrier
+// inbound and already occupied, never neither. Six statements whatever the
+// list's length (BEGIN, the names and the levelled groups' names, the orders
+// inbound, the bins at every place and window, the places' latest placements,
+// COMMIT), a seventh when a group is watched (its members); then, outside it,
+// one per held partial (markHeldLines) and the levelled groups' lines
+// (groupLines).
 // PIN: TestBuildNodeBins_FiveStatementsWhateverTheListLength, TestBuildNodeBins_AWatchedGroupsMembers,
 // TestBuildNodeBins_ALevelledGroupsLine
 func (s *CoreDataService) buildNodeBins(station string) (snap *protocol.NodeBinsSnapshot, known bool, err error) {
@@ -384,9 +385,9 @@ func (s *CoreDataService) rowsFor(names []string, groups []watchGroup) (watchRea
 // NodeBinsRows is Core's current rows for names, as a bins snapshot carries
 // them (one per name in the given order, a group's members after it), for a
 // write door to answer its refusal with: the Edge writes them into its copy
-// before it shows the sentence. Five statements for names with no group among
-// them (BEGIN, the names, the orders inbound, the bins, COMMIT), a sixth when
-// one is a group, and one per held partial.
+// before it shows the sentence. Six statements for names with no group among
+// them (BEGIN, the names, the orders inbound, the bins, the latest placements,
+// COMMIT), a seventh when one is a group, and one per held partial.
 // PIN: TestNodeBinsRows_TheSnapshotRowsInFiveStatements
 func (s *CoreDataService) NodeBinsRows(names []string) ([]protocol.NodeBinsRow, error) {
 	_, rows, err := s.rowsFor(names, nil)
@@ -400,15 +401,18 @@ type watchRead struct {
 	resolved map[string]*nodes.Node
 	// members is each watched group's non-synthetic children, by name.
 	members map[int64][]*nodes.Node
-	// atNode is the bins at each node read, highest id first.
+	// atNode is the bins at each node read, resident first (bins.ResidentFirstSQL).
 	atNode map[int64][]*bins.Bin
 	// inbound is the orders the dropoff gate counts as on their way to each
 	// place, in order id order.
 	inbound map[int64][]protocol.NodeBinsInbound
+	// stamps is each place's latest placement stamp but an upgrade's or a
+	// claim's (store.NodesPlacedSeq), absent for none.
+	stamps map[int64]int64
 }
 
-// readWatch is the build's reads, orders before bins, through q (the build's
-// read snapshot).
+// readWatch is the build's reads, orders before bins, then the places' latest
+// placements, through q (the build's read snapshot).
 func readWatch(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, names []string, groups []watchGroup) (watchRead, error) {
@@ -438,6 +442,9 @@ func readWatch(q interface {
 		if b.NodeID != nil {
 			r.atNode[*b.NodeID] = append(r.atNode[*b.NodeID], b)
 		}
+	}
+	if r.stamps, err = store.NodesPlacedSeq(q, binsReadIDs(places, nil)); err != nil {
+		return r, fmt.Errorf("bins: read watched places' latest placements: %w", err)
 	}
 	return r, nil
 }
@@ -500,8 +507,8 @@ func sortedNames(m map[string]int64) []string {
 	return out
 }
 
-// first is the resident bin at each node read: the highest id there, as the
-// HTTP answer takes it.
+// first is the resident bin at each node read (bins.ResidentFirstSQL, which
+// Reseat also reads), as the HTTP answer takes it.
 func (r watchRead) first() map[int64]*bins.Bin {
 	first := make(map[int64]*bins.Bin, len(r.atNode))
 	for id, at := range r.atNode {
@@ -561,8 +568,9 @@ func (r watchRead) rows(names []string) []protocol.NodeBinsRow {
 }
 
 // row is the row for node n under name: unknown for no node, a group row for a
-// group (its bins counted, its resident left out), else the resident bin's.
-// Members are the caller's: only a watched group is expanded.
+// group (its bins counted, its resident left out), else the resident bin's
+// with the node's latest placement stamp. Members are the caller's: only a
+// watched group is expanded.
 func (r watchRead) row(name string, n *nodes.Node) protocol.NodeBinsRow {
 	if n == nil {
 		return protocol.NodeBinsRow{Node: name, State: protocol.BinsStateUnknown}
@@ -579,6 +587,9 @@ func (r watchRead) row(name string, n *nodes.Node) protocol.NodeBinsRow {
 	}
 	row.Bins = len(at)
 	row.Inbound = r.inbound[n.ID]
+	if !isNodeGroup(n) {
+		row.PlacedSeq = r.stamps[n.ID]
+	}
 	return row
 }
 

@@ -54,7 +54,7 @@ func seedDirectChangeover(t *testing.T, db *store.DB) (processID, nodeID, toStyl
 
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
-	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &fromClaimID, 3000), "seed runtime on the from-claim")
+	testutil.MustNoErr(t, seatClaimCount(db, nodeID, &fromClaimID, 3000), "seed runtime on the from-claim")
 	return processID, nodeID, toStyleID, fromClaimID, toClaimID
 }
 
@@ -348,10 +348,9 @@ func TestSwitchNode_KeepsTheCountOfABoundCarrier(t *testing.T) {
 }
 
 // TestFallbackDelivered_RecordsTheCarrier: the fifth door. A Core-admin order
-// has no Edge row, so the delivery resolves its node by dot-name; the fallback
-// binds only for an older Core (no LandingSent), through the landing verb and
-// only a carrier with a count, so the identity is recorded by the landing verb,
-// source "landing". A straight-drop in a changeover with no identity record
+// has no Edge row, so the delivery resolves its node by dot-name and only
+// checks it (handleFallbackDelivered); the landing binds the carrier, so the
+// identity is recorded by the landing verb, source "landing". A straight-drop in a changeover with no identity record
 // was the incident's mechanism.
 func TestFallbackDelivered_RecordsTheCarrier(t *testing.T) {
 	t.Parallel()

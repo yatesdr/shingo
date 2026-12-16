@@ -98,7 +98,12 @@ func TestFences_F1_OutsiderPullExcluded(t *testing.T) {
 	grpID, btID := fenceGroup(t, db, "F1-GRP", "F1-45x58", 0, 2, true, "F1-PRESS")
 
 	inside := landAt(t, db, btID, firstChild(t, db, grpID).ID, "F1-INSIDE")
-	far := &nodes.Node{Name: "F1-FAR", Enabled: true}
+	// A flat position of a plain group, at depth 1 as the inside one is: the two
+	// tie on depth and the bin id decides (a loose node, with no depth, would
+	// rank first).
+	elsewhere, err := db.CreateNodeGroup("F1-ELSEWHERE")
+	testutil.MustNoErr(t, err, "plain group")
+	far := &nodes.Node{Name: "F1-FAR", Enabled: true, ParentID: &elsewhere}
 	testutil.MustNoErr(t, db.CreateNode(far), "far node")
 	outside := landAt(t, db, btID, far.ID, "F1-OUTSIDE")
 

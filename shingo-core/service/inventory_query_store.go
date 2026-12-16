@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"shingocore/store"
-	"shingocore/store/audit"
 	"shingocore/store/inventory"
 	"shingocore/store/orders"
 	"shingocore/store/sourceability"
+	"shingocore/store/stationlog"
 )
 
 // InventoryQueryStore is the narrow DB surface InventoryService depends on.
@@ -30,21 +30,24 @@ type InventoryQueryStore interface {
 	// where the Edge's lineside report and Core's replica still disagree.
 	ListOpenReportDivergences() ([]store.OpenReportDivergence, error)
 
-	// ListHoldDropRuns and ListDeclaredFullStamps are the strict-pack lists: the
-	// Edge's dropped produce holds, as runs, and the stamps of a station's
-	// release declared full.
-	ListHoldDropRuns(since time.Time, gap time.Duration, limit int) ([]audit.HoldDropRun, error)
-	ListDeclaredFullStamps(since time.Time, limit int) ([]audit.DeclaredFullStamp, error)
-
 	// The /inventory page's reads (inventory_loop.go): the monitored
 	// bindings, the bins in the loop, the running claims, the lines' node
-	// rates, the live orders not yet delivered, and the calculator's inputs
-	// for every part at once.
+	// rates, the live orders not yet delivered, the parts the lines' seats
+	// logged with no cart, the bins' folded counts, the seats that disagree
+	// with Core, the parts drawn at those seats on another cart, the bins an
+	// era close touched that no person has counted since, the bins catch-ups
+	// left in doubt, and the calculator's inputs for every part at once.
 	LoopBindings(start, end time.Time) ([]inventory.Binding, error)
 	LoopBins(outOfLoop string) ([]inventory.LoopBin, error)
 	LoopClaims() ([]inventory.LoopClaim, error)
 	LoopNodeRates(rateWindow time.Duration) (sourceability.NodeRates, error)
 	LoopLiveOrders() ([]inventory.LiveOrder, error)
+	LoopNoCart(seats []stationlog.Seat) (map[string]int, error)
+	LoopFolds(carts []int64) (map[int64]stationlog.Folded, error)
+	LoopSeatDisagreements() ([]stationlog.SeatDisagreement, error)
+	LoopSeatParts() (map[int64]int, error)
+	LoopRestored() ([]stationlog.RestoredBin, error)
+	LoopCatchUps() ([]stationlog.CatchUpBin, error)
 	LeadTimesByPayload(r orders.LeadTimeRange) (map[string]orders.LeadTimeInputs, error)
 
 	// Raw SQL pass-through for the preflight / system-uop

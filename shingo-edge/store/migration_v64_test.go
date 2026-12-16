@@ -41,7 +41,9 @@ func v64Dump(t *testing.T, raw *sql.DB, table, where string) string {
 		}
 		testutil.MustNoErr(t, rows.Scan(ptrs...), "")
 		for i, v := range vals {
-			if cols[i] == "deleted_at" { // v64's own column, absent before
+			// v64's own column and v66's process_nodes.derived: absent from the
+			// fixture, which is written at v63.
+			if cols[i] == "deleted_at" || cols[i] == "derived" {
 				continue
 			}
 			fmt.Fprintf(&b, "%v|", v)
@@ -137,7 +139,7 @@ func TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves(t *testing.T) {
 	}
 	raw.Close()
 
-	db, err = Open(path)
+	db, err = openAt(path, 64)
 	testutil.MustNoErr(t, err, "v64 on the fixture")
 	defer db.Close()
 

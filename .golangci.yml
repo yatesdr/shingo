@@ -586,19 +586,6 @@ linters:
         text: "Function 'LocalizationBoardAt' has too many statements"
         linters:
           - funlen
-      # ApplyBinUOPDelta: pinnable
-      # Exit condition: TestApplyBinUOPDelta_* — the capture-reduction and
-      # clear-for-reuse cases.
-      - path: "shingo-core/uop/applier\\.go"
-        text: "Function 'ApplyBinUOPDelta' has too many statements"
-        linters:
-          - funlen
-      # apiReparentNode: pinnable
-      # Exit condition: TestApiReparentNode_NonForceBlocked and its siblings.
-      - path: "shingo-core/www/handlers_nodegroup\\.go"
-        text: "Function 'apiReparentNode' has too many statements"
-        linters:
-          - funlen
       # apiTestCommandSubmit: pinnable — NO PIN EXISTS YET, and writing one IS
       # the exit condition. This is an operator-facing submit path with no
       # characterization test; see LocalizationBoardAt above for why that blocks

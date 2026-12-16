@@ -10,25 +10,30 @@ import (
 // claims and positions of every process whose mirror names it, and the report
 // rows Core quotes it. It returns those processes, sorted.
 //
-// A process it clears loses every station's report row with its mirror, by
-// DeleteReport's rule: no row may go on quoting a digest the mirror no longer
-// holds, so another station that still has the process re-sends it. A process
-// another station reported last is that station's in the mirror and stays.
-// Four statements.
+// A process it clears loses every station's report row with its mirror
+// (DeleteReport's rule: no row quotes a digest the mirror no longer holds), so
+// a station that still has it re-sends it. One another station reported last
+// is that station's and stays. The nodes it frees ask a station refused there
+// to report again (resendRefused), under the mirror's lock. Six statements,
+// five when it freed none.
 func RemoveStation(tx *sql.Tx, station string) ([]string, error) {
+	if err := lockMirror(tx); err != nil {
+		return nil, fmt.Errorf("plantclaims remove %s: %w", station, err)
+	}
 	processes, err := deleteStyles(tx, station)
 	if err != nil {
 		return nil, fmt.Errorf("plantclaims remove %s: styles: %w", station, err)
 	}
-	if _, err := tx.Exec(`DELETE FROM style_claims WHERE process_id = ANY($1::text[])`, processes); err != nil {
-		return nil, fmt.Errorf("plantclaims remove %s: claims: %w", station, err)
-	}
-	if _, err := tx.Exec(`DELETE FROM process_positions WHERE process_id = ANY($1::text[])`, processes); err != nil {
-		return nil, fmt.Errorf("plantclaims remove %s: positions: %w", station, err)
+	freed, err := deleteNodesOf(tx, processes)
+	if err != nil {
+		return nil, fmt.Errorf("plantclaims remove %s: %w", station, err)
 	}
 	if _, err := tx.Exec(`DELETE FROM plant_claims_reports WHERE station_uid = $1 OR process_id = ANY($2::text[])`,
 		station, processes); err != nil {
 		return nil, fmt.Errorf("plantclaims remove %s: reports: %w", station, err)
+	}
+	if err := resendRefused(tx, freed); err != nil {
+		return nil, fmt.Errorf("plantclaims remove %s: %w", station, err)
 	}
 	return processes, nil
 }

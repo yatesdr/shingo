@@ -1,16 +1,15 @@
 ## + New style with no recipe: a typed name and CATID
-  1  GET /api/core-nodes
-  2  GET /api/payload-catalog
-  3  POST /api/styles
+  1  GET /api/payload-catalog
+  2  POST /api/styles
        {
          "name": "Style C",
          "description": "",
          "process_id": 1,
          "expected_catid": "CAT-C"
        }
-  4  GET /api/processes
-  5  GET /api/processes/1/composer?map_rev=map-r1
-  6  GET /api/processes/1/styles
-  7  POST /api/processes/1/flow/preview?steps=1
+  3  GET /api/processes
+  4  GET /api/processes/1/composer?map_rev=map-r1
+  5  GET /api/processes/1/styles
+  6  POST /api/processes/1/flow/preview?steps=1
        (the boot preview's body, as requests-open-process.txt pins it)
 -- sheet closed

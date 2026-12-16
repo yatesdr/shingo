@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"shingocore/store/stationlog"
 )
 
 // measurePull is [S.1] STATION PULL: each station's units drawn and made,
@@ -56,10 +58,12 @@ func (s stationPull) below() bool {
 	return expected-float64(s.units) > pullNoise*math.Sqrt(expected)
 }
 
-// stationPulls reads each station's units from the ledger, and the run's span
-// in plant time: from the first top-level order's creation to the last history
-// row. The ledger's own applied_at is the server's clock, which a sped-up sim
-// does not move, so it cannot give plant-hours.
+// stationPulls reads each station's units from the carts' strokes
+// (stationlog.CartRowsSQL), and the run's span in plant time: from the first
+// top-level order's creation to the last history row. The rows' own applied_at
+// is the server's clock, which a sped-up sim does not move, so it cannot give
+// plant-hours.
+// PIN: TestCartRows_TheSameRowsBeforeAndAfterTheFlip
 func stationPulls(db *sql.DB) ([]stationPull, float64, error) {
 	var first, last sql.NullTime
 	if err := db.QueryRow(`SELECT (SELECT MIN(created_at) FROM orders WHERE parent_order_id IS NULL),
@@ -72,8 +76,8 @@ func stationPulls(db *sql.DB) ([]stationPull, float64, error) {
 	hours := last.Time.Sub(first.Time).Hours()
 	rows, err := db.Query(`
 		SELECT n.name, CASE l.reason WHEN 'consume_tick' THEN 'consume' ELSE 'produce' END,
-		       SUM(ABS(l.after_uop - l.before_uop))
-		FROM bin_uop_ledger l JOIN nodes n ON n.id = l.node_id
+		       SUM(ABS(l.parts))
+		FROM (` + stationlog.CartRowsSQL() + `) l JOIN nodes n ON n.id = l.node_id
 		WHERE l.reason IN ('consume_tick', 'produce_tick') AND n.name <> '_TRANSIT'
 		GROUP BY 1, 2 ORDER BY 1, 2`)
 	if err != nil {

@@ -15,12 +15,12 @@ import (
 // a group, is the plain nodes standing in it, so a positions picker takes a
 // group as its nodes when picked (StationService.expandGroups at save).
 // SharedLoader marks a Core-owned loader's window or position, which several
-// processes may hold at once (SetNodes accepts it), so the checklist offers
-// it where it greys every other node another process holds. ClaimedBy
-// (NodeInfo's) is the other stations claiming the node, greyed the same way.
-// Group is a member's node group, so a picker for a role where Core picks
-// leaves members out (desktop-bodies.js legExclusion), by the map the leg
-// refusal reads (domain.CoreNodeKinds.GroupOf).
+// processes may hold at once (SetNodes accepts it), so the checklist offers it
+// where it greys every other node another process holds. ClaimedBy (NodeInfo's)
+// is the other stations claiming the node, greyed the same way; RefusedHolder,
+// the ones holding it where Core refused this station (processes-desktop.js
+// refusedHolder). Group is a member's node group: a picker for a role where Core
+// picks leaves members out (legExclusion), by domain.CoreNodeKinds.GroupOf.
 type coreNodeRow struct {
 	protocol.NodeInfo
 	Members      []string `json:"members,omitempty"`

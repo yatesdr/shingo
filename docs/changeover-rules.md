@@ -1,6 +1,6 @@
 # The changeover rules
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 What a changeover does at each line position of a process, for every swap type a line can be set to (1-Robot Swap,
 2-Robot Swap, Index Swap, Sequential A/B with a partner and without; a loader's manual swap has no changeover). The
@@ -165,9 +165,20 @@ orders, the in made at the out's release; a changeover chains them in one order,
 pair lifts the on-deck empty. Tests: `TestParkVectors_AreTheBuildersShapes`, `TestSwapWireGolden`,
 `TestChangeoverRules_Table`.
 
-**A tool change** is not a swap type: a marked position's swap is planned as its type's, and the tool change gives
-it its one leg in place of that trip (`applyToolingChangeover`). With rule 6 in, a marked position whose ordinary
-trip borrows a staging plans. Test: `TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows`.
+**A tool change** is not a swap type: it is a fact on a position, the leaving claim's mark, and the planner reads it
+before it asks the swap type (`planNodeActionIn`). A position the tool change clears and refills gets the tool
+change's one trip, built once (`planClearingAction`): take the old cart out to the leaving claim's outbound
+destination, lifted at START, then fetch the new cart, hold it for Tooling done and set it down (`toolChangeTrip`,
+its two parts `takeOut` and `bringAndHold`). At the parked side of a produce Sequential pair the take-out lifts the
+on-deck empty and the order names no part, as the swap's trip there does. Its swap type's trip is never built, so a
+marked position never needs that trip's fields; a carried-over part makes its round trip instead. The trip is refused for its own fields, naming
+the tool change: the leaving style's outbound destination, and the entering style's source where no staging or kept
+spot holds the new cart. A marked position the entering style leaves is a drop of the take-out alone, lifted at
+START. A position the entering style adds, or one a press torn down beside it holds, is planned by its situation and
+held as it is planned. Tests: `TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows`,
+`TestChangeoverRules_ToolChange_AMarkedPositionNeedsOnlyItsTripsFields`,
+`TestChangeoverRules_ToolChange_ItsTripIsRefusedForItsOwnFields`, `TestToolChange_TheFullActionAtStart`,
+`TestPlanNodeAction_Sequential_AMarkedParkedProduceLiftsAnEmpty`.
 
 Where its incoming carrier waits for Tooling done is one answer (`toolChangeHoldAt`, the owner's fifth answers):
 the staging spot picked for the position (the press's own node at its inbound staging, as before; a position an
@@ -179,8 +190,10 @@ plans it (owner, fifth answers, rule 2). Tests: `TestToolChange_ThePairedPositio
 `TestToolChange_NothingPickedWaitsAtTheSource`, `TestValidateNodeClaim_AToolChangeWithNoPickSaves`. A kept spare on the node a position
 holds on: the entering style's is its incoming bin, lifted and held there (decided as every leg decides a spare,
 `withSpots`); a leaving style's that the changeover sends back is carried out by that leg before its hold, and START
-orders no return for it; the keeper orders the next spare once the leg has moved the held one to the line. At the
-release no staging node holds two bins (the table's end column, `rulesHeldAtOnce`).
+orders no return for it; the keeper orders the next spare once the leg has moved the held one to the line. The
+table's end column (`rulesHeldAtOnce`) counts the Tooling done holds and kept spares standing on each staging node at
+that release and finds at most one. It does not count a carry-over's carts: on a two-position press a carry-over sets
+both positions' carts down at one staging node today.
 
 ## Reading the line
 
@@ -189,7 +202,8 @@ are decided, so each position is judged by its own seat.
 
 **Empty is add.** A Swap whose seat says its carrier has gone becomes an Add: a swap's legs lift before they set
 down, and a lift at an empty node holds its reserve at Core with no limit. One press position's tooling Evacuate is
-treated the same, and the tooling decorator holds the Add's carrier at staging until the tooling is done.
+treated the same, and the tool change holds the Add's carrier at staging until the tooling is done
+(`toolingAt.holdIncoming`).
 
 **Already the new part is done.** A Swap or Add whose node already holds the entering style's part is planned
 Unchanged and AlreadyDone, so a changeover planned again after a cancel does not swap again a node the first attempt

@@ -52,7 +52,7 @@ func TestBoot_RearmsReleasedOpenOrders(t *testing.T) {
 		})
 		testutil.MustNoErr(t, db.UpdateOrderVendor(o.ID, c.vid, "WAITING", ""), "vendor")
 		if c.waitIndex != 0 {
-			testutil.MustNoErr(t, db.UpdateOrderWaitIndex(o.ID, c.waitIndex), "wait_index")
+			testutil.MustNoErr(t, db.UpdateOrderWaitIndex(o.ID, 0, c.waitIndex), "wait_index")
 		}
 	}
 	flt := &rearmingFleet{SimulatorBackend: simulator.New()}

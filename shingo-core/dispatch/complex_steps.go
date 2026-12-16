@@ -229,13 +229,15 @@ func mintVendorOrderID(orderID int64) string {
 
 // mintBlockID hand-authors a block ID unique within a vendor order:
 // "<vendorOrderID>-b<n>", and the advanced-load-sequence expansion suffixes
-// "-<k>" on the same base. Uniqueness is SEER's only contract on it (a
-// duplicate is rejected 50001), and Core's record of each block
+// "-<k>" on the same base. The vendor's HTTP API documents a repeated blockId
+// on setOrder or addBlocks as refused (code 50001, "already exist"), untested
+// against a plant's RDS; the fleet simulator refuses one too (PIN:
+// TestReleaseOrder_ARepeatedBlockIDIsRefused). Core's record of each block
 // (orders.block_actions) is keyed on it, so the id the fleet reports must be
-// the id Core sent. It must stay deterministic given (vendorOrderID, n): two
-// racing appends of one tail (the valve and the lane-gate evaluator) must
-// compute the same ids, so SEER's duplicate rejection catches the second
-// rather than the robot getting the tail twice. No uuid, timestamp or counter.
+// the id Core sent. Deterministic given (vendorOrderID, n), with no uuid,
+// timestamp or counter: a refused append cut again re-sends the same ids
+// (ClaimAppend's doc). Of two appends of one tail at once, Core turns the
+// second away at the wait's claim (waitClaim).
 func mintBlockID(vendorOrderID string, n int) string {
 	return fmt.Sprintf("%s-b%d", vendorOrderID, n)
 }
@@ -257,11 +259,10 @@ func stepsToBlocks(vendorOrderID string, steps []resolvedStep, names []string, b
 		expand = loadLegAt(steps)
 	}
 	for i, s := range steps {
-		if s.Action == protocol.ActionWait && s.Node == "" {
-			// Bare wait (no node) is a split point only — not an RDS block.
+		base, ok := blockNumber(s, i, blockOffset)
+		if !ok {
 			continue
 		}
-		base := blockOffset + i + 1
 		// Expand the load leg (first pickup) for a configured payload. All four
 		// blocks carry the SAME location (the source); only the binTask differs,
 		// matching the vendor's working same-location Postman order.
@@ -296,6 +297,17 @@ func stepsToBlocks(vendorOrderID string, steps []resolvedStep, names []string, b
 		})
 	}
 	return blocks
+}
+
+// blockNumber is the n the block of the step at i is minted from
+// (mintBlockID): its position past blockOffset, so an id never depends on what
+// the block sends. ok is false for a bare wait (no node), a split point only,
+// which sends no block.
+func blockNumber(s resolvedStep, i, blockOffset int) (n int, ok bool) {
+	if s.Action == protocol.ActionWait && s.Node == "" {
+		return 0, false
+	}
+	return blockOffset + i + 1, true
 }
 
 // loadLegAt is the step a load sequence expands: the first pickup in steps, -1
@@ -465,11 +477,14 @@ func anchorFor(step resolvedStep) string {
 }
 
 // heldNeedUnreachable asks whether a bin this order already holds can still be
-// got. It returns nil when the bin is reachable, or when the hold is not the
-// kind this applies to (a slot row, a stray whose node could not be resolved,
-// a bin outside any lane), else a BuriedError describing the dig that would
-// clear it. A read that fails returns an error and the caller keeps the hold:
-// the opposite would release a live reservation on a database hiccup.
+// got. It returns nil when the bin is in turn (reachable, or behind carts sent
+// orders are collecting: its robot waits its turn at the lane's spot), or when
+// the hold is not the kind this applies to (a slot row, a stray whose node
+// could not be resolved, a bin outside any lane), else a BuriedError
+// describing the dig that would clear it. A read that fails returns an error
+// and the caller keeps the hold: the opposite would release a live reservation
+// on a database hiccup.
+// PIN: TestComplexBurst_TwoOffBringsFromOneLane_BothSentInCartOrder (engine)
 func (d *Dispatcher) heldNeedUnreachable(hb *heldReservation) (*BuriedError, error) {
 	if hb.kind == reservations.KindSlot || hb.binID == 0 || hb.nodeID == 0 {
 		return nil, nil
@@ -481,11 +496,11 @@ func (d *Dispatcher) heldNeedUnreachable(hb *heldReservation) (*BuriedError, err
 	if lane == nil {
 		return nil, nil // not in a lane: nothing can be in front of it
 	}
-	blockers, err := findBuriedBlockers(d.db, hb.nodeID)
+	inTurn, err := d.db.IsSlotInTurn(hb.nodeID)
 	if err != nil {
-		return nil, fmt.Errorf("blockers in front of held bin %d: %w", hb.binID, err)
+		return nil, fmt.Errorf("is held bin %d in turn: %w", hb.binID, err)
 	}
-	if len(blockers) == 0 {
+	if inTurn {
 		return nil, nil
 	}
 	bin, err := d.db.GetBin(hb.binID)

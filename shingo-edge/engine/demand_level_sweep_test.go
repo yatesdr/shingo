@@ -413,3 +413,26 @@ func TestLevelSweep_DepartedLegDoesNotHoldTheCellShut(t *testing.T) {
 			"asks for it without an operator", got)
 	}
 }
+
+// TestLevelSweep_ASeatMadeAtCoresFullCartMintsNothing: a claim save makes a
+// seat where Core holds a full cart, and the bins copy says so; the seat
+// repair asked behind the claims report (ClaimsSent) binds the cart, with no
+// heartbeat ack between, so the level sweep reads the cart's 40 against a
+// level of 10 and asks for nothing.
+//
+// Scar: on the sim the seat read empty until two heartbeats had confirmed the
+// difference, and the sweep ordered a swap for the full cart in between.
+func TestLevelSweep_ASeatMadeAtCoresFullCartMintsNothing(t *testing.T) {
+	t.Parallel()
+	const cart, stamp = int64(9471), int64(5730)
+	eng := seatRepairEngine(t, protocol.AskSeatRepair)
+	bridgeCore(t, eng, headOccupancyStub(t, true).URL)
+	seatMadeByAClaim(t, eng, "SMS")
+	holdActableBins(t, eng, stampedRow("SMS-NODE", cart, 2, stamp))
+	answerSeatRepairs(t, eng, stampedCartAt("SMS-NODE", cart, 2, 40, "PART-SMS", stamp), false)
+	eng.sweepCellLevels()
+	if n := countOrders(t, eng.db); n != 0 {
+		t.Errorf("the level sweep after a seat was made where Core holds bin %d at 40 minted %d order(s), want "+
+			"none: the seat holds the cart, above its level of 10", cart, n)
+	}
+}

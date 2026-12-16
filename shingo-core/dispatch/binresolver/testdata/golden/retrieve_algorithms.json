@@ -101,6 +101,47 @@
     "result_node": "acc"
   },
   {
+    "name": "one_lane_older_behind_accessible",
+    "algorithm": "FIFO",
+    "payload": "P1",
+    "result_bin_id": 7001,
+    "result_node": "acc"
+  },
+  {
+    "name": "one_lane_older_behind_accessible",
+    "algorithm": "COST",
+    "payload": "P1",
+    "result_bin_id": 7001,
+    "result_node": "acc"
+  },
+  {
+    "name": "one_lane_older_behind_accessible",
+    "algorithm": "FAVL",
+    "payload": "P1",
+    "result_bin_id": 7001,
+    "result_node": "acc"
+  },
+  {
+    "name": "one_lane_accessible_mismatch",
+    "algorithm": "FIFO",
+    "payload": "P1",
+    "buried_bin_id": 8002,
+    "buried_lane": 80
+  },
+  {
+    "name": "one_lane_accessible_mismatch",
+    "algorithm": "COST",
+    "payload": "P1",
+    "buried_bin_id": 8002,
+    "buried_lane": 80
+  },
+  {
+    "name": "one_lane_accessible_mismatch",
+    "algorithm": "FAVL",
+    "payload": "P1",
+    "error": "no bin of requested payload in node group GRP8"
+  },
+  {
     "name": "locked_lane_buried_bin",
     "algorithm": "FIFO",
     "payload": "P1",

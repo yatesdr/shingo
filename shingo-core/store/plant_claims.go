@@ -17,7 +17,7 @@ func (db *DB) ReplacePlantClaims(processID string, styles []plantclaims.StyleRow
 
 // ReplacePlantClaimsFromStation is ReplacePlantClaims recording the publishing
 // station and the report's positions; it returns the station the mirror named
-// before and whether the claimed nodes moved (see
+// before, whether the claimed nodes moved and the nodes it refused (see
 // plantclaims.ReplaceProcessFromStation).
 func (db *DB) ReplacePlantClaimsFromStation(processID, stationID string, styles []plantclaims.StyleRow, claims []plantclaims.ClaimRow, positions []string, staleGuardConfigGen int64) (plantclaims.Replaced, error) {
 	return plantclaims.ReplaceProcessFromStation(db.DB, processID, stationID, styles, claims, positions, staleGuardConfigGen)
@@ -59,10 +59,11 @@ func (db *DB) ProcessesByNode() (map[string][]string, error) {
 	return plantclaims.ProcessesByNode(db.DB)
 }
 
-// RecordPlantClaimsReport writes one station's report row for a process. See
-// plantclaims.RecordReport.
-func (db *DB) RecordPlantClaimsReport(processID, stationUID, digest string, at time.Time) error {
-	return plantclaims.RecordReport(db.DB, processID, stationUID, digest, at)
+// RecordPlantClaimsReport writes one station's report row for a process, with
+// the nodes its replace refused, and returns whether the row it replaced was
+// refused. See plantclaims.RecordReport.
+func (db *DB) RecordPlantClaimsReport(processID, stationUID, digest string, refused []string, at time.Time) (bool, error) {
+	return plantclaims.RecordReport(db.DB, processID, stationUID, digest, refused, at)
 }
 
 // DeletePlantClaimsReport removes every station's report row for a process and
@@ -84,10 +85,16 @@ func (db *DB) SharedPlantClaimsReports(stationUID string) (map[string][]string, 
 	return plantclaims.SharedReports(db.DB, stationUID)
 }
 
-// SharedClaimedNodes lists the physical nodes a station shares with another
-// where one side is a claim. See plantclaims.SharedNodes.
+// SharedClaimedNodes lists the physical nodes a station shares with another,
+// by a claim or a position. See plantclaims.SharedNodes.
 func (db *DB) SharedClaimedNodes(stationUID string) ([]plantclaims.SharedNode, error) {
 	return plantclaims.SharedNodes(db.DB, stationUID)
+}
+
+// RefusedPlantClaimNodes maps each node a station's reports were refused at to
+// the stations holding it now, by uid. See plantclaims.RefusedNodes.
+func (db *DB) RefusedPlantClaimNodes(stationUID string) (map[string][]string, error) {
+	return plantclaims.RefusedNodes(db.DB, stationUID)
 }
 
 // NodesClaimedElsewhere maps each physical node other stations claim to those

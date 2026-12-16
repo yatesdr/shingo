@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -15,6 +17,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/reservations"
 )
 
 // gateEntryIndexFor derives the lane-entry step index the way the candidate walk
@@ -117,18 +120,17 @@ func candidateFor(t *testing.T, db *store.DB, o *orders.Order, entryIndex int) g
 }
 
 // releaseGatedStore is a direct release of one gate-staged store, the way the
-// group pass makes it (releaseStoreCandidate). lane is the lane the order waits
-// for; it is not asked for its admission (the caller stands in for an admitting
-// classifier). It returns the lane the append left the order waiting at,
-// ErrAppendNotOwed when the append was no longer owed, and an error naming the
-// cause when the order was not released.
+// group pass makes it (releaseStoreCandidate), the lane's admission asked as
+// the pass asks it. lane is the lane the order waits for. It returns the lane
+// the append left the order waiting at, ErrAppendNotOwed when the append was no
+// longer owed, and an error naming the cause when the order was not released.
 func releaseGatedStore(d *Dispatcher, db *store.DB, order *orders.Order, lane *nodes.Node, c gateCandidate) (int64, error) {
 	c.lane = lane
 	group, err := db.GetNode(*lane.ParentID)
 	if err != nil || group == nil {
 		return 0, fmt.Errorf("group of lane %s: %v", lane.Name, err)
 	}
-	in, next, _ := d.releaseStoreCandidate(c, group, nil, nil, lane.ID, nil, "test release")
+	in, next, why := d.releaseStoreCandidate(c, group, nil, nil, nil, "test release")
 	if in {
 		return next, nil
 	}
@@ -139,7 +141,7 @@ func releaseGatedStore(d *Dispatcher, db *store.DB, order *orders.Order, lane *n
 	if !IsGateStaged(after) {
 		return 0, ErrAppendNotOwed
 	}
-	return 0, fmt.Errorf("order %d not released: %s", order.ID, after.QueueCause)
+	return 0, fmt.Errorf("order %d not released: %s (%v)", order.ID, after.QueueCause, why)
 }
 
 // markStaged puts a dispatched gated order into `staged`, the status the poller
@@ -296,6 +298,11 @@ func TestGateRelease_StaleCopyCannotDoubleAppend(t *testing.T) {
 	if _, err := db.Exec(`UPDATE orders SET wait_index=0, status='staged' WHERE id=$1`, staged.ID); err != nil {
 		t.Fatalf("rewind to staged: %v", err)
 	}
+	// The rewind stands for a tail the fleet never got, so the passes run against
+	// a fleet that holds none of it: the first backend took the valve's append and
+	// refuses a repeat of its blocks, as a real fleet does.
+	backend = testdb.NewSuccessBackend()
+	d, _ = newTestDispatcher(t, db, backend)
 	stale, err := db.GetOrder(staged.ID)
 	testutil.MustNoErr(t, err, "reload")
 	if !IsGateStaged(stale) {
@@ -841,5 +848,115 @@ func TestGateRelease_SwapBlocksKeepPressAsFinalDropoff(t *testing.T) {
 	if blocks[0].Location == blocks[2].Location {
 		t.Errorf("both dropoff blocks name %s — two JackUnload blocks at one node is the clobber signature",
 			blocks[0].Location)
+	}
+}
+
+// confirmDropoffSlot hard-claims a storage slot for an order the test has
+// already dispatched. No product path calls it: a pre-dispatch order confirms
+// its slot in its hand (acquireHand), the gate release's drop in
+// ConfirmReleaseDrop, and a release's re-point by contents reserves and claims
+// its own (repointAtRelease). Owner-idempotent: a slot this order already
+// claims is confirmed in place (ConfirmSlotReservation); otherwise
+// ConfirmSlotClaim runs the reservation-guarded hard claim (claim and confirm
+// in one transaction, with the NOT EXISTS bins seatbelt).
+func (d *Dispatcher) confirmDropoffSlot(order *orders.Order, destNode *nodes.Node) error {
+	if destNode.ClaimedBy != nil && *destNode.ClaimedBy == order.ID {
+		return d.db.ConfirmSlotReservation(destNode.ID, order.ID)
+	}
+	return d.db.ConfirmSlotClaim(destNode.ID, order.ID, nil)
+}
+
+// TestValve_ACreateIsRankedWithTheGroupsWaiters: a store created into a group
+// whose lane has room is released at create only in its turn. An older store
+// already waits at the group's mark, its lane freed without an event that ran
+// the pass; the create's valve runs the group's pass, so the older store goes
+// in first and the new one waits behind it. Released at create outside the
+// ranking, the newcomer took the lane ahead of the store that had waited.
+func TestValve_ACreateIsRankedWithTheGroupsWaiters(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+	wall, _, w, _, _ := clearLaneFixture(t, db, "VRANK")
+	line := lineNode(t, db, "VRANK-LINE")
+	only := onlyItsLaneTakes(t, db, wall)
+
+	occupant := c2cOccupy(t, db, "vrank-in", wall, lineNode(t, db, "VRANK-AWAY"))
+	older := stageGatedStore(t, db, d, line, w[0], only)
+	if !IsGateStaged(older) {
+		t.Fatalf("fixture: the older store must wait behind the robot in the lane (wait_index=%d)", older.WaitIndex)
+	}
+	markStaged(t, db, older.ID)
+	// The robot leaves with no event: nothing has run the group's pass since.
+	testutil.MustNoErr(t, reservations.ReleaseOccupancy(db.DB, occupant.ID, wall.ID), "the robot leaves the lane")
+
+	newer := stageGatedStore(t, db, d, line, w[0], only)
+
+	older, err := db.GetOrder(older.ID)
+	testutil.MustNoErr(t, err, "reload the older store")
+	if IsGateStaged(older) || !IsGateStaged(newer) {
+		t.Fatalf("after the create: the older store gate-staged=%v (cause %q), the new one gate-staged=%v; "+
+			"want the older one in and the new one waiting behind it", IsGateStaged(older), older.QueueCause,
+			IsGateStaged(newer))
+	}
+}
+
+// hrStoreBehindARobot is a store standing at its lane's mark while another
+// order's robot is inside the lane, with the occupant.
+func hrStoreBehindARobot(t *testing.T, db *store.DB, d *Dispatcher, prefix string) (wall *nodes.Node,
+	order, occupant *orders.Order) {
+	t.Helper()
+	wall, _, w, _, _ := clearLaneFixture(t, db, prefix)
+	only := onlyItsLaneTakes(t, db, wall)
+	occupant = c2cOccupy(t, db, strings.ToLower(prefix)+"-in", wall, lineNode(t, db, prefix+"-AWAY"))
+	order = stageGatedStore(t, db, d, lineNode(t, db, prefix+"-LINE"), w[0], only)
+	if !IsGateStaged(order) {
+		t.Fatalf("fixture: the store must wait behind the robot in the lane (wait_index=%d)", order.WaitIndex)
+	}
+	markStaged(t, db, order.ID)
+	return wall, order, occupant
+}
+
+// TestHardRelease_AtALaneWaitRunsTheGroupsPass: the engineer's release of a
+// store waiting behind a robot inside its lane runs the group's pass and reports
+// its answer. Held, the store stays at its mark with nothing booked, and the
+// engineer is told the lane's cause and the order inside. Once that robot has
+// left, the same release lets the store in, once, booked as the lane's turn
+// books it.
+func TestHardRelease_AtALaneWaitRunsTheGroupsPass(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	backend := testdb.NewSuccessBackend()
+	d, _ := newTestDispatcher(t, db, backend)
+	wall, order, occupant := hrStoreBehindARobot(t, db, d, "HRPASS")
+
+	err := d.HardReleaseStagedOrder(order.ID, "test-engineer")
+	held, rErr := db.GetOrder(order.ID)
+	testutil.MustNoErr(t, rErr, "reload the store")
+	occ, rErr := reservations.OccupantsOf(db.DB, wall.ID)
+	testutil.MustNoErr(t, rErr, "read the lane's occupants")
+	if err == nil || !strings.Contains(err.Error(), string(CauseLaneOccupied)) ||
+		!strings.Contains(err.Error(), fmt.Sprintf("with order %d inside it", occupant.ID)) || !IsGateStaged(held) ||
+		len(backend.ReleaseCalls()) != 0 || slices.Contains(occ, order.ID) {
+		t.Fatalf("the engineer's release behind a robot in the lane: err %v, gate-staged=%v, %d appends, "+
+			"occupants %v; want it held at its mark with nothing booked, the error naming %s and order %d inside",
+			err, IsGateStaged(held), len(backend.ReleaseCalls()), occ, CauseLaneOccupied, occupant.ID)
+	}
+
+	testutil.MustNoErr(t, reservations.ReleaseOccupancy(db.DB, occupant.ID, wall.ID), "the robot leaves the lane")
+	testutil.MustNoErr(t, d.HardReleaseStagedOrder(order.ID, "test-engineer"), "the engineer's release once the lane is clear")
+	if again := d.HardReleaseStagedOrder(order.ID, "test-engineer"); again == nil {
+		t.Errorf("a second press after the store went answered nil, want it told the order is past its wait")
+	}
+	after, rErr := db.GetOrder(order.ID)
+	testutil.MustNoErr(t, rErr, "reload the store")
+	occ, rErr = reservations.OccupantsOf(db.DB, wall.ID)
+	testutil.MustNoErr(t, rErr, "read the lane's occupants")
+	drop, rErr := db.GetNodeByDotName(after.DeliveryNode)
+	testutil.MustNoErr(t, rErr, "read the store's drop")
+	if IsGateStaged(after) || len(backend.ReleaseCalls()) != 1 || !slices.Contains(occ, order.ID) ||
+		drop == nil || drop.ClaimedBy == nil || *drop.ClaimedBy != order.ID {
+		t.Fatalf("the engineer's release on a clear lane: gate-staged=%v, %d appends, occupants %v, drop %s "+
+			"claimed_by %v; want it let in once, its occupancy and slot booked", IsGateStaged(after),
+			len(backend.ReleaseCalls()), occ, after.DeliveryNode, drop.ClaimedBy)
 	}
 }

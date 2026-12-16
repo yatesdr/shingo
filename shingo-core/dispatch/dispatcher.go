@@ -108,6 +108,12 @@ type Dispatcher struct {
 	// first use and never removed (one per configured loader).
 	loaderLocks sync.Map
 
+	// appending is the waits releasers hold, keyed by order and wait (appendKey):
+	// the claim (waitClaim), one releaser per order and wait at a time, from its
+	// first read that leads to a choice to its last write. In memory; an entry
+	// lives for one releaser's call, and a restart forgets it.
+	appending sync.Map
+
 	// preHandHook is a test-only seam fired just before a hand is acquired
 	// (commitToFleet → acquireHand), with the order's id. Nil in production; set
 	// via SetPreHandHook to put a second dispatcher inside the window deterministically.
@@ -388,6 +394,22 @@ func buriedWaitParams(db *store.DB, laneLock *LaneLock, order *orders.Order, bur
 		p.Lane = n.Name
 	}
 	p.DigOrderID = digWaitFor(laneLock, buried.LaneID)
+	return buriedIn(db, p)
+}
+
+// buriedIn is p, the params of a wait for a cart buried in a lane, with
+// CartsInFront set when the lane p.Lane names is its group's only storage
+// (laneIsOnlyStorage). Every wait for a buried source that names a lane takes
+// its params through it, so the planner's write and the scanner's say the same
+// words. A read that fails leaves CartsInFront false: the words are as before.
+// PIN: TestOneLaneGroup_ABuriedPullWaitsForTheCartsInFront (engine)
+func buriedIn(db *store.DB, p QueueParams) QueueParams {
+	if p.Lane == "" {
+		return p
+	}
+	if lane, err := db.GetNodeByName(p.Lane); err == nil && lane != nil {
+		p.CartsInFront = laneIsOnlyStorage(db, lane)
+	}
 	return p
 }
 
@@ -409,12 +431,13 @@ func ReshuffleWaitCause(err error) QueueCause {
 }
 
 // ReshuffleWaitParams reads the operator-facing facts off a wait error, for the
-// park site outside this package. Falls back to the payload alone, which is
-// what the plain path wrote before MG3-1b.
+// park site outside this package, as its cause renders them (withCartsInFront).
+// Falls back to the payload alone, which is what the plain path wrote before
+// MG3-1b.
 func ReshuffleWaitParams(err error, fallbackPayload string) QueueParams {
 	var rw *ReshuffleWaitError
 	if errors.As(err, &rw) {
-		return rw.Params
+		return withCartsInFront(rw.Cause, rw.Params)
 	}
 	return QueueParams{Payload: fallbackPayload}
 }
@@ -1224,7 +1247,7 @@ func (d *Dispatcher) HandleOrderIngest(env *protocol.Envelope, p *protocol.Order
 
 	// Ingest is manifest-only: Core records the produced count via the audited
 	// manifest write; there is nothing to dispatch.
-	if lifecycleErr := d.lifecycle.ApplyIngestManifest(p); lifecycleErr != nil {
+	if lifecycleErr := d.lifecycle.ApplyIngestManifest(stationID, p); lifecycleErr != nil {
 		// A rejected produce-finalize is an inventory-integrity event: the
 		// operator finished a bin but Core did not record it. The Edge-side
 		// SendError alone leaves nothing in the Core log with debug off, so the

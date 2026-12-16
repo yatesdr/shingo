@@ -62,3 +62,30 @@ func TestLinesideLevelEntry_CarrierKeysRoundTrip(t *testing.T) {
 		t.Errorf("an old Edge's row decoded with a carrier: %+v", old)
 	}
 }
+
+// TestLinesideLevelEntry_LogHeadKeysRoundTrip pins that a row stating its
+// count at the Edge's log head round-trips with log_era and log_id, and that a
+// row from an Edge that states it at FlushedSeq decodes with no head. The two
+// keys cost nothing on a row without them.
+func TestLinesideLevelEntry_LogHeadKeysRoundTrip(t *testing.T) {
+	t.Parallel()
+	bin := int64(12345)
+	want := LinesideLevelEntry{CoreNodeName: "ALN_001", PayloadCode: "PART-A", BinCount: 1, BinUOP: 46, BucketQty: 7,
+		BinID: &bin, BinEpoch: 3, FlushedSeq: 1234, LogEra: 2, LogID: 5678}
+	b, err := json.Marshal(want)
+	testutil.MustNoErr(t, err, "marshal")
+	const wire = `{"core_node_name":"ALN_001","payload_code":"PART-A","bin_count":1,"bin_uop":46,"bucket_qty":7,"bin_id":12345,"bin_epoch":3,"flushed_seq":1234,"log_era":2,"log_id":5678}`
+	if string(b) != wire {
+		t.Errorf("wire bytes = %s\nwant          %s", b, wire)
+	}
+	var got LinesideLevelEntry
+	testutil.MustNoErr(t, json.Unmarshal(b, &got), "unmarshal")
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("round trip = %+v, want %+v", got, want)
+	}
+	var old LinesideLevelEntry
+	testutil.MustNoErr(t, json.Unmarshal([]byte(oldEdgeEntryJSON), &old), "unmarshal old")
+	if old.LogEra != 0 || old.LogID != 0 {
+		t.Errorf("a row with no head decoded with one: %+v", old)
+	}
+}

@@ -80,10 +80,13 @@ func ListAutoReorderFlips(db *sql.DB, processID int64, limit int) ([]domain.Auto
 }
 
 // SwitchedOffPositions counts the live positions of a process and those
-// holding a person's off, in one statement: Processes' read of the switch.
+// holding a person's off, in one statement: Processes' read of the switch. A
+// derived seat is no position (Node.Derived) and is not counted; a flip
+// writes its hold all the same (FlipAutoReorder), so a seat a person later
+// takes onto a screen holds the line's switch.
 func SwitchedOffPositions(db *sql.DB, processID int64) (off, positions int, err error) {
 	err = db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(r.reorder_hold = ?), 0)
 		FROM process_nodes pn JOIN process_node_runtime_states r ON r.process_node_id = pn.id
-		WHERE pn.process_id = ? AND pn.deleted_at IS NULL`, string(domain.ReorderHoldPersonOff), processID).Scan(&positions, &off)
+		WHERE pn.process_id = ? AND pn.deleted_at IS NULL AND pn.derived = 0`, string(domain.ReorderHoldPersonOff), processID).Scan(&positions, &off)
 	return off, positions, err
 }

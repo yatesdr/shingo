@@ -22,6 +22,26 @@ type StyleService struct {
 	// any more goes back to where it came from. Nil in a service built without
 	// an engine.
 	spotsCleared func([]processes.KeptSpot)
+
+	// deriveSeats makes a process's seats whole after a claim write, the
+	// seats it makes waiting for the process's claims report (engine
+	// deriveSeats), installed by the engine (SetSeatDeriver). Nil in a service
+	// built without an engine.
+	deriveSeats func(processID int64)
+}
+
+// SetSeatDeriver installs what a committed claim write calls with the style's
+// process. Installed once, at engine construction, before any write.
+func (s *StyleService) SetSeatDeriver(fn func(processID int64)) { s.deriveSeats = fn }
+
+// seatsOf derives the seats of styleID's process, a retired style's included.
+func (s *StyleService) seatsOf(styleID int64) {
+	if s.deriveSeats == nil {
+		return
+	}
+	if st, err := s.db.GetStyle(styleID); err == nil && st != nil {
+		s.deriveSeats(st.ProcessID)
+	}
 }
 
 // OnKeepStagedSpotsCleared installs the listener for spots a claim write moved
@@ -78,12 +98,21 @@ func (s *StyleService) SetExpectedCATID(id int64, expectedCATID string) error {
 
 // Delete RETIRES a style by id. Nothing is destroyed; see store DeleteStyle.
 func (s *StyleService) Delete(id int64) error {
-	return s.db.DeleteStyle(id)
+	if err := s.db.DeleteStyle(id); err != nil {
+		return err
+	}
+	s.seatsOf(id)
+	return nil
 }
 
-// Restore un-retires a style by id.
-func (s *StyleService) Restore(id int64) error {
-	return s.db.RestoreStyle(id)
+// Restore un-retires a style by id. kinds is Core's node list: a claim of the
+// style naming a node another station claims refuses it (store.RestoreStyle).
+func (s *StyleService) Restore(kinds domain.CoreNodeKinds, id int64) error {
+	if err := s.db.RestoreStyle(kinds, id); err != nil {
+		return err
+	}
+	s.seatsOf(id)
+	return nil
 }
 
 // DeleteImpact reports what the style is carrying, for the confirmation the
@@ -100,7 +129,11 @@ func (s *StyleService) DeleteImpact(id int64) (*processes.StyleImpact, error) {
 // calledBy is stamped on every copied claim (source='cloned'). kinds is
 // Core's lane set: a copied claim naming a lane refuses the clone.
 func (s *StyleService) Clone(kinds domain.CoreNodeKinds, srcID int64, name, description, calledBy string) (int64, error) {
-	return s.db.CloneStyle(kinds, srcID, name, description, calledBy)
+	id, err := s.db.CloneStyle(kinds, srcID, name, description, calledBy)
+	if err == nil {
+		s.seatsOf(id)
+	}
+	return id, err
 }
 
 // ── Style/node claims ─────────────────────────────────────────────
@@ -142,12 +175,18 @@ func (s *StyleService) UpsertClaim(kinds domain.CoreNodeKinds, in processes.Node
 	})
 	if err == nil {
 		s.keepStagedSpotsCleared(moved)
+		s.seatsOf(in.StyleID)
 	}
 	return id, err
 }
 
 // DeleteClaim removes a claim row by id.
 func (s *StyleService) DeleteClaim(id int64) error {
+	// The claim's style, read before the write, for the seats after it.
+	var styleID int64
+	if c, err := s.db.GetStyleNodeClaim(id); err == nil && c != nil {
+		styleID = c.StyleID
+	}
 	var moved []processes.KeptSpot
 	err := s.db.Transaction(func(tx *sql.Tx) error {
 		var err error
@@ -156,6 +195,7 @@ func (s *StyleService) DeleteClaim(id int64) error {
 	})
 	if err == nil {
 		s.keepStagedSpotsCleared(moved)
+		s.seatsOf(styleID)
 	}
 	return err
 }

@@ -1,0 +1,7 @@
+[
+{"at":"2026-03-04T06:11:00Z","subject":"log.correction","body":{"id":1,"kind":"count","node":"C-A","cart":104,"count":39,"as_of_era":1,"as_of":24}},
+{"at":"2026-03-04T06:12:00Z","subject":"log.correction","body":{"id":2,"kind":"count","node":"C-A","cart":104,"count":38,"as_of_era":1,"as_of":28}},
+{"at":"2026-03-04T06:13:00Z","subject":"log.correction","body":{"id":3,"kind":"count","node":"C-A","cart":104,"count":37,"as_of_era":1,"as_of":32}},
+{"at":"2026-03-04T06:14:00Z","subject":"log.correction","body":{"id":4,"kind":"count","node":"C-A","cart":104,"count":36,"as_of_era":1,"as_of":36}},
+{"at":"2026-03-04T06:15:00Z","subject":"log.correction","body":{"id":5,"kind":"count","node":"C-A","cart":104,"count":35,"as_of_era":1,"as_of":40}}
+]

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -57,5 +58,30 @@ func TestAskSubjects_TTLs(t *testing.T) {
 	}
 	if got := DataTTLFor(SubjectEdgeAnswer); got != NoExpiry {
 		t.Errorf("edge.answer TTL = %v, want NoExpiry", got)
+	}
+}
+
+// TestSeatRepair_WireShape: a landing that is no repair carries no repair key,
+// so every landing an older Edge is sent is byte-identical to one from a Core
+// older than the seat repair; and what a seat saw survives the round trip to
+// Core and back with its stamp as it was, none (a seat never stamped) apart
+// from 0, since the Edge's compare-and-set tells them apart.
+func TestSeatRepair_WireShape(t *testing.T) {
+	t.Parallel()
+	plain, err := json.Marshal(BinLanded{BinID: 7, CoreNodeName: "NODE-A", Count: 30, Epoch: 2, PlacedSeq: 9})
+	testutil.MustNoErr(t, err, "marshal a landing")
+	if strings.Contains(string(plain), "repair") {
+		t.Errorf("a landing that is no repair carries a repair key: %s", plain)
+	}
+	zero := int64(0)
+	for _, saw := range []SeatSaw{{}, {BinID: 7}, {BinID: 7, PlacedSeq: &zero}, {ClosedBinID: 7, PlacedSeq: &zero}} {
+		raw, err := json.Marshal(SeatRepairRequest{Node: "NODE-A", Saw: saw})
+		testutil.MustNoErr(t, err, "marshal the ask")
+		var back SeatRepairRequest
+		testutil.MustNoErr(t, json.Unmarshal(raw, &back), "decode the ask")
+		if !back.Saw.Same(saw) {
+			t.Errorf("a seat holding open %d closed %d stamp %v came back as open %d closed %d stamp %v (%s)",
+				saw.BinID, saw.ClosedBinID, saw.PlacedSeq, back.Saw.BinID, back.Saw.ClosedBinID, back.Saw.PlacedSeq, raw)
+		}
 	}
 }

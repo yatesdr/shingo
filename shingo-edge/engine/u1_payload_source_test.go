@@ -9,7 +9,7 @@ import (
 )
 
 // The U1 side-cycle trigger asked for a full of the claim's payload. The claim
-// it used comes from resolveReleaseClaim, which returns the TARGET style's
+// it used comes from service.OfferClaimAt, which returns the TARGET style's
 // claim whenever any changeover is open on the process — so mid-changeover this
 // ordered the INCOMING part into an unloader still draining the outgoing one,
 // or resolved no unloader at all and dropped the U1 in silence.

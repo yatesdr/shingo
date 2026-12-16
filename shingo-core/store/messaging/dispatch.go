@@ -16,11 +16,10 @@ type Execer interface {
 }
 
 // EpochAnnounce is the addressing that tells the plant a carrier's generation
-// changed. It lives in this package because its two senders sit either side of
-// a deliberate import boundary: the manifest service announces a reset, the
-// delta applier (package uop) answers a discarded count, and the applier must
-// not import the service. It is passed at construction, so no call site can
-// change a generation and tell nobody. A sender addresses the stations that
+// changed. It lives in this package, below service and messaging, so both can
+// take it: the manifest service announces a reset, and messaging's
+// LogCorrectionSender its corrections. It is passed at construction, so no
+// call site can change a generation and tell nobody. A sender addresses the stations that
 // could hold the carrier where it knows them (service.announceLifecycle has the
 // rule), as a broadcast makes every Edge that does not model the node log
 // "process node not found"; a hand move's release (BinService.releasedFrom)

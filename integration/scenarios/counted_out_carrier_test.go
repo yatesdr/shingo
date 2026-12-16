@@ -7,13 +7,10 @@ package scenarios
 
 import (
 	"testing"
-	"time"
 
 	"shingo/protocol"
 
-	"shingocore/service"
 	corebins "shingocore/store/bins"
-	coreuop "shingocore/uop"
 
 	"shingoedge/domain"
 	"shingoedge/store/processes"
@@ -46,9 +43,10 @@ func (c *ksrCell) outboundIsMarketA() {
 	c.settle()
 }
 
-// countOut draws the bin on node down to nothing through Core's door for a
-// line's consume ticks, as the line's counter reports them, and the Edge's own
-// count with it. The bin keeps its part.
+// countOut draws the bin on node down to nothing by the line's consume
+// strokes, as the line's counter reports them: each a draw row of the
+// station's log, which the settle ships and Core counts the cart from. The bin
+// keeps its part.
 func (c *ksrCell) countOut(node string) *corebins.Bin {
 	c.t.Helper()
 	coreDB := c.core.eng.DB()
@@ -63,14 +61,9 @@ func (c *ksrCell) countOut(node string) *corebins.Bin {
 	if on == nil {
 		c.notReached("no bin on " + node + " to count out")
 	}
-	announce := service.EpochAnnounce{Topic: "shingo.dispatch", CoreStation: "core"}
-	inv := coreuop.NewInventoryDeltaService(coreDB, service.NewBinManifestService(coreDB, announce), announce)
-	now := time.Now().UTC()
-	mustNil(c.t, inv.ApplyBinUOPDelta("edge.test", &protocol.BinUOPDelta{
-		BinID: on.ID, PayloadCode: on.PayloadCode, Delta: -on.UOPRemaining, Reason: protocol.ReasonConsumeTick,
-		SequenceID: 1, Epoch: on.DeltaEpoch, WindowStart: now.Add(-time.Minute), WindowEnd: now,
-	}), "the line's consume ticks")
-	mustNil(c.t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, 0), "the line's own count")
+	mustNil(c.t, c.edge.DB.SetProcessNodeActiveBinIDAndEpoch(c.nodeID, &on.ID, on.DeltaEpoch), "the seat holds the bin")
+	tickN(c, c.processID, c.styleA, on.UOPRemaining)
+	c.settle()
 	out, err := coreDB.GetBin(on.ID)
 	mustNil(c.t, err, "the counted-out bin")
 	if out.UOPRemaining != 0 || out.PayloadCode != ksrPartA {
@@ -94,7 +87,8 @@ func (c *ksrCell) countOut(node string) *corebins.Bin {
 // refused until the changeover timed out: it held no material to feed the line.
 func TestScenario_ACarrierCountedToNothingIsNoFull(t *testing.T) {
 	t.Parallel()
-	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSequential, plain: true, pair: true})
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSequential, plain: true, pair: true,
+		counted: true})
 	// The Edge's inventory sink, as a plant runs it: a landing binds the seat
 	// and its count, which the release guard reads (the test Edge leaves it
 	// unwired).

@@ -25,9 +25,11 @@ type DigAsker = domain.DigAsker
 // wait points are a staging area in front of all its lanes, whatever lane their
 // names carry (PIN: TestDigMarkExemption_AMarkStagesForTheWholeGroup). A dig is
 // admitted past a non-dig row whose owner is in the set (admitMouth,
-// DigAdmissible); the row stays, still "coming" to the release pass. An
-// excavation and a source lock ask alike.
-// PIN: TestDigMarkExemption_SourceLockRetrieveIsAdmittedPastAMarkHolder
+// DigAdmissible); the row stays, still "coming" to the release pass. Only an
+// excavation asks (dispatch's digLaneTake); an order's own hold is the shared
+// outbound row, which asks nothing of the set and shares a holder's at the mark.
+// PIN: TestDigMarkExemption_StagedDwellerDoesNotRefuseAForeignDig
+// PIN: TestDigMarkExemption_AnInLaneMoveSharesAMarkHoldersRow
 // Not a DigAsker field: DigAsker.Owns also answers "does this dig keep me out"
 // (ExcludedBy), so widening it would let the dweller into a running dig. A nil
 // set exempts nobody.

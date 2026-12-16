@@ -36,6 +36,10 @@ edge edge1.line1
   process L1N-LOAD-B on edge1.line1
   process LINE-2H on edge1.line1
   process L2H-LOAD on edge1.line1
+  process LK1-PRESS on edge1.line1
+  process LK2-PRESS on edge1.line1
+  process LK1-UNLOAD on edge1.line1
+  process LK2-UNLOAD on edge1.line1
   style PRESS-1-RUN of PRESS-1
   style PRESS-1-ALT of PRESS-1
   style PRESS-1-MOVED of PRESS-1
@@ -98,6 +102,10 @@ edge edge1.line1
   style L2H-A of LINE-2H
   style L2H-B of LINE-2H
   style L2H-LOAD-RUN of L2H-LOAD
+  style LK1-RUN of LK1-PRESS
+  style LK2-RUN of LK2-PRESS
+  style LK1-UNLOAD-RUN of LK1-UNLOAD
+  style LK2-UNLOAD-RUN of LK2-UNLOAD
   claim PLN_001 PRESS-1-RUN operator=
   claim PLN_001 PRESS-1-ALT operator=
   claim PLN_001 PRESS-1-R3 operator=
@@ -219,6 +227,12 @@ edge edge1.line1
   claim PLK_2H_HA L2H-LOAD-RUN operator=
   claim PLK_2H_HB L2H-LOAD-RUN operator=
   claim PLK_2H_BUF L2H-LOAD-RUN operator=
+  claim LK1P_L LK1-RUN operator=LK1-PRESS-OPS
+  claim LK1P_R LK1-RUN operator=LK1-PRESS-OPS
+  claim LK2P_L LK2-RUN operator=LK2-PRESS-OPS
+  claim LK2P_R LK2-RUN operator=LK2-PRESS-OPS
+  claim LK1U_01 LK1-UNLOAD-RUN operator=LK1-UNLOAD-OPS
+  claim LK2U_01 LK2-UNLOAD-RUN operator=LK2-UNLOAD-OPS
   point PRESS-1 PRESS-1_COUNTER PLN_001 style=PRESS-1-RUN
   point PRESS-1 PRESS-1_COUNTER PLN_001 style=PRESS-1-ALT
   point PRESS-1 PRESS-1_COUNTER PLN_001 style=PRESS-1-R3
@@ -262,6 +276,10 @@ edge edge1.line1
   cell L1N-LOAD-B L1N-LOAD-B-OPS
   cell LINE-2H LINE-2H-OPS
   cell L2H-LOAD L2H-LOAD-OPS
+  cell LK1-PRESS LK1-PRESS-OPS
+  cell LK2-PRESS LK2-PRESS-OPS
+  cell LK1-UNLOAD LK1-UNLOAD-OPS
+  cell LK2-UNLOAD LK2-UNLOAD-OPS
   operator PRESS-1-OPS
   operator PRESS-2-OPS
   operator WELD-1-OPS
@@ -299,7 +317,11 @@ edge edge1.line1
   operator L1N-LOAD-B-OPS
   operator LINE-2H-OPS
   operator L2H-LOAD-OPS
-  core bin_types=10 payloads=33 zones=14 stations=102 bins=235 demands=17 kanbans=4 loader_settings=2
+  operator LK1-PRESS-OPS
+  operator LK2-PRESS-OPS
+  operator LK1-UNLOAD-OPS
+  operator LK2-UNLOAD-OPS
+  core bin_types=12 payloads=37 zones=22 stations=106 bins=247 demands=17 kanbans=6 loader_settings=2
 
 edge edge2.line1
   view station edge2.line1
@@ -335,4 +357,4 @@ edge edge2.line1
   operator SMN-10-OPS
   operator SMN-10X-OPS
   operator DRAIN-10-OPS
-  core bin_types=10 payloads=33 zones=14 stations=102 bins=235 demands=17 kanbans=4 loader_settings=2
+  core bin_types=12 payloads=37 zones=22 stations=106 bins=247 demands=17 kanbans=6 loader_settings=2

@@ -14,7 +14,6 @@ import (
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/payloads"
-	"shingocore/store/reservations"
 )
 
 // stacked_wait_docker_test.go — a buried need with no substitute, in a lane
@@ -260,16 +259,12 @@ func TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup(t *testing.T
 		t.Errorf("the wall is at node %v, want the spare %d", moved.NodeID, spare.ID)
 	}
 
-	// The lane is released and the bin stays covered: the demand soft-reserved
-	// its bin at the dig's birth and the burial guards read that row, so the
-	// demand holds no mouth row while it waits.
-	holders, hErr := reservations.ActiveMouthRows(db.DB, lane.ID)
-	testutil.MustNoErr(t, hErr, "read the lane's mouth holds after the dig")
-	for _, h := range holders {
-		if h.OrderID == order.ID {
-			t.Errorf("lane %s holds %+v — demand %d waits holding its dug lane; a wait keeps soft "+
-				"holds only", lane.Name, holders, order.ID)
-		}
+	// The lane stays the demand's and the bin stays covered: a dig's lane stays
+	// with its order until the pickup, and the soft hold the demand took at the
+	// dig's birth is what the burial guards read.
+	if owner := d.laneLock.LockedBy(lane.ID); owner != order.ID {
+		t.Errorf("lane %s is held by order %d after the dig, want demand %d: a dig's lane stays with "+
+			"its order until its pickup", lane.Name, owner, order.ID)
 	}
 	requireSoftHoldCovers(t, db, order.ID, slots[1].ID)
 }

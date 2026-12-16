@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +71,11 @@ func TestBoot_TheFilesAStartTakes(t *testing.T) {
 		{"v1 gone, which v0.19.0 cannot refill", `DELETE FROM schema_migrations WHERE version = 1`,
 			[]string{"missing v1 of", "v0.19.0 cannot refill v1", "restore a backup"}},
 		{"a newer database", `INSERT INTO schema_migrations (version) VALUES (999)`, []string{"v999", "this build knows v"}},
+		{"the pre-merge numbering at v65", `DELETE FROM schema_migrations WHERE version > 65`,
+			[]string{"v65 with process_nodes.derived", "before v0.22.0", "rebuild it"}},
+		{"the pre-merge numbering at v66", `ALTER TABLE process_node_runtime_states ADD COLUMN closed_bin_id INTEGER;
+			DELETE FROM schema_migrations WHERE version > 66`, // the column that build's v66 added (v70 drops it)
+			[]string{"v66 with process_node_runtime_states.closed_bin_id", "before v0.22.0", "rebuild it"}},
 	} {
 		for _, journal := range []string{"WAL", "DELETE"} {
 			t.Run(c.name+", "+journal, func(t *testing.T) {
@@ -100,6 +106,30 @@ func TestBoot_TheFilesAStartTakes(t *testing.T) {
 			t.Error("the start created shifts again, empty")
 		}
 	})
+}
+
+// TestBoot_TheReleasedHeadsStart: a file at v0.22.0's head (v65, the loaders'
+// hold) and one at v0.21.1's (v64) start on this build and reach its head;
+// neither is read as the pre-merge numbering refusePreMergeNumbering refuses.
+// Each is a born file brought down through its versions' down steps.
+func TestBoot_TheReleasedHeadsStart(t *testing.T) {
+	t.Parallel()
+	for _, head := range []int{65, 64} {
+		t.Run(fmt.Sprintf("v%d", head), func(t *testing.T) {
+			t.Parallel()
+			path := bornDB(t)
+			for v := latestVersion(); v > head; v-- {
+				testutil.MustNoErr(t, MigrateDown(path, v), fmt.Sprintf("migrate down %d", v))
+			}
+			if got := v62Count(t, path, v62Head); got != head {
+				t.Fatalf("brought down to v%d, at v%d", head, got)
+			}
+			testutil.MustNoErr(t, startEdge(t, path), fmt.Sprintf("start at v%d", head))
+			if got := v62Count(t, path, v62Head); got != latestVersion() {
+				t.Errorf("head v%d after the start, want v%d", got, latestVersion())
+			}
+		})
+	}
 }
 
 // TestBoot_ARefusalLeavesACrashedFileAlone: a killed Edge's -wal and -shm are

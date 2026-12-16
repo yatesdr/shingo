@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"log"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,18 +14,18 @@ import (
 	"shingocore/store/inventory"
 	"shingocore/store/loaders"
 	"shingocore/store/orders"
+	"shingocore/store/stationlog"
 )
 
 // inventory_loop.go — the /inventory page's read: a row per (loader position,
 // part) the threshold monitor watches (supermarket positions), plus a row per
-// claim of the running styles at a line, consume and produce (Lines; a line
-// is an Edge process).
+// claim of the running styles at a line (Lines; a line is an Edge process).
 //
-// EIGHT STATEMENTS, NONE PER ROW: the monitored bindings (LoopBindings), the
-// in-loop sum (SystemUOPForPayload, two), the bins behind the sums (LoopBins),
-// the running claims (LoopClaims), sourceability's node rates (LoopNodeRates),
-// the live orders not yet delivered (LoopLiveOrders) and the calculator's
-// inputs for every part at once (LeadTimesByPayload).
+// NO STATEMENT PER ROW, but one per catch-up a split charged: LoopBindings,
+// SystemUOPForPayload (two), LoopBins, LoopFolds (two), LoopSeatDisagreements
+// (two), LoopSeatParts (three), LoopRestored (the bins a station's restore
+// touched), LoopCatchUps (three), LoopClaims, LoopNodeRates, the live orders
+// not yet delivered, LoopNoCart and the calculator's inputs.
 
 // Loop row states (a supermarket position's).
 const (
@@ -41,6 +43,7 @@ const LoopLeadDays = 14
 type LoopView struct {
 	Rows     []LoopRow  `json:"rows"`
 	Doubt    []DoubtBin `json:"doubt"`
+	Marks    LoopMarks  `json:"marks"`
 	LeadDays int        `json:"lead_days"`
 	Safety   float64    `json:"safety"`
 	// UOPRatios is each payload's UOP ratio above 1 by code
@@ -111,14 +114,25 @@ type LoopRow struct {
 	OffHome    []OffHome   `json:"off_home,omitempty"`
 	Provenance *Provenance `json:"provenance"`
 
+	// NoCart is a line's parts logged with no cart: when no bin of the part
+	// stands at its node and no live order sets a bin of any part down there
+	// (binComingAt), the parts its station drew there with no cart since
+	// Core's last cart word at the node (stationlog.NoCartSince); 0 otherwise.
+	// No clock and no floor: one part is enough. A swap's gap and a
+	// changeover's gap (its order brings the next part) read 0.
+	NoCart int `json:"no_cart,omitempty"`
+
 	// Beyond says the row is past its threshold: a position's in-loop UoP at
 	// or under its UoP threshold, or for a home that refills when it empties,
 	// that home empty; a consume line's bin at or under its cell reorder
-	// point; a produce line's bin at or over the level its cell decides at
-	// (protocol.ClaimDemandLevel), or over its pack.
+	// point, but not a spot with no bin of its part and a bin of any part on
+	// its way there (binComingAt: a swap in progress); a produce line's bin
+	// at or over the level its cell decides at (protocol.ClaimDemandLevel),
+	// or over its pack.
 	Beyond bool `json:"beyond"`
-	// Look says the row shows in the table's default view: beyond, above home
-	// capacity, a doubtful count, or a bin on the way. The rest fold.
+	// Look says the row shows in the table's default view. A position: beyond,
+	// above home capacity, a doubtful count, or a bin on the way. A line:
+	// beyond, a doubtful count, or parts logged with no bin. The rest fold.
 	Look bool `json:"look"`
 }
 
@@ -150,22 +164,75 @@ type Provenance struct {
 	Current bool      `json:"current"` // the recorded value is the one in force
 }
 
-// DoubtBin is a bin whose count makes its part's sum untrustworthy: below zero,
-// or standing in the loop with its contents not confirmed (manifest_confirmed
-// false) anywhere but a produce seat, where the bin is filling: its count climbs
-// from the Edge's ticks and is confirmed when the bin is released.
+// LoopMarks are the doubt list's count marks, in percent of a bin's pack
+// (config display.far_below_zero_pct and display.over_range_pct), sent so the
+// page names the values used.
+type LoopMarks struct {
+	FarBelowZeroPct float64 `json:"far_below_zero_pct"`
+	OverRangePct    float64 `json:"over_range_pct"`
+}
+
+// The doubt list's reasons (DoubtBin.Reason).
+const (
+	DoubtBelowZero    = "below_zero"     // its count under zero
+	DoubtUnconfirmed  = "unconfirmed"    // its contents not confirmed, off a produce seat
+	DoubtFarBelowZero = "far_below_zero" // its folded count under its far-below-zero mark
+	DoubtOverRange    = "over_range"     // its folded count over its pack and the over-its-range mark
+	DoubtRetired      = "retired"        // a station's seat holds it; Core retired it
+	DoubtNoCartHere   = "no_cart_here"   // a station's seat holds it; Core holds no cart there
+	DoubtAnotherCart  = "another_cart"   // a station's seat holds it; Core holds another cart there
+	DoubtEmptySeat    = "empty_seat"     // Core holds it at a seat whose station holds no cart
+	// DoubtStationRestored: an era close of a station's log touched it (a Pi
+	// restored from a backup), and no person has counted it since.
+	DoubtStationRestored = "station_restored"
+	// DoubtUnplaced: since its latest declared count a station charged it
+	// parts Core placed on no cart (flagged verdicts but a catch-up's;
+	// stationlog.Folded.Flagged), or charged another cart parts at the seat
+	// where Core held it (stationlog.SeatParts): DoubtBin.Parts is both,
+	// until a count is declared after them.
+	DoubtUnplaced = "unplaced"
+	// A catch-up's bins (stationlog.CatchUpBins), with the parts read late
+	// (DoubtBin.Parts), each until its own next count, clear, load or release:
+	// DoubtLateOnBin, the bin the catch-up was charged to, but where a person
+	// confirmed the old bin's release its split read; DoubtLateOnNone, a bin
+	// at the seat across one charged to no bin; DoubtLeftUnread, the bin that
+	// left the seat in a charged one's stretch with no person confirming its
+	// count.
+	DoubtLateOnBin  = "late_on_bin"
+	DoubtLateOnNone = "late_on_none"
+	DoubtLeftUnread = "left_unread"
+)
+
+// DoubtBin is a bin whose count makes its part's sum untrustworthy (Reason):
+// below zero; its contents not confirmed (manifest_confirmed false) but at a
+// produce seat, where the bin fills and is confirmed when released; its
+// folded count past a mark (Count, against Mark); held at a station's seat
+// where Core holds no cart or CoreCart, or retired; held by Core at a seat
+// whose station holds none; touched by a station's restore and not counted
+// since; with Parts not placed since its latest declared count, its own or
+// its seat's (DoubtUnplaced); or left in doubt by a catch-up's Parts read
+// late. Pack is its part's pack for a bin the loop holds, whatever the
+// reason; 0 for one it does not hold.
 type DoubtBin struct {
-	BinID       int64  `json:"bin_id"`
-	Label       string `json:"label"`
-	Node        string `json:"node"`
-	PayloadCode string `json:"payload_code"`
-	UOP         int    `json:"uop"`
-	Reason      string `json:"reason"` // below_zero | unconfirmed
+	BinID         int64  `json:"bin_id"`
+	Label         string `json:"label"`
+	Node          string `json:"node"`
+	PayloadCode   string `json:"payload_code"`
+	UOP           int    `json:"uop"`
+	Reason        string `json:"reason"`
+	Count         *int   `json:"count,omitempty"`
+	Mark          *int   `json:"mark,omitempty"`
+	Pack          int    `json:"pack,omitempty"`
+	CoreCart      int64  `json:"core_cart,omitempty"`
+	CoreCartLabel string `json:"core_cart_label,omitempty"`
+	Parts         int    `json:"parts,omitempty"`
 }
 
 // Loop reads the page. now is Core's clock (the calculator's window end);
-// rateWindow is sourceability's rate look-back, for a line's cycle.
-func (s *InventoryService) Loop(ctx context.Context, now time.Time, rateWindow time.Duration) (LoopView, error) {
+// rateWindow is sourceability's rate look-back, for a line's cycle; marks are
+// the doubt list's count marks.
+func (s *InventoryService) Loop(ctx context.Context, now time.Time, rateWindow time.Duration,
+	marks LoopMarks) (LoopView, error) {
 	st := s.db
 	leadWindow := orders.LeadTimeRange{Start: now.AddDate(0, 0, -LoopLeadDays), End: now}
 	bindings, err := st.LoopBindings(leadWindow.Start, leadWindow.End)
@@ -185,6 +252,32 @@ func (s *InventoryService) Loop(ctx context.Context, now time.Time, rateWindow t
 		return LoopView{}, err
 	}
 	bins, err := st.LoopBins(outOfLoopFilterSQL)
+	if err != nil {
+		return LoopView{}, err
+	}
+	carts := make([]int64, len(bins))
+	for i, b := range bins {
+		carts[i] = b.ID
+	}
+	folds, err := st.LoopFolds(carts)
+	if err != nil {
+		return LoopView{}, err
+	}
+	seats, err := st.LoopSeatDisagreements()
+	if err != nil {
+		return LoopView{}, err
+	}
+	// The page reads without these parts when their read fails; the failure is
+	// in Core's log.
+	seatParts, err := st.LoopSeatParts()
+	if err != nil {
+		log.Printf("inventory: the doubt list is missing the parts drawn where Core held another bin: %v", err)
+	}
+	restored, err := st.LoopRestored()
+	if err != nil {
+		return LoopView{}, err
+	}
+	catchUps, err := st.LoopCatchUps()
 	if err != nil {
 		return LoopView{}, err
 	}
@@ -208,13 +301,31 @@ func (s *InventoryService) Loop(ctx context.Context, now time.Time, rateWindow t
 	if err != nil {
 		return LoopView{}, err
 	}
+	noCart, err := st.LoopNoCart(lineSeats(claims))
+	if err != nil {
+		return LoopView{}, err
+	}
 	leads, err := st.LeadTimesByPayload(leadWindow)
 	if err != nil {
 		return LoopView{}, err
 	}
 	return BuildLoopView(LoopInputsRead{
-		Bindings: bindings, Sums: sums.Counts, Bins: bins, Claims: claims, LineRates: lineRates, Live: live, Leads: leads,
+		Bindings: bindings, Sums: sums.Counts, Bins: bins, Folds: folds, Seats: seats, SeatParts: seatParts,
+		Restored: restored, CatchUps: catchUps, Marks: marks, Claims: claims, LineRates: lineRates, Live: live, NoCart: noCart, Leads: leads,
 	}), nil
+}
+
+// lineSeats is the seats of the Lines table's claims: each line claim's node
+// and the station whose process runs it. A loader's home or window is not a
+// line; a claim the mirror names no station for has no log to read.
+func lineSeats(claims []inventory.LoopClaim) []stationlog.Seat {
+	var seats []stationlog.Seat
+	for _, c := range claims {
+		if !c.LoaderMember && c.StationUID != "" {
+			seats = append(seats, stationlog.Seat{Station: c.StationUID, Node: c.CoreNodeName})
+		}
+	}
+	return seats
 }
 
 // LoopInputsRead is everything Loop read, for the pure assembly.
@@ -222,20 +333,38 @@ type LoopInputsRead struct {
 	Bindings []inventory.Binding
 	Sums     []PayloadSystemUOP
 	Bins     []inventory.LoopBin
+	// Folds is each bin's folded count by its id, with the parts Core did
+	// not place since the count it starts from, a catch-up's apart
+	// (LoopFolds); Seats the seats
+	// whose station holds a cart Core does not hold there, or none where Core
+	// holds one; Marks the count marks the folds are read against.
+	Folds map[int64]stationlog.Folded
+	Seats []stationlog.SeatDisagreement
+	// SeatParts is the parts stations charged another cart where Core held
+	// the bin, by its id, since its latest count (LoopSeatParts).
+	SeatParts map[int64]int
+	// Restored is the bins a station's restore touched, not counted since;
+	// CatchUps the bins catch-ups left in doubt.
+	Restored []stationlog.RestoredBin
+	CatchUps []stationlog.CatchUpBin
+	Marks    LoopMarks
 	Claims   []inventory.LoopClaim
 	// LineRates is each claim's node rate over the rate window, UoP per
 	// second, keyed by lineKey: drawn at a consume spot, made at a produce
 	// spot. Absent or 0 is a line that did not run.
 	LineRates map[string]float64
 	Live      []inventory.LiveOrder
-	Leads     map[string]orders.LeadTimeInputs
+	// NoCart is the parts each line seat's station logged with no cart since
+	// Core's last cart word at its node, by node (LoopNoCart).
+	NoCart map[string]int
+	Leads  map[string]orders.LeadTimeInputs
 }
 
 // BuildLoopView assembles the page from its reads. Pure.
 func BuildLoopView(in LoopInputsRead) LoopView {
 	safety := CalculateThresholds(ThresholdCalculatorInputs{}).SafetyApplied
 	idx := indexLoop(in)
-	view := LoopView{Rows: []LoopRow{}, Doubt: idx.doubt, LeadDays: LoopLeadDays, Safety: safety}
+	view := LoopView{Rows: []LoopRow{}, Doubt: idx.doubt, Marks: in.Marks, LeadDays: LoopLeadDays, Safety: safety}
 	for _, b := range in.Bindings {
 		view.Rows = append(view.Rows, loaderRow(b, idx, in.Leads))
 	}
@@ -243,13 +372,13 @@ func BuildLoopView(in LoopInputsRead) LoopView {
 		if c.LoaderMember {
 			continue // a loader's home or window is a supermarket position, not a line
 		}
-		view.Rows = append(view.Rows, lineRow(c, idx, in.Live, in.LineRates[lineKey(c)]))
+		view.Rows = append(view.Rows, lineRow(c, idx, in.Live, in.LineRates[lineKey(c)], in.NoCart[c.CoreNodeName]))
 	}
 	return view
 }
 
 // loopIndex is what the rows look up: the sums by part, the bins by part, the
-// doubt line (and the parts and (node, part) pairs it names), and each part's
+// doubt list (and the parts and (node, part) pairs it names), and each part's
 // consuming lines.
 type loopIndex struct {
 	sums        map[string]PayloadSystemUOP
@@ -275,20 +404,57 @@ func indexLoop(in LoopInputsRead) loopIndex {
 			filling[c.CoreNodeName] = true
 		}
 	}
+	pack := map[int64]int{}
 	for _, b := range in.Bins {
+		pack[b.ID] = b.Pack
 		idx.binsByPart[b.PayloadCode] = append(idx.binsByPart[b.PayloadCode], b)
-		reason := ""
+		d := DoubtBin{BinID: b.ID, Label: b.Label, Node: b.Node, PayloadCode: b.PayloadCode, UOP: b.UOP, Pack: b.Pack}
+		f, folded := in.Folds[b.ID]
+		low, high := countMarks(b.Pack, in.Marks)
+		judged := folded && f.Declared && b.Pack > 0
 		switch {
+		case judged && f.Count < low:
+			d.Reason, d.Count, d.Mark = DoubtFarBelowZero, &f.Count, &low
+		case judged && f.Count > high:
+			d.Reason, d.Count, d.Mark = DoubtOverRange, &f.Count, &high
 		case b.UOP < 0:
-			reason = "below_zero"
+			d.Reason = DoubtBelowZero
 		case !b.Confirmed && !filling[b.Node]:
-			reason = "unconfirmed"
+			d.Reason = DoubtUnconfirmed
 		}
-		if reason != "" {
-			idx.doubt = append(idx.doubt, DoubtBin{BinID: b.ID, Label: b.Label, Node: b.Node, PayloadCode: b.PayloadCode, UOP: b.UOP, Reason: reason})
-			idx.doubtPart[b.PayloadCode] = true
-			idx.doubtAtNode[b.Node+"|"+b.PayloadCode] = true
+		idx.addDoubt(d)
+		// An item of its own, beside any reason above: the bin's parts not
+		// placed and those drawn at its seat on another bin, in one.
+		if parts := f.Flagged + in.SeatParts[b.ID]; parts > 0 {
+			idx.addDoubt(DoubtBin{BinID: b.ID, Label: b.Label, Node: b.Node, PayloadCode: b.PayloadCode, UOP: b.UOP,
+				Pack: b.Pack, Reason: DoubtUnplaced, Parts: parts})
 		}
+	}
+	for _, s := range in.Seats {
+		if s.SeatCart == 0 { // an empty seat: the item is Core's cart there
+			idx.addDoubt(DoubtBin{BinID: s.Cart, Label: s.CartLabel, Node: s.Node, PayloadCode: s.CartPart,
+				Reason: DoubtEmptySeat})
+			continue
+		}
+		d := DoubtBin{BinID: s.SeatCart, Label: s.Label, Node: s.Node, PayloadCode: s.Part, CoreCart: s.Cart,
+			CoreCartLabel: s.CartLabel, Reason: DoubtAnotherCart}
+		switch {
+		case s.Cart == 0 && s.Retired:
+			d.Reason = DoubtRetired
+		case s.Cart == 0:
+			d.Reason = DoubtNoCartHere
+		}
+		idx.addDoubt(d)
+	}
+	for _, b := range in.Restored {
+		idx.addDoubt(DoubtBin{BinID: b.ID, Label: b.Label, Node: b.Node, PayloadCode: b.PayloadCode, UOP: b.UOP,
+			Pack: pack[b.ID], Reason: DoubtStationRestored})
+	}
+	late := map[string]string{stationlog.CatchUpCharged: DoubtLateOnBin, stationlog.CatchUpNoBin: DoubtLateOnNone,
+		stationlog.CatchUpLeft: DoubtLeftUnread}
+	for _, b := range in.CatchUps {
+		idx.addDoubt(DoubtBin{BinID: b.ID, Label: b.Label, Node: b.Node, PayloadCode: b.PayloadCode, UOP: b.UOP,
+			Pack: pack[b.ID], Reason: late[b.Kind], Parts: b.Parts})
 	}
 	sort.SliceStable(idx.doubt, func(i, j int) bool {
 		if idx.doubt[i].Node != idx.doubt[j].Node {
@@ -306,6 +472,28 @@ func indexLoop(in LoopInputsRead) loopIndex {
 		idx.lines[c.PayloadCode][c.ProcessID] = true
 	}
 	return idx
+}
+
+// addDoubt puts d on the doubt list when it has a reason, and marks its part
+// and its (node, part) in doubt.
+func (idx *loopIndex) addDoubt(d DoubtBin) {
+	if d.Reason == "" {
+		return
+	}
+	idx.doubt = append(idx.doubt, d)
+	idx.doubtPart[d.PayloadCode] = true
+	idx.doubtAtNode[d.Node+"|"+d.PayloadCode] = true
+}
+
+// countMarks are a pack's two marks (LoopMarks): a folded count under low is
+// far below zero, over high is over its range. Each is truncated toward zero,
+// so a count is past a mark when it is past the exact percent: 10% of 345 is
+// 34.5, and -35 is under it as it is under -34.
+// PIN: TestBuildLoopView_TheMarks
+func countMarks(pack int, m LoopMarks) (low, high int) {
+	low = -int(math.Floor(float64(pack) * m.FarBelowZeroPct / 100))
+	high = pack + int(math.Floor(float64(pack)*m.OverRangePct/100))
+	return low, high
 }
 
 // loaderRow is one monitored (position, part).
@@ -369,9 +557,11 @@ func lineKey(c inventory.LoopClaim) string {
 
 // lineRow is one claim of a running style at a line, consume or produce: the
 // bin at the line against its pack, the time left at the node's rate, the cell
-// reorder point and the bins on the way. Listed, not watched: the threshold
-// monitor watches loader bindings only, and the cell calls its own swaps.
-func lineRow(c inventory.LoopClaim, idx loopIndex, live []inventory.LiveOrder, rate float64) LoopRow {
+// reorder point, the bins on the way, and noCart, the parts its station logged
+// there with no cart since Core's last cart word. Listed, not watched: the
+// threshold monitor watches loader bindings only, and the cell calls its own
+// swaps.
+func lineRow(c inventory.LoopClaim, idx loopIndex, live []inventory.LiveOrder, rate float64, noCart int) LoopRow {
 	row := LoopRow{
 		Key: lineKey(c), Kind: "line",
 		Group: c.ProcessID, PayloadCode: c.PayloadCode, Node: c.CoreNodeName, Pack: c.Pack, Role: c.Role,
@@ -387,6 +577,9 @@ func lineRow(c inventory.LoopClaim, idx loopIndex, live []inventory.LiveOrder, r
 	if staged {
 		row.InBin = &fill
 	}
+	// A swap in progress: no bin of the part at the spot and a bin of any
+	// part on its way there (binComingAt; a changeover's order counts).
+	swapping := !staged && binComingAt(c.CoreNodeName, live)
 	if rate > 0 {
 		cyc := 1 / rate
 		row.CycleSeconds = &cyc
@@ -409,7 +602,9 @@ func lineRow(c inventory.LoopClaim, idx loopIndex, live []inventory.LiveOrder, r
 		row.Beyond = staged && ((level > 0 && fill >= level) || (c.Pack > 0 && fill > c.Pack))
 	} else {
 		// Until the bin is empty. No bin at a consume spot, or an empty one, is
-		// nothing left whatever the rate, and at or under any reorder point.
+		// nothing left whatever the rate, and at or under any reorder point;
+		// past it unless a swap is in progress, which is not a problem.
+		// PIN: TestBuildLoopView_ALineRowWithABinOnTheWay, TestInventoryLoop_PartsWithNoCart
 		switch {
 		case fill <= 0:
 			row.CoverSeconds = &zero
@@ -417,34 +612,60 @@ func lineRow(c inventory.LoopClaim, idx loopIndex, live []inventory.LiveOrder, r
 			cover := float64(fill) * *row.CycleSeconds
 			row.CoverSeconds = &cover
 		}
-		row.Beyond = fill <= c.ReorderPoint
+		row.Beyond = fill <= c.ReorderPoint && !swapping
 	}
-	row.Look = row.Beyond || idx.doubtAtNode[c.CoreNodeName+"|"+c.PayloadCode] || row.Coming > 0
+	// Left behind (design M11): no bin of the part at the seat, no bin of any
+	// part on its way there (a changeover's order counts, unlike in Coming),
+	// and the station drawing there with no cart since its last cart word.
+	// PIN: TestInventoryLoop_PartsWithNoCart, TestBuildLoopView_PartsWithNoCart
+	if !staged && !swapping {
+		row.NoCart = noCart
+	}
+	// A bin on its way does not put a line row in the default view, as it
+	// does a position's.
+	// PIN: TestBuildLoopView_ALineRowWithABinOnTheWay
+	row.Look = row.Beyond || idx.doubtAtNode[c.CoreNodeName+"|"+c.PayloadCode] || row.NoCart > 0
 	return row
 }
 
 // lineComing counts the live orders that set a bin down at the claim's node
-// (protocol.OrderPlacesBinAt, the one spelling): at a consume spot a full of
-// the claim's part; at a produce spot an empty, whatever part it is meant for.
-// A complex order whose steps do not decode is not counted: nothing says where
-// it sets its bin down.
+// (placesBinAt): at a consume spot a full of the claim's part; at a produce
+// spot an empty, whatever part it is meant for.
 func lineComing(c inventory.LoopClaim, live []inventory.LiveOrder) int {
 	n := 0
 	for _, o := range live {
 		if c.Role != loaders.RoleProduce && o.PayloadCode != c.PayloadCode {
 			continue
 		}
-		var steps []protocol.ComplexOrderStep
-		if o.OrderType == protocol.OrderTypeComplex && o.StepsJSON != "" {
-			if err := json.Unmarshal([]byte(o.StepsJSON), &steps); err != nil {
-				continue
-			}
-		}
-		if protocol.OrderPlacesBinAt(o.OrderType, steps, o.DeliveryNode, c.CoreNodeName) {
+		if placesBinAt(o, c.CoreNodeName) {
 			n++
 		}
 	}
 	return n
+}
+
+// binComingAt is whether any live order sets a bin down at node, whatever
+// its part (placesBinAt).
+func binComingAt(node string, live []inventory.LiveOrder) bool {
+	for _, o := range live {
+		if placesBinAt(o, node) {
+			return true
+		}
+	}
+	return false
+}
+
+// placesBinAt is whether live order o sets a bin down at node
+// (protocol.OrderPlacesBinAt, the one spelling). A complex order whose steps
+// do not decode does not: nothing says where it sets its bin down.
+func placesBinAt(o inventory.LiveOrder, node string) bool {
+	var steps []protocol.ComplexOrderStep
+	if o.OrderType == protocol.OrderTypeComplex && o.StepsJSON != "" {
+		if err := json.Unmarshal([]byte(o.StepsJSON), &steps); err != nil {
+			return false
+		}
+	}
+	return protocol.OrderPlacesBinAt(o.OrderType, steps, o.DeliveryNode, node)
 }
 
 // fillTimes derives a position's cover (on hand x cycle, when the cycle is

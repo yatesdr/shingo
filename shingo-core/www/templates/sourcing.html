@@ -107,13 +107,10 @@
 
   /* ── Verdict history (7.2 / S4) ──────────────────────────────────────────
      A read-side panel over GET /api/sourceability/events, which shipped in
-     4975247c with zero UI consumers. It lands HERE rather than beside the
-     ledger-exceptions panel on /inventory: the events table is keyed by
-     (process_key, style_id), which is exactly this page's rail-and-pane key, so
-     inside the pane the history needs no filter UI at all — the pane IS the
-     filter. The ledger-exceptions panel is keyed by bin/carrier and its subject
-     is UOP ledger integrity, so putting verdict history there would make the
-     reader re-supply a process context that page does not have.
+     4975247c with zero UI consumers. It lands HERE: the events table is keyed
+     by (process_key, style_id), which is exactly this page's rail-and-pane
+     key, so inside the pane the history needs no filter UI at all — the pane
+     IS the filter.
 
      A TABLE, and no chips. The verdict reuses this page's own .src-v-* pill
      vocabulary so one screen has one encoding for one thing. Durations are

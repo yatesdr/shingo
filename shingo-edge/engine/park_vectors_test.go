@@ -168,7 +168,7 @@ func buildParkVectors(t *testing.T) []parkvectors.Case {
 		to.InboundSource, to.InboundStaging, to.OutboundDestination, to.PayloadCode = r.toSource, r.toStaging, r.to, "PART-Y"
 		add(r, "any", "changeover", "drop-release", "PART-X", "", BuildStagedReleaseSteps(from))
 		add(r, "any", "changeover", "tooling", "PART-X", "",
-			buildToolingEvacSteps("LINE", from.OutboundDestination, from, &to, from.InboundStaging))
+			buildToolingEvacSteps(toolChangeTrip{position: "LINE", from: from, to: &to, holdAt: from.InboundStaging}))
 	}
 	for _, r := range parkRoutings {
 		for _, mode := range protocol.ConfigurableSwapModes() {

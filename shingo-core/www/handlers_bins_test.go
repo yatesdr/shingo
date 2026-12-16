@@ -24,6 +24,7 @@ import (
 	"shingocore/store"
 	"shingocore/store/audit"
 	"shingocore/store/bins"
+	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/plantclaims"
 )
@@ -486,6 +487,76 @@ func TestExecuteBinAction_Clear_AnnouncesOnceAsAPerson(t *testing.T) {
 	if !adj.PayloadKnown || adj.PayloadCode != "" {
 		t.Errorf("PayloadCode/PayloadKnown = %q/%v, want \"\"/true — a person's clear names the carrier empty",
 			adj.PayloadCode, adj.PayloadKnown)
+	}
+}
+
+// TestExecuteBinAction_LoadPayload_DeclaredZeroIsRefused: a carrier is loaded
+// with 1 or more, so a Load Payload declaring 0 is refused with the LOAD's
+// sentence and the bin is unchanged. A blank count is still the standard pack
+// (absent is not 0: uop_override is a pointer).
+func TestExecuteBinAction_LoadPayload_DeclaredZeroIsRefused(t *testing.T) {
+	t.Parallel()
+	h, db, sd, _ := setupBinForAction(t)
+	bt, err := db.GetBinTypeByCode("DEFAULT")
+	bt = testutil.Must(t, bt, err, `db.GetBinTypeByCode("DEFAULT")`)
+	nodeID := sd.StorageNode.ID
+	clean := &bins.Bin{BinTypeID: bt.ID, Label: "BIN-LOAD-ZERO", NodeID: &nodeID, Status: "available"}
+	testutil.MustNoErr(t, db.CreateBin(clean), "create clean bin")
+	before, err := db.GetBin(clean.ID)
+	before = testutil.Must(t, before, err, "read the bin")
+
+	err = h.executeBinAction(before, "load_payload", mustJSON(t, map[string]any{
+		"payload_code": sd.Payload.Code, "uop_override": 0}))
+	if err == nil || err.Error() != loadOfZero {
+		t.Errorf("load_payload with a count of 0 answered %v, want %q", err, loadOfZero)
+	}
+	after, err := db.GetBin(clean.ID)
+	after = testutil.Must(t, after, err, "re-read the bin")
+	if after.PayloadCode != before.PayloadCode || after.UOPRemaining != before.UOPRemaining ||
+		after.DeltaEpoch != before.DeltaEpoch {
+		t.Errorf("the refused load wrote the bin: payload %q uop %d epoch %d, was %q %d %d",
+			after.PayloadCode, after.UOPRemaining, after.DeltaEpoch,
+			before.PayloadCode, before.UOPRemaining, before.DeltaEpoch)
+	}
+}
+
+// TestExecuteBinAction_LoadPayload_NoStandardPackNeedsACount: a blank count is
+// the standard pack, and a part with none (uop_capacity 0, which the payload
+// importer admits) would be loaded at 0, so the Load Payload is refused with a
+// sentence that says to type the count, and the bin is unchanged. The count,
+// typed, then loads.
+func TestExecuteBinAction_LoadPayload_NoStandardPackNeedsACount(t *testing.T) {
+	t.Parallel()
+	h, db, sd, _ := setupBinForAction(t)
+	sd.Payload.UOPCapacity = 0
+	testutil.MustNoErr(t, db.UpdatePayload(sd.Payload), "a part with no standard pack")
+	bt, err := db.GetBinTypeByCode("DEFAULT")
+	bt = testutil.Must(t, bt, err, `db.GetBinTypeByCode("DEFAULT")`)
+	nodeID := sd.StorageNode.ID
+	clean := &bins.Bin{BinTypeID: bt.ID, Label: "BIN-LOAD-NOPACK", NodeID: &nodeID, Status: "available"}
+	testutil.MustNoErr(t, db.CreateBin(clean), "create clean bin")
+	before, err := db.GetBin(clean.ID)
+	before = testutil.Must(t, before, err, "read the bin")
+
+	err = h.executeBinAction(before, "load_payload", mustJSON(t, map[string]any{"payload_code": sd.Payload.Code}))
+	if err == nil || err.Error() != noStandardPack {
+		t.Errorf("load_payload with no count of a part with no standard pack answered %v, want %q", err, noStandardPack)
+	}
+	after, err := db.GetBin(clean.ID)
+	after = testutil.Must(t, after, err, "re-read the bin")
+	if after.PayloadCode != before.PayloadCode || after.UOPRemaining != before.UOPRemaining ||
+		after.DeltaEpoch != before.DeltaEpoch {
+		t.Errorf("the refused load wrote the bin: payload %q uop %d epoch %d, was %q %d %d",
+			after.PayloadCode, after.UOPRemaining, after.DeltaEpoch,
+			before.PayloadCode, before.UOPRemaining, before.DeltaEpoch)
+	}
+
+	testutil.MustNoErr(t, h.executeBinAction(after, "load_payload", mustJSON(t, map[string]any{
+		"payload_code": sd.Payload.Code, "uop_override": 40})), "load_payload with the count typed")
+	typed, err := db.GetBin(clean.ID)
+	typed = testutil.Must(t, typed, err, "re-read the loaded bin")
+	if typed.PayloadCode != sd.Payload.Code || typed.UOPRemaining != 40 {
+		t.Errorf("the typed count loaded payload %q uop %d, want %q 40", typed.PayloadCode, typed.UOPRemaining, sd.Payload.Code)
 	}
 }
 
@@ -1089,5 +1160,94 @@ func TestExecuteBinAction_UnknownAction(t *testing.T) {
 	}
 	if err.Error() != "unknown action: nonexistent_action" {
 		t.Errorf("error message: got %q", err.Error())
+	}
+}
+
+// TestBinAction_Retire_AtANodeAStationClaimsSaysToRemoveTheBin: a retire of a
+// bin standing at a node a station claims (as its claim's own node or its
+// paired one) answers with one line naming the node and saying to remove the
+// bin, on the Actions tab's answer and on each bulk result alike: Core now
+// reads the node empty, and the next delivery can be sent there. The node and
+// the claim are what the retire read in its own transaction. A bin at a node
+// no station claims, or in storage, answers with none; the retire stands
+// either way.
+func TestBinAction_Retire_AtANodeAStationClaimsSaysToRemoveTheBin(t *testing.T) {
+	t.Parallel()
+	const note = "Bin is at %s. Remove it from the floor before the next delivery."
+	pairedClaim := func(t *testing.T, db *store.DB, sd *testdb.StandardData) int64 {
+		pair := &nodes.Node{Name: "LINE1-PAIR", Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(pair), "the line's paired node")
+		const process = "PROC-RT-PAIR"
+		_, err := db.ReplacePlantClaimsFromStation(process, "stn-rt-pair",
+			[]plantclaims.StyleRow{{ProcessID: process, StyleID: "RUN", IsActive: true}},
+			[]plantclaims.ClaimRow{{ProcessID: process, StyleID: "RUN", CoreNodeName: sd.LineNode.Name,
+				PairedCoreNode: pair.Name, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+				UOPCapacity: 100}}, nil, 0)
+		testutil.MustNoErr(t, err, "the claim naming the paired node")
+		return pair.ID
+	}
+	for _, tc := range []struct {
+		name  string
+		at    func(t *testing.T, db *store.DB, sd *testdb.StandardData) int64
+		where string
+	}{
+		{name: "the claim's own node: said", where: "LINE1-IN",
+			at: func(t *testing.T, db *store.DB, sd *testdb.StandardData) int64 {
+				claimSeatFor(t, db, "stn-rt-line", sd.LineNode.Name)
+				return sd.LineNode.ID
+			}},
+		{name: "the claim's paired node: said", where: "LINE1-PAIR", at: pairedClaim},
+		{name: "a node no station claims: silent",
+			at: func(_ *testing.T, _ *store.DB, sd *testdb.StandardData) int64 { return sd.LineNode.ID }},
+		{name: "storage: silent",
+			at: func(_ *testing.T, _ *store.DB, sd *testdb.StandardData) int64 { return sd.StorageNode.ID }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, db, sd, _ := setupBinForAction(t)
+			at := tc.at(t, db, sd)
+			want := ""
+			if tc.where != "" {
+				want = fmt.Sprintf(note, tc.where)
+			}
+			one := testdb.CreateBinAtNode(t, db, sd.Payload.Code, at, "BIN-RT-ONE")
+			rec := postJSON(t, h.apiBinAction, "/api/bins/action", map[string]any{"id": one.ID, "action": "retire"})
+			var answer struct {
+				Status  string `json:"status"`
+				Warning string `json:"warning"`
+			}
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &answer) != nil || answer.Status != "ok" {
+				t.Fatalf("answer %d %s, want 200 ok: the note never refuses", rec.Code, rec.Body.String())
+			}
+			if answer.Warning != want {
+				t.Errorf("the retire's answer says %q, want %q", answer.Warning, want)
+			}
+
+			bulk := testdb.CreateBinAtNode(t, db, sd.Payload.Code, at, "BIN-RT-BULK")
+			stored := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-RT-STOR")
+			rec = postJSON(t, h.apiBulkBinAction, "/api/bins/bulk-action", map[string]any{
+				"ids": []int64{bulk.ID, stored.ID}, "action": "retire"})
+			var results struct {
+				Results []struct {
+					ID      int64  `json:"id"`
+					OK      bool   `json:"ok"`
+					Warning string `json:"warning"`
+				} `json:"results"`
+			}
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &results) != nil || len(results.Results) != 2 {
+				t.Fatalf("bulk answer %d %s, want 200 with two results", rec.Code, rec.Body.String())
+			}
+			if r := results.Results[0]; r.ID != bulk.ID || !r.OK || r.Warning != want {
+				t.Errorf("the bulk retire's result for the bin = %+v, want ok saying %q", r, want)
+			}
+			if r := results.Results[1]; r.ID != stored.ID || !r.OK || r.Warning != "" {
+				t.Errorf("the bulk retire's result for the stored bin = %+v, want ok saying nothing", r)
+			}
+			for _, id := range []int64{one.ID, bulk.ID, stored.ID} {
+				if got := testdb.RequireBin(t, db, id); got.Status != "retired" || got.NodeID != nil {
+					t.Errorf("bin %d after the retire = status %q node %v, want retired and no node", id, got.Status, got.NodeID)
+				}
+			}
+		})
 	}
 }

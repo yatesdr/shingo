@@ -187,10 +187,19 @@ const nodesHtml = fs.readFileSync(path.join(SRC_DIR, '..', '..', 'templates', 'n
 const binsHtml = fs.readFileSync(path.join(SRC_DIR, '..', '..', 'templates', 'bins.html'), 'utf8');
 const smktSrc = fs.readFileSync(path.join(SRC_DIR, 'nodes-supermarket.js'), 'utf8');
 
+// loaderModalMarkup is #loader-modal as nodes.html writes it, through the
+// </div> that closes it (its divs counted), whatever follows it on the page.
 function loaderModalMarkup() {
     const a = nodesHtml.indexOf('<div id="loader-modal"');
-    const b = nodesHtml.indexOf('<!-- Add lane. ');
-    return nodesHtml.slice(a, b);
+    const re = /<div\b|<\/div>/g;
+    re.lastIndex = a;
+    let depth = 0;
+    let m;
+    while ((m = re.exec(nodesHtml))) {
+        depth += m[0] === '</div>' ? -1 : 1;
+        if (depth === 0) return nodesHtml.slice(a, re.lastIndex);
+    }
+    return nodesHtml.slice(a);
 }
 
 // Fixtures. Plain synthetic names; no plant data.
@@ -627,7 +636,7 @@ await (async function assignThroughTheApi() {
     const ordered = ['Lane_15', 'Lane_02', 'Lane_16', 'Lane_01', 'Lane_10', 'Lane_9', 'Lane_03'].map(tile)
         .sort(byLaneName).map(function (t) { return t.dataset.name; }).join(',');
     check('lanes sort in natural name order', ordered === 'Lane_01,Lane_02,Lane_03,Lane_9,Lane_10,Lane_15,Lane_16', ordered);
-    check('buildHierarchy sorts the lanes it draws', body('buildHierarchy').indexOf('lanes.sort(byLaneName)') >= 0);
+    check('the card sorts the lanes it draws from the tiles', body('modelFromTiles').indexOf('lanes.sort(byLaneName)') >= 0);
 })();
 
 // --- frame 3: Settings ----------------------------------------------------

@@ -840,7 +840,6 @@ body {
 
 .os-action-btn.request { background: var(--os-blue); }
 .os-action-btn.release-empty { background: var(--os-amber); }
-.os-action-btn.release-partial { background: var(--os-purple); }
 .os-action-btn.confirm-manifest { background: var(--os-green); }
 .os-action-btn.finalize { background: var(--os-green); }
 .os-action-btn.empty-tools { background: var(--os-amber); }

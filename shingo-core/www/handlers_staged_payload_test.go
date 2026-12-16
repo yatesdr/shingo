@@ -175,7 +175,7 @@ func TestStagedOrder_KeepsTheOperatorsPayloadWhenTheSourceIsAGroup(t *testing.T)
 	testdb.MarkGroup(t, db, groupID)
 	group, err := db.GetNode(groupID)
 	testutil.MustNoErr(t, err, "reload node group")
-	laneID, err := svc.AddLane(groupID, "SUPERMARKET-FOR-PAYLOAD-TEST-L1")
+	laneID, err := db.AddLane(groupID, "SUPERMARKET-FOR-PAYLOAD-TEST-L1")
 	testutil.MustNoErr(t, err, "add lane")
 
 	// One PART-B bin parked inside the group, so the selector has something to

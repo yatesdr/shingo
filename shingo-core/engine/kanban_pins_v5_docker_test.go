@@ -17,6 +17,7 @@ import (
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 )
 
 // kanban_pins_v5_docker_test.go — the loop at its doors, the walk's lit type in the keeper's
@@ -99,6 +100,144 @@ func TestKanbanPin_ALoopCartLandsWithASlotFree(t *testing.T) {
 			t.Errorf("a cancelled leg off K's own slot: %+v, want a slot of K", c)
 		}
 	})
+}
+
+// TestKanbanPin_ALoopPushToAKanbanNotInUseWaits: a loop push whose kanban is
+// switched off, with no source short of the cart, waits at K under the full
+// group's cause, and its wait reason says K is not in use, the word on the
+// group's switch, not a slot rule: K's slots take the cart, and the switch is
+// the wait.
+func TestKanbanPin_ALoopPushToAKanbanNotInUseWaits(t *testing.T) {
+	t.Parallel()
+	r := wholeK(t)
+	switchGroup(t, r.db, r.k.ID, false)
+	o := r.parked(t, "loop-off", r.windows[1].Name, r.push)
+	r.eng.fulfillment.RunOnce()
+	got := r.reload(t, o)
+	want := "KC-K is not in use — waiting for it to be in use, or for one of its sources short of a cart of KC-45 " +
+		"to have a slot for it"
+	if got.Status != dispatch.StatusQueued || got.DeliveryNode != r.k.Name ||
+		got.QueueCause != string(dispatch.CauseNGRPFull) || got.QueueReason != want {
+		t.Errorf("the push is %s to %s (%s), reason %q; want queued at K (%s) saying %q",
+			got.Status, got.DeliveryNode, got.QueueCause, got.QueueReason, dispatch.CauseNGRPFull, want)
+	}
+}
+
+// TestKanbanPin_ACancelReturnToAKanbanNotInUseSaysSo: the cancel-return's store of a loop
+// cart whose kanban is switched off, with no source short of it, still takes no slot, and
+// its refusal (the hold row's and the station's notice's reason) says K is not in use, the
+// word on the group's switch, not a slot rule: K's slots take the cart, and the switch is
+// the refusal.
+func TestKanbanPin_ACancelReturnToAKanbanNotInUseSaysSo(t *testing.T) {
+	t.Parallel()
+	r := wholeK(t)
+	switchGroup(t, r.db, r.k.ID, false)
+	slot, why := cancelledPushReturn(t, r)
+	want := "KC-K is not in use, and no source short of it has a slot for it"
+	if slot != nil || why != want {
+		t.Errorf("the return took %+v, saying %q; want no slot, saying %q", slot, why, want)
+	}
+}
+
+// TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo: a loop push whose kanban's door cannot be
+// read (its sources' table hidden, as an outage fails the read) takes no slot, the wait
+// parks at K under the full group's cause as before, and what a person reads says K could
+// not be resolved, not that K has no slot: nothing about K's slots or sources was read.
+func TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo(t *testing.T) {
+	t.Parallel()
+	t.Run("the wait", func(t *testing.T) {
+		t.Parallel()
+		r := wholeK(t)
+		o := r.parked(t, "door-unread", r.windows[1].Name, r.push)
+		withTableHidden(t, r.db, "kanban_sources", func() { r.eng.fulfillment.RunOnce() })
+		got := r.reload(t, o)
+		want := "Waiting on destination KC-K — cannot be resolved right now"
+		if got.Status != dispatch.StatusQueued || got.DeliveryNode != r.k.Name ||
+			got.QueueCause != string(dispatch.CauseNGRPFull) || got.QueueReason != want {
+			t.Errorf("the push is %s to %s (%s), reason %q; want queued at K (%s) saying %q",
+				got.Status, got.DeliveryNode, got.QueueCause, got.QueueReason, dispatch.CauseNGRPFull, want)
+		}
+	})
+	t.Run("the cancel-return", func(t *testing.T) {
+		t.Parallel()
+		r := wholeK(t)
+		var (
+			slot *nodes.Node
+			why  string
+		)
+		withTableHidden(t, r.db, "kanban_sources", func() { slot, why = cancelledPushReturn(t, r) })
+		want := "could not read whether KC-K or a source of it has a slot for it"
+		if slot != nil || why != want {
+			t.Errorf("the return took %+v, saying %q; want no slot, saying %q", slot, why, want)
+		}
+	})
+}
+
+// TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole: Z45, K's first source, is short of
+// small with every position standing a cart, so no source takes the push. A sentence that says
+// no source is short, or that the push waits for one to be, is false of Z45: it is short, and
+// what it lacks is a slot. Each says no source short of the cart has a slot for it. K in use
+// and full says no slot of K admits the cart, which is true and stays.
+func TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole(t *testing.T) {
+	t.Parallel()
+	rig := func(t *testing.T, inUse bool) *kanbanCostRig {
+		r := newKanbanCostRig(t, 1, 2, 2)
+		r.fill(t, r.z45, "KC-Z45-FILL")
+		door, err := r.db.ReadKanbanDoor(r.k.ID, r.small, r.windows[1].Name, 0)
+		testutil.MustNoErr(t, err, "the door")
+		if door == nil || len(door.Sources) == 0 || door.Sources[0].Group.ID != r.z45.ID ||
+			door.Sources[0].Short(protocol.CarrierEmpty) <= 0 || door.Sources[0].FreeSlots != 0 {
+			t.Fatalf("fixture drift: want Z45 first of K's sources, short of small with no slot free; door %+v", door)
+		}
+		if inUse {
+			r.fullK(t)
+		} else {
+			switchGroup(t, r.db, r.k.ID, false)
+		}
+		return r
+	}
+	wait := func(t *testing.T, r *kanbanCostRig, want string) {
+		o := r.parked(t, "short-no-slot", r.windows[1].Name, r.push)
+		r.eng.fulfillment.RunOnce()
+		got := r.reload(t, o)
+		if got.Status != dispatch.StatusQueued || got.DeliveryNode != r.k.Name ||
+			got.QueueCause != string(dispatch.CauseNGRPFull) || got.QueueReason != want {
+			t.Errorf("the push is %s to %s (%s), reason %q; want queued at K (%s) saying %q",
+				got.Status, got.DeliveryNode, got.QueueCause, got.QueueReason, dispatch.CauseNGRPFull, want)
+		}
+	}
+	held := func(t *testing.T, r *kanbanCostRig, want string) {
+		if slot, why := cancelledPushReturn(t, r); slot != nil || why != want {
+			t.Errorf("the return took %+v, saying %q; want no slot, saying %q", slot, why, want)
+		}
+	}
+	t.Run("not in use: the wait", func(t *testing.T) {
+		t.Parallel()
+		wait(t, rig(t, false), "KC-K is not in use — waiting for it to be in use, or for one of its sources "+
+			"short of a cart of KC-45 to have a slot for it")
+	})
+	t.Run("not in use: the cancel-return", func(t *testing.T) {
+		t.Parallel()
+		held(t, rig(t, false), "KC-K is not in use, and no source short of it has a slot for it")
+	})
+	t.Run("in use: the cancel-return", func(t *testing.T) {
+		t.Parallel()
+		held(t, rig(t, true), "no slot of KC-K admits it, and no source short of it has a slot for it")
+	})
+	t.Run("in use: the wait", func(t *testing.T) {
+		t.Parallel()
+		wait(t, rig(t, true), "No slot of KC-K admits a cart of KC-45 — waiting for one to leave")
+	})
+}
+
+// cancelledPushReturn is the cancel-return's store into K of the rig's push, cancelled
+// off its window.
+func cancelledPushReturn(t *testing.T, r *kanbanCostRig) (*nodes.Node, string) {
+	t.Helper()
+	bin, err := r.db.GetBin(r.push)
+	testutil.MustNoErr(t, err, "the cart")
+	carrier := &orders.Order{SourceIntent: dispatch.SourceIntentLocal, SourceNode: r.windows[1].Name, NamedBinID: &r.push}
+	return r.eng.storeInto(r.k, bin, carrier)
 }
 
 // TestKanbanPin_AStrangerStillMeetsTheCap: the cap stays for a cart from outside the loop.

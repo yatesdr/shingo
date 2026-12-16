@@ -98,20 +98,20 @@ func TestReplayOutbox_RefusesExpiredEnvelope(t *testing.T) {
 	}
 }
 
-// TestReplayOutbox_NoExpirySubjectIsAlwaysReplayable: a must-arrive delta
-// subject carries no expiry (protocol.NoExpiry), so its replay is accepted and
-// the row re-armed; a lost delta is a permanently wrong count.
+// TestReplayOutbox_NoExpirySubjectIsAlwaysReplayable: a must-arrive subject
+// carries no expiry (protocol.NoExpiry), so its replay is accepted and the row
+// re-armed; a lost pile level leaves Core's pile wrong until its next change.
 func TestReplayOutbox_NoExpirySubjectIsAlwaysReplayable(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)
 	db := dbOf(h)
 
-	id := seedReplayRow(t, db, protocol.SubjectBinUOPDelta, 0)
+	id := seedReplayRow(t, db, protocol.SubjectLinesideBucketLevel, 0)
 
 	rec := postReplay(t, h, r, id)
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("replay of a NoExpiry delta = %d, want 200 (%s)", rec.Code, rec.Body.String())
+		t.Fatalf("replay of a NoExpiry level = %d, want 200 (%s)", rec.Code, rec.Body.String())
 	}
 	if got := rowRetries(t, db, id); got != 0 {
 		t.Errorf("retries = %d, want 0 — an accepted replay re-arms the row", got)

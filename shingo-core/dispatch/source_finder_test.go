@@ -3,7 +3,9 @@ package dispatch
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"shingocore/domain"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -370,6 +372,12 @@ func (f *fakeFinderDB) IsSlotAccessible(id int64) (bool, error) {
 	return acc, nil
 }
 
+// IsSlotInTurn answers from the same map: the fake holds no claims, so a slot
+// it calls buried has no cart in front being collected, and is out of turn.
+func (f *fakeFinderDB) IsSlotInTurn(id int64) (bool, error) {
+	return f.IsSlotAccessible(id)
+}
+
 func (f *fakeFinderDB) GetLoaderHomeByPositionNode(posID int64) (*loaders.Home, error) {
 	return f.homeByPos[posID], nil
 }
@@ -498,6 +506,81 @@ func TestReplayKeepsGroupScope(t *testing.T) {
 	}
 	if db.globalEmptyCalls != 0 {
 		t.Errorf("scoped empty must not fall through to the plant-wide finder: %d calls", db.globalEmptyCalls)
+	}
+}
+
+// TestFindSource_AnEmptyNeverAsksTheGroupResolver: an empty pull naming an NGRP
+// or a LANE skips tier 1, the retrieve resolver (Finder.Pick asks it for a full
+// need only), and is answered by tier 3's group-scoped empty search, so a
+// group's retrieve algorithm never orders an empty pull. The full need beside
+// it is the control: the same fake resolver is asked there.
+// MUTATION (verified): drop `intent == IntentFull &&` from tier 1's guard: the
+// empty cases fail on the resolver being asked.
+func TestFindSource_AnEmptyNeverAsksTheGroupResolver(t *testing.T) {
+	t.Parallel()
+	for _, class := range []string{protocol.NodeClassNGRP, protocol.NodeClassLANE} {
+		t.Run(class, func(t *testing.T) {
+			t.Parallel()
+			db := newFakeFinderDB()
+			src := &nodes.Node{ID: 100, Name: "SRC-" + class, Enabled: true, IsSynthetic: true, NodeTypeCode: class}
+			db.addNode(src)
+			db.addNode(&nodes.Node{ID: 99, Name: "DEST"})
+			slot := int64(101)
+			db.addNode(&nodes.Node{ID: slot, Name: src.Name + "-01", ParentID: &src.ID})
+			db.groupEmpty = &bins.Bin{ID: 7, NodeID: &slot}
+
+			r := &laneRecordingResolver{}
+			res := NewSourceFinder(db, r, nil).FindSource(
+				&orders.Order{ID: 1, OrderType: OrderTypeRetrieveEmpty, SourceNode: src.Name, DeliveryNode: "DEST"},
+				IntentEmpty)
+			if r.asked != nil {
+				t.Errorf("the retrieve resolver was asked about %s for an EMPTY: tier 1 is full intent only",
+					r.asked.Name)
+			}
+			if res.Outcome != OutcomeFound || res.Bin == nil || res.Bin.ID != 7 || db.groupEmptyCalls != 1 {
+				t.Errorf("outcome=%v bin=%v group empty searches=%d, want the group's empty 7 from one "+
+					"tier-3 search", res.Outcome, res.Bin, db.groupEmptyCalls)
+			}
+
+			// The control: a full need naming the same source is the resolver's.
+			full := &laneRecordingResolver{}
+			NewSourceFinder(db, full, nil).FindSource(
+				&orders.Order{ID: 2, OrderType: OrderTypeRetrieve, SourceNode: src.Name, DeliveryNode: "DEST",
+					PayloadCode: "X"}, IntentFull)
+			if full.asked == nil || full.asked.ID != src.ID {
+				t.Errorf("the full need asked the resolver about %v, want %s: the control did not run",
+					full.asked, src.Name)
+			}
+		})
+	}
+}
+
+// TestFindSource_AGroupWithNoEmptyIsNotSaidOnEveryPass: an empty pull whose
+// group has no empty waits, and the scanner asks it again on every pass, up to
+// dozens a second while the plant is busy. The finder says nothing about the
+// wait; the scanner says it once per wait
+// (TestScanner_AFinderWaitSaysItsLineOncePerWait).
+func TestFindSource_AGroupWithNoEmptyIsNotSaidOnEveryPass(t *testing.T) {
+	t.Parallel()
+	db := newFakeFinderDB()
+	src := &nodes.Node{ID: 100, Name: "SRC-GRP", Enabled: true, IsSynthetic: true, NodeTypeCode: protocol.NodeClassNGRP}
+	db.addNode(src)
+	db.addNode(&nodes.Node{ID: 99, Name: "DEST"})
+	said := 0
+	f := NewSourceFinder(db, nil, func(format string, args ...any) {
+		if strings.Contains(fmt.Sprintf(format, args...), "in group SRC-GRP") {
+			said++
+		}
+	})
+	order := &orders.Order{ID: 1, OrderType: OrderTypeRetrieveEmpty, SourceNode: src.Name, DeliveryNode: "DEST"}
+	for pass := 0; pass < 3; pass++ {
+		if res := f.FindSource(order, IntentEmpty); res.Outcome != OutcomeWait || res.QueueCause != CauseFinderGroupEmpty {
+			t.Fatalf("outcome=%v cause=%q, want Wait %q", res.Outcome, res.QueueCause, CauseFinderGroupEmpty)
+		}
+	}
+	if said != 0 {
+		t.Errorf("three passes said the group's wait %d times, want 0: the finder runs on every pass, "+
+			"and the scanner says the wait once", said)
 	}
 }
 

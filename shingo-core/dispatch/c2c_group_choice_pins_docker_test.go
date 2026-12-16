@@ -99,7 +99,7 @@ func c2cAtSpot(t *testing.T, db *store.DB, uuid, payload string, priority int, s
 	})
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(o.ID, string(planJSON)), "persist the plan of "+uuid)
 	testutil.MustNoErr(t, db.UpdateOrderVendor(o.ID, strings.ToUpper(uuid)+"-V1", "WAITING", "AMR-1"), "set the vendor order")
-	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(o.ID, 1), "stand it at the group's spot")
+	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(o.ID, 0, 1), "stand it at the group's spot")
 	if priority != 0 {
 		_, err := db.Exec(`UPDATE orders SET priority = $1 WHERE id = $2`, priority, o.ID)
 		testutil.MustNoErr(t, err, "rank "+uuid)
@@ -311,6 +311,81 @@ func TestC2cPin_ADropPlannedOnAFullLaneLandsInASiblingWithNoWait(t *testing.T) {
 	if len(red) != 0 {
 		t.Fatalf("P2: %v", red)
 	}
+}
+
+// TestC2cPin_ATurnedAwayPassTakesNothing: a gate pass turned away because
+// another releaser holds the order's claim at the same wait takes nothing: no
+// armor, no stranger's paper, no plan change, no occupancy, no destination, no
+// append. The claim is taken before the pass reads anything it would decide on
+// (waitClaim). Turned away at the append instead, it had armored a slot and
+// moved the plan the other robot was not driving to. The test holds the claim
+// itself: the engineer's release, which held it here, now runs this pass.
+//
+// serial: the package logger (captureDispatchLog), read for the claim's line.
+func TestC2cPin_ATurnedAwayPassTakesNothing(t *testing.T) {
+	db := testdb.Open(t)
+	sd := testdb.SetupStandardData(t, db)
+	d, backend := newTestDispatcherWithResolver(t, db)
+	g := c2cTwoLaneGroup(t, db, "C2CTA", 2, 2)
+	press, press2 := lineNode(t, db, "C2CTA-PRESS"), lineNode(t, db, "C2CTA-PRESS2")
+	elsewhere := lineNode(t, db, "C2CTA-EMPTYSRC")
+	testdb.CreateBinAtNode(t, db, "", elsewhere.ID, "C2CTA-EMPTY")
+	swap := c2cAtSpot(t, db, "c2cta-swap", sd.Payload.Code, 0,
+		c2cSwapPlan(g, press.Name, g.a[1].Name, elsewhere.Name, press2.Name, true))
+	c2cPaper(t, db, swap.ID, g.a[1])
+	logs := captureDispatchLog(t)
+	appends := len(backend.ReleaseCalls())
+
+	held := mustClaim(t, d, swap)
+	before := releaseBooks(t, db, swap.ID)
+	c2cGatePass(d, g)
+	during := releaseBooks(t, db, swap.ID)
+	held.release()
+
+	after, _ := c2cReload(t, db, swap)
+	var red []string
+	if n := len(backend.ReleaseCalls()) - appends; n != 0 {
+		red = append(red, fmt.Sprintf("the fleet was sent %d appends while another releaser held the wait, want 0", n))
+	}
+	if after.WaitIndex != swap.WaitIndex {
+		red = append(red, fmt.Sprintf("the swap is at wait index %d, want %d: no advance", after.WaitIndex, swap.WaitIndex))
+	}
+	if turned := fmt.Sprintf("order %d: another releaser holds wait 1", swap.ID); !strings.Contains(logs.String(), turned) {
+		red = append(red, "the gate pass was not turned away at its claim (no line saying so)")
+	}
+	if during != before {
+		red = append(red, fmt.Sprintf("the turned-away pass wrote the swap's books:\nbefore %s\nafter  %s", before, during))
+	}
+	if len(red) != 0 {
+		t.Fatalf("a gate pass turned away by another releaser: %v", red)
+	}
+}
+
+// releaseBooks is what a release can write for an order before its append, as
+// one comparable string: its plan and destination, its slot, mouth and
+// occupancy rows, and the nodes claimed in its name.
+func releaseBooks(t *testing.T, db *store.DB, orderID int64) string {
+	t.Helper()
+	o, err := db.GetOrder(orderID)
+	testutil.MustNoErr(t, err, "reload the order")
+	var b strings.Builder
+	fmt.Fprintf(&b, "plan=%s dest=%q rows=[", o.StepsJSON, o.DeliveryNode)
+	rows, err := db.DB.Query(`SELECT resource_kind, node_id, state, COALESCE(mode,''), reserved_by FROM reservations
+		WHERE order_id=$1 AND resource_kind <> 'bin' ORDER BY resource_kind, node_id, state`, orderID)
+	testutil.MustNoErr(t, err, "read the order's rows")
+	defer rows.Close()
+	for rows.Next() {
+		var kind, state, mode, by string
+		var node int64
+		testutil.MustNoErr(t, rows.Scan(&kind, &node, &state, &mode, &by), "scan a row")
+		fmt.Fprintf(&b, " %s@%d/%s/%s/%s", kind, node, state, mode, by)
+	}
+	testutil.MustNoErr(t, rows.Err(), "walk the rows")
+	var claimed string
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT COALESCE(string_agg(name, ',' ORDER BY name), '')
+		FROM nodes WHERE claimed_by=$1`, orderID).Scan(&claimed), "read the claimed nodes")
+	fmt.Fprintf(&b, " ] claimed=%s", claimed)
+	return b.String()
 }
 
 // A plain store into a group is a group drop; a flat child of a laned group is

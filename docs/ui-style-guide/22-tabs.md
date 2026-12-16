@@ -1,6 +1,6 @@
 ## Tabs
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 One implementation. Every tab bar in Core and the Edge is `.tabs` / `.tab`,
 with `.tab-panel` siblings, defined once in `shared/components.css`; no page
@@ -24,7 +24,7 @@ copying it: the Robots page imports it as `showTab` and its own `switchTab`
 calls it, then loads the Fleet panel's reports.
 
 A tab that changes page rather than panel is a link, `<a class="tab" href="...">`, with the current one
-`aria-current="page"` (`/inventory` and its Count history).
+`aria-current="page"` (`/inventory`).
 
 ### Tabs are not CTAs
 

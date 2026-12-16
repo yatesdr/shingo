@@ -6,8 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"shingoedge/store/stationlog"
 	"testing"
-	"time"
 
 	"shingo/protocol/testutil"
 	"shingoedge/store"
@@ -84,8 +84,8 @@ func TestSimStatementName_RealEdgeStatements(t *testing.T) {
 			_, _, err := processes.ListStylesAndPositionsByProcess(db.DB, 1)
 			return err
 		}, "SELECT styles"},
-		{"DB.ReleaseCountWithCursor", func() error {
-			_, _, _, _, err := db.ReleaseCountWithCursor(1, nil, "node", "N", 1, time.Now())
+		{"DB.ReleaseCount", func() error {
+			_, _, _, err := db.ReleaseCount(processes.CarrierOf(&processes.RuntimeState{ProcessNodeID: 1}), nil, stationlog.Release{})
 			return err
 		}, "UPDATE process_node_runtime_states"},
 		{"orders.KeptSpotRowsQuery", func() error {

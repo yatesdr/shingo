@@ -46,13 +46,25 @@ type BinPlacement struct {
 	// with Staged means staged with no countdown.
 	Staged    bool
 	ExpiresAt *time.Time
+
+	// Source is the writer the placement row names (a PlacedBy name);
+	// PlacedByArrival when empty.
+	Source string
+
+	// Moves is the caller's locks (LockMovesTx) when it places several bins in
+	// one transaction and took them all first, the bins pinned (Moves.PinTx);
+	// nil and PlaceBinTx locks and pins this bin's alone.
+	Moves *Moves
 }
 
 // ArrivalReturningSQL is the RETURNING list of every UPDATE that puts a bin at a
 // node: what the landing announces, read from the statement that moves the bin,
 // so it costs no extra statement and cannot carry a mismatched pair. In
 // ScanPlaced's order: the placement stamp (nextval of bin_placement_seq, so
-// every placement has one); the bin's count, generation and part as the
+// every placement has one, and a stamp drawn at nodes no station claims has no
+// bin_placements row: the rows' stamps have gaps,
+// PIN: TestPlacement_AMoveBetweenUnclaimedNodesDrawsAStampAndWritesNoRow); the
+// bin's count, generation and part as the
 // statement leaves them; the node's name; and NodeNotASeatSQL. Not-a-seat is
 // neither dispatch's isStorageDropoff (every NGRP child is storage for the slot
 // claim) nor service.IsStorageSlot (a loader home is storage for the staging
@@ -67,15 +79,22 @@ var ArrivalReturningSQL = `RETURNING nextval('bin_placement_seq'), uop_remaining
 // STOR, LANE or NGRP node, a direct child of a LANE, a direct child of an NGRP
 // that no station claims or publishes (ClaimingStationsSQL, the rows the
 // landing's address reads), or no node. In a RETURNING it reads the row as the
-// statement left it (the arrival's destination), in a SET as it was (the lift's
-// source, bins.LiftToTransitTx). The landing, the lift, bins.LifecycleAddressSQL
-// and uop's epoch refresh all read this one spelling. The claims read runs only
+// statement left it (the arrival's destination); the lift reads the node it
+// left through NodeNotASeatAtSQL (bins.LiftToTransitTx). The landing, the lift
+// and bins.LifecycleAddressSQL all read this one spelling. The claims read runs only
 // for an NGRP child and scans style_claims (no index on core_node_name).
 // PIN: TestPinH3_ALandingInAGroupGoesToTheStationPublishingTheChild
-// PIN: TestLift_OffAGroupsChildEndsTheGenerationOnlyWhereAStationPublishesIt
+// PIN: TestLift_OffAGroupsChildIsASeatLiftOnlyWhereAStationPublishesIt
 // PIN: TestLifecycleAnnounce_ACountInAGroupGoesToTheStationPublishingTheChild
-// PIN: TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild
-var NodeNotASeatSQL = `COALESCE((SELECT n.is_synthetic OR left(n.name, 1) = '_'
+var NodeNotASeatSQL = NodeNotASeatAtSQL("bins.node_id")
+
+// NodeNotASeatAtSQL is NodeNotASeatSQL on the node the SQL expression node
+// names, for a statement whose row no longer holds that node in node_id: the
+// lift's RETURNING judges the node it took the carrier from
+// (bins.LiftToTransitTx). One spelling, so the two cannot drift.
+// PIN: TestLift_ThePickupReachesEveryStationClaimingTheSeat
+func NodeNotASeatAtSQL(node string) string {
+	return `COALESCE((SELECT n.is_synthetic OR left(n.name, 1) = '_'
 	                 OR COALESCE(nt.code, '') IN ('STOR', 'LANE', 'NGRP')
 	                 OR COALESCE(pt.code, '') = 'LANE'
 	                 OR (COALESCE(pt.code, '') = 'NGRP'
@@ -84,7 +103,8 @@ var NodeNotASeatSQL = `COALESCE((SELECT n.is_synthetic OR left(n.name, 1) = '_'
 	            LEFT JOIN node_types nt ON nt.id = n.node_type_id
 	            LEFT JOIN nodes p ON p.id = n.parent_id
 	            LEFT JOIN node_types pt ON pt.id = p.node_type_id
-	           WHERE n.id = bins.node_id), true)`
+	           WHERE n.id = ` + node + `), true)`
+}
 
 // Placed is one placement as its UPDATE left it: what the landing verb
 // (service.BinService.announceLanding) announces. NotASeat is true for a
@@ -99,28 +119,63 @@ type Placed struct {
 	PayloadCode string
 	// Evicted are the stale ghosts PlaceBinTx moved off the node first.
 	Evicted []int64
+	// FromNode is the name of the node the bin left, as the move read it in
+	// its transaction ("" for none).
+	FromNode string
 }
 
-// ScanPlaced reads ArrivalReturningSQL's columns into p.
-func ScanPlaced(row interface{ Scan(...any) error }, p *Placed) error {
-	return row.Scan(&p.PlacedSeq, &p.Count, &p.Epoch, &p.PayloadCode, &p.NodeName, &p.NotASeat)
+// ScanPlaced reads ArrivalReturningSQL's columns into p, then into then, the
+// columns a statement returns after them (an INSERT's id).
+func ScanPlaced(row interface{ Scan(...any) error }, p *Placed, then ...any) error {
+	return row.Scan(append([]any{&p.PlacedSeq, &p.Count, &p.Epoch, &p.PayloadCode, &p.NodeName, &p.NotASeat}, then...)...)
 }
 
 // OnPlaced is the landing verb as a hook, for the store-level writers that own
 // their transaction (the multi-bin settle, the completion repair, the hand
-// move, the recovery): each calls it in its own transaction with what its
-// UPDATE returned. Nil means nobody announces (a test, or a writer whose
-// caller has no announcer).
+// move, the recovery, the create): each calls it in its own transaction with
+// what its statement returned. Nil means nobody announces (a test, or a
+// writer whose caller has no announcer).
 type OnPlaced func(tx *sql.Tx, p Placed) error
+
+// Left is one carrier leaving a node, as the statement that moved it read it:
+// what the cart word tells that node (service.BinService.sendCartWord).
+// NotASeat is NodeNotASeatSQL's judgement of the node left, PlacedSeq the
+// placement stamp the moving statement drew.
+type Left struct {
+	BinID     int64
+	NodeName  string
+	NotASeat  bool
+	PlacedSeq int64
+}
+
+// OnLeft is OnPlaced for a carrier leaving a node, for a store writer that
+// owns its transaction (the retire). Nil means nobody is told.
+type OnLeft func(tx *sql.Tx, l Left) error
 
 // PlaceBinTx puts one bin down, inside the caller's transaction, and returns
 // the placement: what the landing announces, and the ids of any stale ghosts it
 // evicted at the destination, for callers to surface as operator alerts. The
 // transaction is the caller's because every writer places a bin as part of
 // something larger (a completion, a multi-bin settle, a repair stamping
-// completed_at) that must commit whole or not at all.
+// completed_at) that must commit whole or not at all. It locks the stations
+// first unless the caller did (BinPlacement.Moves), moves the bin off the node
+// that read found, and writes its placement row (WritePlacementTx).
 // PIN: TestMultiBinSettle_RefusalWritesNothing
 func PlaceBinTx(tx *sql.Tx, p BinPlacement) (Placed, error) {
+	// 0. The stations of both nodes, locked before any bins write (LockMovesTx),
+	//    then the bin's own row (PinTx), before the eviction writes the others.
+	m := p.Moves
+	if m == nil {
+		var err error
+		if m, err = LockMovesTx(tx, MoveIntent{BinID: p.BinID, To: p.ToNodeID}); err != nil {
+			return Placed{}, fmt.Errorf("move bin %d: %w", p.BinID, err)
+		}
+	}
+	if !m.Pinned(p.BinID) {
+		if err := m.PinTx(tx, p.BinID); err != nil {
+			return Placed{}, fmt.Errorf("move bin %d: %w", p.BinID, err)
+		}
+	}
 	// 1. Reconcile occupancy BEFORE placing the newcomer. Synthetic nodes are
 	//    exempt, handled inside the helper.
 	evicted, err := EvictStaleGhostBinsTx(tx, p.ToNodeID, p.BinID)
@@ -128,15 +183,25 @@ func PlaceBinTx(tx *sql.Tx, p BinPlacement) (Placed, error) {
 		return Placed{}, fmt.Errorf("reconcile stale ghost at node %d: %w", p.ToNodeID, err)
 	}
 
-	// 2. The fact, with what the landing announces (ArrivalReturningSQL). An
-	//    arrival leaves lifted_at alone: it closes the generation the lift ended,
-	//    so a window of that generation begun before the lift is the lifted
-	//    cart's whenever it reaches Core. Only the next bump clears it
-	//    (service's bumpEpochRaw).
+	// 2. The fact, with what the landing announces (ArrivalReturningSQL), off
+	//    the node the pin found (re-checked: a settle's earlier eviction may
+	//    have taken it to _TRANSIT, Moves.PinTx), and its placement row.
 	placed := Placed{BinID: p.BinID, Evicted: evicted}
-	if err := ScanPlaced(tx.QueryRow(
-		`UPDATE bins SET node_id=$1, updated_at=NOW() WHERE id=$2 `+ArrivalReturningSQL, p.ToNodeID, p.BinID), &placed); err != nil {
+	from, err := m.Rechecked(tx, p.BinID, func(from FromNode) error {
+		return ScanPlaced(tx.QueryRow(`UPDATE bins SET node_id=$1, updated_at=NOW() WHERE id=$2 AND `+NodeIsSQL("$3")+` `+
+			ArrivalReturningSQL, p.ToNodeID, p.BinID, NullNode(from.ID)), &placed)
+	})
+	if err != nil {
 		return Placed{}, fmt.Errorf("move bin %d: %w", p.BinID, err)
+	}
+	placed.FromNode = from.Name
+	source := p.Source
+	if source == "" {
+		source = PlacedByArrival
+	}
+	if err := WritePlacementTx(tx, m, Placement{Seq: placed.PlacedSeq, BinID: p.BinID, Source: source,
+		From: from.ID, To: p.ToNodeID}); err != nil {
+		return Placed{}, err
 	}
 
 	if p.ReleaseClaim {

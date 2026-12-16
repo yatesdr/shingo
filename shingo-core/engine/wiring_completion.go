@@ -70,22 +70,20 @@ func (e *Engine) handleOrderDelivered(order *orders.Order) {
 	if !ok {
 		return
 	}
-	// A station-aware order with no requester at all (no station, no Core actor)
-	// is broadcast to every Edge, so each can attempt the bin binding via the
-	// DeliveryNode fallback. No door is known to issue one: a Core page's manual
-	// move is station-unaware and returned above, and an aware Core actor's
-	// order goes to the actor's name (materialStation).
+	// A station-aware order with no requester (no station, no Core actor) is
+	// broadcast to every Edge, each checking the node by name (the Edge's
+	// orders.HandleDeliveredNotice fallback). No door is known to issue one: a
+	// Core page's manual move is station-unaware and returned above, and an
+	// aware Core actor's order goes to the actor's name (materialStation).
 	if stationID == "" {
 		stationID = protocol.StationBroadcast
 	}
+	// An Edge binds nothing from this message: this Core announces every
+	// carrier's drop on transit.bin_landed, in the arrival's transaction
+	// (applyArrival above).
 	if err := e.sendToEdge(protocol.TypeOrderDelivered, stationID, &protocol.OrderDelivered{
-		OrderUUID:   orderUUID,
-		DeliveredAt: clock.Now().UTC(),
-		// This Core announces every carrier's drop on transit.bin_landed, in
-		// the arrival's transaction (applyArrival above), so an Edge binds
-		// nothing from this message. The flag stays for a v0.19.0 Edge, which
-		// binds from it when it is unset.
-		LandingSent:  true,
+		OrderUUID:    orderUUID,
+		DeliveredAt:  clock.Now().UTC(),
 		BinID:        binID,
 		DeliveryNode: order.DeliveryNode,
 		BinDestNode:  binDestNode,

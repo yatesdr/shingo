@@ -1,14 +1,12 @@
 package uop
 
 import (
-	"time"
-
 	"shingoedge/store/lineside"
 	"shingoedge/store/processes"
 )
 
-// Ticker is the PLC tick path's emission: each verb marks the pile drains and
-// records the bin delta under its own reason (TickEvent). *Mutator satisfies
+// Ticker is the PLC tick path's emission: each verb marks the pile drains
+// (TickEvent). *Mutator satisfies
 // every sub-interface here; a test fake can satisfy one.
 type Ticker interface {
 	Consumed(ev TickEvent) error
@@ -20,15 +18,13 @@ type Ticker interface {
 // store call, named for its plant event at the call site.
 type SlotWriter interface {
 	BindActiveBin(nodeID, binID int64, deltaEpoch int64) error
-	BindFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID *int64, deltaEpoch int64, uop int) error
-	BindStagedUnlessDeparted(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int) (bool, error)
-	ClearActiveBin(nodeID int64) (wasBound bool, err error)
-	ClearActiveBinIfBound(nodeID, binID, endedSeq int64) (cleared bool, err error)
-	LeaveAtPickup(nodeID, pickupEpoch int64, hold int, holdPart string) error
+	CountFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error)
+	BindStagedUnlessDeparted(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error)
+	LeaveSeat(ex processes.DBTX, nodeID int64, l processes.Leave) (landed, wasBound bool, err error)
 	SetClaim(nodeID int64, activeClaimID *int64) error
-	SetClaimCountAndEpoch(nodeID int64, activeClaimID *int64, uop int, binID, deltaEpoch int64) error
+	SetClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, uop int, binID, deltaEpoch int64, by string) (bool, error)
 	Land(ex processes.DBTX, nodeID int64, l processes.LandingBind) (landed, activePull bool, err error)
-	ManualLoad(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID *int64, deltaEpoch int64, uop int) error
+	ManualLoad(ex processes.DBTX, read processes.Carrier, activeClaimID *int64, binID *int64, deltaEpoch int64, uop int) (bool, error)
 }
 
 // Capturer is a release click's capture: the piles' gain and the bin's
@@ -48,11 +44,9 @@ type Piles interface {
 	ResendLevels() (int, error)
 }
 
-// Pickup is a bin's pickup: the flush before the seat lets the carrier go, and
-// the windows counted after a lift heard late.
+// Pickup is a bin's pickup: the flush before the seat lets the carrier go.
 type Pickup interface {
 	OnBinPickedUp(nodeID *int64) error
-	TakeAfterLift(binID, epoch int64, liftedAt time.Time) (int, error)
 }
 
 // Boundary is the flush before an orchestration step changes where ticks

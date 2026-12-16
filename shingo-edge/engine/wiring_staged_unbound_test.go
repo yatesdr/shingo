@@ -63,7 +63,7 @@ func TestStagedUnbound_TicksWithNoBinEverBoundAreLogged(t *testing.T) {
 	}
 
 	// 2) the ticks are logged in the ledger, not charged.
-	if s := readSeat55(t, eng, processID, nodeID); rt.PendingUOPDelta != 0 || s.logged != 46 {
+	if s := seatDrawn(t, eng, nodeID); rt.PendingUOPDelta != 0 || s.logged != 46 {
 		t.Errorf("hold %d, logged %d; want no hold and 46 logged (every consume tick while the slot is unbound)",
 			rt.PendingUOPDelta, s.logged)
 	}

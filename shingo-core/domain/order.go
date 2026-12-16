@@ -129,6 +129,12 @@ type Order struct {
 	// Only a move carries it (a retrieve carries none; an empty carrier forces
 	// nil). See dispatch.PlanningService.applyTransport.
 	RemainingUOP *int `json:"remaining_uop,omitempty"`
+	// RemainingUOPLogEra and RemainingUOPLogID are the row of the order's
+	// station's log RemainingUOP stands at (protocol.OrderRequest.LogEra and
+	// LogID: the Material page's count, written as a row of the Edge's log),
+	// kept from intake to the bin claim (dispatch's countRowOf); zero for none.
+	RemainingUOPLogEra int64 `json:"-"`
+	RemainingUOPLogID  int64 `json:"-"`
 	// OriginID is the demand episode this order was created to serve, and
 	// OriginClass (one of protocol.OriginClass*) says whether it should have
 	// had one. Both are stamped at the create site, and an order created in

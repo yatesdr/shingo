@@ -35,3 +35,14 @@ func IsLaneUnmarked(err error) bool { return errors.Is(err, nodes.ErrLaneUnmarke
 // or lane with no name (nodes.ErrNameBlank), so an HTTP layer can answer 400:
 // the person fixes it by giving the node a name.
 func IsNodeNameBlank(err error) bool { return errors.Is(err, nodes.ErrNameBlank) }
+
+// LaneDepthTaken is the database's words for two slots of one lane at one
+// depth (nodes.LaneDepthTakenError), and whether err is that refusal, so an
+// HTTP layer can answer 409 naming the lane and the slots.
+func LaneDepthTaken(err error) (string, bool) {
+	var taken *nodes.LaneDepthTakenError
+	if errors.As(err, &taken) {
+		return taken.Detail, true
+	}
+	return "", false
+}

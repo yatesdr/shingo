@@ -4,7 +4,6 @@ package seerrds
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
@@ -126,16 +125,21 @@ func (a *Adapter) IsTerminalState(vendorState string) bool {
 }
 
 // ReleaseOrder appends blocks to a staged RDS order, pinned to the robot that
-// is already on it. Appending blocks hands work to a robot, so the vehicle
-// read is a refusal point: a read that does not answer (RDS's "no such order"
-// arrives as one) refuses, and an answer naming no robot refuses in its own
-// words. PIN: TestReleaseOrder_RefusesWhenVehicleReadFails
+// is already on it. The vehicle read is a refusal point: a read that does not
+// answer (RDS's "no such order" arrives as one) refuses, as does an answer
+// naming no robot. PIN: TestReleaseOrder_RefusesWhenVehicleReadFails
 // PIN: TestReleaseOrder_RefusesWhenNoVehicleIsAssigned
 //
-// A mark-complete (no blocks, complete=true: the no-wait complex path saying
-// nothing further comes) hands nobody work and fires before RDS has plausibly
-// assigned a robot: it neither reads nor refuses.
+// The same read lists the blocks RDS holds: a segment it holds any of is not
+// sent (fleet.RefuseHeld). Held as sent, the append landed before, and the
+// poller is armed for the next wait as after a fresh append.
+// PIN: TestReleaseOrder_ASegmentRDSAlreadyHoldsIsNotSentAgain
+// PIN: TestReleaseOrder_ASegmentHeldAtAnotherLocationIsRefused
+//
+// A mark-complete (no blocks) is /markComplete: an empty append leaves the order
+// open. It neither reads nor refuses, and RDS's error comes back as it came.
 // PIN: TestReleaseOrder_MarkCompleteNeitherReadsNorRefuses
+// PIN: TestHardRelease_AnEmptySegmentIsRefused (dispatch: the engineer's release)
 func (a *Adapter) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlock, complete bool) error {
 	rdsBlocks := make([]rds.Block, len(blocks))
 	for i, b := range blocks {
@@ -143,29 +147,23 @@ func (a *Adapter) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlock, 
 	}
 
 	if len(rdsBlocks) == 0 {
-		// THE MARK-COMPLETE VERB. A blockless completion is /markComplete —
-		// an empty /addBlocks leaves the order open. RDS answering AND refusing
-		// it (a VendorError) is fleet.ErrOrderEnded: the order is unknown or
-		// terminal, no mission holds anyone. Nothing answered is NOT this —
-		// the order may still hold its robot, and the refusal stands.
-		if err := a.client.MarkComplete(vendorOrderID); err != nil {
-			var ve fleet.VendorError
-			if errors.As(err, &ve) {
-				return fmt.Errorf("release %s: %w: %s", vendorOrderID, fleet.ErrOrderEnded, ve.VendorText())
-			}
-			return err
-		}
-		return nil
+		return a.client.MarkComplete(vendorOrderID)
 	}
 
 	detail, err := a.client.GetOrderDetails(vendorOrderID)
 	if err != nil {
-		return fmt.Errorf("release %s: the vehicle read did not answer, refusing to append %d blocks blind: %w",
-			vendorOrderID, len(rdsBlocks), err)
+		return fleet.NotSent(fmt.Errorf("release %s: the vehicle read did not answer, refusing to append %d blocks blind: %w",
+			vendorOrderID, len(rdsBlocks), err))
+	}
+	if err := fleet.RefuseHeld(vendorOrderID, heldBlocks(detail.Blocks), blocks); err != nil {
+		if ans, _ := fleet.AsHeld(err); ans.Held == fleet.HeldAll && !complete && a.poller != nil {
+			a.poller.ExpectNextWait(vendorOrderID, rdsBlocks[len(rdsBlocks)-1].BlockID)
+		}
+		return err
 	}
 	if detail.Vehicle == "" {
-		return fmt.Errorf("release %s: RDS holds the order but names no assigned vehicle; refusing to append %d blocks with no robot to pin them to",
-			vendorOrderID, len(rdsBlocks))
+		return fleet.NotSent(fmt.Errorf("release %s: RDS holds the order but names no assigned vehicle; refusing to append %d blocks with no robot to pin them to",
+			vendorOrderID, len(rdsBlocks)))
 	}
 
 	// Pin the vehicle that's already assigned to the staged order so RDS
@@ -180,6 +178,39 @@ func (a *Adapter) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlock, 
 		a.poller.ExpectNextWait(vendorOrderID, rdsBlocks[len(rdsBlocks)-1].BlockID)
 	}
 	return nil
+}
+
+var (
+	_ fleet.SegmentReader = (*Adapter)(nil)
+	_ fleet.NextWaitArmer = (*Adapter)(nil)
+)
+
+// ExpectNextWait is fleet.NextWaitArmer: the poller armed as after an append.
+func (a *Adapter) ExpectNextWait(vendorOrderID, lastBlockID string) {
+	if a.poller != nil {
+		a.poller.ExpectNextWait(vendorOrderID, lastBlockID)
+	}
+}
+
+// HeldBlocks is fleet.SegmentReader: the blocks RDS's order detail lists for
+// the order, finished ones included, with the id, location and bin task each
+// was sent with. Settling an owed segment rests on RDS listing every block
+// added to an open order this way, which no plant test has confirmed yet.
+func (a *Adapter) HeldBlocks(vendorOrderID string) ([]fleet.HeldBlock, error) {
+	detail, err := a.client.GetOrderDetails(vendorOrderID)
+	if err != nil {
+		return nil, fmt.Errorf("read the blocks of %s: %w", vendorOrderID, err)
+	}
+	return heldBlocks(detail.Blocks), nil
+}
+
+// heldBlocks is RDS's block list as fleet.CompareHeld reads it.
+func heldBlocks(blocks []rds.BlockDetail) []fleet.HeldBlock {
+	held := make([]fleet.HeldBlock, len(blocks))
+	for i, b := range blocks {
+		held[i] = fleet.HeldBlock{ID: b.BlockID, Location: b.Location, BinTask: b.BinTask}
+	}
+	return held
 }
 
 // RearmReleased is fleet.ReleasedOrderRearmer: one detail read for the order's
@@ -595,6 +626,9 @@ func (a *Adapter) executeOrderCommand(cmd fleet.VendorCommand) (*fleet.VendorCom
 	return &fleet.VendorCommandResult{VendorOrderID: orderID, State: "CREATED"}, nil
 }
 
+// GetVendorOrderDetail reads one order's state. RDS holding no such order
+// carries fleet.ErrNoSuchOrder, apart from a read that failed.
+// PIN: TestGetVendorOrderDetail_NoSuchOrderIsItsOwnAnswer
 func (a *Adapter) GetVendorOrderDetail(vendorOrderID string) (*fleet.VendorOrderDetail, error) {
 	detail, err := a.client.GetOrderDetails(vendorOrderID)
 	if err != nil {

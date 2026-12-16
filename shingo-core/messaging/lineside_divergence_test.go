@@ -13,7 +13,6 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
-	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/nodes"
 )
@@ -24,8 +23,9 @@ import (
 // generation. Core records a disagreement with its replica as a
 // report_divergence episode in bin_uop_exception, recovered when a later report
 // agrees. A count gap is a divergence only when Core has applied exactly as far
-// as the row's flushed_seq; short of it is a delta in flight. The reports are
-// built from JSON on purpose: it is what crosses the wire, and an Edge that
+// as the row's flushed_seq (short of it is a delta in flight), or, on a row with
+// a log head (log_era, log_id), when Core's applied log row is that head. The
+// reports are JSON on purpose: it is what crosses the wire, and an Edge that
 // predates the carrier keys sends the same shape without them.
 
 // divergenceRig is one station, one consume seat Core knows about through the
@@ -323,88 +323,11 @@ func TestLinesideDivergence_OlderReportChangesNothing(t *testing.T) {
 	}
 }
 
-// ── the count heals (the running net), and the checksum agrees ─────────────
-
-// delta applies one BinUOPDelta through the real applier, carrying the scope's
-// running net as the Edge does.
-func (r *divergenceRig) delta(binID, epoch, seq int64, d int, net int64) {
-	r.t.Helper()
-	svc := service.NewInventoryDeltaService(r.db, service.NewBinManifestService(r.db, service.EpochAnnounce{}), service.EpochAnnounce{})
-	n := net
-	err := svc.ApplyBinUOPDelta(r.station, &protocol.BinUOPDelta{
-		BinID: binID, PayloadCode: "PART-A", Delta: d,
-		Reason: protocol.ReasonConsumeTick, SequenceID: seq, Epoch: epoch, Net: &n,
-		WindowStart: r.at, WindowEnd: r.at.Add(time.Duration(seq) * time.Second),
-	})
-	testutil.MustNoErr(r.t, err, fmt.Sprintf("apply seq %d", seq))
-}
-
 func (r *divergenceRig) coreCount(binID int64) int {
 	r.t.Helper()
 	var n int
 	testutil.MustNoErr(r.t, r.db.QueryRow(`SELECT uop_remaining FROM bins WHERE id=$1`, binID).Scan(&n), "read count")
 	return n
-}
-
-// TestLinesideDivergence_LostMiddleDeltaHealsAndOpensNothing pins that a lost
-// middle delta heals and the report opens nothing. The Edge flushes
-// three windows of one carrier (-10, -10, -5; running net -10, -20, -25) and
-// the second never reaches Core. While Core is short, the report at flushed
-// seq 2 is a delta in flight (Core's last_seq is 1) and opens nothing. The
-// third window carries the net, Core applies -25 - (-10) = -15 and reads 125
-// — the Edge's count — and the report at flushed seq 3 agrees: still nothing
-// opens.
-func TestLinesideDivergence_LostMiddleDeltaHealsAndOpensNothing(t *testing.T) {
-	t.Parallel()
-	r := newDivergenceRig(t, "HEAL")
-	bin, epoch := r.carrier(r.seat.ID, "BIN-DV-HEAL", "PART-A", 150)
-
-	r.delta(bin, epoch, 1, -10, -10)
-	// seq 2 (-10, net -20) is lost.
-	r.report(row(r.seat.Name, "PART-A", bin, epoch, 2, 130, 0))
-	if open := r.open(); len(open) != 0 {
-		t.Fatalf("Core short by the lost seq 2 opened %+v; last_seq 1 < flushed 2 is in flight", open)
-	}
-
-	r.delta(bin, epoch, 3, -5, -25)
-	if got := r.coreCount(bin); got != 125 {
-		t.Fatalf("Core reads %d after the healing seq 3, want 125 (150 + net -25)", got)
-	}
-	r.report(row(r.seat.Name, "PART-A", bin, epoch, 3, 125, 0))
-	if open := r.open(); len(open) != 0 {
-		t.Errorf("the healed count opened %+v", open)
-	}
-}
-
-// TestLinesideDivergence_EpisodeOpenedShortClosesWhenTheHealLands pins that an
-// episode opened while Core was short closes when the heal lands, however it
-// came to be open. Core has claimed seq 2 but holds only the count through net
-// -10 (140, where the Edge reads 130), so the report at flushed seq 2 opens a
-// count episode; seq 3 (net -25) heals Core to 125 and the report there closes
-// it. The short state is planted: through the delta door the running net makes
-// it unreachable, so only a write outside that door or a pre-net anchor
-// leaves Core short at the Edge's own flushed seq.
-func TestLinesideDivergence_EpisodeOpenedShortClosesWhenTheHealLands(t *testing.T) {
-	t.Parallel()
-	r := newDivergenceRig(t, "HEALCLOSE")
-	bin, epoch := r.carrier(r.seat.ID, "BIN-DV-HEALCLOSE", "PART-A", 150)
-	r.delta(bin, epoch, 1, -10, -10)
-	r.lastSeq(bin, epoch, 2) // claimed seq 2; applied_net stays -10, count 140
-
-	r.report(row(r.seat.Name, "PART-A", bin, epoch, 2, 130, 0))
-	r.wantOne("count", bin, 130, 140)
-
-	r.delta(bin, epoch, 3, -5, -25)
-	if got := r.coreCount(bin); got != 125 {
-		t.Fatalf("Core reads %d after the healing seq 3, want 125", got)
-	}
-	r.report(row(r.seat.Name, "PART-A", bin, epoch, 3, 125, 0))
-	if open := r.open(); len(open) != 0 {
-		t.Errorf("still open after the heal and an agreeing report: %+v", open)
-	}
-	if got := r.closed(); got != 1 {
-		t.Errorf("%d recovered episode(s), want 1", got)
-	}
 }
 
 // TestLinesideDivergence_PinEpisodeIsItsStations pins the episode readers as
@@ -467,4 +390,72 @@ func TestLinesideDivergence_PinEpisodeIsItsStations(t *testing.T) {
 	if want := map[string]int{first: 1, second: 1}; !reflect.DeepEqual(byStation, want) {
 		t.Errorf("the Inventory page lists episodes by station %v, want %v", byStation, want)
 	}
+}
+
+// applied plants Core's applied row of the station's log (station_log_applied).
+func (r *divergenceRig) applied(era, id int64) {
+	r.t.Helper()
+	_, err := r.db.Exec(`INSERT INTO station_log_applied (station_uid, era, applied_id) VALUES ($1, $2, $3)
+		ON CONFLICT (station_uid) DO UPDATE SET era = EXCLUDED.era, applied_id = EXCLUDED.applied_id`,
+		r.station, era, id)
+	testutil.MustNoErr(r.t, err, "plant the applied row")
+}
+
+// headRow is row stating its count at the Edge's log head (era, id).
+func headRow(node, payload string, binID, epoch, flushed int64, binUOP int, era, id int64) string {
+	r := row(node, payload, binID, epoch, flushed, binUOP, 0)
+	return r[:len(r)-1] + fmt.Sprintf(`,"log_era":%d,"log_id":%d}`, era, id)
+}
+
+// TestLinesideDivergence_ACountAtTheLogHeadIsJudgedAtCoresAppliedRow pins the
+// count class for a row stating its count at the Edge's log head: with Core's
+// applied row behind the head nothing opens, though last_seq equals the row's
+// flushed_seq; once Core has applied that row the gap opens one episode; a
+// later report Core has applied past agrees and is still not judged, so the
+// episode stays open; one at Core's row that agrees closes it.
+func TestLinesideDivergence_ACountAtTheLogHeadIsJudgedAtCoresAppliedRow(t *testing.T) {
+	t.Parallel()
+	r := newDivergenceRig(t, "HEAD")
+	bin, epoch := r.carrier(r.seat.ID, "BIN-DV-HEAD", "PART-A", 150)
+	r.lastSeq(bin, epoch, 4)
+
+	r.applied(1, 39)
+	r.report(headRow(r.seat.Name, "PART-A", bin, epoch, 4, 10, 1, 40))
+	if open := r.open(); len(open) != 0 {
+		t.Fatalf("Core behind the head (applied 39, head 40): open %+v, want none", open)
+	}
+
+	r.applied(1, 40)
+	r.report(headRow(r.seat.Name, "PART-A", bin, epoch, 4, 10, 1, 40))
+	r.wantOne("count", bin, 10, 150)
+
+	r.applied(1, 41)
+	r.report(headRow(r.seat.Name, "PART-A", bin, epoch, 4, 150, 1, 40))
+	r.wantOne("count", bin, 10, 150)
+	if n := r.closed(); n != 0 {
+		t.Errorf("an agreeing count at a head Core has passed closed %d episode(s), want none", n)
+	}
+
+	r.report(headRow(r.seat.Name, "PART-A", bin, epoch, 4, 150, 1, 41))
+	if open, n := r.open(), r.closed(); len(open) != 0 || n != 1 {
+		t.Errorf("an agreeing count at Core's row: open %+v, closed %d, want none open and one closed", open, n)
+	}
+}
+
+// TestLinesideDivergence_ARowWithNoHeadIsJudgedAtItsFlushedSeq pins that an
+// Edge stating its count at flushed_seq is judged as before whatever row Core
+// has applied of the station's log: in flight opens nothing, settled opens one.
+func TestLinesideDivergence_ARowWithNoHeadIsJudgedAtItsFlushedSeq(t *testing.T) {
+	t.Parallel()
+	r := newDivergenceRig(t, "NOHEAD")
+	bin, epoch := r.carrier(r.seat.ID, "BIN-DV-NOHEAD", "PART-A", 150)
+	r.lastSeq(bin, epoch, 4)
+	r.applied(1, 40)
+
+	r.report(row(r.seat.Name, "PART-A", bin, epoch, 5, 10, 0))
+	if open := r.open(); len(open) != 0 {
+		t.Fatalf("in flight (flushed 5, last_seq 4): open %+v, want none", open)
+	}
+	r.report(row(r.seat.Name, "PART-A", bin, epoch, 4, 10, 0))
+	r.wantOne("count", bin, 10, 150)
 }

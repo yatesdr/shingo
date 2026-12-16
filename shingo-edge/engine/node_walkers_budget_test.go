@@ -216,11 +216,11 @@ func TestCounterDelta_StatementsPerTickWalk(t *testing.T) {
 // move — so the interesting figure is the gap between this and the walk above.
 func TestCounterDelta_StatementsPerTickLanding(t *testing.T) {
 	t.Parallel()
-	// A flat 4 walk + 2 per landing node.
+	// A flat 4 walk + 3 per landing node (the draw's log row is the third).
 	for _, size := range []walkerBudget{
-		{nodes: 1, want: 6},
-		{nodes: 4, want: 12},
-		{nodes: 12, want: 28},
+		{nodes: 1, want: 7},
+		{nodes: 4, want: 16},
+		{nodes: 12, want: 40},
 	} {
 		t.Run(fmt.Sprintf("%dnodes", size.nodes), func(t *testing.T) {
 			t.Parallel()
@@ -234,7 +234,7 @@ func TestCounterDelta_StatementsPerTickLanding(t *testing.T) {
 				ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 3,
 			})
 			checkBudget(t, size, counter.Count(),
-				"the flat 4-statement walk plus, per landing node: 1 bucket drain + 1 counter update")
+				"the flat 4-statement walk plus, per landing node: 1 bucket drain + 1 counter update + 1 draw row")
 
 			// Every node took it: the landing count is N, not a subset.
 			for suffix, id := range f.NodeIDs {
@@ -251,13 +251,13 @@ func TestCounterDelta_StatementsPerTickLanding(t *testing.T) {
 
 // TestCounterDelta_StatementsPerTickLogged pins the whole tick for a process
 // where no node has a cart: the flat 4-statement walk plus, per node, 1 bucket
-// drain + 1 log upsert (the "no cart" row).
+// drain + 1 log upsert (the "no cart" row) + 1 draw row (the station log's).
 func TestCounterDelta_StatementsPerTickLogged(t *testing.T) {
 	t.Parallel()
 	for _, size := range []walkerBudget{
-		{nodes: 1, want: 6},
-		{nodes: 4, want: 12},
-		{nodes: 12, want: 28},
+		{nodes: 1, want: 7},
+		{nodes: 4, want: 16},
+		{nodes: 12, want: 40},
 	} {
 		t.Run(fmt.Sprintf("%dnodes", size.nodes), func(t *testing.T) {
 			t.Parallel()
@@ -270,7 +270,7 @@ func TestCounterDelta_StatementsPerTickLogged(t *testing.T) {
 				ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 3,
 			})
 			checkBudget(t, size, counter.Count(),
-				"the flat 4-statement walk plus, per node with no cart: 1 bucket drain + 1 log upsert")
+				"the flat 4-statement walk plus, per node with no cart: 1 bucket drain + 1 log upsert + 1 draw row")
 		})
 	}
 }
@@ -279,16 +279,17 @@ func TestCounterDelta_StatementsPerTickLogged(t *testing.T) {
 // multi-part claim drains one bucket per allowed payload, each its own
 // statement. The node counter is a single integer (one UOP is one assembly), so
 // only the primary part's drain changes the arithmetic; the secondaries drain
-// so the board stays honest.
+// so the board stays honest. The flat part is the walk's 4, the charge and the
+// draw's log row.
 func TestCounterDelta_StatementsPerPart(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		parts int
 		want  int64
 	}{
-		{parts: 1, want: 6},
-		{parts: 3, want: 8},
-		{parts: 6, want: 11},
+		{parts: 1, want: 7},
+		{parts: 3, want: 9},
+		{parts: 6, want: 12},
 	} {
 		t.Run(fmt.Sprintf("%dparts", tc.parts), func(t *testing.T) {
 			t.Parallel()

@@ -1,4 +1,4 @@
-// Unit tests for /inventory's two tables (inventory.js): the doubt line, the
+// Unit tests for /inventory's two tables (inventory.js): the doubt chip, the
 // durations, the supermarket positions (values only, red past the threshold,
 // one chip), the lines (consume and produce), the default view (the rows that
 // need a look, worst first, the rest folded; never an empty body), and the
@@ -43,7 +43,7 @@ function lift(kind, name) {
 }
 
 const NAMES = ['num', 'dur', 'timeToEmpty', 'timeLeft', 'worstFirst', 'foldedBodyHtml', 'offHomeTitle', 'thrTitle',
-    'doubtHtml', 'hl', 'help', 'posHeadHtml', 'thrHeadHtml', 'thresholdCell', 'meterHtml', 'coming', 'posRowHtml', 'posBodyHtml',
+    'doubtReason', 'doubtReads', 'doubtHelp', 'doubtHtml', 'hl', 'help', 'posHeadHtml', 'thrHeadHtml', 'thresholdCell', 'meterHtml', 'coming', 'posRowHtml', 'posBodyHtml',
     'lineHeadHtml', 'lineRowHtml', 'lineBodyHtml', 'matches', 'ratioOf', 'counted', 'inBinPack', 'thrNoteHtml'];
 
 function load(authenticated) {
@@ -52,13 +52,13 @@ function load(authenticated) {
             .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
         formatTime: (iso) => 'T(' + iso + ')',
         encodeURIComponent,
-        authenticated, searchTerm: '', flashKey: '', thrPopOpen: false, open: { positions: false, lines: false },
+        authenticated, searchTerm: '', flashKey: '', thrPopOpen: false, doubtOpen: false, open: { positions: false, lines: false },
         view: null,
     };
     vm.createContext(ctx);
     require('./lend-count.js')(ctx);
-    const parts = [lift('const', 'HELP')].concat(NAMES.map((n) => lift('function', n)));
-    const missing = ['HELP'].concat(NAMES).filter((n, i) => !parts[i]);
+    const parts = [lift('const', 'HELP'), lift('const', 'DOUBT')].concat(NAMES.map((n) => lift('function', n)));
+    const missing = ['HELP', 'DOUBT'].concat(NAMES).filter((n, i) => !parts[i]);
     if (missing.length) return { missing };
     vm.runInContext(parts.join('\n'), ctx);
     return ctx;
@@ -107,8 +107,9 @@ const run = (expr) => vm.runInContext(expr, ctx);
     check('in bin / pack at 8', run('inBinPack({ payload_code: "P-8", in_bin: 404, pack: 800 })') ===
         '50 / 100 <span class="text-muted loop-parts">404 / 800 parts</span>', run('inBinPack({ payload_code: "P-8", in_bin: 404, pack: 800 })'));
     check('in bin / pack at 1 as before', run('inBinPack({ payload_code: "P-1", in_bin: 404, pack: 800 })') === '404 / 800');
-    check('doubt: below zero at 8', run('doubtHtml([{ bin_id: 1, label: "B1", node: "N1", payload_code: "P-8", uop: -5, reason: "below_zero" }])')
-        .indexOf('reads 0 UoP, -5 parts') >= 0);
+    check('doubt: below zero at 8, against its pack', run('doubtReads({ payload_code: "P-8", uop: -5, pack: 800, reason: "below_zero" })')
+        === '0 / 100 <span class="text-muted loop-parts">-5 / 800 parts</span>',
+        run('doubtReads({ payload_code: "P-8", uop: -5, pack: 800, reason: "below_zero" })'));
     ctx.view = null;
 }
 const call = (fn, ...args) => { ctx.__args = args; return run(fn + '(...__args)'); };
@@ -116,16 +117,109 @@ const call = (fn, ...args) => { ctx.__args = args; return run(fn + '(...__args)'
 const cells = (html) => (html.match(/<td[^>]*>([\s\S]*?)<\/td>/g) || [])
     .map((td) => td.replace(/<[^>]+>/g, '').replace(/&#39;/g, '\'').trim());
 
-console.log('inventory: the doubt line');
+console.log('inventory: the doubt chip');
+// listCells is the doubt list's header and each body row's cells, tags
+// stripped; listLinks is each body row's links.
+const listHead = (html) => (html.match(/<th[^>]*>([\s\S]*?)<\/th>/g) || []).map((th) => th.replace(/<[^>]+>/g, '').replace('ⓘ', '').trim());
+const listRows = (html) => (html.match(/<tbody>([\s\S]*)<\/tbody>/) || ['', ''])[1].match(/<tr>[\s\S]*?<\/tr>/g) || [];
 {
     check('none: absent, not "0 problems"', call('doubtHtml', []) === '' && call('doubtHtml', null) === '');
     const two = call('doubtHtml', [
-        { bin_id: 7, label: 'SHG:0007', node: 'ALN_004', payload_code: 'SYN44-PARTA.06', uop: -407, reason: 'below_zero' },
+        { bin_id: 7, label: 'SHG:0007', node: 'ALN_004', payload_code: 'SYN44-PARTA.06', uop: -407, pack: 132, reason: 'below_zero' },
         { bin_id: 9, label: 'SHG:0009', node: 'SMN_031', payload_code: 'SYN44-PARTB.06', uop: 0, reason: 'unconfirmed' },
     ]);
-    check('two: one line naming both', (two.match(/<a /g) || []).length === 2 && two.includes('2 doubtful'), two);
-    check('two: each links to its recount door', two.includes('href="/bins?open=7"') && two.includes('href="/bins?open=9"'), two);
-    check('two: says why, in a phrase', two.includes('reads -407') && two.includes('not confirmed') && !two.includes('no count'), two);
+    const chip = two.match(/<button[^>]*>([^<]*)<\/button>/);
+    check('the chip: "N doubtful", a button that opens the list', chip && chip[1] === '2 doubtful'
+        && /<button[^>]*data-action="toggleDoubt"[^>]*aria-expanded="false"/.test(two), two);
+    check('closed: the list is there, hidden', /<div[^>]*id="loop-doubt-list"[^>]*\shidden[\s>]/.test(two)
+        && /id="loop-doubt-list"[\s\S]*<table/.test(two), two);
+    check('no running text: the chip and the list only', two.replace(/<button[\s\S]*?<\/button>/, '')
+        .replace(/<table[\s\S]*<\/table>/, '').replace(/<[^>]+>/g, '').trim() === '', two);
+    check('the list sits in a card, as the tables below do', /<div class="card[^"]*" id="loop-doubt-list"/.test(two), two);
+    check('the list\'s columns', JSON.stringify(listHead(two)) === JSON.stringify(['Bin', 'Spot', 'Reason', 'Reads / Pack']),
+        JSON.stringify(listHead(two)));
+    const rows = listRows(two).map(cells);
+    check('values in cells: the bin, its spot, the reason, what it reads against its pack',
+        JSON.stringify(rows) === JSON.stringify([['SHG:0007', 'ALN_004', 'below zero', '-407 / 132'],
+            ['SHG:0009', 'SMN_031', 'not confirmed', '0 / —']]), JSON.stringify(rows));
+    check('each row links to its bin', listRows(two).every((tr, i) => tr.includes('href="/bins?open=' + [7, 9][i] + '"')), two);
+    run('doubtOpen = true');
+    const opened = call('doubtHtml', [{ bin_id: 7, label: 'B7', node: 'N', payload_code: 'P', uop: -1, reason: 'below_zero' }]);
+    check('open: the list shows, the chip says so', !/id="loop-doubt-list"[^>]*\shidden/.test(opened)
+        && opened.includes('aria-expanded="true"'), opened);
+    run('doubtOpen = false');
+}
+{
+    const marks = { far_below_zero_pct: 20, over_range_pct: 20 };
+    const list = call('doubtHtml', [
+        { bin_id: 11, label: 'C11', node: 'ALN_003', payload_code: 'P-1', uop: 5, reason: 'far_below_zero', count: -43, mark: -25, pack: 250 },
+        { bin_id: 12, label: 'C12', node: 'PLN_002', payload_code: 'P-1', uop: 1400, reason: 'over_range', count: 1400, mark: 990, pack: 900 },
+        { bin_id: 13, label: 'C13', node: 'ALN_005', payload_code: 'P-1', reason: 'retired' },
+        { bin_id: 14, label: 'C14', node: 'ALN_006', payload_code: 'P-1', reason: 'no_cart_here' },
+        { bin_id: 15, label: 'C15', node: 'ALN_007', payload_code: 'P-1', reason: 'another_cart', core_cart: 40, core_cart_label: 'C40' },
+        { bin_id: 16, label: 'C16', node: 'ALN_009', payload_code: 'P-1', reason: 'empty_seat' },
+        { bin_id: 17, label: 'C17', node: 'ALN_011', payload_code: 'P-1', uop: 12, pack: 250, reason: 'station_restored' },
+    ], marks);
+    const rows = listRows(list).map(cells);
+    check('the new reasons: a phrase and the count against its pack, a dash for a seat',
+        JSON.stringify(rows) === JSON.stringify([['C11', 'ALN_003', 'far below zero', '-43 / 250'],
+            ['C12', 'PLN_002', 'over its range', '1,400 / 900'], ['C13', 'ALN_005', 'Core retired the bin', '—'],
+            ['C14', 'ALN_006', 'Core holds no bin here', '—'], ['C15', 'ALN_007', 'Core holds C40 here', '—'],
+            ['C16', 'ALN_009', 'the Edge holds no bin here', '—'], ['C17', 'ALN_011', 'station restored', '—']]),
+        JSON.stringify(rows));
+    const another = call('doubtHtml', [{ bin_id: 16, label: 'C16', node: 'ALN_008', payload_code: 'P-1', reason: 'another_cart' }]);
+    check('another bin with no label: says bin', cells(listRows(another)[0])[2] === 'Core holds another bin', another);
+    const page = [list, another, call('lineHeadHtml'), call('posHeadHtml'),
+        call('lineRowHtml', line({ node: 'ALN_010', in_bin: undefined, cover_seconds: null, no_cart: 1049, look: true }), false)].join('');
+    check('one word: bin, never cart, in the page\'s text and its help', !/cart/i.test(page), (page.match(/.{40}cart.{40}/i) || [])[0]);
+    check('the new reasons: each row links to the bin it is about',
+        listRows(list).every((tr, i) => tr.includes('href="/bins?open=' + (11 + i) + '"')) && !list.includes('open=40'), list);
+    check('the marks used: on the Reads / Pack ⓘ, not in any cell',
+        /<th[^>]*>Reads \/ Pack <span class="loop-help"[^>]*title="Far below zero: under -20% of its pack. Over its range: over its pack \+ 20%."/.test(list)
+        && (list.replace(/title="[^"]*"/g, '').match(/20%/g) || []).length === 0, list);
+    check('no marks sent: no ⓘ', !call('doubtHtml', [{ bin_id: 1, label: 'B1', uop: -1, reason: 'below_zero' }]).includes('ⓘ'));
+}
+{
+    // Parts a station charged a bin that Core placed on no bin: the phrase
+    // carries how many, one or more; the bin's count is not what it is about.
+    const list = call('doubtHtml', [
+        { bin_id: 18, label: 'C18', node: 'SMN_031', payload_code: 'P-1', uop: 40, pack: 250, reason: 'unplaced', parts: 19 },
+        { bin_id: 19, label: 'C19', node: 'ALN_012', payload_code: 'P-1', uop: -3, pack: 250, reason: 'below_zero' },
+        { bin_id: 19, label: 'C19', node: 'ALN_012', payload_code: 'P-1', uop: -3, pack: 250, reason: 'unplaced', parts: 1 },
+        { bin_id: 20, label: 'C20', node: 'ALN_013', payload_code: 'P-1', uop: 9, pack: 250, reason: 'unplaced', parts: 1024 },
+    ]);
+    const rows = listRows(list).map(cells);
+    check('parts not placed: the count in the phrase, a dash for its reads, beside the bin\'s other reason',
+        JSON.stringify(rows) === JSON.stringify([['C18', 'SMN_031', '19 parts not placed', '—'],
+            ['C19', 'ALN_012', 'below zero', '-3 / 250'], ['C19', 'ALN_012', '1 part not placed', '—'],
+            ['C20', 'ALN_013', '1,024 parts not placed', '—']]), JSON.stringify(rows));
+    check('parts not placed: each row links to its bin, the chip counts the rows',
+        listRows(list).every((tr, i) => tr.includes('href="/bins?open=' + [18, 19, 19, 20][i] + '"'))
+        && /<button[^>]*>4 doubtful<\/button>/.test(list), list);
+    check('parts not placed: bin, never cart', !/cart/i.test(list), list);
+}
+{
+    // A catch-up's bins: the parts read late in the phrase, one or more, and
+    // Core's count against its pack, a dash for the pack of a bin out of the
+    // loop.
+    const list = call('doubtHtml', [
+        { bin_id: 21, label: 'C21', node: 'ALN_014', payload_code: 'P-1', uop: 976, pack: 2000, reason: 'late_on_bin', parts: 1024 },
+        { bin_id: 22, label: 'C22', node: 'ALN_015', payload_code: 'P-1', uop: 40, pack: 250, reason: 'late_on_bin', parts: 1 },
+        { bin_id: 23, label: 'C23', node: 'ALN_016', payload_code: 'P-1', uop: 2000, pack: 2000, reason: 'late_on_none', parts: 1024 },
+        { bin_id: 24, label: 'C24', node: 'SMN_032', payload_code: 'P-1', uop: 600, reason: 'left_unread', parts: 1024 },
+        { bin_id: 25, label: 'C25', node: 'SMN_033', payload_code: 'P-1', uop: 7, pack: 250, reason: 'left_unread', parts: 1 },
+    ]);
+    const rows = listRows(list).map(cells);
+    check('read late: the parts in the phrase, Core\'s count in its reads',
+        JSON.stringify(rows) === JSON.stringify([['C21', 'ALN_014', '1,024 parts read late put on this bin', '976 / 2,000'],
+            ['C22', 'ALN_015', '1 part read late put on this bin', '40 / 250'],
+            ['C23', 'ALN_016', '1,024 parts read late put on no bin', '2,000 / 2,000'],
+            ['C24', 'SMN_032', 'left before 1,024 parts were read late', '600 / —'],
+            ['C25', 'SMN_033', 'left before 1 part was read late', '7 / 250']]), JSON.stringify(rows));
+    check('read late: each row links to its bin, the chip counts the rows',
+        listRows(list).every((tr, i) => tr.includes('href="/bins?open=' + (21 + i) + '"'))
+        && /<button[^>]*>5 doubtful<\/button>/.test(list), list);
+    check('read late: bin, never cart', !/cart/i.test(list), list);
 }
 
 console.log('inventory: durations');
@@ -205,18 +299,18 @@ console.log('inventory: lines');
     const head = call('lineHeadHtml');
     const ths = (head.match(/<th[^>]*>([\s\S]*?)<\/th>/g) || []).map((th) => th.replace(/<[^>]+>/g, '').replace('ⓘ', '').trim());
     check('the columns, in order', JSON.stringify(ths) === JSON.stringify(['Line', 'Part', 'Role', 'In bin / pack', 'Time left',
-        'Cell reorder point', 'On the way']), JSON.stringify(ths));
+        'Cell reorder point', 'On the way', 'Parts with no bin']), JSON.stringify(ths));
     check('time left says both directions once, in its help', head.includes('Consume: until the bin at the line is empty. Produce: until it is full.'), head);
     check('no lead-time column', !/Time to full|Empty arrives|Waited/.test(head), head);
     const row = call('lineRowHtml', line(), false);
     const c = cells(row);
-    check('values only', JSON.stringify(c) === JSON.stringify(['SNF3', 'SYN44-FG.01', 'produce', '16 / 132', '23 min', '110', '—']),
+    check('values only', JSON.stringify(c) === JSON.stringify(['SNF3', 'SYN44-FG.01', 'produce', '16 / 132', '23 min', '110', '—', '']),
         JSON.stringify(c));
     check('the role is a plain small word, not a badge', row.includes('<td class="loop-role">produce</td>') && !/badge/.test(row), row);
     check('the reorder point says on hover where it is set', row.includes('title="Set on EDGE 1&#39;s Edge"'), row);
     const consume = cells(call('lineRowHtml', line({ role: 'consume', in_bin: 84, cover_seconds: 1008, reorder_point: 20, coming: 1 }), false));
     check('a consume row: its bin, the time until it is empty, a full coming',
-        JSON.stringify(consume) === JSON.stringify(['SNF3', 'SYN44-FG.01', 'consume', '84 / 132', '17 min', '20', '1']), JSON.stringify(consume));
+        JSON.stringify(consume) === JSON.stringify(['SNF3', 'SYN44-FG.01', 'consume', '84 / 132', '17 min', '20', '1', '']), JSON.stringify(consume));
     const past = call('lineRowHtml', line({ beyond: true }), false);
     check('past the threshold, time left is red', /<td class="loop-r tnum loop-short">23 min<\/td>/.test(past), past);
     check('within it, not red', !row.includes('loop-short'), row);
@@ -226,6 +320,18 @@ console.log('inventory: lines');
     check('no bin at a produce spot: dashes', none[3] === '—' && none[4] === '—', JSON.stringify(none));
     const out = cells(call('lineRowHtml', line({ role: 'consume', in_bin: undefined, cover_seconds: 0, beyond: true }), false));
     check('no bin at a consume spot: nothing left', out[3] === '—' && out[4] === '0 min', JSON.stringify(out));
+    const behind = call('lineRowHtml', line({ in_bin: undefined, cover_seconds: null, no_cart: 1049, look: true }), false);
+    check('parts with no bin: a badge holding the number, the cell nothing else',
+        /<td class="loop-r tnum"><span class="badge badge-warn">1,049<\/span><\/td><\/tr>$/.test(behind) && cells(behind)[7] === '1,049', behind);
+    check('the column says what it counts once, in its help', head.includes('since a bin last came or went'), head);
+    const left = call('lineRowHtml', line({ node: 'ALN_010', in_bin: undefined, cover_seconds: null, no_cart: 1049, look: true }), false);
+    check('parts with no bin: the row names its spot, linking to the node', cells(left)[0] === 'SNF3 ALN_010'
+        && left.includes('<td>SNF3 <a href="/nodes?open=ALN_010">ALN_010</a></td>'), left);
+    const twoLeft = call('lineRowHtml', line({ node: 'ALN_010', no_cart: 5 }), true);
+    check('two spots for one part and parts with no bin: the spot once, linked', (twoLeft.match(/ALN_010/g) || []).length === 2
+        && twoLeft.includes('href="/nodes?open=ALN_010"'), twoLeft);
+    check('no parts with no bin, one spot: the line alone, no link', cells(call('lineRowHtml', line(), false))[0] === 'SNF3'
+        && !call('lineRowHtml', line(), false).includes('/nodes?open='));
     const two = call('lineBodyHtml', [line({ key: 'p2', group: 'Press 4', node: 'PLN_002', look: true }),
         line({ key: 'p3', group: 'Press 4', node: 'PLN_003', look: true })]);
     check('a line with two spots for one part names the spot', two.includes('PLN_002') && two.includes('PLN_003'), two);

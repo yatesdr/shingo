@@ -4,31 +4,6 @@ GET /api/processes/4/catid-health
 {
   "items": [
     {
-      "kind": "unmapped_catid",
-      "severity": "red",
-      "headline": "CATID 3003 maps to no style",
-      "detail": "seen 1 times, last <now>",
-      "data": {
-        "catid": "3003",
-        "last_seen": "<now>",
-        "observations": 1,
-        "styles": [
-          {
-            "id": 7,
-            "name": "IDENT-NEXT"
-          },
-          {
-            "id": 8,
-            "name": "IDENT-OLD"
-          },
-          {
-            "id": 6,
-            "name": "IDENT-RUN"
-          }
-        ]
-      }
-    },
-    {
       "kind": "post_cutover_failed",
       "severity": "red",
       "headline": "Post-cutover check failed",
@@ -54,6 +29,31 @@ GET /api/processes/4/catid-health
       "detail": "the catalog cannot supply this one; confirm one from a changeover",
       "data": {
         "style_id": 6
+      }
+    },
+    {
+      "kind": "unmapped_catid",
+      "severity": "amber",
+      "headline": "CATID 3003 maps to no style",
+      "detail": "seen 1 times, last <now>",
+      "data": {
+        "catid": "3003",
+        "last_seen": "<now>",
+        "observations": 1,
+        "styles": [
+          {
+            "id": 7,
+            "name": "IDENT-NEXT"
+          },
+          {
+            "id": 8,
+            "name": "IDENT-OLD"
+          },
+          {
+            "id": 6,
+            "name": "IDENT-RUN"
+          }
+        ]
       }
     },
     {
@@ -93,22 +93,6 @@ GET /api/processes/4/catid-health
       "detail": "the catalog cannot supply this one; confirm one from a changeover",
       "data": {
         "style_id": 7
-      }
-    },
-    {
-      "kind": "held",
-      "severity": "info",
-      "headline": "5 held on CATID 3003",
-      "detail": "the whole draw, 1 strokes over <age> (held)",
-      "since": "2026-11-02T06:00:00Z",
-      "data": {
-        "catid": "3003",
-        "hold_id": 3,
-        "payload_code": "",
-        "process_node_id": 0,
-        "qty": 5,
-        "reason": "held",
-        "strokes": 1
       }
     }
   ]

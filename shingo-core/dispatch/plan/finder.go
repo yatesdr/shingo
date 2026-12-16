@@ -216,7 +216,7 @@ func (f *Finder) Pick(need Need) Plan {
 				Outcome:   OutcomeWait,
 				QueueCode: protocol.QueueWaitingForMaterial,
 				Cause:     CauseLoaderSourceUnreadable,
-				Params:    Params{Kind: parkKind(need), Payload: payloadCode, Group: need.SourceNode},
+				Params:    Params{Kind: ParkKind(need), Payload: payloadCode, Group: need.SourceNode},
 			}
 		}
 		if n == nil {
@@ -225,7 +225,7 @@ func (f *Finder) Pick(need Need) Plan {
 				Outcome:   OutcomeWait,
 				QueueCode: protocol.QueueWaitingForMaterial,
 				Cause:     CauseFinderSourceMissing,
-				Params: Params{Kind: parkKind(need), Payload: payloadCode,
+				Params: Params{Kind: ParkKind(need), Payload: payloadCode,
 					Group: need.SourceNode, SourceMissing: true},
 			}
 		}
@@ -352,7 +352,7 @@ func (f *Finder) Pick(need Need) Plan {
 				Outcome:   OutcomeWait,
 				QueueCode: protocol.QueueWaitingForMaterial,
 				Cause:     CauseLoaderSourceUnreadable,
-				Params:    Params{Kind: parkKind(need), Payload: payloadCode, Group: need.SourceNode},
+				Params:    Params{Kind: ParkKind(need), Payload: payloadCode, Group: need.SourceNode},
 			}
 		}
 		if isLoaderPos {
@@ -364,7 +364,7 @@ func (f *Finder) Pick(need Need) Plan {
 					Outcome:   OutcomeWait,
 					QueueCode: protocol.QueueWaitingForMaterial,
 					Cause:     CauseFinderPoolEmpty,
-					Params:    Params{Kind: parkKind(need), Payload: payloadCode, Group: need.SourceNode},
+					Params:    Params{Kind: ParkKind(need), Payload: payloadCode, Group: need.SourceNode},
 				}
 			}
 			bin, binNode = chosen, node
@@ -401,14 +401,14 @@ func (f *Finder) Pick(need Need) Plan {
 			// The fence could not be read, so whether this need may be served is
 			// unknown. Unknown parks — it does not serve.
 			f.debug("finder: fence check for group %s unreadable: %v", need.SourceNode, ferr)
-			return unreadableSource(parkKind(need), payloadCode, need.SourceNode)
+			return unreadableSource(ParkKind(need), payloadCode, need.SourceNode)
 		} else if fenced {
 			f.debug("finder: group %s is fenced against %q — parking", need.SourceNode, need.ProcessNode)
 			return Plan{
 				Outcome:   OutcomeWait,
 				QueueCode: protocol.QueueWaitingForMaterial,
 				Cause:     CauseFinderGroupFenced,
-				Params: Params{Kind: parkKind(need), Payload: payloadCode, Group: need.SourceNode,
+				Params: Params{Kind: ParkKind(need), Payload: payloadCode, Group: need.SourceNode,
 					Reserved: true},
 			}
 		}
@@ -427,23 +427,23 @@ func (f *Finder) Pick(need Need) Plan {
 			// The search did not run, so no "the group has none of X" cause
 			// would be true.
 			f.debug("finder: group empty search for %s unreadable: %v", need.SourceNode, gerr)
-			return unreadableSource(parkKind(need), payloadCode, need.SourceNode)
+			return unreadableSource(ParkKind(need), payloadCode, need.SourceNode)
 		}
 		if groupBin == nil {
+			// No line here: the scanner asks again on every pass and says the
+			// wait once (fulfillment.Scanner, dispatch.WaitLines).
+			// PIN: TestFindSource_AGroupWithNoEmptyIsNotSaidOnEveryPass (dispatch)
 			cause := CauseFinderGroupEmpty
 			if len(wantTypes) > 0 {
 				// The loader asked for a specific type and the group has none: it
 				// waits rather than take another.
 				cause = CauseFinderNoEmptyOfType
-				f.debug("finder: no empty %s in group %s for %s, waiting", wantTypes, need.SourceNode, need.DeliveryNode)
-			} else {
-				f.debug("finder: no empty in group %s for payload=%s, waiting", need.SourceNode, payloadCode)
 			}
 			return Plan{
 				Outcome:   OutcomeWait,
 				QueueCode: protocol.QueueWaitingForMaterial,
 				Cause:     cause,
-				Params:    Params{Kind: parkKind(need), Payload: payloadCode, Group: need.SourceNode},
+				Params:    Params{Kind: ParkKind(need), Payload: payloadCode, Group: need.SourceNode},
 			}
 		}
 		bin = groupBin
@@ -467,7 +467,7 @@ func (f *Finder) Pick(need Need) Plan {
 		candidates, lberr := f.db.ListBinsByNode(srcNode.ID)
 		if lberr != nil {
 			f.debug("finder: node-local candidates at %s unreadable: %v", need.SourceNode, lberr)
-			return unreadableSource(parkKind(need), payloadCode, need.SourceNode)
+			return unreadableSource(ParkKind(need), payloadCode, need.SourceNode)
 		}
 		// The plant choosing (namedFull, namedEmpty) takes nothing from a
 		// switched-off node. A move keeps its reach: it names its carrier, and
@@ -487,7 +487,7 @@ func (f *Finder) Pick(need Need) Plan {
 				line, lerr := f.db.IsLinePosition(srcNode.Name)
 				if lerr != nil {
 					f.debug("finder: is %s a line position: %v", need.SourceNode, lerr)
-					return unreadableSource(parkKind(need), payloadCode, need.SourceNode)
+					return unreadableSource(ParkKind(need), payloadCode, need.SourceNode)
 				}
 				at.LinePosition = line
 			}
@@ -501,7 +501,7 @@ func (f *Finder) Pick(need Need) Plan {
 			var btErr error
 			if binTypes, btErr = f.db.LoadBinTypeRule(claimPayload); btErr != nil {
 				f.debug("finder: carrier rule for %q unreadable: %v", claimPayload, btErr)
-				return unreadableSource(parkKind(need), payloadCode, need.SourceNode)
+				return unreadableSource(ParkKind(need), payloadCode, need.SourceNode)
 			}
 		}
 		onlyPartials := false
@@ -557,7 +557,7 @@ func (f *Finder) Pick(need Need) Plan {
 			bin, binNode, atNamedNode, foreignCarrier = foreign, srcNode, true, true
 		}
 		if bin == nil {
-			params := Params{Kind: parkKind(need), Payload: payloadCode, Group: need.SourceNode}
+			params := Params{Kind: ParkKind(need), Payload: payloadCode, Group: need.SourceNode}
 			cause := CauseFinderNodeEmpty
 			switch {
 			case onlyPartials:
@@ -586,7 +586,7 @@ func (f *Finder) Pick(need Need) Plan {
 			b, err := f.db.FindSourceBinFIFO(payloadCode, excludeID)
 			if sourceSearchFailed(err) {
 				f.debug("finder: plant-wide full search for %s unreadable: %v", payloadCode, err)
-				return unreadableSource(parkKind(need), payloadCode, "")
+				return unreadableSource(ParkKind(need), payloadCode, "")
 			}
 			if b == nil {
 				return Plan{
@@ -618,14 +618,14 @@ func (f *Finder) Pick(need Need) Plan {
 			}
 			if sourceSearchFailed(err) {
 				f.debug("finder: plant-wide empty search unreadable: %v", err)
-				return unreadableSource(parkKind(need), payloadCode, "")
+				return unreadableSource(ParkKind(need), payloadCode, "")
 			}
 			if b == nil {
 				return Plan{
 					Outcome:   OutcomeWait,
 					QueueCode: protocol.QueueWaitingForMaterial,
 					Cause:     cause,
-					Params:    Params{Kind: parkKind(need), Payload: payloadCode},
+					Params:    Params{Kind: ParkKind(need), Payload: payloadCode},
 				}
 			}
 			bin = b
@@ -633,7 +633,7 @@ func (f *Finder) Pick(need Need) Plan {
 	}
 
 	if bin == nil {
-		params := Params{Kind: parkKind(need), Payload: payloadCode}
+		params := Params{Kind: ParkKind(need), Payload: payloadCode}
 		cause := CauseFinderPlantEmpty
 		if exact {
 			// Its source is the whole scope it had: name it.
@@ -695,10 +695,11 @@ func (f *Finder) Pick(need Need) Plan {
 	}
 
 	// ── Tier 6: post-find buried check (empty intent only) ────────────────
-	// A buried empty here means every compatible empty is buried (the finder
-	// prefers lane-mouth empties): dig it out rather than send a robot to an
-	// unreachable slot. Every read fails closed: an unreadable lane is blocked,
-	// and the order waits under storage_rearranging.
+	// A buried empty outranked every accessible one (reach ranks behind the
+	// height wanted, bins.rankedEmptyOrder). In turn (IsSlotInTurn) it is
+	// claimed and its robot waits its turn at the spot; out of turn it is dug
+	// out. A failed read blocks the lane; the order waits (storage_rearranging).
+	// PIN: TestInTurn_ACartBehindCartsBeingCollectedIsInTurn
 	if intent == IntentEmpty && bin.NodeID != nil {
 		unreadable := func(what string, err error) Plan {
 			f.debug("finder: %s for empty bin %d unreadable (%v) — treating the lane as blocked, not as clear", what, bin.ID, err)
@@ -706,14 +707,14 @@ func (f *Finder) Pick(need Need) Plan {
 				Outcome:   OutcomeWait,
 				QueueCode: protocol.QueueStorageRearranging,
 				Cause:     CauseFinderAccessibilityUnreadable,
-				Params:    Params{Payload: payloadCode},
+				Params:    Params{Kind: ParkKind(need), Payload: payloadCode},
 			}
 		}
-		accessible, err := f.db.IsSlotAccessible(*bin.NodeID)
+		inTurn, err := f.db.IsSlotInTurn(*bin.NodeID)
 		if err != nil {
 			return unreadable("accessibility", err)
 		}
-		if !accessible {
+		if !inTurn {
 			slot, serr := f.db.GetNode(*bin.NodeID)
 			if serr != nil {
 				return unreadable("buried slot", serr)
@@ -728,8 +729,8 @@ func (f *Finder) Pick(need Need) Plan {
 					return Plan{Outcome: OutcomeReshuffle, Buried: &binresolver.BuriedError{Bin: bin, Slot: slot, LaneID: lane.ID}}
 				}
 			}
-			// Buried, but not in a LANE: no dig to plan. This is the NGRP-direct
-			// single-file geometry AuditLaneGeometry warns about at boot.
+			// Buried, but not in a LANE: no dig to plan (NGRP-direct single-file
+			// geometry).
 		}
 	}
 

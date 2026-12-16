@@ -198,9 +198,10 @@ func (s *OrderService) ListOrdersByStation(stationID string, limit int) ([]*orde
 
 // ── Lookups and terminals ───────────────────────────────────────────────
 
-// ListActiveBySourceRef returns active (non-terminal) orders whose source_ref
-// matches any of the supplied names. Used by the node-group-shutdown flow to
-// find orders that still reference a group about to be torn down.
+// ListActiveBySourceRef returns the orders at rest before the fleet (pending
+// or queued with no ask open, as the store's ListActiveBySourceRef reads them)
+// whose source_node is one of the names: the orders waiting to take from a
+// group, which the group deletes ask for. An order past dispatch is not in it.
 func (s *OrderService) ListActiveBySourceRef(names []string) ([]*orders.Order, error) {
 	return s.db.ListActiveOrdersBySourceRef(names)
 }

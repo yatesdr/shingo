@@ -7,8 +7,8 @@ package engine
 //
 //	1  operator pair click          ReleaseStagedOrders
 //	2  operator per-order click     ReleaseOrderWithLineside
-//	3  Material page                ReleaseNodeWithRemainingUOP (releaseNodeWithClaim, no fallback)
-//	4  changeover position evac     releaseNodeWithClaim with a fallback (no door sends it)
+//	3  Material page                ReleaseNodeWithRemainingUOP (releaseNodeWithClaim)
+//	4  (deleted)                    the changeover position evac: no door sent its fallback claim
 //	5  changeover sweep             ReleaseChangeoverWait / ReleaseChangeoverWaitForNode
 //	6  single-leg changeover node   ReleaseStagedOrders → releaseSingleLegChangeoverNode
 //	7  drop-situation evac          the trunk's drop fast path
@@ -97,6 +97,10 @@ var (
 	dispPull = func(q int) ReleaseDisposition {
 		return ReleaseDisposition{Mode: DispositionCaptureLineside, LinesideCapture: map[string]int{fxPart: q}, CalledBy: "operator"}
 	}
+	// dispUnder is BIN EMPTY (UNDER COUNT): no count typed, the bin declared
+	// empty below the count the seat held (handlers_api_orders.go
+	// releaseDispositionForMode).
+	dispUnder = ReleaseDisposition{Mode: DispositionReleaseUnderpack, CalledBy: "operator"}
 )
 
 // ── Small builders the cells share ───────────────────────────────────────
@@ -120,6 +124,43 @@ func coAt(s coSpec, st ...any) func(h *relHarness) {
 		h.changeover(s)
 		statuses(h, st...)
 	}
+}
+
+// heldAtToolingDone is a part change held for the tooling as a plant reaches
+// its TOOLING DONE: the tile's READY released the node's legs with a typed
+// count, Core lifted the line's cart, and the leg waiter is parked at its
+// Tooling done wait, station wait ordinal 1. One robot: the evac pointer's one
+// leg did all of it (holdComplexInbound puts the Tooling done wait after its
+// Ready). Two robots: the evac left with the cart and the supply waits. The
+// READY's own outcome is not the cell's.
+func heldAtToolingDone(s coSpec, waiter string) func(h *relHarness) {
+	return func(h *relHarness) {
+		if waiter == "evac" {
+			coAt(s, "evac", protocol.StatusStaged)(h)
+		} else {
+			coAt(s, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+		}
+		if err := tileClick(release.PurposeReady, dispPartial(30))(h); err != nil {
+			h.t.Fatalf("held part change: the READY before TOOLING DONE: %v", err)
+		}
+		h.pickedUp("evac")
+		h.coreStagesAt(waiter, 1)
+		h.extra = nil
+	}
+}
+
+// factsStoredBeforeReleases rewrites a leg's stored release facts as a row
+// written before release.Facts.Releases holds them: the same facts, no
+// per-release answers.
+func factsStoredBeforeReleases(h *relHarness, leg string) {
+	h.t.Helper()
+	f, err := release.DecodeFacts(h.order(leg).ReleaseFacts)
+	testutil.MustNoErr(h.t, err, "decode "+leg+"'s facts")
+	f.Releases = nil
+	raw, err := f.Encode()
+	testutil.MustNoErr(h.t, err, "encode")
+	_, err = h.db.DB.Exec(`UPDATE orders SET release_facts=? WHERE id=?`, raw, h.leg(leg))
+	testutil.MustNoErr(h.t, err, "store "+leg+"'s facts as before Releases")
 }
 
 func withCurtain(reading bool, b func(h *relHarness)) func(h *relHarness) {
@@ -149,6 +190,20 @@ func nodeCOClick(d ReleaseDisposition) func(h *relHarness) error {
 	return func(h *relHarness) error {
 		res, err := h.eng.ReleaseChangeoverWaitForNode(h.processID, h.nodeID, d)
 		h.extra = append(h.extra, fmt.Sprintf("node released=%d pending=%d deferred=%d flip=%v", res.Released, res.Pending, res.Deferred, res.NeedsFlip))
+		return err
+	}
+}
+
+// tileClick is the station tile's changeover RELEASE: its button posts the
+// node and the purpose of the wait a leg there is parked at
+// (operator-modal.js changeoverReleaseAction), which the handler hands to
+// ReleaseChangeoverWaitFor. The cell names the purpose; a purpose no leg
+// stands at or heads to covers nothing (release.PlanAct's scope), and the
+// outcome's counts show it.
+func tileClick(purpose release.Purpose, d ReleaseDisposition) func(h *relHarness) error {
+	return func(h *relHarness) error {
+		res, err := h.eng.ReleaseChangeoverWaitFor(h.processID, h.nodeID, purpose, d)
+		h.extra = append(h.extra, fmt.Sprintf("tile %s released=%d pending=%d deferred=%d flip=%v", purpose, res.Released, res.Pending, res.Deferred, res.NeedsFlip))
 		return err
 	}
 }
@@ -225,6 +280,40 @@ func pDeferred(h *relHarness) []string {
 }
 func pChip(leg string) func(h *relHarness) []string {
 	return func(h *relHarness) []string { return []string{"chip:" + leg + "=" + chipOf(h, leg)} }
+}
+
+// pSeat is the carrier bound at the front node's seat after a release
+// (store.DB.ReleaseCount writes the count alone).
+func pSeat(h *relHarness) []string {
+	h.t.Helper()
+	var bound *int64
+	err := h.db.DB.QueryRow(`SELECT active_bin_id FROM process_node_runtime_states WHERE process_node_id=?`,
+		h.nodeID).Scan(&bound)
+	testutil.MustNoErr(h.t, err, "read seat")
+	if bound == nil {
+		return []string{"seat bound=-"}
+	}
+	return []string{fmt.Sprintf("seat bound=%d", *bound)}
+}
+
+// pNotes is each leg's count of history sentences for a count its release did
+// not apply (orders.Manager.NoteRelease), by leg name; none reads "notes=-".
+func pNotes(h *relHarness) []string {
+	h.t.Helper()
+	var out []string
+	for _, l := range h.legs {
+		var n int
+		err := h.db.DB.QueryRow(`SELECT COUNT(*) FROM order_history WHERE order_id=? AND detail LIKE 'count not applied:%'`,
+			l.id).Scan(&n)
+		testutil.MustNoErr(h.t, err, "read history")
+		if n > 0 {
+			out = append(out, fmt.Sprintf("%s=%d", l.name, n))
+		}
+	}
+	if len(out) == 0 {
+		return []string{"notes=-"}
+	}
+	return []string{"notes:" + strings.Join(out, ",")}
 }
 
 // ── Gates before side effects ────────────────────────────────────────────
@@ -305,9 +394,27 @@ func releaseMatrixCells() []relCell {
 	twoRobotConsume := pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume}
 	pi2 := pairSpec{mode: protocol.SwapModeTwoRobotPressIndex}
 	pi2f := pairSpec{mode: protocol.SwapModeTwoRobotPressIndex, flipped: true}
+	pi2Consume := pairSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: protocol.ClaimRoleConsume}
 	coConsume := coSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume}
 	coConsumeDrop := coSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume, drop: true}
+	coOne := coSpec{mode: protocol.SwapModeSingleRobot, role: protocol.ClaimRoleConsume}
+	coIndex := coSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: protocol.ClaimRoleConsume}
+	coPosition := coSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: protocol.ClaimRoleConsume, perPosition: true}
+	coDirect := coSpec{mode: protocol.SwapModeSingleRobot, role: protocol.ClaimRoleConsume, direct: true}
+	coTool := coSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: protocol.ClaimRoleConsume, tooling: true}
+	coCarry := coSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: protocol.ClaimRoleConsume, carryover: true}
+	coMarked := coSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: protocol.ClaimRoleConsume, marked: true}
+	coHeldOne := coSpec{mode: protocol.SwapModeSingleRobot, role: protocol.ClaimRoleConsume, heldPart: true}
+	coHeldTwo := coSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume, heldPart: true}
 	S, Q, D, T := protocol.StatusStaged, protocol.StatusQueued, protocol.StatusDispatched, protocol.StatusInTransit
+	// coToolLifted is the tool change as a plant reaches its release: the
+	// leg lifts the line's cart at START (planClearingAction), so the lift
+	// is delivered in transit, and then the leg stands at its one wait.
+	coToolLifted := func(h *relHarness) {
+		coAt(coTool, "supply", T)(h)
+		h.pickedUp("supply")
+		statuses(h, "supply", S)
+	}
 
 	return []relCell{
 		// ── Door 1: the operator's pair click ─────────────────────────────
@@ -356,7 +463,7 @@ func releaseMatrixCells() []relCell {
 			want: "hold:curtain | evac=staged supply=staged | rel=- | ingest=1 capred=0 | uop=0",
 			build: withCurtain(curtainLive, func(h *relHarness) {
 				pairAt(twoRobot, "evac", S, "supply", S)(h)
-				testutil.MustNoErr(h.t, h.db.SetProcessNodeRuntime(h.nodeID, nil, fxCount), "unstamp")
+				testutil.MustNoErr(h.t, seatClaimCount(h.db, h.nodeID, nil, fxCount), "unstamp")
 			}),
 			act: pairClick(dispEmpty), probe: probes(pUOP)},
 		{name: "d1/pi2/curtain goes live after the top reads",
@@ -394,12 +501,29 @@ func releaseMatrixCells() []relCell {
 			want: "hold:curtain | evac=staged supply=dispatched | rel=- | ingest=1 capred=0 | uop=0", build: withCurtain(curtainLive, pairAt(twoRobot, "evac", S, "supply", D)),
 			act: orderClick("evac", dispEmpty), probe: probes(pUOP)},
 		{name: "d2/two_robot/first cycle curtain live",
-			want: "hold:curtain | evac=staged supply=dispatched | rel=- | ingest=0 capred=0 | uop=42",
+			want: "hold:curtain | evac=staged supply=dispatched | rel=- | ingest=1 capred=0 | uop=0",
 			build: withCurtain(curtainLive, func(h *relHarness) {
 				pairAt(twoRobot, "evac", S, "supply", D)(h)
-				testutil.MustNoErr(h.t, h.db.SetProcessNodeRuntime(h.nodeID, nil, fxCount), "unstamp")
+				testutil.MustNoErr(h.t, seatClaimCount(h.db, h.nodeID, nil, fxCount), "unstamp")
 			}),
 			act: orderClick("evac", dispEmpty), probe: probes(pUOP)},
+		// The claim a release resets against is the one its offer is decided
+		// against (service.OfferClaimAt): at a Switch to a style that does not
+		// claim the node, the pointer's; at a fanned-out press position, the
+		// parent's; at a Core loader's window, the loader's.
+		{name: "d2/switch to a style not claiming the node",
+			want: "ok | swap=in_transit | rel=swap | ingest=0 capred=0 | uop=5 | env:swap uop=5 kind=release_partial/5 | notes=-", build: switchedOff(consumeSwap),
+			act: orderClick("swap", dispPartial(5)), probe: probes(pUOP, pEnv, pNotes)},
+		{name: "d2/a fanned-out press position",
+			want: "ok | supply=submitted position=in_transit | rel=position | ingest=0 capred=0 | uop=5 | env:position uop=5 kind=release_partial/5 | notes=-",
+			build: func(h *relHarness) {
+				coAt(coSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: protocol.ClaimRoleConsume, perPosition: true})(h)
+				atPressPosition(h, fxPressB)
+			},
+			act: orderClick("position", dispPartial(5)), probe: probes(pUOP, pEnv, pNotes)},
+		{name: "d2/a Core loader's window",
+			want: "ok | call=in_transit | rel=call | ingest=0 capred=0 | uop=0 | env:call uop=nil kind=- | notes=-", build: atLoaderWindow,
+			act: orderClick("call", dispPartial(5)), probe: probes(pUOP, pEnv, pNotes)},
 		{name: "d2/co two_robot/evac, curtain live",
 			want: "hold:curtain | evac=staged supply=dispatched | rel=- | ingest=1 capred=0 | uop=0", build: withCurtain(curtainLive, coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", D)),
 			act: orderClick("evac", dispEmpty), probe: probes(pUOP)},
@@ -407,8 +531,8 @@ func releaseMatrixCells() []relCell {
 			want: "hold:curtain | evac=staged | rel=- | ingest=1 capred=0 | uop=0", build: withCurtain(curtainLive, coAt(coSpec{mode: protocol.SwapModeTwoRobot, drop: true}, "evac", S)),
 			act: orderClick("evac", dispEmpty), probe: probes(pUOP, pEnv)},
 		{name: "d2/co drop/evac",
-			want: "ok | evac=in_transit | rel=evac | ingest=1 capred=0 | uop=0 | env:evac uop=nil kind=release_partial/7", build: coAt(coSpec{mode: protocol.SwapModeTwoRobot, drop: true}, "evac", S),
-			act: orderClick("evac", dispPartial(7)), probe: probes(pUOP, pEnv)},
+			want: "ok | evac=in_transit | rel=evac | ingest=1 capred=0 | uop=0 | env:evac uop=nil kind=- | notes:evac=1", build: coAt(coSpec{mode: protocol.SwapModeTwoRobot, drop: true}, "evac", S),
+			act: orderClick("evac", dispPartial(7)), probe: probes(pUOP, pEnv, pNotes)},
 		{name: "d2/two_robot consume/send partial 0",
 			want: "ok | evac=in_transit supply=dispatched | rel=evac | ingest=0 capred=0 | uop=0 | env:evac uop=0 kind=release_empty", build: pairAt(twoRobotConsume, "evac", S, "supply", D),
 			act: orderClick("evac", dispPartial(0)), probe: probes(pUOP, pEnv)},
@@ -479,26 +603,243 @@ func releaseMatrixCells() []relCell {
 			want: "hold:curtain | supply=staged | rel=- | ingest=0 capred=0 | uop=0", build: withCurtain(curtainLive, coAt(coSpec{mode: protocol.SwapModeTwoRobotPressIndex, marked: true}, "supply", S)),
 			act: pairClick(dispNone), probe: probes(pUOP)},
 
-		// ── G9: a changeover cart goes back with its parts, at every door ──
+		// ── G9: this release pulls no parts ───────────────────────────────
+		// G9 asks whether an active changeover's task names the leg, under
+		// either pointer, at every door, whatever the release lifts; a leg the
+		// press sends no disposition of its own is asked with the press's pull,
+		// so a tool change's tile, sweep and node click refuse as its d2 does.
 		{name: "g9/d1 co two_robot pair, PULL PARTS",
-			want: "refuse:changeover-pull | evac=staged supply=staged | rel=- | ingest=0 capred=0 | uop=42", build: coAt(coConsume, "evac", S, "supply", S),
+			want: "refuse:pulls-no-parts | evac=staged supply=staged | rel=- | ingest=0 capred=0 | uop=42", build: coAt(coConsume, "evac", S, "supply", S),
 			act: pairClick(dispPull(5)), probe: probes(pUOP)},
 		{name: "g9/d2 co two_robot evac, PULL PARTS",
-			want: "refuse:changeover-pull | evac=staged supply=dispatched | rel=- | ingest=0 capred=0 | uop=42", build: coAt(coConsume, "evac", S, "supply", D),
+			want: "refuse:pulls-no-parts | evac=staged supply=dispatched | rel=- | ingest=0 capred=0 | uop=42", build: coAt(coConsume, "evac", S, "supply", D),
 			act: orderClick("evac", dispPull(5)), probe: probes(pUOP)},
 		{name: "g9/d2 co drop evac, PULL PARTS",
-			want: "refuse:changeover-pull | evac=staged | rel=- | ingest=0 capred=0 | uop=42", build: coAt(coConsumeDrop, "evac", S),
+			want: "refuse:pulls-no-parts | evac=staged | rel=- | ingest=0 capred=0 | uop=42", build: coAt(coConsumeDrop, "evac", S),
 			act: orderClick("evac", dispPull(5)), probe: probes(pUOP)},
 		{name: "g9/d5 co two_robot node click, PULL PARTS",
-			want: "refuse:changeover-pull | evac=staged supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | uop=42", build: coAt(coConsume, "evac", S, "supply", S),
+			want: "refuse:pulls-no-parts | evac=staged supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | uop=42", build: coAt(coConsume, "evac", S, "supply", S),
 			act: nodeCOClick(dispPull(5)), probe: probes(pUOP)},
 		{name: "g9/d5 co two_robot node click, RELEASE PARTIAL",
 			want: "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=0 capred=0 | node released=2 pending=0 deferred=0 flip=[] | uop=30", build: coAt(coConsume, "evac", S, "supply", S),
 			act: nodeCOClick(dispPartial(30)), probe: probes(pUOP)},
-		// The steady state is unchanged: a pull on an ordinary swap goes.
+		{name: "g9/d5 co drop node click, PULL PARTS",
+			want: "refuse:pulls-no-parts | evac=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coConsumeDrop, "evac", S),
+			act: nodeCOClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 co one_robot evac, PULL PARTS",
+			want: "refuse:pulls-no-parts | evac=staged | rel=- | ingest=0 capred=0 | uop=42 | pile=0", build: coAt(coOne, "evac", S),
+			act: orderClick("evac", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co one_robot node click, PULL PARTS",
+			want: "refuse:pulls-no-parts | evac=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coOne, "evac", S),
+			act: nodeCOClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 co index supply, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=42 | pile=0", build: coAt(coIndex, "supply", S),
+			act: orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co index node click, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coIndex, "supply", S),
+			act: nodeCOClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 co sequential supply, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=42 | pile=0", build: seqCO(protocol.ClaimRoleConsume),
+			act: orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co sequential node click, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: seqCO(protocol.ClaimRoleConsume),
+			act: nodeCOClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 co press position supply, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=42 | pile=0", build: coAt(coPosition, "supply", S),
+			act: orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co press position node click, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coPosition, "supply", S),
+			act: nodeCOClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 co direct trip supply, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=42 | pile=0", build: coAt(coDirect, "supply", S),
+			act: orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co direct trip node click, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coDirect, "supply", S),
+			act: nodeCOClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 co tool change supply, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=0 | pile=0", build: coToolLifted,
+			act: orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co tool change node click, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | uop=0 | pile=0", build: coToolLifted,
+			act: nodeCOClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d6 co tool change pair click, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=0 | pile=0", build: coToolLifted,
+			act: pairClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co tool change sweep, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | sweep released=0 pending=0 deferred=0 flip=[] | uop=0 | pile=0", build: coToolLifted,
+			act: sweepClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 co tool change carry-over, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=42 | pile=0", build: coAt(coCarry, "supply", S),
+			act: orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 co tool change marked press, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=42 | pile=0", build: coAt(coMarked, "supply", S),
+			act: orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d8 co tool change held under the curtain, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=0 | pile=0 | chip:supply=-", build: withCurtain(curtainLive, coToolLifted),
+			act: func(h *relHarness) error {
+				err := orderClick("supply", dispPull(5))(h)
+				h.wl.set(curtainSafe)
+				h.eng.fireIntents(h.nodeID, "floor")
+				return err
+			},
+			probe: probes(pUOP, pPile, pEnv, pDeferred, pChip("supply"))},
+		// The tile: the station's changeover RELEASE, the node's act with its
+		// button's purpose.
+		{name: "g9/d5 co two_robot tile, PULL PARTS",
+			want: "refuse:pulls-no-parts | evac=staged supply=staged | rel=- | ingest=0 capred=0 | tile ready released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coConsume, "evac", S, "supply", S),
+			act: tileClick(release.PurposeReady, dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co drop tile, PULL PARTS",
+			want: "refuse:pulls-no-parts | evac=staged | rel=- | ingest=0 capred=0 | tile ready released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coConsumeDrop, "evac", S),
+			act: tileClick(release.PurposeReady, dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co one_robot tile, PULL PARTS",
+			want: "refuse:pulls-no-parts | evac=staged | rel=- | ingest=0 capred=0 | tile ready released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coOne, "evac", S),
+			act: tileClick(release.PurposeReady, dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co index tile, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | tile ready released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coIndex, "supply", S),
+			act: tileClick(release.PurposeReady, dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co sequential tile, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | tile ready released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: seqCO(protocol.ClaimRoleConsume),
+			act: tileClick(release.PurposeReady, dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co press position tile, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | tile ready released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coPosition, "supply", S),
+			act: tileClick(release.PurposeReady, dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co direct trip tile, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | tile ready released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0", build: coAt(coDirect, "supply", S),
+			act: tileClick(release.PurposeReady, dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d5 co tool change tile, PULL PARTS",
+			want: "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | tile tooling_done released=0 pending=0 deferred=0 flip=[] | uop=0 | pile=0", build: coToolLifted,
+			act: tileClick(release.PurposeToolingDone, dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		// ── TOOLING DONE, the held part change, and the pair click ────────
+		// What each release ships and refuses, with a count, BIN EMPTY (UNDER
+		// COUNT) and a pull, and the seat as it left it (pSeat). The
+		// carry-over's one wait is its Tooling done, at the out-staging spot
+		// the line's own cart went to.
+		{name: "co carry-over tile TOOLING DONE, RELEASE PARTIAL",
+			want:  "ok | supply=in_transit | rel=supply | ingest=0 capred=0 | tile tooling_done released=1 pending=0 deferred=0 flip=[] | uop=42 | pile=0 | env:supply uop=nil kind=- | seat bound=9001 | notes:supply=1",
+			build: coAt(coCarry, "supply", S),
+			act:   tileClick(release.PurposeToolingDone, dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "co carry-over tile TOOLING DONE, BIN EMPTY (UNDER COUNT)",
+			want:  "ok | supply=in_transit | rel=supply | ingest=0 capred=0 | tile tooling_done released=1 pending=0 deferred=0 flip=[] | uop=42 | pile=0 | env:supply uop=nil kind=- | seat bound=9001 | notes:supply=1",
+			build: coAt(coCarry, "supply", S),
+			act:   tileClick(release.PurposeToolingDone, dispUnder), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "co carry-over tile TOOLING DONE, no count",
+			want:  "ok | supply=in_transit | rel=supply | ingest=0 capred=0 | tile tooling_done released=1 pending=0 deferred=0 flip=[] | uop=42 | pile=0 | env:supply uop=nil kind=- | seat bound=9001 | notes=-",
+			build: coAt(coCarry, "supply", S),
+			act:   tileClick(release.PurposeToolingDone, dispNone), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "g9/d5 co carry-over tile TOOLING DONE, PULL PARTS",
+			want:  "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | tile tooling_done released=0 pending=0 deferred=0 flip=[] | uop=42 | pile=0 | seat bound=9001 | notes=-",
+			build: coAt(coCarry, "supply", S),
+			act:   tileClick(release.PurposeToolingDone, dispPull(5)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "d6 co carry-over pair click, RELEASE PARTIAL",
+			want:  "ok | supply=in_transit | rel=supply | ingest=0 capred=0 | uop=42 | pile=0 | env:supply uop=nil kind=- | seat bound=9001 | notes:supply=1",
+			build: coAt(coCarry, "supply", S),
+			act:   pairClick(dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "g9/d6 co carry-over pair click, PULL PARTS",
+			want:  "refuse:pulls-no-parts | supply=staged | rel=- | ingest=0 capred=0 | uop=42 | pile=0 | seat bound=9001 | notes=-",
+			build: coAt(coCarry, "supply", S),
+			act:   pairClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		// A part change held for the tooling, one robot: one leg, READY at
+		// the line (it lifts the line's cart) and then Tooling done at the
+		// in-staging spot before it sets the new bin down.
+		{name: "co held one_robot tile READY, RELEASE PARTIAL",
+			want:  "ok | evac=in_transit | rel=evac | ingest=0 capred=0 | tile ready released=1 pending=0 deferred=0 flip=[] | uop=30 | pile=0 | env:evac uop=30 kind=release_partial/30 | seat bound=9001 | notes=-",
+			build: coAt(coHeldOne, "evac", S),
+			act:   tileClick(release.PurposeReady, dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "co held one_robot tile TOOLING DONE, RELEASE PARTIAL",
+			want:  "ok | evac=in_transit | rel=evac | ingest=0 capred=0 | tile tooling_done released=1 pending=0 deferred=0 flip=[] | uop=0 | pile=0 | env:evac uop=nil kind=- | seat bound=- | notes:evac=1",
+			build: heldAtToolingDone(coHeldOne, "evac"),
+			act:   tileClick(release.PurposeToolingDone, dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		// An order created before Facts.Releases, in flight across the
+		// upgrade: its stored facts carry no per-release answer.
+		{name: "co held one_robot tile TOOLING DONE, RELEASE PARTIAL, facts stored before Releases",
+			want: "ok | evac=in_transit | rel=evac | ingest=0 capred=0 | tile tooling_done released=1 pending=0 deferred=0 flip=[] | uop=0 | pile=0 | env:evac uop=nil kind=- | seat bound=- | notes:evac=1",
+			build: func(h *relHarness) {
+				heldAtToolingDone(coHeldOne, "evac")(h)
+				factsStoredBeforeReleases(h, "evac")
+			},
+			act: tileClick(release.PurposeToolingDone, dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "co held one_robot tile TOOLING DONE, no count",
+			want:  "ok | evac=in_transit | rel=evac | ingest=0 capred=0 | tile tooling_done released=1 pending=0 deferred=0 flip=[] | uop=0 | pile=0 | env:evac uop=nil kind=- | seat bound=- | notes=-",
+			build: heldAtToolingDone(coHeldOne, "evac"),
+			act:   tileClick(release.PurposeToolingDone, dispNone), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "g9/d5 co held one_robot tile TOOLING DONE, PULL PARTS",
+			want:  "refuse:pulls-no-parts | evac=staged | rel=- | ingest=0 capred=0 | tile tooling_done released=0 pending=0 deferred=0 flip=[] | uop=0 | pile=0 | seat bound=- | notes=-",
+			build: heldAtToolingDone(coHeldOne, "evac"),
+			act:   tileClick(release.PurposeToolingDone, dispPull(5)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "co held one_robot order TOOLING DONE, RELEASE PARTIAL",
+			want:  "ok | evac=in_transit | rel=evac | ingest=0 capred=0 | uop=0 | pile=0 | env:evac uop=nil kind=- | seat bound=- | notes:evac=1",
+			build: heldAtToolingDone(coHeldOne, "evac"),
+			act:   orderClick("evac", dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "g9/d2 co held one_robot order TOOLING DONE, PULL PARTS",
+			want:  "refuse:pulls-no-parts | evac=staged | rel=- | ingest=0 capred=0 | uop=0 | pile=0 | seat bound=- | notes=-",
+			build: heldAtToolingDone(coHeldOne, "evac"),
+			act:   orderClick("evac", dispPull(5)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		// Two robots: the evac lifts the line's cart at READY; the supply
+		// waits at READY and again at Tooling done, and lifts nothing at the
+		// line.
+		{name: "co held two_robot tile READY, RELEASE PARTIAL",
+			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=0 capred=0 | tile ready released=2 pending=0 deferred=0 flip=[] | uop=30 | pile=0 | env:evac uop=30 kind=release_partial/30 | env:supply uop=nil kind=- | seat bound=9001 | notes=-",
+			build: coAt(coHeldTwo, "evac", S, "supply", S),
+			act:   tileClick(release.PurposeReady, dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "co held two_robot tile TOOLING DONE, RELEASE PARTIAL",
+			want:  "ok | evac=in_transit supply=in_transit | rel=supply | ingest=0 capred=0 | tile tooling_done released=1 pending=0 deferred=0 flip=[] | uop=0 | pile=0 | env:supply uop=nil kind=- | seat bound=- | notes:supply=1",
+			build: heldAtToolingDone(coHeldTwo, "supply"),
+			act:   tileClick(release.PurposeToolingDone, dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "g9/d5 co held two_robot tile TOOLING DONE, PULL PARTS",
+			want:  "refuse:pulls-no-parts | evac=in_transit supply=staged | rel=- | ingest=0 capred=0 | tile tooling_done released=0 pending=0 deferred=0 flip=[] | uop=0 | pile=0 | seat bound=- | notes=-",
+			build: heldAtToolingDone(coHeldTwo, "supply"),
+			act:   tileClick(release.PurposeToolingDone, dispPull(5)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "co held two_robot order TOOLING DONE, RELEASE PARTIAL",
+			want:  "ok | evac=in_transit supply=in_transit | rel=supply | ingest=0 capred=0 | uop=0 | pile=0 | env:supply uop=nil kind=- | seat bound=- | notes:supply=1",
+			build: heldAtToolingDone(coHeldTwo, "supply"),
+			act:   orderClick("supply", dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "g9/d2 co held two_robot order TOOLING DONE, PULL PARTS",
+			want:  "refuse:pulls-no-parts | evac=in_transit supply=staged | rel=- | ingest=0 capred=0 | uop=0 | pile=0 | seat bound=- | notes=-",
+			build: heldAtToolingDone(coHeldTwo, "supply"),
+			act:   orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "d1 co held two_robot pair click at TOOLING DONE, RELEASE PARTIAL",
+			want:  "ok | evac=in_transit supply=in_transit | rel=supply | ingest=0 capred=0 | uop=0 | pile=0 | env:supply uop=nil kind=- | seat bound=- | notes:supply=1",
+			build: heldAtToolingDone(coHeldTwo, "supply"),
+			act:   pairClick(dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		{name: "g9/d1 co held two_robot pair click at TOOLING DONE, PULL PARTS",
+			want:  "refuse:pulls-no-parts | evac=in_transit supply=staged | rel=- | ingest=0 capred=0 | uop=0 | pile=0 | seat bound=- | notes=-",
+			build: heldAtToolingDone(coHeldTwo, "supply"),
+			act:   pairClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		// The pair click at an ordinary changeover node, with a typed count.
+		{name: "d1 co two_robot pair click, RELEASE PARTIAL",
+			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=0 capred=0 | uop=30 | pile=0 | env:evac uop=30 kind=release_partial/30 | env:supply uop=nil kind=- | seat bound=9001 | notes=-",
+			build: coAt(coConsume, "evac", S, "supply", S),
+			act:   pairClick(dispPartial(30)), probe: probes(pUOP, pPile, pEnv, pSeat, pNotes)},
+		// A changeover leg that brings the new cart and lifts none is refused
+		// all the same.
+		{name: "g9/d2 co two_robot supply, PULL PARTS",
+			want:  "refuse:pulls-no-parts | evac=in_transit supply=staged | rel=- | ingest=0 capred=0 | uop=0 | pile=0",
+			build: func(h *relHarness) { coAt(coConsume, "evac", T, "supply", S)(h); h.pickedUp("evac") },
+			act:   orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		// The steady state is unchanged: a pull on an ordinary swap goes, on
+		// every swap type. The pull takes its 5 off the seat's cart in the
+		// station log's capture row, though the order names no bin.
 		{name: "g9/d2 two_robot evac, PULL PARTS (steady state)",
-			want: "ok | evac=in_transit supply=dispatched | rel=evac | ingest=0 capred=0 | uop=0", build: pairAt(twoRobotConsume, "evac", S, "supply", D),
+			want: "ok | evac=in_transit supply=dispatched | rel=evac | ingest=0 capred=-5 | uop=0", build: pairAt(twoRobotConsume, "evac", S, "supply", D),
 			act: orderClick("evac", dispPull(5)), probe: probes(pUOP)},
+		{name: "g9/d1 two_robot pair, PULL PARTS (steady state)",
+			want: "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=0 capred=-5 | uop=0 | pile=5 | env:evac uop=0 kind=pull_parts | env:supply uop=nil kind=-", build: pairAt(twoRobotConsume, "evac", S, "supply", S),
+			act: pairClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 two_robot supply, PULL PARTS (steady state)",
+			want:  "ok | evac=in_transit supply=in_transit | rel=supply | ingest=0 capred=0 | uop=0 | pile=0 | env:supply uop=nil kind=pull_parts",
+			build: func(h *relHarness) { pairAt(twoRobotConsume, "evac", T, "supply", S)(h); h.pickedUp("evac") },
+			act:   orderClick("supply", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 one_robot swap, PULL PARTS (steady state)",
+			want:  "ok | swap=in_transit | rel=swap | ingest=0 capred=-5 | uop=0 | pile=5 | env:swap uop=0 kind=pull_parts",
+			build: func(h *relHarness) { h.singleRobot(protocol.ClaimRoleConsume); statuses(h, "swap", S) },
+			act:   orderClick("swap", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d1 index pair, PULL PARTS (steady state)",
+			want: "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=0 capred=-5 | uop=0 | pile=5 | env:evac uop=0 kind=pull_parts | env:supply uop=nil kind=-", build: pairAt(pi2Consume, "evac", S, "supply", S),
+			act: pairClick(dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
+		{name: "g9/d2 sequential removal, PULL PARTS (steady state)",
+			want:  "ok | removal=in_transit | rel=removal | ingest=0 capred=-5 | uop=0 | pile=5 | env:removal uop=0 kind=pull_parts",
+			build: func(h *relHarness) { h.sequentialAB(protocol.ClaimRoleConsume, true); statuses(h, "removal", S) },
+			act:   orderClick("removal", dispPull(5)), probe: probes(pUOP, pPile, pEnv)},
 	}
 }
 
@@ -509,7 +850,7 @@ func releaseMatrixCells() []relCell {
 // produce; in a changeover, the incoming style's), the leg is not a supply leg,
 // and its disposition is capture_lineside; applyLeg then calls
 // MaybeCreateUnloaderFullIn(order.PayloadCode). Doors 1, 2, 5, 6 and the intent
-// worker plan legs through PlanLeg; doors 3 and 4 plan none; door 7 is ArmDrop.
+// worker plan legs through PlanLeg; door 3 plans none; door 7 is ArmDrop.
 // A station's HMI posts a bare body on a produce node, so its RELEASE never
 // sets U1 (the d1 bare-body cell).
 
@@ -573,7 +914,7 @@ func TestCharSP_U1FiresOnAProduceCaptureLinesideRelease(t *testing.T) {
 	atZero := func(b func(h *relHarness)) func(h *relHarness) {
 		return func(h *relHarness) {
 			b(h)
-			testutil.MustNoErr(h.t, h.db.UpdateProcessNodeUOP(h.nodeID, 0), "the evac's bin at 0")
+			testutil.MustNoErr(h.t, seatCount(h.db, h.nodeID, 0), "the evac's bin at 0")
 		}
 	}
 	for _, c := range []struct {
@@ -672,6 +1013,24 @@ func strictPackAt(pack int, on bool, b func(h *relHarness)) func(h *relHarness) 
 	}
 }
 
+// consumeSwap is a steady single_robot consume node with its one order staged.
+func consumeSwap(h *relHarness) {
+	h.singleRobot(protocol.ClaimRoleConsume)
+	statuses(h, "swap", protocol.StatusStaged)
+}
+
+// switchedOff runs b, then the admin's switch to a style that claims nothing
+// at the node: the flip keeps the runtime pointer on the old claim
+// (pointNodesAtStyle).
+func switchedOff(b func(h *relHarness)) func(h *relHarness) {
+	return func(h *relHarness) {
+		b(h)
+		other, err := h.db.CreateStyle("SYN-UNCLAIMED", "", h.processID)
+		testutil.MustNoErr(h.t, err, "a style with no claim at the node")
+		testutil.MustNoErr(h.t, h.eng.SetProcessActiveStyle(h.processID, &other), "switch")
+	}
+}
+
 // tickClaimMoved is a two-robot produce pair whose seat names its claim
 // while the active style moves to another style's claim of the same part at
 // the node, so a tick matches that claim and not the seat's.
@@ -688,7 +1047,7 @@ func tickClaimMoved(h *relHarness) {
 func atCount(n int, b func(h *relHarness)) func(h *relHarness) {
 	return func(h *relHarness) {
 		b(h)
-		testutil.MustNoErr(h.t, h.db.UpdateProcessNodeUOP(h.nodeID, n), "count")
+		testutil.MustNoErr(h.t, seatCount(h.db, h.nodeID, n), "count")
 	}
 }
 
@@ -895,12 +1254,9 @@ func TestStrictPack_TheStampIsAStationsAlone(t *testing.T) {
 			want:  "ok | evac=in_transit supply=dispatched | rel=evac | ingest=1 capred=0 | stamp:q=42",
 			build: withTolerance(0, atCount(42, strict(coAt(co, "evac", S, "supply", D)))), act: orderClick("evac", dispFull), probe: pStamp},
 
-		// ── Doors 3 and 4 never finalize ────────────────────────────────────
+		// ── Door 3 never finalizes ──────────────────────────────────────────
 		{name: "d3/material release of a strict bin within its tolerance",
 			want:  "ok |  | rel=- | ingest=0 capred=0 | stamp:none",
 			build: within(func(h *relHarness) { h.seedNode(twoRobot) }), act: materialTap(0), probe: pStamp},
-		{name: "d4/position evac of a strict bin within its tolerance",
-			want:  "ok |  | rel=- | ingest=0 capred=0 | stamp:none",
-			build: within(func(h *relHarness) { h.seedNode(twoRobot) }), act: positionEvac, probe: pStamp},
 	})
 }

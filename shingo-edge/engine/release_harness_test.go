@@ -32,6 +32,7 @@ import (
 	"shingoedge/store"
 	storemsg "shingoedge/store/messaging"
 	storeorders "shingoedge/store/orders"
+	"shingoedge/store/stationlog"
 	"shingoedge/uop"
 )
 
@@ -222,6 +223,9 @@ type relHarness struct {
 	coreReads, coreWrites int64
 
 	outboxMark int64
+	// logMark is the station log's head at mark(): the capture rows after it
+	// are the act's (paperworkSinceMark).
+	logMark stationlog.Ref
 }
 
 // relLeg is one order under observation, by the name the outcome prints.
@@ -241,6 +245,8 @@ func newRelHarness(t *testing.T) *relHarness {
 	eng := testEngine(t, db)
 	eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
 	eng.wireEventHandlers()
+	// The board resolves a Core loader's node as engine.New wires it.
+	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
 
 	mut := uop.New(db, "test.station", db, db)
 	eng.SetInventoryDeltaSink(mut)
@@ -338,6 +344,9 @@ func (h *relHarness) mark() {
 			h.outboxMark = m.ID
 		}
 	}
+	head, err := stationlog.Head(h.db.DB)
+	testutil.MustNoErr(h.t, err, "the log's head")
+	h.logMark = head
 	h.counter.Reset()
 	h.coreReads, h.coreWrites = 0, 0
 	h.core.reset()
@@ -403,28 +412,23 @@ func (h *relHarness) releaseEnvelopes() map[string][]protocol.OrderRelease {
 	return out
 }
 
-// paperworkSinceMark counts the paperwork that shipped since mark(): ingest
-// manifests, and the sum of capture_reduction deltas (after a flush).
+// paperworkSinceMark counts the paperwork the act wrote since mark(): ingest
+// manifests shipped, and the parts its captures took off their carts, as the
+// station log's capture rows carry them to Core (negative, as the cart's
+// count moves): a capture row whose seat holds no cart after it takes parts
+// off none, and Core charges it to no cart.
 func (h *relHarness) paperworkSinceMark() (ingest int, capRed int) {
 	h.t.Helper()
 	h.mutator.Flush()
 	for _, m := range h.sinceMark() {
-		switch m.MsgType {
-		case protocol.TypeOrderIngest:
+		if m.MsgType == protocol.TypeOrderIngest {
 			ingest++
-		case protocol.SubjectBinUOPDelta:
-			// A data envelope: the delta rides under p.data.
-			var env struct {
-				P struct {
-					Data protocol.BinUOPDelta `json:"data"`
-				} `json:"p"`
-			}
-			testutil.MustNoErr(h.t, json.Unmarshal(m.Payload, &env), "decode BinUOPDelta envelope")
-			if env.P.Data.Reason == protocol.ReasonCaptureReduction {
-				capRed += env.P.Data.Delta
-			}
 		}
 	}
+	testutil.MustNoErr(h.t, h.db.QueryRow(`SELECT COALESCE(-SUM(json_extract(body, '$.parts')), 0) FROM station_log
+		WHERE kind = ? AND era > 0 AND (era > ? OR (era = ? AND id > ?))
+		  AND COALESCE(json_extract(body, '$.after.cart'), 0) <> 0`,
+		string(stationlog.KindCapture), h.logMark.Era, h.logMark.Era, h.logMark.ID).Scan(&capRed), "the act's capture rows")
 	return ingest, capRed
 }
 
@@ -449,7 +453,11 @@ func errClass(err error) string {
 	}
 	var held *release.HeldError
 	if errors.As(err, &held) {
-		return "hold:" + map[string]string{release.G1: "wait", release.G3: "core", release.G6: "curtain", release.G7: "lift"}[held.Gate]
+		return "hold:" + map[string]string{release.G1: "wait", release.G2: "lane-wait", release.G3: "core", release.G6: "curtain",
+			release.G7: "lift"}[held.Gate]
+	}
+	if errors.Is(err, release.ErrPullsNoParts) {
+		return "refuse:pulls-no-parts"
 	}
 	msg := err.Error()
 	switch {
@@ -471,8 +479,6 @@ func errClass(err error) string {
 		return "refuse:in-flight"
 	case strings.Contains(msg, "not a coordinated pair"), strings.Contains(msg, "no tracked orders"):
 		return "refuse:no-pair"
-	case strings.Contains(msg, "goes back with its parts"):
-		return "refuse:changeover-pull"
 	}
 	if len(msg) > 48 {
 		msg = msg[:48]
@@ -483,6 +489,9 @@ func errClass(err error) string {
 // outcome renders everything the act changed as one string:
 //
 //	<verdict> | <leg>=<status> ... | rel=<legs> | ingest=N capred=N [extra...]
+//
+// capred is the parts the act's captures took off their carts, from the
+// station log's capture rows (paperworkSinceMark).
 func (h *relHarness) outcome(err error) string {
 	h.t.Helper()
 	var legs []string

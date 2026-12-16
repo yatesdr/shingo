@@ -164,8 +164,8 @@ func TestSubjectHas_ReturnsTrueForRegisteredFalseOtherwise(t *testing.T) {
 // readLoop) commits the offset past it like any handled message, and the Edge
 // outbox has already acked the row on the broker's publish ack
 // (outbox.Drainer.publishOne), not on a Core reply. An unknown kind is lost,
-// not stuck. The subject is spelled as a literal so the pin holds a Core built
-// before protocol.SubjectHoldDropped existed.
+// not stuck. The subject, inventory.hold_dropped, is spelled as a literal: an
+// older Edge sends it, and protocol declares it no longer.
 func TestUnknownSubjectIsDroppedAndTheNextIsHandled(t *testing.T) {
 	buf := captureLog(t)
 	src := protocol.Address{Role: protocol.RoleEdge, Station: "plant-a.line-1"}

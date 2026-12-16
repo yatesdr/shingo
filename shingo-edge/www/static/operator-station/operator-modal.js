@@ -11,7 +11,6 @@ import {
     findNodeByID, isReplenishing,
 } from './operator-state.js';
 import { openLoadBin } from './operator-load-bin.js';
-import { openKeypad } from './operator-keypad.js';
 import { openReleasePrompt, closeReleasePrompt } from './operator-release.js';
 import { isActive, isPreDispatch } from './order-status.js';
 import { emptyCarrierHeld, isOwnEmptyOut } from './operator-window-state.js';
@@ -210,17 +209,17 @@ export function renderModal(entry) {
     }
     html += '</div>'; // close header
 
-    // Release-error chip: surfaces a Core-side recoverable failure (currently
-    // only manifest_sync_failed) that has rolled the order back to Staged for
-    // retry. The retry IS the existing release button below — no separate
-    // action needed since the order is back in StatusStaged. Chip clears
-    // automatically once the next release succeeds.
+    // Release chip: every live leg's release sentence at the node
+    // (service.releaseHeld): a hold (a remembered RELEASE, Core's point, the
+    // light curtain, a bin still to be lifted), Core's rejection, or Core's
+    // hand-back. A hold is not an error, so the label is "Release:"; a
+    // rejection says so in its own words. It clears when the leg's release goes.
     if (entry.last_release_error) {
         html += '<div class="os-release-error-chip" style="' +
             'margin:8px 0;padding:10px 14px;border-radius:6px;' +
             'background:#3a1f1a;color:#ffb3a8;border:1px solid #6a3028;' +
             'font-size:13px;line-height:1.4">' +
-            '<strong>Release error:</strong> ' + esc(entry.last_release_error) +
+            '<strong>Release:</strong> ' + esc(entry.last_release_error) +
             '</div>';
     }
 
@@ -651,7 +650,8 @@ function cellCardAction(entry, claim, remaining) {
     // A changeover tile's RELEASE names the decision it makes: the purpose of
     // the station wait a leg is parked at, from the server's release_purposes.
     // It posts that purpose, so a "ready" press cannot carry a leg through
-    // "tooling done".
+    // "tooling done". Each release arm names the offer it opens after its
+    // url (operator-release.js releaseOfferOf).
     const coPurpose = changeoverReleasePurpose(entry);
     if (coPurpose) {
         if (curtainHeld) {
@@ -670,7 +670,7 @@ function cellCardAction(entry, claim, remaining) {
                 why: 'The FG light curtain is not in its release state - the interlock blocks this release until it is.' };
         }
         return { label: releaseWord, cls: 'request', enabled: true,
-            action: 'release-prompt:/api/process-nodes/' + entry.node.id + '/release-staged' };
+            action: 'release-prompt:/api/process-nodes/' + entry.node.id + '/release-staged|pair' };
     }
     if (entry.releases_as_pair && swapPair(active).length >= 2) {
         // A pair released as one, both legs alive and swap_ready false: an
@@ -689,7 +689,7 @@ function cellCardAction(entry, claim, remaining) {
                 why: 'The FG light curtain is not in its release state - the interlock blocks this release until it is.' };
         }
         return { label: releaseWord, cls: 'request', enabled: true,
-            action: 'release-prompt:/api/orders/' + staged.id + '/release' };
+            action: 'release-prompt:/api/orders/' + staged.id + '/release|' + staged.id };
     }
     if (delivered) {
         // No part count on the label: it would come from uop_remaining by
@@ -788,25 +788,25 @@ function swapPair(active) {
 
 // changeoverReleasePurpose is the changeover decision a tile's RELEASE makes:
 // the first purpose, in the order a cell owes them, that a leg at this node is
-// parked at, or null. A node the changeover leaves unchanged keeps its
-// production button, and so does a node whose legs carry no stored purposes
-// (orders created before Edge v8).
+// parked at and the server offers a changeover RELEASE of (its offer,
+// service.ReleaseOffers), or null. The server offers none at a node the
+// changeover leaves unchanged, nor of swap, so those keep their production
+// button, and so does a node whose legs carry no stored purposes.
 function changeoverReleasePurpose(entry) {
-    const task = entry.changeover_task;
-    if (!task || task.situation === 'unchanged') return null;
-    const p = (entry.release_purposes || []).find(rp => rp.ready && rp.purpose !== 'swap');
+    const p = (entry.release_purposes || []).find(rp => rp.ready && rp.offer);
     return p ? p.purpose : null;
 }
 
 // changeoverReleaseAction is the labelled button for that decision. The
 // purpose and node ride the URL: they are which button was pressed, and the
-// release prompt's body stays the operator's disposition.
+// release prompt's body stays the operator's disposition. The offer it opens
+// is that purpose's.
 function changeoverReleaseAction(entry, purpose) {
     return {
         label: purpose === 'tooling_done' ? 'RELEASE: TOOLING DONE' : 'RELEASE: READY',
         cls: 'request', enabled: true,
         action: 'release-prompt:/api/processes/' + entry.node.process_id + '/changeover/release?node_id=' +
-            entry.node.id + '&purpose=' + purpose,
+            entry.node.id + '&purpose=' + purpose + '|purpose:' + purpose,
     };
 }
 
@@ -1067,20 +1067,14 @@ const ACTION_HANDLERS = {
             entry.bin_state && entry.bin_state.bin_type_code);
     },
 
-    'keypad': (arg) => {
-        const parts = arg.split(':');
-        const nodeID = parseInt(parts[0], 10);
-        const remaining = parseInt(parts[1], 10) || 0;
-        closeModal();
-        openKeypad(nodeID, remaining);
-    },
-
     // Returned, so the action stays in flight (posting) while a release with
-    // one outcome posts at once.
-    'release-prompt': (url) => {
+    // one outcome posts at once. The arg is the release's url, then after the
+    // last '|' the key of the offer it opens.
+    'release-prompt': (arg) => {
         const sid = getSelectedNodeID();
         const entry = sid !== null ? findNodeByID(sid) : null;
-        return openReleasePrompt(url, entry);
+        const bar = arg.lastIndexOf('|');
+        return openReleasePrompt(arg.slice(0, bar), entry, arg.slice(bar + 1));
     },
 
     // Both refusal verbs close the modal and reload the board on success: the

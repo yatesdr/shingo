@@ -143,10 +143,6 @@ func newDebugRig(t *testing.T) *debugRig {
 		return c.Timezone
 	}
 	r.hb.SchemaVersionFn = db.AppliedSchemaVersion
-	r.hb.TickLagFn = func() (int64, int64, bool) {
-		pending, age, err := r.eng.ProductionTickLag()
-		return pending, age, err == nil
-	}
 	r.hb.FeedsFn = r.eng.FeedDigests
 	r.hb.OwnedFn = r.eng.OwnedDigests
 	r.hb.CoreSpeaksFeedsFn = r.eng.CoreSpeaksFeeds

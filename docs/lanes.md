@@ -1,6 +1,6 @@
 # Lanes — mouths, digs, admission and liveness
 
-Verified against: c5e85be2
+Verified against: 413f11ba
 
 > As of 2026-11 no deployed plant configures LANE nodes; the mechanism is exercised by the sim plants.
 
@@ -48,6 +48,27 @@ Everything that asks it routes through `LaneBlockerPredicate`:
 If you need to ask this question, use one of those. Another spelling is a bug
 whether or not it happens to agree today.
 
+### In turn — the finders' question beside it
+
+> A cart is IN TURN iff every cart in front of it is being collected: hard-claimed
+> by a live order sent to the fleet whose pickup of that cart is with the fleet,
+> or whose only wait not passed before that pickup is its own lane wait on this
+> lane.
+
+A reachable cart is in turn. A claimant held at a station, behind another lane's
+wait or behind two waits is not collecting its cart, so the cart behind it is not
+in turn. The one spelling is `helpers.InTurnSQL` (`PickupWithFleetSQL` or
+`WaitsOnlyAtLaneSQL` over each cart in front), and every reader that took "buried"
+for "not mine to take" reads it: `FindSourceBinInLane` claims an in-turn cart,
+`FindBuriedBin` and `FindOldestBuriedBin` dig only an out-of-turn one
+(`OutOfTurnSQL`), and the empty finder's tier 6 asks `IsSlotInTurn`. Pinned by
+`TestInTurn_ACartBehindCartsBeingCollectedIsInTurn`.
+
+In turn decides who may be sent, never who may enter. Reachability is still the
+only question admission asks before a robot is let into the lane: a pull sent for
+an in-turn cart waits at the lane's waiting spot until the carts in front have
+left.
+
 ## Storage Logic
 
 ### Contiguous Packing
@@ -60,7 +81,8 @@ Empty lane:    [ ][ ][ ][ ][ ]    Store first bin ->  [ ][ ][ ][ ][A]
                                   Store third bin ->  [ ][ ][C][B][A]
 ```
 
-Bin A is the oldest (first in, deepest position). FIFO retrieval takes A first.
+Bin A is the oldest (first in, deepest position). In a group of two or more lanes, FIFO retrieval takes A first,
+digging past C and B; a group whose only storage is this lane takes C, the cart in front (Retrieve — Direct Access).
 
 ### Store Order Resolution
 
@@ -76,19 +98,52 @@ Either way a lane or slot is skipped when its payload or bin type restrictions (
 refuse the incoming bin, and inside the chosen lane the slot is the deepest empty one.
 
 Depth answers two questions in turn. Which lane or flat child takes the store is the ranker's depth arm
-(`bestStorageCandidate`) over each candidate's own depth: a lane node with no depth configured ranks at 0 against its
-siblings, and a flat child directly under a group keeps depth 1 (`nodes.flattenOffLaneSQL`), so the arm usually ties.
-Which slot inside the chosen lane is the slot query's own `ORDER BY COALESCE(n.depth, 0) DESC`
-(`nodes.FindStoreSlotInLaneExcluding`). A store that packed to the wrong place went wrong at one of the two.
+(`bestStorageCandidate`) over each candidate's own depth. A LANE node has no depth of its own, so lanes tie for a
+put-away and go emptiest first, after a group's separate spots, which all stand at depth 1
+(`nodes.flattenOffLaneSQL`). Which slot inside the chosen lane is the slot query's own
+`ORDER BY COALESCE(n.depth, 0) DESC` (`nodes.FindStoreSlotInLaneExcluding`). A store that packed to the wrong place
+went wrong at one of the two.
+
+Depth is written by the layout save alone (`store.DB.WriteGroupLayout`, the group pop-up and the Nodes page's drag):
+one transaction makes or removes a lane, its slots front to back at depths 1..n, and the group's waiting spots. A
+node put in a group takes depth 1; put in a lane, its place. The database refuses a physical node with a parent and
+no depth, and two slots of one lane at one depth, checked at commit so a reorder inside one transaction passes
+(v215; `TestV215_TheDepthRulesHoldAndDownDropsThem`). The save is refused while a live order is bound to a slot it
+moves (its source or delivery names the slot, or it holds a slot or a cart there), naming the orders; an order that
+names only the group passes, and there is no force. A group whose only storage is one lane holds one bin type,
+refused at the layout save and the bin-types save, naming the lane.
 
 ### Retrieve — Direct Access
 
-When a station requests a bin of a specific payload, the group's `retrieve_algorithm` picks it:
+When a station requests a bin of a specific payload, the group's `retrieve_algorithm` picks it
+(`GroupResolver.retrieveRule`):
 
 - **FIFO** (the default) takes the globally oldest bin by `loaded_at`; if that bin is buried, it reshuffles to reach
   it.
 - **COST** takes the oldest *accessible* bin, and reshuffles only when none is accessible.
 - **FAVL** takes the first available unclaimed bin at an accessible depth and never reshuffles.
+
+A group whose only storage is one lane (one lane and no direct slot: the group pop-up's `oneLane`,
+`scenerow.OneLane`) runs COST in FIFO's place, FIFO stored or the default. A dig never parks in the lane it digs, so
+such a group has nowhere to park one; it takes the cart of the part nearest the front
+(`TestOneLaneGroup_AFullPullTakesTheFrontCart`). COST and FAVL stand as stored, so a FAVL group whose part stands
+behind another part's cart waits for material, and a FIFO or COST group plans a dig and waits under
+`no-shuffle-slot` until the carts in front leave. The stored value is kept, and a group with two or more lanes runs
+it. The group pop-up shows a one-lane group's cart order as fixed lines, under "front first": "Full carts out: From
+the front of the lane.", "Putting away: To the back of the lane." and "Empty carts out: Right height, then easiest
+to reach." An empty pull ranks the height it wants ahead of reach (`bins.rankedEmptyOrder`), so an empty of the
+height wanted can stand behind another and wait the same way.
+
+A pull waiting on a cart buried in a one-lane group's lane says so: "Waiting for the carts in front of P in lane X to
+leave", and "this material" for P when the order names no part (`TestOneLaneGroup_ABuriedPullWaitsForTheCartsInFront`).
+So does a pull in a group of any size whose dig was refused because the carts in front are other orders' to collect
+(`dig-blocker-claimed`, `dig-blocker-promised`): no dig is planned for it
+(`TestWriteQueueDetail_ABinBehindOthersCartsWaitsForThemWhereNoDigIsPlanned`). Both set `QueueParams.CartsInFront`,
+the first in `buriedIn`, the second in `withCartsInFront`. A wait a dig is planned for or working, in a group with two
+or more lanes or a direct slot, says "Rearranging lane X to reach P". Only the words differ: the cause and the park
+are the same. A hand refused at its lane leg because another order holds the lane reads "Waiting for lane X —
+another order is using it", in a group of any size (`HandRefusal.ParkParams`, `QueueParams.LaneInUse`;
+`TestHandRefusal_ALaneConflictSaysTheLaneIsInUse`).
 
 A bin at the front of its lane (no blocking bins) is retrieved directly and delivered to the requesting station.
 
@@ -146,6 +201,22 @@ The related rule for the bins themselves: a partially filled lane should be pack
 from the back, empties contiguous at the mouth. A hole behind a bin is a slot no
 robot can reach and no dig can create room in.
 
+### A kanban in a lane
+
+A kanban holds its level in its positions, its lanes' slots, or both. A slot of a
+kanban is every physical node below it (`nodetree.SlotsBelow`): the door, the
+picture, the above-pool exception, the card's room, the holds-bins guards and the
+level check all read that one spelling.
+
+- The level counts every empty in the lane, the buried ones included
+  (`TestKanbanLane_TheLevelCountsEveryEmptyInTheLane`).
+- The surplus arm sends a cart a robot can lift now before an older one behind it
+  (`TestKanbanLane_TheSurplusOrder`).
+- A one-lane group never digs: the lane being dug is never the parking, and with one
+  type nothing of the type stands behind another (`TestPin_OneLaneGroup_NoDigIsProposed`).
+- A group whose only storage is one lane holds one bin type (the layout save and the
+  bin-types save refuse a second, naming the lane).
+
 ## The mouth — who may work this lane
 
 A **mouth reservation** is the right to work a lane. One row per (lane, order),
@@ -156,7 +227,7 @@ that uses the `mode` column:
 |---|---|
 | `inbound` | the owner drops into the lane (its in-lane blocks are dropoffs) |
 | `outbound` | the owner picks from the lane (its in-lane blocks are pickups) |
-| `dig` | exclusive — the owner does both directions at once |
+| `dig` | exclusive — an excavation working the lane, the only order that writes one |
 
 **The admission rule** (`admitMouth`): a `dig` excludes every other owner and is
 excluded by every other owner. Any other pair is admitted only on an **exact
@@ -169,18 +240,23 @@ Two exemptions cut into that rule, both narrow:
   (`AcquireLanesFor`) ignores the beneficiary's own rows — a dig raised to rescue a
   gate-staged dweller is not refused by the dweller's own hold.
 - **The mark.** An ordinary (non-dig) holder standing at one of its node group's
-  wait points does not refuse an incoming dig. The row stays and keeps its other
-  job ("still coming"); it stops turning away the robot that needs to work the
-  corridor. Membership is group-scoped (`StagedOutside`, `dig_exclusion.go`): the
-  wait points are a shared staging area in front of all the group's lanes, so
-  staged at any of them is standing outside every lane in that group. The arm keys
-  on where the robot is standing, never on whether the dig row is an excavation or
-  a source lock.
+  wait points does not refuse an incoming excavation. The row stays and keeps its
+  other job ("still coming"); it stops turning away the robot that needs to work
+  the corridor. Membership is group-scoped (`StagedOutside`, `dig_exclusion.go`):
+  the wait points are a shared staging area in front of all the group's lanes, so
+  staged at any of them is standing outside every lane in that group
+  (`TestDigMarkExemption_StagedDwellerDoesNotRefuseAForeignDig`). Only an
+  excavation asks it (`digLaneTake`). An in-lane move needs none: it takes the
+  shared hold a pull takes, so with a pull waiting at the spot it is sent and
+  waits there too, the pull goes in and lifts, and the move goes after
+  (`TestDigMarkExemption_TheInLaneMoveCycleBreaksEndToEnd`).
 
 An order holds **one mode per lane** (one row). Holding the lane in a different
-mode is a refusal — except the sanctioned upgrade: an order digging the lane for
+mode is a refusal — except two sanctioned cases. An order digging the lane for
 itself while holding it in a weaker mode has its row upgraded in place, because a
-second row would put one owner on one lane twice. A foreign conflict is the
+second row would put one owner on one lane twice; and an order that already holds
+the lane as `dig` and asks a weaker mode is answered by the row it has
+(`TestAcquireLanesForOrder_OwnDigAdmitsTheDigOwner`). A foreign conflict is the
 stronger refusal and wins regardless of which row is read first, which is why the
 verdict is decided after the scan rather than inside it: deciding inside would make
 the answer depend on the id ordering of unrelated orders.
@@ -189,17 +265,53 @@ The rows own the hold. It is durable state in Postgres, so it survives a Core
 restart, and it is visible to every goroutine — it is not a lock in process
 memory.
 
-### `mode='dig'` does not mean "an excavation is running"
+### A pull shares its lane; a dig does not
 
-Every demand's source hold is a `dig`: a demand owns the lane it resolved onto
-until the bin leaves by its mover. So a `dig` row says the lane is held
-exclusively, not that an excavation is under way.
+Every plain order's source hold is `outbound` (`resolveOrderLaneHolds`), a pull's
+and an in-lane move's alike: the orders sourcing from one lane share it. It
+refuses an excavation unless its holder waits at the mark. A pull's is held
+until its bin leaves by its mover: the lift drops it (`ReleaseLaneHandoff`,
+reached through `HandleTransitForLaneGate`) and nothing earlier does
+(`TestResolveLock_ThePullsSharedHoldClearsOnThePickupAndNotBefore`). The lane
+floor drops the row of a pull whose bin left with no exit event at the lane, or
+that resolved onto a bin elsewhere (`sweepSourceRows`, beside `sweepDigRows`;
+`TestDugLane_APlainRetrieveWhoseBinLeftUnseenLetsGoOnTheFloor`).
 
-This is a **reporting** trap, not a mechanism one. A wait that says an excavation
-is running when a plain retrieve is sourcing sends the next engineer looking for
-a dig nobody planned. The readers that name an excavation (the lane-hold cause
-classifier, and admission's refusal) read the kind off `reserved_by`, which every
-writer stamps (`reservations.IsExcavation`).
+A put-away is kept out twice, and it takes no mouth row of its own. At resolve the
+burial guard counts each pull's hard claim on its cart (`storeBurialSQL`, through
+`ComingForBinSQL`), so no slot in front of a cart being pulled is offered to a
+store (`TestResolveLock_APutAwayIsKeptOutOfAPulledLaneByTheBurialGuard`). At entry
+admission reads every other order's `outbound` source hold on the lane as keeping
+a store out (`sourceHolder`), and names the lowest-numbered holder:
+`lane-held-source`, "Waiting for a slot — waiting behind order #N", the words a
+store read when one pull held the lane whole
+(`TestAdmit_AStoreWaitsBehindAPullsSourceHold`). A pull from the lane is not kept
+out by another pull's hold. So a kanban's top-up waits until every sent pull has
+lifted (`TestKanbanKeeper_OneLaneKanbanTopsUpOnceEverySentPullHasLifted`).
+
+An in-lane move (its source and its destination in one lane) is sent like any
+pull: it takes the shared hold, waits at the spot, and goes in when the group's
+pass lets it, in cart order (`TestInLaneMove_TheWedgeInATwoLaneGroupFinishesBoth`,
+`TestInLaneMove_TheWedgeInAOneLaneGroupLetsTheMoveIn`,
+`TestInLaneMove_BehindACoordinatedOrderAtTheSpotGoesAfterIt`). Its lift is not an
+exit: its robot carries the cart inside the lane, so its source row and its
+occupancy row both stay until it sets the cart down (`HandleTransitForLaneGate`
+asks `liftStaysInLane`; the set-down releases them, and so does every end of the
+order through `TerminalizeOrder`). Until then no other robot is let in and no
+dig takes the lane (`TestInLaneMove_TheRobotIsInsideFromItsLiftToItsSetDown`,
+`TestInLaneMove_ACancelOrAFailureInsideTheLaneLetsItGo`).
+
+So only an excavation writes a `dig` row. One an in-lane move took before moves
+held the shared row can stand across an upgrade, at most until that move ends
+(see When the dig's lane claim drops): it refuses as a dig, and the wait that
+names the lane's dig to a person (`digWaitFor`) asks `ExcavationOwner`, which
+passes it by. Every writer still stamps `reserved_by`
+(`reservations.IsExcavation`), the record of which kind of order wrote the row.
+A store kept out by a source hold reads `lane-held-source`
+(`sourceHolder`, above); an order refused by a foreign dig row reads
+`lane-dig-active` at admission and `lane-held-dig` at a hand's lane leg
+(`TestAdmit_AForeignDigRowRefusesAsADigWhateverItsTag`,
+`TestClassifyLaneHoldCause_AForeignDigRowIsADig`).
 
 ### Concurrency: an advisory lock
 
@@ -266,11 +378,18 @@ skip names where its path answers that question.
 |---|---|---|
 | `AdmitLanesForOrder` (`lane_gate.go`) | a plain order: the scanner's fresh-bin arm (`Scanner.admitLanes`) and the held-bin hand (`HandHeld`), which the scanner's held-bin arm, carried-bin recovery and the operator bin move reach; `AcquireLanesForOrder` asks it before the mouth, and `HandleOrderRedirect` asks that for the new destination | `skipsForEntry` |
 | `admitComplexLanesVerdict` (`complex_dispatch.go`) | a coordinated order's plan, step by step (`admitPlan`) | `skipsForComplexEntry` |
-| `gateEntryVerdict` (`lane_gate_release.go`) | a gate-staged store, at the valve and on every evaluator pass | nothing |
+| `gateEntryVerdict` (`lane_gate_release.go`) | a gate-staged store, on every pass of its group, the valve's at create included | nothing |
 | `laneGateRetrieveCause` (`lane_gate_release.go`) | a gate-staged retrieve | nothing |
 | `advanceCompound` (`compound.go`) | a reshuffle leg, against its source and destination | nothing |
 | `dwellDestination` (`dig_dwell.go`) | a dig's dwell leg, against its destination | nothing |
 | `tradeLegSendable` (`clear_home.go`) | an unsent clear-home trade leg, asked what its turn will ask | nothing |
+**The engineer's release asks nothing of its own.** At a lane wait, Core's
+engineer release (`HardReleaseStagedOrder`, `complex_release.go`) runs the
+group's pass (`runGroupPass`) and reports what it answered: the order
+went, or it is still held with the pass's cause and the holder's name. It
+decides nothing and books nothing, so a robot the lane's turn would hold stays
+held. Pinned by `TestHardRelease_AtALaneWaitRunsTheGroupsPass` and
+`TestCensus_TheLaneHasOneReleaser`.
 
 The plain and coordinated askers declare `entryWhenGated`: their create stops at
 the lane's wait point, outside the corridor, so admission admits them on every
@@ -317,6 +436,14 @@ primitives (admission reads `BlockersInFrontOf` through `findBuriedBlockers`).
 An order whose origin cannot be classified is treated as its own origin — so it
 gets depth-gated rather than wrongly co-dispatched. Conservative on purpose.
 
+The tiers count no order the lane's dig row keeps out: it cannot enter while the
+row stands, so a store the row lets in never waits on it, and the two never wait
+on each other. The stores the row lets in, the holder's own, are still ordered
+deepest first among themselves. Pinned by
+`TestOwnDig_TheDiggerIsNotHeldBehindAStoreItsRowExcludes`,
+`TestOwnDig_TheHoldersOwnStoresGoDeeperFirst` and, through the group's pass,
+`TestOwnDig_ThePassReleasesTheDiggerIntoTheChoosersSlot`.
+
 ## Digs
 
 A **dig** is an excavation: move the blockers out of the way so a buried bin can
@@ -352,7 +479,7 @@ A slot is parking only when every rule below holds.
 
 | Rule | Why | Pinned by |
 |---|---|---|
-| Not in a lane another dig or demand holds (right of way: `ListChildNodesUnlocked`) | a dig that cannot count dig-free parking never starts, so it holds nothing another dig waits on | `TestDig_NeverParksIntoALaneAnotherDigIsHolding`, `TestCrossFlow_TwoDigsOneLane_ANeverStarts` |
+| Not in a lane another dig holds (right of way: `ListChildNodesUnlocked`) | a dig that cannot count dig-free parking never starts, so it holds nothing another dig waits on | `TestDig_NeverParksIntoALaneAnotherDigIsHolding`, `TestCrossFlow_TwoDigsOneLane_ANeverStarts` |
 | Not in the lane being dug | a blocker moved shallower in its own lane still walls the target | `TestNoReturnToADugLane_TheAssertionFires` |
 | Not in a lane a robot is inside, nor one whose mouth another order holds (`DigAdmissible`) | refused at release, the dwell would walk to the next, shallower slot of that same lane | |
 | Not in front of a hard-claimed bin (`SlotsBlockedByHardClaims`), whoever claimed it | a robot is coming to collect that bin | `TestFindShuffleSlots_WillNotWallInABinAnOrderHasResolvedOnto` |
@@ -427,25 +554,37 @@ every slot already on paper.
 
 ### When the dig's lane claim drops
 
-**Not** when the compound terminates. It drops when the **last blocker leaves the
-lane**, and the corridor is then handed to the order collecting the uncovered bin
-(tagged `ByDigHandoff`) rather than released into open contention.
+**Not** when the dig's compound terminates, and **not** when its last blocker
+leaves. The dig row is its order's from the dig's first move until that order's
+bin has left the lane: the pickup's exit event drops it
+(`maybeReleaseDigOnLastBlockerOut`). It also drops when the order ends (its
+teardown), or when the order re-resolves onto a bin in another lane, which no
+exit event reports: the lane floor's sweep over dig rows (`sweepDigRows`) asks
+the same question every pass, and its sweep over a pull's `outbound` rows
+(`sweepSourceRows`) asks it of those. The row stays a dig row, exclusive, and it
+is what admission reads; nothing converts it to another mode. An in-lane move's
+bin never leaves its lane: its lift is not an exit (`liftStaysInLane`), so a dig
+row it holds on that lane goes by its end at the latest (`TerminalizeOrder`).
 
-The two obvious alternatives are both wrong:
+Releasing at the last blocker's exit re-buries the target. The slots the dig
+has just emptied are the cheapest parking candidates in the group, and a robot
+already sent may ignore the order's soft hold on its bin (a plan never blocks a
+committed robot), so the traffic the excavation was run to get ahead of fills
+them straight back in. Holding to the pickup is not a finished order that never
+terminates: the row is the order's, the order is live, and its own events end
+the hold.
 
-- **Release at completion** re-buries the target. The slots the dig has just
-  emptied are the cheapest parking candidates in the group, so the traffic the
-  excavation was run to get ahead of fills them straight back in.
-- **Hold until the target is collected** makes a finished order that never
-  terminates — a third non-terminal state, invisible to every stall checker,
-  holding a corridor on behalf of a demand it has no way to ask about.
+While the lane is held for an order not yet sent:
 
-Two nuances in the handoff: the last blocker leaving can trigger a
-*self-handoff* — the lane handed to the dig's own order, no change of hands
-(`handOffDugLane` gate 2) — and a holder that already collected releases
-outright (gate 3). The holder counts as part of the population it would
-otherwise be blocked by (`dig_lock_release.go`), so a lone dig never deadlocks
-on its own shadow.
+- an order refused the lane is told who holds it (`lane-dig-active`, "waiting
+  behind order #N");
+- the holder says so on its own row (`dug-lane-held`) when no other wait is on
+  it;
+- a robot already sent that is refused the lane takes another lane of its group,
+  or waits at its mark under that cause.
+
+The holder counts as part of the population it would otherwise be blocked by
+(`dig_lock_release.go`), so a lone dig never deadlocks on its own shadow.
 
 ### Where a dig may park: the burial set
 
@@ -525,12 +664,72 @@ than a routine event.
 ## The gate — where an order waits
 
 A lane is **gated** if and only if it has a point for its robots to dwell at — its
-**mark**. `laneWaitPoints` resolves it: the lane's own `lane_gate_point`
-(`PropLaneGatePoint`), a legacy key that wins when set, else the group's
-`group_wait_points` (`PropGroupWaitPoints`). The store refuses a lane whose group
-has no waiting spot (`ErrLaneUnmarked`, `shingo-core/store/nodes/marks.go`), and
-`gateTargetForLane` reports one it finds as a breach. One fact, set by the person
-who knows the aisle, and the thing they set *is* the thing that makes it true.
+**mark**. `laneWaitPoints` resolves it from the group's `group_wait_points`
+(`PropGroupWaitPoints`), the only waiting spots there are. The store refuses a lane
+whose group has no waiting spot (`ErrLaneUnmarked`, `shingo-core/store/nodes/marks.go`);
+a lane that reaches `gateTargetForLane` without one is answered as not gated
+(`ok=false`) and reported nowhere. One fact, set by the person who knows the aisle,
+and the thing they set *is* the thing that makes it true.
+
+With a map synced, a waiting spot is refused where it is a lane's way in, on the
+lane's path, closes the lane's last way out with the other spots, or names a point
+the map does not hold (`scenerow` `Scene.Check`, asked by the node-setting save and the
+layout save). The group pop-up's picker greys the same points with the same reasons,
+each with a kind the screen sorts on (`scenerow.Candidate`: way-in, on-path,
+closes-exits, or pickable where there is no reason)
+(`POST /api/nodegroup/wait-spots`). With no scene synced, nothing is checked.
+
+Which spot a lane-bound order is sent to (`waitSpotFor`, `pointFor`): the spot the
+fewest other live orders are bound for, and of those the nearest the lane's way in.
+An order is bound for a spot while its plan holds a lane wait there and its robot is
+not yet known to be in the lane: the step after the wait is not done
+(`orders.WaitSpotsBound`). A robot let in at its create still drives through its
+spot, so the next order is sent to another while there is one. Nearest is the drive
+from the spot to the lane's way in over the synced scene, along the rows in their
+direction and never through the lane's own path (`scenerow` `Scene.DriveToWayIn`),
+worked out on each create and stored nowhere. Ties, and every choice with no scene synced, go by the
+group's order. No order is held back for want of a spot: with one spot, every robot
+is sent to it. Pinned by `TestWaitSpot_TheFirstOrderGetsTheSpotNearestTheWayIn`.
+The scene read for a tie is the whole scene, every area: `ListSceneEdges` has no
+by-area form, and the group's area is not known before the read.
+The group pop-up's picker ranks spots with its own route model
+(`shared/scene-net.js` `sceneRoute`), which can rank a different spot first: it
+does not take the lane's path out, it breaks ties by name, and in a group of
+several lanes it measures to the nearest way in.
+
+Pulls from one lane are sent together and enter one at a time, in cart order.
+Each pull is sent for a cart in turn, so pull i takes the i-th cart from the mouth
+and its robot waits at the spot. Entry is admission's: one robot inside at a time
+(the occupancy row), and only a pull whose cart is reachable, so the pull for the
+front cart goes in first and each lift lets in the next
+(`TestEmptyBurst_FourPullsOneLane_AllSentInCartOrder`). A line's brings are
+complex orders in every swap type (the Edge's `refillPickup`), and go the same
+way: their carts are chosen in turn by the same finders, and a held cart in turn
+is kept (`heldNeedUnreachable`;
+`TestComplexBurst_TwoOffBringsFromOneLane_BothSentInCartOrder`). The release stays
+at the lift (`HandleTransitForLaneGate`), except an in-lane move's, which stays
+until its set-down: its robot is still inside.
+
+When the order in front is cancelled or refused, nobody collects its cart, and the
+waiting pull's own cart is no longer in turn. On the pass's `lane-target-buried`
+refusal a pull of an empty (`liftsAnEmpty`: an empty pull, or a complex order's
+Empty pickup, a produce line's bring) is re-aimed at the shallowest unclaimed cart
+in front of the same kind (`reaimAtFront`, written in one transaction by
+`store.ReaimHeldPickup`), and `rebindGatedPickup` points its pickup there
+(`TestReaim_CancellingTheFrontOrderReaimsTheWaitingPullAtTheFrontCart`,
+`TestComplexReaim_CancellingTheLeftBringReaimsTheRightAtTheFrontCart`). A full
+pull (`fullPullTakes`) in a group whose only storage is that lane takes the front
+cart when the cart carries its part and a fresh pull of its demand would get it
+(`freshPullGets`: the finder's own answer and filter, so a partial is taken, but
+not for a window that takes only fulls), however the cart came there: a cart a
+later order carried in is taken too. In any other group a full pull is re-aimed
+only when the front cart's newest order ended without it (cancelled or failed:
+`order_bins` and the order's status, no stored value), the cart is the same kind
+(`sameKindOfCart`), and the group's retrieve rule would take it over its own
+(`GroupResolver.DigsForBuried`: under FIFO the front cart is no newer; COST takes
+it). Either way the claims move in `store.ReaimHeldPickup`'s one transaction.
+Otherwise it digs, as for carts no order ever held
+(`TestReaim_WhenAFullPullTakesTheFrontCartInEachShapeOfGroup`).
 
 The mark buys two things:
 
@@ -538,17 +737,24 @@ The mark buys two things:
 - **The oracle** — the dropoff slot is chosen at release (`releaseStoreCandidate`,
   through `plan.Planner.ChooseDrop`: across the whole group for a group-stamped
   drop, in its own lane otherwise), so it fits the lane as it is when the robot
-  arrives. When a gated dropoff is refused or stale, release re-resolves it — to
-  the lane's mark first, then to a sibling lane in the same group. A slot bound at
-  dispatch instead goes stale on the drive: the robot arrives at a lane that has
+  arrives. When the chosen lane's admission refuses, the release sets that lane
+  aside and asks the chooser again, which offers the group's next answer; a store
+  the group runs out of waits at its mark under the first refusal's cause. A slot
+  bound at dispatch instead goes stale on the drive: the robot arrives at a lane that has
   changed, and the outcomes are `dropoff-occupied` and the air bubble.
 
 Collision safety does not live on the mark. The physical questions (is a foreign
 dig holding this lane, is a robot inside it, is the target reachable) are asked on
 every lane-entry path unconditionally, and occupancy rows are written
-unconditionally. Enablement is per lane and incremental: placing a mark gates a
-lane, clearing it is the rollback, and robots already dwelling complete under the
-old rules. There is no global switch, and gate release has no timer.
+unconditionally. Enablement is per group and incremental: a group's lanes are gated
+once it has a waiting spot, and robots already dwelling complete under the old rules.
+Clearing the spots of a group that has lanes is refused (`refuseUnmarkingAGroupWithLanes`),
+so the rollback is to remove the group's lanes first (the layout save), then its spots.
+There is no global switch, and gate release has no timer.
+
+A schema rollback runs `migrate down 215` (drops the two depth rules), then
+`migrate down 214`, which puts back every row v214 changed (each is in `audit_log`
+as "migration v214"), both with the new binary, then installs the previous binary.
 
 ## Chapters
 
@@ -612,3 +818,15 @@ walk, no air bubbles, two digs in one group) are asserted on it by
 (`shingo-core/cmd/soakstat`) reads the lane measures and exits non-zero on a broken
 invariant, and `scripts/soak-watch.sh` samples it into a journal. See
 [dev-env/sim.md](dev-env/sim.md).
+
+The scene harness (`shingo-core/fleet/simulator/scenesim`) plays a lane on its node
+list alone, with no map. Its wide lane also carries the map it stands on (scene points
+and edges), and the group map's reading of it (row, way in, front-to-back order, path
+and the waiting-spot refusals) is asserted to agree with the lane the harness plays
+(`TestScene_TheMapReadsTheLaneTheSimPlays`).
+
+A kanban in one lane, pulled two at once, runs on the dev stack as the Kanban rig's L1
+(one waiting spot) and L2 (two), on the master's `[lane-kanban]`: whether both pulls
+are sent at once, enter in cart order one at a time, re-aim on a cancel, propose no dig,
+and leave the keeper's top-ups until the claimed carts have lifted. See
+[dev-env/kanban-rig.md](dev-env/kanban-rig.md).

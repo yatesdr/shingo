@@ -15,7 +15,8 @@ import (
 
 // The evaluator finds its work by the wait, not by an endpoint column: the
 // question is whether the order is parked at a wait that belongs to this lane
-// (gateStagedForLane), which survives a plan whose lane entry is in its middle.
+// (gateStagedForGroup, read per lane by stagedOnLane), which survives a plan
+// whose lane entry is in its middle.
 
 // TestRekey_MidPlanLaneIsFound: the plan enters the lane in its middle (picks
 // at one line, drops into the lane, picks back out, delivers to another line),
@@ -23,7 +24,7 @@ import (
 // no endpoint query could match a slot of this lane; the order would dwell at
 // its gate unseen forever. The splice produces this shape routinely.
 //
-// MUTATION: key gateStagedForLane on delivery_node/source_node against the
+// MUTATION: key gateStagedForGroup on delivery_node/source_node against the
 // lane's slot names; the candidate set comes back empty.
 func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 	t.Parallel()
@@ -76,8 +77,7 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 	}
 
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-	cands, err := d.gateStagedForLane(lane)
-	testutil.MustNoErr(t, err, "gateStagedForLane")
+	cands := stagedOnLane(t, d, lane)
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("an order parked at this lane's gate is not in its evaluator's candidate set. Its " +
 			"lane entry is in the MIDDLE of its plan, so neither endpoint column names the lane — " +
@@ -105,7 +105,7 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 // the same set and re-asks, and the order goes when the lane clears.
 //
 // MUTATION: filter the candidate set by the classifier's verdict inside
-// gateStagedForLane; the post-refusal assertion fires.
+// gateStagedForGroup; the post-refusal assertion fires.
 func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -137,8 +137,7 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 		t.Fatalf("acquire occupancy: %v", err)
 	}
 
-	cands, err := d.gateStagedForLane(lane)
-	testutil.MustNoErr(t, err, "gateStagedForLane")
+	cands := stagedOnLane(t, d, lane)
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("fixture: the staged retrieve is not a candidate at all")
 	}
@@ -154,8 +153,7 @@ func TestRekey_RefusedCandidateStaysInTheSet(t *testing.T) {
 	// A full pass makes the refusal happen; the order is still a candidate.
 	d.EvaluateLaneReleases(laneID)
 
-	cands, err = d.gateStagedForLane(lane)
-	testutil.MustNoErr(t, err, "gateStagedForLane after the refused pass")
+	cands = stagedOnLane(t, d, lane)
 	if !containsOrder(cands, order.ID) {
 		t.Fatal("a refused order dropped out of the candidate set. Refused this pass is not the " +
 			"same as gone: the condition clears on an event this evaluator is subscribed to, and " +

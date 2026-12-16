@@ -2,7 +2,7 @@
 # (testdata/catid-health/). "shown" = summary rows with a red or amber item: the page reads the summary
 # alone, every boot of the list and every 10 s tick, and no process's items (S4: one request).
 
-## N = 0 shown (summary-n0.txt: 1 summary row, 0 shown)
+## N = 0 shown (summary-n0.txt: 0 summary rows, 0 shown)
 boot (drawList -> refreshCatidHealth): 1 request
   GET /api/catid-health
 10 s tick (refreshRail, then refreshCatidHealth: no process open): 1 request
@@ -12,7 +12,7 @@ window focus (refreshRail: no process open): 0 requests
 visibilitychange to visible (refreshRail): 0 requests
   (none)
 
-## N = 1 shown (summary-n1.txt: 2 summary rows, 1 shown)
+## N = 1 shown (summary-n1.txt: 1 summary row, 1 shown)
 boot (drawList -> refreshCatidHealth): 1 request
   GET /api/catid-health
 10 s tick (refreshRail, then refreshCatidHealth: no process open): 1 request
@@ -22,7 +22,7 @@ window focus (refreshRail: no process open): 0 requests
 visibilitychange to visible (refreshRail): 0 requests
   (none)
 
-## N = 3 shown (summary-n3.txt: 4 summary rows, 3 shown)
+## N = 3 shown (summary-n3.txt: 3 summary rows, 3 shown)
 boot (drawList -> refreshCatidHealth): 1 request
   GET /api/catid-health
 10 s tick (refreshRail, then refreshCatidHealth: no process open): 1 request

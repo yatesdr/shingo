@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 
 	"shingocore/domain"
 	"shingocore/store/internal/helpers"
@@ -108,15 +109,30 @@ func RowsOf(lifts []domain.Cart) []OrderBinRow {
 // placed yet; it is written as NULL.
 const OpenLift = -1
 
-// SetOpenLiftDrop gives the order's open lift its set-down: the plan step drop
-// a writer has just appended (a dwelling dig leg's tail). The plan writer owns
-// the row's steps, so it sets this in the write that places the drop. Zero rows
-// is an order with no open lift picked before drop, and not an error.
-func SetOpenLiftDrop(db *sql.DB, orderID int64, drop int) error {
-	if _, err := db.Exec(`UPDATE order_bins SET drop_step = $2
+// BindTail writes a dwelling dig leg's destination: the plan with the drop
+// just appended to it, the open lift's set-down at that drop, and the
+// delivery node. They are three copies of one fact, so they land in one
+// transaction or not at all: a failure part-way leaves the leg unbound, and
+// the next pass binds it from the start with one drop. Zero order_bins rows
+// is an order with no open lift picked before the drop, and not an error.
+// PIN: TestDwell_ABindThatFailsHalfwayLeavesOneDrop
+func BindTail(db *sql.DB, orderID int64, stepsJSON string, drop int, deliveryNode string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("bind order %d's tail: %w", orderID, err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE orders SET steps_json=$2, delivery_node=$3, updated_at=$4 WHERE id=$1`,
+		orderID, stepsJSON, deliveryNode, clock.Now().UTC()); err != nil {
+		return fmt.Errorf("write order %d's plan and destination %s: %w", orderID, deliveryNode, err)
+	}
+	if _, err := tx.Exec(`UPDATE order_bins SET drop_step = $2
 		WHERE order_id = $1 AND drop_step IS NULL AND pick_step IS NOT NULL AND pick_step < $2`,
 		orderID, drop); err != nil {
 		return fmt.Errorf("set the open lift's drop of order %d to step %d: %w", orderID, drop, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("bind order %d's tail: commit: %w", orderID, err)
 	}
 	return nil
 }

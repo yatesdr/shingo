@@ -1,6 +1,6 @@
 # Data Model
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 This document describes the core data entities in Shingo, their relationships, and the key concepts that drive dispatch and storage logic.
 
@@ -67,21 +67,23 @@ Columns: [`bins`](#schema-reference). Notes the schema does not say:
 - Sits at one **Node** (nullable)
 - Can be claimed by one **Order**
 
-**The UOP ledger and its two permanent tables.** Every count change on a bin
-writes a row to `bin_uop_ledger`: every applied delta with its before and after
-totals. Its raw delta rows (`op = 'bin_uop_delta'`) are kept 90 days
+**The UOP ledger and its permanent exceptions.** `bin_uop_ledger` holds a
+bin's count changes other than a station's strokes (bindings, cycle counts,
+overrides, lifts), each with its before and after totals, and the count each
+bin starts from, declared at its creation (op `created`, before NULL). A stroke's row is on
+the station's log, Core's copy in `station_log`, which `stationlog.CartRowsSQL`
+reads beside the ledger. The ledger's raw delta rows (`op = 'bin_uop_delta'`),
+which the old stream's delta applier wrote, are kept 90 days
 (`binUOPDeltaRetentionDays`) and deleted by the daily Core sweep
-(`audit.PurgeOldBinUOPDelta`), after that day's roll-up; every other op is kept.
-Two permanent tables carry what outlives the raw rows:
+(`audit.PurgeOldBinUOPDelta`); every other op is kept. One permanent table
+carries what outlives the raw rows:
 
 - `bin_uop_exception` — one row per exception-worthy event, never deleted:
   `negative_crossing` (a bin taken below zero; `deepest_uop`/`recovered_at` carry the
-  excursion's shape), `stale_epoch` and `payload_mismatch` (deltas the applier
-  dropped), and `boundary` (one row per epoch bump — the per-bin binding ordinal,
-  `epoch_seq`). This is the durable answer to "where are the negatives".
-- `bin_uop_delta_daily` — one row per (day, bin, epoch, payload, reason, actor):
-  ticks, consumed, added, first/last/min UOP, crossings. The durable "how parts
-  moved" answer once the raw rows age out.
+  excursion's shape), `stale_epoch` and `payload_mismatch` (deltas the deleted
+  applier dropped; no longer written), and `boundary` (one row per epoch bump — the
+  per-bin binding ordinal, `epoch_seq`). This is the durable answer to "where are
+  the negatives".
 
 ### BinType
 
@@ -184,7 +186,7 @@ For a plain order it is the destination: one bin, one place it rests. For a comp
 So "does this order leave a bin at node N" has one rule, `protocol.OrderPlacesBinAt`: a complex order by
 `protocol.PlacesBinAt` over its steps, any other type by its delivery node. A leg's role is read the same way, off
 its steps (`legTakesLineBin` on Core for the evac shape; `ReleaseStagedOrders` on the Edge through
-`classifySwapLegsBySteps`). The Edge's column comment on `orders.delivery_node` ([Edge: `orders`](#schema-reference))
+`classifyLegs`). The Edge's column comment on `orders.delivery_node` ([Edge: `orders`](#schema-reference))
 says which column is authoritative for which shape.
 
 Core's column is load-bearing for routing: `patchRedirectSegments` rewrites a staged order's final dropoff to it so
@@ -483,10 +485,10 @@ would:
 - **Claims** are retired, not deleted: changeover history names them by id (`processes.GetClaim` reads a retired
   row), and a retired claim reads as absent to every live reader. A deleted process has no restore, so a live claim
   of one would still answer "where does this bin belong".
-- **Process nodes** are retired with their runtime rows and lineside piles deleted, as `processes.DeleteNode` does:
-  a changeover node task's process node is NOT NULL with `ON DELETE CASCADE`, so a hard delete would destroy the
-  per-node changeover detail, and the list paths leave a retired node out, so it is not adopted by name onto a live
-  station.
+- **Process nodes** are retired with their runtime rows and lineside piles deleted (`processes.DeleteNode`, retiring
+  one node, keeps the runtime row of a bound cart): a changeover node task's process node is NOT NULL with
+  `ON DELETE CASCADE`, so a hard delete would destroy the per-node changeover detail, and the list paths leave a
+  retired node out, so it is not adopted by name onto a live station.
 - **Stations** are tombstoned (changeover station tasks name them), and every node of the process loses its pointer
   to one.
 - **The routing set and the payload list** are deleted: they are configuration of this process alone.

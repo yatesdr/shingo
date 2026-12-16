@@ -77,12 +77,16 @@ type LinesideCoreSide struct {
 	// not compared (the report's bucket figure is active piles only). A pair
 	// with no Core row is absent (and compares as 0).
 	Buckets map[LinesideReportSeat]int
+	// AppliedEra and AppliedID are the station's applied row of its log
+	// (station_log_applied: era, applied_id), 0 and 0 when Core holds none: a
+	// count stated at the Edge's log head is judged only at this row.
+	AppliedEra, AppliedID int64
 }
 
 // LinesideCoreSide reads, in ONE statement, what Core holds for one station's
 // report: the carriers the report names with their dedup high-water mark, the
-// counted carriers at the station's consume seats, and the bucket mirror for
-// the report's (seat, part) pairs.
+// counted carriers at the station's consume seats, the bucket mirror for the
+// report's (seat, part) pairs, and the station's applied log row.
 //
 // The report names its own seats: the Edge sends every seat it runs, so a node
 // in seats is a consume seat with no mirror lookup. The mirror-checked history
@@ -140,7 +144,11 @@ func (db *DB) LinesideCoreSide(station string, carriers []LinesideReportCarrier,
 		JOIN jsonb_to_recordset($3::jsonb) AS p(node text, payload text)
 		  ON p.node = lb.core_node_name AND p.payload = lb.payload_code
 		WHERE lb.state = 'active'
-		GROUP BY lb.core_node_name, lb.payload_code`,
+		GROUP BY lb.core_node_name, lb.payload_code
+		UNION ALL
+		SELECT 'applied', 0, '', '', a.era, 0, false, a.applied_id
+		FROM station_log_applied a
+		WHERE a.station_uid = $1`,
 		station, string(cj), string(sj), protocol.InvDeltaScopeBin)
 	if err != nil {
 		return out, fmt.Errorf("lineside core side %s: %w", station, err)
@@ -152,8 +160,12 @@ func (db *DB) LinesideCoreSide(station string, carriers []LinesideReportCarrier,
 		if err := rows.Scan(&kind, &c.BinID, &c.NodeName, &c.Payload, &c.Epoch, &c.UOP, &c.AtSeat, &c.LastSeq); err != nil {
 			return out, fmt.Errorf("lineside core side %s: scan: %w", station, err)
 		}
-		if kind == "bucket" {
+		switch kind {
+		case "bucket":
 			out.Buckets[LinesideReportSeat{Node: c.NodeName, Payload: c.Payload}] = c.UOP
+			continue
+		case "applied":
+			out.AppliedEra, out.AppliedID = c.Epoch, c.LastSeq
 			continue
 		}
 		out.Carriers = append(out.Carriers, c)
@@ -260,7 +272,8 @@ func (db *DB) RecordReportDivergences(station string, open []ReportDivergence, c
 	return tx.Commit()
 }
 
-// OpenReportDivergence is one open episode as the Inventory page lists it.
+// OpenReportDivergence is one open episode, as the dashboard's count anomalies
+// list it (InventoryService.OpenReportDivergences).
 type OpenReportDivergence struct {
 	ID        int64     `json:"id"`
 	Class     string    `json:"class"`

@@ -11,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch/plan"
 )
 
 // vacate_owner_test.go — who owns a wait, asked in one place (coreOwnsWait).
@@ -31,14 +32,23 @@ func voTurnHeld(node string) resolvedStep {
 	return w
 }
 
+// voSettleHeld is a station wait whose release Core holds while it settles.
+func voSettleHeld(node string) resolvedStep {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	w := voWait(node, WaitKindStation)
+	w.Settle = &plan.SettleHold{PressedAt: at, AskedAt: at, Station: "line-1", Env: "env-1"}
+	return w
+}
+
 func voHeld(node string) *vacateStamp {
 	at := time.Date(2026, 10, 18, 10, 0, 0, 0, time.UTC)
 	return &vacateStamp{Node: node, Bin: 7, Partner: 9, HeldAt: &at}
 }
 
 // TestCoreOwnsWait: a Core kind (lane, vacate, or one this build does not
-// know), or the wait's next drop carries a held vacate stamp. Nothing else
-// makes a wait Core's.
+// know), the wait's next drop carries a held vacate stamp, or the wait carries
+// the table turn's held mark or the settle mark. Nothing else makes a wait
+// Core's.
 func TestCoreOwnsWait(t *testing.T) {
 	t.Parallel()
 	pick := resolvedStep{Action: protocol.ActionPickup, Node: "LINE"}
@@ -70,6 +80,10 @@ func TestCoreOwnsWait(t *testing.T) {
 		{"no wait at that index", []resolvedStep{voWait("G", WaitKindLane)}, 1, false},
 		{"a turn wait Core inserted", []resolvedStep{voWait("LINE", WaitKindTurn), pick, voDrop("B1", nil)}, 0, true},
 		{"a station wait held for the table", []resolvedStep{voTurnHeld("LINE"), pick, voDrop("B1", nil)}, 0, true},
+		{"a station wait whose release Core holds while it settles",
+			[]resolvedStep{voSettleHeld("LINE"), pick, voDrop("B1", nil)}, 0, true},
+		{"the settle mark on a wait the row has passed",
+			[]resolvedStep{voSettleHeld("LINE"), pick, voDrop("STAGE", nil), voWait("", WaitKindStation), voDrop("B1", nil)}, 1, false},
 	} {
 		if got := coreOwnsWait(c.steps, c.at); got != c.want {
 			t.Errorf("%s: coreOwnsWait = %v, want %v", c.name, got, c.want)
@@ -140,14 +154,15 @@ func TestWidenStopsAtAStationOrVacateWait(t *testing.T) {
 func TestOnlyCoreOwnsWaitReadsTheHeldStamp(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{
-		"complex.go":     true, // coreOwnsWait / heldVacateAfter / turnHeldOrTurnWait
-		"vacate_hold.go": true, // writes HeldAt and TurnHeldAt at the tap (markHeld), and releases what it held
+		"complex.go":     true, // coreOwnsWait / heldVacateAfter / turnHeldOrTurnWait / coreWaitKind
+		"vacate_hold.go": true, // writes HeldAt and TurnHeldAt at the tap (markHeld), and the settle mark (markSettle)
+		"settle_hold.go": true, // the settle mark's re-driver: its times, and the mark it asks under
 	}
 	files, err := filepath.Glob("*.go")
 	testutil.MustNoErr(t, err, "")
-	// The table turn's held mark on a wait (plan.Step.TurnHeldAt) is the same
-	// kind of fact and has the same readers.
-	read := regexp.MustCompile(`\.(Turn)?HeldAt\b`)
+	// The table turn's held mark on a wait (plan.Step.TurnHeldAt) and the
+	// settle mark (plan.Step.Settle) are the same kind of fact.
+	read := regexp.MustCompile(`\.((Turn)?HeldAt|Settle)\b`)
 	checked := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
@@ -159,7 +174,7 @@ func TestOnlyCoreOwnsWaitReadsTheHeldStamp(t *testing.T) {
 		}
 		checked++
 		if read.Match(b) && !allowed[f] {
-			t.Errorf("%s reads a held mark (plan.Vacate.HeldAt or plan.Step.TurnHeldAt). Who owns a wait is "+
+			t.Errorf("%s reads a held mark (plan.Vacate.HeldAt, plan.Step.TurnHeldAt or plan.Step.Settle). Who owns a wait is "+
 				"coreOwnsWait's answer (complex.go); ask it rather than reading the mark", f)
 		}
 	}

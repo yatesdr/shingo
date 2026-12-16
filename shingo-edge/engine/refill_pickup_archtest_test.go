@@ -85,7 +85,7 @@ func TestArch_SwapTypeComparisonsStayPut(t *testing.T) {
 		"domain/recipe_groups.go":            1,
 		"domain/recipe_spots.go":             2,
 		"domain/recipe_spots_grouped.go":     1,
-		"engine/changeover.go":               5,
+		"engine/changeover.go":               4,
 		"engine/changeover_planner.go":       2,
 		"engine/flow_steady.go":              1,
 		"engine/material_orders.go":          6,

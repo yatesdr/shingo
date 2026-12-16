@@ -123,8 +123,8 @@ func UndeclaredCarrierRuleSQL(payloadExpr, binTypeExpr string) string {
 }
 
 // BinInUndeclaredCarrierSQL reads the stamp, not the rule. Every surface that
-// counts or lists findings composes it, so count history, the /material-flags
-// list and the sourcing reason agree on how many there are. The stamp is what
+// counts or lists findings composes it, so the /material-flags list and the
+// sourcing reason agree on how many there are. The stamp is what
 // the write door decided; a surface re-deriving the rule would call a bin fine
 // the instant a rule changed. The recompute runs in the rule change's own
 // transaction (payloads.SetBinTypes), so the stamp is not stale.
@@ -152,12 +152,6 @@ func BinSourceableSQLFor(payloadExpr, ownerExpr string) string {
 
 // binSourceable composes the predicate around its held arm, the one part that
 // differs between the blind and the owner-aware asking.
-//
-// THE STAGE-2 HOLD: a cart loaded onto a hold-enabled stage-2 window waits
-// for the operator's push (or its dwell) before it is anybody's source - the
-// hold's deadline is on the bin, NULL is not held, and the time IS the
-// release. One arm here covers every full-sourcing read; the empty finders
-// carry the same arm in their own fragment.
 func binSourceable(payloadExpr, heldArm string) string {
 	return BinCarriesSourceableStockSQL + ` AND ` + BinAtLiveNodeSQL +
 		` AND ` + heldArm + PayloadBinTypeRuleArm(payloadExpr)

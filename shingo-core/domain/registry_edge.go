@@ -69,26 +69,29 @@ type RegistryEdge struct {
 	// from the wire, never by a human.
 	SchemaVersion *int `json:"schema_version"`
 
-	// TickPending / TickOldestUnsentAgeMS are the production tick shipper's lag
-	// as the edge last reported it on a heartbeat: shippable counter_snapshots
-	// rows past its cursor, and the age of the oldest in ms. TickReportedAt is
-	// when Core received that report. All nil until an edge with the shipper
-	// has reported; a heartbeat without the fields (an older edge) leaves the
-	// last report, and its time, as they were.
-	TickPending           *int64     `json:"tick_pending"`
-	TickOldestUnsentAgeMS *int64     `json:"tick_oldest_unsent_age_ms"`
-	TickReportedAt        *time.Time `json:"tick_reported_at"`
-	// TickRejected counts production ticks from this station that Core could
-	// not store (the database refused the row — e.g. a recorded_at outside
-	// every partition). The Edge had already moved past them, so they are lost;
-	// each one is also logged with its edge_snapshot_id and recorded_at.
-	TickRejected int64 `json:"tick_rejected"`
-
 	// ClockOffsetMS is this edge's clock minus Core's, as its last heartbeat
 	// implied it: the envelope's ts minus Core's clock on receipt, so the
 	// broker's delay is in it and reads as the edge being behind. Nil until a
 	// heartbeat carried a ts. The Edges page flags one above the flush window
-	// (protocol.InventoryDeltaFlushWindow): the lift's time rule compares the
-	// edge's window time with Core's lift time.
+	// (protocol.InventoryDeltaFlushWindow), the bound the deleted delta
+	// applier's lift time rule read.
 	ClockOffsetMS *int64 `json:"clock_offset_ms"`
+
+	// LogEra and LogHead are the era and head of the station's log as its last
+	// heartbeat named them (protocol.LogHead); LogCoreEra and LogApplied are
+	// Core's era and applied row as that ack answered (protocol.LogAnswer),
+	// or, while Core holds the station's era open below its own, that era and
+	// the row Core applied there (registry.LogBeat). All nil when its last
+	// heartbeat named no log, or none came: a station on the old stream, or a
+	// log Edge's while it starts (helpers.OldStreamSQL tells the two apart).
+	// The Edges page shows them.
+	LogEra     *int64 `json:"log_era"`
+	LogHead    *int64 `json:"log_head"`
+	LogCoreEra *int64 `json:"log_core_era"`
+	LogApplied *int64 `json:"log_applied"`
+	// LogStoodAcks is how many acks running the station's oldest unapplied row
+	// has stood (registry.UpdateHeartbeat); 0 with nothing unapplied, and on
+	// the old stream. Its reader should be the rows-not-arriving list, which
+	// lists a station at 3; until it is built nothing reads it.
+	LogStoodAcks int `json:"log_stood_acks"`
 }

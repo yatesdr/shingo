@@ -17,6 +17,7 @@ import (
 	"shingocore/domain"
 	"shingocore/store/internal/helpers"
 	"shingocore/store/internal/nodetree"
+	"shingocore/store/loaders"
 	"shingocore/store/reservations"
 )
 
@@ -65,6 +66,24 @@ func emptyTail(a *emptyQueryArgs, want domain.Height) string {
 // (EmptyFence.rankTerm, blank for a find that is not ranked).
 func emptyTailRanked(a *emptyQueryArgs, want domain.Height, rank string) string {
 	return HeightArm(want) + rankedEmptyOrder(a, want, rank)
+}
+
+// EmptyFinderFirst is which of the carts ids the empty finders take first for
+// want, by their own tail (emptyTail: the height arm, the ladder, then the
+// accessible order), asked of those carts alone and of nothing else the
+// finders filter on, so a cart an order holds is ranked too. 0 when want
+// admits none of them. Its reader is the re-aim of a waiting empty pull
+// (dispatch's finderTakesFront).
+// PIN: TestReaim_AnEmptyPullTakesTheFrontCartOnlyAtTheHeightTheFinderTakes (dispatch)
+func EmptyFinderFirst(db *sql.DB, want domain.Height, ids ...int64) (int64, error) {
+	a := &emptyQueryArgs{vals: []any{ids}}
+	var id int64
+	err := db.QueryRow(`SELECT b.id `+BinFromClause+`
+	WHERE b.id = ANY($1::bigint[])`+emptyTail(a, want), a.vals...).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
 }
 
 // LabelsByPayloadCode returns the labels of the bins carrying a payload code,
@@ -144,10 +163,10 @@ const BinFromClause = `FROM bins b
 // store.DB.ListChildNodesUnlocked makes from the other side) that
 // reservations.DigExclusionSQL does not exempt for this asker. It hides that
 // lane and nothing else, so a sibling lane of the group stays a candidate. It
-// is what diverts a source lock, which claims no bin: without it a parked order
-// re-picks the same buried empty every tick. It is find-side only: a count that
-// hid a dug-lane resident would order a carrier nothing cancels.
-// PIN: TestDigExclusion_SourceLockDivertsToTheFreeLane, TestDigExclusion_HidesTheDugLaneAndNothingElse
+// is what hides a carrier the dig has not claimed: without it a parked order
+// re-picks the dug lane's buried empty every tick. It is find-side only: a count
+// that hid a dug-lane resident would order a carrier nothing cancels.
+// PIN: TestDigExclusion_TheDigRowAloneDivertsToTheFreeLane, TestDigExclusion_HidesTheDugLaneAndNothingElse
 // PIN: TestEmptyOfTypeInGroup_TheyPartOnlyUnderAForeignDig
 func NotForeignDugArm(modeParam, askerParam, laneOwnerParam int) string {
 	return fmt.Sprintf(`
@@ -329,7 +348,9 @@ func FencedNodesCTE(processParam, originParam, kindParam int) string {
 		 WHERE ag.name <> $%[2]d
 		 GROUP BY kf.kanban_node_id, kf.family_id, kf.pool
 		HAVING COUNT(lb.id) > kf.pool
-	) `, helpers.StrictFencesSQL(fmt.Sprintf("$%d", processParam)), originParam, KanbanLoopCTEs(kindParam))
+	),
+	%[4]s `, helpers.StrictFencesSQL(fmt.Sprintf("$%d", processParam)), originParam, KanbanLoopCTEs(kindParam),
+		nodetree.SlotsBelow("pool_slot", "SELECT DISTINCT kanban FROM above_pool"))
 }
 
 // NotFencedArm keeps a candidate out of the fenced set, but for a cart above its kanban's pool
@@ -342,12 +363,13 @@ func NotFencedArm() string {
 	       OR ` + abovePoolCartSQL() + `)`
 }
 
-// abovePoolCartSQL is true for a cart b (type bt) on a slot of a kanban whose loop holds more of
-// its family than its pool. One spelling for the arm that admits it and the order that takes it
-// first. Assumes FencedNodesCTE's CTEs are in scope.
+// abovePoolCartSQL is true for a cart b (type bt) on a slot of a kanban (nodetree.SlotsBelow, a
+// lane's included) whose loop holds more of its family than its pool. One spelling for the arm
+// that admits it and the order that takes it first. Assumes FencedNodesCTE's CTEs are in scope.
+// PIN: TestFence_AnAbovePoolCartInALane
 func abovePoolCartSQL() string {
-	return `EXISTS (SELECT 1 FROM above_pool ap JOIN nodes an ON an.parent_id = ap.kanban
-	                   WHERE an.id = b.node_id AND ap.family_id = bt.family_id)`
+	return `EXISTS (SELECT 1 FROM above_pool ap JOIN pool_slot ps ON ps.root = ap.kanban
+	                   WHERE ps.id = b.node_id AND ap.family_id = bt.family_id)`
 }
 
 // EmptyCarrierWhere is the WHERE every empty finder opens with, asked on behalf
@@ -566,16 +588,28 @@ func BinSourceableSQLFor(payloadExpr, ownerExpr string) string {
 // no depth that it already reads as reachable is spelled out too), then the
 // shallowest, then the bin id. Empties are fungible, so a buried one is taken
 // only when every compatible empty is buried, and plan.Finder's post-find buried
-// check then plans a reshuffle. Its terms read only the candidate's own node,
-// so it binds no parameter. The finders reach it through preferredEmptyOrder.
+// check then plans a reshuffle. A buried empty stands in a lane: a group's flat
+// positions all stand at depth 1 (nodes.placedDepth, migration v214), so none
+// is in front of another. Its terms read only the candidate's own node, so it
+// binds no parameter. The finders reach it through preferredEmptyOrder.
 // PIN: TestAccessibleEmptyOrder_TextUnchanged, TestPin_EveryEmptyFinderPrefersTheMouth, TestFindEmptyCompatible_BuriedEmptyIsLastResort
+// PIN: TestDepth_ANodePutUnderAParentWithNoDepth, TestV214_TheGroupRowsAndDownPutsThemBack
 var AccessibleEmptyOrder = `
 	ORDER BY ` + accessibleEmptyTerms + `
 	LIMIT 1`
 
+// liftableSQL is true for a cart on the node at alias n that a robot can lift now: a node
+// with no parent or no depth, or a lane slot nothing occupied stands in front of
+// (helpers.ReachableSQL). The empty finders rank by it; the drain, the bare and the partial
+// reads keep to it.
+// PIN: TestAccessibleEmptyOrder_TextUnchanged
+func liftableSQL(n string) string {
+	return "(" + n + ".parent_id IS NULL OR " + n + ".depth IS NULL OR " + helpers.ReachableSQL(n) + ")"
+}
+
 // accessibleEmptyTerms are AccessibleEmptyOrder's sort keys, which
 // preferredEmptyOrder ranks behind a height.
-var accessibleEmptyTerms = `(n.parent_id IS NULL OR n.depth IS NULL OR ` + helpers.ReachableSQL("n") + `) DESC,
+var accessibleEmptyTerms = liftableSQL("n") + ` DESC,
 	         COALESCE(n.depth, 0) ASC,
 	         b.id ASC`
 
@@ -662,7 +696,61 @@ func scanBins(rows *sql.Rows) ([]*Bin, error) {
 	return bins, rows.Err()
 }
 
-// Create inserts a new bin row and sets b.ID on success.
+// CreateAt inserts bins in one transaction, all or none, setting each b.ID on
+// success, and runs onPlaced for each with what its INSERT returned
+// (helpers.ArrivalReturningSQL): a bin made at a node comes to rest there, so
+// the station binding at it is told in the transaction that made it (nil tells
+// nobody). The creates on Core's bins pages (BinService.Create, CreateBatch).
+// Each bin made at a node a station claims is a placement
+// (helpers.WritePlacementTx), the stations locked before the first INSERT.
+// PIN: TestCreate_AtASeatLandsThere
+func CreateAt(db *sql.DB, bs []*Bin, onPlaced helpers.OnPlaced) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	intents := make([]helpers.MoveIntent, len(bs))
+	for i, b := range bs {
+		if b.NodeID != nil {
+			intents[i].To = *b.NodeID
+		}
+	}
+	moves, err := helpers.LockMovesTx(tx, intents...)
+	if err != nil {
+		return err
+	}
+	ids := make([]int64, len(bs))
+	for i, b := range bs {
+		placed := helpers.Placed{}
+		if err := helpers.ScanPlaced(tx.QueryRow(`INSERT INTO bins (bin_type_id, label, description, node_id, status)
+			VALUES ($1, $2, $3, $4, $5) `+helpers.ArrivalReturningSQL+`, id`,
+			b.BinTypeID, b.Label, b.Description, helpers.NullableInt64(b.NodeID), b.Status), &placed, &ids[i]); err != nil {
+			return fmt.Errorf("create bin %q: %w", b.Label, err)
+		}
+		placed.BinID = ids[i]
+		if err := helpers.WritePlacementTx(tx, moves, helpers.Placement{Seq: placed.PlacedSeq, BinID: ids[i],
+			Source: helpers.PlacedByCreate, To: intents[i].To}); err != nil {
+			return err
+		}
+		if onPlaced != nil {
+			if err := onPlaced(tx, placed); err != nil {
+				return err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for i, b := range bs {
+		b.ID = ids[i]
+	}
+	return nil
+}
+
+// Create inserts a new bin row and sets b.ID on success, telling no station
+// and declaring no count: the seeder's and the test fixtures' door (the seeder
+// seeds the Edge directly). A create on Core's pages goes through CreateAt.
 func Create(db *sql.DB, b *Bin) error {
 	id, err := helpers.InsertID(db, `INSERT INTO bins (bin_type_id, label, description, node_id, status) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
 		b.BinTypeID, b.Label, b.Description, helpers.NullableInt64(b.NodeID), b.Status)
@@ -779,11 +867,79 @@ func Delete(db *sql.DB, id int64) error {
 
 // Retire marks a bin retired and vacates its node in one UPDATE, so the readers
 // that scope by node or filter retired no longer see it; views that need
-// retired bins read List with a status filter. A second call is a no-op that
-// succeeds. Its caller is BinService.Retire.
-func Retire(db *sql.DB, id int64) error {
-	_, err := db.Exec(`UPDATE bins SET status='retired', node_id=NULL, updated_at=$2 WHERE id=$1`, id, clock.Now().UTC())
-	return err
+// retired bins read List with a status filter. In one transaction it reads the
+// node the bin stands at and locks its stations (helpers.LockMovesTx), retires
+// it off that node (re-checked) with a placement stamp drawn in the UPDATE,
+// writes the placement where a station claims the node, and runs onLeft with
+// the node (nil tells nobody), so the seat the carrier left is told with the
+// retire or not at all. A bin at no node tells nobody; a second call succeeds.
+// It returns the node's name when a station claims it (Moves.Claimed), else "".
+// Its caller is BinService.Retire.
+// PIN: TestRetire_AtASeatTellsTheNodeItLeft, TestPlacement_ALiftAndARetireArePlacementsAtTheNodeLeft
+// PIN: TestBinAction_Retire_AtANodeAStationClaimsSaysToRemoveTheBin
+func Retire(db *sql.DB, id int64, onLeft helpers.OnLeft) (string, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	moves, err := helpers.LockMovesTx(tx, helpers.MoveIntent{BinID: id})
+	if err != nil {
+		return "", fmt.Errorf("read bin %d's node for its retire: %w", id, err)
+	}
+	if !moves.From(id).Found {
+		return "", nil
+	}
+	left := helpers.Left{BinID: id}
+	from, err := moves.Rechecked(tx, id, func(from helpers.FromNode) error {
+		return tx.QueryRow(`UPDATE bins SET status='retired', node_id=NULL, updated_at=$2 WHERE id=$1 AND `+
+			helpers.NodeIsSQL("$3")+` RETURNING nextval('bin_placement_seq'), `+helpers.NodeNotASeatAtSQL("$3"),
+			id, clock.Now().UTC(), helpers.NullNode(from.ID)).Scan(&left.PlacedSeq, &left.NotASeat)
+	})
+	if errors.Is(err, sql.ErrNoRows) && !from.Found {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	left.NodeName = from.Name
+	if err := helpers.WritePlacementTx(tx, moves, helpers.Placement{Seq: left.PlacedSeq, BinID: id,
+		Source: helpers.PlacedByRetire, From: from.ID}); err != nil {
+		return "", err
+	}
+	if onLeft != nil && left.NodeName != "" {
+		if err := onLeft(tx, left); err != nil {
+			return "", err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	if !moves.Claimed(from.ID) {
+		return "", nil
+	}
+	return from.Name, nil
+}
+
+// CatchUpPlacementSeq moves bin_placement_seq up to high, the highest
+// placement stamp an Edge's seats were told (protocol.EdgeHeartbeat
+// PlacedSeqHigh), when the sequence is behind it (a Core restored from a
+// backup), so the next placement outranks every stamp an Edge holds. The
+// stamps it moves past name placements Core lost: a draw told one stands on
+// the Edge's word while Core holds no higher stamp at its node (row 1,
+// stationlog.whoseParts). from is where it stood; moved is false, nothing
+// written, when it was not behind. Not atomic with a nextval beside it: a
+// stamp drawn between the read and the move can be drawn again, which only a
+// sequence already within a placement or two of high can meet.
+// PIN: TestHeartbeat_AStampPastTheSequenceMovesItUp, TestRestore_ADrawToldAPlacementCoreLostStandsOnTheEdgesWord
+func CatchUpPlacementSeq(db *sql.DB, high int64) (from int64, moved bool, err error) {
+	var to int64
+	err = db.QueryRow(`SELECT last_value, setval('bin_placement_seq', $1) FROM bin_placement_seq
+		WHERE last_value < $1 OR (last_value = $1 AND NOT is_called)`, high).Scan(&from, &to)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return from, err == nil, err
 }
 
 // Get fetches a bin by ID with its joined bin_type code and node name.
@@ -808,12 +964,21 @@ func List(db *sql.DB) ([]*Bin, error) {
 	return scanBins(rows)
 }
 
-// ListByNode returns the non-retired bins at a node, highest id first. Retired
-// bins are left out so occupancy and the swap-or-move decision do not see a
-// retired carrier at its old node (Retire also vacates it); views that need
-// retired bins read List with a status filter.
+// ResidentFirstSQL is the one spelling of "resident": the bins at a node that
+// count are those not retired, and the one a seat's word names, the resident,
+// is the newest, so the rows come highest id first. It follows the node filter
+// of a query over bins b. The Edge's bins feed row (ListByNodes, whose first
+// row per node the feed shows) and service.BinService.Reseat read it, so the
+// feed and a re-announce name the same carrier.
+// PIN: TestResident_TheFeedAndReseatNameTheSameCarrier
+const ResidentFirstSQL = `b.status != 'retired' ORDER BY b.id DESC`
+
+// ListByNode returns the non-retired bins at a node, resident first
+// (ResidentFirstSQL). Retired bins are left out so occupancy and the
+// swap-or-move decision do not see a retired carrier at its old node (Retire
+// also vacates it); views that need retired bins read List with a status filter.
 func ListByNode(db *sql.DB, nodeID int64) ([]*Bin, error) {
-	rows, err := db.Query(fmt.Sprintf(`%s WHERE b.node_id=$1 AND b.status != 'retired' ORDER BY b.id DESC`, BinJoinQuery), nodeID)
+	rows, err := db.Query(fmt.Sprintf(`%s WHERE b.node_id=$1 AND %s`, BinJoinQuery, ResidentFirstSQL), nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -821,9 +986,9 @@ func ListByNode(db *sql.DB, nodeID int64) ([]*Bin, error) {
 	return scanBins(rows)
 }
 
-// ListByNodes is ListByNode across several nodes in one statement, with the same
-// retired exclusion and order, for the readers that judge many positions at
-// once (the dedicated loader's pool among them).
+// ListByNodes is ListByNode across several nodes in one statement, resident
+// first per node (ResidentFirstSQL), for the readers that judge many positions
+// at once (the dedicated loader's pool and the Edge's bins feed among them).
 func ListByNodes(db helpers.RowsQuerier, nodeIDs []int64) ([]*Bin, error) {
 	if len(nodeIDs) == 0 {
 		return nil, nil
@@ -834,8 +999,8 @@ func ListByNodes(db helpers.RowsQuerier, nodeIDs []int64) ([]*Bin, error) {
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = id
 	}
-	query := fmt.Sprintf(`%s WHERE b.node_id IN (%s) AND b.status != 'retired' ORDER BY b.id DESC`,
-		BinJoinQuery, strings.Join(placeholders, ","))
+	query := fmt.Sprintf(`%s WHERE b.node_id IN (%s) AND %s`,
+		BinJoinQuery, strings.Join(placeholders, ","), ResidentFirstSQL)
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -966,7 +1131,7 @@ func NodeTileStates(db *sql.DB) (map[int64]NodeTileState, error) {
 // MoveByHandAnnounced.
 // PIN: TestMoveAndClearStaging_StatusOnlyFromAvailableOrStaged
 func MoveAndClearStaging(db *sql.DB, binID, toNodeID int64, clearStaging bool) error {
-	return move(db, binID, toNodeID, clearStaging, false, nil)
+	return move(db, binID, toNodeID, clearStaging, false, helpers.PlacedByMove, nil)
 }
 
 // MoveByHandAnnounced is the hand move (MoveAndClearStaging's statement) with the
@@ -974,26 +1139,62 @@ func MoveAndClearStaging(db *sql.DB, binID, toNodeID int64, clearStaging bool) e
 // row commits with it. offTransit is a bin coming off _TRANSIT or a robot's
 // carrier node onto a real node: the move clears anomaly_at and anomaly_note
 // with it, since both describe a bin nobody could locate (BinService.move).
-func MoveByHandAnnounced(db *sql.DB, binID, toNodeID int64, clearStaging, offTransit bool, onPlaced helpers.OnPlaced) error {
-	return move(db, binID, toNodeID, clearStaging, offTransit, onPlaced)
+// source is the writer its placement row names (helpers.PlacedByHandMove and
+// its kin).
+func MoveByHandAnnounced(db *sql.DB, binID, toNodeID int64, clearStaging, offTransit bool, source string, onPlaced helpers.OnPlaced) error {
+	return move(db, binID, toNodeID, clearStaging, offTransit, source, onPlaced)
 }
 
-func move(db *sql.DB, binID, toNodeID int64, clearStaging, clearAnomaly bool, onPlaced helpers.OnPlaced) error {
+// errNotMoved is a move's read finding the bin already at its destination, or
+// gone: the move writes nothing.
+var errNotMoved = errors.New("the bin is already there")
+
+// move reads the node the bin stands at and locks its stations and the
+// destination's (helpers.LockMovesTx), moves the bin off that node (re-checked
+// in the UPDATE, once re-read), and writes the placement in the same
+// transaction, before onPlaced, which gets the node left as Placed.FromNode.
+// A bin another move took before both writes is refused (movedElsewhere), as
+// is one its read did not find; one found at the destination is "already at
+// node".
+// PIN: TestPlacement_ALiftAndARetireArePlacementsAtTheNodeLeft
+// PIN: TestMoveByHand_ACartDeletedFirstIsNotToldAlreadyThere
+func move(db *sql.DB, binID, toNodeID int64, clearStaging, clearAnomaly bool, source string, onPlaced helpers.OnPlaced) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	moves, err := helpers.LockMovesTx(tx, helpers.MoveIntent{BinID: binID, To: toNodeID})
+	if err != nil {
+		return err
+	}
 
 	// The landing's fields come back from the move's own statement
 	// (helpers.ArrivalReturningSQL), so announcing it costs no read.
 	placed := helpers.Placed{BinID: binID}
-	err = helpers.ScanPlaced(tx.QueryRow(`UPDATE bins SET node_id=$1, updated_at=$3 WHERE id=$2 AND (node_id IS NULL OR node_id != $1) `+
-		helpers.ArrivalReturningSQL, toNodeID, binID, clock.Now().UTC()), &placed)
+	from, err := moves.Rechecked(tx, binID, func(from helpers.FromNode) error {
+		if from.ID == toNodeID || !from.Found {
+			return errNotMoved
+		}
+		return helpers.ScanPlaced(tx.QueryRow(`UPDATE bins SET node_id=$1, updated_at=$3 WHERE id=$2 AND `+
+			helpers.NodeIsSQL("$4")+` `+helpers.ArrivalReturningSQL,
+			toNodeID, binID, clock.Now().UTC(), helpers.NullNode(from.ID)), &placed)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
+		return movedElsewhere(tx, binID)
+	}
+	if errors.Is(err, errNotMoved) && !from.Found {
+		return fmt.Errorf("bin %d was not moved: it was deleted first", binID)
+	}
+	if errors.Is(err, errNotMoved) {
 		return fmt.Errorf("bin %d is already at node %d", binID, toNodeID)
 	}
 	if err != nil {
+		return err
+	}
+	placed.FromNode = from.Name
+	if err := helpers.WritePlacementTx(tx, moves, helpers.Placement{Seq: placed.PlacedSeq, BinID: binID,
+		Source: source, From: from.ID, To: toNodeID}); err != nil {
 		return err
 	}
 
@@ -1013,6 +1214,31 @@ func move(db *sql.DB, binID, toNodeID int64, clearStaging, clearAnomaly bool, on
 		}
 	}
 	return tx.Commit()
+}
+
+// movedElsewhere is move's refusal when its write missed twice: another write
+// took the bin between each read and its write, so the bin was not moved. It
+// says where the bin stands now (or that it was retired), read in the move's
+// transaction.
+// PIN: TestMoveByHand_ACartAnotherMoveTookElsewhereIsNotToldAlreadyThere
+func movedElsewhere(tx *sql.Tx, binID int64) error {
+	var (
+		at      sql.NullString
+		retired bool
+	)
+	err := tx.QueryRow(`SELECT n.name, b.status = 'retired' FROM bins b LEFT JOIN nodes n ON n.id = b.node_id
+		WHERE b.id = $1`, binID).Scan(&at, &retired)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("bin %d was not moved: it was deleted first", binID)
+	case err != nil:
+		return fmt.Errorf("bin %d was not moved: another move took it first; try again (where to: %w)", binID, err)
+	case retired:
+		return fmt.Errorf("bin %d was not moved: it was retired first", binID)
+	case !at.Valid:
+		return fmt.Errorf("bin %d was not moved: another move took it off its node first; try again", binID)
+	}
+	return fmt.Errorf("bin %d was not moved: another move took it to %s first; try again", binID, at.String)
 }
 
 // binExecer is satisfied by both *sql.DB and *sql.Tx, so the claim primitive can
@@ -1371,56 +1597,63 @@ type Lift struct {
 	// Moved is false when the bin was already at the transit node (a vendor
 	// pickup retry): nothing was written.
 	Moved bool
-	// Bumped: the lift ended the carrier's generation (a streamed bin).
-	Bumped bool
-	// Epoch is delta_epoch as the statement left it; LiftedAt is the lifted_at
-	// this lift wrote (set only when Bumped), at the database's microsecond.
+	// Epoch is delta_epoch as the statement left it: the cart's load, which a
+	// lift does not change.
 	Epoch       int64
-	LiftedAt    time.Time
 	Count       int
 	PayloadCode string
+	// PlacedSeq is the placement stamp the lift's UPDATE drew
+	// (bin_placement_seq), set whenever Moved.
+	PlacedSeq int64
+	// From is the address (LifecycleAddressSQL's) of the node the lift took
+	// the carrier from, the node its recheck read, read in the lift's UPDATE:
+	// where the pickup is addressed by place.
+	From LifecycleAddress
 }
 
-// LiftToTransitTx is the lift, on the caller's transaction: the bin moves to the
-// transit node, its anomaly note goes (as in MoveToTransit) and, for a streamed
-// bin, its generation ends in the same statement (delta_epoch+1, lifted_at=now,
-// lifted_from_node_id the node it left). Streamed: it leaves a node a station
-// binds at (not helpers.NodeNotASeatSQL, the landing's judgement), or the
-// lifting order's station holds a delta scope for the bin at this generation. A
-// storage lift ends none and keeps the stamp, so a late window of the last seat
-// lift's generation still applies, booked where it was counted. The bump is
-// not announced here: the caller's pickup message carries the new epoch. Every
-// lift stamps last_lift_at (LeftSince); a retry that moves nothing writes none.
-// PIN: TestLift_AStorageLiftEndsNoGeneration, TestLift_OffAGroupsChildEndsTheGenerationOnlyWhereAStationPublishesIt
-// PIN: TestTheLiftIsTheOneUnannouncedBump, TestApplier_APreLiftWindowAppliesAfterTheLanding, TestApplier_ALateDrawIsBookedAtTheLiftsNode
-func LiftToTransitTx(tx *sql.Tx, binID, transitNodeID int64, station string, now time.Time) (Lift, error) {
-	streamed := `(NOT ` + helpers.NodeNotASeatSQL + `
-		OR EXISTS (SELECT 1 FROM inventory_delta_dedup dd
-		            WHERE dd.station_uid = $4 AND dd.scope_kind = 'bin'
-		              AND dd.scope_key = bins.id::text AND dd.epoch = bins.delta_epoch))`
-	var (
-		l        Lift
-		liftedAt sql.NullTime
-		bumped   bool
-	)
-	err := tx.QueryRow(`UPDATE bins SET node_id=$1, anomaly_note='', updated_at=$3::timestamptz,
-			delta_epoch = delta_epoch + CASE WHEN `+streamed+` THEN 1 ELSE 0 END,
-			lifted_at = CASE WHEN `+streamed+` THEN $3::timestamptz ELSE lifted_at END,
-			lifted_from_node_id = CASE WHEN `+streamed+` THEN node_id ELSE lifted_from_node_id END,
+// LiftToTransitTx is the lift, on the caller's transaction, as its first bins
+// write: it locks the stations of the node the bin leaves (helpers.LockMovesTx),
+// moves the bin off that node (re-checked) to transit and drops its anomaly
+// note. It ends no generation: delta_epoch is the cart's load (a clear, a set,
+// a load or a claim changes it), and a stroke is charged by the station's log,
+// not by a window a generation fences. Each lift stamps last_lift_at
+// (LeftSince), draws a stamp (Lift.PlacedSeq), writes its placement and reads
+// the address of the node it left (Lift.From); a retry does none of it.
+// PIN: TestPlacement_ALiftAndARetireArePlacementsAtTheNodeLeft
+// PIN: TestLift_EndsNoGenerationOffASeatOrStorage, TestLift_OffAGroupsChildIsASeatLiftOnlyWhereAStationPublishesIt
+// PIN: TestEveryBumpIsBumpEpochRaws
+// PIN: TestLift_ThePickupCarriesTheLiftsOwnStamp, TestLift_ThePickupReachesEveryStationClaimingTheSeat
+func LiftToTransitTx(tx *sql.Tx, binID, transitNodeID int64, now time.Time) (Lift, error) {
+	var l Lift
+	// The node left, in the RETURNING: the node the recheck read ($4).
+	left := `$4::bigint`
+	addrDest, address := ScanLifecycleAddress()
+	moves, err := helpers.LockMovesTx(tx, helpers.MoveIntent{BinID: binID, To: transitNodeID})
+	if err != nil {
+		return Lift{}, fmt.Errorf("lift bin %d: %w", binID, err)
+	}
+	from, err := moves.Rechecked(tx, binID, func(from helpers.FromNode) error {
+		if from.ID == transitNodeID || !from.Found {
+			return errNotMoved
+		}
+		return tx.QueryRow(`UPDATE bins SET node_id=$1, anomaly_note='', updated_at=$3::timestamptz,
 			last_lift_at = $3::timestamptz
-		WHERE id=$2 AND (node_id IS NULL OR node_id != $1)
-		RETURNING delta_epoch, lifted_at, lifted_at IS NOT DISTINCT FROM $3::timestamptz, uop_remaining, payload_code`,
-		transitNodeID, binID, now, station).Scan(&l.Epoch, &liftedAt, &bumped, &l.Count, &l.PayloadCode)
-	if errors.Is(err, sql.ErrNoRows) {
+		WHERE id=$2 AND `+helpers.NodeIsSQL("$4")+`
+		RETURNING delta_epoch, uop_remaining, payload_code, nextval('bin_placement_seq'), `+LifecycleAddressAtSQL(left),
+			transitNodeID, binID, now, helpers.NullNode(from.ID)).Scan(append([]any{&l.Epoch,
+			&l.Count, &l.PayloadCode, &l.PlacedSeq}, addrDest...)...)
+	})
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errNotMoved) {
 		return Lift{}, nil
 	}
 	if err != nil {
 		return Lift{}, fmt.Errorf("lift bin %d: %w", binID, err)
 	}
-	l.Moved = true
-	if bumped && liftedAt.Valid {
-		l.Bumped, l.LiftedAt = true, liftedAt.Time.UTC()
+	if err := helpers.WritePlacementTx(tx, moves, helpers.Placement{Seq: l.PlacedSeq, BinID: binID,
+		Source: helpers.PlacedByLift, From: from.ID, To: transitNodeID}); err != nil {
+		return Lift{}, err
 	}
+	l.Moved, l.From = true, address()
 	return l, nil
 }
 
@@ -1473,21 +1706,6 @@ func LeftSince(db *sql.DB, qs []LeftQuery) ([]bool, error) {
 		}
 	}
 	return out, rows.Err()
-}
-
-// LiftedAt reads bins.lifted_at: when the bin's latest generation change was
-// a lift, or nil when it was not (a reset since clears it; a landing does
-// not). One read; the produce ingest's fence takes it on an epoch mismatch.
-func LiftedAt(db *sql.DB, binID int64) (*time.Time, error) {
-	var t sql.NullTime
-	if err := db.QueryRow(`SELECT lifted_at FROM bins WHERE id=$1`, binID).Scan(&t); err != nil {
-		return nil, err
-	}
-	if !t.Valid {
-		return nil, nil
-	}
-	v := t.Time.UTC()
-	return &v, nil
 }
 
 // TakeOffDeck moves a bin recorded on a carrier node to the transit node,
@@ -1593,31 +1811,46 @@ func ClearAnomaly(db *sql.DB, binID int64) error {
 // empty). The note goes with the stamp, because it says nobody knows where the
 // bin is. onPlaced is the landing verb: an operator who found a carrier at a
 // seat has placed it there, so the seat hears of it in this statement's
-// transaction; nil runs the one statement alone.
+// transaction; nil tells nobody. It reads the node the bin stands at and locks
+// the stations of both nodes first (helpers.LockMovesTx), re-checks that node
+// in its UPDATE, and writes the placement where a station claims either node.
 // PIN: TestStrandedBin_ReStrandAfterAnOperatorRecoveryIsStampedAndLogged
 func RecoverToNode(db *sql.DB, binID, toNodeID int64, onPlaced helpers.OnPlaced) error {
-	q := `UPDATE bins SET node_id=$1, anomaly_at=NULL, anomaly_note='', updated_at=$3 WHERE id=$2 ` + helpers.ArrivalReturningSQL
-	placed := helpers.Placed{BinID: binID}
-	if onPlaced == nil {
-		return helpers.ScanPlaced(db.QueryRow(q, toNodeID, binID, clock.Now().UTC()), &placed)
-	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := helpers.ScanPlaced(tx.QueryRow(q, toNodeID, binID, clock.Now().UTC()), &placed); err != nil {
+	moves, err := helpers.LockMovesTx(tx, helpers.MoveIntent{BinID: binID, To: toNodeID})
+	if err != nil {
 		return err
 	}
-	if err := onPlaced(tx, placed); err != nil {
+	placed := helpers.Placed{BinID: binID}
+	from, err := moves.Rechecked(tx, binID, func(from helpers.FromNode) error {
+		return helpers.ScanPlaced(tx.QueryRow(`UPDATE bins SET node_id=$1, anomaly_at=NULL, anomaly_note='', updated_at=$3
+			WHERE id=$2 AND `+helpers.NodeIsSQL("$4")+` `+helpers.ArrivalReturningSQL,
+			toNodeID, binID, clock.Now().UTC(), helpers.NullNode(from.ID)), &placed)
+	})
+	if err != nil {
 		return err
+	}
+	placed.FromNode = from.Name
+	if err := helpers.WritePlacementTx(tx, moves, helpers.Placement{Seq: placed.PlacedSeq, BinID: binID,
+		Source: helpers.PlacedByRecover, From: from.ID, To: toNodeID}); err != nil {
+		return err
+	}
+	if onPlaced != nil {
+		if err := onPlaced(tx, placed); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
 // RecordCount writes a counted UOP and the count's stamp, and clears anomaly_at
-// in the same statement: a refused count sets the stamp (the delta applier) to
-// ask for a count, so a count answers it, for every caller. It does not bump
+// in the same statement: the stamp asks for a count (a rebound over inventory
+// sets it, RecordProducedTx; the deleted delta applier set it on a refused
+// delta), so a count answers it, for every caller. It does not bump
 // delta_epoch: the counting station's messages still on the wire apply on top
 // of the counted number at Core, and the fence (BinService.RecordCount reads
 // the station's cursors in this transaction and sends them on the
@@ -1714,7 +1947,7 @@ func FindPartialToFinish(db *sql.DB, payloadCode string, places []string, exclud
 	  AND NOT `+linePositionSQL+`
 	  AND NOT bt.bare
 	  AND `+helpers.BinNotOnQualityHoldSQL+`
-	  AND (n.parent_id IS NULL OR n.depth IS NULL OR `+helpers.ReachableSQL("n")+`)`, payloadP) +
+	  AND `+liftableSQL("n"), payloadP) +
 		ExcludeNodeArm(excludeP) +
 		NotForeignDugArm(a.add(string(reservations.ModeDig)), a.add(asker.OrderID), a.add(asker.LaneOwner)) + `
 	ORDER BY COALESCE(b.held_since, b.loaded_at, b.created_at) ASC, b.id ASC
@@ -1725,36 +1958,52 @@ func FindPartialToFinish(db *sql.DB, payloadCode string, places []string, exclud
 // LockForHold locks a bin for the bin hold: locked_by 'hold', the marker the
 // unlock paths trust and a person's lock never carries. The lock IS the hold
 // - BinUnclaimedSQL reads locked=false on both the SQL and Go sides, so the
-// cart is unsourced the moment it lands. The bin must be the caller's to
-// hold: the load path holds the carrier it just loaded. A bin a person
-// locked by hand is left alone - their lock is theirs, never converted.
+// cart is unsourced the moment it lands. It is one conditional write, as it
+// runs after the load commits: a cart an order claimed in that gap stays the
+// order's, claimed and not held, and a cart a person locked by hand stays
+// theirs, never converted. A bin it leaves alone is no error.
+// PIN: TestBinHold_TheHoldTakesOnlyAFreeCart
 func LockForHold(db *sql.DB, binID int64) error {
-	var locked bool
-	var by string
-	err := db.QueryRow(`SELECT locked, COALESCE(locked_by, '') FROM bins WHERE id = $1`, binID).Scan(&locked, &by)
-	if err != nil {
-		return fmt.Errorf("hold bin %d: %w", binID, err)
-	}
-	if locked && by != "hold" {
-		return nil // a person's lock is theirs
-	}
-	if _, err := db.Exec(`UPDATE bins SET locked=true, locked_by='hold', locked_at=$2, updated_at=$2 WHERE id=$1`,
+	if _, err := db.Exec(`UPDATE bins SET locked=true, locked_by='hold', locked_at=$2, updated_at=$2
+		WHERE id=$1 AND claimed_by IS NULL AND (locked=false OR locked_by='hold')`,
 		binID, clock.Now().UTC()); err != nil {
 		return fmt.Errorf("hold bin %d: %w", binID, err)
 	}
 	return nil
 }
 
-// UnlockHold clears the hold lock on a bin: the operator pushed it, its dwell
-// expired, or the loader's toggle went off. ONLY a hold lock is touched - a
-// lock a person placed by hand stays until they clear it.
-func UnlockHold(db *sql.DB, binID int64) error {
-	_, err := db.Exec(`UPDATE bins SET locked=false, locked_by='', locked_at=NULL, updated_at=$2
-		WHERE id=$1 AND locked_by='hold'`, binID, clock.Now().UTC())
-	if err != nil {
-		return fmt.Errorf("push bin %d: %w", binID, err)
+// HoldRelease is a bin an unlock took the hold lock off, with what its
+// bin-update event names: where it stands and its payload.
+type HoldRelease struct {
+	BinID       int64
+	NodeID      int64
+	PayloadCode string
+}
+
+// holdReleaseReturning is the RETURNING list a hold unlock scans into a
+// HoldRelease (scanHoldRelease).
+const holdReleaseReturning = ` RETURNING id, COALESCE(node_id, 0), payload_code`
+
+func scanHoldRelease(row interface{ Scan(...any) error }) (HoldRelease, error) {
+	var r HoldRelease
+	err := row.Scan(&r.BinID, &r.NodeID, &r.PayloadCode)
+	return r, err
+}
+
+// UnlockHold clears the hold lock on a bin: the operator pushed it or its dwell
+// expired. ONLY a hold lock is touched - a lock a person placed by hand stays
+// until they clear it. It returns the bin when a hold came off, nil when the
+// bin held none, so the caller announces only a real unlock.
+func UnlockHold(db *sql.DB, binID int64) (*HoldRelease, error) {
+	r, err := scanHoldRelease(db.QueryRow(`UPDATE bins SET locked=false, locked_by='', locked_at=NULL, updated_at=$2
+		WHERE id=$1 AND locked_by='hold'`+holdReleaseReturning, binID, clock.Now().UTC()))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	return nil
+	if err != nil {
+		return nil, fmt.Errorf("push bin %d: %w", binID, err)
+	}
+	return &r, nil
 }
 
 // UnlockHoldTx is UnlockHold on the caller's transaction, so the hold leaves
@@ -1770,27 +2019,40 @@ func UnlockHoldTx(tx *sql.Tx, binID int64) error {
 }
 
 // ClearHoldsForLoader unlocks the hold lock on every bin at a loader's
-// windows: the toggle went off, so no cart at this loader holds anymore.
-func ClearHoldsForLoader(db *sql.DB, loaderID int64) error {
-	_, err := db.Exec(`UPDATE bins SET locked=false, locked_by='', locked_at=NULL, updated_at=NOW()
+// windows: the toggle went off, so no cart at this loader holds anymore. It
+// returns the bins it unlocked, for their bin-update events.
+func ClearHoldsForLoader(db *sql.DB, loaderID int64) ([]HoldRelease, error) {
+	rows, err := db.Query(`UPDATE bins SET locked=false, locked_by='', locked_at=NULL, updated_at=NOW()
 		WHERE node_id IN (SELECT position_node_id FROM bin_loader_homes WHERE loader_id = $1)
-		AND locked_by = 'hold'`, loaderID)
+		AND locked_by = 'hold'`+holdReleaseReturning, loaderID)
 	if err != nil {
-		return fmt.Errorf("clear holds for loader %d: %w", loaderID, err)
+		return nil, fmt.Errorf("clear holds for loader %d: %w", loaderID, err)
 	}
-	return nil
+	defer rows.Close()
+	var out []HoldRelease
+	for rows.Next() {
+		r, err := scanHoldRelease(rows)
+		if err != nil {
+			return nil, fmt.Errorf("clear holds for loader %d: %w", loaderID, err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // ExpiredHoldLocks returns the ids of bins whose hold lock is older than
-// their loader's dwell: the timer's work list. The dwell is the loader's
-// (bin_loaders.dwell_minutes), read through the bin's node's home.
+// their dwell: the timer's work list. The dwell is the loader's
+// (bin_loaders.dwell_minutes), read through the home at the bin's node. A
+// held cart with no home under it (moved off its window by hand, its loader
+// deleted, its window re-homed) takes loaders.DefaultDwellMinutes, so no hold
+// outlives a dwell. PIN: TestBinHoldTimer_AStrandedHoldTakesTheDefaultDwell
 func ExpiredHoldLocks(db *sql.DB) ([]int64, error) {
 	rows, err := db.Query(`SELECT b.id FROM bins b
-		JOIN nodes n ON n.id = b.node_id
-		JOIN bin_loader_homes h ON h.position_node_id = n.id
-		JOIN bin_loaders l ON l.id = h.loader_id
+		LEFT JOIN bin_loader_homes h ON h.position_node_id = b.node_id
+		LEFT JOIN bin_loaders l ON l.id = h.loader_id
 		WHERE b.locked = true AND b.locked_by = 'hold'
-		  AND b.locked_at < NOW() - make_interval(mins => l.dwell_minutes)`)
+		  AND b.locked_at < NOW() - make_interval(mins => COALESCE(l.dwell_minutes, $1::int))`,
+		loaders.DefaultDwellMinutes)
 	if err != nil {
 		return nil, fmt.Errorf("read expired hold locks: %w", err)
 	}

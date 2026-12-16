@@ -88,6 +88,7 @@ type procLine struct {
 	plcName, counterTag, stationTag, identityTag string
 	mes                                          string
 	line                                         *Line
+	ticks                                        tickRecord
 }
 
 // ReadinessFunc reports whether the fake PLC should emit a tick for the given
@@ -119,8 +120,17 @@ type FakeClient struct {
 	// (SetTagPublishing), by PLC: a sibling slot's counter or CATID is
 	// published once enabled, as a member WarLink is not configured with is.
 	enabled map[string]map[string]bool
-	clk     clock.Clock
-	ready   ReadinessFunc // nil = always ready (backward-compatible)
+	// unreadable are the published tags made unreadable (Unreadable), by PLC:
+	// the poll reads each with an error and no value while its line counts on.
+	unreadable map[string]map[string]bool
+	clk        clock.Clock
+	ready      ReadinessFunc // nil = always ready (backward-compatible)
+	// wall is the wall clock the ticks are stamped with (tickRecord); keptAt
+	// is a kept fake's file ("" for none) and keepErr the last error keeping
+	// it, logged once (kept.go).
+	wall    func() time.Time
+	keptAt  string
+	keepErr string
 }
 
 // SetReadinessFunc sets the per-process readiness gate. Call it before the
@@ -137,7 +147,15 @@ func (f *FakeClient) SetReadinessFunc(fn ReadinessFunc) {
 // every tick_interval. ctx owns the tickers' lifetime; edge main passes a
 // process-lived context (the sim runs until exit, like the core driver).
 func NewFakeClient(ctx context.Context, cfg config.SimConfig, clk clock.Clock) *FakeClient {
-	f := &FakeClient{vals: make(map[string]map[string]int64), bools: make(map[string]map[string]bool), idents: make(map[string]map[string]int64), overrun: make(map[string]bool), lines: make(map[string][]*procLine), enabled: make(map[string]map[string]bool), clk: clk}
+	f, procs := newFake(cfg, clk, time.Now)
+	f.start(ctx, cfg, procs)
+	return f
+}
+
+// newFake builds the fake from the sim process list with every line empty;
+// procs are its lines in config order. Nothing ticks until start.
+func newFake(cfg config.SimConfig, clk clock.Clock, wall func() time.Time) (*FakeClient, []*procLine) {
+	f := &FakeClient{vals: make(map[string]map[string]int64), bools: make(map[string]map[string]bool), idents: make(map[string]map[string]int64), overrun: make(map[string]bool), lines: make(map[string][]*procLine), enabled: make(map[string]map[string]bool), unreadable: make(map[string]map[string]bool), clk: clk, wall: wall}
 	procs := make([]*procLine, 0, len(cfg.Processes))
 	for _, p := range cfg.Processes {
 		if f.vals[p.PLCName] == nil {
@@ -161,6 +179,12 @@ func NewFakeClient(ctx context.Context, cfg config.SimConfig, clk clock.Clock) *
 		procs = append(procs, pl)
 	}
 	sort.Strings(f.plcs)
+	return f, procs
+}
+
+// start starts one ticker goroutine per process, under ctx; procs are the
+// processes' lines in config order (newFake).
+func (f *FakeClient) start(ctx context.Context, cfg config.SimConfig, procs []*procLine) {
 	for i, p := range cfg.Processes {
 		interval := p.TickInterval
 		if interval <= 0 {
@@ -173,7 +197,6 @@ func NewFakeClient(ctx context.Context, cfg config.SimConfig, clk clock.Clock) *
 		// manual clock can Advance immediately without racing goroutine startup.
 		go f.tick(ctx, procs[i], f.clk.NewTicker(interval))
 	}
-	return f
 }
 
 // readLines is a read of LineTag: the PLC's lines, each with the readiness
@@ -221,7 +244,9 @@ func (f *FakeClient) tick(ctx context.Context, pl *procLine, t clock.Ticker) {
 			} else {
 				pl.line.Stall()
 			}
+			pl.ticks.ticked(f.wall(), cycles)
 			f.publish(pl)
+			f.keepLocked()
 			f.mu.Unlock()
 		}
 	}
@@ -315,28 +340,33 @@ func (f *FakeClient) ListPLCs(ctx context.Context) ([]plc.WarlinkPLC, error) {
 
 // ListTags returns the PLC's current counter values. Keys carry the "plcName."
 // prefix the real WarLink uses (Manager.applyTags strips it); values are int64,
-// which Manager.toInt64 accepts. Error stays empty so connectionErrorFromTags
-// doesn't read it as a disconnect.
+// which Manager.toInt64 accepts. Error is empty but on a tag made unreadable
+// (Unreadable), and that error is not one connectionErrorFromTags reads as a
+// disconnect: the PLC stays connected and that tag alone fails to read.
 func (f *FakeClient) ListTags(ctx context.Context, plcName string) (map[string]plc.WarlinkTag, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	tags := f.vals[plcName]
 	out := make(map[string]plc.WarlinkTag, len(tags)+len(f.bools[plcName])+len(f.idents[plcName]))
 	for tagName, v := range tags {
-		out[plcName+"."+tagName] = plc.WarlinkTag{
-			PLC:   plcName,
-			Name:  tagName,
-			Type:  "DINT",
-			Value: v,
-		}
+		out[plcName+"."+tagName] = f.published(plcName, tagName, "DINT", v)
 	}
 	for tagName, v := range f.bools[plcName] {
-		out[plcName+"."+tagName] = plc.WarlinkTag{PLC: plcName, Name: tagName, Type: "BOOL", Value: v}
+		out[plcName+"."+tagName] = f.published(plcName, tagName, "BOOL", v)
 	}
 	for tagName, v := range f.idents[plcName] {
-		out[plcName+"."+tagName] = plc.WarlinkTag{PLC: plcName, Name: tagName, Type: "DINT", Value: v}
+		out[plcName+"."+tagName] = f.published(plcName, tagName, "DINT", v)
 	}
 	return out, nil
+}
+
+// published is one tag as the poll reads it: an unreadable one carries its
+// error and no value. Caller holds f.mu.
+func (f *FakeClient) published(plcName, tagName, typ string, v any) plc.WarlinkTag {
+	if f.unreadable[plcName][tagName] {
+		return plc.WarlinkTag{PLC: plcName, Name: tagName, Type: typ, Error: unreadableError}
+	}
+	return plc.WarlinkTag{PLC: plcName, Name: tagName, Type: typ, Value: v}
 }
 
 // ListAllTags returns the same counters in the all-tags shape (HMI convenience).
@@ -370,6 +400,7 @@ func (f *FakeClient) ListAllTags(ctx context.Context, plcName string) ([]plc.War
 func (f *FakeClient) SetTagPublishing(ctx context.Context, plcName, tagName string, enabled bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.keepLocked()
 	pl := f.structOf(plcName, tagName)
 	if pl == nil {
 		return nil
@@ -403,6 +434,9 @@ func (f *FakeClient) ReadTagValue(ctx context.Context, plcName, tagName string) 
 		}
 		return f.overrun[plcName], nil
 	}
+	if f.unreadable[plcName][tagName] {
+		return nil, fmt.Errorf("%s: %s.%s", unreadableError, plcName, tagName)
+	}
 	if v, ok := f.structRead(plcName, tagName); ok {
 		return v, nil
 	}
@@ -428,10 +462,11 @@ func (f *FakeClient) ReadTagValue(ctx context.Context, plcName, tagName string) 
 // a ForcedChange, moves its count to another slot of its MES struct when it is
 // a CountingSlot, pauses or resumes its loading when it is a PauseLoading,
 // sets the PLC's overrun switch when it is an Overrun on
-// OverrunTag, and a BOOL tag when it is a bool (a curtain's state, the sim's
+// OverrunTag, makes a published tag unreadable or readable again when it is an
+// Unreadable, and a BOOL tag when it is a bool (a curtain's state, the sim's
 // bypass button), registering its PLC if new; any other write (a zone light, a
 // heartbeat) is discarded and reports success. A counter is never written.
-// PIN: TestFakeReadWriteAndStream
+// PIN: TestFakeReadWriteAndStream, TestFakeUnreadable_ATagErrorsWhileItsLineCounts
 func (f *FakeClient) WriteTagValue(ctx context.Context, plcName, tagName string, value any) error {
 	if id, ok := value.(Identity); ok {
 		return f.setIdentity(plcName, tagName, int64(id))
@@ -448,6 +483,9 @@ func (f *FakeClient) WriteTagValue(ctx context.Context, plcName, tagName string,
 	if p, ok := value.(PauseLoading); ok {
 		return f.pauseLoading(plcName, tagName, bool(p))
 	}
+	if u, ok := value.(Unreadable); ok {
+		return f.setUnreadable(plcName, tagName, bool(u))
+	}
 	if o, ok := value.(Overrun); ok || tagName == OverrunTag {
 		if !ok || tagName != OverrunTag {
 			return fmt.Errorf("simwarlink: the overrun switch is an Overrun written on %s", OverrunTag)
@@ -460,6 +498,7 @@ func (f *FakeClient) WriteTagValue(ctx context.Context, plcName, tagName string,
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.keepLocked()
 	if _, counter := f.vals[plcName][tagName]; counter {
 		return nil
 	}
@@ -474,9 +513,15 @@ func (f *FakeClient) WriteTagValue(ctx context.Context, plcName, tagName string,
 	return nil
 }
 
-// OpenEventStream returns a reader that stays open and never delivers. Poll
-// mode does not call it; a closed reader would break a misconfigured sse mode,
-// so it hands back a live pipe whose writer is never used.
+// OpenEventStream returns a live pipe whose writer is never used: poll mode
+// does not call it, and a closed reader would break a misconfigured sse mode.
+// So the sims certify poll mode while the plants run the stream (warlink.mode
+// sse, the default), and on a lost connection the two differ (plc
+// Manager.warlinkPollLoop says how). A later review should move the sims onto
+// a stream from this fake and delete poll mode: the fake must push value,
+// status and keepalive events, and the stream's stall, backoff and reconcile
+// timers (plc sseConnect, sseBackoff, sseReconcileLoop: time.NewTimer and
+// time.NewTicker, the wall clock) must run on the sim clock.
 func (f *FakeClient) OpenEventStream(ctx context.Context) (io.ReadCloser, error) {
 	r, _ := io.Pipe()
 	return r, nil
@@ -487,6 +532,7 @@ func (f *FakeClient) OpenEventStream(ctx context.Context) (io.ReadCloser, error)
 func (f *FakeClient) setIdentity(plcName, tagName string, v int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.keepLocked()
 	if _, counter := f.vals[plcName][tagName]; counter {
 		return fmt.Errorf("simwarlink: %s.%s is a counter, not an identity tag", plcName, tagName)
 	}
@@ -522,6 +568,7 @@ func (pl *procLine) countingIdentity() string {
 func (f *FakeClient) moveCount(plcName, tagName string, n int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.keepLocked()
 	pl, err := f.countingOn(plcName, tagName)
 	if err != nil {
 		return err
@@ -541,6 +588,7 @@ func (f *FakeClient) moveCount(plcName, tagName string, n int) error {
 func (f *FakeClient) pauseLoading(plcName, tagName string, paused bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.keepLocked()
 	pl, err := f.countingOn(plcName, tagName)
 	if err != nil {
 		return err
@@ -571,6 +619,7 @@ func (f *FakeClient) countingOn(plcName, tagName string) (*procLine, error) {
 func (f *FakeClient) changeProgram(plcName, tagName string, change func(*Line)) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.keepLocked()
 	pl, err := f.countingOn(plcName, tagName)
 	if err != nil {
 		return err
@@ -589,6 +638,7 @@ func (f *FakeClient) changeProgram(plcName, tagName string, change func(*Line)) 
 func (f *FakeClient) setOverrun(plcName string, on bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.keepLocked()
 	if f.vals[plcName] == nil {
 		return fmt.Errorf("simwarlink: PLC %q has no counter to overrun", plcName)
 	}

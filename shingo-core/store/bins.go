@@ -18,9 +18,45 @@ import (
 	"shingocore/store/bins"
 )
 
-func (db *DB) CreateBin(b *bins.Bin) error                   { return bins.Create(db.DB, b) }
-func (db *DB) DeleteBin(id int64) error                      { return bins.Delete(db.DB, id) }
-func (db *DB) RetireBin(id int64) error                      { return bins.Retire(db.DB, id) }
+func (db *DB) CreateBin(b *bins.Bin) error { return bins.Create(db.DB, b) }
+func (db *DB) DeleteBin(id int64) error    { return bins.Delete(db.DB, id) }
+
+// RetireBin is bins.Retire: the retire, telling the seat the bin left through
+// onLeft, and the node it stood at when a station claims it.
+func (db *DB) RetireBin(id int64, onLeft OnLeft) (string, error) {
+	return bins.Retire(db.DB, id, onLeft)
+}
+
+// CreateBinsAt is bins.CreateAt: the creates that tell the seat a bin is made
+// at, through onPlaced, each bin declared at 0 before that (declareCreatedTx),
+// so every bin has a starting count from its creation.
+// PIN: TestCreate_EveryBinStartsDeclaredAtZero
+func (db *DB) CreateBinsAt(bs []*bins.Bin, onPlaced OnPlaced) error {
+	return bins.CreateAt(db.DB, bs, func(tx *sql.Tx, p Placed) error {
+		if err := declareCreatedTx(tx, p.BinID, 0, ""); err != nil {
+			return err
+		}
+		if onPlaced == nil {
+			return nil
+		}
+		return onPlaced(tx, p)
+	})
+}
+
+// declareCreatedTx declares count as the count bin starts from, of part: a
+// ledger row of op created with no count before, and its declaration
+// (audit.AppendBinUOP), anchored as a count made at Core is.
+func declareCreatedTx(tx *sql.Tx, binID int64, count int, part string) error {
+	return audit.AppendBinUOP(tx, binID, nil, count, audit.OpCreated, "store/bins.go:declareCreatedTx", nil, part, "",
+		audit.BinUOPContext{})
+}
+
+// CatchUpPlacementSeq is bins.CatchUpPlacementSeq: the placement sequence
+// moved up to an Edge's highest stamp when it is behind it.
+func (db *DB) CatchUpPlacementSeq(high int64) (from int64, moved bool, err error) {
+	return bins.CatchUpPlacementSeq(db.DB, high)
+}
+
 func (db *DB) GetBin(id int64) (*bins.Bin, error)            { return bins.Get(db.DB, id) }
 func (db *DB) GetBinByLabel(label string) (*bins.Bin, error) { return bins.GetByLabel(db.DB, label) }
 func (db *DB) ListBins() ([]*bins.Bin, error)                { return bins.List(db.DB) }
@@ -158,20 +194,15 @@ func (db *DB) MoveBinToTransit(binID, transitNodeID int64) error {
 	return bins.MoveToTransit(db.DB, binID, transitNodeID)
 }
 
-// LiftBinToTransitTx is the lift on the caller's transaction (Lane H, D11
-// (i)): see bins.LiftToTransitTx.
-func (db *DB) LiftBinToTransitTx(tx *sql.Tx, binID, transitNodeID int64, station string, now time.Time) (bins.Lift, error) {
-	return bins.LiftToTransitTx(tx, binID, transitNodeID, station, now)
+// LiftBinToTransitTx is the lift on the caller's transaction: see
+// bins.LiftToTransitTx.
+func (db *DB) LiftBinToTransitTx(tx *sql.Tx, binID, transitNodeID int64, now time.Time) (bins.Lift, error) {
+	return bins.LiftToTransitTx(tx, binID, transitNodeID, now)
 }
 
 // BinsLeftSince reads vacate facts in one statement: see bins.LeftSince.
 func (db *DB) BinsLeftSince(qs []bins.LeftQuery) ([]bool, error) {
 	return bins.LeftSince(db.DB, qs)
-}
-
-// BinLiftedAt is bins.LiftedAt.
-func (db *DB) BinLiftedAt(binID int64) (*time.Time, error) {
-	return bins.LiftedAt(db.DB, binID)
 }
 
 // TakeBinOffDeck is bins.TakeOffDeck.
@@ -210,8 +241,8 @@ func (db *DB) RecoverBinToNode(binID, toNodeID int64, onPlaced OnPlaced) error {
 
 // MoveBinByHandAnnounced is the hand move with the landing verb in its
 // transaction. See bins.MoveByHandAnnounced.
-func (db *DB) MoveBinByHandAnnounced(binID, toNodeID int64, clearStaging, offTransit bool, onPlaced OnPlaced) error {
-	return bins.MoveByHandAnnounced(db.DB, binID, toNodeID, clearStaging, offTransit, onPlaced)
+func (db *DB) MoveBinByHandAnnounced(binID, toNodeID int64, clearStaging, offTransit bool, source string, onPlaced OnPlaced) error {
+	return bins.MoveByHandAnnounced(db.DB, binID, toNodeID, clearStaging, offTransit, source, onPlaced)
 }
 
 // UnconfirmBinManifest resets the manifest confirmation flag.
@@ -228,19 +259,6 @@ func (db *DB) BinHasNotes(binIDs []int64) (map[int64]bool, error) {
 // See store/bins/ledger_integrity.go for what these answer and why the
 // negative values are deliberately NOT clamped away.
 
-// NegativeLedgerPayloads returns payload codes whose plant-wide bin total is
-// below zero, mapped to that total — the payloads the threshold monitor is
-// deciding on from a count it cannot trust.
-func (db *DB) NegativeLedgerPayloads() (map[string]int, error) {
-	return bins.NegativePayloads(db.DB)
-}
-
-// OpenNegativeBins lists bins whose ledger is negative right now. The
-// exception list — blank on a good day.
-func (db *DB) OpenNegativeBins() ([]bins.OpenNegativeBin, error) {
-	return bins.OpenNegativeBins(db.DB)
-}
-
 // CarrierBindings lists every carrier with the binding ShinGo currently holds
 // about it and when that binding started. Unfiltered on purpose — the selection
 // rule is a tested pure function in www, and it has to be able to include the
@@ -253,19 +271,6 @@ func (db *DB) OpenNegativeBins() ([]bins.OpenNegativeBin, error) {
 // audit.EpochBumpOps stays the single source of truth for what starts a binding.
 func (db *DB) CarrierBindings() ([]bins.CarrierBinding, error) {
 	return bins.CarrierBindings(db.DB, audit.EpochBumpOps)
-}
-
-// NegativeLedgerExcursions returns zero-crossings since `since`, newest first,
-// each carrying the delta that caused it and whether a release preceded it
-// within releaseWindow (the standing race hypothesis).
-func (db *DB) NegativeLedgerExcursions(since time.Time, releaseWindow time.Duration, limit int) ([]bins.NegativeExcursion, error) {
-	return bins.NegativeExcursions(db.DB, since, releaseWindow, limit)
-}
-
-// InventoryRecordAccuracy reports count staleness and correction magnitude —
-// the standard warehouse accuracy read, previously unmeasured here.
-func (db *DB) InventoryRecordAccuracy(since time.Time, staleAfter time.Duration) (*bins.RecordAccuracy, error) {
-	return bins.GetRecordAccuracy(db.DB, since, staleAfter)
 }
 
 // BinStandsUnheld is bins.StandsUnheld.

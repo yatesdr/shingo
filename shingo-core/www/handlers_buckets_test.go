@@ -109,9 +109,7 @@ func TestApiBuckets_OrderedByCellStationNode(t *testing.T) {
 }
 
 // TestHandleBins_ListsBucketsSection pins the page-render path: the Bins page
-// carries the "Lineside Buckets" section, the bin-level detail beside the bins
-// (it sat on /inventory/count-history before), and count
-// history no longer does.
+// carries the "Lineside Buckets" section, the bin-level detail beside the bins.
 func TestHandleBins_ListsBucketsSection(t *testing.T) {
 	t.Parallel()
 	h, _ := testHandlersForPages(t)
@@ -123,10 +121,6 @@ func TestHandleBins_ListsBucketsSection(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, "Lineside Buckets") || !strings.Contains(body, "/static/pages/bins-lineside.js") {
 		t.Errorf("expected the 'Lineside Buckets' section and its script on /bins, not found; body len=%d", len(body))
-	}
-	rec = getPlain(t, h.handleInventoryCountHistory, "/inventory/count-history")
-	if strings.Contains(rec.Body.String(), "Lineside Buckets") {
-		t.Error("count history still carries the lineside buckets")
 	}
 }
 

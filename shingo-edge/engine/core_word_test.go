@@ -211,7 +211,7 @@ func TestCoreWord_APlainOrderFollowsCoresVersionsEndToEnd(t *testing.T) {
 	bin := int64(77)
 	at := time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
 	r.h.HandleOrderDelivered(wire, &protocol.OrderDelivered{OrderUUID: uuid, DeliveredAt: at, BinID: &bin,
-		DeliveryNode: "TEST-NODE", LandingSent: true})
+		DeliveryNode: "TEST-NODE"})
 	if o := r.at("order.delivered", id, protocol.StatusInTransit, 3); o.BinID == nil || *o.BinID != bin {
 		t.Errorf("after order.delivered the row's bin is %v, want %d", o.BinID, bin)
 	}

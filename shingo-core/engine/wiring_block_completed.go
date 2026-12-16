@@ -234,9 +234,9 @@ func (e *Engine) handlePickupBlockCompletedFor(ev BlockCompletedEvent, order *or
 	}
 
 	// Tell the Edge of every pickup; it no-ops on an order it does not track.
-	// The lift and its notice are one transaction (BinService.Lift): the lift
-	// ends a streamed bin's generation, and the notice carrying the new Epoch
-	// announces it. Addressed as materialNotice addresses the order's notices.
+	// The lift and its notice are one transaction (BinService.Lift). The
+	// order's station is materialNotice's; the lift adds the stations claiming
+	// the seat left (service.pickupStations).
 	notice := service.PickupNotice{OrderID: ev.OrderID, Location: ev.Location}
 	notice.Station, notice.OrderUUID, _ = e.materialNotice(order)
 	binID := bin.ID

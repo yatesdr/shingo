@@ -354,6 +354,87 @@ func TestBinWatch_ASnapshotNamingTheListIsCoreHoldingIt(t *testing.T) {
 	}
 }
 
+// TestBinWatch_AListThatMovedBeforeTheFirstAckGoesOnIt (the sim shape: an
+// Edge restarted while Core runs): the boot burst publishes the list and the
+// first heartbeat quotes it; Core answers the burst in order, its node list
+// first, so the loaders it carries move the list (a buffer spot joins) before
+// its ack arrives, while no ack has yet served the family and the move's hook
+// sends nothing. The first ack, equal to the quote, sends the moved list
+// itself, so the copy Core built for the boot list reads "built for another
+// list" until Core answers the moved list, not until the next heartbeat. Once
+// the family is served a move's hook sends it, and an ack equal to the quote
+// sends it no second time.
+func TestBinWatch_AListThatMovedBeforeTheFirstAckGoesOnIt(t *testing.T) {
+	t.Parallel()
+	eng, sent := binsEngine(t, testEngineDB(t))
+	eng.PublishBinWatchAtBoot(func(*protocol.BinWatchList) error { return nil })
+	boot, bootDigest, ok := eng.binWatchList()
+	if !ok {
+		t.Fatal("fixture: the boot list has no digest")
+	}
+	quote := eng.OwnedDigests()[protocol.OwnedBinWatch]
+	snap := binsSnapshot(t, []protocol.NodeBinsRow{{Node: "SMN_F1"}, {Node: "SMN_H1"}}, nil)
+	snap.ListDigest = bootDigest
+	var err error
+	if snap.Digest, err = protocol.NodeBinsDigest(snap); err != nil {
+		t.Fatalf("digest: %v", err)
+	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply the boot list's snapshot")
+
+	setCoreLoaders(t, eng, protocol.LoaderInfo{
+		Name: "Homes", LoaderKey: "loader:31", Role: "produce", Layout: "dedicated_positions",
+		Replenishment: "operator", OutboundDest: "FG-MARKET", InboundSource: "EMPTY-SUPER",
+		Positions: []protocol.LoaderPosition{
+			{CoreNodeName: "SMN_H1", PayloadCode: "PART-A", HomeKind: protocol.LoaderHomeKindHome, Ordinal: 1},
+			{CoreNodeName: "SMN_F1", HomeKind: protocol.LoaderHomeKindBuffer, Ordinal: 2},
+			{CoreNodeName: "SMN_F2", HomeKind: protocol.LoaderHomeKindBuffer, Ordinal: 3},
+		},
+	})
+	eng.stationService.WatchedBinNodes() // a reader rebuilds the lists; the hook runs unserved
+	moved, movedDigest, _ := eng.binWatchList()
+	if slices.Equal(moved, boot) {
+		t.Fatalf("fixture: the node list left the list at %v", boot)
+	}
+	if n := len(watchLists(t, *sent)); n != 0 {
+		t.Fatalf("fixture: %d lists sent before any ack served the family", n)
+	}
+
+	ack := func(quote string, confirm string) {
+		eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: confirm},
+			Owned: map[string]protocol.OwnedAnswer{protocol.OwnedBinWatch: {Digest: quote}}})
+	}
+	ack(quote, snap.Digest) // Core holds the boot list: equal to the quote
+	if lists := watchLists(t, *sent); len(lists) != 1 || lists[0].Digest != movedDigest || !slices.Equal(lists[0].Nodes, moved) {
+		t.Fatalf("the first ack, equal to the boot quote, sent %+v; want the moved list %v once: a list that moved "+
+			"before the first ack waits for the next heartbeat, and the copy reads %q until then", lists, moved, NotActableOtherList)
+	}
+
+	// Core answers the moved list: the copy is actable.
+	next := binsSnapshot(t, []protocol.NodeBinsRow{{Node: "SMN_F1"}, {Node: "SMN_F2"}, {Node: "SMN_H1"}}, nil)
+	next.ListDigest = movedDigest
+	if next.Digest, err = protocol.NodeBinsDigest(next); err != nil {
+		t.Fatalf("digest: %v", err)
+	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(next), "apply the moved list's snapshot")
+	quote = eng.OwnedDigests()[protocol.OwnedBinWatch]
+	ack(quote, next.Digest)
+	if ok, why := eng.BinsActable(); !ok {
+		t.Errorf("after Core answered the moved list: not actable (%q)", why)
+	}
+
+	// Served: a move between a quote and its ack goes from its hook, once.
+	sid := stationIDByCode(t, eng.db, "LDR-BINS-ST")
+	if _, err := eng.db.CreateProcessNode(processes.NodeInput{ProcessID: processOfStation(t, eng.db, sid), OperatorStationID: &sid,
+		CoreNodeName: "SMN_H2", Code: "SMN_H2", Name: "SMN_H2", Sequence: 2, Enabled: true}); err != nil {
+		t.Fatalf("create node: %v", err)
+	}
+	eng.stationService.WatchedBinNodes()
+	ack(quote, next.Digest)
+	if lists := watchLists(t, *sent); len(lists) != 2 || !slices.Contains(lists[1].Nodes, "SMN_H2") {
+		t.Errorf("a served move and an ack equal to the quote before it: sent %+v, want the hook's one send", lists)
+	}
+}
+
 // TestBinsActable_FromTheBook: the engine's own reading of the rule, through
 // a snapshot applied and the acks that follow it.
 func TestBinsActable_FromTheBook(t *testing.T) {

@@ -21,6 +21,7 @@ type (
 	TypeInPlay      = nodes.TypeInPlay
 	Kanban          = nodes.Kanban
 	KanbanSource    = nodes.KanbanSource
+	KanbanSourcing  = nodes.KanbanSourcing
 	OverflowTarget  = nodes.OverflowTarget
 )
 
@@ -55,6 +56,12 @@ func (db *DB) ListKanbans() ([]Kanban, error) {
 // ListKanbanSources returns a kanban's sources in rank order, names joined on.
 func (db *DB) ListKanbanSources(kanbanNodeID int64) ([]KanbanSource, error) {
 	return nodes.ListKanbanSources(db.DB, kanbanNodeID)
+}
+
+// ListKanbansSourcingFrom returns every kanban that names one of nodeIDs as a
+// source, by kanban then source name.
+func (db *DB) ListKanbansSourcingFrom(nodeIDs []int64) ([]KanbanSourcing, error) {
+	return nodes.ListKanbansSourcingFrom(db.DB, nodeIDs)
 }
 
 // OverflowTargetOf reads a plain group's overflow property. One statement.
@@ -180,9 +187,19 @@ func (db *DB) ListKanbanPools(kanbanNodeID int64) (map[int64]int, error) {
 	return out, rows.Err()
 }
 
-// EffectiveTypesOfChildren is what each child of a group admits (bins.EffectiveTypesOfChildren).
-func (db *DB) EffectiveTypesOfChildren(groupNodeID int64) (map[int64][]*bins.BinType, error) {
-	return bins.EffectiveTypesOfChildren(db.DB, groupNodeID)
+// EffectiveTypesOfSlots is what each slot of a kanban admits (bins.EffectiveTypesOfSlots).
+func (db *DB) EffectiveTypesOfSlots(groupNodeID int64) (map[int64][]*bins.BinType, error) {
+	return bins.EffectiveTypesOfSlots(db.DB, groupNodeID)
+}
+
+// ListKanbanSlots is a kanban's slots, its lanes' included (nodes.ListSlots).
+func (db *DB) ListKanbanSlots(groupNodeID int64) ([]*nodes.Node, error) {
+	return nodes.ListSlots(db.DB, groupNodeID)
+}
+
+// ListNodesBelow is every node below a node, lanes and nested groups included (nodes.ListBelow).
+func (db *DB) ListNodesBelow(nodeID int64) ([]*nodes.Node, error) {
+	return nodes.ListBelow(db.DB, nodeID)
 }
 
 // KanbanFamilyClash is another kanban levelling a family on a support.
@@ -191,7 +208,13 @@ type KanbanFamilyClash struct{ Kanban, Family, Support string }
 // KanbansLevellingAFamilyOn names the other kanbans that level one of these types' families on
 // one of these supports. One statement, at a save.
 func (db *DB) KanbansLevellingAFamilyOn(kanbanNodeID int64, types, supports []int64) ([]KanbanFamilyClash, error) {
-	rows, err := db.DB.Query(`SELECT DISTINCT g.name, f.code, pn.name
+	return kanbansLevellingAFamilyOn(db.DB, kanbanNodeID, types, supports)
+}
+
+// kanbansLevellingAFamilyOn is KanbansLevellingAFamilyOn through any querier,
+// a caller's transaction included (KanbanTxReads).
+func kanbansLevellingAFamilyOn(q querier, kanbanNodeID int64, types, supports []int64) ([]KanbanFamilyClash, error) {
+	rows, err := q.Query(`SELECT DISTINCT g.name, f.code, pn.name
 		  FROM kanban_supports s
 		  JOIN kanban_levels l ON l.kanban_node_id = s.kanban_node_id
 		  JOIN bin_types bt ON bt.id = l.bin_type_id
@@ -220,7 +243,7 @@ func (db *DB) KanbansLevellingAFamilyOn(kanbanNodeID int64, types, supports []in
 // that the kanban declares no level of. One statement, at a save.
 func (db *DB) ClaimedTypesNotLevelled(kanbanNodeID int64) ([]string, error) {
 	rows, err := db.DB.Query(`
-		WITH scope AS (SELECT $1::bigint AS node_id),`+kanbanPictureCTEs+`
+		WITH RECURSIVE scope AS (SELECT $1::bigint AS node_id),`+kanbanPictureCTEs+`
 		SELECT DISTINCT bt.code
 		  FROM style_part sp
 		  JOIN bin_types bt ON bt.id = sp.bin_type_id

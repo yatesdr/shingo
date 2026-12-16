@@ -92,10 +92,11 @@ func (f binsFixture) wantRows() []protocol.NodeBinsRow {
 	}
 }
 
-// One build is one read snapshot of five statements — BEGIN (read only,
+// One build is one read snapshot of six statements — BEGIN (read only,
 // repeatable read), every name at once, the orders inbound to every place,
-// the bins at every place, COMMIT — and its value is the golden: the rows, no
-// groups, the list it answers and the digest of exactly what is sent.
+// the bins at every place, the places' latest placements, COMMIT — and its
+// value is the golden: the rows, no groups, the list it answers and the digest
+// of exactly what is sent. (The name's five predates the placements' read.)
 func TestBuildNodeBins_FiveStatementsWhateverTheListLength(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
@@ -114,14 +115,16 @@ func TestBuildNodeBins_FiveStatementsWhateverTheListLength(t *testing.T) {
 		t.Fatal("known = false for an Edge whose list Core holds")
 	}
 	stmts := counter.Statements()
-	if len(stmts) != 5 {
-		t.Errorf("one build = %d statements, want 5:\n%v", len(stmts), stmts)
+	if len(stmts) != 6 {
+		t.Errorf("one build = %d statements, want 6:\n%v", len(stmts), stmts)
 	}
-	if len(stmts) == 5 {
-		begin, orders, binsRead, commit := strings.ToLower(stmts[0]), stmts[2], stmts[3], strings.ToLower(stmts[4])
+	if len(stmts) == 6 {
+		begin, orders, binsRead, stamps, commit := strings.ToLower(stmts[0]), stmts[2], stmts[3], stmts[4],
+			strings.ToLower(stmts[5])
 		if !strings.Contains(begin, "begin") || !strings.Contains(begin, "repeatable read") || !strings.Contains(begin, "read only") ||
-			!strings.Contains(orders, "FROM orders") || !strings.Contains(binsRead, "FROM bins") || commit != "commit" {
-			t.Errorf("the build is not one read-only snapshot reading orders then bins:\n%v", stmts)
+			!strings.Contains(orders, "FROM orders") || !strings.Contains(binsRead, "FROM bins") ||
+			!strings.Contains(stamps, "FROM bin_placements") || commit != "commit" {
+			t.Errorf("the build is not one read-only snapshot reading orders, bins, then placements:\n%v", stmts)
 		}
 	}
 	if snap.ListDigest != list.Digest {
@@ -148,7 +151,7 @@ func TestBuildNodeBins_FiveStatementsWhateverTheListLength(t *testing.T) {
 		t.Errorf("snapshot =\n  %s\nwant\n  %s", got, want)
 	}
 
-	// The same five statements for a long list, and the bytes it costs.
+	// The same six statements for a long list, and the bytes it costs.
 	var tote int64
 	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT id FROM bin_types WHERE code = 'TOTE'`).Scan(&tote), "tote type")
 	for _, n := range []int{22, 40} {
@@ -167,8 +170,8 @@ func TestBuildNodeBins_FiveStatementsWhateverTheListLength(t *testing.T) {
 		counter.Reset()
 		big, _, err := svc.buildNodeBins(station)
 		testutil.MustNoErr(t, err, "build")
-		if got := counter.Count(); got != 5 {
-			t.Errorf("%d names: one build = %d statements, want 5", n, got)
+		if got := counter.Count(); got != 6 {
+			t.Errorf("%d names: one build = %d statements, want 6", n, got)
 		}
 		raw, zipped := wireBytes(t, big)
 		t.Logf("%d watched nodes, half occupied: %d bytes raw, %d gzipped", n, raw, zipped)
@@ -177,6 +180,148 @@ func TestBuildNodeBins_FiveStatementsWhateverTheListLength(t *testing.T) {
 		testutil.MustNoErr(t, err, "clear bins")
 		_, err = db.DB.Exec(`DELETE FROM nodes WHERE name LIKE 'SMN_0%'`)
 		testutil.MustNoErr(t, err, "clear nodes")
+	}
+}
+
+// placeAt writes a placement as a move at a claimed node writes one
+// (bin_placements): stamp seq, the cart, the writer, the node left and the
+// node reached (0 for none).
+func placeAt(t *testing.T, db *store.DB, seq, bin int64, source string, from, to int64) {
+	t.Helper()
+	node := func(id int64) any {
+		if id == 0 {
+			return nil
+		}
+		return id
+	}
+	_, err := db.DB.Exec(`INSERT INTO bin_placements (seq, bin_id, source, from_node_id, to_node_id)
+		VALUES ($1, $2, $3, $4, $5)`, seq, bin, source, node(from), node(to))
+	testutil.MustNoErr(t, err, "placement")
+}
+
+// stampsOf is each row's stamp by name, a row with none left out.
+func stampsOf(rows []protocol.NodeBinsRow) map[string]int64 {
+	out := map[string]int64{}
+	for _, r := range rows {
+		if r.PlacedSeq != 0 {
+			out[r.Node] = r.PlacedSeq
+		}
+	}
+	return out
+}
+
+// A row carries its node's latest placement stamp but an upgrade's
+// (NodeBinsRow.PlacedSeq): a cart set down there or taken off, whichever is
+// later, a stamp written out of order not lowering it; an upgrade's placement
+// is not counted, and a name with no node has none. A new placement at a
+// watched node moves the build's digest.
+func TestBuildNodeBins_ARowCarriesItsNodesLatestPlacement(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	f := newBinsFixture(t, db)
+	svc := NewCoreDataService(db, &feedsPinResponder{}, service.EpochAnnounce{})
+	svc.bins.replace("edge.a", binsWatchList(t, binsFixtureNames...))
+	build := func(what string) *protocol.NodeBinsSnapshot {
+		t.Helper()
+		snap, _, err := svc.buildNodeBins("edge.a")
+		testutil.MustNoErr(t, err, "build "+what)
+		return snap
+	}
+	before := build("with no placement")
+
+	placeAt(t, db, 900, f.full, "upgrade", 0, f.a1)
+	upgraded := build("after the upgrade's placement")
+	if got := stampsOf(upgraded.Rows); len(got) != 0 || upgraded.Digest != before.Digest {
+		t.Errorf("an upgrade's placement: stamps %v, digest %s; want none, and the digest left at %s",
+			got, upgraded.Digest, before.Digest)
+	}
+
+	for _, step := range []struct {
+		what  string
+		place func()
+		want  map[string]int64
+	}{
+		{"a cart set down at SMN_A1", func() { placeAt(t, db, 901, f.full, "arrival", 0, f.a1) },
+			map[string]int64{"SMN_A1": 901}},
+		{"a cart lifted off the empty LANE-1.SLOT-1", func() { placeAt(t, db, 902, f.base, "lift", f.slot, 0) },
+			map[string]int64{"SMN_A1": 901, "LANE-1.SLOT-1": 902}},
+		{"a cart moved from SMN_A1 to SMN_A2", func() { placeAt(t, db, 903, f.full, "hand_move", f.a1, f.a2) },
+			map[string]int64{"SMN_A1": 903, "LANE-1.SLOT-1": 902, "SMN_A2": 903}},
+		{"an older stamp written late at SMN_A2", func() { placeAt(t, db, 899, f.base, "arrival", 0, f.a2) },
+			map[string]int64{"SMN_A1": 903, "LANE-1.SLOT-1": 902, "SMN_A2": 903}},
+	} {
+		prev := build("before " + step.what)
+		step.place()
+		snap := build("after " + step.what)
+		if got := stampsOf(snap.Rows); !reflect.DeepEqual(got, step.want) {
+			t.Errorf("%s: the rows' stamps = %v, want %v", step.what, got, step.want)
+		}
+		moved := snap.Digest != prev.Digest
+		if want := !reflect.DeepEqual(stampsOf(prev.Rows), step.want); moved != want {
+			t.Errorf("%s: the digest moved %t (%s to %s), want %t", step.what, moved, prev.Digest, snap.Digest, want)
+		}
+	}
+}
+
+// An Edge older than the stamp (v0.21.1, v0.22.0) holds the digest a snapshot
+// arrived with and quotes it, as every Edge does, so its quote of a digest
+// from before the stamp is a stale quote like any other: the heartbeat sends
+// the copy once, and the quotes of what was sent converge. A new placement
+// sends it once more.
+func TestBinsFeed_AnOldEdgesQuoteIsSentTheCopyOncePerChange(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	_, err := db.EnrollEdge("edge.test", "")
+	testutil.MustNoErr(t, err, "enroll")
+	f := newBinsFixture(t, db)
+	placeAt(t, db, 901, f.full, "arrival", 0, f.a1)
+	resp := &feedsPinResponder{}
+	svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+	svc.bins.replace("edge.test", binsWatchList(t, binsFixtureNames...))
+	snap, _, err := svc.buildNodeBins("edge.test")
+	testutil.MustNoErr(t, err, "build")
+	old := *snap
+	old.Rows = append([]protocol.NodeBinsRow{}, snap.Rows...)
+	for i := range old.Rows {
+		old.Rows[i].PlacedSeq = 0
+	}
+	oldDigest, err := protocol.NodeBinsDigest(old)
+	testutil.MustNoErr(t, err, "the digest an older Core sent")
+	if oldDigest == snap.Digest {
+		t.Fatalf("fixture: the digest without the stamp equals the one with it (%s): the quote is not stale", oldDigest)
+	}
+
+	quote := func(held string) []protocol.NodeBinsSnapshot {
+		t.Helper()
+		_, sends := heartbeatWith(svc, resp, map[string]string{protocol.FeedBins: held})
+		var out []protocol.NodeBinsSnapshot
+		for _, s := range sends {
+			if s.subject == protocol.SubjectBinsSnapshot {
+				out = append(out, decodeWire[protocol.NodeBinsSnapshot](t, s.payload))
+			}
+		}
+		return out
+	}
+	sent := quote(oldDigest)
+	if len(sent) != 1 || sent[0].Digest != snap.Digest {
+		t.Fatalf("a quote of the digest from before the stamp: sent %d snapshot(s), want one, digest %s", len(sent), snap.Digest)
+	}
+	for i := range 3 {
+		if again := quote(sent[0].Digest); len(again) != 0 {
+			t.Errorf("heartbeat %d quoting the digest sent: %d more send(s), want none", i+1, len(again))
+		}
+	}
+
+	placeAt(t, db, 902, f.full, "hand_move", f.a1, f.a2)
+	svc.feeds.dropStation("edge.test", protocol.FeedBins)
+	next := quote(sent[0].Digest)
+	if len(next) != 1 || next[0].Digest == sent[0].Digest {
+		t.Fatalf("a new placement: sent %d snapshot(s), want one with a new digest", len(next))
+	}
+	for i := range 3 {
+		if again := quote(next[0].Digest); len(again) != 0 {
+			t.Errorf("heartbeat %d after the new placement, quoting it: %d more send(s), want none", i+1, len(again))
+		}
 	}
 }
 
@@ -484,8 +629,8 @@ func TestBinsPush_AfterAChangeAtAWatchedBin(t *testing.T) {
 		svc.BinsChanged(f.full, f.a1)
 	}
 	settle(t, svc)
-	if got := counter.Count(); got != 5 {
-		t.Errorf("five changes for one Edge: %d statements, want one build's 5", got)
+	if got := counter.Count(); got != 6 {
+		t.Errorf("five changes for one Edge: %d statements, want one build's 6", got)
 	}
 	if a, b := resp.count("edge.a"), resp.count("edge.b"); a != 2 || b != 1 {
 		t.Errorf("a burst at a watched bin: sends a=%d b=%d, want one more to a only", a, b)
@@ -790,8 +935,8 @@ func TestBuildNodeBins_AWatchedGroupsMembers(t *testing.T) {
 	counter.Reset()
 	snap, _, err := svc.buildNodeBins("edge.a")
 	testutil.MustNoErr(t, err, "build")
-	if got := counter.Count(); got != 6 {
-		t.Errorf("one build with a watched group = %d statements, want 6:\n%v", got, counter.Statements())
+	if got := counter.Count(); got != 7 {
+		t.Errorf("one build with a watched group = %d statements, want 7:\n%v", got, counter.Statements())
 	}
 	want := []protocol.NodeBinsRow{
 		{Node: "G-1", State: protocol.BinsStateGroup, Members: []string{"G-1.G-A", "G-1.G-B", "G-1.G-SUB"}},
@@ -881,7 +1026,8 @@ func TestBuildNodeBins_InboundOrders(t *testing.T) {
 
 // A write door's refusal reads its rows through the snapshot's own row code:
 // the rows for the names asked, exactly as a snapshot of the same list carries
-// them, in one read snapshot of five statements.
+// them, in one read snapshot of six statements (the name's five predates the
+// placements' read).
 func TestNodeBinsRows_TheSnapshotRowsInFiveStatements(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
@@ -894,10 +1040,91 @@ func TestNodeBinsRows_TheSnapshotRowsInFiveStatements(t *testing.T) {
 	counter.Reset()
 	rows, err := svc.NodeBinsRows(binsFixtureNames)
 	testutil.MustNoErr(t, err, "rows")
-	if stmts := counter.Statements(); len(stmts) != 5 {
-		t.Errorf("one rows read = %d statements, want 5:\n%v", len(stmts), stmts)
+	if stmts := counter.Statements(); len(stmts) != 6 {
+		t.Errorf("one rows read = %d statements, want 6:\n%v", len(stmts), stmts)
 	}
 	if !reflect.DeepEqual(rows, f.wantRows()) {
 		t.Errorf("rows =\n %+v\nwant\n %+v", rows, f.wantRows())
+	}
+}
+
+// TestResident_TheFeedAndReseatNameTheSameCarrier: the carrier a seat's word
+// names when a node records more than one bin, the resident, has one spelling
+// (bins.ResidentFirstSQL), so the bins feed's row (NodeBinsRows) and a Reseat's
+// landing name the same bin: the newest not retired. A retired row left at the
+// node (from before a retire vacated it) is neither's.
+func TestResident_TheFeedAndReseatNameTheSameCarrier(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	f := newBinsFixture(t, db)
+	var tote int64
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT bin_type_id FROM bins WHERE id = $1`, f.full).Scan(&tote), "tote type")
+	add := func(label string) int64 {
+		b := &bins.Bin{BinTypeID: tote, Label: label, NodeID: &f.a1, Status: "available"}
+		testutil.MustNoErr(t, db.CreateBin(b), "create bin "+label)
+		return b.ID
+	}
+	resident := add("TOTE-RES-NEW")
+	retired := add("TOTE-RES-RETIRED")
+	_, err := db.DB.Exec(`UPDATE bins SET status = 'retired' WHERE id = $1`, retired)
+	testutil.MustNoErr(t, err, "a retired row left at the node")
+
+	rows, err := NewCoreDataService(db, &feedsPinResponder{}, service.EpochAnnounce{}).NodeBinsRows([]string{"SMN_A1"})
+	testutil.MustNoErr(t, err, "the feed's rows")
+	if len(rows) != 1 || rows[0].BinID != resident {
+		t.Errorf("the feed's row at SMN_A1 = %+v, want bin %d, the newest not retired", rows, resident)
+	}
+
+	binSvc := service.NewBinService(db, service.NewBinManifestService(db,
+		service.EpochAnnounce{Topic: "shingo.dispatch", CoreStation: "core.test"}))
+	// The plant's one Edge: the landing's rule addresses an unclaimed seat to
+	// it (the last arm), so the reseat sends it the cart.
+	_, err = db.DB.Exec(`INSERT INTO edge_registry (station_uid) VALUES ('edge.a')`)
+	testutil.MustNoErr(t, err, "register the asking Edge")
+	r, err := binSvc.Reseat("edge.a", "SMN_A1", nil)
+	testutil.MustNoErr(t, err, "reseat")
+	landed := r.Landed
+	var raw []byte
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT payload FROM outbox WHERE msg_type = $1 ORDER BY id DESC LIMIT 1`,
+		"data."+protocol.SubjectBinLanded).Scan(&raw), "the reseat's landing")
+	var env protocol.Envelope
+	testutil.MustNoErr(t, json.Unmarshal(raw, &env), "decode envelope")
+	var data protocol.Data
+	testutil.MustNoErr(t, env.DecodePayload(&data), "decode data")
+	var l protocol.BinLanded
+	testutil.MustNoErr(t, json.Unmarshal(data.Body, &l), "decode landing")
+	if !landed || l.BinID != resident {
+		t.Errorf("the reseat at SMN_A1 landed %t, bin %d; want bin %d, the feed's", landed, l.BinID, resident)
+	}
+}
+
+// TestBuildNodeBins_AClaimsPlacementIsNoMove: a claim's placement (a station
+// newly claiming a node a cart stands at, helpers.PlacedByClaim) is no move an
+// Edge was told of, so a row's stamp stays its node's latest move's and the
+// digest does not move, as for an upgrade's; a move after it is read.
+func TestBuildNodeBins_AClaimsPlacementIsNoMove(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	f := newBinsFixture(t, db)
+	svc := NewCoreDataService(db, &feedsPinResponder{}, service.EpochAnnounce{})
+	svc.bins.replace("edge.a", binsWatchList(t, binsFixtureNames...))
+	build := func(what string) *protocol.NodeBinsSnapshot {
+		t.Helper()
+		snap, _, err := svc.buildNodeBins("edge.a")
+		testutil.MustNoErr(t, err, "build "+what)
+		return snap
+	}
+	placeAt(t, db, 901, f.full, "arrival", 0, f.a1)
+	arrived := build("after the arrival")
+	placeAt(t, db, 902, f.full, "claim", f.a1, f.a1)
+	claimed := build("after the claim's placement")
+	if got, want := stampsOf(claimed.Rows), map[string]int64{"SMN_A1": 901}; !reflect.DeepEqual(got, want) ||
+		claimed.Digest != arrived.Digest {
+		t.Errorf("a claim's placement: stamps %v, digest %s; want %v, and the digest left at %s",
+			got, claimed.Digest, want, arrived.Digest)
+	}
+	placeAt(t, db, 903, f.full, "hand_move", f.a1, f.a2)
+	if got, want := stampsOf(build("after a move").Rows), map[string]int64{"SMN_A1": 903, "SMN_A2": 903}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a move after the claim's placement: stamps %v, want %v", got, want)
 	}
 }

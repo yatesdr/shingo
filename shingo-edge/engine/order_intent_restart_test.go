@@ -194,7 +194,7 @@ func TestPullbackIntent_ADugPullbackClearsOnCoresConfirm(t *testing.T) {
 	f.eng.HandleBinLanded(protocol.BinLanded{BinID: bid, CoreNodeName: f.order.DeliveryNode, Count: 40,
 		OrderUUID: f.order.UUID, PlacedSeq: 1})
 	testutil.MustNoErr(t, f.eng.orderMgr.HandleDeliveredNotice(&protocol.OrderDelivered{OrderUUID: f.order.UUID,
-		BinID: &bid, DeliveryNode: f.order.DeliveryNode, LandingSent: true, DeliveredAt: time.Now()}), "order.delivered")
+		BinID: &bid, DeliveryNode: f.order.DeliveryNode, DeliveredAt: time.Now()}), "order.delivered")
 	if got := f.clears.Load(); got != 0 {
 		t.Fatalf("bin-clear calls before Core's word ended the order = %d, want 0", got)
 	}

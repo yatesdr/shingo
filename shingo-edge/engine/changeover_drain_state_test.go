@@ -12,9 +12,10 @@ import (
 // changeover_drain_state_test.go: what the runtime can honestly say about the
 // bin at a press position. A press whose counter tag is not wired reads
 // RemainingUOPCached == 0 for ever; asked as a bool, "is the bin drained"
-// would answer yes at every position, and the reuse-compatible-bins shortcut
-// would skip every same-part swap there. So the predicate tells "the counter
-// says zero" from "there is no counter" itself.
+// would answer yes at every position, and the planner would read a full bin
+// of the incoming part there as spent (holdsTheIncomingPart) and swap it. So
+// the predicate tells "the counter says zero" from "there is no counter"
+// itself, and the zero DrainState is the unknown one.
 
 func seedDrainStateProcess(t *testing.T, db *store.DB, plcName, tagName string, counterEnabled bool) (processID, nodeID, claimID int64) {
 	t.Helper()
@@ -49,6 +50,11 @@ func TestBinDrainState_UnwiredCounterIsUnknownNotDrained(t *testing.T) {
 	eng := testEngine(t, db)
 	if got := eng.binDrainedAtCoreNode(processID)("PLN_01"); got != DrainUnknown {
 		t.Errorf("drain state at an unwired press = %v, want unknown — a counter that was never wired is not a counter reading zero", got)
+	}
+	// A NodeState built without a reading must not say drained either.
+	var zero DrainState
+	if zero != DrainUnknown {
+		t.Errorf("the zero DrainState is %v, want DrainUnknown — an unset answer must never read as drained", zero)
 	}
 }
 

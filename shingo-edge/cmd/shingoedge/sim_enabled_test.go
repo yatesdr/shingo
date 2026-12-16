@@ -4,9 +4,12 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
@@ -61,5 +64,34 @@ func TestReadinessGate_PassesThePLCsOverrunSwitch(t *testing.T) {
 	overrunOn["PRESS-1"] = true
 	if !gate("PRESS-1") {
 		t.Error("switch on: a full produce seat stopped the PLC")
+	}
+}
+
+// TestSimClockBanner_TheClampSlowsTheTickersToo: a fast-forward clock's
+// banner, synced or not, says that once it has caught up to wall, Now() and
+// every ticker clamp to 1× (clock.SimClock.effectiveNowRate, pin
+// TestClampedClockSlowsItsWaitsToo), in the words Core's banner uses.
+func TestSimClockBanner_TheClampSlowsTheTickersToo(t *testing.T) {
+	t.Parallel()
+	anchor := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	epoch := anchor.Add(-72 * time.Hour)
+	const clamp = "then Now() and every ticker clamp to 1×"
+	for _, c := range []struct {
+		name       string
+		anchorWall time.Time
+		mode       clock.SimMode
+	}{
+		{"synced", anchor, clock.SimSyncedFastForward},
+		{"unsynced", time.Time{}, clock.SimUnsyncedFastForward},
+	} {
+		clk, mode := clock.BuildSimClock(epoch, c.anchorWall, 10, 0)
+		if mode != c.mode {
+			t.Fatalf("%s: BuildSimClock built mode %v, want %v", c.name, mode, c.mode)
+		}
+		if banner := simClockBanner(mode, clk, epoch, anchor); !strings.Contains(banner, clamp) {
+			t.Errorf("%s: the banner %q does not say %q: a clamped clock paces its tickers at 1× too "+
+				"(TestClampedClockSlowsItsWaitsToo); say so, in the same words, in Core's and the Edge's simClockBanner",
+				c.name, banner, clamp)
+		}
 	}
 }

@@ -94,6 +94,16 @@ type ReleasedOrderRearmer interface {
 	RearmReleased(vendorOrderID string) error
 }
 
+// NextWaitArmer is an optional interface for backends whose tracker reports a
+// robot parked at its next wait only once told that a segment sent it there
+// (rds.Poller.ExpectNextWait); lastBlockID is the segment's last block. A
+// backend arms it itself after an append it answered; dispatch arms it for a
+// segment it settled as held, whose append was never answered. Backends
+// without it are not asked.
+type NextWaitArmer interface {
+	ExpectNextWait(vendorOrderID, lastBlockID string)
+}
+
 // VendorCommand represents a raw vendor command for debugging/testing.
 type VendorCommand struct {
 	Type          string

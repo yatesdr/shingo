@@ -373,11 +373,8 @@ func keepStagedLegs(base, from, to *processes.NodeClaim) map[string][]protocol.C
 	}
 }
 
-// toolChangeLeg is the tool change's one leg at from's node (toolingPositionAction),
+// toolChangeLeg is the tool change's trip at from's node (clearingAction),
 // held at inbound staging, for the builder walks.
 func toolChangeLeg(from, to *processes.NodeClaim) []protocol.ComplexOrderStep {
-	a := toolingPositionAction(toolingPress{from: from, to: to, positions: []string{from.CoreNodeName},
-		staging: "IN-STAGING"},
-		from.CoreNodeName, &processes.Node{ID: 1, Name: from.CoreNodeName, CoreNodeName: from.CoreNodeName})
-	return a.SupplyOrder.Complex.Steps
+	return clearingAction(from, to, from.CoreNodeName, "IN-STAGING").SupplyOrder.Complex.Steps
 }

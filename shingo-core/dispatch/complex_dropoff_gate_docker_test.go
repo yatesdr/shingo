@@ -125,7 +125,8 @@ func TestDispatchPreparedComplex_DropoffOccupiedQueuesThenReleases(t *testing.T)
 	// Retiring nulls node_id, which is what the gate reads (CountBinsByNode
 	// filters retired). It stands in for the carrier being taken away; the gate
 	// has no opinion about how the slot emptied, only that it did.
-	testutil.MustNoErr(t, db.RetireBin(occupant.ID), "retire the occupant")
+	_, err = db.RetireBin(occupant.ID, nil)
+	testutil.MustNoErr(t, err, "retire the occupant")
 
 	if n, cErr := db.CountBinsByNode(slot.ID); cErr != nil || n != 0 {
 		t.Fatalf("fixture: slot %s still reads %d bin(s) (err %v) — arm 2 would be testing nothing",

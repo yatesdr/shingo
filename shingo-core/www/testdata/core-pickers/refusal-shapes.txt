@@ -1,4 +1,5 @@
-# What the handlers behind the Core pickers write when they refuse.
+# What the handlers behind the Core pickers write when they refuse, and the layout
+# save's answer when it carries a line for the page.
 # Read from the handlers (zero Handlers, before any store read) or the writers
 # they call; the harness feeds these to the pages' fetch.
 
@@ -26,12 +27,36 @@ kanban.409  (kanbanRefused (a rule refusal))
 kanban.409.needs_force  (kanbanHeld (the holds-bins guard))
   409 application/json
   "{\"drain\":[\"order 41 to LINE-1\"],\"error\":\"2 carriers are standing in GRP-A\",\"needs_force\":true}\n"
-kanban.settings.400  (apiKanbanSettingsSet, no group)
+kanban.save.400  (apiKanbanSave, no group or was_supports)
   400 application/json
-  "{\"error\":\"group_node_id is required\"}\n"
-kanban.sources.400  (apiKanbanSourcesSet, no group)
+  "{\"error\":\"group_node_id and was_supports are required\"}\n"
+kanban.save.409  (kanbanSaved (was_supports is not what is stored))
+  409 application/json
+  "{\"error\":\"Changed since you opened it.\"}\n"
+layout.200.issued  (apiWriteGroupLayout, saved; an order bound to what moved was issued while it saved)
+  200 application/json
+  "{\"issued\":\"Saved. Order 41 was issued to a changed slot while this saved.\",\"lanes_made\":[],\"ok\":true,\"version\":\"v2\"}\n"
+layout.200.issued.many  (apiWriteGroupLayout, saved; two orders, at two slots)
+  200 application/json
+  "{\"issued\":\"Saved. Orders 41, 42 were issued to changed slots while this saved.\",\"lanes_made\":[],\"ok\":true,\"version\":\"v2\"}\n"
+layout.200.unchecked  (apiWriteGroupLayout, saved; the read after the commit failed (the error goes to the log))
+  200 application/json
+  "{\"issued\":\"Saved. Whether an order was issued to a changed slot while this saved could not be read.\",\"lanes_made\":[],\"ok\":true,\"version\":\"v2\"}\n"
+layout.400  (apiWriteGroupLayout, no group)
   400 application/json
-  "{\"error\":\"group_node_id is required\"}\n"
+  "{\"error\":\"group_id is required\"}\n"
+layout.400.spot  (apiWriteGroupLayout, a layout the rules refuse: here its waiting spot)
+  400 application/json
+  "{\"error\":\"P-IN is lane LAN-01's way in.\"}\n"
+layout.409.bound  (apiWriteGroupLayout, an order bound to what moves)
+  409 application/json
+  "{\"error\":\"Order 41 at SPOT-2: let them finish or cancel them, then move the slot.\",\"order_ids\":[41]}\n"
+layout.409.changed  (apiWriteGroupLayout, was is not the stored version)
+  409 application/json
+  "{\"changed\":true,\"error\":\"Changed since you opened it.\"}\n"
+layout.409.needs_force  (apiWriteGroupLayout, a lane it removes that a kanban names as a source (kanbanHeld))
+  409 application/json
+  "{\"error\":\"Lane LAN-01 is a source of kanban KAN-A: removing it drops that source.\",\"kanbans\":[\"KAN-A\"],\"needs_force\":true}\n"
 loader.set-home.400  (apiSetLoaderHome, a missing id)
   400 application/json
   "{\"error\":\"loader_id and position_node_id are required\"}\n"
@@ -41,12 +66,12 @@ loader.set-payload.400  (apiSetLoaderPayload, a missing id)
 loader.update.400  (apiUpdateLoader, a missing id)
   400 application/json
   "{\"error\":\"id and name are required\"}\n"
-nodes.reparent.400  (apiReparentNode, no node_id)
-  400 application/json
-  "{\"error\":\"node_id is required\"}\n"
-nodes.reparent.409  (apiReparentNode's inline 409 (built here in its shape))
+nodegroup.delete.409.needs_force  (apiDeleteNodeGroup, a lane a kanban names as a source and an order waiting to take from the group (deleteAsked))
   409 application/json
-  "{\"error\":\"cannot reparent: 1 active order(s) reference group \\\"GRP-A\\\" as source\",\"order_ids\":[41]}\n"
+  "{\"error\":\"Lane LAN-01 is a source of kanban KAN-A: removing it drops that source. 1 order waiting to take from GRP-A: deleting the group fails it.\",\"kanbans\":[\"KAN-A\"],\"needs_force\":true,\"order_ids\":[41]}\n"
+nodegroup.settings.500.partway  (apiNodeGroupSettings, a part whose write failed (writeGroupSettings, notSavedSentence))
+  500 application/json
+  "{\"error\":\"The Full carts out setting of GRP-A was not saved: the write to the database failed (Core's log says why)\"}\n"
 orders.spot.400  (apiManualOrderSubmit, staged with no source)
   400 application/json
   "{\"error\":\"source node is required for staged orders\"}\n"

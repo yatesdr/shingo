@@ -231,7 +231,7 @@ type GroupLineAsk struct {
 	Group   *nodes.Node
 	Levels  []KanbanLevel
 	Windows []protocol.NodeBinsRow
-	// Slots is the kanban's enabled children.
+	// Slots is the kanban's enabled slots, its lanes' included (KanbanPictureRow.Slots).
 	Slots int
 	// Sources are the group's sources in rank order, each with its levels: none for
 	// one that declares none, which is short of nothing.

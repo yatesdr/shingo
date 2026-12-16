@@ -15,8 +15,8 @@ package engine
 // Not modelled:
 //   - PULL PARTS LINESIDE while captureCountsTwice stands, so no pile forms;
 //   - LoadBin, a loader window's door: the kit lands as a cart does;
-//   - held and off-plan CATID ticks and the no-cart ledger (kept empty, asserted);
-//   - a crash without Stop, since Stop writes the open no-cart stretch.
+//   - held and off-plan CATID ticks and strokes with no cart (none drawn,
+//     asserted).
 // Reproduce with SHINGO_COUNT_SEQ_SEED=<seed> and the rerun command the failure
 // prints.
 
@@ -42,6 +42,7 @@ import (
 	"shingoedge/store"
 	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 	"shingoedge/uop"
 )
 
@@ -138,8 +139,9 @@ type seqSnap struct {
 	rt      map[string]*processes.RuntimeState
 	ingests []protocol.OrderIngestRequest
 	noCart  int
-	// dropRows counts the recorded drop rows by reason, the open no-cart
-	// stretches' rows under "no_bin (open)": what the coverage tally reads.
+	// dropRows counts the recorded drop rows by reason, and the draw rows of
+	// strokes no cart took and no hold kept under "stretch": what the
+	// coverage tally reads.
 	dropRows map[string]int
 }
 
@@ -427,45 +429,41 @@ func (w *seqWorld) snap() seqSnap {
 		s.parts[k] = part
 		s.dropRows[reason]++
 	}
+	for _, d := range holdDrops(t, w.db) {
+		addDrop(d, d.Reason)
+	}
 	for _, m := range msgs {
+		if m.MsgType != protocol.TypeOrderIngest {
+			continue
+		}
 		var env protocol.Envelope
-		switch m.MsgType {
-		case protocol.SubjectHoldDropped:
-			var data protocol.Data
-			var d protocol.HoldDropped
-			if json.Unmarshal(m.Payload, &env) != nil || json.Unmarshal(env.Payload, &data) != nil ||
-				json.Unmarshal(data.Body, &d) != nil {
-				t.Fatalf("a hold_dropped row does not decode: %s", m.Payload)
-			}
-			addDrop(d, d.Reason)
-		case protocol.TypeOrderIngest:
-			var req protocol.OrderIngestRequest
-			if json.Unmarshal(m.Payload, &env) != nil || env.DecodePayload(&req) != nil {
-				t.Fatalf("an ingest row does not decode: %s", m.Payload)
-			}
-			s.ingests = append(s.ingests, req)
+		var req protocol.OrderIngestRequest
+		if json.Unmarshal(m.Payload, &env) != nil || env.DecodePayload(&req) != nil {
+			t.Fatalf("an ingest row does not decode: %s", m.Payload)
 		}
+		s.ingests = append(s.ingests, req)
 	}
-	// The open no-cart stretches: strokes no cart took, recorded when the
-	// stretch ends (Stop writes them; sendNoCartStretches).
-	w.eng.countMu.Lock()
-	for nodeID, rows := range w.eng.noBinStrokes {
-		for _, d := range rows {
-			if d.Node == "" {
-				for _, seat := range w.seats {
-					if seat.id == nodeID {
-						d.Node = seat.name
-					}
-				}
-			}
-			addDrop(d, d.Reason+" (open)")
+	// The strokes no cart took and no hold kept, and the strokes drawn from
+	// no cart: each stroke's draw row records them (drawRow).
+	for _, row := range logRows(t, w.db) {
+		if row.Kind != string(stationlog.KindDraw) {
+			continue
 		}
-	}
-	w.eng.countMu.Unlock()
-	for _, pid := range []int64{w.press.process, w.asm.process} {
-		hs, err := w.db.ListOpenCatidHolds(pid)
-		testutil.MustNoErr(t, err, "catid holds")
-		s.noCart += len(hs)
+		var d stationlog.Draw
+		testutil.MustNoErr(t, json.Unmarshal([]byte(row.Body), &d), "decode a draw")
+		if d.Out.Ledger > 0 || d.Out.Logged > 0 {
+			s.noCart++
+		}
+		if d.Out.Stretch == 0 {
+			continue
+		}
+		drop := protocol.HoldDropped{PayloadCode: d.In.Part, Qty: int64(d.Out.Stretch)}
+		for _, seat := range w.seats {
+			if seat.id == d.Seat {
+				drop.Node = seat.name
+			}
+		}
+		addDrop(drop, "stretch")
 	}
 	return s
 }
@@ -515,7 +513,7 @@ func (w *seqWorld) conservation(s seqSnap) string {
 		}
 	}
 	if s.noCart != 0 {
-		out = append(out, fmt.Sprintf("%d no-cart or held ledger rows: a cycle drew from a seat with no cart, "+
+		out = append(out, fmt.Sprintf("%d draws from no cart (no cart, or held): a cycle drew from a seat with no cart, "+
 			"which the generator must not ask for", s.noCart))
 	}
 	return strings.Join(out, "; ")
@@ -675,21 +673,17 @@ func (w *seqWorld) noteReached(kind string, before, after seqSnap) {
 			}
 		}
 		for _, s := range w.seats {
-			if !s.produce && s.phase == phaseReleased && !before.rt[s.name].ReleasedEmpty {
+			if !s.produce && s.phase == phaseReleased {
 				note("a cycle charged a released carrier before its lift")
 				break
 			}
-		}
-	case "restart":
-		if before.dropRows[protocol.HoldDropNoBin+" (open)"] > 0 {
-			note("a restart with a no-cart stretch open")
 		}
 	}
 }
 
 // seqStatesCovered is every engine state the coverage floor asks for.
 var seqStatesCovered = []string{
-	"drop " + protocol.HoldDropHoldCap, "drop " + protocol.HoldDropNoBin, "a count below 0",
+	"drop " + protocol.HoldDropHoldCap, "drop stretch", "a count below 0",
 	"a hold replayed onto a bin", "the strict pack capped a bin and held the rest", "an unbound seat held strokes",
 	"a cycle at ratio 4", "a cycle charged a released carrier before its lift",
 }
@@ -776,7 +770,7 @@ func (w *seqWorld) evAssemblyCycle(before seqSnap) (string, *seqStep) {
 		draw := step * w.ratioOf(s.part)
 		rt := before.rt[s.name]
 		pile := before.cells["pile "+s.name+" "+s.part+" active"]
-		if (rt.ActiveBinID == nil || rt.ReleasedEmpty) && pile < draw {
+		if rt.ActiveBinID == nil && pile < draw {
 			return "", nil
 		}
 		want[s.name] = draw
@@ -968,7 +962,7 @@ func (w *seqWorld) evLegsClosed(seqSnap) (string, *seqStep) {
 	}
 	for _, o := range []*storeorders.Order{s.b, s.a} {
 		err := w.eng.orderMgr.HandleDeliveredNotice(&protocol.OrderDelivered{OrderUUID: o.UUID,
-			DeliveredAt: time.Now().UTC(), DeliveryNode: o.DeliveryNode, LandingSent: true})
+			DeliveredAt: time.Now().UTC(), DeliveryNode: o.DeliveryNode})
 		testutil.MustNoErr(w.t, err, "delivered "+o.UUID)
 		cur, err := w.db.GetOrder(o.ID)
 		testutil.MustNoErr(w.t, err, "order")
@@ -1109,7 +1103,7 @@ func (w *seqWorld) evPressLand(seqSnap) (string, *seqStep) {
 
 // countable is a seat a person may count: a carrier bound, not mid-lift.
 func countable(before seqSnap, s *seqSeat) bool {
-	return bound(before, s) && s.phase != phaseLifted && !before.rt[s.name].ReleasedEmpty
+	return bound(before, s) && s.phase != phaseLifted
 }
 
 func (w *seqWorld) typedCount(s *seqSeat) int {
@@ -1161,17 +1155,23 @@ func (w *seqWorld) evCoreCount(before seqSnap) (string, *seqStep) {
 
 // ── What must move nothing ─────────────────────────────────────────────────
 
-// evRelanding: Core re-announces the landing of the carrier already bound,
-// with a stale count. The same bin at the same generation keeps its count (H.4).
+// evRelanding: Core's landing of the carrier already bound comes again, with a
+// stale count: a redelivery, at the stamp the seat was bound at, which is not
+// above its told stamp, so the seat keeps its count (H.4). A seat bound with
+// no stamp is not picked.
 func (w *seqWorld) evRelanding(before seqSnap) (string, *seqStep) {
 	s := w.pick(func(s *seqSeat) bool { return bound(before, s) && before.cells["seat "+s.name+" bin"] == int(s.bin) })
 	if s == nil {
 		return "", nil
 	}
-	w.placedSeq++
+	rt, err := w.db.GetProcessNodeRuntime(s.id)
+	testutil.MustNoErr(w.t, err, "read the seat "+s.name)
+	if rt.PlacedSeq == nil {
+		return "", nil
+	}
 	stale := before.cells["seat "+s.name] + 7
 	w.eng.HandleBinLanded(protocol.BinLanded{BinID: s.bin, CoreNodeName: s.name, Count: stale, Epoch: 1,
-		PayloadCode: s.part, PayloadKnown: true, PlacedSeq: w.placedSeq})
+		PayloadCode: s.part, PayloadKnown: true, PlacedSeq: *rt.PlacedSeq})
 	return "re-landing", &seqStep{desc: fmt.Sprintf("%s: Core re-announces bin %d landed, count %d", s.name, s.bin, stale)}
 }
 

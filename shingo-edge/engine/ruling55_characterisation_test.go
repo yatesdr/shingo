@@ -11,26 +11,20 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/plc"
 )
 
 // seat55 is what a case reads at a position: the cart's count, the seat's
-// hold, and the open ledger rows' quantity there (any reason).
+// hold, and the strokes its draw rows logged with no cart (drawnAt).
 type seat55 struct {
 	cart   int
 	hold   int64
 	logged int64
 }
 
-func readSeat55(t *testing.T, eng *Engine, pid, nodeID int64) seat55 {
+func readSeat55(t *testing.T, eng *Engine, _, nodeID int64) seat55 {
 	t.Helper()
-	rt := runtimeOf(t, eng, nodeID)
-	s := seat55{cart: rt.RemainingUOPCached, hold: rt.PendingUOPDelta}
-	for _, h := range openHolds(t, eng, pid) {
-		if h.ProcessNodeID == nodeID {
-			s.logged += h.Qty
-		}
-	}
-	return s
+	return seatDrawn(t, eng, nodeID)
 }
 
 func wantSeat55(t *testing.T, eng *Engine, pid, nodeID int64, what string, want seat55) {
@@ -41,13 +35,13 @@ func wantSeat55(t *testing.T, eng *Engine, pid, nodeID int64, what string, want 
 	}
 }
 
-// openQty is the process's open ledger quantity, every position and the
-// whole draws.
-func openQty(t *testing.T, eng *Engine, pid int64) int64 {
+// openQty is the strokes the draw rows logged with no cart, every position
+// and the whole draws (ledgerLines). Each test's database holds one process.
+func openQty(t *testing.T, eng *Engine, _ int64) int64 {
 	t.Helper()
 	n := int64(0)
-	for _, h := range openHolds(t, eng, pid) {
-		n += h.Qty
+	for _, l := range ledgerLines(t, eng.db) {
+		n += int64(l.qty)
 	}
 	return n
 }
@@ -98,7 +92,7 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		wantSeat55(t, eng, pid, nodeID, "the PART-NEW cart after one stroke", seat55{199, 0, 3})
 	})
 
-	t.Run("R3: a cart released at 0 takes no stroke; past the pile the strokes are held for the next cart", func(t *testing.T) {
+	t.Run("a cart released at 0 is charged until its lift, after the pile", func(t *testing.T) {
 		t.Parallel()
 		db := testEngineDB(t)
 		eng := testEngine(t, db)
@@ -113,13 +107,14 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		if got := pileQty(t, eng, nodeID); got != 0 {
 			t.Errorf("pile = %d, want 0 (the pile drains first)", got)
 		}
-		// Logged; the cart stays at 0 — {0, 0, 2}.
-		wantSeat55(t, eng, pid, nodeID, "the cart released at 0, after 5 strokes", seat55{0, 0, 2})
+		// Charged to the released cart: a cart being emptied is charged
+		// until the robot lifts it — {-2, 0, 0}.
+		wantSeat55(t, eng, pid, nodeID, "the cart released at 0, after 5 strokes", seat55{-2, 0, 0})
 		testutil.MustNoErr(t, eng.carrierLeft(nodeID, "R55C-NODE"), "the lift")
 		eng.HandleBinLanded(landing("R55C-NODE", 8572, 1, 100, "PART-C", 7))
 		tickConsume(eng, pid, styleID, 1)
-		// The next cart lands fresh; the row stays — {99, 0, 2}.
-		wantSeat55(t, eng, pid, nodeID, "the next cart of the part after one stroke", seat55{99, 0, 2})
+		// The next cart lands fresh and takes its own stroke — {99, 0, 0}.
+		wantSeat55(t, eng, pid, nodeID, "the next cart of the part after one stroke", seat55{99, 0, 0})
 	})
 
 	t.Run("B v1: the run-out after the lift is held under the incoming part and prepays its cart", func(t *testing.T) {
@@ -198,27 +193,6 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		wantSeat55(t, eng, pid, nodeID, "the MIRROR-R cart after one stroke", seat55{39, 0, 1})
 	})
 
-	t.Run("D11 (ii): the strokes counted after the robot took the cart are held for the next cart", func(t *testing.T) {
-		t.Parallel()
-		db := testEngineDB(t)
-		_, nodeID, _, claimID := seedConsumeNode(t, db, consumeNodeConfig{Prefix: "R55I", PayloadCode: "PART-I", UOPCapacity: 50})
-		bin := int64(8591)
-		testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &bin, 3, 40), "bind at generation 3")
-		eng := testEngine(t, db)
-		eng.SetInventoryDeltaSink(&afterLiftSink{sum: -4})
-		eng.recordLinesideCarrier(nodeID, "R55I-NODE", domain.KnownCarrier("PART-I"), domain.CarrierFromDelivery)
-		node, err := db.GetProcessNode(nodeID)
-		testutil.MustNoErr(t, err, "read node")
-		held, part := eng.takeTicksAfterLift(node, runtimeOf(t, eng, nodeID), protocol.BinPickedUp{BinID: bin, Epoch: 4, PickedUpAt: time.Now()})
-		// Nothing held; the 4 are logged at the position.
-		if held != 0 || part != "" {
-			t.Errorf("after the lift: %d held of %q; want none", held, part)
-		}
-		if n := openQty(t, eng, node.ProcessID); n != 4 {
-			t.Errorf("logged %d, want 4", n)
-		}
-	})
-
 	t.Run("the ledger lands a whole draw at the completion onto its style", func(t *testing.T) {
 		t.Parallel()
 		eng, pid, a, _, _ := holdRig(t, "1003")
@@ -255,9 +229,12 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 			if qty == 0 {
 				qty = 3
 			}
-			_, err := eng.db.HoldCatidDraw(pid, "1002", node, "MIRROR-R", holdReasonOffPlan, qty, time.Now().Add(-time.Minute))
-			testutil.MustNoErr(t, err, "B's share held at N-MIRROR a minute ago")
-			_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+			// B's share: qty off-plan strokes at N-MIRROR, logged by their draw
+			// rows (the Edge writes no hold row since K12, D27 (1)).
+			if id := strokeAt(eng, pid, a, qty); id.Kind != plc.TickOffPlan {
+				t.Fatalf("attribution = %+v, want off-plan", id)
+			}
+			_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
 			testutil.MustNoErr(t, err, "the changeover onto B, after the hold opened")
 			testutil.MustNoErr(t, eng.SetProcessActiveStyle(pid, &b), "the cutover onto B, the MIRROR-L cart still there")
 			if row.later != "" {
@@ -293,8 +270,8 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		// No hold to watch; the 12 are a row in the ledger, on
 		// the strip — {0, 0, 12}, and no parked-ticks alarm.
 		wantSeat55(t, eng, pid, nodeID, "after 4 scans of rising strokes", seat55{0, 0, 12})
-		if hs := openHolds(t, eng, pid); len(hs) != 1 || hs[0].Reason != holdReasonNoCart || hs[0].Strokes != 4 {
-			t.Errorf("rows %+v, want one no-cart row of 4 strokes", hs)
+		if got := noCartAt(t, eng, nodeID); got.qty != 12 || got.draws != 4 {
+			t.Errorf("logged %+v, want 12 parts in 4 no-cart draws", got)
 		}
 	})
 }

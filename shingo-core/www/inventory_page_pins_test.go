@@ -48,8 +48,7 @@ func pinLoaderHome(t *testing.T, h *Handlers, db *store.DB, station, nodeName, p
 }
 
 // TestInventoryPin_ResponseShapes pins every key /inventory reads, its one read
-// /api/inventory/loop (a loader row and a line row), and the keys of the count
-// ledger /inventory/count-history reads (/api/inventory/ledger-exceptions).
+// /api/inventory/loop (a loader row and a line row).
 func TestInventoryPin_ResponseShapes(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -68,8 +67,11 @@ func TestInventoryPin_ResponseShapes(t *testing.T) {
 	}
 	var view map[string]any
 	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &view), "decode loop")
-	if got := strings.Join(jsonKeys(view), ","); got != "doubt,lead_days,rows,safety" {
+	if got := strings.Join(jsonKeys(view), ","); got != "doubt,lead_days,marks,rows,safety" {
 		t.Errorf("loop keys = %s", got)
+	}
+	if marks, _ := view["marks"].(map[string]any); marks["far_below_zero_pct"] != 20.0 || marks["over_range_pct"] != 20.0 {
+		t.Errorf("loop marks = %v, want the display constants' 20 and 20 (the owner's ruling)", view["marks"])
 	}
 	rows, _ := view["rows"].([]any)
 	byKind := map[string]map[string]any{}
@@ -102,20 +104,6 @@ func TestInventoryPin_ResponseShapes(t *testing.T) {
 	t.Logf("PIN inventory-4/line row keys=%s", gotLine)
 	if gotLine != wantLine {
 		t.Errorf("line row keys = %s, want %s", gotLine, wantLine)
-	}
-
-	rec = getPlain(t, h.apiInventoryLedgerExceptions, "/api/inventory/ledger-exceptions")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("ledger-exceptions: %d %s", rec.Code, rec.Body.String())
-	}
-	var lx map[string]any
-	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &lx), "decode ledger-exceptions")
-	gotLx := strings.Join(jsonKeys(lx), ",")
-	wantLx := "declared_full_stamps,delta_integrity,excursions,hold_drop_runs," +
-		"negative_payloads,open_bins,report_divergences,since"
-	t.Logf("PIN inventory/ledger-exceptions keys=%s", gotLx)
-	if gotLx != wantLx {
-		t.Errorf("ledger-exceptions keys = %s, want %s", gotLx, wantLx)
 	}
 }
 

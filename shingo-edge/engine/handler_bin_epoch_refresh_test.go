@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestBinEpochRefresh_AdvancesTheStampAndLeavesTheCountAlone: the repair
@@ -94,5 +95,51 @@ func TestBinEpochRefresh_NeverWalksTheStampBackwards(t *testing.T) {
 	}
 	if rt.ActiveBinEpoch != 9 {
 		t.Errorf("epoch = %d, want 9 — a late repair carrying an older stamp overwrote a newer one", rt.ActiveBinEpoch)
+	}
+}
+
+// TestBinEpochRefresh_RebindsNothing: the refresh is a stamp for the carrier
+// it names, written only while that carrier is bound. The handler read A
+// (bin 6005 at epoch 4); by the write a hand load bound B (6006 at 30), or A
+// left. The refresh puts A back on neither seat, and B keeps its count and
+// stamp. The control row is A still bound, which takes the new stamp.
+func TestBinEpochRefresh_RebindsNothing(t *testing.T) {
+	t.Parallel()
+	const a, b = int64(6005), int64(6006)
+	for _, c := range []struct {
+		name      string
+		change    func(t *testing.T, eng *Engine, nodeID int64)
+		wantBin   int64 // 0: none
+		wantEpoch int64
+	}{
+		{name: "control: A still bound", wantBin: a, wantEpoch: 9},
+		{name: "a hand load bound B", wantBin: b, wantEpoch: 2, change: func(t *testing.T, eng *Engine, nodeID int64) {
+			testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 2, 30), "a hand load binds B")
+		}},
+		{name: "A left", wantEpoch: 4, change: func(t *testing.T, eng *Engine, nodeID int64) {
+			testutil.MustNoErr(t, eng.db.ClearProcessNodeActiveBinAndCount(nodeID), "A leaves")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng := newCoverageEngine(t)
+			nodeID, _ := boundNodeFixture(t, eng, "REFRESH-RACE", a, 4)
+			node, err := eng.db.GetProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the node")
+			read := runtimeOf(t, eng, nodeID)
+			if c.change != nil {
+				c.change(t, eng, nodeID)
+			}
+			eng.adoptEpochRefresh(node, read, protocol.BinEpochRefresh{BinID: a, CoreNodeName: "REFRESH-RACE", Epoch: 9}, adoptRefresh)
+			rt := runtimeOf(t, eng, nodeID)
+			var bin int64
+			if rt.ActiveBinID != nil {
+				bin = *rt.ActiveBinID
+			}
+			if bin != c.wantBin || rt.ActiveBinEpoch != c.wantEpoch {
+				t.Errorf("the seat holds bin %d at epoch %d, want bin %d (0: none) at epoch %d",
+					bin, rt.ActiveBinEpoch, c.wantBin, c.wantEpoch)
+			}
+		})
 	}
 }

@@ -1,7 +1,8 @@
 // capacity.go: the dropoff-capacity gate, asked at every planning-time
 // dispatch path so a full destination queues the order instead of racing the
 // scanner. A concrete node is blocked while a bin stands on it or an order
-// holding a claimed bin is inbound; an NGRP parent is blocked when every child
+// holding a claimed bin is inbound (nodes.DropOccupancy, the answer a person's
+// doors read too); an NGRP parent is blocked when every child
 // is (checkNGRPCapacity), which makes "all children full" a queue rather than
 // a fail; a LANE or _TRANSIT passes through to whoever resolves it at
 // dispatch. It is pure reads: a plan's verdict says "the destination has no
@@ -144,27 +145,20 @@ func DropoffCapacityAt(db CapacityDB, node *nodes.Node, deliveryNode string, exc
 		// are the lane-aware planners'.
 		return false, CapacityVerdict{}
 	}
-	count, err := db.CountBinsByNode(node.ID)
-	if err != nil {
+	count, inFlight, err := nodes.DropOccupancy(db, node, deliveryNode, excludeOrderID)
+	p := params
+	switch {
+	case err != nil:
 		// Fail closed: if occupancy can't be read, don't risk dropping onto a
 		// possibly-full node — gate the order so it queues until the check works.
 		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params}
-	}
-	if count > 0 {
+	case count > 0:
 		// Carry the count into the sentence: "a bin is sitting there" (go
 		// clear it) and "an order is on its way" (wait) want different
 		// operator responses, and queue_cause reaches no surface.
-		p := params
 		p.BlockingBins = count
 		return true, CapacityVerdict{Cause: CauseDropoffOccupied, Params: p, Node: node}
-	}
-	inFlight, err := db.CountInFlightOrdersByDeliveryNodeExcluding(deliveryNode, excludeOrderID)
-	if err != nil {
-		// Fail closed on the in-flight read as well.
-		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params}
-	}
-	if inFlight > 0 {
-		p := params
+	case inFlight > 0:
 		p.InboundOrders = inFlight
 		return true, CapacityVerdict{Cause: CauseDropoffInflight, Params: p, Node: node}
 	}
@@ -235,7 +229,7 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 		}
 		enabledCount++
 		// A read failure counts the child as unreadable, not free or fenced,
-		// as the two occupancy reads below do.
+		// as the occupancy read below does.
 		allowed, aErr := BinTypeAllowedAt(db, child.ID, binTypeID)
 		if aErr != nil {
 			admissible++
@@ -246,23 +240,13 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 			continue
 		}
 		admissible++
-		c, cErr := db.CountBinsByNode(child.ID)
-		if cErr != nil {
-			unreadable++
-			continue // not counted free: we did not learn that it is
+		c, inflight, oErr := nodes.DropOccupancy(db, child, child.Name, excludeOrderID)
+		switch {
+		case oErr != nil:
+			unreadable++ // not counted free: we did not learn that it is
+		case c == 0 && inflight == 0:
+			freeCount++
 		}
-		if c > 0 {
-			continue
-		}
-		inflight, iErr := db.CountInFlightOrdersByDeliveryNodeExcluding(child.Name, excludeOrderID)
-		if iErr != nil {
-			unreadable++
-			continue
-		}
-		if inflight > 0 {
-			continue
-		}
-		freeCount++
 	}
 	if enabledCount == 0 {
 		// No usable children at all — the resolver will fail; pass

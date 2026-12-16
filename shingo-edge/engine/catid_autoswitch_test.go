@@ -6,15 +6,18 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/plc"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // switchRig is healthRig (A runs 1001, B 1002, each with a pin) with the monitor
@@ -95,8 +98,9 @@ func TestAutoSwitch_NeverSwitchesWithoutAChangeover(t *testing.T) {
 		if got := runtimeOf(t, eng, node).RemainingUOPCached; got != 40 {
 			t.Errorf("%s: the PART-A1 cart = %d, want 40: B's stroke is held there, not drawn", mode, got)
 		}
-		if hs := openHolds(t, eng, pid); len(hs) != 1 || hs[0].ProcessNodeID != node || hs[0].PayloadCode != "PART-B1" {
-			t.Errorf("%s: open holds %+v, want B's share held at N-MIRROR", mode, hs)
+		want := []ledgerLine{{"N-MIRROR", protocol.StrokeWrongPart, 1, "PART-B1", protocol.PLCPartOther}}
+		if got := ledgerLines(t, db); !slices.Equal(got, want) {
+			t.Errorf("%s: draws no cart took = %+v, want B's share at N-MIRROR", mode, got)
 		}
 		it := healthKinds(t, eng, pid)[catidKindWrongPart]
 		if it.Action == nil || it.Action.Kind != catidActionStartChangeover || it.Action.ToStyleID != b {
@@ -110,10 +114,304 @@ func TestAutoSwitch_NeverSwitchesWithoutAChangeover(t *testing.T) {
 	}
 }
 
+// TestWrongPart_TheConfirmIsTheOnlyWayOutOfTheGuard: the PLC runs B's part with
+// A running and no changeover open, in auto mode, a stroke counted and the
+// monitor deciding every poll. After 1, 5, 10, 25 and 50 polls the process is
+// still on A with no changeover row, a request at the position whose part
+// differs is refused, and the wrong-part item offers the changeover to B. A
+// person's changeover, the item's offer, is the way out: once it lands, the
+// request there passes the guard.
+func TestWrongPart_TheConfirmIsTheOnlyWayOutOfTheGuard(t *testing.T) {
+	t.Parallel()
+	eng, pid, a, b, nodes, cm := commonCellRig(t)
+	testutil.MustNoErr(t, eng.db.SetChangeoverAutoArm(pid, "auto"), "auto")
+	eng.tickMonitor.Store(cm)
+	eng.cutoverPokes = make(chan int64, 64)
+	eng.wireEventHandlers()
+	mirror := nodes["N-MIRROR"].ID
+	start := time.Now().Add(-5 * time.Minute)
+	st := changedTo(cm, pid, "1002", start)
+	polls := 0
+	for _, n := range []int{1, 5, 10, 25, 50} {
+		for ; polls < n; polls++ {
+			if got := runningStyle(t, eng.db, pid); got != a {
+				t.Fatalf("poll %d: active style = %d, want A (%d): nothing switches by itself", polls+1, got, a)
+			}
+			// Each poll's good read of B's part, fresh for its stroke and the
+			// guard (the snapshot and the monitor's last good read).
+			cm.snapshots.Store(pid, &catidSnapshot{value: "1002", lastOK: time.Now(), observed: set("1001", "1002")})
+			cm.mu.Lock()
+			st.lastOKAt = time.Now()
+			cm.mu.Unlock()
+			if id := countedStroke(eng, pid, a); id.Kind != plc.TickOffPlan || id.StyleID != b {
+				t.Fatalf("poll %d: stroke = %+v, want off-plan on B", polls+1, id)
+			}
+			drainPokes(eng, cm)
+			tickAutoCutover(cm, pid, st, "1002", true, start.Add(time.Duration(polls)*30*time.Second))
+		}
+		if got := runningStyle(t, eng.db, pid); got != a {
+			t.Fatalf("after %d polls: active style = %d, want A (%d): nothing switches by itself", n, got, a)
+		}
+		rows, err := eng.db.ListRecentProcessChangeovers(pid, 0)
+		testutil.MustNoErr(t, err, "changeover rows")
+		if len(rows) != 0 {
+			t.Fatalf("after %d polls: changeover rows %+v, want none", n, rows)
+		}
+		if _, err := eng.RequestNodeMaterial(mirror, 1); err == nil || !strings.Contains(err.Error(), "the wrong part is on the process") {
+			t.Errorf("after %d polls: a request under A at N-MIRROR: %v, want the wrong-part refusal", n, err)
+		}
+		it := healthKinds(t, eng, pid)[catidKindWrongPart]
+		if it.Action == nil || it.Action.Kind != catidActionStartChangeover || it.Action.ToStyleID != b {
+			t.Errorf("after %d polls: the wrong-part item %+v (action %+v), want the changeover to B", n, it, it.Action)
+		}
+	}
+	landOn(t, eng, pid, a, b)
+	if got := runningStyle(t, eng.db, pid); got != b {
+		t.Fatalf("after the confirm: active style = %d, want B (%d)", got, b)
+	}
+	if _, err := eng.RequestNodeMaterial(mirror, 1); err != nil && strings.Contains(err.Error(), "wrong part") {
+		t.Errorf("after the confirm: a request under B at N-MIRROR: %v, want it past the guard", err)
+	}
+}
+
+// monitorReads runs the monitor's read of the identity tag as its tick does
+// (evaluateProcess), once per poll interval from at: each value a good read of
+// it, nil a read that fails. Returns the time after the last read.
+func monitorReads(eng *Engine, cm *catidMonitor, pid int64, at time.Time, values ...any) time.Time {
+	for _, v := range values {
+		if v == nil {
+			eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.CATID_01", true)
+		} else {
+			eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.CATID_01", v)
+		}
+		cm.mu.Lock()
+		cm.evaluateProcess(pid, cm.states[pid], at)
+		cm.mu.Unlock()
+		at = at.Add(plcPollInterval)
+	}
+	return at
+}
+
+// repeat is n copies of v.
+func repeat(v any, n int) []any {
+	out := make([]any, n)
+	for i := range out {
+		out[i] = v
+	}
+	return out
+}
+
+// TestWrongPartItem_StandsUntilThePartReturnsOrTheConfirm: the PLC changes to
+// B's part with A running and a stroke is counted on it. The wrong-part item,
+// with its since and its offer of the changeover to B, stands across polls of
+// reads that fail past tickIdentityFresh, the good read of B's part after them,
+// and reads of no part ("0"); it clears when the PLC reads A's part again, or,
+// in a second run, when the person's changeover to B lands. Before, a blind
+// stretch or a read of no part took the item away, and B's part read after it
+// came back as a baseline with no offer.
+func TestWrongPartItem_StandsUntilThePartReturnsOrTheConfirm(t *testing.T) {
+	t.Parallel()
+	for _, clear := range []string{"the part returns", "the confirm"} {
+		eng, _, pid, a, b, cm := switchRig(t, "off")
+		cm.snapshots.Store(pid, &catidSnapshot{value: "1001", lastOK: time.Now(), observed: set("1001", "1002")})
+		mirrorNode(t, eng, pid, a, b, "N-MIRROR", "PART-A1", "PART-B1", 9741)
+		monitorReads(eng, cm, pid, time.Now().Add(-30*time.Second), repeat("1002", 6)...)
+		at := monitorReads(eng, cm, pid, time.Now(), "1002")
+		if id := countedStroke(eng, pid, a); id.Kind != plc.TickOffPlan || id.StyleID != b {
+			t.Fatalf("%s: stroke = %+v, want off-plan on B", clear, id)
+		}
+		first := healthKinds(t, eng, pid)[catidKindWrongPart]
+		if first.Since == nil || first.Action == nil || first.Action.ToStyleID != b {
+			t.Fatalf("%s: the wrong-part item %+v (action %+v), want it with its since and the offer to B", clear, first, first.Action)
+		}
+		stands := func(when string) {
+			t.Helper()
+			it, ok := healthKinds(t, eng, pid)[catidKindWrongPart]
+			switch {
+			case !ok:
+				t.Errorf("%s, %s: no wrong-part item, want it standing", clear, when)
+			case it.Since == nil || !it.Since.Equal(*first.Since):
+				t.Errorf("%s, %s: the item's since %v, want %v", clear, when, it.Since, first.Since)
+			case it.Action == nil || it.Action.ToStyleID != b:
+				t.Errorf("%s, %s: the item's action %+v, want the offer to B", clear, when, it.Action)
+			case it.Data["catid"] != "1002":
+				t.Errorf("%s, %s: the item's part %v, want 1002", clear, when, it.Data["catid"])
+			}
+		}
+		at = monitorReads(eng, cm, pid, at, repeat(nil, 4)...)
+		stands("reads failing inside tickIdentityFresh")
+		at = monitorReads(eng, cm, pid, at.Add(tickIdentityFresh), repeat(nil, 4)...)
+		stands("reads failing past tickIdentityFresh")
+		at = monitorReads(eng, cm, pid, at, repeat("1002", 3)...)
+		stands("B's part read again after the blind stretch")
+		at = monitorReads(eng, cm, pid, at, repeat("0", 8)...)
+		stands("reads of no part")
+		at = monitorReads(eng, cm, pid, at, repeat("1002", 8)...)
+		stands("B's part again")
+		switch clear {
+		case "the part returns":
+			at = monitorReads(eng, cm, pid, at, repeat("1001", 8)...)
+		case "the confirm":
+			landOn(t, eng, pid, a, b)
+		}
+		monitorReads(eng, cm, pid, at.Add(tickIdentityFresh), repeat(nil, 4)...)
+		if it, ok := healthKinds(t, eng, pid)[catidKindWrongPart]; ok {
+			t.Errorf("%s: the wrong-part item %+v stands, want it cleared", clear, it)
+		}
+	}
+}
+
+// TestWrongPartItem_RelightsAfterARestart: A's part is counted, the PLC changes
+// to B's part with A running, two counted reads draw the wrong part, and the
+// Edge restarts with the part tag unread. The item is up on B's part with its
+// since and every part from the log, through failed reads past
+// tickIdentityFresh and reads of no part, and clears on A's part read or the
+// changeover to B landing. With no change of part in the log it has no since,
+// and its words say where its parts are counted from. A restart after A's part
+// came back and counted, after the changeover landed, or on A's part run out
+// after it (counted as A's) lights none. Before, a restart took the item away.
+func TestWrongPartItem_RelightsAfterARestart(t *testing.T) {
+	t.Parallel()
+	const counter = "MES_Cell.Prod_Counter_01"
+	// run is the first Edge, counted by its own poll at its point, up to the
+	// second read of the wrong part; at is the monitor's next read time.
+	run := func(wrong string) (eng *Engine, db *store.DB, pid, a, b int64, cm *catidMonitor, count func(float64), at time.Time) {
+		eng, db, pid, a, b, cm = switchRig(t, "off")
+		_, err := db.CreateReportingPoint("plc", counter, a)
+		testutil.MustNoErr(t, err, "the point")
+		for _, v := range []string{"1001", "1002"} {
+			testutil.MustNoErr(t, db.RecordPLCCATIDObservation(pid, "plc", v), "seen "+v)
+		}
+		cm.snapshots.Store(pid, &catidSnapshot{value: "1001", lastOK: time.Now(), observed: set("1001", "1002")})
+		if wrong != "B's part before the position" {
+			mirrorNode(t, eng, pid, a, b, "N-MIRROR", "PART-A1", "PART-B1", 9741)
+		}
+		eng.hourlyTracker = NewHourlyTracker(db)
+		mgr := plc.NewManager(db, eng.cfg.WarLink, 0, 100, &plcEmitter{bus: eng.Events, eng: eng}, nil)
+		eng.plcMgr = mgr
+		count = func(v float64) {
+			mgr.SetTagValueForTest("plc", counter, v)
+			mgr.PollPassForTest()
+		}
+		count(100)
+		if wrong != "B's part from the first count" {
+			count(101)
+		}
+		switch wrong {
+		case "B's part", "B's part from the first count", "B's part before the position":
+			monitorReads(eng, cm, pid, time.Now().Add(-30*time.Second), repeat("1002", 6)...)
+			at = monitorReads(eng, cm, pid, time.Now(), "1002")
+		case "A's part run out on B":
+			landOn(t, eng, pid, a, b)
+			at = monitorReads(eng, cm, pid, time.Now(), "1001")
+		}
+		if wrong == "B's part before the position" {
+			count(102) // no position's part differs yet: no wrong-part draw
+			mirrorNode(t, eng, pid, a, b, "N-MIRROR", "PART-A1", "PART-B1", 9741)
+		}
+		count(103)
+		count(105)
+		return eng, db, pid, a, b, cm, count, at
+	}
+	// restart is a second Edge on the database, its monitor primed as Start
+	// primes it, its part tag unread.
+	restart := func(db *store.DB) (*Engine, *catidMonitor) {
+		eng := testEngine(t, db)
+		eng.plcMgr = seedRigManager()
+		cm := &catidMonitor{eng: eng, states: map[int64]*catidState{}}
+		cm.prime()
+		eng.catidMon = cm
+		eng.tickMonitor.Store(cm)
+		return eng, cm
+	}
+	for _, clear := range []string{"the part returns", "the confirm"} {
+		first, db, pid, a, b, _, _, _ := run("B's part")
+		before := healthKinds(t, first, pid)[catidKindWrongPart]
+		if before.Since == nil || before.Data["catid"] != "1002" || before.Data["parts"] != int64(4) {
+			t.Fatalf("%s, before the restart: the wrong-part item %+v, want it on 1002 with its since and 4 parts", clear, before)
+		}
+		eng, cm := restart(db)
+		stands := func(when string) {
+			t.Helper()
+			it, ok := healthKinds(t, eng, pid)[catidKindWrongPart]
+			switch {
+			case !ok:
+				t.Errorf("%s, after the restart, %s: no wrong-part item, want it up", clear, when)
+			case it.Data["catid"] != "1002" || it.Data["parts"] != before.Data["parts"]:
+				t.Errorf("%s, after the restart, %s: the item's part %v and parts %v, want 1002 and %v",
+					clear, when, it.Data["catid"], it.Data["parts"], before.Data["parts"])
+			case it.Since == nil:
+				t.Errorf("%s, after the restart, %s: the item has no since, want the run's first stroke", clear, when)
+			}
+		}
+		at := monitorReads(eng, cm, pid, time.Now(), repeat(nil, 4)...)
+		stands("reads failing")
+		at = monitorReads(eng, cm, pid, at.Add(tickIdentityFresh), repeat(nil, 4)...)
+		stands("reads failing past tickIdentityFresh")
+		at = monitorReads(eng, cm, pid, at, repeat("0", 8)...)
+		stands("reads of no part")
+		switch clear {
+		case "the part returns":
+			at = monitorReads(eng, cm, pid, at, repeat("1001", 8)...)
+		case "the confirm":
+			landOn(t, eng, pid, a, b)
+		}
+		monitorReads(eng, cm, pid, at.Add(tickIdentityFresh), repeat(nil, 4)...)
+		if it, ok := healthKinds(t, eng, pid)[catidKindWrongPart]; ok {
+			t.Errorf("%s, after the restart: the wrong-part item %+v stands, want it cleared", clear, it)
+		}
+	}
+	for _, before := range []string{"A's part came back and was counted", "the changeover to B landed", "A's part run out on B"} {
+		wrong := "B's part"
+		if before == "A's part run out on B" {
+			wrong = before
+		}
+		first, db, pid, a, b, cm, count, at := run(wrong)
+		switch before {
+		case "A's part came back and was counted":
+			monitorReads(first, cm, pid, at, repeat("1001", 8)...)
+			count(106)
+		case "the changeover to B landed":
+			landOn(t, first, pid, a, b)
+		}
+		eng, cm := restart(db)
+		monitorReads(eng, cm, pid, time.Now(), repeat(nil, 4)...)
+		if it, ok := healthKinds(t, eng, pid)[catidKindWrongPart]; ok {
+			t.Errorf("restarted after %s: the wrong-part item %+v, want none", before, it)
+		}
+	}
+	// readAt is when the read of value was read, as the item words a time.
+	readAt := func(db *store.DB, value int64) string {
+		var at string
+		testutil.MustNoErr(t, db.QueryRow(`SELECT json_extract(body, '$.at') FROM station_log
+			WHERE kind = 'reading' AND json_extract(body, '$.value') = ?`, value).Scan(&at), "the read's time")
+		read, err := time.Parse(stationlog.TimeLayout, at)
+		testutil.MustNoErr(t, err, "the read's time")
+		return time.UnixMilli(read.UnixMilli()).Format("2006-01-02 15:04")
+	}
+	for _, row := range []struct {
+		wrong string
+		from  func(db *store.DB) string
+		parts int64
+	}{
+		{"B's part from the first count", func(*store.DB) string { return "since the log's first count" }, 5},
+		{"B's part before the position", func(db *store.DB) string { return "since " + readAt(db, 103) }, 3},
+	} {
+		_, db, pid, _, _, _, _, _ := run(row.wrong)
+		eng, cm := restart(db)
+		monitorReads(eng, cm, pid, time.Now(), repeat(nil, 4)...)
+		want := fmt.Sprintf("%s, %d parts", row.from(db), row.parts)
+		it, ok := healthKinds(t, eng, pid)[catidKindWrongPart]
+		if !ok || it.Data["catid"] != "1002" || it.Data["parts"] != row.parts || it.Since != nil || !strings.HasPrefix(it.Detail, want) {
+			t.Errorf("restarted on %s: the wrong-part item %+v (%v), want it on 1002 with no since, its detail from %q", row.wrong, it, ok, want)
+		}
+	}
+}
+
 // TestWrongPartItem_OffersTheChangeover: the wrong-part item offers the
 // changeover to the one style whose pin holds the PLC's part, with the
-// sentence that says what to do and what waits; every other wrong part keeps
-// the item as it was, with no action.
+// sentence that says what to do; every other wrong part keeps the item as it
+// was, with no action.
 func TestWrongPartItem_OffersTheChangeover(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -173,7 +471,7 @@ func TestWrongPartItem_OffersTheChangeover(t *testing.T) {
 				}
 				return
 			}
-			want := "The PLC is on 1002 (STYLE-B); PROD-STYLE is active. Start a changeover to STYLE-B — 2 strokes held at N-MIRROR."
+			want := "The PLC is on 1002 (STYLE-B); PROD-STYLE is active. Start a changeover to STYLE-B."
 			if it.Headline != want {
 				t.Errorf("headline %q, want %q", it.Headline, want)
 			}

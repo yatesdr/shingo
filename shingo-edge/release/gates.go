@@ -10,6 +10,8 @@
 // PIN: TestReleaseIsPure
 package release
 
+import "errors"
+
 // Gate ids.
 const (
 	G1 = "G1" // heading to the right wait
@@ -20,8 +22,20 @@ const (
 	G6 = "G6" // the light curtain
 	G7 = "G7" // the lift dependency
 	G8 = "G8" // one robot per bin
-	G9 = "G9" // a changeover cart goes back with its parts
+	G9 = "G9" // a pull the release does not offer (g9Name)
 )
+
+// g9Name is G9's row name, and the opening of its refusal.
+const g9Name = "this release pulls no parts"
+
+// ErrPullsNoParts is G9's refusal, the one spelling of its sentence, true
+// wherever a pull is refused: at every release of a changeover's leg
+// whatever the release lifts, and at a produce release. PlanLeg wraps it
+// with the parts the pull would have booked, a door returns it and the
+// station's toast shows its text as sent (writeError), and a reader asks
+// errors.Is, never the words.
+// PIN: TestPlanGolden
+var ErrPullsNoParts = errors.New(g9Name + ": release without PULL PARTS")
 
 // Gate is one row of the table.
 type Gate struct {
@@ -44,8 +58,8 @@ var Gates = []Gate{
 		[]string{"refuse:not-releasable", "hold:wait"}},
 	{G2, "the wait's owner",
 		"every leg",
-		"a leg staged at a lane wait is Core's to release: out of the act's scope",
-		[]string{"out:lane-wait"}},
+		"a leg staged at a wait Core releases (a lane wait) is Core's: the per-order click refuses in Core's words, the pair's press holds it for its next station wait when another leg of the press goes (remembered), and any other act leaves it out",
+		[]string{"out:lane-wait", "hold:lane-wait"}},
 	{G3, "the point fresh",
 		"every leg that could go",
 		"Core's point for the act could not be read: hold, waiting for Core (wake: Core reachable, the floor)",
@@ -70,8 +84,8 @@ var Gates = []Gate{
 		"the Material page's release (a creation)",
 		"refuses while the move an earlier tap created for the bin is still live",
 		[]string{"refuse:in-flight"}},
-	{G9, "a changeover cart goes back with its parts",
-		"a changeover task's evac, at every door",
-		"a disposition that books parts to the bench refuses: the cutover freezes every bench pile, so parts pulled off a changeover cart are never counted again while the cart is wiped as empty; RELEASE PARTIAL sends them back with the cart",
-		[]string{"refuse:changeover-pull"}},
+	{G9, g9Name,
+		"a pull on a release whose offer (OfferFor) makes none: every release of a leg an active changeover's task names (any situation but unchanged), under either pointer, on every swap type and at every door, and a produce release, which offers no pull (no page sends one); a press that sends a leg no disposition of its own (the pair's supply, the changeover act's legs that carry no count) is asked with the press's pull",
+		"a press that books parts to the bench refuses, whatever the release lifts: a bench pile drains only until the cutover, which strands what is left of it then, counted by nothing after; offer facts that cannot be read refuse the press (G4)",
+		[]string{"refuse:pulls-no-parts"}},
 }

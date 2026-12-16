@@ -8,7 +8,6 @@ const (
 	OriginStationPair     Origin = "station_pair"     // door 1: RELEASE on a paired node
 	OriginStationOrder    Origin = "station_order"    // door 2: RELEASE on one order (the API, the sim's auto-operator)
 	OriginMaterialPage    Origin = "material_page"    // door 3: the Material page's release of a node's bin
-	OriginPositionEvac    Origin = "position_evac"    // door 4: a fanned-out position's changeover evac
 	OriginChangeoverSweep Origin = "changeover_sweep" // door 5: the changeover's release of every node
 	OriginChangeoverNode  Origin = "changeover_node"  // doors 5 and 6: the changeover's release of one node
 	OriginIntent          Origin = "intent"           // the intent worker re-planning held intents

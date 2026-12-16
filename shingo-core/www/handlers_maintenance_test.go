@@ -174,8 +174,8 @@ func TestMaintenance_CallOverAndRelease_Doors(t *testing.T) {
 	}
 
 	// An order the vendor no longer holds does not strand the robot in
-	// maintenance: a call whose order the sim never issued releases anyway
-	// (fleet.ErrOrderEnded - no mission holds anyone), and the call closes.
+	// maintenance: the sim refuses the release of an order it never issued,
+	// says it holds no such mission when asked, and the call closes.
 	if _, recorded, err := maintenance.RecordCall(db.DB, "AMR-01", "AP102", "sg-maint-gone", "stephen", time.Now().UTC()); err != nil || !recorded {
 		t.Fatalf("seed the forgotten call: recorded=%v err=%v", recorded, err)
 	}

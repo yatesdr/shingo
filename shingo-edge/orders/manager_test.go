@@ -3,13 +3,13 @@ package orders
 import (
 	"encoding/json"
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 type testEmitter struct{}
@@ -232,43 +232,6 @@ func (testEmitter) EmitOrderFaulted(orderID int64, orderUUID, reason string) {}
 func (testEmitter) EmitOrderCancelledByCore(orderID int64, orderUUID string, orderType protocol.OrderType, reason string) {
 }
 
-// TestHoldDroppedEnvelope_IsAnOutboxRowForCore pins the Edge half of the
-// hold-drop message (strict pack) that the hold paths enqueue inside
-// their own transaction: a data envelope from this station to Core on
-// protocol.SubjectHoldDropped, with no expiry, whose msg type is the subject —
-// the outbox drainer keys its never-dead-letter treatment on it — and whose
-// body round-trips. Built here, written by the caller with
-// store.EnqueueOutboxIn(tx, ...).
-func TestHoldDroppedEnvelope_IsAnOutboxRowForCore(t *testing.T) {
-	t.Parallel()
-	mgr := NewManager(testManagerDB(t), testEmitter{}, "edge.station")
-	at := time.Date(2026, 10, 20, 8, 15, 0, 0, time.UTC)
-	drop := protocol.HoldDropped{
-		Node: "ALN_011", PayloadCode: "SYN44-PARTA.06", Qty: 24, Reason: protocol.HoldDropSweep,
-		CalledBy: "edge:sweep", OccurredAt: at,
-	}
-	data, msgType, err := mgr.HoldDroppedEnvelope(drop)
-	testutil.MustNoErr(t, err, "build")
-	if msgType != protocol.SubjectHoldDropped {
-		t.Errorf("msg type = %q, want %q", msgType, protocol.SubjectHoldDropped)
-	}
-	var env protocol.Envelope
-	testutil.MustNoErr(t, json.Unmarshal(data, &env), "decode envelope")
-	if env.Type != protocol.TypeData || env.Src.Station != "edge.station" || env.Src.Role != protocol.RoleEdge || env.Dst.Role != protocol.RoleCore {
-		t.Errorf("envelope = type %s src %+v dst %+v, want data from edge.station to core", env.Type, env.Src, env.Dst)
-	}
-	if !env.ExpiresAt.IsZero() || env.ID == "" {
-		t.Errorf("envelope exp = %v id = %q, want no expiry and an id (Core keys the row on it)", env.ExpiresAt, env.ID)
-	}
-	var body protocol.Data
-	testutil.MustNoErr(t, json.Unmarshal(env.Payload, &body), "decode data")
-	var back protocol.HoldDropped
-	testutil.MustNoErr(t, json.Unmarshal(body.Body, &back), "decode body")
-	if body.Subject != protocol.SubjectHoldDropped || back != drop {
-		t.Errorf("body = %s %+v, want %s %+v", body.Subject, back, protocol.SubjectHoldDropped, drop)
-	}
-}
-
 // TestIngestEnvelope_CarriesTheDeclaration: the release-time ingest names a
 // station's declaration of a full bin beside its counted Quantity, and an
 // ingest with no declaration carries none of the three keys (the bytes an
@@ -287,7 +250,7 @@ func TestIngestEnvelope_CarriesTheDeclaration(t *testing.T) {
 		return req, keys
 	}
 
-	plain, msgType, err := mgr.IngestEnvelope("SYN44-PARTA.06", "", 7201, 3, "ALN_011", 131, "2026-10-20T08:15:00Z", IngestDeclaration{})
+	plain, msgType, err := mgr.IngestEnvelope("SYN44-PARTA.06", "", 7201, 3, "ALN_011", 131, "2026-10-20T08:15:00Z", IngestDeclaration{}, stationlog.Ref{})
 	testutil.MustNoErr(t, err, "build plain")
 	if msgType != protocol.TypeOrderIngest {
 		t.Errorf("msg type = %q, want %q", msgType, protocol.TypeOrderIngest)
@@ -296,7 +259,7 @@ func TestIngestEnvelope_CarriesTheDeclaration(t *testing.T) {
 	if req.Quantity != 131 || req.DeclaredQty != 0 {
 		t.Errorf("plain ingest = quantity %d declared %d, want 131 and none", req.Quantity, req.DeclaredQty)
 	}
-	for _, k := range []string{"declared_qty", "called_by", "order_id"} {
+	for _, k := range []string{"declared_qty", "called_by", "order_id", "log_era", "log_id"} {
 		if _, ok := keys[k]; ok {
 			t.Errorf("plain ingest carries %q, want the key absent", k)
 		}
@@ -304,9 +267,12 @@ func TestIngestEnvelope_CarriesTheDeclaration(t *testing.T) {
 
 	const departing = "0b6d1f7e-3c55-4c3e-9a51-2f4a1b7c9d10"
 	stamped, _, err := mgr.IngestEnvelope("SYN44-PARTA.06", "", 7201, 3, "ALN_011", 131, "2026-10-20T08:15:00Z",
-		IngestDeclaration{Qty: 132, CalledBy: "operator", OrderID: departing})
+		IngestDeclaration{Qty: 132, CalledBy: "operator", OrderID: departing}, stationlog.Ref{Era: 2, ID: 17})
 	testutil.MustNoErr(t, err, "build stamped")
 	req, _ = decode(stamped)
+	if req.LogEra != 2 || req.LogID != 17 {
+		t.Errorf("stamped ingest names row %d/%d, want 2/17", req.LogEra, req.LogID)
+	}
 	if req.Quantity != 131 || req.DeclaredQty != 132 || req.CalledBy != "operator" || req.OrderID != departing {
 		t.Errorf("stamped ingest = quantity %d declared %d by %q order %q, want 131, 132, operator, %s",
 			req.Quantity, req.DeclaredQty, req.CalledBy, req.OrderID, departing)

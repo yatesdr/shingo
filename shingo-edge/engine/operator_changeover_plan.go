@@ -47,8 +47,9 @@ type changeoverPlan struct {
 	// unresolvedParticipants names participants with no process_nodes row.
 	// Advisory; see domain.Changeover.UnresolvedParticipants.
 	unresolvedParticipants []string
-	// tooling is the marked-press decoration, computed from the ORIGINAL claim
-	// lists rather than from the diffs. See changeover_tooling.go.
+	// tooling is the tool change's facts, computed from the ORIGINAL claim
+	// lists rather than from the diffs; the planner reads them at each
+	// position (toolingChangeover.at). See changeover_tooling.go.
 	tooling toolingChangeover
 	// places is rule 6's reading of both styles (placesFor), from the same
 	// original lists, for the planner's spots.
@@ -61,8 +62,8 @@ type changeoverPlan struct {
 }
 
 // planChangeover builds everything a changeover needs before anything is
-// written (the diffs, the node tasks, the participants and the tooling
-// decoration), or returns the refusal of an invalid request, in changeover
+// written (the diffs, the node tasks, the participants and the tool change's
+// facts), or returns the refusal of an invalid request, in changeover
 // words. It reads the two styles' claims and hands them to planChangeoverFrom,
 // the planner. materializePositions is the difference between its callers: a
 // marked press position has no process_nodes row until something creates one,
@@ -127,8 +128,8 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 	if err != nil {
 		return nil, err
 	}
-	// The tooling decoration, from the original claims. Applied last, by
-	// BuildChangeoverPlan, over the finished plan. A tool change with no
+	// The tool change's facts, from the original claims: BuildChangeoverPlan
+	// reads them at each position before the swap type. A tool change with no
 	// staging picked is not refused: each new bin waits at its source until
 	// Tooling done (toolChangeHoldAt).
 	tooling := planToolingChangeover(fromClaims, toClaims)
@@ -209,16 +210,15 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 // post-processor that rewrites the raw diff list before node-task creation, in
 // an order that matters and is kept here:
 //
-//	1 the reuse-compatible-bins shortcut (ApplyReuseCompatibleBinsShortcut), first, so the rest see the reduced list
-//	2 the press-index Core-availability gate (refusePressIndexWhenCoreUnavailable)
-//	3 every press position either style names, by one rule each (PlanPressPositions)
-//	4 ApplyNodeState over the same node state as 1, after the positions so each is judged by its own seat;
+//	1 the press-index Core-availability gate (refusePressIndexWhenCoreUnavailable)
+//	2 every press position either style names, by one rule each (PlanPressPositions)
+//	3 ApplyNodeState over the same node state as 2, after the positions so each is judged by its own seat;
 //	  then the sequential reuse shortcut, which must see an empty parked side already made Add
 //
 // Every Swap and Drop is aimed at its leaving claim's outbound; Core chooses
 // by contents at the lift. A new post-processor joins this list and says where
-// it sits. Tooling is no post-processor: it runs last, over the finished plan
-// (changeover_tooling.go).
+// it sits. Tooling is no post-processor: the planner reads the tool change's
+// facts at each position before it asks the swap type (planNodeActionIn).
 func (e *Engine) applyChangeoverDiffPostProcessors(processID int64, diffs []ChangeoverNodeDiff) ([]ChangeoverNodeDiff, error) {
 	return e.applyChangeoverDiffPostProcessorsAt(processID, e.nodeStateAt(processID), diffs)
 }
@@ -226,7 +226,6 @@ func (e *Engine) applyChangeoverDiffPostProcessors(processID int64, diffs []Chan
 // applyChangeoverDiffPostProcessorsAt is the pipeline over a reading of the
 // seats the caller already holds (state, nodeStateAt's).
 func (e *Engine) applyChangeoverDiffPostProcessorsAt(processID int64, state func(string) NodeState, diffs []ChangeoverNodeDiff) ([]ChangeoverNodeDiff, error) {
-	diffs = ApplyReuseCompatibleBinsShortcut(diffs, func(n string) DrainState { return state(n).Drain })
 	if err := e.refusePressIndexWhenCoreUnavailable(diffs); err != nil {
 		return nil, err
 	}

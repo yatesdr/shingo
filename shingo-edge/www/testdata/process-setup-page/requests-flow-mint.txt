@@ -1,7 +1,6 @@
 ## + New style, Recipe One (id 7) picked in the chooser: a part per slot and a CATID; no spot moved
-  1  GET /api/core-nodes
-  2  GET /api/payload-catalog
-  3  POST /api/processes/1/flow/mint
+  1  GET /api/payload-catalog
+  2  POST /api/processes/1/flow/mint
        {
          "preset_id": 7,
          "parts": [
@@ -16,16 +15,16 @@
          ],
          "station_id": 11
        }
-  4  PUT /api/styles/9
+  3  PUT /api/styles/9
        {
          "name": "PART-1 PART-3",
          "description": "",
          "process_id": 1,
          "expected_catid": "CAT-M"
        }
-  5  GET /api/processes
-  6  GET /api/processes/1/composer?map_rev=map-r1
-  7  GET /api/processes/1/styles
-  8  POST /api/processes/1/flow/preview?steps=1
+  4  GET /api/processes
+  5  GET /api/processes/1/composer?map_rev=map-r1
+  6  GET /api/processes/1/styles
+  7  POST /api/processes/1/flow/preview?steps=1
        (the boot preview's body, as requests-open-process.txt pins it)
 -- sheet closed

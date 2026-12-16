@@ -203,7 +203,9 @@ func SyncCatalog(db *sql.DB, entries []*CatalogEntry) error {
 }
 
 // ListCatalog returns every payload_catalog row sorted by name.
-func ListCatalog(db *sql.DB) ([]*CatalogEntry, error) {
+func ListCatalog(db interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}) ([]*CatalogEntry, error) {
 	rows, err := db.Query(`SELECT ` + catalogSelectCols + ` FROM payload_catalog ORDER BY name`)
 	if err != nil {
 		return nil, err

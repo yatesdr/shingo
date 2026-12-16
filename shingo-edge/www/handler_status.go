@@ -3,6 +3,8 @@ package www
 import (
 	"net/http"
 	"time"
+
+	"shingoedge/logship"
 )
 
 // statusResponse is the JSON shape of GET /status, the on-call surface: the
@@ -39,10 +41,12 @@ type statusResponse struct {
 	KafkaLastPublishAt *time.Time `json:"kafka_last_publish_at,omitempty"`
 	StationID          string     `json:"station_id"`
 	// ProductionTicksPending / ProductionTicksOldestUnsentAgeMS are the
-	// production tick shipper's backlog: shippable counter_snapshots rows past
-	// its cursor, and the age of the oldest in ms. Zero and zero is caught up. A
-	// shipper is a goroutine that can stall with nothing else saying so; the
-	// same two numbers ride every heartbeat to Core's Inventory page.
+	// counted reads not yet at Core (logship.Shipper.Lag): the station log's
+	// point readings the old tick shipper would have sent, past the log
+	// shipper's send cursor, and the age of the oldest in ms. Zero and zero is
+	// caught up. Before Core's first answer this run the error says so. A
+	// shipper is a goroutine that can stall with nothing else saying so, and
+	// this page is where it shows.
 	ProductionTicksPending           int64  `json:"production_ticks_pending"`
 	ProductionTicksOldestUnsentAgeMS int64  `json:"production_ticks_oldest_unsent_age_ms"`
 	ProductionTicksError             string `json:"production_ticks_error,omitempty"`
@@ -53,6 +57,12 @@ type statusResponse struct {
 	// Frozen names each loop the freeze alarm reports (a loop inside one turn
 	// past 30 s): the Edge is up but has stopped working. Empty when none.
 	Frozen []string `json:"frozen,omitempty"`
+	// StationLog is the station log's shipper (logship.Status): its state and
+	// words, the Edge's era and head, Core's applied row and how far behind.
+	// "counts are not reaching Core" opens the words of every state that sends
+	// nothing. Absent with no shipper.
+	// PIN: TestStatus_SaysWhetherCountsReachCore
+	StationLog *logship.Status `json:"station_log,omitempty"`
 }
 
 // statusEngine is the narrow interface the /status handler needs.
@@ -81,6 +91,12 @@ type frozenReporter interface {
 	Frozen() []string
 }
 
+// stationLogReporter is the station log shipper's read, asked apart from
+// statusEngine as frozenReporter is.
+type stationLogReporter interface {
+	StationLogStatus() (logship.Status, bool)
+}
+
 func (h *Handlers) apiStatus(w http.ResponseWriter, r *http.Request) {
 	eng, ok := h.orchestration.(statusEngine)
 	if !ok {
@@ -98,6 +114,11 @@ func (h *Handlers) apiStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if f, ok := h.orchestration.(frozenReporter); ok {
 		resp.Frozen = f.Frozen()
+	}
+	if l, ok := h.orchestration.(stationLogReporter); ok {
+		if st, ok := l.StationLogStatus(); ok {
+			resp.StationLog = &st
+		}
 	}
 	if depth, err := eng.CountPendingOutbox(); err != nil {
 		resp.OutboxDepthError = err.Error()

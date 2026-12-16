@@ -131,13 +131,20 @@ func (r *kanbanCostRig) parksNamedAtK(t *testing.T, o *orders.Order) {
 // fullK stands a big on every free child of K: no slot left for any cart.
 func (r *kanbanCostRig) fullK(t *testing.T) {
 	t.Helper()
-	kids, err := r.db.ListChildNodes(r.k.ID)
-	testutil.MustNoErr(t, err, "K's children")
+	r.fill(t, r.k, "KD-FILL")
+}
+
+// fill stands a big on every free child of g, each labelled from label: no slot of
+// g left for any cart, whatever g is short of.
+func (r *kanbanCostRig) fill(t *testing.T, g *nodes.Node, label string) {
+	t.Helper()
+	kids, err := r.db.ListChildNodes(g.ID)
+	testutil.MustNoErr(t, err, g.Name+"'s children")
 	for i, c := range kids {
 		if n, err := r.db.CountBinsByNode(c.ID); err != nil {
 			t.Fatal(err)
 		} else if n == 0 {
-			landAt(t, r.db, r.big, c.ID, fmt.Sprintf("KD-FILL-%d", i))
+			landAt(t, r.db, r.big, c.ID, fmt.Sprintf("%s-%d", label, i))
 		}
 	}
 }

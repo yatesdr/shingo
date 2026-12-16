@@ -87,10 +87,10 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 	}
 	manifestJSON, _ := json.Marshal(manifest)
 
-	// Absence is the question, not zero: a missing uop_count is the standard
-	// pack, a declared one (zero included) is written as given, and an unknown
-	// payload is refused, not loaded at 0 (BinManifestService.LoadAtLine). A
-	// REPLACE is the same LOAD onto a carrier whose old tote left, in one
+	// A missing uop_count is the standard pack, refused in a partial home and
+	// for a part with none; a declared one is written as given, a 0 or a
+	// negative refused; an unknown payload is refused (BinManifestService.LoadAtLine).
+	// A REPLACE is the same LOAD onto a carrier whose old tote left, in one
 	// transaction with its clear and departure (ReplaceAndBookDeparture).
 	var (
 		newEpoch int64
@@ -116,7 +116,7 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 			return d.refuseAt(req.NodeName, http.StatusConflict, loaderCarrierRefusal(carrier))
 		case errors.Is(err, service.ErrCountRequired):
 			return d.refuseAt(req.NodeName, http.StatusConflict, err.Error()+" — enter the count on the LOAD")
-		case errors.Is(err, service.ErrNegativeCount):
+		case errors.Is(err, service.ErrLoadOfZero), errors.Is(err, service.ErrNoStandardPack):
 			return d.refuseAt(req.NodeName, http.StatusBadRequest, err.Error())
 		case errors.Is(err, service.ErrUnknownPayload):
 			return d.refuseAt(req.NodeName, http.StatusBadRequest, err.Error())
@@ -204,9 +204,11 @@ func loaderCarrierRefusal(r *service.CarrierRefusedError) string {
 	return fmt.Sprintf("%s may not ride a %s carrier (%s). Nothing was loaded.", r.Payload, r.BinType, allowed)
 }
 
-// binCount is the count's body, for the asking station: its reply carries the
-// fence of that station's own stream (CountResult.FenceFor), the one the
-// count's announcement to it carries.
+// binCount is the count's body, for the asking station: a count that names a
+// row of the station's log stands at that row (BinService.RecordCountAtLogRow),
+// one that names none is made at Core. Its reply carries the fence of that
+// station's own stream (CountResult.FenceFor), the one the count's
+// announcement to it carries: none for a count at its log row.
 func (d *Doors) binCount(station string, req protocol.BinCountRequest) asks.Result {
 	if req.NodeName == "" {
 		return badRequest("node_name is required")
@@ -259,7 +261,11 @@ func (d *Doors) binCount(station string, req protocol.BinCountRequest) asks.Resu
 	if actor == "" {
 		actor = "edge-operator"
 	}
-	res, err := d.engine.BinService().RecordCount(bin, req.ActualUOP, actor)
+	var anchor *service.LogAnchor
+	if req.LogEra != 0 || req.LogID != 0 {
+		anchor = &service.LogAnchor{Station: station, Era: req.LogEra, ID: req.LogID}
+	}
+	res, err := d.engine.BinService().RecordCountAtLogRow(bin, req.ActualUOP, actor, anchor)
 	if err != nil {
 		return d.refuseAt(req.NodeName, http.StatusBadRequest, err.Error())
 	}

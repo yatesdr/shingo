@@ -38,7 +38,7 @@ func runFailedReleaseRetry(t *testing.T, rollback func(m *orders.Manager, uuid, 
 
 	// Unbound slot: the release moved the leg toward dispatch and nothing is
 	// bound at the node yet (the incident's staged-but-unbound window).
-	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, nil), "clear active bin")
+	testutil.MustNoErr(t, seatCart(db, nodeID, nil), "clear active bin")
 
 	node, err := db.GetProcessNode(nodeID)
 	testutil.MustNoErr(t, err, "get node")
@@ -107,7 +107,9 @@ func runFailedReleaseRetry(t *testing.T, rollback func(m *orders.Manager, uuid, 
 // bin unbindable.
 func TestReleaseRetry_ManifestSyncFailed_RebindsOnRetry(t *testing.T) {
 	t.Parallel()
-	runFailedReleaseRetry(t, (*orders.Manager).RollbackForRetry)
+	runFailedReleaseRetry(t, func(m *orders.Manager, uuid, detail string) error {
+		return m.RollbackForRetry("", uuid, detail)
+	})
 }
 
 // TestReleaseRetry_InvalidState_RebindsOnRetry pins the invalid_state rollback

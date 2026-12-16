@@ -327,7 +327,8 @@ func TestHeartbeatAck_TheOwnedMapPerFamily(t *testing.T) {
 
 	// What Core holds of st: one process's report row, a watch list and a cell
 	// catalog, the last two through their handlers.
-	testutil.MustNoErr(t, db.RecordPlantClaimsReport("OWN-P1", st, "claims-d1", time.Now().UTC()), "record a report row")
+	_, err := db.RecordPlantClaimsReport("OWN-P1", st, "claims-d1", nil, time.Now().UTC())
+	testutil.MustNoErr(t, err, "record a report row")
 	svc.HandleBinWatch(feedsPinEnv(st), &protocol.BinWatchList{Digest: "watch-d1", Nodes: []string{"OWN-N1"}})
 	svc.HandleEdgeCells(feedsPinEnv(st), &protocol.CellCatalog{Digest: "cells-d1", Cells: []protocol.CellCatalogEntry{
 		{CellLabel: "OWN-PLC", Processes: []protocol.CellProcessBinding{{ProcessID: 1, StyleID: 1, PLCName: "OWN-PLC", TagName: "T"}}},

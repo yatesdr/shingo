@@ -255,6 +255,8 @@ func TestHeadroom_GatedFreeSlotsDoCount(t *testing.T) {
 	plant := &plantspec.Plant{
 		Zones: []plantspec.Zone{{
 			Name: "Z",
+			// The zone's spot gates both lanes.
+			WaitPoints: []string{"MARK"},
 			Lanes: []plantspec.Lane{
 				// Deep lane, full: a four-blocker dig.
 				{Name: "DEEP", Slots: []plantspec.Slot{
@@ -262,7 +264,7 @@ func TestHeadroom_GatedFreeSlotsDoCount(t *testing.T) {
 					{Name: "S3", Depth: 3}, {Name: "S4", Depth: 4}, {Name: "S5", Depth: 5},
 				}},
 				// Empty but GATED — invisible to that dig.
-				{Name: "GATED", GatePoint: "MARK", Slots: []plantspec.Slot{
+				{Name: "GATED", Slots: []plantspec.Slot{
 					{Name: "G1", Depth: 1}, {Name: "G2", Depth: 2}, {Name: "G3", Depth: 3},
 					{Name: "G4", Depth: 4}, {Name: "G5", Depth: 5},
 				}},
@@ -308,10 +310,30 @@ func TestHeadroom_GatedFreeSlotsDoCount(t *testing.T) {
 	}
 }
 
+// TestHeadroom_AOneLaneZoneIsHeldToNoDig: a zone whose only storage is one lane
+// has nowhere to park a blocker (the lane being dug is never the parking), so
+// Core plans no dig there and the check holds it to none. A second lane, or a
+// position, is parking again, and the deep lane is held to its dig.
+func TestHeadroom_AOneLaneZoneIsHeldToNoDig(t *testing.T) {
+	t.Parallel()
+	lane := plantspec.Lane{Name: "L1", Slots: []plantspec.Slot{
+		{Name: "S1", Depth: 1}, {Name: "S2", Depth: 2}, {Name: "S3", Depth: 3}, {Name: "S4", Depth: 4},
+	}}
+	full := []plantspec.Bin{{Name: "b1", Slot: "S1"}, {Name: "b2", Slot: "S2"}, {Name: "b3", Slot: "S3"}, {Name: "b4", Slot: "S4"}}
+	one := &plantspec.Plant{Zones: []plantspec.Zone{{Name: "K", WaitPoints: []string{"MARK"}, Lanes: []plantspec.Lane{lane}}}, Bins: full}
+	if !reportHeadroom(computeHeadroom(one)) {
+		t.Error("a full one-lane zone failed its headroom: nothing digs there, so nothing needs parking")
+	}
+	withPos := &plantspec.Plant{Zones: []plantspec.Zone{{Name: "K", WaitPoints: []string{"MARK"},
+		Lanes: []plantspec.Lane{lane}, Positions: []plantspec.Slot{{Name: "P1", Depth: 1}}}}, Bins: full}
+	if z := computeHeadroom(withPos)[0]; z.oneLane || z.deepestDig != 3 || reportHeadroom([]zoneHeadroom{z}) {
+		t.Errorf("one lane beside a position = %+v: want held to a 3-blocker dig with 1 free, and failed", z)
+	}
+}
+
 // TestFlatPositionsAreCountedAsSlots: a zone that holds its slots directly,
-// with no lane between, counts its slots and its seeded carriers. The
-// save-time rules refuse a kanban with lanes, so this is the only shape a
-// kanban has.
+// with no lane between, counts its slots and its seeded carriers, the shape
+// most kanbans have (a lane kanban: TestFamilies_AKanbanInALaneCountsTheLanesSlots).
 //
 // Scar: the tool walked lanes only, and on the demo plant SYN_PRESS_EMPTIES,
 // eight positions with six seeded, read as a zone with no capacity holding

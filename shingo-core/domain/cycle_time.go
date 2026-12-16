@@ -8,16 +8,18 @@ import (
 	"shingo/protocol"
 )
 
-// Cycle time from the truth path: bin_uop_ledger's bin_uop_delta rows, written
-// where uop.InventoryDeltaService.ApplyBinUOPDelta moves bins.uop_remaining and
-// read by audit.ListCycleEvents (cell_part_events has no payload column, so it
-// cannot attribute a cycle to a part). Everything here is a pure function of
-// the events and the caller's parameters, tested without Postgres. A cycle is
-// one gap between consecutive ticks of one key; an unpartitioned stream's
-// median reads the Edge's flush cadence (protocol.InventoryDeltaFlushWindow).
+// Cycle time from the strokes that moved a cart's count, read by
+// audit.ListCycleEvents (stationlog.DrawsSQL): the deltas Core's deleted
+// delta applier applied before a station's log, and the log's draws Core
+// placed on a cart (a reading names no part, so it cannot attribute a cycle to
+// a part). Everything here is a pure
+// function of the events and the caller's parameters, tested without
+// Postgres. A cycle is one gap between consecutive ticks of one key; an
+// unpartitioned stream's median reads the Edge's flush cadence
+// (protocol.InventoryDeltaFlushWindow).
 //
-// There is no dedup pass: a replayed delta writes no row (PIN:
-// TestRunningNet_DuplicateIsANoOp), so a pass would discard real events.
+// There is no dedup pass: a repeated log page writes no row (PIN:
+// TestApplyPage_ARepeatedPageIsANoOp), so a pass would discard real events.
 
 // ── The grain ────────────────────────────────────────────────────────────────
 

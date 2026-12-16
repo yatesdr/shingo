@@ -82,6 +82,26 @@
       "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
+      "release_offers": {
+        "1": {
+          "header": "steady",
+          "pull": true,
+          "count": false,
+          "buttons": [
+            "release_empty"
+          ],
+          "asks": true
+        },
+        "pair": {
+          "header": "steady",
+          "pull": true,
+          "count": false,
+          "buttons": [
+            "release_empty"
+          ],
+          "asks": true
+        }
+      },
       "last_release_error": "Manifest sync failed at Core: bin 42 is claimed by another order",
       "orders": [
         {

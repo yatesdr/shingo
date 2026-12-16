@@ -239,6 +239,24 @@ func TestComputeSwapReady_OneStagedOneTerminal(t *testing.T) {
 	}
 }
 
+// TestComputeSwapReady_ASkippedEvacOffersNoRelease pins a stall as it
+// behaves: Core skipped the pair's evac (no_source_bin: Core held no cart at
+// the line, as after a retire whose word the Edge lost) and kept the supply
+// alive, a skipped evac being a moot skip, not a death
+// (Dispatcher.HandleSwapPeerTerminal). The supply parks staged, but the evac
+// is the gate, and a skipped evac reads false: no RELEASE is offered, and the
+// line waits until a person cancels.
+func TestComputeSwapReady_ASkippedEvacOffersNoRelease(t *testing.T) {
+	t.Parallel()
+	db, claim, runtime, aID, bID := seedSwapReadyFixture(t)
+	testutil.MustNoErr(t, db.UpdateOrderStatus(aID, "staged"), "the supply (A, ActiveOrderID) parks")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(bID, "skipped"), "Core skips the evac (B, StagedOrderID)")
+	if ComputeSwapReady(db, claim, runtime, nil) {
+		t.Errorf("a staged supply beside a skipped evac reads swap_ready true; the pin records false, a line " +
+			"stalled with no RELEASE: if the pair's RELEASE is now offered on purpose, move this pin with the fix")
+	}
+}
+
 func TestComputeSwapReady_NonTwoRobotClaim(t *testing.T) {
 	t.Parallel()
 	db, claim, runtime, aID, bID := seedSwapReadyFixture(t)

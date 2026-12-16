@@ -37,16 +37,3 @@
   3  GET /api/processes/1/counting-slots
   4  GET /api/processes/1/catid-health
 -- sheet closed
-
-## Charge: its preview, then the sheet's Charge
-  1  POST /api/catid-holds/41/charge?mode=preview
-  2  POST /api/catid-holds/41/charge?mode=charge
-       {}
-  3  GET /api/processes/1/catid-health
--- sheet closed
-
-## Write off, then the sheet's Write off
-  1  POST /api/catid-holds/41/write-off
-       {}
-  2  GET /api/processes/1/catid-health
--- sheet closed

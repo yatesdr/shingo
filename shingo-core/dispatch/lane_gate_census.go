@@ -6,26 +6,23 @@ import (
 	"strings"
 
 	"shingocore/store"
+	"shingocore/store/nodes"
 )
 
 // lane_gate_census.go logs one line per group saying whether the gate is
 // configured, and whether it is configured wrong. The write doors (the seeder,
-// the UI save) refuse a duplicate point where a person types it, and the read
-// path refuses nothing (a refusal there strands robots), so the census is where
-// bad config shows:
+// the group pop-up's layout save) refuse a duplicate point where it is set,
+// and the read path refuses nothing (a refusal there strands robots), so the
+// census is where bad config shows:
 //
 //	the enablement checklist   which groups are gated, with how many spots
 //	the duplicate report       a point shared between two groups, named on both
-//	the config smell           lanes still carrying their own legacy override
 
 // GateCensusLine is one group's gate configuration as the census sees it.
 type GateCensusLine struct {
 	Group      string
 	Lanes      int
 	WaitPoints []string
-	// Overrides is how many of this group's lanes still carry their own
-	// lane_gate_point. Non-zero means the group is part-migrated.
-	Overrides int
 	// DuplicatedWith names the other groups this group shares a point with, and
 	// which point. Empty is the healthy case.
 	DuplicatedWith []string
@@ -38,10 +35,7 @@ func (l GateCensusLine) String() string {
 	if len(l.WaitPoints) > 0 {
 		state = fmt.Sprintf("%d wait point(s): %s", len(l.WaitPoints), strings.Join(l.WaitPoints, " "))
 	}
-	out := fmt.Sprintf("group %s: %d lane(s), %s, %d lane override(s)", l.Group, l.Lanes, state, l.Overrides)
-	if l.Overrides > 0 {
-		out += " [PART-MIGRATED — an override is a set-of-one and disables the group's widening for that lane]"
-	}
+	out := fmt.Sprintf("group %s: %d lane(s), %s", l.Group, l.Lanes, state)
 	if len(l.DuplicatedWith) > 0 {
 		out += " [DUPLICATE: " + strings.Join(l.DuplicatedWith, "; ") +
 			" — a wait point is a physical place beside ONE block of lanes; a robot standing at" +
@@ -56,15 +50,13 @@ func CensusGateConfig(db *store.DB) ([]GateCensusLine, error) {
 	rows, err := db.DB.Query(`
 		SELECT g.name                                       AS grp,
 		       COUNT(l.id)                                  AS lanes,
-		       COALESCE(MAX(gp.value), '')                  AS group_points,
-		       COUNT(lp.value) FILTER (WHERE lp.value <> '') AS overrides
+		       COALESCE(MAX(gp.value), '')                  AS group_points
 		FROM nodes g
 		JOIN nodes l ON l.parent_id = g.id
 		            AND l.node_type_id = (SELECT id FROM node_types WHERE code = 'LANE')
 		LEFT JOIN node_properties gp ON gp.node_id = g.id AND gp.key = $1
-		LEFT JOIN node_properties lp ON lp.node_id = l.id AND lp.key = $2
 		GROUP BY g.name
-		ORDER BY g.name`, PropGroupWaitPoints, PropLaneGatePoint)
+		ORDER BY g.name`, PropGroupWaitPoints)
 	if err != nil {
 		return nil, fmt.Errorf("census gate config: %w", err)
 	}
@@ -74,7 +66,7 @@ func CensusGateConfig(db *store.DB) ([]GateCensusLine, error) {
 	for rows.Next() {
 		var l GateCensusLine
 		var raw string
-		if err := rows.Scan(&l.Group, &l.Lanes, &raw, &l.Overrides); err != nil {
+		if err := rows.Scan(&l.Group, &l.Lanes, &raw); err != nil {
 			return nil, fmt.Errorf("census gate config: scan: %w", err)
 		}
 		l.WaitPoints = ParseWaitPoints(raw)
@@ -117,7 +109,8 @@ func annotateDuplicatePoints(lines []GateCensusLine) {
 }
 
 // DuplicateWaitPointsAcrossGroups reports the points `candidate` would steal
-// from another group, for the two WRITE doors — the seeder and the UI save.
+// from another group, for the seeder (cmd/seeddev); the group pop-up's layout
+// save asks nodes.WaitPointsTaken inside its own transaction.
 //
 // excludeGroupID is the group being written, so re-saving a group's own points
 // is not a conflict with itself.
@@ -126,45 +119,5 @@ func annotateDuplicatePoints(lines []GateCensusLine) {
 // person nothing they can act on, and the second name is the whole of what they
 // need to go and look at.
 func DuplicateWaitPointsAcrossGroups(db *store.DB, excludeGroupID int64, candidate []string) ([]string, error) {
-	if len(candidate) == 0 {
-		return nil, nil
-	}
-	rows, err := db.DB.Query(`
-		SELECT g.name, p.value
-		FROM node_properties p
-		JOIN nodes g ON g.id = p.node_id
-		WHERE p.key = $1 AND p.node_id <> $2`, PropGroupWaitPoints, excludeGroupID)
-	if err != nil {
-		return nil, fmt.Errorf("duplicate wait points: %w", err)
-	}
-	defer rows.Close()
-
-	owner := map[string]string{}
-	for rows.Next() {
-		var group, raw string
-		if err := rows.Scan(&group, &raw); err != nil {
-			return nil, fmt.Errorf("duplicate wait points: scan: %w", err)
-		}
-		for _, p := range ParseWaitPoints(raw) {
-			owner[p] = group
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("duplicate wait points: %w", err)
-	}
-
-	var conflicts []string
-	for _, p := range candidate {
-		if g, taken := owner[p]; taken {
-			conflicts = append(conflicts, fmt.Sprintf("%q already belongs to group %s", p, g))
-		}
-	}
-	return conflicts, nil
-}
-
-// DuplicateWaitPoints is DuplicateWaitPointsAcrossGroups for a caller that holds
-// a Dispatcher rather than a store — the UI save door. The package function
-// stays for the seeder, which runs before any dispatcher exists.
-func (d *Dispatcher) DuplicateWaitPoints(groupID int64, candidate []string) ([]string, error) {
-	return DuplicateWaitPointsAcrossGroups(d.db, groupID, candidate)
+	return nodes.WaitPointsTaken(db.DB, excludeGroupID, candidate)
 }

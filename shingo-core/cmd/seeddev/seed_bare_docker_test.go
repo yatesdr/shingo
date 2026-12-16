@@ -99,6 +99,38 @@ func TestSeedCore_RefusesAnIllegalLoaderSettingsFixture(t *testing.T) {
 	}
 }
 
+// TestSeedCore_NoBinStartsFromACountDeclaredAtNoStation: Core's claims mirror
+// is empty while the seeder runs, so a declaration then names no station, and
+// a seat's draws on the bin, told no stamp, carry a stay no such declaration
+// precedes: Core would never count them (stationlog's chargeCarts), and the
+// line would stall at its first swap.
+func TestSeedCore_NoBinStartsFromACountDeclaredAtNoStation(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	plant := loadSeedFixture(t)
+	testutil.MustNoErr(t, seedCore(db, plant, map[string]int64{}), "seedCore")
+	label := map[int64]string{}
+	var ids []int64
+	for _, b := range plant.Bins {
+		bin, err := db.GetBinByLabel(b.Name)
+		testutil.MustNoErr(t, err, "read seeded bin "+b.Name)
+		label[bin.ID] = b.Name
+		ids = append(ids, bin.ID)
+	}
+	if len(ids) == 0 {
+		t.Fatal("the fixture seeds no bin, so this checks nothing: give testdata/seed-fixture.yaml a bin")
+	}
+	folds, err := db.LoopFolds(ids)
+	testutil.MustNoErr(t, err, "fold the seeded bins")
+	for _, id := range ids {
+		if f := folds[id]; f.Declared && f.From.Station == "" {
+			t.Errorf("bin %s starts from %d (op %s) declared at no station in stay %d: its seat's draws never "+
+				"count at Core; seed it with no declaration, as a bin made before v216 has, or anchor the "+
+				"declaration at the station that claims its node", label[id], f.From.Count, f.From.Op, f.From.Stamp)
+		}
+	}
+}
+
 // TestSeedCore_EnrollsEveryEdgeThePlantNames: a plant whose processes run on two
 // Edges seeds one Core both register against, each enrolled and named.
 func TestSeedCore_EnrollsEveryEdgeThePlantNames(t *testing.T) {

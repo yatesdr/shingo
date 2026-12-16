@@ -8,6 +8,8 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
+	"shingoedge/store/lineside"
+	"shingoedge/store/stationlog"
 	"shingoedge/uop"
 )
 
@@ -171,10 +173,10 @@ func TestReportLinesideLevels_NoSeatsStillSendsAnEmptyReport(t *testing.T) {
 }
 
 // WHAT ONE 60 s REPORT COSTS THE PI. PIN of the statement count: the report
-// is the level SELECT and one snapshot enqueue, each count stated as of its
-// flushed seq without flushing (the real accumulator, with counts pending, is
+// is the level SELECT and one snapshot enqueue, each count stated at the log
+// head without flushing (the real accumulator, with a pile level pending, is
 // pinned at the same 3 by
-// TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing). The message
+// TestReportLinesideLevels_CountIsAtTheLogHeadWithoutFlushing). The message
 // size is logged, not pinned.
 func TestReportLinesideLevels_StatementsPerReport(t *testing.T) {
 	t.Parallel()
@@ -243,10 +245,10 @@ func TestReportLinesideLevels_RowNamesItsCarrierAndFlushedSeq(t *testing.T) {
 		epoch int64
 		n     int
 	}{{"15", 2, 3}, {"15", 1, 9}, {"16", 2, 5}} {
-		for i := 0; i < s.n; i++ {
-			_, _, err := db.AllocateInventoryDeltaSeq(protocol.InvDeltaScopeBin, s.key, s.epoch, 0)
-			testutil.MustNoErr(t, err, "allocate seq")
-		}
+		// Each scope as the delta stream left it: n windows allocated.
+		_, err := db.Exec(`INSERT INTO inventory_delta_seq (scope_kind, scope_key, epoch, next_seq, net, updated_at)
+			VALUES (?, ?, ?, ?, 0, datetime('now'))`, protocol.InvDeltaScopeBin, s.key, s.epoch, s.n)
+		testutil.MustNoErr(t, err, "a scope's seq")
 	}
 
 	eng.reportLinesideLevels()
@@ -262,15 +264,15 @@ func TestReportLinesideLevels_RowNamesItsCarrierAndFlushedSeq(t *testing.T) {
 	}
 }
 
-// THE COUNT IS STATED AS OF FLUSHEDSEQ, AND NOTHING IS FLUSHED TO GET IT. A
+// THE COUNT IS STATED AT THE LOG HEAD, AND NOTHING IS FLUSHED TO GET IT. A
 // carrier bound at 7032 takes a 5-part tick: the runtime row reads 7027 at
-// once, the accumulator holds -5 for the next flush, and nothing has been
-// allocated. The report says 7032 at flushed seq 0 (what Core holds once it has
-// applied everything up to that seq) and issues no statement and no message
-// beyond its own. A pile drained by 3 on the same tick reports the level last
-// sent for it (20, sent at boot) the same way. A reporter that flushed first
-// would cost 7 statements and two delta messages, and say 7027 / 17 at seq 1.
-func TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing(t *testing.T) {
+// once, and the tick's record holds no bin delta. The report says 7027 (what
+// Core holds once it has applied the log to the head the row names) and issues
+// no statement and no message beyond its own. A pile drained by 3 on the same
+// tick reports the level last sent for it (20, sent at boot), as of the
+// accumulator's flush. A reporter that flushed first would cost more
+// statements and a level message, and say 17.
+func TestReportLinesideLevels_CountIsAtTheLogHeadWithoutFlushing(t *testing.T) {
 	t.Parallel()
 	db, counter := testEngineDBCounting(t)
 	eng := testEngine(t, db)
@@ -289,7 +291,7 @@ func TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing(t *testing.T)
 
 	// One tick, as the tick path does it: the database first, then the record.
 	testutil.MustNoErr(t, db.UpdateProcessNodeUOP(nodeID, 7027), "tick: runtime count")
-	_, err = db.DrainLinesideBucket(nodeID, "PART-A", 3)
+	_, err = lineside.Drain(db.DB, nodeID, "PART-A", 3)
 	testutil.MustNoErr(t, err, "tick: bucket drain")
 	testutil.MustNoErr(t, mut.Consumed(uop.TickEvent{
 		NodeID: nodeID, CoreNodeName: node.CoreNodeName,
@@ -307,7 +309,7 @@ func TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing(t *testing.T)
 	if len(rows) != 1 {
 		t.Fatalf("shipped %d rows, want 1", len(rows))
 	}
-	for key, want := range map[string]string{"bin_uop": "7032", "bucket_qty": "20", "bin_id": "15"} {
+	for key, want := range map[string]string{"bin_uop": "7027", "bucket_qty": "20", "bin_id": "15"} {
 		if got := string(rows[0][key]); got != want {
 			t.Errorf("%s = %s, want %s", key, got, want)
 		}
@@ -324,24 +326,25 @@ func TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing(t *testing.T)
 		}
 	}
 
-	// And once the accumulator flushes, the same seat reports the runtime's
-	// count at the new seq: the pair moves together.
+	// And once the accumulator flushes, the pile reports its new level; the
+	// count, which no flush carries, stays the runtime's, at no seq.
 	mut.Flush()
 	_, err = db.Exec(`DELETE FROM outbox WHERE msg_type = ?`, string(protocol.SubjectLinesideLevelReport))
 	testutil.MustNoErr(t, err, "clear the first report")
 	eng.reportLinesideLevels()
 	rows = reportedRaw(t, db)
-	if len(rows) != 1 || string(rows[0]["bin_uop"]) != "7027" || string(rows[0]["flushed_seq"]) != "1" || string(rows[0]["bucket_qty"]) != "17" {
-		t.Errorf("after the flush: %v, want bin_uop 7027, flushed_seq 1, bucket_qty 17", rows)
+	if len(rows) != 1 || string(rows[0]["bin_uop"]) != "7027" || rows[0]["flushed_seq"] != nil || string(rows[0]["bucket_qty"]) != "17" {
+		t.Errorf("after the flush: %v, want bin_uop 7027, no flushed_seq, bucket_qty 17", rows)
 	}
 }
 
-// TICKS AND REPORTS RACE, AND EVERY REPORT STILL SAYS THE SAME NUMBER. With the
-// accumulator never flushed, Core's count as of FlushedSeq 0 is the bind count
-// however many ticks have landed, so every report taken while ticks run through
-// the production door must say 7032. A report that read the runtime row after a
-// tick's write and the accumulator before its record would say 7031 or less:
-// countMu is what closes that window.
+// TICKS AND REPORTS RACE, AND EVERY REPORT STATES THE COUNT AT ITS HEAD. Each
+// tick through the production door writes the seat's count and its draw row,
+// which records the count after it, in one transaction; a report must state
+// the count the seat's last draw row at or below the head it names records
+// (the bind count, 7032, before any). A report that read the runtime row and
+// the head on either side of a tick's write would state a count from another
+// row: countMu is what closes that window.
 func TestReportLinesideLevels_TicksRacingReportsNeverMoveTheStatedCount(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -373,8 +376,16 @@ func TestReportLinesideLevels_TicksRacingReportsNeverMoveTheStatedCount(t *testi
 		eng.reportLinesideLevels()
 		reports++
 		for _, r := range reportedRaw(t, db) {
-			if got := string(r["bin_uop"]); got != "7032" {
-				t.Fatalf("report %d said bin_uop %s while ticks ran, want 7032 (nothing flushed)", reports, got)
+			var era, id int64
+			testutil.MustNoErr(t, json.Unmarshal(r["log_era"], &era), "the row's log era")
+			testutil.MustNoErr(t, json.Unmarshal(r["log_id"], &id), "the row's log id")
+			want := "7032"
+			testutil.MustNoErr(t, db.QueryRow(`SELECT COALESCE((SELECT json_extract(body, '$.after.count') FROM station_log
+				WHERE kind = 'draw' AND json_extract(body, '$.seat') = ? AND era > 0 AND (era < ? OR (era = ? AND id <= ?))
+				ORDER BY era DESC, id DESC LIMIT 1), 7032)`, nodeID, era, era, id).Scan(&want), "the count at the head")
+			if got := string(r["bin_uop"]); got != want {
+				t.Fatalf("report %d said bin_uop %s at head %d/%d while ticks ran, want %s (the seat's last draw row there)",
+					reports, got, era, id, want)
 			}
 		}
 	}
@@ -387,91 +398,31 @@ func TestReportLinesideLevels_TicksRacingReportsNeverMoveTheStatedCount(t *testi
 	t.Logf("%d reports raced %d ticks", reports, ticks)
 }
 
-// FLUSHES AND TICKS RACE REPORTS, AND EVERY REPORT STATES THE NET AT ITS OWN
-// FLUSHEDSEQ. Each flushed bin_uop_delta carries its seq and the scope's
-// running net; a report at flushed seq s must state the bind count plus the net
-// that seq s carried (the bind count itself at s = 0). A report whose SELECT
-// and pending snapshot straddled a flush would count that flush's window twice
-// or not at all; the flush lock is what keeps the pair together.
-func TestReportLinesideLevels_FlushesRacingReportsStateTheNetAtFlushedSeq(t *testing.T) {
+// TestReportLinesideLevels_StatesTheCountAsOfTheLogHead: each row states its
+// count at the station log's head (log_era, log_id), the row stationlog.Head
+// names as the report reads the counts; the report writes no log row, so the
+// head read after it is the same.
+func TestReportLinesideLevels_StatesTheCountAsOfTheLogHead(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
-	mut := uop.New(db, "stn-test", db, db)
-	eng.SetInventoryDeltaSink(mut)
-	processID, nodeID, _, fromClaimID, _ := seedDirectChangeover(t, db)
-	claim, err := db.GetStyleNodeClaim(fromClaimID)
-	testutil.MustNoErr(t, err, "read claim")
+	_, nodeID, _, fromClaimID, _ := seedDirectChangeover(t, db)
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, binPtr(15), 1, 7032), "bind carrier")
-	// A cart of the claim's part: the ticks draw it.
-	eng.recordLinesideCarrier(nodeID, "ALN_007", domain.KnownCarrier(domain.LinesidePayloadCode(claim.PayloadCode)), domain.CarrierFromDelivery)
+	eng.recordLinesideCarrier(nodeID, "ALN_007", domain.KnownCarrier("PART-A"), domain.CarrierFromDelivery)
+	_, err := db.CaptureLinesideBucket(nodeID, "PART-A", 20)
+	testutil.MustNoErr(t, err, "a pile, whose capture writes a log row")
 
-	const ticks = 200
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 0; i < ticks; i++ {
-			eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: claim.StyleID, Delta: 1})
-			if i%7 == 0 {
-				mut.Flush()
-			}
-		}
-	}()
-	type stated struct{ seq, uop int64 }
-	var seen []stated
-	for running := true; running; {
-		select {
-		case <-done:
-			running = false
-		default:
-		}
-		eng.reportLinesideLevels()
-		for _, r := range reportedRaw(t, db) {
-			var s stated
-			testutil.MustNoErr(t, json.Unmarshal(r["bin_uop"], &s.uop), "bin_uop")
-			if raw, ok := r["flushed_seq"]; ok {
-				testutil.MustNoErr(t, json.Unmarshal(raw, &s.seq), "flushed_seq")
-			}
-			seen = append(seen, s)
-		}
+	eng.reportLinesideLevels()
+	head, err := stationlog.Head(db.DB)
+	testutil.MustNoErr(t, err, "the head")
+	if head.Era < 1 || head.ID < 1 {
+		t.Fatalf("the fixture wrote no live log row: head %+v", head)
 	}
-	mut.Flush()
-
-	// The net each seq carried, from the delta messages themselves.
-	rows, err := db.Query(`SELECT payload FROM outbox WHERE msg_type = ?`, string(protocol.SubjectBinUOPDelta))
-	testutil.MustNoErr(t, err, "read deltas")
-	netAt := map[int64]int64{0: 0}
-	for rows.Next() {
-		var payload []byte
-		testutil.MustNoErr(t, rows.Scan(&payload), "scan delta")
-		var env struct {
-			P struct {
-				Data protocol.BinUOPDelta `json:"data"`
-			} `json:"p"`
-		}
-		testutil.MustNoErr(t, json.Unmarshal(payload, &env), "decode delta")
-		if env.P.Data.Net != nil {
-			netAt[env.P.Data.SequenceID] = *env.P.Data.Net
-		}
+	entries := reportedEntries(t, db)
+	if len(entries) != 1 {
+		t.Fatalf("shipped %d rows, want 1: %+v", len(entries), entries)
 	}
-	testutil.MustNoErr(t, rows.Err(), "delta rows")
-	rows.Close()
-
-	moved := 0
-	for i, s := range seen {
-		net, ok := netAt[s.seq]
-		if !ok {
-			t.Fatalf("report %d names flushed seq %d, which no delta message carries", i, s.seq)
-		}
-		if s.uop != 7032+net {
-			t.Errorf("report %d at flushed seq %d stated %d, want %d (bind 7032 + net %d)", i, s.seq, s.uop, 7032+net, net)
-		}
-		if s.seq > 0 {
-			moved++
-		}
+	if e := entries[0]; e.LogEra != head.Era || e.LogID != head.ID {
+		t.Errorf("the row states its count at (%d, %d), want the log head (%d, %d)", e.LogEra, e.LogID, head.Era, head.ID)
 	}
-	if moved == 0 || len(netAt) < 3 {
-		t.Fatalf("%d reports after a flush, %d seqs flushed — the race was not exercised", moved, len(netAt)-1)
-	}
-	t.Logf("%d reports, %d at a flushed seq, %d seqs", len(seen), moved, len(netAt)-1)
 }

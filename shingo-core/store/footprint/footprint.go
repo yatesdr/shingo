@@ -1,7 +1,8 @@
 // Package footprint computes the Operations Overview's "Plant Footprint"
 // metrics: how much of the floor shingo manages and the daily load and unload
-// rhythm. It reads across edge_registry, bins, cell_part_events and
-// bin_uop_ledger, so it is its own package rather than one aggregate's.
+// rhythm. It reads across edge_registry, bins, Core's copy of the stations'
+// logs (station_log) and bin_uop_ledger, so it is its own package rather than
+// one aggregate's.
 package footprint
 
 import (
@@ -11,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"shingo/protocol"
 	"shingocore/store/internal/helpers"
+	"shingocore/store/stationlog"
 )
 
 // Footprint is the plant-footprint summary. Counts are plant-wide totals;
@@ -24,8 +27,8 @@ type Footprint struct {
 	// (e.g. "edge1.line1"), not physical cells, so the overview labels it
 	// "Lines".
 	CellsManaged int64 `json:"cells_managed"`
-	// ProcessesManaged counts distinct (station, process) pairs in
-	// cell_part_events.
+	// ProcessesManaged counts distinct (station, process) pairs among the
+	// ticks in Core's copy of the stations' logs.
 	ProcessesManaged int64 `json:"processes_managed"`
 	BinsManaged      int64 `json:"bins_managed"` // total — the headline
 	// BinsFull counts bins holding stock (helpers.StockSQL: uop_remaining > 0);
@@ -69,8 +72,13 @@ func Get(db *sql.DB, loc *time.Location, loadedOp string, unloadedOps []string) 
 	if err := db.QueryRow(`SELECT COUNT(*) FROM edge_registry`).Scan(&fp.CellsManaged); err != nil {
 		return nil, err
 	}
-	// Distinct producing processes across lines, best-effort.
-	_ = db.QueryRow(`SELECT COUNT(DISTINCT (station_uid, process_id)) FROM cell_part_events`).Scan(&fp.ProcessesManaged)
+	// Distinct producing processes across lines, best-effort: the readings
+	// in Core's copy of each station's log that count (stationlog.CountsSQL)
+	// and are ticks (helpers.StationLogTickSQL).
+	// PIN: TestFootprint_ProcessesManagedOverFixture
+	_ = db.QueryRow(`SELECT COUNT(DISTINCT (s.station_uid, (s.body->>'process')::bigint)) FROM station_log s
+		WHERE s.kind = '` + protocol.LogKindReading + `' AND ` + stationlog.CountsSQL("s") +
+		` AND ` + helpers.StationLogTickSQL("s")).Scan(&fp.ProcessesManaged)
 	// Full = a bin currently holding stock (helpers.StockSQL); empty = the rest.
 	if err := db.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (WHERE `+helpers.StockSQL("b")+`) FROM bins b`).
 		Scan(&fp.BinsManaged, &fp.BinsFull); err != nil {

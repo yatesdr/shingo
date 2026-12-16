@@ -1,0 +1,259 @@
+# The closed doors: test-only writers the repo is leaving, each with the test
+# files that still call it and how many times. Read by the repolint rule
+# closed-doors (shared/scripts/repolint/doors.go), which fails a product call
+# of one, a call from a file not listed here, a count that is not exact, and a
+# caller line new since the list's base or a count above it: the list only
+# shrinks.
+#
+# A closed door writes a state through no door the product uses, so a test
+# built on it can start from a state no plant has. New tests build the state
+# through the doors (the seat fixtures seatBind, seatClaimCount, seatCount,
+# seatCart and seatHold in shingo-edge/engine/carrier_handoff_pins_test.go;
+# Core's BinService.Lift and ApplyMultiBinArrival). A door leaves the list when
+# its last caller line does, in the change that deletes it.
+#
+# closed <dir> <T.Method | Func> <why it is closed>
+# caller <dir> <T.Method | Func> <test file> <references>
+
+closed shingo-edge/store DB.SetProcessNodeRuntime the seat's claim and count, written over any row; no product caller
+closed shingo-edge/store DB.SetProcessNodeRuntimeWithBin the seat's claim, cart and count, written over any row; no product caller
+closed shingo-edge/store DB.SetProcessNodeActiveBinID the seat's cart, its count kept, written over any row; no product caller
+closed shingo-edge/store DB.UpdateProcessNodeUOP the seat's count, whatever cart is bound; no product caller
+closed shingo-edge/store DB.AddPendingUOPDelta the seat's hold, with no part and the seat unread; no product caller
+closed shingo-edge/store/processes SetRuntime the statement under DB.SetProcessNodeRuntime
+closed shingo-edge/store/processes SetRuntimeWithBin the statement under DB.SetProcessNodeRuntimeWithBin
+closed shingo-edge/store/processes SetActiveBinID the statement under DB.SetProcessNodeActiveBinID
+closed shingo-edge/store/processes UpdateRuntimeUOP the statement under DB.UpdateProcessNodeUOP
+closed shingo-edge/store/processes AddPendingUOPDelta the statement under DB.AddPendingUOPDelta
+closed shingo-core/service BinService.ApplyArrival an arrival outside the completion's (ApplyMultiBinArrival); no product caller
+closed shingo-core/service BinService.MoveToTransit a lift with no pickup notice (Lift takes one); no product caller
+closed shingo-core/store DB.MoveBinToTransit a bin to _TRANSIT by a raw update, no lift and no word; no product caller
+closed shingo-core/store DB.MoveBinClearingStaging a move with no guard and no word to the seat it leaves; no product caller
+closed shingo-core/store/bins MoveToTransit the statement under DB.MoveBinToTransit
+closed shingo-core/store/bins MoveAndClearStaging the statement under DB.MoveBinClearingStaging
+
+# shingo-edge/store DB.SetProcessNodeRuntime: 72 file(s), 131 reference(s).
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/cancel_return_swap_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/catid_4x2_cell_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/changeover_release_complex_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/changeover_release_multi_node_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/changeover_start_lift_only_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/floor_new_part_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/keep_staged_cell_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/keep_staged_recovery_test.go 3
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/keep_staged_wrong_spare_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/keep_staged_wrong_type_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/line_inbound_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/press_index_pair_liveness_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/press_matrix_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/produce_partials_pin_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/send_back_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/sequential_line_test.go 5
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/swap_ingest_and_epoch_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/two_robot_home_test.go 4
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/two_robot_release_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/uop_ratio_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/cmd/shingoedge/running_cost_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/carrier_handoff_pins_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/changeover_flow_test.go 5
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/changeover_pointer_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/changeover_test.go 6
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/choreography_budget_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/consumption_fixture_test.go 5
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/handler_bin_picked_up_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/kanban_pins_changeover_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/keep_staged_changeover_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/keep_staged_one_owner_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/keep_staged_request_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/leg_departure_guard_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/operator_changeover_release_wait_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/operator_release_capture_test.go 3
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/operator_release_test.go 8
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/operator_release_uop_test.go 4
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/operator_switch_drop_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/operator_switch_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/press_index_diff_bintype_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/produce_empty_line_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/produce_partials_edge_pin_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/produce_prime_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/produce_release_ingest_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/produce_release_placed_bin_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/produce_swap_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/release_gate_ordering_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/release_gate_through_produce_door_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/release_pins_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/request_buttons_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/request_census_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/request_empty_prime_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/ruling55_characterisation_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/send_back_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/sequential_pair_requests_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/sim_changeover_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/single_robot_one_swap_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/station_view_loader_golden_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/station_view_loader_pins_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/swap_disposition_routing_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/u1_payload_source_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/u1_trigger_composition_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/uop_regression_test.go 3
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/wiring_concurrent_tick_test.go 3
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/wiring_counter_delta_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/wiring_release_test.go 5
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/wiring_test.go 3
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/service/station_serves_test.go 4
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/store/lineside_levels_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/store/station_views_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/store/store_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/www/toast_shots_test.go 1
+
+# shingo-edge/store DB.SetProcessNodeRuntimeWithBin: 39 file(s), 87 reference(s).
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/cmd/shingoedge/sim_enabled_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/ab_pair_fallthrough_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/aim_claim_outbound_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/bin_ownership_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/carrier_handoff_pins_test.go 7
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/catid_attribute_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/catid_engine_clock_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/catid_force_held_leg_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/catid_holds_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/changeover_cancel_reconcile_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/changeover_drain_state_test.go 5
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/changeover_pointer_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/changeover_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/consume_downgrade_race_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/count_fence_pins_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/counted_at_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/demand_level_sweep_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/handler_bin_picked_up_test.go 6
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/handler_bin_picked_up_uop_zero_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/handler_uop_adjustment_test.go 5
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/line_counter_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/lineside_bucket_pins_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/lineside_flip_seats_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/lineside_payload_test.go 3
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/plc_truth_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/produce_hold_limit_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/release_precondition_test.go 3
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/ruling55_characterisation_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/runtime_uop_binding_test.go 7
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/sequential_release_flip_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/sim_operator_release_when_done_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/tick_walk_golden_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/walk_exact_style_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/wiring_concurrent_tick_test.go 5
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/wiring_counter_delta_holdreplay_test.go 5
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/wiring_counter_delta_test.go 1
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/engine/wiring_test.go 7
+caller shingo-edge/store DB.SetProcessNodeRuntimeWithBin shingo-edge/store/runtime_last_bin_test.go 1
+
+# shingo-edge/store DB.SetProcessNodeActiveBinID: 32 file(s), 64 reference(s).
+caller shingo-edge/store DB.SetProcessNodeActiveBinID integration/scenarios/changeover_start_lift_only_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID integration/scenarios/press_matrix_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID integration/scenarios/produce_partials_pin_test.go 2
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/bin_ownership_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/carrier_left_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/changeover_already_done_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/changeover_start_lift_only_test.go 3
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/changeover_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/changeover_tooling_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/consume_downgrade_race_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/handler_bin_picked_up_test.go 2
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/lineside_bucket_pins_test.go 2
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/lineside_payload_test.go 2
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/produce_between_bins_test.go 3
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/produce_finalize_announcement_test.go 4
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/produce_hold_limit_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/produce_line_rebind_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/produce_partials_edge_pin_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/produce_release_ingest_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/produce_release_placed_bin_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/sequential_release_flip_test.go 5
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/single_robot_line_rebind_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/uop_regression_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/uop_stranded_monitor_test.go 3
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/wiring_concurrent_tick_test.go 5
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/wiring_counter_delta_holdreplay_test.go 4
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/wiring_counter_delta_test.go 3
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/wiring_delivered_notbound_test.go 3
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/engine/wiring_staged_unbound_test.go 1
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/store/lineside_levels_test.go 2
+caller shingo-edge/store DB.SetProcessNodeActiveBinID shingo-edge/store/runtime_last_bin_test.go 1
+
+# shingo-edge/store DB.UpdateProcessNodeUOP: 9 file(s), 15 reference(s).
+caller shingo-edge/store DB.UpdateProcessNodeUOP shingo-edge/engine/handler_uop_adjustment_test.go 5
+caller shingo-edge/store DB.UpdateProcessNodeUOP shingo-edge/engine/lineside_reporter_test.go 1
+caller shingo-edge/store DB.UpdateProcessNodeUOP shingo-edge/engine/produce_hold_limit_test.go 1
+caller shingo-edge/store DB.UpdateProcessNodeUOP shingo-edge/engine/release_pins_test.go 1
+caller shingo-edge/store DB.UpdateProcessNodeUOP shingo-edge/engine/sequential_release_flip_test.go 2
+caller shingo-edge/store DB.UpdateProcessNodeUOP shingo-edge/engine/single_robot_line_rebind_test.go 1
+caller shingo-edge/store DB.UpdateProcessNodeUOP shingo-edge/engine/wiring_counter_delta_holdreplay_test.go 2
+caller shingo-edge/store DB.UpdateProcessNodeUOP shingo-edge/service/release_render_test.go 1
+caller shingo-edge/store DB.UpdateProcessNodeUOP shingo-edge/store/store_test.go 1
+
+# shingo-edge/store DB.AddPendingUOPDelta: 1 file(s), 1 reference(s).
+caller shingo-edge/store DB.AddPendingUOPDelta shingo-edge/engine/produce_finalize_announcement_test.go 1
+
+# shingo-edge/store/processes AddPendingUOPDelta: 3 file(s), 7 reference(s).
+caller shingo-edge/store/processes AddPendingUOPDelta shingo-edge/engine/produce_between_bins_test.go 2
+caller shingo-edge/store/processes AddPendingUOPDelta shingo-edge/engine/sequential_release_flip_test.go 3
+caller shingo-edge/store/processes AddPendingUOPDelta shingo-edge/engine/wiring_counter_delta_holdreplay_test.go 2
+
+# shingo-core/service BinService.ApplyArrival: 10 file(s), 36 reference(s).
+caller shingo-core/service BinService.ApplyArrival integration/scenarios/edge_debug_page_test.go 1
+caller shingo-core/service BinService.ApplyArrival integration/scenarios/produce_partials_pin_test.go 1
+caller shingo-core/service BinService.ApplyArrival shingo-core/engine/position_gate_test.go 1
+caller shingo-core/service BinService.ApplyArrival shingo-core/service/bin_service_arrival_test.go 6
+caller shingo-core/service BinService.ApplyArrival shingo-core/service/burial_shadow_docker_test.go 18
+caller shingo-core/service BinService.ApplyArrival shingo-core/service/carrier_landing_pending_docker_test.go 5
+caller shingo-core/service BinService.ApplyArrival shingo-core/service/delivery_release_test.go 1
+caller shingo-core/service BinService.ApplyArrival shingo-core/service/labelled_zero_pin_test.go 1
+caller shingo-core/service BinService.ApplyArrival shingo-core/www/bin_load_legal_paths_docker_test.go 1
+caller shingo-core/service BinService.ApplyArrival shingo-core/www/produce_partials_clear_pin_docker_test.go 1
+
+# shingo-core/service BinService.MoveToTransit: 3 file(s), 12 reference(s).
+caller shingo-core/service BinService.MoveToTransit shingo-core/service/bin_service_transit_test.go 3
+caller shingo-core/service BinService.MoveToTransit shingo-core/service/carrier_landing_pending_docker_test.go 8
+caller shingo-core/service BinService.MoveToTransit shingo-core/service/labelled_zero_pin_test.go 1
+
+# shingo-core/store DB.MoveBinToTransit: 10 file(s), 11 reference(s).
+caller shingo-core/store DB.MoveBinToTransit shingo-core/dispatch/acceptance_dig_docker_test.go 1
+caller shingo-core/store DB.MoveBinToTransit shingo-core/dispatch/cross_flow_race_docker_test.go 1
+caller shingo-core/store DB.MoveBinToTransit shingo-core/dispatch/dig_dwell_docker_test.go 2
+caller shingo-core/store DB.MoveBinToTransit shingo-core/dispatch/dig_dwell_reserved_slot_docker_test.go 1
+caller shingo-core/store DB.MoveBinToTransit shingo-core/dispatch/end_to_end_test.go 1
+caller shingo-core/store DB.MoveBinToTransit shingo-core/dispatch/lane_floor_dig_leg_docker_test.go 1
+caller shingo-core/store DB.MoveBinToTransit shingo-core/dispatch/resolve_lane_lock_docker_test.go 1
+caller shingo-core/store DB.MoveBinToTransit shingo-core/dispatch/run_twice_docker_test.go 1
+caller shingo-core/store DB.MoveBinToTransit shingo-core/engine/cancel_return_docker_test.go 1
+caller shingo-core/store DB.MoveBinToTransit shingo-core/engine/stranded_fixround_docker_test.go 1
+
+# shingo-core/store DB.MoveBinClearingStaging: 25 file(s), 35 reference(s).
+caller shingo-core/store DB.MoveBinClearingStaging integration/scenarios/keep_staged_recovery_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging integration/scenarios/two_claimants_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/cmd/seeddev/kanban_rig_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/bin_lifecycle_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/c2a_gate_rebind_interior_drop_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/c2b_self_burial_pins_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/c2c_group_gate_pins_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/cancel_cascade_lifted_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/compound_concurrency_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/cross_flow_race_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/dig_blocker_claimed_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/dig_dwell_docker_test.go 3
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/dig_lane_held_for_order_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/lane_clear_end_to_end_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/lane_gate_retrieve_docker_test.go 3
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/ranked_take_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/relay_pair_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/runc_contention_docker_test.go 3
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/stacked_wait_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/stale_dig_docker_test.go 3
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/dispatch/store_burst_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/engine/fleet_demote_recovery_docker_test.go 2
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/engine/held_bin_dig_destination_docker_test.go 1
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/engine/scanner_pass_budget_docker_test.go 2
+caller shingo-core/store DB.MoveBinClearingStaging shingo-core/service/bin_service_test.go 1
+
+# shingo-core/store/bins MoveAndClearStaging: 2 file(s), 3 reference(s).
+caller shingo-core/store/bins MoveAndClearStaging shingo-core/store/bins/dead_node_by_hand_docker_test.go 2
+caller shingo-core/store/bins MoveAndClearStaging shingo-core/store/bins/staging_status_docker_test.go 1

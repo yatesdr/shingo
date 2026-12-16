@@ -286,21 +286,6 @@ func httpStatusForCreate(err error) int {
 	}
 }
 
-func (h *Handlers) handleBinRetire(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
-	if err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
-		return
-	}
-
-	if err := h.engine.BinService().Retire(id); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	http.Redirect(w, r, "/bins", http.StatusSeeOther)
-}
-
 // --- Bin action API (single dispatch endpoint) ---
 
 func (h *Handlers) apiBinAction(w http.ResponseWriter, r *http.Request) {
@@ -319,7 +304,8 @@ func (h *Handlers) apiBinAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.executeBinAction(b, req.Action, req.Params); err != nil {
+	note, err := h.binActionAnswered(b, req.Action, req.Params)
+	if err != nil {
 		// A refusal is logged, one line: who, what, which bin, why, so a 400
 		// the person saw once is kept. Not audited: the audit log records
 		// changes, and nothing changed.
@@ -342,7 +328,7 @@ func (h *Handlers) apiBinAction(w http.ResponseWriter, r *http.Request) {
 		h.jsonSuccess(w)
 		return
 	}
-	answer := binActionAnswer{Status: "ok", binView: h.binDetailView(fresh, h.binRowFactsFor(fresh.ID))}
+	answer := binActionAnswer{Status: "ok", Warning: note, binView: h.binDetailView(fresh, h.binRowFactsFor(fresh.ID))}
 	if req.Action == "move" {
 		answer.Warning = h.binMoveWarning(fresh)
 	}
@@ -352,7 +338,8 @@ func (h *Handlers) apiBinAction(w http.ResponseWriter, r *http.Request) {
 // binActionAnswer is apiBinAction's answer: the bare ok plus the bin's
 // history-free detail, flattened, so it reads like GET /api/bins/detail?history=0.
 // Warning is a sentence the page shows beside a done action (a move's carrier
-// check, binMoveWarning); absent when there is none.
+// check, binMoveWarning; a retire's line, retireBin); absent when there is
+// none.
 type binActionAnswer struct {
 	Status  string `json:"status"`
 	Warning string `json:"warning,omitempty"`
@@ -617,10 +604,13 @@ func (h *Handlers) apiBulkBinAction(w http.ResponseWriter, r *http.Request) {
 	// Each result carries its bin's history-free detail, flattened like
 	// apiBinAction's answer, so the page repaints its rows from the answer
 	// instead of reading every bin again. An id with no bin carries none.
+	// Warning is the line the page shows beside a done verb, as
+	// apiBinAction's answer carries it (binActionAnswered).
 	type bulkResult struct {
-		ID    int64  `json:"id"`
-		OK    bool   `json:"ok"`
-		Error string `json:"error,omitempty"`
+		ID      int64  `json:"id"`
+		OK      bool   `json:"ok"`
+		Error   string `json:"error,omitempty"`
+		Warning string `json:"warning,omitempty"`
 		*binView
 	}
 
@@ -641,9 +631,11 @@ func (h *Handlers) apiBulkBinAction(w http.ResponseWriter, r *http.Request) {
 		if b.Locked && req.Action != "unlock" {
 			res = bulkResult{ID: id, Error: fmt.Sprintf("locked by %s", b.LockedBy)}
 		} else {
-			if err := h.executeBinAction(b, req.Action, req.Params); err != nil {
+			note, err := h.binActionAnswered(b, req.Action, req.Params)
+			if err != nil {
 				res = bulkResult{ID: id, Error: err.Error()}
 			}
+			res.Warning = note
 			if fresh, err := svc.GetBin(b.ID); err == nil {
 				b = fresh
 			}

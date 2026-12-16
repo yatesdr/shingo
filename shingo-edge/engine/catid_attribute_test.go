@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/plc"
 	"shingoedge/store/counters"
@@ -72,10 +73,10 @@ func TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart(t *testing.T) {
 	if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != 40 {
 		t.Errorf("B's cart after a run-out stroke past the landing = %d, want 40 (never pre-paid)", got)
 	}
-	n := int64(0)
-	for _, h := range openHolds(t, eng, pid) {
-		if h.ProcessNodeID == nodeID && h.Reason == holdReasonNoCart {
-			n += h.Qty
+	n := 0
+	for _, d := range drawsAt(t, eng.db, nodeID) {
+		if d.Out.Kind == protocol.StrokeNoCart {
+			n += d.Out.Logged
 		}
 	}
 	if n != 4 {
@@ -250,7 +251,7 @@ func TestWalk_TargetTickBeforeTheLiftIsLogged(t *testing.T) {
 	sink := eng.deltaSink().(*fakeDeltaSink)
 	mark := len(sink.binCalls)
 	tickConsume(eng, pid, to, 1)
-	if s := readSeat55(t, eng, pid, nodeID); s.cart != 17 || s.hold != 0 || s.logged != 1 {
+	if s := seatDrawn(t, eng, nodeID); s.cart != 17 || s.hold != 0 || s.logged != 1 {
 		t.Errorf("outgoing cart after a target stroke = %d, hold %d, logged %d; want 17, none, 1 logged",
 			s.cart, s.hold, s.logged)
 	}

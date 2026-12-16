@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shingo-banner-dark.svg"><source srcset="docs/assets/shingo-banner-light.svg"><img alt="Shingo" src="docs/assets/shingo-banner-dark.svg"></picture>
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 Material tracking and automated transport system for manufacturing plants. Shingo manages the flow of bins and materials between warehouse storage and production line stations using autonomous mobile robots. Named from the Japanese 信号 ("signal" / "instruction"), Shingo bridges the robot fleet manager and production processes, coordinating material requests and delivery.
 
@@ -176,6 +176,7 @@ Every doc in `docs/`, `shingo-core/docs/` and `shingo-edge/docs/`, by its first 
 |---|---|
 | [The engine test harness](docs/dev-env/engine-test-harness.md) | `docs/dev-env/engine-test-harness.md` |
 | [The Kanban rig](docs/dev-env/kanban-rig.md) | `docs/dev-env/kanban-rig.md` |
+| [The sim's fault rigs](docs/dev-env/rigs.md) | `docs/dev-env/rigs.md` |
 | [Designing a Sim Plant](docs/dev-env/sim-plant-design.md) | `docs/dev-env/sim-plant-design.md` |
 | [The Shingo Sim (local dev environment)](docs/dev-env/sim.md) | `docs/dev-env/sim.md` |
 | [Test population ledger](docs/testing/population-ledger.md) | `docs/testing/population-ledger.md` |

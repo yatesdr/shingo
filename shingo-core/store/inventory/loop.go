@@ -136,14 +136,16 @@ type LoopBin struct {
 	PayloadCode string
 	UOP         int
 	Confirmed   bool
+	Pack        int // its part's payloads.uop_capacity; 0 = the part states none
 }
 
 // LoopBins returns every bin SystemUOPForPayload would count, for any part.
 // outOfLoop is the sum's own lifecycle predicate, passed in so the two reads
 // cannot disagree about which bins are in the loop.
 func LoopBins(db *sql.DB, outOfLoop string) ([]LoopBin, error) {
-	rows, err := db.Query(`SELECT b.id, b.label, COALESCE(n.name, ''), b.payload_code, b.uop_remaining, b.manifest_confirmed
-		FROM bins b LEFT JOIN nodes n ON n.id = b.node_id
+	rows, err := db.Query(`SELECT b.id, b.label, COALESCE(n.name, ''), b.payload_code, b.uop_remaining, b.manifest_confirmed,
+		COALESCE(p.uop_capacity, 0)
+		FROM bins b LEFT JOIN nodes n ON n.id = b.node_id LEFT JOIN payloads p ON p.code = b.payload_code
 		WHERE COALESCE(b.payload_code, '') <> '' AND b.undeclared_carrier_at IS NULL AND b.` + outOfLoop + `
 		ORDER BY b.payload_code, n.name, b.label`)
 	if err != nil {
@@ -153,7 +155,7 @@ func LoopBins(db *sql.DB, outOfLoop string) ([]LoopBin, error) {
 	var out []LoopBin
 	for rows.Next() {
 		var b LoopBin
-		if err := rows.Scan(&b.ID, &b.Label, &b.Node, &b.PayloadCode, &b.UOP, &b.Confirmed); err != nil {
+		if err := rows.Scan(&b.ID, &b.Label, &b.Node, &b.PayloadCode, &b.UOP, &b.Confirmed, &b.Pack); err != nil {
 			return nil, fmt.Errorf("loop bins: scan: %w", err)
 		}
 		out = append(out, b)
@@ -175,6 +177,9 @@ type LoopClaim struct {
 	// name in edge_registry when it has one, else the station id
 	// process_styles carries. "" when the mirror names no station.
 	Station string
+	// StationUID is that station's id, whose log the Lines table reads for
+	// the seat ("" when the mirror names no station).
+	StationUID string
 }
 
 // loopClaimsSQL is the running styles' claims, in one statement. The line's
@@ -190,7 +195,8 @@ WITH claims AS (
 SELECT c.process_id, c.core_node_name, c.payload_code, c.role, c.reorder_point, c.uop_capacity,
        EXISTS (SELECT 1 FROM bin_loader_homes h JOIN nodes hn ON hn.id = h.position_node_id WHERE hn.name = c.core_node_name),
        COALESCE(NULLIF((SELECT e.display_name FROM edge_registry e WHERE e.station_uid = c.station_uid
-                         ORDER BY e.id LIMIT 1), ''), c.station_uid)
+                         ORDER BY e.id LIMIT 1), ''), c.station_uid),
+       c.station_uid
   FROM claims c
  ORDER BY c.process_id, c.core_node_name, c.payload_code, c.role`
 
@@ -205,7 +211,7 @@ func LoopClaims(db *sql.DB) ([]LoopClaim, error) {
 	for rows.Next() {
 		var c LoopClaim
 		if err := rows.Scan(&c.ProcessID, &c.CoreNodeName, &c.PayloadCode, &c.Role, &c.ReorderPoint, &c.Pack,
-			&c.LoaderMember, &c.Station); err != nil {
+			&c.LoaderMember, &c.Station, &c.StationUID); err != nil {
 			return nil, fmt.Errorf("loop claims: scan: %w", err)
 		}
 		out = append(out, c)

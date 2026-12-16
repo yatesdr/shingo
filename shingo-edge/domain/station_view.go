@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingoedge/release"
 )
 
 // NodeBinState is Core's bin at a node, from its row in the bins table, folded
@@ -53,7 +54,7 @@ type CurtainPoint struct {
 // StationNodeView is the per-node section of an OperatorStationView —
 // pairs the persisted process Node and its RuntimeState with the
 // claim-and-orders context needed for the HMI's node tile, plus the
-// most recent release-error string surfaced as a chip when applicable.
+// release sentence surfaced as a chip when a leg has one.
 type StationNodeView struct {
 	Node    Node          `json:"node"`
 	Runtime *RuntimeState `json:"runtime,omitempty"`
@@ -131,6 +132,11 @@ type StationNodeView struct {
 	// purpose, enabled when Ready (a leg parked at a station wait of it).
 	// Built from the order rows the view already holds.
 	ReleasePurposes []ReleasePurpose `json:"release_purposes,omitempty"`
+	// ReleaseOffers are what the tile's other releases offer, decided by
+	// release.OfferFor from the same rows (service.ReleaseOffers): "pair"
+	// for the pair released as one, and each live leg's order ID for its
+	// own RELEASE. The page renders an offer and decides nothing of it.
+	ReleaseOffers map[string]release.Offer `json:"release_offers,omitempty"`
 	// CurtainOK is the FG light-curtain interlock's render half, read from
 	// the PLC poll cache, never WarLink directly: the button is UX, the gate
 	// at the click is the interlock. Nil (absent) when none of CurtainPoints
@@ -166,12 +172,10 @@ type StationNodeView struct {
 	// run out what they pull), so it never drains or counts. Rendered as chips
 	// labelled "count anomaly at cutover".
 	LinesideStranded []LinesideBucket `json:"lineside_stranded,omitempty"`
-	// LastReleaseError is set when one of the runtime's tracked orders has
-	// been rolled back to StatusStaged after a Core-side release failure
-	// (e.g. manifest_sync_failed). The operator UI surfaces this as a chip
-	// on the node card with the detail string so the operator knows why
-	// their release didn't take and can click release again to retry.
-	// Empty when no recent release error is pending.
+	// LastReleaseError is the release sentence of every live leg at the node
+	// (orders.release_held, joined by service.releaseHeld): a hold's, Core's
+	// rejection's or Core's hand-back's. The operator modal shows it as the
+	// "Release:" chip. Empty when no leg has one.
 	LastReleaseError string `json:"last_release_error,omitempty"`
 	// KeepStagedNote is the keep-staged keeper's sentence for this line: that
 	// it is paused and REQUEST resumes it, or why it cannot keep its spot.
@@ -694,6 +698,10 @@ type stationOrder struct {
 	// release was sent; the order stays staged until Core says its robot moves.
 	// Absent while false.
 	ReleaseSent bool `json:"release_sent,omitempty"`
+	// ReleaseUnsettled: the release went out and Core holds it until the fleet
+	// says whether it took it (Order.ReleaseUnsettled); the tile's pill says
+	// so. Absent while false.
+	ReleaseUnsettled bool `json:"release_unsettled,omitempty"`
 	// CancelSent: this station's cancel of the order is out and Core has not
 	// answered (Order.CancelSent); the order keeps Core's status until Core's
 	// word ends it, and the tile's pill says "Cancel sent". Absent while false.
@@ -716,7 +724,8 @@ func stationOrders(orders []Order) []stationOrder {
 			SourceNode: o.SourceNode, DeliveryNode: o.DeliveryNode, ETA: o.ETA, AutoConfirm: o.AutoConfirm,
 			QueueReason: o.QueueReason, QueueCode: o.QueueCode, SiblingOrderID: o.SiblingOrderID, LaneHeld: o.LaneHeld,
 			Departed: o.Departed, CreatedAt: o.CreatedAt, FaultLine: stationFaultLine(o, now),
-			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, CancelSent: o.CancelSent, CancelRefused: o.CancelRefused,
+			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, ReleaseUnsettled: o.ReleaseUnsettled,
+			CancelSent: o.CancelSent, CancelRefused: o.CancelRefused,
 		}
 	}
 	return out
@@ -784,10 +793,14 @@ func (v StationNodeView) MarshalJSON() ([]byte, error) {
 }
 
 // ReleasePurpose is one decision a node owes: "ready", "tooling_done" or
-// "swap", and whether a leg is parked at a station wait of it.
+// "swap", and whether a leg is parked at a station wait of it. Offer is what
+// the tile's changeover RELEASE of it offers, set only where the tile draws
+// one (service.ReleaseOffers): a ready purpose other than swap, at a node its
+// changeover task changes.
 type ReleasePurpose struct {
-	Purpose string `json:"purpose"`
-	Ready   bool   `json:"ready"`
+	Purpose string         `json:"purpose"`
+	Ready   bool           `json:"ready"`
+	Offer   *release.Offer `json:"offer,omitempty"`
 }
 
 // StationAutoReorderSwitch is the switch on the board: On is false when a

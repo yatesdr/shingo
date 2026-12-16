@@ -18,9 +18,10 @@ import (
 // lock on the lane. It lives in dispatch, not binresolver, because it writes
 // rows. A production dig takes its lane in the parent's hand (digLaneTake).
 // DigOwner, IsLocked and LockedBy ask whether the lane is held exclusively,
-// which a demand's source hold answers yes to; ExcavationOwner asks whether a
-// reshuffle holds it (reservations.IsExcavation). A dig is refused by any
-// other owner's hold, and a single-slot lane takes a row like any other.
+// which an order's shared outbound source hold answers no to; ExcavationOwner
+// asks whether a reshuffle holds it (reservations.IsExcavation). A dig is
+// refused by any other owner's hold, and a single-slot lane takes a row like
+// any other.
 type LaneLock struct {
 	db *sql.DB
 }
@@ -31,10 +32,10 @@ func NewLaneLockWithDB(db *sql.DB) *LaneLock {
 	return &LaneLock{db: db}
 }
 
-// mirrorReservedBy tags the dig mouth rows the lane lock writes. A demand's
-// source hold has the dig mode too, so this tag is what separates an excavation
-// from a source lock (reservations.IsExcavation reads it). Every production dig
-// takes its lane through digLaneTake, so every excavation carries it.
+// mirrorReservedBy tags the dig mouth rows the lane lock writes, the record of
+// which kind of order wrote a dig row (reservations.IsExcavation reads it).
+// Every production dig takes its lane through digLaneTake, so every dig row a
+// door writes carries it.
 const mirrorReservedBy = reservations.ByExcavation
 
 // digLaneTake is a dig's lane, taken in the parent's hand: the dig-mode mouth
@@ -56,10 +57,12 @@ type digLaneTake struct {
 // inTx is the lane step for ownerID's hand; nil for a nil take (a test
 // fixture's compound). The lane is locked before the parent's row and admitted
 // after it (store.CompoundLanes). The aim is the demand's own soft hold one pass
-// early (the row its next pass writes anyway), so the slots the dig empties
-// cannot re-bury the bin (helpers.ComingForBinSQL); a conflict on it is not a
-// refusal of the dig. When fit is not nil the plan-time verdict is re-asked on
-// this transaction (plan.DigStillFits): +1 SELECT per dig start.
+// early (the row its next pass writes anyway): it is the bin the dig row is
+// kept for until that bin leaves the lane (holderComingForABinIn): a soft
+// hold walls nothing from a committed robot (helpers.ComingForBinCommittedSQL).
+// A conflict on it is not a refusal of the dig. When fit is not nil the
+// plan-time verdict is re-asked on this transaction (plan.DigStillFits): +1
+// SELECT per dig start.
 func (t *digLaneTake) inTx(ownerID int64, fit *DigFit) *store.CompoundLanes {
 	if t == nil {
 		return nil
@@ -204,10 +207,10 @@ func (l *LaneLock) DigOwner(laneID int64) (int64, error) {
 }
 
 // ExcavationOwner returns the order whose excavation holds this lane, or 0 when
-// the lane's dig hold is a demand's source lock or there is none. Not a
-// keep-out read: DigOwner answers whether anything may enter, and a source
-// lock excludes as hard as a reshuffle. This names a refusal already decided
-// (admission's cause, the lane-hold classifier). Its read error is returned.
+// none does. Not a keep-out read: DigOwner answers whether anything may enter,
+// and a dig row not tagged as an excavation excludes as hard. This names a hold
+// to a person (digWaitFor's clause, blockerIsWalledByThisDig's verdict). Its
+// read error is returned.
 func (l *LaneLock) ExcavationOwner(laneID int64) (int64, error) {
 	return reservations.ExcavationOwner(l.db, laneID)
 }

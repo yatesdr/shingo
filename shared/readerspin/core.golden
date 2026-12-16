@@ -1,0 +1,872 @@
+# log-begins at 2026-03-04T00:00:00Z
+core/log-begins/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/log-begins/bin/101/count = 16
+core/log-begins/bin/101/generation = 2
+core/log-begins/bin/101/anomaly = none
+core/log-begins/bin/102/place = node=C-B status=available part=PART-1
+core/log-begins/bin/102/count = 35
+core/log-begins/bin/102/generation = 1
+core/log-begins/bin/102/anomaly = none
+core/log-begins/bin/103/place = node=C-A status=available part=PART-1
+core/log-begins/bin/103/count = 10
+core/log-begins/bin/103/generation = 1
+core/log-begins/bin/103/anomaly = none
+core/log-begins/bin/104/place = node=RP-MKT-04 status=available part=PART-1
+core/log-begins/bin/104/count = 40
+core/log-begins/bin/104/generation = 1
+core/log-begins/bin/104/anomaly = none
+core/log-begins/bin/105/place = node=RP-MKT-05 status=available part=PART-1
+core/log-begins/bin/105/count = 40
+core/log-begins/bin/105/generation = 1
+core/log-begins/bin/105/anomaly = none
+core/log-begins/bin/106/place = node=RP-MKT-06 status=available part=PART-1
+core/log-begins/bin/106/count = 40
+core/log-begins/bin/106/generation = 1
+core/log-begins/bin/106/anomaly = none
+core/log-begins/bin/107/place = node=RP-MKT-07 status=available part=PART-1
+core/log-begins/bin/107/count = 40
+core/log-begins/bin/107/generation = 1
+core/log-begins/bin/107/anomaly = none
+core/log-begins/bin/111/place = node=RP-MKT-08 status=available part=PART-2
+core/log-begins/bin/111/count = 40
+core/log-begins/bin/111/generation = 1
+core/log-begins/bin/111/anomaly = none
+core/log-begins/bin/112/place = node=RP-MKT-09 status=available part=PART-2
+core/log-begins/bin/112/count = 40
+core/log-begins/bin/112/generation = 1
+core/log-begins/bin/112/anomaly = none
+core/log-begins/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/log-begins/bin/201/count = 20
+core/log-begins/bin/201/generation = 3
+core/log-begins/bin/201/anomaly = none
+core/log-begins/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/log-begins/bin/202/count = 18
+core/log-begins/bin/202/generation = 3
+core/log-begins/bin/202/anomaly = none
+core/log-begins/bin/203/place = node=P-1 status=available part=PART-P
+core/log-begins/bin/203/count = 4
+core/log-begins/bin/203/generation = 1
+core/log-begins/bin/203/anomaly = none
+core/log-begins/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/log-begins/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/log-begins/threshold/open = 2
+core/log-begins/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":221,"bucket_uop":0,"total_uop":221}]}
+core/log-begins/discrepancies = 0
+core/log-begins/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/log-begins/cycle-time/events = n=24 truncated=false unattributable=0
+core/log-begins/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:9 First:2026-03-03T06:00:05Z Last:2026-03-03T06:09:05Z Median:1m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:9 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/log-begins/cycle-time/edge.rp/PART-P/produce_tick = {Key:{Station:edge.rp Payload:PART-P Direction:produce_tick} Samples:13 First:2026-03-03T06:00:35Z Last:2026-03-03T06:33:05Z Median:1m0s HaveMedian:true Underpowered:false P90:1m0s P99:20m30s HaveTailQuantiles:true Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:p90 and the median are the same value in this window, so this key has no measurable spread — a tail cut derived from it would flag about half of all cycles FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:12 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:1 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/log-begins/rate/C-A/PART-1 = consume=0.000000 produce=0.000000
+core/log-begins/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/log-begins/rate/C-A/PART-2 = consume=0.000000 produce=0.000000
+core/log-begins/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/log-begins/rate/P-1/PART-P = consume=0.000000 produce=0.000000
+core/log-begins/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/log-begins/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/log-begins/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-03T16:00:00Z","until":"2026-03-04T00:00:00Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/log-begins/cells/edge.rp/stops = null
+core/log-begins/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0},"sub_processes":[]}
+core/log-begins/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-03T16:00:00Z","until":"2026-03-04T00:00:00Z","processes":[{"process_id":1,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/log-begins/cells/PLC-RP/stops = null
+core/log-begins/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0},"sub_processes":[{"process_id":2,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0}]}
+# slot-lead at 2026-03-04T07:03:00Z
+core/slot-lead/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/slot-lead/bin/101/count = 16
+core/slot-lead/bin/101/generation = 2
+core/slot-lead/bin/101/anomaly = none
+core/slot-lead/bin/102/place = node=C-B status=available part=PART-1
+core/slot-lead/bin/102/count = 35
+core/slot-lead/bin/102/generation = 1
+core/slot-lead/bin/102/anomaly = none
+core/slot-lead/bin/103/place = node=_TRANSIT status=available part=PART-1
+core/slot-lead/bin/103/count = 10
+core/slot-lead/bin/103/generation = 1
+core/slot-lead/bin/103/anomaly = none
+core/slot-lead/bin/104/place = node=_TRANSIT status=available part=PART-1
+core/slot-lead/bin/104/count = 35
+core/slot-lead/bin/104/generation = 1
+core/slot-lead/bin/104/anomaly = none
+core/slot-lead/bin/105/place = node=C-A status=available part=PART-1
+core/slot-lead/bin/105/count = 35
+core/slot-lead/bin/105/generation = 1
+core/slot-lead/bin/105/anomaly = none
+core/slot-lead/bin/106/place = node=RP-MKT-06 status=available part=PART-1
+core/slot-lead/bin/106/count = 40
+core/slot-lead/bin/106/generation = 1
+core/slot-lead/bin/106/anomaly = none
+core/slot-lead/bin/107/place = node=RP-MKT-07 status=available part=PART-1
+core/slot-lead/bin/107/count = 40
+core/slot-lead/bin/107/generation = 1
+core/slot-lead/bin/107/anomaly = none
+core/slot-lead/bin/111/place = node=RP-MKT-08 status=available part=PART-2
+core/slot-lead/bin/111/count = 40
+core/slot-lead/bin/111/generation = 1
+core/slot-lead/bin/111/anomaly = none
+core/slot-lead/bin/112/place = node=RP-MKT-09 status=available part=PART-2
+core/slot-lead/bin/112/count = 40
+core/slot-lead/bin/112/generation = 1
+core/slot-lead/bin/112/anomaly = none
+core/slot-lead/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/slot-lead/bin/201/count = 20
+core/slot-lead/bin/201/generation = 3
+core/slot-lead/bin/201/anomaly = none
+core/slot-lead/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/slot-lead/bin/202/count = 18
+core/slot-lead/bin/202/generation = 3
+core/slot-lead/bin/202/anomaly = none
+core/slot-lead/bin/203/place = node=P-1 status=available part=PART-P
+core/slot-lead/bin/203/count = 5
+core/slot-lead/bin/203/generation = 1
+core/slot-lead/bin/203/anomaly = none
+core/slot-lead/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/slot-lead/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/slot-lead/threshold/open = 2
+core/slot-lead/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":211,"bucket_uop":0,"total_uop":211}]}
+core/slot-lead/discrepancies = 0
+core/slot-lead/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/slot-lead/cycle-time/events = n=11 truncated=false unattributable=0
+core/slot-lead/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:9 First:2026-03-04T06:11:00Z Last:2026-03-04T06:26:00Z Median:1m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:8 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:1 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/slot-lead/cycle-time/edge.rp/PART-P/produce_tick = {"Key":{"Station":"edge.rp","Payload":"PART-P","Direction":"produce_tick"},"Samples":0,"First":"2026-03-04T06:59:00Z","Last":"2026-03-04T06:59:00Z","Median":0,"HaveMedian":false,"Underpowered":false,"P90":0,"P99":0,"HaveTailQuantiles":false,"Spread":0,"TailCut":0,"TailCount":0,"TailShare":0,"HaveTail":false,"TailReason":"no cycles observed for this key in the window","FlushBound":false,"Bands":null,"HaveBands":false}
+core/slot-lead/rate/C-A/PART-1 = consume=0.000000 produce=0.000000
+core/slot-lead/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/slot-lead/rate/C-A/PART-2 = consume=0.000000 produce=0.000000
+core/slot-lead/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/slot-lead/rate/P-1/PART-P = consume=0.000000 produce=0.000556
+core/slot-lead/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/slot-lead/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/slot-lead/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-03T23:03:00Z","until":"2026-03-04T07:03:00Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/slot-lead/cells/edge.rp/stops = [{"start":"2026-03-04T06:05:00Z","end":"2026-03-04T06:11:00Z","duration_ms":360000,"kind":"micro-stop"},{"start":"2026-03-04T06:15:00Z","end":"2026-03-04T06:22:00Z","duration_ms":420000,"kind":"micro-stop"},{"start":"2026-03-04T06:26:00Z","end":"2026-03-04T06:59:00Z","duration_ms":1980000,"kind":"stopped"}]
+core/slot-lead/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"micro-stop","last_fire":"2026-03-04T06:59:00Z","since_last_ms":240000,"current_cycle_ms":1980000,"target_cycle_ms":60000,"parts_last_hour":14,"stop_active":{"start":"2026-03-04T06:59:00Z","end":"2026-03-04T07:03:00Z","duration_ms":240000,"kind":"micro-stop"}},"sub_processes":[]}
+core/slot-lead/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-03T23:03:00Z","until":"2026-03-04T07:03:00Z","processes":[{"process_id":1,"primary":true,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:01:00Z","edge_snapshot_id":0,"count_value":5061,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:02:00Z","edge_snapshot_id":0,"count_value":5062,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:03:00Z","edge_snapshot_id":0,"count_value":5063,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:04:00Z","edge_snapshot_id":0,"count_value":5064,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:05:00Z","edge_snapshot_id":0,"count_value":5065,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:11:00Z","edge_snapshot_id":0,"count_value":5066,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:12:00Z","edge_snapshot_id":0,"count_value":5067,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:13:00Z","edge_snapshot_id":0,"count_value":5068,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:14:00Z","edge_snapshot_id":0,"count_value":5069,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:15:00Z","edge_snapshot_id":0,"count_value":5070,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:22:00Z","edge_snapshot_id":0,"count_value":5071,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:23:00Z","edge_snapshot_id":0,"count_value":5072,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:24:00Z","edge_snapshot_id":0,"count_value":5073,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:25:00Z","edge_snapshot_id":0,"count_value":5074,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:26:00Z","edge_snapshot_id":0,"count_value":5075,"delta":1,"anomaly":"","process_id":1,"style_id":1}],"metrics":{"parts":15,"run_minutes":467,"stop_count":2,"total_downtime_ms":780000,"mtbf_minutes":233.5,"mttr_minutes":6.5,"longest_stop_ms":420000,"effective_parts_per_hour":1.9271948608137046,"parts_lost":465,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:59:00Z","edge_snapshot_id":0,"count_value":7043,"delta":1,"anomaly":"","process_id":2,"style_id":3}],"metrics":{"parts":1,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0.125,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/slot-lead/cells/PLC-RP/stops = [{"start":"2026-03-04T06:05:00Z","end":"2026-03-04T06:11:00Z","duration_ms":360000,"kind":"micro-stop"},{"start":"2026-03-04T06:15:00Z","end":"2026-03-04T06:22:00Z","duration_ms":420000,"kind":"micro-stop"},{"start":"2026-03-04T06:26:00Z","end":"2026-03-04T06:59:00Z","duration_ms":1980000,"kind":"stopped"}]
+core/slot-lead/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"stopped","last_fire":"2026-03-04T06:26:00Z","since_last_ms":2220000,"current_cycle_ms":60000,"target_cycle_ms":60000,"parts_last_hour":13,"stop_active":{"start":"2026-03-04T06:26:00Z","end":"2026-03-04T07:03:00Z","duration_ms":2220000,"kind":"stopped"}},"sub_processes":[{"process_id":2,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0}]}
+# repoint at 2026-03-04T07:10:00Z
+core/repoint/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/repoint/bin/101/count = 16
+core/repoint/bin/101/generation = 2
+core/repoint/bin/101/anomaly = none
+core/repoint/bin/102/place = node=C-B status=available part=PART-1
+core/repoint/bin/102/count = 35
+core/repoint/bin/102/generation = 1
+core/repoint/bin/102/anomaly = none
+core/repoint/bin/103/place = node=_TRANSIT status=available part=PART-1
+core/repoint/bin/103/count = 10
+core/repoint/bin/103/generation = 1
+core/repoint/bin/103/anomaly = none
+core/repoint/bin/104/place = node=_TRANSIT status=available part=PART-1
+core/repoint/bin/104/count = 35
+core/repoint/bin/104/generation = 1
+core/repoint/bin/104/anomaly = none
+core/repoint/bin/105/place = node=C-A status=available part=PART-1
+core/repoint/bin/105/count = 35
+core/repoint/bin/105/generation = 1
+core/repoint/bin/105/anomaly = none
+core/repoint/bin/106/place = node=RP-MKT-06 status=available part=PART-1
+core/repoint/bin/106/count = 40
+core/repoint/bin/106/generation = 1
+core/repoint/bin/106/anomaly = none
+core/repoint/bin/107/place = node=RP-MKT-07 status=available part=PART-1
+core/repoint/bin/107/count = 40
+core/repoint/bin/107/generation = 1
+core/repoint/bin/107/anomaly = none
+core/repoint/bin/111/place = node=RP-MKT-08 status=available part=PART-2
+core/repoint/bin/111/count = 40
+core/repoint/bin/111/generation = 1
+core/repoint/bin/111/anomaly = none
+core/repoint/bin/112/place = node=RP-MKT-09 status=available part=PART-2
+core/repoint/bin/112/count = 40
+core/repoint/bin/112/generation = 1
+core/repoint/bin/112/anomaly = none
+core/repoint/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/repoint/bin/201/count = 20
+core/repoint/bin/201/generation = 3
+core/repoint/bin/201/anomaly = none
+core/repoint/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/repoint/bin/202/count = 18
+core/repoint/bin/202/generation = 3
+core/repoint/bin/202/anomaly = none
+core/repoint/bin/203/place = node=P-1 status=available part=PART-P
+core/repoint/bin/203/count = 11
+core/repoint/bin/203/generation = 1
+core/repoint/bin/203/anomaly = none
+core/repoint/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/repoint/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/repoint/threshold/open = 2
+core/repoint/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":211,"bucket_uop":0,"total_uop":211}]}
+core/repoint/discrepancies = 0
+core/repoint/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/repoint/cycle-time/events = n=12 truncated=false unattributable=0
+core/repoint/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:9 First:2026-03-04T06:11:00Z Last:2026-03-04T06:26:00Z Median:1m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:8 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:1 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/repoint/cycle-time/edge.rp/PART-P/produce_tick = {Key:{Station:edge.rp Payload:PART-P Direction:produce_tick} Samples:1 First:2026-03-04T06:59:00Z Last:2026-03-04T07:06:30Z Median:7m30s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:56.25s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:56.25s Hi:2m48.75s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:2m48.75s Hi:4m41.25s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:4m41.25s Hi:6m33.75s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:6m33.75s Hi:8m26.25s Count:1 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:8m26.25s Hi:10m18.75s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:10m18.75s Hi:12m11.25s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:12m11.25s Hi:14m3.75s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:14m3.75s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/repoint/rate/C-A/PART-1 = consume=0.000000 produce=0.000000
+core/repoint/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/repoint/rate/C-A/PART-2 = consume=0.000000 produce=0.000000
+core/repoint/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/repoint/rate/P-1/PART-P = consume=0.000000 produce=0.003889
+core/repoint/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/repoint/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/repoint/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-03T23:10:00Z","until":"2026-03-04T07:10:00Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/repoint/cells/edge.rp/stops = [{"start":"2026-03-04T06:05:00Z","end":"2026-03-04T06:11:00Z","duration_ms":360000,"kind":"micro-stop"},{"start":"2026-03-04T06:15:00Z","end":"2026-03-04T06:22:00Z","duration_ms":420000,"kind":"micro-stop"},{"start":"2026-03-04T06:26:00Z","end":"2026-03-04T06:59:00Z","duration_ms":1980000,"kind":"stopped"},{"start":"2026-03-04T06:59:00Z","end":"2026-03-04T07:06:30Z","duration_ms":450000,"kind":"micro-stop"}]
+core/repoint/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"micro-stop","last_fire":"2026-03-04T07:06:30Z","since_last_ms":210000,"current_cycle_ms":75000,"target_cycle_ms":60000,"parts_last_hour":17,"stop_active":{"start":"2026-03-04T07:06:30Z","end":"2026-03-04T07:10:00Z","duration_ms":210000,"kind":"micro-stop"}},"sub_processes":[]}
+core/repoint/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-03T23:10:00Z","until":"2026-03-04T07:10:00Z","processes":[{"process_id":1,"primary":true,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:01:00Z","edge_snapshot_id":0,"count_value":5061,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:02:00Z","edge_snapshot_id":0,"count_value":5062,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:03:00Z","edge_snapshot_id":0,"count_value":5063,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:04:00Z","edge_snapshot_id":0,"count_value":5064,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:05:00Z","edge_snapshot_id":0,"count_value":5065,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:11:00Z","edge_snapshot_id":0,"count_value":5066,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:12:00Z","edge_snapshot_id":0,"count_value":5067,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:13:00Z","edge_snapshot_id":0,"count_value":5068,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:14:00Z","edge_snapshot_id":0,"count_value":5069,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:15:00Z","edge_snapshot_id":0,"count_value":5070,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:22:00Z","edge_snapshot_id":0,"count_value":5071,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:23:00Z","edge_snapshot_id":0,"count_value":5072,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:24:00Z","edge_snapshot_id":0,"count_value":5073,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:25:00Z","edge_snapshot_id":0,"count_value":5074,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:26:00Z","edge_snapshot_id":0,"count_value":5075,"delta":1,"anomaly":"","process_id":1,"style_id":1}],"metrics":{"parts":15,"run_minutes":467,"stop_count":2,"total_downtime_ms":780000,"mtbf_minutes":233.5,"mttr_minutes":6.5,"longest_stop_ms":420000,"effective_parts_per_hour":1.9271948608137046,"parts_lost":465,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T06:59:00Z","edge_snapshot_id":0,"count_value":7043,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-04T07:06:30Z","edge_snapshot_id":0,"count_value":6,"delta":6,"anomaly":"","process_id":2,"style_id":3}],"metrics":{"parts":7,"run_minutes":472.5,"stop_count":1,"total_downtime_ms":450000,"mtbf_minutes":472.5,"mttr_minutes":7.5,"longest_stop_ms":450000,"effective_parts_per_hour":0.8888888888888888,"parts_lost":377,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/repoint/cells/PLC-RP/stops = [{"start":"2026-03-04T06:05:00Z","end":"2026-03-04T06:11:00Z","duration_ms":360000,"kind":"micro-stop"},{"start":"2026-03-04T06:15:00Z","end":"2026-03-04T06:22:00Z","duration_ms":420000,"kind":"micro-stop"},{"start":"2026-03-04T06:26:00Z","end":"2026-03-04T06:59:00Z","duration_ms":1980000,"kind":"stopped"},{"start":"2026-03-04T06:59:00Z","end":"2026-03-04T07:06:30Z","duration_ms":450000,"kind":"micro-stop"}]
+core/repoint/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"stopped","last_fire":"2026-03-04T06:26:00Z","since_last_ms":2640000,"current_cycle_ms":60000,"target_cycle_ms":60000,"parts_last_hour":10,"stop_active":{"start":"2026-03-04T06:26:00Z","end":"2026-03-04T07:10:00Z","duration_ms":2640000,"kind":"stopped"}},"sub_processes":[{"process_id":2,"state":"slowed","last_fire":"2026-03-04T07:06:30Z","since_last_ms":210000,"current_cycle_ms":75000,"target_cycle_ms":75000,"parts_last_hour":7}]}
+# day3 at 2026-03-05T00:00:00Z
+core/day3/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/day3/bin/101/count = 16
+core/day3/bin/101/generation = 2
+core/day3/bin/101/anomaly = none
+core/day3/bin/102/place = node=C-B status=available part=PART-1
+core/day3/bin/102/count = 35
+core/day3/bin/102/generation = 1
+core/day3/bin/102/anomaly = none
+core/day3/bin/103/place = node=_TRANSIT status=available part=PART-1
+core/day3/bin/103/count = 10
+core/day3/bin/103/generation = 1
+core/day3/bin/103/anomaly = none
+core/day3/bin/104/place = node=_TRANSIT status=available part=PART-1
+core/day3/bin/104/count = 35
+core/day3/bin/104/generation = 1
+core/day3/bin/104/anomaly = none
+core/day3/bin/105/place = node=_TRANSIT status=available part=PART-1
+core/day3/bin/105/count = 33
+core/day3/bin/105/generation = 1
+core/day3/bin/105/anomaly = none
+core/day3/bin/106/place = node=C-A status=available part=PART-1
+core/day3/bin/106/count = 35
+core/day3/bin/106/generation = 1
+core/day3/bin/106/anomaly = none
+core/day3/bin/107/place = node=RP-MKT-07 status=available part=PART-1
+core/day3/bin/107/count = 40
+core/day3/bin/107/generation = 1
+core/day3/bin/107/anomaly = none
+core/day3/bin/111/place = node=RP-MKT-08 status=available part=PART-2
+core/day3/bin/111/count = 40
+core/day3/bin/111/generation = 1
+core/day3/bin/111/anomaly = none
+core/day3/bin/112/place = node=RP-MKT-09 status=available part=PART-2
+core/day3/bin/112/count = 40
+core/day3/bin/112/generation = 1
+core/day3/bin/112/anomaly = none
+core/day3/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/day3/bin/201/count = 20
+core/day3/bin/201/generation = 3
+core/day3/bin/201/anomaly = none
+core/day3/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/day3/bin/202/count = 18
+core/day3/bin/202/generation = 3
+core/day3/bin/202/anomaly = none
+core/day3/bin/203/place = node=P-1 status=available part=PART-P
+core/day3/bin/203/count = 11
+core/day3/bin/203/generation = 1
+core/day3/bin/203/anomaly = none
+core/day3/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/day3/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/day3/threshold/open = 2
+core/day3/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":204,"bucket_uop":0,"total_uop":204}]}
+core/day3/discrepancies = 0
+core/day3/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/day3/cycle-time/events = n=19 truncated=false unattributable=0
+core/day3/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:16 First:2026-03-04T06:11:00Z Last:2026-03-04T14:06:00Z Median:1m0s HaveMedian:true Underpowered:false P90:7m0s P99:7h34m10s HaveTailQuantiles:true Spread:6m0s TailCut:19m0s TailCount:1 TailShare:6.25 HaveTail:true TailReason: FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:1 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:12 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:1 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:2 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/day3/cycle-time/edge.rp/PART-P/produce_tick = {Key:{Station:edge.rp Payload:PART-P Direction:produce_tick} Samples:1 First:2026-03-04T06:59:00Z Last:2026-03-04T07:06:30Z Median:7m30s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:56.25s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:56.25s Hi:2m48.75s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:2m48.75s Hi:4m41.25s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:4m41.25s Hi:6m33.75s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:6m33.75s Hi:8m26.25s Count:1 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:8m26.25s Hi:10m18.75s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:10m18.75s Hi:12m11.25s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:12m11.25s Hi:14m3.75s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:14m3.75s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/day3/rate/C-A/PART-1 = consume=0.000000 produce=0.000000
+core/day3/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/day3/rate/C-A/PART-2 = consume=0.000000 produce=0.000000
+core/day3/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/day3/rate/P-1/PART-P = consume=0.000000 produce=0.000000
+core/day3/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/day3/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/day3/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-04T16:00:00Z","until":"2026-03-05T00:00:00Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/day3/cells/edge.rp/stops = null
+core/day3/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0},"sub_processes":[]}
+core/day3/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-04T16:00:00Z","until":"2026-03-05T00:00:00Z","processes":[{"process_id":1,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/day3/cells/PLC-RP/stops = null
+core/day3/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0},"sub_processes":[{"process_id":2,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0}]}
+# outage at 2026-03-05T09:50:30Z
+core/outage/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/outage/bin/101/count = 16
+core/outage/bin/101/generation = 2
+core/outage/bin/101/anomaly = none
+core/outage/bin/102/place = node=C-B status=available part=PART-1
+core/outage/bin/102/count = 35
+core/outage/bin/102/generation = 1
+core/outage/bin/102/anomaly = none
+core/outage/bin/103/place = node=_TRANSIT status=available part=PART-1
+core/outage/bin/103/count = 10
+core/outage/bin/103/generation = 1
+core/outage/bin/103/anomaly = none
+core/outage/bin/104/place = node=_TRANSIT status=available part=PART-1
+core/outage/bin/104/count = 35
+core/outage/bin/104/generation = 1
+core/outage/bin/104/anomaly = none
+core/outage/bin/105/place = node=_TRANSIT status=available part=PART-1
+core/outage/bin/105/count = 33
+core/outage/bin/105/generation = 1
+core/outage/bin/105/anomaly = none
+core/outage/bin/106/place = node=_TRANSIT status=available part=PART-1
+core/outage/bin/106/count = 35
+core/outage/bin/106/generation = 1
+core/outage/bin/106/anomaly = none
+core/outage/bin/107/place = node=C-A status=available part=PART-1
+core/outage/bin/107/count = 40
+core/outage/bin/107/generation = 1
+core/outage/bin/107/anomaly = none
+core/outage/bin/111/place = node=RP-MKT-08 status=available part=PART-2
+core/outage/bin/111/count = 40
+core/outage/bin/111/generation = 1
+core/outage/bin/111/anomaly = none
+core/outage/bin/112/place = node=RP-MKT-09 status=available part=PART-2
+core/outage/bin/112/count = 40
+core/outage/bin/112/generation = 1
+core/outage/bin/112/anomaly = none
+core/outage/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/outage/bin/201/count = 20
+core/outage/bin/201/generation = 3
+core/outage/bin/201/anomaly = none
+core/outage/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/outage/bin/202/count = 18
+core/outage/bin/202/generation = 3
+core/outage/bin/202/anomaly = none
+core/outage/bin/203/place = node=P-1 status=available part=PART-P
+core/outage/bin/203/count = 11
+core/outage/bin/203/generation = 1
+core/outage/bin/203/anomaly = none
+core/outage/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/outage/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/outage/threshold/open = 2
+core/outage/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":204,"bucket_uop":0,"total_uop":204}]}
+core/outage/discrepancies = 0
+core/outage/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/outage/cycle-time/events = n=7 truncated=false unattributable=0
+core/outage/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:6 First:2026-03-04T14:00:10Z Last:2026-03-04T14:06:00Z Median:1m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:1 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:4 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:1 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/outage/rate/C-A/PART-1 = consume=0.000000 produce=0.000000
+core/outage/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/outage/rate/C-A/PART-2 = consume=0.000000 produce=0.000000
+core/outage/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/outage/rate/P-1/PART-P = consume=0.000000 produce=0.000000
+core/outage/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/outage/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/outage/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-05T01:50:30Z","until":"2026-03-05T09:50:30Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/outage/cells/edge.rp/stops = null
+core/outage/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0},"sub_processes":[]}
+core/outage/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-05T01:50:30Z","until":"2026-03-05T09:50:30Z","processes":[{"process_id":1,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/outage/cells/PLC-RP/stops = null
+core/outage/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0},"sub_processes":[{"process_id":2,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0}]}
+# after-outage at 2026-03-05T10:10:00Z
+core/after-outage/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/after-outage/bin/101/count = 16
+core/after-outage/bin/101/generation = 2
+core/after-outage/bin/101/anomaly = none
+core/after-outage/bin/102/place = node=C-B status=available part=PART-1
+core/after-outage/bin/102/count = 35
+core/after-outage/bin/102/generation = 1
+core/after-outage/bin/102/anomaly = none
+core/after-outage/bin/103/place = node=_TRANSIT status=available part=PART-1
+core/after-outage/bin/103/count = 10
+core/after-outage/bin/103/generation = 1
+core/after-outage/bin/103/anomaly = none
+core/after-outage/bin/104/place = node=_TRANSIT status=available part=PART-1
+core/after-outage/bin/104/count = 35
+core/after-outage/bin/104/generation = 1
+core/after-outage/bin/104/anomaly = none
+core/after-outage/bin/105/place = node=_TRANSIT status=available part=PART-1
+core/after-outage/bin/105/count = 33
+core/after-outage/bin/105/generation = 1
+core/after-outage/bin/105/anomaly = none
+core/after-outage/bin/106/place = node=_TRANSIT status=available part=PART-1
+core/after-outage/bin/106/count = 35
+core/after-outage/bin/106/generation = 1
+core/after-outage/bin/106/anomaly = none
+core/after-outage/bin/107/place = node=C-A status=available part=PART-1
+core/after-outage/bin/107/count = 35
+core/after-outage/bin/107/generation = 1
+core/after-outage/bin/107/anomaly = none
+core/after-outage/bin/111/place = node=RP-MKT-08 status=available part=PART-2
+core/after-outage/bin/111/count = 40
+core/after-outage/bin/111/generation = 1
+core/after-outage/bin/111/anomaly = none
+core/after-outage/bin/112/place = node=RP-MKT-09 status=available part=PART-2
+core/after-outage/bin/112/count = 40
+core/after-outage/bin/112/generation = 1
+core/after-outage/bin/112/anomaly = none
+core/after-outage/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/after-outage/bin/201/count = 20
+core/after-outage/bin/201/generation = 3
+core/after-outage/bin/201/anomaly = none
+core/after-outage/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/after-outage/bin/202/count = 18
+core/after-outage/bin/202/generation = 3
+core/after-outage/bin/202/anomaly = none
+core/after-outage/bin/203/place = node=P-1 status=available part=PART-P
+core/after-outage/bin/203/count = 19
+core/after-outage/bin/203/generation = 1
+core/after-outage/bin/203/anomaly = none
+core/after-outage/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/after-outage/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/after-outage/threshold/open = 2
+core/after-outage/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":199,"bucket_uop":0,"total_uop":199}]}
+core/after-outage/discrepancies = 0
+core/after-outage/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/after-outage/cycle-time/events = n=20 truncated=false unattributable=0
+core/after-outage/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:11 First:2026-03-04T14:00:10Z Last:2026-03-05T10:09:00Z Median:1m0s HaveMedian:true Underpowered:false P90:1m40s P99:19h59m0s HaveTailQuantiles:true Spread:40s TailCut:3m0s TailCount:1 TailShare:9.090909090909092 HaveTail:true TailReason: FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:1 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:8 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:1 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:1 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/after-outage/cycle-time/edge.rp/PART-P/produce_tick = {Key:{Station:edge.rp Payload:PART-P Direction:produce_tick} Samples:7 First:2026-03-05T09:02:00Z Last:2026-03-05T09:37:00Z Median:5m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:37.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:1m52.5s Hi:3m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:3m7.5s Hi:4m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:4m22.5s Hi:5m37.5s Count:7 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:5m37.5s Hi:6m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:6m52.5s Hi:8m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:8m7.5s Hi:9m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:9m22.5s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/after-outage/rate/C-A/PART-1 = consume=0.002778 produce=0.000000
+core/after-outage/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/after-outage/rate/C-A/PART-2 = consume=0.000000 produce=0.000000
+core/after-outage/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/after-outage/rate/P-1/PART-P = consume=0.000000 produce=0.004444
+core/after-outage/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/after-outage/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/after-outage/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-05T02:10:00Z","until":"2026-03-05T10:10:00Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/after-outage/cells/edge.rp/stops = [{"start":"2026-03-05T09:55:00Z","end":"2026-03-05T10:05:00Z","duration_ms":600000,"kind":"micro-stop"}]
+core/after-outage/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"running","last_fire":"2026-03-05T10:09:00Z","since_last_ms":60000,"current_cycle_ms":60000,"target_cycle_ms":180000,"parts_last_hour":27},"sub_processes":[]}
+core/after-outage/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-05T02:10:00Z","until":"2026-03-05T10:10:00Z","processes":[{"process_id":1,"primary":true,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:01:00Z","edge_snapshot_id":0,"count_value":5083,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:04:00Z","edge_snapshot_id":0,"count_value":5084,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:07:00Z","edge_snapshot_id":0,"count_value":5085,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:10:00Z","edge_snapshot_id":0,"count_value":5086,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:13:00Z","edge_snapshot_id":0,"count_value":5087,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:16:00Z","edge_snapshot_id":0,"count_value":5088,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:19:00Z","edge_snapshot_id":0,"count_value":5089,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:22:00Z","edge_snapshot_id":0,"count_value":5090,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:25:00Z","edge_snapshot_id":0,"count_value":5091,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:28:00Z","edge_snapshot_id":0,"count_value":5092,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:31:00Z","edge_snapshot_id":0,"count_value":5093,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:34:00Z","edge_snapshot_id":0,"count_value":5094,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:37:00Z","edge_snapshot_id":0,"count_value":5095,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:40:00Z","edge_snapshot_id":0,"count_value":5096,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:43:00Z","edge_snapshot_id":0,"count_value":5097,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:46:00Z","edge_snapshot_id":0,"count_value":5098,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:49:00Z","edge_snapshot_id":0,"count_value":5099,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:52:00Z","edge_snapshot_id":0,"count_value":5100,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:55:00Z","edge_snapshot_id":0,"count_value":5101,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:05:00Z","edge_snapshot_id":0,"count_value":5102,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:06:00Z","edge_snapshot_id":0,"count_value":5103,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:07:00Z","edge_snapshot_id":0,"count_value":5104,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:08:00Z","edge_snapshot_id":0,"count_value":5105,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:09:00Z","edge_snapshot_id":0,"count_value":5106,"delta":1,"anomaly":"","process_id":1,"style_id":1}],"metrics":{"parts":24,"run_minutes":470,"stop_count":1,"total_downtime_ms":600000,"mtbf_minutes":470,"mttr_minutes":10,"longest_stop_ms":600000,"effective_parts_per_hour":3.0638297872340425,"parts_lost":136,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:02:00Z","edge_snapshot_id":0,"count_value":7,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:07:00Z","edge_snapshot_id":0,"count_value":8,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:12:00Z","edge_snapshot_id":0,"count_value":9,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:17:00Z","edge_snapshot_id":0,"count_value":10,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:22:00Z","edge_snapshot_id":0,"count_value":11,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:27:00Z","edge_snapshot_id":0,"count_value":12,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:32:00Z","edge_snapshot_id":0,"count_value":13,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:37:00Z","edge_snapshot_id":0,"count_value":14,"delta":1,"anomaly":"","process_id":2,"style_id":3}],"metrics":{"parts":8,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":1,"parts_lost":88,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/after-outage/cells/PLC-RP/stops = [{"start":"2026-03-05T09:55:00Z","end":"2026-03-05T10:05:00Z","duration_ms":600000,"kind":"micro-stop"}]
+core/after-outage/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"running","last_fire":"2026-03-05T10:09:00Z","since_last_ms":60000,"current_cycle_ms":60000,"target_cycle_ms":180000,"parts_last_hour":21},"sub_processes":[{"process_id":2,"state":"micro-stop","last_fire":"2026-03-05T09:37:00Z","since_last_ms":1980000,"current_cycle_ms":300000,"target_cycle_ms":300000,"parts_last_hour":6,"stop_active":{"start":"2026-03-05T09:37:00Z","end":"2026-03-05T10:10:00Z","duration_ms":1980000,"kind":"micro-stop"}}]}
+core/after-outage/flagged/106 = 19
+# wrong-part at 2026-03-05T13:12:00Z
+core/wrong-part/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/wrong-part/bin/101/count = 16
+core/wrong-part/bin/101/generation = 2
+core/wrong-part/bin/101/anomaly = none
+core/wrong-part/bin/102/place = node=C-B status=available part=PART-1
+core/wrong-part/bin/102/count = 35
+core/wrong-part/bin/102/generation = 1
+core/wrong-part/bin/102/anomaly = none
+core/wrong-part/bin/103/place = node=_TRANSIT status=available part=PART-1
+core/wrong-part/bin/103/count = 10
+core/wrong-part/bin/103/generation = 1
+core/wrong-part/bin/103/anomaly = none
+core/wrong-part/bin/104/place = node=_TRANSIT status=available part=PART-1
+core/wrong-part/bin/104/count = 35
+core/wrong-part/bin/104/generation = 1
+core/wrong-part/bin/104/anomaly = none
+core/wrong-part/bin/105/place = node=_TRANSIT status=available part=PART-1
+core/wrong-part/bin/105/count = 33
+core/wrong-part/bin/105/generation = 1
+core/wrong-part/bin/105/anomaly = none
+core/wrong-part/bin/106/place = node=_TRANSIT status=available part=PART-1
+core/wrong-part/bin/106/count = 35
+core/wrong-part/bin/106/generation = 1
+core/wrong-part/bin/106/anomaly = none
+core/wrong-part/bin/107/place = node=C-A status=available part=PART-1
+core/wrong-part/bin/107/count = 35
+core/wrong-part/bin/107/generation = 1
+core/wrong-part/bin/107/anomaly = none
+core/wrong-part/bin/111/place = node=RP-MKT-08 status=available part=PART-2
+core/wrong-part/bin/111/count = 40
+core/wrong-part/bin/111/generation = 1
+core/wrong-part/bin/111/anomaly = none
+core/wrong-part/bin/112/place = node=RP-MKT-09 status=available part=PART-2
+core/wrong-part/bin/112/count = 40
+core/wrong-part/bin/112/generation = 1
+core/wrong-part/bin/112/anomaly = none
+core/wrong-part/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/wrong-part/bin/201/count = 20
+core/wrong-part/bin/201/generation = 3
+core/wrong-part/bin/201/anomaly = none
+core/wrong-part/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/wrong-part/bin/202/count = 18
+core/wrong-part/bin/202/generation = 3
+core/wrong-part/bin/202/anomaly = none
+core/wrong-part/bin/203/place = node=P-1 status=available part=PART-P
+core/wrong-part/bin/203/count = 19
+core/wrong-part/bin/203/generation = 1
+core/wrong-part/bin/203/anomaly = none
+core/wrong-part/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/wrong-part/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/wrong-part/threshold/open = 2
+core/wrong-part/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":199,"bucket_uop":0,"total_uop":199}]}
+core/wrong-part/discrepancies = 0
+core/wrong-part/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/wrong-part/cycle-time/events = n=20 truncated=false unattributable=0
+core/wrong-part/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:11 First:2026-03-04T14:00:10Z Last:2026-03-05T10:09:00Z Median:1m0s HaveMedian:true Underpowered:false P90:1m40s P99:19h59m0s HaveTailQuantiles:true Spread:40s TailCut:3m0s TailCount:1 TailShare:9.090909090909092 HaveTail:true TailReason: FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:1 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:8 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:1 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:1 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/wrong-part/cycle-time/edge.rp/PART-P/produce_tick = {Key:{Station:edge.rp Payload:PART-P Direction:produce_tick} Samples:7 First:2026-03-05T09:02:00Z Last:2026-03-05T09:37:00Z Median:5m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:37.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:1m52.5s Hi:3m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:3m7.5s Hi:4m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:4m22.5s Hi:5m37.5s Count:7 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:5m37.5s Hi:6m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:6m52.5s Hi:8m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:8m7.5s Hi:9m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:9m22.5s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/wrong-part/rate/C-A/PART-1 = consume=0.000000 produce=0.000000
+core/wrong-part/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/wrong-part/rate/C-A/PART-2 = consume=0.000000 produce=0.000000
+core/wrong-part/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/wrong-part/rate/P-1/PART-P = consume=0.000000 produce=0.000000
+core/wrong-part/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/wrong-part/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/wrong-part/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-05T05:12:00Z","until":"2026-03-05T13:12:00Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/wrong-part/cells/edge.rp/stops = [{"start":"2026-03-05T09:55:00Z","end":"2026-03-05T10:05:00Z","duration_ms":600000,"kind":"micro-stop"},{"start":"2026-03-05T10:09:00Z","end":"2026-03-05T13:01:00Z","duration_ms":10320000,"kind":"stopped"}]
+core/wrong-part/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"slowed","last_fire":"2026-03-05T13:10:00Z","since_last_ms":120000,"current_cycle_ms":60000,"target_cycle_ms":60000,"parts_last_hour":10},"sub_processes":[]}
+core/wrong-part/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-05T05:12:00Z","until":"2026-03-05T13:12:00Z","processes":[{"process_id":1,"primary":true,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:01:00Z","edge_snapshot_id":0,"count_value":5083,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:04:00Z","edge_snapshot_id":0,"count_value":5084,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:07:00Z","edge_snapshot_id":0,"count_value":5085,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:10:00Z","edge_snapshot_id":0,"count_value":5086,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:13:00Z","edge_snapshot_id":0,"count_value":5087,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:16:00Z","edge_snapshot_id":0,"count_value":5088,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:19:00Z","edge_snapshot_id":0,"count_value":5089,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:22:00Z","edge_snapshot_id":0,"count_value":5090,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:25:00Z","edge_snapshot_id":0,"count_value":5091,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:28:00Z","edge_snapshot_id":0,"count_value":5092,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:31:00Z","edge_snapshot_id":0,"count_value":5093,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:34:00Z","edge_snapshot_id":0,"count_value":5094,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:37:00Z","edge_snapshot_id":0,"count_value":5095,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:40:00Z","edge_snapshot_id":0,"count_value":5096,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:43:00Z","edge_snapshot_id":0,"count_value":5097,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:46:00Z","edge_snapshot_id":0,"count_value":5098,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:49:00Z","edge_snapshot_id":0,"count_value":5099,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:52:00Z","edge_snapshot_id":0,"count_value":5100,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:55:00Z","edge_snapshot_id":0,"count_value":5101,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:05:00Z","edge_snapshot_id":0,"count_value":5102,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:06:00Z","edge_snapshot_id":0,"count_value":5103,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:07:00Z","edge_snapshot_id":0,"count_value":5104,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:08:00Z","edge_snapshot_id":0,"count_value":5105,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T10:09:00Z","edge_snapshot_id":0,"count_value":5106,"delta":1,"anomaly":"","process_id":1,"style_id":1},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:01:00Z","edge_snapshot_id":0,"count_value":5107,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:02:00Z","edge_snapshot_id":0,"count_value":5108,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:03:00Z","edge_snapshot_id":0,"count_value":5109,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:04:00Z","edge_snapshot_id":0,"count_value":5110,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:05:00Z","edge_snapshot_id":0,"count_value":5111,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:06:00Z","edge_snapshot_id":0,"count_value":5112,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:07:00Z","edge_snapshot_id":0,"count_value":5113,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:08:00Z","edge_snapshot_id":0,"count_value":5114,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:09:00Z","edge_snapshot_id":0,"count_value":5115,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T13:10:00Z","edge_snapshot_id":0,"count_value":5116,"delta":1,"anomaly":"","process_id":1,"style_id":2}],"metrics":{"parts":34,"run_minutes":298,"stop_count":2,"total_downtime_ms":10920000,"mtbf_minutes":149,"mttr_minutes":91,"longest_stop_ms":10320000,"effective_parts_per_hour":6.845637583892617,"parts_lost":126,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:02:00Z","edge_snapshot_id":0,"count_value":7,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:07:00Z","edge_snapshot_id":0,"count_value":8,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:12:00Z","edge_snapshot_id":0,"count_value":9,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:17:00Z","edge_snapshot_id":0,"count_value":10,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:22:00Z","edge_snapshot_id":0,"count_value":11,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:27:00Z","edge_snapshot_id":0,"count_value":12,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:32:00Z","edge_snapshot_id":0,"count_value":13,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-05T09:37:00Z","edge_snapshot_id":0,"count_value":14,"delta":1,"anomaly":"","process_id":2,"style_id":3}],"metrics":{"parts":8,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":1,"parts_lost":88,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/wrong-part/cells/PLC-RP/stops = [{"start":"2026-03-05T09:55:00Z","end":"2026-03-05T10:05:00Z","duration_ms":600000,"kind":"micro-stop"},{"start":"2026-03-05T10:09:00Z","end":"2026-03-05T13:01:00Z","duration_ms":10320000,"kind":"stopped"}]
+core/wrong-part/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"slowed","last_fire":"2026-03-05T13:10:00Z","since_last_ms":120000,"current_cycle_ms":60000,"target_cycle_ms":60000,"parts_last_hour":10},"sub_processes":[{"process_id":2,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0}]}
+core/wrong-part/flagged/106 = 19
+# day4 at 2026-03-06T00:00:00Z
+core/day4/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/day4/bin/101/count = 16
+core/day4/bin/101/generation = 2
+core/day4/bin/101/anomaly = none
+core/day4/bin/102/place = node=_TRANSIT status=available part=PART-1
+core/day4/bin/102/count = 35
+core/day4/bin/102/generation = 1
+core/day4/bin/102/anomaly = none
+core/day4/bin/103/place = node=_TRANSIT status=available part=PART-1
+core/day4/bin/103/count = 10
+core/day4/bin/103/generation = 1
+core/day4/bin/103/anomaly = none
+core/day4/bin/104/place = node=_TRANSIT status=available part=PART-1
+core/day4/bin/104/count = 35
+core/day4/bin/104/generation = 1
+core/day4/bin/104/anomaly = none
+core/day4/bin/105/place = node=_TRANSIT status=available part=PART-1
+core/day4/bin/105/count = 33
+core/day4/bin/105/generation = 1
+core/day4/bin/105/anomaly = none
+core/day4/bin/106/place = node=_TRANSIT status=available part=PART-1
+core/day4/bin/106/count = 35
+core/day4/bin/106/generation = 1
+core/day4/bin/106/anomaly = none
+core/day4/bin/107/place = node=_TRANSIT status=available part=PART-1
+core/day4/bin/107/count = 35
+core/day4/bin/107/generation = 1
+core/day4/bin/107/anomaly = none
+core/day4/bin/111/place = node=C-A status=available part=PART-2
+core/day4/bin/111/count = 32
+core/day4/bin/111/generation = 1
+core/day4/bin/111/anomaly = none
+core/day4/bin/112/place = node= status=retired part=PART-2
+core/day4/bin/112/count = 40
+core/day4/bin/112/generation = 1
+core/day4/bin/112/anomaly = none
+core/day4/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/day4/bin/201/count = 20
+core/day4/bin/201/generation = 3
+core/day4/bin/201/anomaly = none
+core/day4/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/day4/bin/202/count = 18
+core/day4/bin/202/generation = 3
+core/day4/bin/202/anomaly = none
+core/day4/bin/203/place = node=P-1 status=available part=PART-P
+core/day4/bin/203/count = 19
+core/day4/bin/203/generation = 1
+core/day4/bin/203/anomaly = none
+core/day4/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/day4/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/day4/threshold/open = 2
+core/day4/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":199,"bucket_uop":0,"total_uop":199}]}
+core/day4/discrepancies = 0
+core/day4/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/day4/cycle-time/events = n=21 truncated=false unattributable=0
+core/day4/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:4 First:2026-03-05T10:05:00Z Last:2026-03-05T10:09:00Z Median:1m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:4 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/day4/cycle-time/edge.rp/PART-2/consume_tick = {Key:{Station:edge.rp Payload:PART-2 Direction:consume_tick} Samples:7 First:2026-03-05T13:35:00Z Last:2026-03-05T15:03:00Z Median:1m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:6 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:1 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/day4/cycle-time/edge.rp/PART-P/produce_tick = {Key:{Station:edge.rp Payload:PART-P Direction:produce_tick} Samples:7 First:2026-03-05T09:02:00Z Last:2026-03-05T09:37:00Z Median:5m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:37.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:1m52.5s Hi:3m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:3m7.5s Hi:4m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:4m22.5s Hi:5m37.5s Count:7 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:5m37.5s Hi:6m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:6m52.5s Hi:8m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:8m7.5s Hi:9m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:9m22.5s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/day4/rate/C-A/PART-1 = consume=0.000000 produce=0.000000
+core/day4/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/day4/rate/C-A/PART-2 = consume=0.000000 produce=0.000000
+core/day4/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/day4/rate/P-1/PART-P = consume=0.000000 produce=0.000000
+core/day4/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/day4/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/day4/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-05T16:00:00Z","until":"2026-03-06T00:00:00Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/day4/cells/edge.rp/stops = null
+core/day4/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0},"sub_processes":[]}
+core/day4/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-05T16:00:00Z","until":"2026-03-06T00:00:00Z","processes":[{"process_id":1,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/day4/cells/PLC-RP/stops = null
+core/day4/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0},"sub_processes":[{"process_id":2,"state":"no-data","since_last_ms":0,"current_cycle_ms":0,"target_cycle_ms":0,"parts_last_hour":0}]}
+core/day4/flagged/106 = 19
+core/count/111 = expected=27 actual=30 discrepancy=true warning=""
+# counted at 2026-03-06T06:16:00Z
+core/counted/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/counted/bin/101/count = 16
+core/counted/bin/101/generation = 2
+core/counted/bin/101/anomaly = none
+core/counted/bin/102/place = node=_TRANSIT status=available part=PART-1
+core/counted/bin/102/count = 35
+core/counted/bin/102/generation = 1
+core/counted/bin/102/anomaly = none
+core/counted/bin/103/place = node=_TRANSIT status=available part=PART-1
+core/counted/bin/103/count = 10
+core/counted/bin/103/generation = 1
+core/counted/bin/103/anomaly = none
+core/counted/bin/104/place = node=_TRANSIT status=available part=PART-1
+core/counted/bin/104/count = 35
+core/counted/bin/104/generation = 1
+core/counted/bin/104/anomaly = none
+core/counted/bin/105/place = node=_TRANSIT status=available part=PART-1
+core/counted/bin/105/count = 33
+core/counted/bin/105/generation = 1
+core/counted/bin/105/anomaly = none
+core/counted/bin/106/place = node=_TRANSIT status=available part=PART-1
+core/counted/bin/106/count = 35
+core/counted/bin/106/generation = 1
+core/counted/bin/106/anomaly = none
+core/counted/bin/107/place = node=_TRANSIT status=available part=PART-1
+core/counted/bin/107/count = 35
+core/counted/bin/107/generation = 1
+core/counted/bin/107/anomaly = none
+core/counted/bin/111/place = node=C-A status=available part=PART-2
+core/counted/bin/111/count = 25
+core/counted/bin/111/generation = 1
+core/counted/bin/111/anomaly = none
+core/counted/bin/112/place = node= status=retired part=PART-2
+core/counted/bin/112/count = 40
+core/counted/bin/112/generation = 1
+core/counted/bin/112/anomaly = none
+core/counted/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/counted/bin/201/count = 20
+core/counted/bin/201/generation = 3
+core/counted/bin/201/anomaly = none
+core/counted/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/counted/bin/202/count = 18
+core/counted/bin/202/generation = 3
+core/counted/bin/202/anomaly = none
+core/counted/bin/203/place = node=P-1 status=available part=PART-P
+core/counted/bin/203/count = 20
+core/counted/bin/203/generation = 1
+core/counted/bin/203/anomaly = none
+core/counted/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/counted/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/counted/threshold/open = 2
+core/counted/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":199,"bucket_uop":0,"total_uop":199}]}
+core/counted/discrepancies = 0
+core/counted/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/counted/cycle-time/events = n=32 truncated=false unattributable=0
+core/counted/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:4 First:2026-03-05T10:05:00Z Last:2026-03-05T10:09:00Z Median:1m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:4 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/counted/cycle-time/edge.rp/PART-2/consume_tick = {Key:{Station:edge.rp Payload:PART-2 Direction:consume_tick} Samples:17 First:2026-03-05T13:35:00Z Last:2026-03-06T06:15:00Z Median:1m0s HaveMedian:true Underpowered:false P90:1h22m0s P99:14h57m0s HaveTailQuantiles:true Spread:1h21m0s TailCut:4h4m0s TailCount:1 TailShare:5.88235294117647 HaveTail:true TailReason: FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:14 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:3 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/counted/cycle-time/edge.rp/PART-P/produce_tick = {Key:{Station:edge.rp Payload:PART-P Direction:produce_tick} Samples:8 First:2026-03-05T09:02:00Z Last:2026-03-06T06:00:30Z Median:5m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:37.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:1m52.5s Hi:3m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:3m7.5s Hi:4m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:4m22.5s Hi:5m37.5s Count:7 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:5m37.5s Hi:6m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:6m52.5s Hi:8m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:8m7.5s Hi:9m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:9m22.5s Hi:0s Count:1 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/counted/rate/C-A/PART-1 = consume=0.000000 produce=0.000000
+core/counted/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/counted/rate/C-A/PART-2 = consume=0.005556 produce=0.000000
+core/counted/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/counted/rate/P-1/PART-P = consume=0.000000 produce=0.000556
+core/counted/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/counted/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/counted/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-05T22:16:00Z","until":"2026-03-06T06:16:00Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/counted/cells/edge.rp/stops = [{"start":"2026-03-06T06:04:30Z","end":"2026-03-06T06:11:00Z","duration_ms":390000,"kind":"micro-stop"}]
+core/counted/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"slowed","last_fire":"2026-03-06T06:15:00Z","since_last_ms":60000,"current_cycle_ms":60000,"target_cycle_ms":30000,"parts_last_hour":15},"sub_processes":[]}
+core/counted/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-05T22:16:00Z","until":"2026-03-06T06:16:00Z","processes":[{"process_id":1,"primary":true,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:00:00Z","edge_snapshot_id":0,"count_value":5130,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:01:00Z","edge_snapshot_id":0,"count_value":5131,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:02:00Z","edge_snapshot_id":0,"count_value":5132,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:03:00Z","edge_snapshot_id":0,"count_value":5133,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:04:00Z","edge_snapshot_id":0,"count_value":5134,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:11:00Z","edge_snapshot_id":0,"count_value":5135,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:12:00Z","edge_snapshot_id":0,"count_value":5136,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:13:00Z","edge_snapshot_id":0,"count_value":5137,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:14:00Z","edge_snapshot_id":0,"count_value":5138,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:15:00Z","edge_snapshot_id":0,"count_value":5139,"delta":1,"anomaly":"","process_id":1,"style_id":2}],"metrics":{"parts":10,"run_minutes":473,"stop_count":1,"total_downtime_ms":420000,"mtbf_minutes":473,"mttr_minutes":7,"longest_stop_ms":420000,"effective_parts_per_hour":1.2684989429175477,"parts_lost":470,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:00:30Z","edge_snapshot_id":0,"count_value":15,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:01:30Z","edge_snapshot_id":0,"count_value":16,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:02:30Z","edge_snapshot_id":0,"count_value":17,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:03:30Z","edge_snapshot_id":0,"count_value":18,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:04:30Z","edge_snapshot_id":0,"count_value":19,"delta":1,"anomaly":"","process_id":2,"style_id":3}],"metrics":{"parts":5,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0.625,"parts_lost":475,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/counted/cells/PLC-RP/stops = [{"start":"2026-03-06T06:04:30Z","end":"2026-03-06T06:11:00Z","duration_ms":390000,"kind":"micro-stop"}]
+core/counted/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"running","last_fire":"2026-03-06T06:15:00Z","since_last_ms":60000,"current_cycle_ms":60000,"target_cycle_ms":60000,"parts_last_hour":10},"sub_processes":[{"process_id":2,"state":"micro-stop","last_fire":"2026-03-06T06:04:30Z","since_last_ms":690000,"current_cycle_ms":60000,"target_cycle_ms":60000,"parts_last_hour":5,"stop_active":{"start":"2026-03-06T06:04:30Z","end":"2026-03-06T06:16:00Z","duration_ms":690000,"kind":"micro-stop"}}]}
+core/counted/flagged/106 = 19
+# released at 2026-03-06T06:30:00Z
+core/released/bin/101/place = node=_TRANSIT status=available part=PART-1
+core/released/bin/101/count = 16
+core/released/bin/101/generation = 2
+core/released/bin/101/anomaly = none
+core/released/bin/102/place = node=_TRANSIT status=available part=PART-1
+core/released/bin/102/count = 35
+core/released/bin/102/generation = 1
+core/released/bin/102/anomaly = none
+core/released/bin/103/place = node=_TRANSIT status=available part=PART-1
+core/released/bin/103/count = 10
+core/released/bin/103/generation = 1
+core/released/bin/103/anomaly = none
+core/released/bin/104/place = node=_TRANSIT status=available part=PART-1
+core/released/bin/104/count = 35
+core/released/bin/104/generation = 1
+core/released/bin/104/anomaly = none
+core/released/bin/105/place = node=_TRANSIT status=available part=PART-1
+core/released/bin/105/count = 33
+core/released/bin/105/generation = 1
+core/released/bin/105/anomaly = none
+core/released/bin/106/place = node=_TRANSIT status=available part=PART-1
+core/released/bin/106/count = 35
+core/released/bin/106/generation = 1
+core/released/bin/106/anomaly = none
+core/released/bin/107/place = node=_TRANSIT status=available part=PART-1
+core/released/bin/107/count = 35
+core/released/bin/107/generation = 1
+core/released/bin/107/anomaly = none
+core/released/bin/111/place = node=_TRANSIT status=available part=PART-2
+core/released/bin/111/count = 22
+core/released/bin/111/generation = 1
+core/released/bin/111/anomaly = none
+core/released/bin/112/place = node= status=retired part=PART-2
+core/released/bin/112/count = 40
+core/released/bin/112/generation = 1
+core/released/bin/112/anomaly = none
+core/released/bin/201/place = node=_TRANSIT status=available part=PART-P
+core/released/bin/201/count = 20
+core/released/bin/201/generation = 3
+core/released/bin/201/anomaly = none
+core/released/bin/202/place = node=_TRANSIT status=available part=PART-P
+core/released/bin/202/count = 18
+core/released/bin/202/generation = 3
+core/released/bin/202/anomaly = none
+core/released/bin/203/place = node=_TRANSIT status=available part=PART-P
+core/released/bin/203/count = 20
+core/released/bin/203/generation = 1
+core/released/bin/203/anomaly = none
+core/released/threshold/thr|C-A|PART-1@2026-03-03T06:08:05Z = kind=threshold opened_total=228 threshold=230 closed=none reason="" children=0
+core/released/threshold/thr|C-A|PART-2@2026-03-02T06:00:00Z = kind=threshold opened_total=80 threshold=85 closed=none reason="" children=0
+core/released/threshold/open = 2
+core/released/threshold/total/PART-1 = {"counts":[{"payload_code":"PART-1","bin_uop":199,"bucket_uop":0,"total_uop":199}]}
+core/released/discrepancies = 0
+core/released/footprint = cells=1 processes=2 bins=12 full=12 empty=0 cells_spark=[1] bins_spark=[12]
+core/released/cycle-time/events = n=32 truncated=false unattributable=0
+core/released/cycle-time/edge.rp/PART-1/consume_tick = {Key:{Station:edge.rp Payload:PART-1 Direction:consume_tick} Samples:4 First:2026-03-05T10:05:00Z Last:2026-03-05T10:09:00Z Median:1m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:4 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:0 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/released/cycle-time/edge.rp/PART-2/consume_tick = {Key:{Station:edge.rp Payload:PART-2 Direction:consume_tick} Samples:17 First:2026-03-05T13:35:00Z Last:2026-03-06T06:15:00Z Median:1m0s HaveMedian:true Underpowered:false P90:1h22m0s P99:14h57m0s HaveTailQuantiles:true Spread:1h21m0s TailCut:4h4m0s TailCount:1 TailShare:5.88235294117647 HaveTail:true TailReason: FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:7.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:7.5s Hi:22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:22.5s Hi:37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:37.5s Hi:52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:52.5s Hi:1m7.5s Count:14 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:1m7.5s Hi:1m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:1m22.5s Hi:1m37.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:1m37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:1m52.5s Hi:0s Count:3 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/released/cycle-time/edge.rp/PART-P/produce_tick = {Key:{Station:edge.rp Payload:PART-P Direction:produce_tick} Samples:8 First:2026-03-05T09:02:00Z Last:2026-03-06T06:00:30Z Median:5m0s HaveMedian:true Underpowered:true P90:0s P99:0s HaveTailQuantiles:false Spread:0s TailCut:0s TailCount:0 TailShare:0 HaveTail:false TailReason:too few cycles in this window for a p90 to mean anything — below the minimum, the nearest-rank p90 is simply the largest gap observed FlushBound:false Bands:[{LoMul:0 HiMul:0.125 Lo:0s Hi:37.5s Count:0 HoldsMedian:false OpenLow:true OpenHigh:false} {LoMul:0.125 HiMul:0.375 Lo:37.5s Hi:1m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.375 HiMul:0.625 Lo:1m52.5s Hi:3m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.625 HiMul:0.875 Lo:3m7.5s Hi:4m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:0.875 HiMul:1.125 Lo:4m22.5s Hi:5m37.5s Count:7 HoldsMedian:true OpenLow:false OpenHigh:false} {LoMul:1.125 HiMul:1.375 Lo:5m37.5s Hi:6m52.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.375 HiMul:1.625 Lo:6m52.5s Hi:8m7.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.625 HiMul:1.875 Lo:8m7.5s Hi:9m22.5s Count:0 HoldsMedian:false OpenLow:false OpenHigh:false} {LoMul:1.875 HiMul:+Inf Lo:9m22.5s Hi:0s Count:1 HoldsMedian:false OpenLow:false OpenHigh:true}] HaveBands:true}
+core/released/rate/C-A/PART-1 = consume=0.000000 produce=0.000000
+core/released/rate/C-B/PART-1 = consume=0.000000 produce=0.000000
+core/released/rate/C-A/PART-2 = consume=0.005556 produce=0.000000
+core/released/rate/C-B/PART-2 = consume=0.000000 produce=0.000000
+core/released/rate/P-1/PART-P = consume=0.000000 produce=0.000556
+core/released/cells/list = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/released/cells/dashboard = [{"cell_id":"PLC-RP","station":"edge.rp","primary_process_id":1,"sub_process_ids":[2],"display_name":"PLC-RP","updated_at":"0001-01-01T00:00:00Z"}]
+core/released/cells/edge.rp/heartbeat = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","since":"2026-03-05T22:30:00Z","until":"2026-03-06T06:30:00Z","processes":[{"process_id":0,"primary":true,"events":[],"metrics":{"parts":0,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0,"parts_lost":0,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/released/cells/edge.rp/stops = [{"start":"2026-03-06T06:04:30Z","end":"2026-03-06T06:11:00Z","duration_ms":390000,"kind":"micro-stop"}]
+core/released/cells/edge.rp/state = {"cell_id":"edge.rp","station":"edge.rp","display_name":"edge.rp","primary":{"process_id":0,"state":"micro-stop","last_fire":"2026-03-06T06:15:00Z","since_last_ms":900000,"current_cycle_ms":60000,"target_cycle_ms":30000,"parts_last_hour":15,"stop_active":{"start":"2026-03-06T06:15:00Z","end":"2026-03-06T06:30:00Z","duration_ms":900000,"kind":"micro-stop"}},"sub_processes":[]}
+core/released/cells/PLC-RP/heartbeat = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","since":"2026-03-05T22:30:00Z","until":"2026-03-06T06:30:00Z","processes":[{"process_id":1,"primary":true,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:00:00Z","edge_snapshot_id":0,"count_value":5130,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:01:00Z","edge_snapshot_id":0,"count_value":5131,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:02:00Z","edge_snapshot_id":0,"count_value":5132,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:03:00Z","edge_snapshot_id":0,"count_value":5133,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:04:00Z","edge_snapshot_id":0,"count_value":5134,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:11:00Z","edge_snapshot_id":0,"count_value":5135,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:12:00Z","edge_snapshot_id":0,"count_value":5136,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:13:00Z","edge_snapshot_id":0,"count_value":5137,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:14:00Z","edge_snapshot_id":0,"count_value":5138,"delta":1,"anomaly":"","process_id":1,"style_id":2},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:15:00Z","edge_snapshot_id":0,"count_value":5139,"delta":1,"anomaly":"","process_id":1,"style_id":2}],"metrics":{"parts":10,"run_minutes":473,"stop_count":1,"total_downtime_ms":420000,"mtbf_minutes":473,"mttr_minutes":7,"longest_stop_ms":420000,"effective_parts_per_hour":1.2684989429175477,"parts_lost":470,"counter_offline_count":0,"counter_offline_ms":0}},{"process_id":2,"primary":false,"events":[{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:00:30Z","edge_snapshot_id":0,"count_value":15,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:01:30Z","edge_snapshot_id":0,"count_value":16,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:02:30Z","edge_snapshot_id":0,"count_value":17,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:03:30Z","edge_snapshot_id":0,"count_value":18,"delta":1,"anomaly":"","process_id":2,"style_id":3},{"id":0,"cell_id":"edge.rp","recorded_at":"2026-03-06T06:04:30Z","edge_snapshot_id":0,"count_value":19,"delta":1,"anomaly":"","process_id":2,"style_id":3}],"metrics":{"parts":5,"run_minutes":480,"stop_count":0,"total_downtime_ms":0,"mtbf_minutes":0,"mttr_minutes":0,"longest_stop_ms":0,"effective_parts_per_hour":0.625,"parts_lost":475,"counter_offline_count":0,"counter_offline_ms":0}}]}
+core/released/cells/PLC-RP/stops = [{"start":"2026-03-06T06:04:30Z","end":"2026-03-06T06:11:00Z","duration_ms":390000,"kind":"micro-stop"}]
+core/released/cells/PLC-RP/state = {"cell_id":"PLC-RP","station":"edge.rp","display_name":"PLC-RP","primary":{"process_id":1,"state":"micro-stop","last_fire":"2026-03-06T06:15:00Z","since_last_ms":900000,"current_cycle_ms":60000,"target_cycle_ms":60000,"parts_last_hour":10,"stop_active":{"start":"2026-03-06T06:15:00Z","end":"2026-03-06T06:30:00Z","duration_ms":900000,"kind":"micro-stop"}},"sub_processes":[{"process_id":2,"state":"micro-stop","last_fire":"2026-03-06T06:04:30Z","since_last_ms":1530000,"current_cycle_ms":60000,"target_cycle_ms":60000,"parts_last_hour":5,"stop_active":{"start":"2026-03-06T06:04:30Z","end":"2026-03-06T06:30:00Z","duration_ms":1530000,"kind":"micro-stop"}}]}
+core/released/timeline/101/000 = bin_uop_delta 40->39 station="edge.rp" reason="consume_tick" at=2026-03-02T06:07:05Z
+core/released/timeline/101/001 = bin_uop_delta 39->38 station="edge.rp" reason="consume_tick" at=2026-03-02T06:08:05Z
+core/released/timeline/101/002 = bin_uop_delta 38->37 station="edge.rp" reason="consume_tick" at=2026-03-02T06:09:05Z
+core/released/timeline/101/003 = bin_uop_delta 37->36 station="edge.rp" reason="consume_tick" at=2026-03-02T06:10:05Z
+core/released/timeline/101/004 = bin_uop_delta 36->35 station="edge.rp" reason="consume_tick" at=2026-03-02T06:11:05Z
+core/released/timeline/101/005 = bin_uop_delta 35->34 station="edge.rp" reason="consume_tick" at=2026-03-02T06:12:05Z
+core/released/timeline/101/006 = bin_uop_delta 34->33 station="edge.rp" reason="consume_tick" at=2026-03-02T06:13:05Z
+core/released/timeline/101/007 = bin_uop_delta 33->32 station="edge.rp" reason="consume_tick" at=2026-03-02T06:14:05Z
+core/released/timeline/101/008 = bin_uop_delta 32->31 station="edge.rp" reason="consume_tick" at=2026-03-02T06:15:05Z
+core/released/timeline/101/009 = bin_uop_delta 31->30 station="edge.rp" reason="consume_tick" at=2026-03-02T06:16:05Z
+core/released/timeline/101/010 = bin_uop_delta 30->29 station="edge.rp" reason="consume_tick" at=2026-03-02T06:17:05Z
+core/released/timeline/101/011 = bin_uop_delta 29->28 station="edge.rp" reason="consume_tick" at=2026-03-02T06:18:05Z
+core/released/timeline/101/012 = bin_uop_delta 28->27 station="edge.rp" reason="consume_tick" at=2026-03-02T06:19:05Z
+core/released/timeline/101/013 = bin_uop_delta 27->26 station="edge.rp" reason="consume_tick" at=2026-03-02T06:20:05Z
+core/released/timeline/101/014 = bin_uop_delta 26->25 station="edge.rp" reason="consume_tick" at=2026-03-02T06:21:05Z
+core/released/timeline/101/015 = bin_uop_delta 25->24 station="edge.rp" reason="consume_tick" at=2026-03-02T06:22:05Z
+core/released/timeline/101/016 = bin_uop_delta 24->23 station="edge.rp" reason="consume_tick" at=2026-03-02T06:23:00Z
+core/released/timeline/101/017 = bin_uop_delta 23->22 station="edge.rp" reason="consume_tick" at=2026-03-02T06:24:05Z
+core/released/timeline/101/018 = bin_uop_delta 22->21 station="edge.rp" reason="consume_tick" at=2026-03-02T06:25:05Z
+core/released/timeline/101/019 = bin_uop_delta 21->20 station="edge.rp" reason="consume_tick" at=2026-03-02T06:26:05Z
+core/released/timeline/101/020 = bin_uop_delta 20->19 station="edge.rp" reason="consume_tick" at=2026-03-02T06:27:05Z
+core/released/timeline/101/021 = bin_uop_delta 19->18 station="edge.rp" reason="consume_tick" at=2026-03-02T06:28:05Z
+core/released/timeline/101/022 = bin_uop_delta 18->17 station="edge.rp" reason="consume_tick" at=2026-03-02T06:29:05Z
+core/released/timeline/101/023 = bin_uop_delta 17->16 station="edge.rp" reason="consume_tick" at=2026-03-02T06:30:05Z
+core/released/timeline/101/024 = lifted 16->16 station="edge.rp" reason="" at=2026-03-02T07:00:00Z
+core/released/timeline/102/000 = cycle_count 40->35 station="" reason="" at=2026-03-03T06:15:00Z
+core/released/timeline/102/001 = lifted 35->35 station="edge.rp" reason="" at=2026-03-05T13:32:00Z
+core/released/timeline/103/000 = bin_uop_delta 40->39 station="edge.rp" reason="consume_tick" at=2026-03-02T07:01:05Z
+core/released/timeline/103/001 = bin_uop_delta 39->38 station="edge.rp" reason="consume_tick" at=2026-03-02T07:02:05Z
+core/released/timeline/103/002 = bin_uop_delta 38->37 station="edge.rp" reason="consume_tick" at=2026-03-02T07:03:05Z
+core/released/timeline/103/003 = bin_uop_delta 37->36 station="edge.rp" reason="consume_tick" at=2026-03-02T07:04:05Z
+core/released/timeline/103/004 = bin_uop_delta 36->35 station="edge.rp" reason="consume_tick" at=2026-03-02T07:05:05Z
+core/released/timeline/103/005 = bin_uop_delta 35->34 station="edge.rp" reason="consume_tick" at=2026-03-02T07:06:05Z
+core/released/timeline/103/006 = bin_uop_delta 34->33 station="edge.rp" reason="consume_tick" at=2026-03-02T07:07:05Z
+core/released/timeline/103/007 = bin_uop_delta 33->32 station="edge.rp" reason="consume_tick" at=2026-03-02T07:08:05Z
+core/released/timeline/103/008 = bin_uop_delta 32->31 station="edge.rp" reason="consume_tick" at=2026-03-02T07:09:05Z
+core/released/timeline/103/009 = bin_uop_delta 31->30 station="edge.rp" reason="consume_tick" at=2026-03-02T07:10:05Z
+core/released/timeline/103/010 = bin_uop_delta 30->28 station="edge.rp" reason="consume_tick" at=2026-03-03T06:00:05Z
+core/released/timeline/103/011 = bin_uop_delta 28->26 station="edge.rp" reason="consume_tick" at=2026-03-03T06:01:05Z
+core/released/timeline/103/012 = bin_uop_delta 26->24 station="edge.rp" reason="consume_tick" at=2026-03-03T06:02:05Z
+core/released/timeline/103/013 = bin_uop_delta 24->22 station="edge.rp" reason="consume_tick" at=2026-03-03T06:03:05Z
+core/released/timeline/103/014 = bin_uop_delta 22->20 station="edge.rp" reason="consume_tick" at=2026-03-03T06:04:05Z
+core/released/timeline/103/015 = bin_uop_delta 20->18 station="edge.rp" reason="consume_tick" at=2026-03-03T06:05:05Z
+core/released/timeline/103/016 = bin_uop_delta 18->16 station="edge.rp" reason="consume_tick" at=2026-03-03T06:06:05Z
+core/released/timeline/103/017 = bin_uop_delta 16->14 station="edge.rp" reason="consume_tick" at=2026-03-03T06:07:05Z
+core/released/timeline/103/018 = bin_uop_delta 14->12 station="edge.rp" reason="consume_tick" at=2026-03-03T06:08:05Z
+core/released/timeline/103/019 = bin_uop_delta 12->10 station="edge.rp" reason="consume_tick" at=2026-03-03T06:09:05Z
+core/released/timeline/103/020 = lifted 10->10 station="edge.rp" reason="" at=2026-03-04T06:00:00Z
+core/released/timeline/104/000 = bin_uop_delta none->none station="edge.rp" reason="consume_tick" at=2026-03-04T06:11:00Z
+core/released/timeline/104/001 = bin_uop_delta none->none station="edge.rp" reason="consume_tick" at=2026-03-04T06:12:00Z
+core/released/timeline/104/002 = bin_uop_delta none->none station="edge.rp" reason="consume_tick" at=2026-03-04T06:13:00Z
+core/released/timeline/104/003 = bin_uop_delta none->none station="edge.rp" reason="consume_tick" at=2026-03-04T06:14:00Z
+core/released/timeline/104/004 = bin_uop_delta none->none station="edge.rp" reason="consume_tick" at=2026-03-04T06:15:00Z
+core/released/timeline/104/005 = lifted 35->35 station="edge.rp" reason="" at=2026-03-04T06:20:00Z
+core/released/timeline/105/000 = bin_uop_delta 40->39 station="edge.rp" reason="consume_tick" at=2026-03-04T06:22:00Z
+core/released/timeline/105/001 = bin_uop_delta 39->38 station="edge.rp" reason="consume_tick" at=2026-03-04T06:23:00Z
+core/released/timeline/105/002 = bin_uop_delta 38->37 station="edge.rp" reason="consume_tick" at=2026-03-04T06:24:00Z
+core/released/timeline/105/003 = bin_uop_delta 37->36 station="edge.rp" reason="consume_tick" at=2026-03-04T06:25:00Z
+core/released/timeline/105/004 = bin_uop_delta 36->35 station="edge.rp" reason="consume_tick" at=2026-03-04T06:26:00Z
+core/released/timeline/105/005 = lifted 35->35 station="edge.rp" reason="" at=2026-03-04T14:00:00Z
+core/released/timeline/105/006 = bin_uop_delta 35->34 station="edge.rp" reason="consume_tick" at=2026-03-04T14:00:10Z
+core/released/timeline/105/007 = bin_uop_delta 34->33 station="edge.rp" reason="consume_tick" at=2026-03-04T14:00:20Z
+core/released/timeline/106/000 = bin_uop_delta 40->39 station="edge.rp" reason="consume_tick" at=2026-03-04T14:02:00Z
+core/released/timeline/106/001 = bin_uop_delta 39->38 station="edge.rp" reason="consume_tick" at=2026-03-04T14:03:00Z
+core/released/timeline/106/002 = bin_uop_delta 38->37 station="edge.rp" reason="consume_tick" at=2026-03-04T14:04:00Z
+core/released/timeline/106/003 = bin_uop_delta 37->36 station="edge.rp" reason="consume_tick" at=2026-03-04T14:05:00Z
+core/released/timeline/106/004 = bin_uop_delta 36->35 station="edge.rp" reason="consume_tick" at=2026-03-04T14:06:00Z
+core/released/timeline/106/005 = lifted 35->35 station="edge.rp" reason="" at=2026-03-05T09:20:00Z
+core/released/timeline/106/006 = lifted 35->35 station="edge.rp" reason="" at=2026-03-05T09:40:00Z
+core/released/timeline/107/000 = bin_uop_delta 40->39 station="edge.rp" reason="consume_tick" at=2026-03-05T10:05:00Z
+core/released/timeline/107/001 = bin_uop_delta 39->38 station="edge.rp" reason="consume_tick" at=2026-03-05T10:06:00Z
+core/released/timeline/107/002 = bin_uop_delta 38->37 station="edge.rp" reason="consume_tick" at=2026-03-05T10:07:00Z
+core/released/timeline/107/003 = bin_uop_delta 37->36 station="edge.rp" reason="consume_tick" at=2026-03-05T10:08:00Z
+core/released/timeline/107/004 = bin_uop_delta 36->35 station="edge.rp" reason="consume_tick" at=2026-03-05T10:09:00Z
+core/released/timeline/107/005 = lifted 35->35 station="edge.rp" reason="" at=2026-03-05T13:30:00Z
+core/released/timeline/111/000 = bin_uop_delta 40->39 station="edge.rp" reason="consume_tick" at=2026-03-05T13:35:00Z
+core/released/timeline/111/001 = bin_uop_delta 39->38 station="edge.rp" reason="consume_tick" at=2026-03-05T13:36:00Z
+core/released/timeline/111/002 = bin_uop_delta 38->37 station="edge.rp" reason="consume_tick" at=2026-03-05T13:37:00Z
+core/released/timeline/111/003 = bin_uop_delta 37->36 station="edge.rp" reason="consume_tick" at=2026-03-05T13:38:00Z
+core/released/timeline/111/004 = bin_uop_delta 36->35 station="edge.rp" reason="consume_tick" at=2026-03-05T13:39:00Z
+core/released/timeline/111/005 = bin_uop_delta 35->34 station="edge.rp" reason="consume_tick" at=2026-03-05T15:01:00Z
+core/released/timeline/111/006 = bin_uop_delta 34->33 station="edge.rp" reason="consume_tick" at=2026-03-05T15:02:00Z
+core/released/timeline/111/007 = bin_uop_delta 33->32 station="edge.rp" reason="consume_tick" at=2026-03-05T15:03:00Z
+core/released/timeline/111/008 = bin_uop_delta 32->31 station="edge.rp" reason="consume_tick" at=2026-03-06T06:00:00Z
+core/released/timeline/111/009 = bin_uop_delta 31->30 station="edge.rp" reason="consume_tick" at=2026-03-06T06:01:00Z
+core/released/timeline/111/010 = bin_uop_delta 30->29 station="edge.rp" reason="consume_tick" at=2026-03-06T06:02:00Z
+core/released/timeline/111/011 = bin_uop_delta 29->28 station="edge.rp" reason="consume_tick" at=2026-03-06T06:03:00Z
+core/released/timeline/111/012 = bin_uop_delta 28->27 station="edge.rp" reason="consume_tick" at=2026-03-06T06:04:00Z
+core/released/timeline/111/013 = cycle_count 27->30 station="" reason="" at=2026-03-06T06:10:00Z
+core/released/timeline/111/014 = bin_uop_delta 30->29 station="edge.rp" reason="consume_tick" at=2026-03-06T06:11:00Z
+core/released/timeline/111/015 = bin_uop_delta 29->28 station="edge.rp" reason="consume_tick" at=2026-03-06T06:12:00Z
+core/released/timeline/111/016 = bin_uop_delta 28->27 station="edge.rp" reason="consume_tick" at=2026-03-06T06:13:00Z
+core/released/timeline/111/017 = bin_uop_delta 27->26 station="edge.rp" reason="consume_tick" at=2026-03-06T06:14:00Z
+core/released/timeline/111/018 = bin_uop_delta 26->25 station="edge.rp" reason="consume_tick" at=2026-03-06T06:15:00Z
+core/released/timeline/111/019 = cycle_count 25->22 station="" reason="" at=2026-03-06T06:20:00Z
+core/released/timeline/111/020 = lifted 22->22 station="edge.rp" reason="" at=2026-03-06T06:25:00Z
+core/released/timeline/201/000 = bin_uop_delta 0->1 station="edge.rp" reason="produce_tick" at=2026-03-02T06:01:35Z
+core/released/timeline/201/001 = bin_uop_delta 1->2 station="edge.rp" reason="produce_tick" at=2026-03-02T06:02:35Z
+core/released/timeline/201/002 = bin_uop_delta 2->3 station="edge.rp" reason="produce_tick" at=2026-03-02T06:03:35Z
+core/released/timeline/201/003 = bin_uop_delta 3->4 station="edge.rp" reason="produce_tick" at=2026-03-02T06:04:35Z
+core/released/timeline/201/004 = bin_uop_delta 4->5 station="edge.rp" reason="produce_tick" at=2026-03-02T06:05:35Z
+core/released/timeline/201/005 = bin_uop_delta 5->6 station="edge.rp" reason="produce_tick" at=2026-03-02T06:06:35Z
+core/released/timeline/201/006 = bin_uop_delta 6->7 station="edge.rp" reason="produce_tick" at=2026-03-02T06:07:35Z
+core/released/timeline/201/007 = bin_uop_delta 7->8 station="edge.rp" reason="produce_tick" at=2026-03-02T06:08:35Z
+core/released/timeline/201/008 = bin_uop_delta 8->9 station="edge.rp" reason="produce_tick" at=2026-03-02T06:09:35Z
+core/released/timeline/201/009 = bin_uop_delta 9->10 station="edge.rp" reason="produce_tick" at=2026-03-02T06:10:35Z
+core/released/timeline/201/010 = bin_uop_delta 10->11 station="edge.rp" reason="produce_tick" at=2026-03-02T06:11:35Z
+core/released/timeline/201/011 = bin_uop_delta 11->12 station="edge.rp" reason="produce_tick" at=2026-03-02T06:12:35Z
+core/released/timeline/201/012 = bin_uop_delta 12->13 station="edge.rp" reason="produce_tick" at=2026-03-02T06:13:35Z
+core/released/timeline/201/013 = bin_uop_delta 13->14 station="edge.rp" reason="produce_tick" at=2026-03-02T06:14:35Z
+core/released/timeline/201/014 = bin_uop_delta 14->15 station="edge.rp" reason="produce_tick" at=2026-03-02T06:15:35Z
+core/released/timeline/201/015 = bin_uop_delta 15->16 station="edge.rp" reason="produce_tick" at=2026-03-02T06:16:35Z
+core/released/timeline/201/016 = bin_uop_delta 16->17 station="edge.rp" reason="produce_tick" at=2026-03-02T06:17:35Z
+core/released/timeline/201/017 = bin_uop_delta 17->18 station="edge.rp" reason="produce_tick" at=2026-03-02T06:18:35Z
+core/released/timeline/201/018 = bin_uop_delta 18->19 station="edge.rp" reason="produce_tick" at=2026-03-02T06:20:50Z
+core/released/timeline/201/019 = bin_uop_delta 19->20 station="edge.rp" reason="produce_tick" at=2026-03-02T06:21:20Z
+core/released/timeline/201/020 = set_for_production 20->20 station="" reason="" at=2026-03-02T06:23:00Z
+core/released/timeline/201/021 = manifest_confirmed 20->20 station="" reason="" at=2026-03-02T06:23:00Z
+core/released/timeline/201/022 = lifted 20->20 station="edge.rp" reason="" at=2026-03-02T06:25:00Z
+core/released/timeline/202/000 = bin_uop_delta 0->4 station="edge.rp" reason="produce_tick" at=2026-03-02T06:27:05Z
+core/released/timeline/202/001 = bin_uop_delta 4->5 station="edge.rp" reason="produce_tick" at=2026-03-02T06:28:05Z
+core/released/timeline/202/002 = bin_uop_delta 5->6 station="edge.rp" reason="produce_tick" at=2026-03-02T06:29:05Z
+core/released/timeline/202/003 = bin_uop_delta 6->7 station="edge.rp" reason="produce_tick" at=2026-03-02T06:30:05Z
+core/released/timeline/202/004 = bin_uop_delta 7->8 station="edge.rp" reason="produce_tick" at=2026-03-02T06:31:05Z
+core/released/timeline/202/005 = bin_uop_delta 8->9 station="edge.rp" reason="produce_tick" at=2026-03-03T06:00:35Z
+core/released/timeline/202/006 = bin_uop_delta 9->10 station="edge.rp" reason="produce_tick" at=2026-03-03T06:01:35Z
+core/released/timeline/202/007 = bin_uop_delta 10->11 station="edge.rp" reason="produce_tick" at=2026-03-03T06:02:35Z
+core/released/timeline/202/008 = bin_uop_delta 11->12 station="edge.rp" reason="produce_tick" at=2026-03-03T06:03:35Z
+core/released/timeline/202/009 = bin_uop_delta 12->13 station="edge.rp" reason="produce_tick" at=2026-03-03T06:04:35Z
+core/released/timeline/202/010 = bin_uop_delta 13->14 station="edge.rp" reason="produce_tick" at=2026-03-03T06:05:35Z
+core/released/timeline/202/011 = bin_uop_delta 14->15 station="edge.rp" reason="produce_tick" at=2026-03-03T06:06:35Z
+core/released/timeline/202/012 = bin_uop_delta 15->16 station="edge.rp" reason="produce_tick" at=2026-03-03T06:07:35Z
+core/released/timeline/202/013 = bin_uop_delta 16->17 station="edge.rp" reason="produce_tick" at=2026-03-03T06:08:35Z
+core/released/timeline/202/014 = bin_uop_delta 17->18 station="edge.rp" reason="produce_tick" at=2026-03-03T06:09:35Z
+core/released/timeline/202/015 = set_for_production 18->18 station="" reason="" at=2026-03-03T06:21:00Z
+core/released/timeline/202/016 = manifest_confirmed 18->18 station="" reason="" at=2026-03-03T06:21:00Z
+core/released/timeline/202/017 = lifted 18->18 station="edge.rp" reason="" at=2026-03-03T06:22:00Z
+core/released/timeline/203/000 = bin_uop_delta 0->1 station="edge.rp" reason="produce_tick" at=2026-03-03T06:30:05Z
+core/released/timeline/203/001 = bin_uop_delta 1->2 station="edge.rp" reason="produce_tick" at=2026-03-03T06:31:05Z
+core/released/timeline/203/002 = bin_uop_delta 2->3 station="edge.rp" reason="produce_tick" at=2026-03-03T06:32:05Z
+core/released/timeline/203/003 = bin_uop_delta 3->4 station="edge.rp" reason="produce_tick" at=2026-03-03T06:33:05Z
+core/released/timeline/203/004 = bin_uop_delta 4->5 station="edge.rp" reason="produce_tick" at=2026-03-04T06:59:00Z
+core/released/timeline/203/005 = bin_uop_delta 5->11 station="edge.rp" reason="produce_tick" at=2026-03-04T07:06:30Z
+core/released/timeline/203/006 = bin_uop_delta 11->12 station="edge.rp" reason="produce_tick" at=2026-03-05T10:00:00Z
+core/released/timeline/203/007 = bin_uop_delta 12->13 station="edge.rp" reason="produce_tick" at=2026-03-05T10:00:00Z
+core/released/timeline/203/008 = bin_uop_delta 13->14 station="edge.rp" reason="produce_tick" at=2026-03-05T10:00:00Z
+core/released/timeline/203/009 = bin_uop_delta 14->15 station="edge.rp" reason="produce_tick" at=2026-03-05T10:00:00Z
+core/released/timeline/203/010 = bin_uop_delta 15->16 station="edge.rp" reason="produce_tick" at=2026-03-05T10:00:00Z
+core/released/timeline/203/011 = bin_uop_delta 16->17 station="edge.rp" reason="produce_tick" at=2026-03-05T10:00:00Z
+core/released/timeline/203/012 = bin_uop_delta 17->18 station="edge.rp" reason="produce_tick" at=2026-03-05T10:00:00Z
+core/released/timeline/203/013 = bin_uop_delta 18->19 station="edge.rp" reason="produce_tick" at=2026-03-05T10:00:00Z
+core/released/timeline/203/014 = bin_uop_delta 19->20 station="edge.rp" reason="produce_tick" at=2026-03-06T06:00:30Z
+core/released/timeline/203/015 = sync_uop_and_claim 20->20 station="" reason="" at=2026-03-06T06:21:00Z
+core/released/timeline/203/016 = lifted 20->20 station="edge.rp" reason="" at=2026-03-06T06:26:00Z
+core/released/flagged/106 = 19

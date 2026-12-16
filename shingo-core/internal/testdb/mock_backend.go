@@ -2,6 +2,7 @@ package testdb
 
 import (
 	"fmt"
+	"sync"
 
 	"shingocore/fleet"
 )
@@ -16,11 +17,29 @@ type MockBackend struct {
 	cancelled   []string
 	onCreate    func()
 	onRelease   func()
+	releaseErr  error
 	releaseReqs []ReleaseCall
+	// held is every block each vendor order holds, as a fleet's order detail
+	// lists them: the create's, each release's, and any a test seeded. A
+	// release naming one of them is refused through fleet.RefuseHeld. heldMu
+	// guards it: two releases of one order can reach the mock at once.
+	heldMu sync.Mutex
+	held   map[string][]fleet.HeldBlock
+	// takeThenFail makes ReleaseOrder take the blocks (hold and record them)
+	// and then return it: a fleet call that errored after the fleet took the
+	// segment, a timeout's shape. heldReadErr makes HeldBlocks fail. takeFirst
+	// and takeFirstErr: SetTakeFirstThenFail.
+	takeThenFail error
+	heldReadErr  error
+	takeFirst    int
+	takeFirstErr error
 	// turns and vehicles are the table turner (fleet.TableTurner): every
 	// TurnTable call, and the robot OrderVehicle names per vendor order.
 	turns    []TurnCall
 	vehicles map[string]string
+	// armed is every ExpectNextWait call (fleet.NextWaitArmer), as
+	// "vendorOrderID/lastBlockID".
+	armed []string
 }
 
 // TurnCall is one TurnTable the mock took.
@@ -29,7 +48,83 @@ type TurnCall struct {
 	Rad     float64
 }
 
-var _ fleet.TableTurner = (*MockBackend)(nil)
+var (
+	_ fleet.TableTurner   = (*MockBackend)(nil)
+	_ fleet.SegmentReader = (*MockBackend)(nil)
+	_ fleet.NextWaitArmer = (*MockBackend)(nil)
+)
+
+// ExpectNextWait records the arm (fleet.NextWaitArmer).
+func (m *MockBackend) ExpectNextWait(vendorOrderID, lastBlockID string) {
+	m.armed = append(m.armed, vendorOrderID+"/"+lastBlockID)
+}
+
+// Armed returns the ExpectNextWait calls the mock took, in call order, as
+// "vendorOrderID/lastBlockID".
+func (m *MockBackend) Armed() []string { return append([]string(nil), m.armed...) }
+
+// SeedHeldBlocks adds blocks the fleet already holds for a vendor order, as if
+// an earlier append had landed: a test standing in for a segment the fleet took
+// while Core's record of it was lost.
+func (m *MockBackend) SeedHeldBlocks(vendorOrderID string, blocks ...fleet.OrderBlock) {
+	m.hold(vendorOrderID, blocks)
+}
+
+// SetTakeThenFail makes every ReleaseOrder take the segment (it is held and
+// recorded, and SetOnRelease's hook runs) and then return err: the fleet call
+// that errored after the fleet took the blocks. nil turns it off.
+func (m *MockBackend) SetTakeThenFail(err error) { m.takeThenFail = err }
+
+// SetTakeFirstThenFail makes every ReleaseOrder hold only the segment's first n
+// blocks, record the call and return err: a call that timed out while the
+// fleet was still applying the segment (n = 0: none of it yet). The test seeds
+// the rest (SeedHeldBlocks) when the fleet catches up. A nil err turns it off.
+func (m *MockBackend) SetTakeFirstThenFail(n int, err error) { m.takeFirst, m.takeFirstErr = n, err }
+
+// SetHeldReadError makes HeldBlocks fail with err: a fleet read that does not
+// answer. nil answers again.
+func (m *MockBackend) SetHeldReadError(err error) { m.heldReadErr = err }
+
+// HeldBlocks is fleet.SegmentReader: every block the vendor order holds.
+func (m *MockBackend) HeldBlocks(vendorOrderID string) ([]fleet.HeldBlock, error) {
+	if m.heldReadErr != nil {
+		return nil, m.heldReadErr
+	}
+	if m.fail {
+		return nil, fmt.Errorf("mock: not connected")
+	}
+	m.heldMu.Lock()
+	defer m.heldMu.Unlock()
+	return append([]fleet.HeldBlock(nil), m.held[vendorOrderID]...), nil
+}
+
+// takeUnlessHeld refuses a segment the order holds any of, else holds its first
+// n blocks: one step under heldMu, so two releases of one segment cannot both
+// take it.
+func (m *MockBackend) takeUnlessHeld(vendorOrderID string, blocks []fleet.OrderBlock, n int) error {
+	m.heldMu.Lock()
+	defer m.heldMu.Unlock()
+	if err := fleet.RefuseHeld(vendorOrderID, m.held[vendorOrderID], blocks); err != nil {
+		return err
+	}
+	m.holdLocked(vendorOrderID, blocks[:n])
+	return nil
+}
+
+func (m *MockBackend) hold(vendorOrderID string, blocks []fleet.OrderBlock) {
+	m.heldMu.Lock()
+	defer m.heldMu.Unlock()
+	m.holdLocked(vendorOrderID, blocks)
+}
+
+func (m *MockBackend) holdLocked(vendorOrderID string, blocks []fleet.OrderBlock) {
+	if m.held == nil {
+		m.held = map[string][]fleet.HeldBlock{}
+	}
+	for _, b := range blocks {
+		m.held[vendorOrderID] = append(m.held[vendorOrderID], fleet.HeldBlock{ID: b.BlockID, Location: b.Location, BinTask: b.BinTask})
+	}
+}
 
 // SetOrderVehicle names the robot OrderVehicle answers for a vendor order.
 func (m *MockBackend) SetOrderVehicle(vendorOrderID, vehicle string) {
@@ -99,6 +194,13 @@ func (m *MockBackend) SetOnCreate(fn func()) { m.onCreate = fn }
 // Core's own write after it.
 func (m *MockBackend) SetOnRelease(fn func()) { m.onRelease = fn }
 
+// SetReleaseError makes ReleaseOrder refuse every append with err, recording
+// nothing: a fleet that answered (pass a fleet.VendorError), where SetFail is
+// one that did not. nil accepts again. A release naming a block id the order
+// already holds is refused on its own, through fleet.RefuseHeld, also
+// recording nothing. PIN: TestMockBackend_ARepeatedBlockIDIsRefused
+func (m *MockBackend) SetReleaseError(err error) { m.releaseErr = err }
+
 // CreateRequests returns the CreateOrderRequests seen by CreateOrder, in call
 // order. This is the unified capture (the single create primitive) and the one
 // differential tests should assert on — it preserves the Complete value that
@@ -142,6 +244,7 @@ func (m *MockBackend) CreateOrder(req fleet.CreateOrderRequest) (fleet.Transport
 	result := fleet.TransportOrderResult{VendorOrderID: req.OrderID}
 	m.orders[req.OrderID] = result
 	m.createReqs = append(m.createReqs, req)
+	m.hold(req.OrderID, req.Blocks)
 	if m.onCreate != nil {
 		m.onCreate()
 	}
@@ -180,6 +283,16 @@ func (m *MockBackend) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlo
 	if m.fail {
 		return fmt.Errorf("mock: not connected")
 	}
+	if m.releaseErr != nil {
+		return m.releaseErr
+	}
+	n := len(blocks)
+	if m.takeFirstErr != nil {
+		n = min(m.takeFirst, n)
+	}
+	if err := m.takeUnlessHeld(vendorOrderID, blocks, n); err != nil {
+		return err
+	}
 	m.releaseReqs = append(m.releaseReqs, ReleaseCall{
 		VendorOrderID: vendorOrderID,
 		Blocks:        append([]fleet.OrderBlock(nil), blocks...),
@@ -188,7 +301,10 @@ func (m *MockBackend) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlo
 	if m.onRelease != nil {
 		m.onRelease()
 	}
-	return nil
+	if m.takeFirstErr != nil {
+		return m.takeFirstErr
+	}
+	return m.takeThenFail
 }
 
 func (m *MockBackend) Reconfigure(cfg fleet.ReconfigureParams) {}

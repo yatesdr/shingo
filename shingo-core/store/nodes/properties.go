@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"shingocore/domain"
+	"shingocore/store/internal/helpers"
 )
 
 // Property is the node-property domain entity. The struct lives in
@@ -72,7 +73,7 @@ func ListProperties(db *sql.DB, nodeID int64) ([]*Property, error) {
 // is such a caller; a DB hiccup there would emit no inventory transactions for
 // a real physical move. Unset is not an error: one for sql.ErrNoRows would make
 // every untagged node a failed walk, the same bug with the sign flipped.
-func GetPropertyOrError(db *sql.DB, nodeID int64, key string) (string, error) {
+func GetPropertyOrError(db helpers.QueryRower, nodeID int64, key string) (string, error) {
 	var value string
 	err := db.QueryRow(`SELECT value FROM node_properties WHERE node_id=$1 AND key=$2`, nodeID, key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -93,7 +94,7 @@ func GetPropertyOrError(db *sql.DB, nodeID int64, key string) (string, error) {
 // the log line is what stops a DB hiccup masquerading silently as an
 // unconfigured property. A caller that DECIDES something on the answer wants
 // GetPropertyOrError — see its comment.
-func GetProperty(db *sql.DB, nodeID int64, key string) string {
+func GetProperty(db helpers.QueryRower, nodeID int64, key string) string {
 	value, err := GetPropertyOrError(db, nodeID, key)
 	if err != nil {
 		log.Printf("nodes: get property %q for node %d: %v", key, nodeID, err)

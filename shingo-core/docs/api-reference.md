@@ -1,6 +1,6 @@
 # API Reference
 
-Verified against: c5e85be2
+Verified against: bebf14bf
 
 The `/api` endpoints return JSON; the routes outside `/api` are pages and form posts. Protected endpoints require authentication via session cookie (log in through the web UI).
 
@@ -10,7 +10,7 @@ Base URL: `http://<host>:8083`
 
 <!-- generated: shingo-core/www/router.go routes -->
 
-258 routes (126 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
+248 routes (120 behind `requireAuth`, 10 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
 
 ### Pages and forms
 
@@ -24,7 +24,6 @@ Base URL: `http://<host>:8083`
 | `POST` | `/bin-types/update` | `handleBinTypeUpdate` | login |
 | `GET` | `/bins` | `handleBins` | login |
 | `POST` | `/bins/create` | `handleBinCreate` | login |
-| `POST` | `/bins/retire` | `handleBinRetire` | login |
 | `GET` | `/board` | (redirect to `/dashboards`) | public |
 | `GET` | `/board/{kind}` | `handleBoardKindRedirect` | public |
 | `GET` | `/config` | `handleConfig` | login |
@@ -44,7 +43,6 @@ Base URL: `http://<host>:8083`
 | `GET` | `/fleet-explorer` | `handleFleetExplorer` | login |
 | `GET` | `/heartbeat` | `handleHeartbeatKiosk` | public |
 | `GET` | `/inventory` | `handleInventory` | public |
-| `GET` | `/inventory/count-history` | `handleInventoryCountHistory` | public |
 | `GET` | `/login` | `handleLoginPage` | public |
 | `POST` | `/login` | `handleLogin` | public |
 | `GET` | `/logout` | `handleLogout` | public |
@@ -219,12 +217,8 @@ Base URL: `http://<host>:8083`
 
 | Method | Path | Handler | Auth |
 |---|---|---|---|
-| `GET` | `/api/inventory/anomaly-summary` | `apiInventoryAnomalySummary` | public |
 | `GET` | `/api/inventory/export` | `apiInventoryExport` | login |
-| `GET` | `/api/inventory/invariant` | `apiInventoryInvariant` | public |
-| `GET` | `/api/inventory/ledger-exceptions` | `apiInventoryLedgerExceptions` | public |
 | `GET` | `/api/inventory/loop` | `apiInventoryLoop` | public |
-| `GET` | `/api/inventory/rejected-deltas` | `apiInventoryRejectedDeltas` | public |
 
 ### `/api/loader`
 
@@ -276,11 +270,12 @@ Base URL: `http://<host>:8083`
 
 | Method | Path | Handler | Auth |
 |---|---|---|---|
-| `POST` | `/api/nodegroup/add-lane` | `apiAddLane` | login |
 | `POST` | `/api/nodegroup/create` | `apiCreateNodeGroup` | login |
 | `POST` | `/api/nodegroup/delete` | `apiDeleteNodeGroup` | login |
 | `GET` | `/api/nodegroup/layout` | `apiGetGroupLayout` | login |
-| `POST` | `/api/nodegroup/reorder-lane` | `apiReorderLaneSlots` | login |
+| `POST` | `/api/nodegroup/layout` | `apiWriteGroupLayout` | login |
+| `POST` | `/api/nodegroup/settings` | `apiNodeGroupSettings` | login |
+| `POST` | `/api/nodegroup/wait-spots` | `apiNodeGroupWaitSpots` | login |
 
 ### `/api/nodes`
 
@@ -294,20 +289,12 @@ Base URL: `http://<host>:8083`
 | `GET` | `/api/nodes/kanban` | `apiKanban` | public |
 | `POST` | `/api/nodes/kanban/check-types` | `apiKanbanCheckTypes` | login |
 | `GET` | `/api/nodes/kanban/families` | `apiKanbanFamilies` | public |
-| `POST` | `/api/nodes/kanban/level` | `apiKanbanLevelSet` | login |
-| `POST` | `/api/nodes/kanban/level/remove` | `apiKanbanLevelRemove` | login |
 | `GET` | `/api/nodes/kanban/levels` | `apiKanbanLevels` | public |
-| `POST` | `/api/nodes/kanban/pools` | `apiKanbanPoolsSet` | login |
-| `POST` | `/api/nodes/kanban/settings` | `apiKanbanSettingsSet` | login |
-| `POST` | `/api/nodes/kanban/sources` | `apiKanbanSourcesSet` | login |
-| `POST` | `/api/nodes/kanban/supports` | `apiKanbanSupportsSet` | login |
-| `GET` | `/api/nodes/lane-gate-points` | `apiLaneGatePoints` | public |
-| `GET` | `/api/nodes/lane-waiting` | `apiLaneWaiting` | public |
+| `POST` | `/api/nodes/kanban/save` | `apiKanbanSave` | login |
 | `GET` | `/api/nodes/occupancy` | `apiNodeOccupancy` | public |
 | `GET` | `/api/nodes/process-options` | `apiKanbanProcessOptions` | public |
 | `POST` | `/api/nodes/properties/delete` | `apiNodePropertyDelete` | login |
 | `POST` | `/api/nodes/properties/set` | `apiNodePropertySet` | login |
-| `POST` | `/api/nodes/reparent` | `apiReparentNode` | login |
 | `POST` | `/api/nodes/{id}/display-name` | `apiNodeDisplayNameSet` | login |
 
 ### `/api/nodestate`
@@ -417,6 +404,9 @@ Base URL: `http://<host>:8083`
 |---|---|---|---|
 | `POST` | `/api/sim/cancel-fails` | `apiSimCancelFails` (sim build) | public |
 | `POST` | `/api/sim/create-fails` | `apiSimCreateFails` (sim build) | public |
+| `DELETE` | `/api/sim/rig/log-page` | `apiSimPageRigDisarm` (sim build) | public |
+| `GET` | `/api/sim/rig/log-page` | `apiSimPageRigs` (sim build) | public |
+| `POST` | `/api/sim/rig/log-page` | `apiSimPageRigArm` (sim build) | public |
 | `POST` | `/api/sim/robot/deck` | `apiSimRobotDeck` (sim build) | public |
 | `POST` | `/api/sim/robot/fault` | `apiSimRobotFault` (sim build) | public |
 | `GET` | `/api/sim/robots` | `apiSimRobots` (sim build) | public |

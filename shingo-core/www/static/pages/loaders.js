@@ -942,7 +942,7 @@ function settingsHtml(item, s2) {
   // saves stage 2; a stage 1 sends its carts on to stage 2.
   if (pair) first += settingCheck(Number(s2.loader.id), 'pulledDirectly', !!s2.loader.pulled_directly, 'Pulled directly by the process');
   else first += settingCheck(lid, 'pulledDirectly', !!state.pulledDirectly, 'Pulled directly by the process');
-  // THE STAGE-2 HOLD: the toggle and its dwell, on the stage-2's own panel -
+  // THE BIN HOLD: the toggle and its dwell, on a produce loader's own panel -
   // not every loader holds, so the toggle is the loader's choice, and the
   // dwell is the safety net's length. The dwell's input shows only when the
   // toggle is on. On a pair it rides stage 2's settings - stage 1's fulls

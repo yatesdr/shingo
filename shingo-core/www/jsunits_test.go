@@ -20,6 +20,7 @@ func TestJSUnits(t *testing.T) {
 	for _, script := range []string{
 		"testdata/static/app.entersubmits.test.js",
 		"testdata/static/components/drills.layer.test.js",
+		"testdata/static/pages/bins-lineside.buckets.test.js",
 		"testdata/static/pages/bins.keystrip.test.js",
 		"testdata/static/pages/bins.rdskeys.test.js",
 		"testdata/static/pages/bins.row.test.js",
@@ -33,7 +34,10 @@ func TestJSUnits(t *testing.T) {
 		"testdata/static/pages/localization-board.test.js",
 		"testdata/static/pages/mission-detail.stages.test.js",
 		"testdata/static/pages/nodes-detail.popup-save.test.js",
+		"testdata/static/pages/nodes-group.popup.test.js",
+		"testdata/static/pages/nodes-kanban.keeper.test.js",
 		"testdata/static/pages/nodes.escape-layer.test.js",
+		"testdata/static/pages/orders.hard-release.test.js",
 		"testdata/static/pages/overview.maxwait.test.js",
 		"testdata/static/pages/payloads.edit-save.test.js",
 		"testdata/static/pages/sourcing.reload.test.js",

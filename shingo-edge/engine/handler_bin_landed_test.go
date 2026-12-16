@@ -241,3 +241,65 @@ func assertBoundAt(t *testing.T, eng *Engine, bin int64, want string, winA, winB
 		t.Errorf("bin %d is bound at the window of %q, want %q", bin, got, want)
 	}
 }
+
+// claimOnlyPairedLine is a press whose back position (SYN-BACK) is named only
+// as its claims' paired_core_node: the person's screen holds the front
+// (SYN-FRONT), saved through the station save, and no person's position names
+// the back. Both styles claim the press as an index swap, each with its own
+// part, through the claim door (StyleService.UpsertClaim), so a changeover
+// between them swaps both positions. The from-style runs.
+func claimOnlyPairedLine(t *testing.T, db *store.DB, eng *Engine) (processID, stationID, fromStyleID, toStyleID int64) {
+	t.Helper()
+	processID, err := db.CreateProcess("SYN-PRESS-LINE", "", "", "", false)
+	testutil.MustNoErr(t, err, "process")
+	stationID, err = db.CreateOperatorStation(stations.Input{ProcessID: processID, Code: "SYN-SCREEN",
+		Name: "SYN-SCREEN", Enabled: true})
+	testutil.MustNoErr(t, err, "screen")
+	_, err = eng.stationService.SetNodes(stationID, []string{"SYN-FRONT"})
+	testutil.MustNoErr(t, err, "the person's screen")
+	fromStyleID, err = db.CreateStyle("SYN-FROM", "", processID)
+	testutil.MustNoErr(t, err, "from style")
+	toStyleID, err = db.CreateStyle("SYN-TO", "", processID)
+	testutil.MustNoErr(t, err, "to style")
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "run the from style")
+	for _, c := range []struct {
+		style int64
+		part  string
+	}{{fromStyleID, "SYN-PART-OLD"}, {toStyleID, "SYN-PART-NEW"}} {
+		_, err := eng.styleService.UpsertClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+			StyleID: c.style, CoreNodeName: "SYN-FRONT", PairedCoreNode: "SYN-BACK",
+			Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobotPressIndex,
+			PayloadCode: c.part, UOPCapacity: 30, InboundSource: "SYN-EMPTIES", OutboundDestination: "SYN-MARKET",
+		})
+		testutil.MustNoErr(t, err, "claim of "+c.part)
+	}
+	return processID, stationID, fromStyleID, toStyleID
+}
+
+// TestLanding_AtAClaimOnlyPairedNode: a cart Core sets down at a press's back
+// position, which only the press's claims name (claimOnlyPairedLine). The
+// claim save made the back position a seat (StationService.DeriveSeats), so
+// the landing binds the cart there.
+//
+// Scar: a cart stood at a claim's paired node and the Edge had no row to bind
+// it; the landing was dropped, until a changeover START's mint made the row.
+func TestLanding_AtAClaimOnlyPairedNode(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	claimOnlyPairedLine(t, db, eng)
+
+	eng.HandleBinLanded(protocol.BinLanded{BinID: 9951, CoreNodeName: "SYN-BACK", Count: 30, Epoch: 1,
+		PayloadCode: "SYN-PART-OLD", PayloadKnown: true, PlacedSeq: testPlacedSeq.Add(1)})
+
+	seat, err := db.GetProcessNodeByCoreNodeName("SYN-BACK")
+	if err != nil {
+		t.Fatalf("SYN-BACK has no row: the claims name it as the press's pair, so it is a seat: %v", err)
+	}
+	seats, err := db.ProcessNodesHoldingBin(9951)
+	testutil.MustNoErr(t, err, "the seats holding the cart")
+	if len(seats) != 1 || seats[0].ID != seat.ID {
+		t.Errorf("the cart is bound at %d seats, want SYN-BACK's (node %d): a landing at a claim's paired node binds",
+			len(seats), seat.ID)
+	}
+}

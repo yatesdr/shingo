@@ -15,6 +15,7 @@ import (
 	"shingoedge/plc"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 var updateTickWalkGolden = flag.Bool("update-tick-walk-golden", false,
@@ -22,7 +23,7 @@ var updateTickWalkGolden = flag.Bool("update-tick-walk-golden", false,
 
 // TestTickWalk_GoldenOverEveryClaimShape pins what the counter walk charges,
 // shape by shape: the bin deltas it emits, the pile drains, every seat's count
-// and hold, and the ledger's open rows after each stroke. Every fixture runs a
+// and hold, and the draws no cart took after each stroke. Every fixture runs a
 // part whose pieces per cycle is 1 (no catalog manifest, one manifest line at
 // 1, or a kit), and no two produce spots of one style run one part on one
 // counter, so the golden does not move when bins count pieces or produce spots
@@ -45,7 +46,7 @@ func TestTickWalk_GoldenOverEveryClaimShape(t *testing.T) {
 		t.Fatalf("no %s (%v); regenerate with go test ./engine -run TestTickWalk_GoldenOverEveryClaimShape -update-tick-walk-golden", path, err)
 	}
 	if !bytes.Equal(bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n")), []byte(got)) {
-		t.Errorf("%s moved: a stroke charged a seat, a pile or the ledger differently.\n--- got\n%s", path, got)
+		t.Errorf("%s moved: a stroke charged a seat or a pile, or drew from no cart, differently.\n--- got\n%s", path, got)
 	}
 }
 
@@ -74,10 +75,11 @@ type gwSpot struct {
 	dark               bool // a parked A/B side
 }
 
-// gwCell is one seeded process: its id, its style and its positions in walk
-// order.
+// gwCell is one seeded process: its id, its style, its positions in walk
+// order, and the station log's last row before it was seeded.
 type gwCell struct {
 	pid, style int64
+	logMark    int64
 	nodes      map[string]int64
 	claims     map[string]int64
 	order      []string
@@ -128,6 +130,7 @@ func (g *golden) cell(prefix string, spots ...gwSpot) *gwCell {
 		testutil.MustNoErr(g.t, g.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, bin, s.count), "seat "+s.name)
 		testutil.MustNoErr(g.t, g.db.SetActivePull(nodeID, !s.dark), "pull "+s.name)
 	}
+	testutil.MustNoErr(g.t, g.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM station_log`).Scan(&c.logMark), "log mark "+prefix)
 	return c
 }
 
@@ -173,7 +176,9 @@ func (g *golden) tick(c *gwCell, label string, ev CounterDeltaEvent) {
 }
 
 // print renders one step: the sink's new bin deltas and pile drains, every
-// seat of the cell in walk order, and the ledger's open rows.
+// seat of the cell in walk order, and the draws no cart took since the cell was
+// seeded (a held stroke's is the cell's whole draw, which names no process),
+// summed per position, part, arm and PLC part in the order first drawn.
 func (g *golden) print(c *gwCell, label string) {
 	g.t.Helper()
 	fmt.Fprintf(&g.out, "-- %s\n", label)
@@ -197,15 +202,39 @@ func (g *golden) print(c *gwCell, label string) {
 		fmt.Fprintf(&g.out, "   seat %s bin=%s count=%d hold=%d holdPart=%q\n", name, bin, rt.RemainingUOPCached,
 			rt.PendingUOPDelta, rt.PendingUOPPayload)
 	}
-	holds, err := g.db.ListOpenCatidHolds(c.pid)
-	testutil.MustNoErr(g.t, err, "ledger")
-	for _, h := range holds {
-		at := "cell"
-		if h.ProcessNodeID != 0 {
-			at = g.names[h.ProcessNodeID]
+	type drawnKey struct {
+		at, part string
+		kind     protocol.StrokeKind
+		plc      protocol.PLCPart
+	}
+	var keys []drawnKey
+	qty, strokes := map[drawnKey]int{}, map[drawnKey]int{}
+	for _, row := range logRows(g.t, g.db) {
+		if row.ID <= c.logMark || row.Kind != string(stationlog.KindDraw) {
+			continue
 		}
-		fmt.Fprintf(&g.out, "   ledger %s catid=%q part=%q %s qty=%d strokes=%d\n", at, h.CATID, h.PayloadCode,
-			h.Reason, h.Qty, h.Strokes)
+		var d stationlog.Draw
+		testutil.MustNoErr(g.t, json.Unmarshal([]byte(row.Body), &d), "decode a draw")
+		q := d.Out.Ledger + d.Out.Logged
+		if q == 0 {
+			continue
+		}
+		k := drawnKey{at: "cell", part: d.In.Part, kind: d.Out.Kind, plc: d.In.PLCPart}
+		if d.Seat != 0 {
+			k.at = g.names[d.Seat]
+		}
+		if strokes[k] == 0 {
+			keys = append(keys, k)
+		}
+		qty[k] += q
+		strokes[k]++
+	}
+	for _, k := range keys {
+		plcPart := ""
+		if k.plc != protocol.PLCPartPlanned {
+			plcPart = " plc=" + string(k.plc)
+		}
+		fmt.Fprintf(&g.out, "   drawn %s part=%q %s%s qty=%d strokes=%d\n", k.at, k.part, k.kind, plcPart, qty[k], strokes[k])
 	}
 }
 
@@ -326,10 +355,9 @@ func (g *golden) stationCounter() {
 // heldAndOffPlan: two styles on one cell, carts recorded as A's part and as
 // B's. A held stroke draws no cart; an off-plan stroke of B charges B's cart
 // and holds the share at A's; a today's stroke of A charges A's cart and logs
-// the share at B's; the held draw's release charges A's cart and holds the
-// share at B's again.
+// the share at B's.
 func (g *golden) heldAndOffPlan() {
-	g.section("held, off-plan, today's and a release")
+	g.section("held, off-plan and today's")
 	c := g.cell("GHO",
 		gwSpot{name: "GHO_1", part: "SYN-HO-A", role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSingleRobot,
 			capacity: 40, bin: 181, count: 40},
@@ -347,15 +375,4 @@ func (g *golden) heldAndOffPlan() {
 	g.tick(c, "held stroke 3", CounterDeltaEvent{Delta: 3, CATID: "9001", Kind: plc.TickHeld})
 	g.tick(c, "off-plan stroke 2 of B", CounterDeltaEvent{StyleID: styleB, Delta: 2, CATID: "9002", Kind: plc.TickOffPlan})
 	g.tick(c, "today's stroke 1 of A", CounterDeltaEvent{Delta: 1, CATID: "9003", Kind: plc.TickToday})
-
-	holds, err := g.db.ListOpenCatidHolds(c.pid)
-	testutil.MustNoErr(g.t, err, "ledger")
-	for i := range holds {
-		if holds[i].ProcessNodeID == 0 && holds[i].Reason == holdReasonHeld {
-			g.eng.chargeHold(&holds[i], c.style)
-			g.print(c, "the held draw released under A")
-			return
-		}
-	}
-	g.t.Fatalf("no held draw on the cell to release: %+v", holds)
 }

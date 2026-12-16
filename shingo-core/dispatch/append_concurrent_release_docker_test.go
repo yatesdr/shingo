@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"errors"
 	"testing"
 
 	"shingo/protocol"
@@ -47,6 +48,17 @@ func concurrentWriter(t *testing.T, db *store.DB, lc *LifecycleService, id int64
 	}
 }
 
+// mustClaim takes o's claim at its wait (waitClaim), as a releaser does before
+// it appends, and gives it up when the test ends. The claim's order is the row
+// read under it: the struct the append keeps in step.
+func mustClaim(t *testing.T, d *Dispatcher, o *orders.Order) *waitClaim {
+	t.Helper()
+	c, err := d.claimWait(o.ID, o.WaitIndex)
+	testutil.MustNoErr(t, err, "claim the order at its wait")
+	t.Cleanup(c.release)
+	return c
+}
+
 // TestAppendSegment_ConcurrentInTransitIsNotAFailure: the fleet poll wrote the
 // status the release wanted first, so the release completed.
 //
@@ -66,7 +78,9 @@ func TestAppendSegment_ConcurrentInTransitIsNotAFailure(t *testing.T) {
 	// MarkInTransit lands between the fleet append and our transition.
 	backend.SetOnRelease(func() { concurrentWriter(t, db, d.lifecycle, ord.ID, protocol.StatusInTransit) })
 
-	err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "concurrent probe")
+	c := mustClaim(t, d, ord)
+	ord = c.order
+	err := d.appendSegmentAndAdvance(c, aDropoffSegment(), false, 0, "concurrent probe")
 	if err != nil {
 		t.Fatalf("a release whose order is already in_transit has met its postcondition and must "+
 			"report success; got %v", err)
@@ -100,7 +114,7 @@ func TestAppendSegment_ConcurrentCancelStaysAFailure(t *testing.T) {
 	})
 	backend.SetOnRelease(func() { concurrentWriter(t, db, d.lifecycle, ord.ID, protocol.StatusCancelled) })
 
-	err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "concurrent probe")
+	err := d.appendSegmentAndAdvance(mustClaim(t, d, ord), aDropoffSegment(), false, 0, "concurrent probe")
 	if err == nil {
 		t.Fatal("a release onto a cancelled order did not complete and must not report success")
 	}
@@ -129,11 +143,108 @@ func TestAppendSegment_ConcurrentDeliveredStaysAFailure(t *testing.T) {
 	})
 	backend.SetOnRelease(func() { concurrentWriter(t, db, d.lifecycle, ord.ID, protocol.StatusDelivered) })
 
-	err := d.appendSegmentAndAdvance(ord, aDropoffSegment(), false, 0, "concurrent probe")
+	err := d.appendSegmentAndAdvance(mustClaim(t, d, ord), aDropoffSegment(), false, 0, "concurrent probe")
 	if err == nil {
 		t.Fatal("delivered is not the status this release was writing; it must not report success")
 	}
 	if !IsAppendLanded(err) {
 		t.Fatalf("the error must carry that the fleet already has the blocks; got %v", err)
+	}
+}
+
+// TestAppendSegment_ASecondAppendAtOneWaitIsTurnedAway: a second releaser of one
+// order at one wait, arriving while the first is at the fleet, is turned away
+// at its claim (waitClaim). ClaimAppend's UPDATE changes nothing its own WHERE
+// reads, and wait_index advances after the fleet call, so without the claim
+// both pass and the robot is sent the segment twice. Nobody waits: the second
+// returns at once, inside the first's fleet call, on the same goroutine.
+func TestAppendSegment_ASecondAppendAtOneWaitIsTurnedAway(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	backend := testdb.NewSuccessBackend()
+	d, _ := newTestDispatcher(t, db, backend)
+
+	ord := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.Status = protocol.StatusStaged
+		o.VendorOrderID = "sg-appendconc-second"
+	})
+	second := *ord
+	var inner error
+	fired := false
+	backend.SetOnRelease(func() {
+		if fired {
+			return
+		}
+		fired = true
+		_, inner = d.claimWait(second.ID, second.WaitIndex)
+	})
+
+	c := mustClaim(t, d, ord)
+	ord = c.order
+	if err := d.appendSegmentAndAdvance(c, aDropoffSegment(), false, 0, "first probe"); err != nil {
+		t.Fatalf("the first append must land; got %v", err)
+	}
+	if n := len(backend.ReleaseCalls()); n != 1 {
+		t.Fatalf("the fleet was sent the segment %d times, want 1: two appends at one wait both passed the claim", n)
+	}
+	if !errors.Is(inner, errAppendInFlight) || !errors.Is(inner, ErrAppendNotOwed) {
+		t.Fatalf("the second claim's error = %v, want errAppendInFlight, which matches ErrAppendNotOwed", inner)
+	}
+	if second.WaitIndex != 0 || ord.WaitIndex != 1 {
+		t.Fatalf("wait indexes: second %d, first %d; want 0 and 1: only the first advanced", second.WaitIndex, ord.WaitIndex)
+	}
+	got, err := db.GetOrder(ord.ID)
+	testutil.MustNoErr(t, err, "reload the order")
+	if got.WaitIndex != 1 {
+		t.Fatalf("the row's wait_index = %d, want 1", got.WaitIndex)
+	}
+}
+
+// TestAppendSegment_AStaleCopyDoesNotTurnAwayTheNextWait: the claim's key is the
+// order and the wait, not the order. A caller holding a stale copy at wait N-1
+// holds its key until its read finds the row moved; a caller at wait N arriving
+// then is not turned away by it. The test holds the stale caller's key for the
+// whole call, and a second caller at N still meets the first, so the claim is
+// not off.
+func TestAppendSegment_AStaleCopyDoesNotTurnAwayTheNextWait(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	backend := testdb.NewSuccessBackend()
+	d, _ := newTestDispatcher(t, db, backend)
+
+	ord := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.Status = protocol.StatusStaged
+		o.VendorOrderID = "sg-appendconc-stale"
+	})
+	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(ord.ID, 0, 1), "stand the order at wait 1")
+	ord.WaitIndex = 1
+	stale := appendKey{order: ord.ID, wait: 0}
+	d.appending.Store(stale, struct{}{})
+	defer d.appending.Delete(stale)
+
+	second := *ord
+	var inner error
+	fired := false
+	backend.SetOnRelease(func() {
+		if fired {
+			return
+		}
+		fired = true
+		_, inner = d.claimWait(second.ID, second.WaitIndex)
+	})
+
+	c := mustClaim(t, d, ord)
+	ord = c.order
+	if err := d.appendSegmentAndAdvance(c, aDropoffSegment(), false, 0, "probe at wait 1"); err != nil {
+		t.Fatalf("an append at wait 1 was refused while a stale caller held wait 0: %v", err)
+	}
+	if n := len(backend.ReleaseCalls()); n != 1 {
+		t.Fatalf("the fleet was sent the segment %d times, want 1", n)
+	}
+	if !errors.Is(inner, errAppendInFlight) {
+		t.Fatalf("a second claim at wait 1 during the first's fleet call: error %v, want errAppendInFlight", inner)
+	}
+	if ord.WaitIndex != 2 {
+		t.Fatalf("wait_index after the append = %d, want 2", ord.WaitIndex)
 	}
 }

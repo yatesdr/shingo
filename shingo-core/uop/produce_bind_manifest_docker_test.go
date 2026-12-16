@@ -15,14 +15,15 @@ import (
 	"shingocore/uop"
 )
 
-// A produce tick that binds or rebinds a bin's payload leaves payload_code and
+// A produce stroke that binds or rebinds a bin's payload leaves payload_code and
 // the manifest naming the same thing, as every other payload_code writer on
 // bins does in its one statement; readers key parts off the manifest (CMS
 // derivation, the inventory page). The oracle is the load path, not a literal:
 // a second bin loaded through BinManifestService.SetFromTemplate with the same
 // payload is what "the manifest for this payload" means, and the tick-bound bin
 // must match it exactly (jsonb equality, so line order is pinned too: the
-// template lines are inserted out of sort order on purpose).
+// template lines are inserted out of sort order on purpose). The strokes are
+// counted from a station's log (effectsArm), whose effects bind (bindProduced).
 
 // payloadWithTwoLines creates a payload whose code matches none of its lines,
 // with two template lines whose insertion order differs from their sort order.
@@ -63,44 +64,46 @@ func assertManifestMatchesLoadPath(t *testing.T, db *store.DB, mani *service.Bin
 	}
 }
 
-// TestApplyBinUOPDelta_FirstDeltaBindWritesTheManifest pins the zero-count
-// first-delta bind's manifest; its twin below pins the rebind's.
+// TestCountFromLog_AFirstBindWritesTheManifest pins the zero-count first
+// stroke's bind's manifest; its twin below pins the rebind's.
 //
 // Scar: both produce-tick arms once wrote payload_code alone, so a bound bin
 // read as one payload by its code and another by its manifest: NULL on a blank
 // carrier, the stale label's parts on a relabel.
-func TestApplyBinUOPDelta_FirstDeltaBindWritesTheManifest(t *testing.T) {
+func TestCountFromLog_AFirstBindWritesTheManifest(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
 	mani := service.NewBinManifestService(db, service.EpochAnnounce{})
-	svc := uop.NewInventoryDeltaService(db, mani, service.EpochAnnounce{})
+	svc := uop.NewInventoryDeltaService(db, mani)
 	payloadWithTwoLines(t, db, "BINDMF")
 
-	// Blank carrier: first tick binds it.
+	// Blank carrier: the first stroke binds it.
 	blank := createTestBin(t, db, sd.StorageNode.ID, "BIN-BIND-MF-BLANK", "", 0)
-	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation,
-		makeBinDelta(blank.ID, "BINDMF", 3, 1, protocol.ReasonProduceTick)), "first tick on a blank carrier")
+	countedAt(t, db, svc, blank.ID, sd.StorageNode.ID, sd.StorageNode.Name).
+		stroke(effectStroke{protocol.ReasonProduceTick, "BINDMF", 3})
 	assertManifestMatchesLoadPath(t, db, mani, sd.StorageNode.ID, blank.ID, "BINDMF")
 
-	// Stale label at zero: first tick relabels it.
+	// Stale label at zero: the first stroke relabels it.
 	stale := createTestBin(t, db, sd.StorageNode.ID, "BIN-BIND-MF-STALE", "PART-OLD", 0)
-	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation,
-		makeBinDelta(stale.ID, "BINDMF", 2, 1, protocol.ReasonProduceTick)), "first tick over a stale label")
+	countedAt(t, db, svc, stale.ID, sd.StorageNode.ID, sd.StorageNode.Name).
+		stroke(effectStroke{protocol.ReasonProduceTick, "BINDMF", 2})
 	assertManifestMatchesLoadPath(t, db, mani, sd.StorageNode.ID, stale.ID, "BINDMF")
 }
 
-func TestApplyBinUOPDelta_RebindWithInventoryWritesTheManifest(t *testing.T) {
+// TestCountFromLog_ARebindWithPartsAboardWritesTheManifest is the rebind's
+// manifest, its count continuing and the cart flagged.
+func TestCountFromLog_ARebindWithPartsAboardWritesTheManifest(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
 	mani := service.NewBinManifestService(db, service.EpochAnnounce{})
-	svc := uop.NewInventoryDeltaService(db, mani, service.EpochAnnounce{})
+	svc := uop.NewInventoryDeltaService(db, mani)
 	payloadWithTwoLines(t, db, "REBINDMF")
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-REBIND-MF", "PART-OLD", 480)
-	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation,
-		makeBinDelta(bin.ID, "REBINDMF", 3, 1, protocol.ReasonProduceTick)), "produce tick with inventory aboard")
+	countedAt(t, db, svc, bin.ID, sd.StorageNode.ID, sd.StorageNode.Name).
+		stroke(effectStroke{protocol.ReasonProduceTick, "REBINDMF", 3})
 	assertManifestMatchesLoadPath(t, db, mani, sd.StorageNode.ID, bin.ID, "REBINDMF")
 
 	// The rest of the rebind contract rides unchanged: count continues, anomaly flagged.

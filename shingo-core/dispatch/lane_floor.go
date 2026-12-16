@@ -78,12 +78,11 @@ func (d *Dispatcher) refreshWaiterCauses(waiters []floorWaiter, laneID int64) {
 // A pass that frees nobody is the expected outcome and says nothing at all —
 // see recordFloorRelease for why that silence is load-bearing.
 func (d *Dispatcher) SweepLaneWaiters() int {
-	// THE STRANDED-HANDOFF WALK RUNS FIRST, AND IT RUNS UNCONDITIONALLY.
-	//
-	// It is not part of the waiter accounting below — it releases a ROW, not an
-	// order, and it does its own logging — so it sits ahead of the early return
-	// and outside the freed count. See sweepStrandedHandoffs.
-	d.sweepStrandedHandoffs()
+	// THE SWEEPS OVER LANE ROWS RUN FIRST, AND UNCONDITIONALLY: each releases a
+	// ROW, not an order, and logs it, so they sit ahead of the early return and
+	// outside the freed count. A row's release is otherwise an exit event, and an
+	// order that resolved onto a bin elsewhere makes none (sweepLaneRows).
+	d.sweepLaneRows()
 
 	// PopVacateHeld's floor rides this tick too (vacate_hold.go). It is not a
 	// lane wait and not in the accounting below; it records its own releases.
@@ -91,6 +90,9 @@ func (d *Dispatcher) SweepLaneWaiters() int {
 	// So does PopTurnHeld's (table_turn_hold.go), and it is the table turn's
 	// restart hook: the population is read from the plans.
 	d.sweepTurnWaiters()
+	// And PopReleaseUnsettled's: a station release Core holds while it settles
+	// is asked again (settle_hold.go), the population read from the plans.
+	d.sweepSettleWaiters()
 	// And the carrier keys' floor: a family key written around the Bins page's
 	// save is picked up within a tick (carrier_keys.go).
 	d.reloadCarrierKeysOnFloor()
@@ -202,21 +204,63 @@ type floorKey struct {
 	cause   QueueCause
 }
 
-// sweepStrandedHandoffs gives maybeReleaseStrandedHandoff a level-triggered
-// door: every other path into it is a lane exit or teardown, and the wedge it
-// exists for is a corridor nothing enters or leaves. The lane set comes from
-// the rows (reservations.LanesHeldByHandoff), not laneWaiters: the population
-// behind a stranded handoff is waiting demands. It calls the same function the
-// event path calls; on a healthy plant, one query returning nothing.
-func (d *Dispatcher) sweepStrandedHandoffs() {
-	lanes, err := reservations.LanesHeldByHandoff(d.db.DB)
+// sweepLaneRows is the floor's two sweeps over mouth rows: the dig rows
+// (sweepDigRows) and a pull's shared source rows (sweepSourceRows).
+func (d *Dispatcher) sweepLaneRows() {
+	d.sweepDigRows()
+	d.sweepSourceRows()
+}
+
+// sweepDigRows gives maybeReleaseDigOnLastBlockerOut a level-triggered door
+// over every dig row (reservations.ListDigHolds): the row is the order's until
+// its bin leaves the lane, and an order that resolved onto a bin elsewhere, or
+// whose exit event was missed, sends nothing to the lane. It calls the function
+// the exit event calls, so it keeps exactly what that keeps.
+// PIN: TestDugLane_AnOrderThatResolvedElsewhereLetsGoOnTheFloor
+func (d *Dispatcher) sweepDigRows() {
+	holds, err := reservations.ListDigHolds(d.db.DB)
 	if err != nil {
-		log.Printf("lane floor: could not read the lanes held by a dig handoff: %v "+
-			"(skipping this pass; the next one retries)", err)
+		log.Printf("lane floor: could not read the dig rows: %v (skipping this pass; the next one retries)", err)
 		return
 	}
-	for _, laneID := range lanes {
-		d.maybeReleaseStrandedHandoff(laneID)
+	seen := map[int64]bool{}
+	for _, h := range holds {
+		if !seen[h.LaneID] {
+			seen[h.LaneID] = true
+			d.maybeReleaseDigOnLastBlockerOut(h.LaneID)
+		}
+	}
+}
+
+// sweepSourceRows is sweepDigRows for a pull's shared source hold
+// (reservations.ListOutboundHolds). The row is the pull's until its bin leaves
+// the lane, which the exit event answers at the lift (HandleTransitForLaneGate);
+// a pull whose bin left unseen, or that resolved onto a bin elsewhere, sends
+// nothing to the lane, and its row would keep every dig out until the order
+// ends. It asks the holder what the dig release asks (ownerStillWorksLane),
+// so it keeps exactly what that keeps, and drops the row the lift drops
+// (ReleaseLaneHandoff). Statements: one read, then ownerStillWorksLane's per
+// row held.
+// PIN: TestDugLane_APlainRetrieveWhoseBinLeftUnseenLetsGoOnTheFloor
+func (d *Dispatcher) sweepSourceRows() {
+	holds, err := reservations.ListOutboundHolds(d.db.DB)
+	if err != nil {
+		log.Printf("lane floor: could not read the source rows: %v (skipping this pass; the next one retries)", err)
+		return
+	}
+	for _, h := range holds {
+		keeps, _, ok := d.ownerStillWorksLane(h.OrderID, h.LaneID, "lane floor")
+		if !ok || keeps {
+			continue
+		}
+		if err := reservations.ReleaseLaneHandoff(d.db.DB, h.OrderID, h.LaneID); err != nil {
+			log.Printf("lane floor: release order %d's source hold on lane %d: %v", h.OrderID, h.LaneID, err)
+			continue
+		}
+		log.Printf("lane floor: order %d released its source hold on lane %d — no bin it claims, carries or "+
+			"is coming for is in the lane, and it owes the lane no drop", h.OrderID, h.LaneID)
+		d.EvaluateLaneReleases(h.LaneID)
+		d.RedriveHeldCompoundLegs(h.LaneID)
 	}
 }
 
@@ -225,7 +269,7 @@ func (d *Dispatcher) sweepStrandedHandoffs() {
 //
 // IT DERIVES THE SAME SETS THE EVENT PATH DOES, from durable order state and
 // nothing else — gate-staged is waitingAtLane, the one predicate
-// gateStagedForLane reads too; the leg set is orders.AwaitingFleetSQL, exactly
+// gateStagedForGroup reads too; the leg set is orders.AwaitingFleetSQL, exactly
 // as ListHeldLegParentsInLane reads it. A floor with its own idea of who is
 // waiting would find a different population from the one it re-drives, which is
 // how a backstop becomes a second mechanism.
@@ -417,8 +461,8 @@ func (d *Dispatcher) recordFloorRelease(w floorWaiter) {
 
 	// The one loud case: a floor release of a gate-staged order means no
 	// event released a committed robot's lane wait. It does not mean the robot
-	// waited: it is usually still driving its earlier steps (a dig leg counts
-	// only once its blocker is up, digLegNotYetLifted).
+	// waited: it is usually still driving its earlier steps (a dig leg sent
+	// in to lift counts only once its blocker is up, digLegNotYetLifted).
 	if w.pop == PopGateStaged {
 		log.Printf("LANE FLOOR: order %d was waiting at lane %d under %q and only the periodic floor "+
 			"freed it — no event released its wait. Its robot may still have been driving to the mark; "+

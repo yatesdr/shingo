@@ -183,6 +183,30 @@ func TestKanbanPress_TheFamilies(t *testing.T) {
 	}
 }
 
+// TestFamilies_AKanbanInALaneCountsTheLanesSlots: a kanban's slots are every node
+// below it, its lanes' slots as well as its positions, so a kanban held in a lane
+// has room for its pool and counts the carts seeded there.
+func TestFamilies_AKanbanInALaneCountsTheLanesSlots(t *testing.T) {
+	t.Parallel()
+	p := &plantspec.Plant{
+		BinTypes: []string{"CART"},
+		Zones: []plantspec.Zone{{Name: "K", WaitPoints: []string{"MARK"}, Lanes: []plantspec.Lane{{Name: "L1",
+			Slots: []plantspec.Slot{{Name: "S1", Depth: 1}, {Name: "S2", Depth: 2}, {Name: "S3", Depth: 3}}}}}},
+		Bins:    []plantspec.Bin{{Name: "b2", Slot: "S2", BinType: "CART"}, {Name: "b3", Slot: "S3", BinType: "CART"}},
+		Kanbans: []plantspec.Kanban{{Group: "K", Levels: []plantspec.KanbanLevel{{BinType: "CART", Want: 2}}}},
+	}
+	v := newKanbanView(p)
+	g, ok := v.groupNamed("K")
+	if !ok {
+		t.Fatal("no K")
+	}
+	got := v.families(g)
+	want := familyLine{family: "CART", pool: 2, minimum: 2, room: 3, carts: 2}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("K's families = %+v, want [%+v]: the lane's three slots are its room, its two carts its carts", got, want)
+	}
+}
+
 // Red: a kanban seeded under its want, or a pool draining inside the run, fails the
 // command. K made whole by hand first, because the fixture seats it short.
 func TestReportKanbans_FailsBelowWantAndOnADrainInsideTheRun(t *testing.T) {

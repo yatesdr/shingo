@@ -60,6 +60,12 @@ func TestPinSimOperator_CoreHeldWaitIsNotReleased(t *testing.T) {
 // operator attempted.
 func simPressesAtWaitKind(t *testing.T, kind string) int {
 	t.Helper()
+	return simPressesAt(t, kind, config.SimOperatorsConfig{SwapRelease: time.Millisecond})
+}
+
+// simPressesAt is simPressesAtWaitKind with the operator's settings given.
+func simPressesAt(t *testing.T, kind string, ops config.SimOperatorsConfig) int {
+	t.Helper()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
 
@@ -107,7 +113,7 @@ func simPressesAtWaitKind(t *testing.T, kind string) int {
 	t.Cleanup(cancel)
 	op := &simOperator{
 		e:          eng,
-		ops:        config.SimOperatorsConfig{SwapRelease: time.Millisecond},
+		ops:        ops,
 		clk:        clock.Real(),
 		ctx:        ctx,
 		pending:    make(map[int64]bool),

@@ -5,6 +5,7 @@ import (
 
 	"shingo/protocol"
 	"shingocore/dispatch/plan"
+	"shingocore/domain"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -116,6 +117,12 @@ func (f *SourceFinder) FindSourceForNeed(need SourceNeed) SourceResult {
 	return sourceResultOf(f.picker.NoToteCarrier(need, f.picker.Pick(need)))
 }
 
+// WantedHeight is the height the tier cascade ranks need's empties by
+// (plan.Finder.WantedHeight).
+func (f *SourceFinder) WantedHeight(need SourceNeed) domain.Height {
+	return f.picker.WantedHeight(need)
+}
+
 // FindSource runs the tier cascade for one order and one intent and returns a
 // closed outcome. It does not claim, transition or write. Tiers, in intake's
 // order, so replay and intake agree:
@@ -125,7 +132,7 @@ func (f *SourceFinder) FindSourceForNeed(need SourceNeed) SourceResult {
 //	group/lane-scoped empty   FindEmptyCompatibleBinInGroup    empty intent
 //	concrete-node candidate   ListBinsByNode                   move-shaped; a full naming a node
 //	plant-wide fallback       FindSourceBinFIFO / FindEmptyCompatibleBin
-//	post-find buried check    IsSlotAccessible                 empty intent
+//	post-find buried check    IsSlotInTurn                     empty intent
 //
 // A move sources node-locally (the NGRP, loader and concrete-node tiers); a
 // retrieve_empty scoped to a synthetic source and an NGRP capacity or buried
@@ -133,7 +140,14 @@ func (f *SourceFinder) FindSourceForNeed(need SourceNeed) SourceResult {
 // fallback. The order's want is the need's height, and a pull of tops &
 // bottoms is asked as the press it names (protocol.OrderRequest.ProcessNode).
 func (f *SourceFinder) FindSource(order *orders.Order, intent Intent) SourceResult {
-	need := SourceNeed{
+	return f.FindSourceForNeed(sourceNeedOf(order, intent))
+}
+
+// sourceNeedOf is the need an order's demand states for one intent, as
+// FindSource asks it: a fresh pull of the same demand asks the same need
+// (Dispatcher.freshPullGets).
+func sourceNeedOf(order *orders.Order, intent Intent) SourceNeed {
+	return SourceNeed{
 		SourceNode:   order.SourceNode,
 		PayloadCode:  order.PayloadCode,
 		DeliveryNode: order.DeliveryNode,
@@ -154,7 +168,6 @@ func (f *SourceFinder) FindSource(order *orders.Order, intent Intent) SourceResu
 		Asker:  digAskerFor(order),
 		Height: order.Want,
 	}
-	return f.FindSourceForNeed(need)
 }
 
 // pressFor answers a pull of tops & bottoms of part to outside in one read

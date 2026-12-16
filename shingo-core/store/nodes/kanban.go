@@ -9,6 +9,7 @@ import (
 	"shingocore/domain"
 	"shingocore/kanban"
 	"shingocore/store/internal/helpers"
+	"shingocore/store/internal/nodetree"
 )
 
 // Kanban-group config: the level of EMPTY CARRIERS a node group holds and the
@@ -235,6 +236,40 @@ func ListKanbanSources(q helpers.RowsQuerier, kanbanNodeID int64) ([]KanbanSourc
 		var s KanbanSource
 		if err := rows.Scan(&s.KanbanNodeID, &s.Rank, &s.SourceNodeID, &s.SourceNodeName); err != nil {
 			return nil, fmt.Errorf("scan source: %w", err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// KanbanSourcing is a kanban naming a node as one of its sources, both by name.
+type KanbanSourcing struct {
+	Kanban string
+	Source string
+}
+
+// ListKanbansSourcingFrom returns every kanban that names one of nodeIDs as a
+// source, ordered by kanban then source name; none for no ids.
+func ListKanbansSourcingFrom(q helpers.RowsQuerier, nodeIDs []int64) ([]KanbanSourcing, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := q.Query(`
+		SELECT k.name, n.name
+		  FROM kanban_sources s
+		  JOIN nodes k ON k.id = s.kanban_node_id
+		  JOIN nodes n ON n.id = s.source_node_id
+		 WHERE s.source_node_id = ANY($1::bigint[])
+		 ORDER BY k.name, n.name`, nodeIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list kanbans sourcing from %v: %w", nodeIDs, err)
+	}
+	defer rows.Close()
+	var out []KanbanSourcing
+	for rows.Next() {
+		var s KanbanSourcing
+		if err := rows.Scan(&s.Kanban, &s.Source); err != nil {
+			return nil, fmt.Errorf("scan a kanban's source: %w", err)
 		}
 		out = append(out, s)
 	}
@@ -672,6 +707,32 @@ func KanbansSupportingProcess(db *sql.DB, processID string) ([]int64, error) {
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// ListSlots is a kanban's slots (nodetree.SlotsBelow) in name order: its own
+// positions and its lanes' slots, disabled ones included.
+// PIN: TestKanbanGuard_ALaneKanbansCarts, TestKanbanFamilies_ALaneKanbansRoom
+func ListSlots(db helpers.RowsQuerier, groupNodeID int64) ([]*Node, error) {
+	rows, err := db.Query(`WITH RECURSIVE `+nodetree.SlotsBelow("slot", "SELECT $1::bigint")+`
+		SELECT `+SelectCols+` `+FromClause+` JOIN slot s ON s.id = n.id ORDER BY n.name`, groupNodeID)
+	if err != nil {
+		return nil, fmt.Errorf("slots of %d: %w", groupNodeID, err)
+	}
+	defer rows.Close()
+	return ScanNodes(rows)
+}
+
+// ListBelow is every node below a node (nodetree.DescendantsOf), lanes and
+// nested groups included, in name order.
+// PIN: TestKanbanGuard_ALaneKanbansCarts
+func ListBelow(db *sql.DB, nodeID int64) ([]*Node, error) {
+	rows, err := db.Query(nodetree.DescendantsOf(1)+`
+		SELECT `+SelectCols+` `+FromClause+` JOIN descendants d ON d.id = n.id ORDER BY n.name`, nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("nodes below %d: %w", nodeID, err)
+	}
+	defer rows.Close()
+	return ScanNodes(rows)
 }
 
 // NodeIsUnderAny reports whether nodeID sits inside any of the given subtrees,

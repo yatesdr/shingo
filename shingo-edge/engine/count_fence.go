@@ -3,80 +3,52 @@ package engine
 import (
 	"fmt"
 	"log"
-	"strconv"
 
 	"shingo/protocol"
-	"shingo/protocol/clock"
 	"shingoedge/store/processes"
-	"shingoedge/uop"
+	"shingoedge/store/stationlog"
 )
 
-// fencedCount applies a count Core fenced to the carrier bound at node as
-// remaining = NewRemaining + (flushed_net - AsOfNet) + unflushed: Core applies
-// the windows after AsOfNet on top of its number and this adds them to ours,
-// so the two agree. It reports handled=false, and the caller takes the number
-// as is, with no AsOfNet/AsOfSeq (an older Core), a fence for another station,
-// a slot not holding adj.BinID at adj.Epoch, or no accumulator. An AsOfSeq
-// older than the fenced count the slot holds for the same carrier and
-// generation is refused (processes.SetCountFenced). A person's count also
-// clears the seat's hold (writeCountClearingHold). applied reports whether the
-// count landed.
-// PIN: TestP0f_EdgeRebasesOnCoresCursor, TestFence_OlderAdjustmentIsIgnored, TestFence_OldCoreKeepsTheAbsoluteWrite, TestFence_AnotherStationsCursorIsNotRebasedOn, TestFence_Statements
-func (e *Engine) fencedCount(nodeID int64, rt *processes.RuntimeState, adj protocol.UOPAdjustment) (handled, applied bool, remaining int) {
-	sink := e.deltaSink()
-	if adj.AsOfNet == nil || adj.AsOfSeq == nil || sink == nil {
-		return false, false, 0
-	}
-	if adj.AsOfStation != e.cfg.StationID() {
-		return false, false, 0
-	}
-	if rt.ActiveBinID == nil || *rt.ActiveBinID != adj.BinID || rt.ActiveBinEpoch != adj.Epoch {
-		return false, false, 0
-	}
-
-	// One instant (uop.Mutator.WithPending): the flushed net and the unflushed
-	// snapshot under the flush lock, and under countMu, which every tick holds
-	// across its runtime write and its record, with the write inside both, so
-	// no tick lands in the count without also being in the drift. Lock order:
-	// countMu, then the flush lock.
-	// PIN: TestFence_AdjustmentsRacingTicksAndFlushesKeepTheInvariant
-	var (
-		drift      int64
-		ok         bool
-		readFailed bool
-	)
+// countAtRow writes a count Core declared at row at of this station's log (the
+// line count's reply; Core's announcement naming the row, UOPAdjustment.LogID)
+// to the seat at node: n plus what the seat's own rows after at moved cart's
+// count by, signed as Core's fold places them (stationlog.SeatPartsAfter),
+// under countMu, which every draw holds across its row, so the seat and Core
+// count the same strokes on top of it (D34). A row after at that set the
+// cart's count (a count, the other copy of this one's included; a RELEASE; a
+// bind by count or load; a count correction as of a later row) supersedes it:
+// nothing is written. write is the door's count write, given the sum. A
+// person's count clears the seat's hold (writeCountClearingHold).
+// PIN: TestLineCount_TheCountIsRebasedByTheDrawsAfterItsRow
+// PIN: TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt
+func (e *Engine) countAtRow(node *processes.Node, cart int64, n int, actor string, at stationlog.Ref,
+	write func(ex processes.DBTX, remaining int) (bool, error)) (applied bool, remaining int, err error) {
+	var parts int
+	var superseded bool
 	e.countMu.Lock()
-	err := sink.WithPending(func(p uop.Pending) error {
-		flushed, err := e.db.InventoryDeltaNet(protocol.InvDeltaScopeBin, strconv.FormatInt(adj.BinID, 10), adj.Epoch)
-		if err != nil {
-			readFailed = true
-			return err
+	applied, err = e.writeCountClearingHold(node, !protocol.IsLifecycleActor(actor), func(ex processes.DBTX) (bool, error) {
+		var err error
+		if parts, superseded, err = stationlog.SeatPartsAfter(ex, node.ID, cart, at); err != nil || superseded {
+			return false, err
 		}
-		drift = flushed - *adj.AsOfNet + int64(p.Bin(adj.BinID, adj.Epoch))
-		remaining = adj.NewRemaining + int(drift)
-		seat := &processes.Node{ID: nodeID, CoreNodeName: adj.CoreNodeName}
-		ok, err = e.writeCountClearingHold(seat, !protocol.IsLifecycleActor(adj.Actor), func(ex processes.DBTX) (bool, error) {
-			return processes.SetCountFenced(ex, nodeID, adj.BinID, adj.Epoch, remaining, *adj.AsOfSeq)
-		})
-		return err
+		remaining = n + parts
+		return write(ex, remaining)
 	})
 	e.countMu.Unlock()
-	if err != nil {
-		// Handled, not applied. Falling back to the absolute write would
-		// throw away exactly the windows the fence exists to keep.
-		log.Printf("uop_adjustment: fenced count for bin %d at node %s (read failed %t): %v — keeping the current count",
-			adj.BinID, adj.CoreNodeName, readFailed, err)
-		return true, false, 0
+	switch {
+	case err != nil:
+		log.Printf("record count: the count %d of bin %d at node %s as of row %d/%d: %v — keeping the current count",
+			n, cart, node.CoreNodeName, at.Era, at.ID, err)
+	case superseded:
+		log.Printf("record count: the count %d of bin %d at node %s as of row %d/%d not applied: the seat set the "+
+			"cart's count after that row", n, cart, node.CoreNodeName, at.Era, at.ID)
+	case !applied:
+		e.logRefusedCartWrite("Record Count", node.ID, node.CoreNodeName, fmt.Sprintf("bin %d", cart), "")
+	default:
+		log.Printf("record count: bin %d at node %s: counted %d as of row %d/%d, %+d since -> %d",
+			cart, node.CoreNodeName, n, at.Era, at.ID, parts, remaining)
 	}
-	if !ok {
-		log.Printf("uop_adjustment: fenced count %d for bin %d at node %s (as of seq %d) not applied: "+
-			"the slot holds a count taken later in the stream, or the carrier moved",
-			adj.NewRemaining, adj.BinID, adj.CoreNodeName, *adj.AsOfSeq)
-		return true, false, 0
-	}
-	log.Printf("uop_adjustment: fenced count bin %d at node %s: counted %d, as of net %d seq %d, drift %+d -> %d",
-		adj.BinID, adj.CoreNodeName, adj.NewRemaining, *adj.AsOfNet, *adj.AsOfSeq, drift, remaining)
-	return true, true, remaining
+	return applied, remaining, err
 }
 
 // holdDropByRecount is the actor of the hold drop a person's count writes.
@@ -90,16 +62,17 @@ const holdDropByRecount = "edge:recount"
 // that does not land writes nothing. A lifecycle count writes alone and
 // touches neither: the clear follows the actor on the count, fenced or not,
 // not which statement ran (Core sends a person's count as lifecycle at a seat
-// several stations claim). Caller holds countMu.
-// PIN: TestRecount_APersonsCountClearsTheHold
+// several stations claim). Inside a count (the Material page's, countInTx) it
+// reads and writes on the count's transaction (countDB). Caller holds countMu.
+// PIN: TestRecount_APersonsCountClearsTheHold, TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames
 func (e *Engine) writeCountClearingHold(node *processes.Node, person bool, write func(processes.DBTX) (bool, error)) (bool, error) {
 	if !person {
-		return write(e.db.DB)
+		return write(e.countDB())
 	}
 	var rows []protocol.HoldDropped
 	var pile int64
 	var stopped bool
-	if rt, err := e.db.GetProcessNodeRuntime(node.ID); err == nil && rt != nil {
+	if rt, err := processes.GetRuntime(e.countDB(), node.ID); err == nil && rt != nil {
 		stopped = rt.HoldStopped
 		if rt.PendingUOPDelta != 0 {
 			pile = rt.PendingUOPDelta
@@ -107,11 +80,11 @@ func (e *Engine) writeCountClearingHold(node *processes.Node, person bool, write
 				Reason: protocol.HoldDropNoCarrier, CalledBy: holdDropByRecount})
 		}
 	}
-	ok, err := e.writeEndingHold(node, rows, stopped, func(ex processes.DBTX) (bool, error) {
+	ok, err := e.writeEndingHold(node, rows, stopped, holdDropByRecount, func(ex processes.DBTX) (bool, error) {
 		if ok, err := write(ex); err != nil || !ok || pile == 0 {
 			return ok, err
 		}
-		return processes.DropSeatHold(ex, node.ID, pile)
+		return processes.DropSeatHold(ex, node.ID, pile, stationlog.KindHoldCleared, holdDropByRecount)
 	})
 	if err == nil && ok && pile != 0 {
 		e.endUnheldEpisode(node.ID)
@@ -122,9 +95,9 @@ func (e *Engine) writeCountClearingHold(node *processes.Node, person bool, write
 // writeEndingHold runs write with rows, as writeSeatWithDrops does, and when
 // lift, also lifts the seat's stop (processes.LiftSeatStop) once write has
 // landed, in the same transaction (writeSeatsInTx), so the lift and the rows
-// land together. A seat read unstopped costs no statement more. Caller holds
-// countMu.
-func (e *Engine) writeEndingHold(node *processes.Node, rows []protocol.HoldDropped, lift bool,
+// land together; its row names by. A seat read unstopped costs no statement
+// more. Caller holds countMu.
+func (e *Engine) writeEndingHold(node *processes.Node, rows []protocol.HoldDropped, lift bool, by string,
 	write func(processes.DBTX) (bool, error)) (bool, error) {
 	if !lift {
 		return e.writeSeatWithDrops(node, rows, write)
@@ -133,87 +106,75 @@ func (e *Engine) writeEndingHold(node *processes.Node, rows []protocol.HoldDropp
 		if ok, err := write(ex); err != nil || !ok {
 			return ok, err
 		}
-		return true, processes.LiftSeatStop(ex, node.ID)
+		return true, processes.LiftSeatStop(ex, node.ID, by)
 	})
 }
 
-// writeReleaseCount writes the old carrier's count at a release and returns
-// the release's stream fence and the count written: the count is as of the
-// last seq allocated and the flushed net plus the unflushed ticks of the
-// carrier's (bin, epoch) stream, so Core, which writes it with no generation
-// bump and moves its dedup cursor to the fence, skips a delta flushed before
-// and delivered after. One instant, as in fencedCount; with no typed count
-// (fromSeat) the count is the seat's as the statement finds it, so a stroke
-// during the act's round trip is in the count and the net alike. One statement
-// (store.ReleaseCountWithCursor). Each unfenced arm logs why and returns a nil
-// fence; Core then bumps at the release, as for an Edge that cannot fence.
-// PIN: TestRelease_AStrokeDuringTheActIsInTheDeclaredCount, TestPinDropRelease_IsFencedAndChargesTheBinUntilTheLift
-func (e *Engine) writeReleaseCount(node *processes.Node, rt *processes.RuntimeState, binID int64, count int, fromSeat bool) (*protocol.ReleaseFence, int) {
+// writeReleaseCount writes a release's count onto the cart the press read at
+// the seat (rt, including none), only while the seat still holds it as read:
+// one statement and its RELEASE row (store.DB.ReleaseCount, recording full and
+// the settings of the claim a tick reads) under countMu. When the read named
+// the released cart (or none was named), a count from the seat (fromSeat) is
+// the seat's own as the statement reads it, so a stroke during the act's round
+// trip is in it; otherwise the count the leg read. A seat changed since the
+// read writes nothing (logRefusedCartWrite). The release sends no stream fence:
+// Core declares the count at the RELEASE row the returned ref names.
+// PIN: TestReleaseCount_GoesOnlyToTheCartThePressRead, TestRelease_ACartLandedDuringTheActKeepsItsCount, TestRelease_AStrokeDuringTheActIsInTheDeclaredCount, TestSeatWriters_TakeTheCountLock
+// PIN: TestSeatLog_TheReleaseRowRecordsReleaseFullAndTheSettingsItsRuleRead
+func (e *Engine) writeReleaseCount(node *processes.Node, rt *processes.RuntimeState, binID int64, count int, fromSeat, full bool) (int, stationlog.Ref) {
 	source, declared := "typed", &count
-	if fromSeat {
+	read := processes.CarrierOf(rt)
+	bin, carried := read.BinID()
+	if fromSeat && carried && (binID == 0 || bin == binID) {
 		source, declared = "seat", nil
 	}
-	unfenced := func(why string, write bool) (*protocol.ReleaseFence, int) {
-		if write {
-			// Under the count lock, as every seat write. It is never held
-			// here: the fenced arm below takes it and drops it before this
-			// runs.
-			// PIN: TestSeatWriters_TakeTheCountLock
-			e.countMu.Lock()
-			err := e.db.SetProcessNodeReleaseCount(node.ID, count, clock.Now())
-			e.countMu.Unlock()
-			if err != nil {
-				log.Printf("release: finalize old-bin count for node %s: %v", node.CoreNodeName, err)
-			}
-		}
-		log.Printf("release: node %s declared %d (%s, as the leg read it) — unfenced: %s", node.CoreNodeName, count, source, why)
-		return nil, count
+	row := stationlog.Release{Node: node.CoreNodeName, Rule: protocol.CountRuleVersion, ReleaseFull: full}
+	if claim := requestedClaimAtNode(e.db, node); claim != nil {
+		row.Settings = claim.CountSettings()
 	}
-	sink := e.deltaSink()
-	switch {
-	case sink == nil:
-		return unfenced("no accumulator", true)
-	case rt == nil:
-		return unfenced("the leg read no runtime row", true)
-	case rt.ActiveBinID == nil:
-		return unfenced("no carrier bound at the seat", true)
-	case binID != 0 && *rt.ActiveBinID != binID:
-		return unfenced(fmt.Sprintf("the bound carrier %d is not the released %d", *rt.ActiveBinID, binID), true)
-	}
-	bin, epoch := *rt.ActiveBinID, rt.ActiveBinEpoch
-	var (
-		fence   *protocol.ReleaseFence
-		written int
-		found   bool
-	)
 	e.countMu.Lock()
-	err := sink.WithPending(func(p uop.Pending) error {
-		w, seq, net, ok, err := e.db.ReleaseCountWithCursor(node.ID, declared, protocol.InvDeltaScopeBin, strconv.FormatInt(bin, 10), epoch, clock.Now())
-		if err != nil || !ok {
-			return err
-		}
-		written, found = w, true
-		fence = &protocol.ReleaseFence{BinID: bin, Epoch: epoch, AsOfSeq: seq, AsOfNet: net + int64(p.Bin(bin, epoch)), AsOfAt: clock.Now().UTC()}
-		return nil
-	})
+	written, ref, landed, err := e.db.ReleaseCount(read, declared, row)
 	e.countMu.Unlock()
 	switch {
-	case err != nil && fence == nil:
-		return unfenced(fmt.Sprintf("the statement failed: %v", err), true)
 	case err != nil:
-		log.Printf("release: bin %d epoch %d at node %s declared %d (%s) — unfenced: the accumulator's lock: %v", bin, epoch, node.CoreNodeName, written, source, err)
-		return nil, written
-	case !found:
-		return unfenced("the seat has no runtime row", false)
+		// Not retried by place: a write keyed by the node alone is the one
+		// that put a released cart's count on the next cart.
+		log.Printf("release: node %s declared %d (%s, as the leg read it): the statement failed, nothing written: %v",
+			node.CoreNodeName, count, source, err)
+		return count, stationlog.Ref{}
+	case !landed:
+		e.logRefusedCartWrite("release count", node.ID, node.CoreNodeName, read.String(), "")
+		log.Printf("release: node %s declared %d (%s, as the leg read it): the seat no longer holds the cart the press read",
+			node.CoreNodeName, count, source)
+		return count, stationlog.Ref{}
 	}
-	log.Printf("release: bin %d epoch %d at node %s declared %d (%s) as of seq %d net %d — fenced",
-		bin, epoch, node.CoreNodeName, written, source, fence.AsOfSeq, fence.AsOfNet)
-	return fence, written
+	log.Printf("release: %s at node %s declared %d (%s) at row %d of its log era %d",
+		read, node.CoreNodeName, written, source, ref.ID, ref.Era)
+	return written, ref
 }
 
-// declareReleaseCount writes a release's count on the seat with its fence
-// (writeReleaseCount) and returns the count written, for the envelope's
-// RemainingUOP. A count from the seat goes on the wire disposition too, as its
+// logRefusedCartWrite says, in one line, that a write of a cart's fact found
+// the seat no longer holding the cart it was for and wrote nothing: the
+// writer, the node, the cart planned and the cart seated. seated "" is read
+// here, one read on the refusal path alone. scripts/sim-4x2.sh counts the
+// lines by writer in its ledger (refused_cart_writes), so a run that refuses
+// says so beside its counts.
+// PIN: TestReleaseCount_ARefusedWriteSaysWhichCarts
+func (e *Engine) logRefusedCartWrite(writer string, nodeID int64, nodeName, planned, seated string) {
+	if seated == "" {
+		switch rt, err := e.db.GetProcessNodeRuntime(nodeID); {
+		case err != nil:
+			seated = fmt.Sprintf("an unread seat (%v)", err)
+		default:
+			seated = processes.CarrierOf(rt).String()
+		}
+	}
+	log.Printf("cart write refused: %s at node %s was for %s; the seat holds %s", writer, nodeName, planned, seated)
+}
+
+// declareReleaseCount writes a release's count on the seat (writeReleaseCount)
+// and returns the count written, for the envelope's RemainingUOP, its RELEASE
+// row on the wire disposition (LogEra, LogID, Gen). A count from the seat goes on the wire disposition too, as its
 // Count, and as its CountSuggested when the screen sent a pre-fill: the
 // declaration is Shingo's own number, and a stale pre-fill beside it would
 // make Core's AuditReleaseOverride write an override row for every release. A
@@ -222,9 +183,12 @@ func (e *Engine) writeReleaseCount(node *processes.Node, rt *processes.RuntimeSt
 // on the wire: Core writes 0 and records the overpack (released_overpack); an
 // older Core refuses the negative with manifest_sync_failed.
 // PIN: TestPinNoCart_AStrokePastZeroAndTheReleaseRecordsIt
-func (e *Engine) declareReleaseCount(node *processes.Node, rt *processes.RuntimeState, binID int64, count int, disp ReleaseDisposition, wire *protocol.UOPDisposition) (*int, *protocol.ReleaseFence) {
+func (e *Engine) declareReleaseCount(node *processes.Node, rt *processes.RuntimeState, binID int64, count int, disp ReleaseDisposition, wire *protocol.UOPDisposition) *int {
 	fromSeat := disp.CountFromSeat()
-	fence, written := e.writeReleaseCount(node, rt, binID, count, fromSeat)
+	written, ref := e.writeReleaseCount(node, rt, binID, count, fromSeat, disp.DeclareFull)
+	if wire != nil && ref.ID != 0 {
+		wire.LogEra, wire.LogID, wire.Gen = ref.Era, ref.ID, processes.CarrierOf(rt).Epoch()
+	}
 	if fromSeat && wire != nil && wire.Kind == protocol.DispositionReleasePartial {
 		wire.Count = written
 		if wire.CountSuggested != nil {
@@ -232,5 +196,5 @@ func (e *Engine) declareReleaseCount(node *processes.Node, rt *processes.Runtime
 			wire.CountSuggested = &suggested
 		}
 	}
-	return &written, fence
+	return &written
 }

@@ -53,6 +53,19 @@ func TestStderrSubsystems_ExplicitList(t *testing.T) {
 	}
 }
 
+// TestStderrSubsystems_ARetiredNameStillLoads: a shingoedge.yaml written from
+// an older example names production_ticks, the tick shipper's subsystem, which
+// nothing logs under since the shipper went. It loads, the name inert in the
+// allow-list, so an upgrade needs no config edit.
+func TestStderrSubsystems_ARetiredNameStillLoads(t *testing.T) {
+	cfg := loadYAML(t, "logging:\n  stderr_subsystems: [plc, production_ticks, release]\n")
+
+	want := []string{"plc", "production_ticks", "release"}
+	if got := cfg.Logging.ResolveStderrSubsystems(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a list naming a retired subsystem: got %v, want %v", got, want)
+	}
+}
+
 func TestStderrSubsystems_AllMeansNoRestriction(t *testing.T) {
 	cfg := loadYAML(t, "logging:\n  stderr_subsystems: [all]\n")
 

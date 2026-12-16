@@ -140,6 +140,10 @@ type Order struct {
 	// the board reads this to drop RELEASE at the tap and say the release went
 	// out. Set when the row is read.
 	ReleaseSent bool `json:"release_sent,omitempty"`
+	// ReleaseUnsettled: the release went out and Core holds it while it asks
+	// the fleet whether it took the segment (release.Unsettled); the board
+	// says the release waits on the robot system. Set when the row is read.
+	ReleaseUnsettled bool `json:"release_unsettled,omitempty"`
 	// CancelIntent is the cancel this station asked Core for and Core has not
 	// ended (orders.cancel_intent, CancelIntent JSON); "" when none.
 	CancelIntent string `json:"-"`

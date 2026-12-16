@@ -2,25 +2,28 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 	"shingoedge/uop"
 )
 
-// The Edge half of the record-count fence. Core writes a counted number N
-// absolutely and says where in this station's stream it took it: AsOfNet, the
-// running net Core had applied, and AsOfSeq, the last seq. The station
-// rebases:
-//
-//	remaining = N + (flushed_net - AsOfNet) + unflushed
-//
-// so every window Core had not yet applied when it wrote N is subtracted on
-// both sides, and neither side overwrites the other.
+// How the Edge takes a count Core states. One naming a row of this station's
+// log is applied at that row, rebased by the seat's rows after it
+// (countAtRow); any other is written as Core stated it. The record-count
+// fence that rebased a count on the station's delta stream went with the
+// stream (CS41): an older Core's fence (AsOfNet, AsOfSeq) is read only to
+// tell its announcement from a current Core's.
 
 // fenceFixture binds bin 4401 at epoch 3 on a fresh node and wires the real
 // accumulator (never started, so only an explicit Flush sends). Returns the
@@ -43,6 +46,16 @@ func runtimeCount(t *testing.T, eng *Engine, nodeID int64) int {
 
 func i64(v int64) *int64 { return &v }
 
+// stoppedStream is the station's stream for bin at epoch 3 as the upgrade
+// stopped it: next seq seq, net net (inventory_delta_seq, the scope the
+// cutover row carries).
+func stoppedStream(t *testing.T, eng *Engine, binID, seq, net int64) {
+	t.Helper()
+	_, err := eng.db.Exec(`INSERT INTO inventory_delta_seq (scope_kind, scope_key, epoch, next_seq, net)
+		VALUES (?, ?, 3, ?, ?)`, protocol.InvDeltaScopeBin, strconv.FormatInt(binID, 10), seq, net)
+	testutil.MustNoErr(t, err, "the stopped stream")
+}
+
 // fenced builds the adjustment Core sends for a count of n taken when it had
 // applied this station's stream up to (seq, net).
 func fenced(eng *Engine, binID int64, node string, n int, net, seq int64) protocol.UOPAdjustment {
@@ -52,101 +65,18 @@ func fenced(eng *Engine, binID int64, node string, n int, net, seq int64) protoc
 	}
 }
 
-// TestP0f_EdgeRebasesOnCoresCursor is the inverted
-// TestPin_P0f_EdgeTakesCoresNumberOverItsInFlightTicks.
-//
-// The station has flushed -10 (seq 1, applied at Core) and -5 (seq 2, in
-// flight) when 50 is counted at Core. Core reads 45 once the -5 lands. The
-// adjustment says Core had applied net -10 at seq 1; the station's flushed net
-// is -15, so it writes 50 + (-15 - -10) + 0 = 45. Both sides read 45: the -5
-// is subtracted on both, which is low if the counter already saw those parts
-// gone (citrine: the safe direction).
-func TestP0f_EdgeRebasesOnCoresCursor(t *testing.T) {
-	t.Parallel()
-	eng, nodeID, acc, binID := fenceFixture(t, "FENCE-P0F")
-
-	_ = acc.Consumed(uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: 10, BinEpoch: 3})
-	acc.Flush()
-	_ = acc.Consumed(uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: 5, BinEpoch: 3})
-	acc.Flush()
-
-	eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-P0F", 50, -10, 1))
-
-	if got := runtimeCount(t, eng, nodeID); got != 45 {
-		t.Errorf("Edge count = %d, want 45 (= Core after the in-flight -5)", got)
-	}
-}
-
-// TestFence_UnflushedTicksStayOnTheEdge: a tick recorded but not yet flushed
-// is in neither Core's number nor the station's flushed net, so the rebase
-// adds it back.
-func TestFence_UnflushedTicksStayOnTheEdge(t *testing.T) {
-	t.Parallel()
-	eng, nodeID, acc, binID := fenceFixture(t, "FENCE-UNFLUSHED")
-
-	_ = acc.Consumed(uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: 10, BinEpoch: 3})
-	acc.Flush()
-	_ = acc.Consumed(uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: 2, BinEpoch: 3}) // not flushed
-
-	eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-UNFLUSHED", 50, -10, 1))
-
-	if got := runtimeCount(t, eng, nodeID); got != 48 {
-		t.Errorf("Edge count = %d, want 48 (50, plus the -2 Core has not seen yet)", got)
-	}
-}
-
-// TestFence_OlderAdjustmentIsIgnored is the inverted
-// TestPin_OlderAdjustmentArrivingLateOverwritesTheNewer. The count of 40 was
-// taken at seq 5; the count of 60 at seq 3 is delivered after it. The runtime
-// row records the seq the count it holds was taken at, and refuses an older
-// one for the same (bin, epoch).
-func TestFence_OlderAdjustmentIsIgnored(t *testing.T) {
-	t.Parallel()
-	eng, nodeID, _, binID := fenceFixture(t, "FENCE-ORDER")
-
-	eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-ORDER", 40, 0, 5))
-	eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-ORDER", 60, 0, 3))
-
-	if got := runtimeCount(t, eng, nodeID); got != 40 {
-		t.Errorf("Edge count = %d, want 40 (the older count must not overwrite the newer)", got)
-	}
-	// The same seq again (a redelivery, or a second count with nothing
-	// applied in between) is not older, and lands.
-	eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-ORDER", 38, 0, 5))
-	if got := runtimeCount(t, eng, nodeID); got != 38 {
-		t.Errorf("Edge count = %d, want 38 (an equal seq is not older)", got)
-	}
-}
-
 // TestFence_OldCoreKeepsTheAbsoluteWrite: no AsOfNet (a Core built before the
 // fence, or a count with no anchored cursor) is today's behaviour.
 func TestFence_OldCoreKeepsTheAbsoluteWrite(t *testing.T) {
 	t.Parallel()
-	eng, nodeID, acc, binID := fenceFixture(t, "FENCE-OLD")
-	_ = acc.Consumed(uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: 10, BinEpoch: 3})
-	acc.Flush()
+	eng, nodeID, _, binID := fenceFixture(t, "FENCE-OLD")
+	stoppedStream(t, eng, binID, 2, -10)
 
 	eng.HandleUOPAdjustment(protocol.UOPAdjustment{
 		BinID: binID, CoreNodeName: "FENCE-OLD", NewRemaining: 50, Epoch: 3, Actor: "operator-under-test",
 	})
 	if got := runtimeCount(t, eng, nodeID); got != 50 {
 		t.Errorf("Edge count = %d, want 50 (no fence: absolute write)", got)
-	}
-}
-
-// TestFence_AnotherStationsCursorIsNotRebasedOn: the fence measures one
-// station's stream. A station it does not name takes the absolute number.
-func TestFence_AnotherStationsCursorIsNotRebasedOn(t *testing.T) {
-	t.Parallel()
-	eng, nodeID, acc, binID := fenceFixture(t, "FENCE-FOREIGN")
-	_ = acc.Consumed(uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: 10, BinEpoch: 3})
-	acc.Flush()
-
-	adj := fenced(eng, binID, "FENCE-FOREIGN", 50, -99, 7)
-	adj.AsOfStation = "some-other-station"
-	eng.HandleUOPAdjustment(adj)
-	if got := runtimeCount(t, eng, nodeID); got != 50 {
-		t.Errorf("Edge count = %d, want 50 (a fence for another station's stream is not ours)", got)
 	}
 }
 
@@ -171,197 +101,278 @@ func TestFence_EmptySlotGuardStillHolds(t *testing.T) {
 	}
 }
 
-// TestLineCount_TicksAfterTheReplyAreNotLost: the count taken at the line.
-// Core replies with the fence and broadcasts the same adjustment. The station
-// consumes 3 parts after the reply; when the broadcast arrives it rebases, so
-// those 3 stay subtracted rather than being overwritten by Core's number.
-func TestLineCount_TicksAfterTheReplyAreNotLost(t *testing.T) {
+// TestCount_ACountWithNoRowIsWrittenAsStated: a count Core states naming no
+// row of this station's log is written as stated, whatever stream fence it
+// carries, as Core wrote it (CS41: the count fence goes at log stations; the
+// rows carry the counts). The stream stopped at the upgrade at net -15 and the
+// fence says Core had applied -10: the seat reads 50, where the fence rebased
+// it to 45. Core's announcement fenced at an older seq, delivered after, lands
+// too. The line's count Core took as stated (its reply fenced: no row Core
+// counts the station from its log at) also drops the seat's held pile, as a
+// person's count does.
+func TestCount_ACountWithNoRowIsWrittenAsStated(t *testing.T) {
 	t.Parallel()
-	eng, nodeID, acc, binID := fenceFixture(t, "FENCE-LINE")
-	_ = acc.Consumed(uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: 10, BinEpoch: 3})
-	acc.Flush() // seq 1, net -10, applied at Core
+	t.Run("Core's announcement", func(t *testing.T) {
+		t.Parallel()
+		eng, nodeID, _, binID := fenceFixture(t, "FENCE-AS-STATED")
+		stoppedStream(t, eng, binID, 3, -15)
+		eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-AS-STATED", 50, -10, 5))
+		if got := runtimeCount(t, eng, nodeID); got != 50 {
+			t.Errorf("after a count fenced at net -10 the seat reads %d, want 50: as Core stated it", got)
+		}
+		eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-AS-STATED", 60, -10, 3))
+		if got := runtimeCount(t, eng, nodeID); got != 60 {
+			t.Errorf("after a count fenced at an older seq the seat reads %d, want 60: as Core stated it", got)
+		}
+	})
+	t.Run("the line's count, Core's reply fenced", func(t *testing.T) {
+		t.Parallel()
+		eng, nodeID, _, binID := fenceFixture(t, "FENCE-LINE-STATED")
+		stoppedStream(t, eng, binID, 3, -15)
+		_, err := eng.db.Exec(`UPDATE process_node_runtime_states SET pending_uop_delta = 7, pending_uop_payload = 'PART-A'
+			WHERE process_node_id = ?`, nodeID)
+		testutil.MustNoErr(t, err, "a held pile of 7")
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "bin_id": binID, "expected": 15,
+				"uop_remaining": 50, "delta_epoch": 3, "as_of_net": -10, "as_of_seq": 1, "as_of_station": eng.cfg.StationID()})
+		}))
+		defer srv.Close()
+		bridgeCore(t, eng, srv.URL)
+		testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 50, "line-operator"), "RecordBinCount")
+		rt := runtimeOf(t, eng, nodeID)
+		if rt.RemainingUOPCached != 50 || rt.PendingUOPDelta != 0 {
+			t.Errorf("after the line's count Core took as stated the seat reads %d with a pile of %d, want 50 and "+
+				"none: as Core stated it, the person's count dropping the pile", rt.RemainingUOPCached, rt.PendingUOPDelta)
+		}
+	})
+}
 
-	station := eng.cfg.StationID()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": "ok", "bin_id": binID, "expected": 15, "uop_remaining": 50,
-			"delta_epoch": 3, "as_of_net": -10, "as_of_seq": 1, "as_of_station": station,
-		})
-	}))
-	defer srv.Close()
-	bridgeCore(t, eng, srv.URL)
-
-	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 50, "line-operator"), "RecordBinCount")
-	if got := runtimeCount(t, eng, nodeID); got != 50 {
-		t.Fatalf("after the reply = %d, want 50", got)
-	}
-
-	// Three parts consumed after the reply: the runtime moves, the
-	// accumulator records them, and a flush sends them.
-	testutil.MustNoErr(t, eng.db.UpdateProcessNodeUOP(nodeID, 47), "tick")
-	_ = acc.Consumed(uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: 3, BinEpoch: 3})
-	acc.Flush()
-
-	eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-LINE", 50, -10, 1))
-	if got := runtimeCount(t, eng, nodeID); got != 47 {
-		t.Errorf("after the broadcast = %d, want 47: the 3 parts consumed after the reply must survive it", got)
+// TestLineCount_TheCountIsRebasedByTheDrawsAfterItsRow: the line count is asked
+// at the station log's head; Core declares the person's 50 at that row
+// (RecordCountAtLogRow), and states it to the station with no stream fence in
+// its reply and in its announcement, which names the row. k strokes of 1 part
+// drawn while the count is out (k = 0, 1, 5) leave the seat at 50 - k, which
+// is Core's 50 with the same k on top (D34). Whichever of the reply and the
+// announcement lands second moves nothing; 3 parts drawn after the reply and 1
+// after the announcement each count once; a reply never heard leaves the
+// announcement to set the seat, at the same row.
+func TestLineCount_TheCountIsRebasedByTheDrawsAfterItsRow(t *testing.T) {
+	t.Parallel()
+	for _, k := range []int{0, 1, 5} {
+		for _, order := range []string{"reply first", "announcement first", "reply never heard"} {
+			t.Run(fmt.Sprintf("%d strokes, %s", k, order), func(t *testing.T) {
+				t.Parallel()
+				lineCountAtTheRow(t, k, order)
+			})
+		}
 	}
 }
 
-// TestFence_Statements counts what the fence costs on the Pi. An unfenced
-// count at a bound slot is 3 statements (node, runtime, the write). A fenced
-// one adds the flushed-net SELECT and records the seq in the same write: 4.
-// A refused (older) fenced count is also 4: the refusal is the write's WHERE.
-// A PERSON'S count (these are; actor "op") adds one runtime read under the
-// count lock, which sizes the hold it clears in the same write (D5,
-// writeCountClearingHold): 4, 5 and 5. A lifecycle count does not.
-func TestFence_Statements(t *testing.T) {
-	t.Parallel()
-	eng, counter := newCountingCoverageEngine(t)
-	nodeID, binID := boundNodeFixture(t, eng, "FENCE-COST", 4401, 3)
-	acc := uop.New(eng.db, eng.cfg.StationID(), eng.db, eng.db)
-	eng.SetInventoryDeltaSink(acc)
-	_ = acc.Consumed(uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: 10, BinEpoch: 3})
-	acc.Flush()
-
-	counter.Reset()
-	eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: binID, CoreNodeName: "FENCE-COST", NewRemaining: 50, Epoch: 3, Actor: "op"})
-	if got := counter.Count(); got != 4 {
-		t.Errorf("unfenced count issued %d statements, want 4", got)
+// lineCountAtTheRow is one case of
+// TestLineCount_TheCountIsRebasedByTheDrawsAfterItsRow.
+func lineCountAtTheRow(t *testing.T, k int, order string) {
+	t.Helper()
+	eng, nodeID, _, binID := fenceFixture(t, "FENCE-LINE")
+	node, err := eng.db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "the node")
+	stroke := func(parts int) {
+		eng.handleConsumeTick(node, runtimeOf(t, eng, nodeID), windowClaim, windowTick(node, parts))
 	}
-
-	counter.Reset()
-	eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-COST", 50, -10, 5))
-	if got := counter.Count(); got != 5 {
-		t.Errorf("fenced count issued %d statements, want 5 (one SELECT for the flushed net, one for the hold)", got)
+	at, err := stationlog.Head(eng.db.DB)
+	testutil.MustNoErr(t, err, "the head the count is asked at")
+	announce := func() {
+		eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: binID, CoreNodeName: "FENCE-LINE", NewRemaining: 50,
+			Epoch: 3, Actor: "line-operator", LogEra: at.Era, LogID: at.ID})
 	}
-	if got := runtimeCount(t, eng, nodeID); got != 50 {
-		t.Errorf("fenced count = %d, want 50", got)
+	if order == "reply never heard" {
+		coreNeverAnswers(t, eng)
+	} else {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for range k {
+				stroke(1)
+			}
+			if order == "announcement first" {
+				announce()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "ok", "bin_id": binID, "expected": 15, "uop_remaining": 50, "delta_epoch": 3,
+			})
+		}))
+		defer srv.Close()
+		bridgeCore(t, eng, srv.URL)
 	}
-
-	counter.Reset()
-	eng.HandleUOPAdjustment(fenced(eng, binID, "FENCE-COST", 70, -10, 4))
-	if got := counter.Count(); got != 5 {
-		t.Errorf("refused fenced count issued %d statements, want 5", got)
+	err = eng.RecordBinCount(nodeID, 50, "line-operator")
+	if order == "reply never heard" {
+		if !errors.Is(err, ErrAskPending) {
+			t.Fatalf("RecordBinCount = %v, want the ask pending", err)
+		}
+		for range k {
+			stroke(1)
+		}
+		announce()
+	} else {
+		testutil.MustNoErr(t, err, "RecordBinCount")
 	}
-	if got := runtimeCount(t, eng, nodeID); got != 50 {
-		t.Errorf("after an older fenced count = %d, want 50", got)
+	if got := runtimeCount(t, eng, nodeID); got != 50-k {
+		t.Fatalf("after the count = %d, want %d: Core's 50 at the row with the %d drawn since on top", got, 50-k, k)
+	}
+	stroke(3)
+	if order == "reply first" {
+		announce()
+	}
+	if got := runtimeCount(t, eng, nodeID); got != 47-k {
+		t.Errorf("after 3 more and both copies = %d, want %d: the second copy moves nothing", got, 47-k)
+	}
+	stroke(1)
+	if got := runtimeCount(t, eng, nodeID); got != 46-k {
+		t.Errorf("after 1 more = %d, want %d", got, 46-k)
 	}
 }
 
-// TestFence_AdjustmentsRacingTicksAndFlushesKeepTheInvariant: fenced counts
-// arrive while the PLC ticks and the accumulator flushes. Every tick moves the
-// runtime count and the station's net-plus-pending by the same amount, so after
-// a fenced count of N as of net A the difference runtime - (net + pending)
-// must be N - A, whatever interleaving happened. A rebase that read the net
-// and the unflushed counts across a flush, or across a tick's runtime write
-// and its record, would be off by that window.
-func TestFence_AdjustmentsRacingTicksAndFlushesKeepTheInvariant(t *testing.T) {
+// TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt: Core
+// declares a count it made for the cart at the row of this station's log it
+// had applied, and names that row on its announcement (UOPAdjustment.LogID):
+// a person's 50 at the bins page in the cart's generation, and a reset to 60
+// at the next, by a person and by Core's lifecycle. k strokes of one part
+// drawn after the row (k = 0, 1, 5) leave the seat at the count less k, at the
+// count's generation; a second copy of the announcement moves nothing, and a
+// stroke after counts once. An older Core's announcement names no row and is
+// taken as it was: a person's count written as is over the strokes, a
+// lifecycle announcement of the generation the seat holds ignored.
+func TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt(t *testing.T) {
 	t.Parallel()
-	db := testEngineDB(t)
-	eng := testEngine(t, db)
-	mut := uop.New(db, "stn-test", db, db)
-	eng.SetInventoryDeltaSink(mut)
-	processID, nodeID, _, fromClaimID, _ := seedDirectChangeover(t, db)
-	claim, err := db.GetStyleNodeClaim(fromClaimID)
-	testutil.MustNoErr(t, err, "read claim")
-	const binID, epoch = int64(15), int64(1)
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, binPtr(binID), epoch, 7032), "bind carrier")
-	node, err := db.GetProcessNode(nodeID)
-	testutil.MustNoErr(t, err, "read node")
-
-	const counted, asOfNet = 5000, int64(0)
-	adj := protocol.UOPAdjustment{
-		BinID: binID, CoreNodeName: node.CoreNodeName, NewRemaining: counted, Epoch: epoch,
-		Actor: "operator-under-test", AsOfNet: i64(asOfNet), AsOfSeq: i64(0), AsOfStation: eng.cfg.StationID(),
-	}
-	eng.HandleUOPAdjustment(adj)
-
-	const ticks = 200
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 0; i < ticks; i++ {
-			eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: claim.StyleID, Delta: 1})
-			if i%7 == 0 {
-				mut.Flush()
-			}
+	for _, c := range []struct {
+		name  string
+		actor string
+		n     int
+		epoch int64
+	}{
+		{"a person's count", "cycle-counter", 50, 3},
+		{"a person's reset", protocol.AuditActorUI, 60, 4},
+		{"a lifecycle reset", protocol.ActorCoreLifecycle, 60, 4},
+	} {
+		for _, k := range []int{0, 1, 5} {
+			t.Run(fmt.Sprintf("%s, %d strokes", c.name, k), func(t *testing.T) {
+				t.Parallel()
+				eng, nodeID, stroke := rowFixture(t, "ROW-ANN")
+				stroke(2)
+				at, err := stationlog.Head(eng.db.DB)
+				testutil.MustNoErr(t, err, "the log's head")
+				for range k {
+					stroke(1)
+				}
+				body := fmt.Sprintf(`{"bin_id":4401,"core_node_name":"ROW-ANN","new_remaining":%d,"actor":%q,`+
+					`"epoch":%d,"log_era":%d,"log_id":%d}`, c.n, c.actor, c.epoch, at.Era, at.ID)
+				var adj protocol.UOPAdjustment
+				testutil.MustNoErr(t, json.Unmarshal([]byte(body), &adj), "decode the announcement")
+				eng.HandleUOPAdjustment(adj)
+				if rt := runtimeOf(t, eng, nodeID); rt.RemainingUOPCached != c.n-k || rt.ActiveBinEpoch != c.epoch {
+					t.Fatalf("after the announcement the seat reads %d at %d, want %d at %d: %d at row %d/%d with the "+
+						"%d drawn since on top", rt.RemainingUOPCached, rt.ActiveBinEpoch, c.n-k, c.epoch, c.n, at.Era, at.ID, k)
+				}
+				eng.HandleUOPAdjustment(adj)
+				stroke(1)
+				if got := runtimeCount(t, eng, nodeID); got != c.n-k-1 {
+					t.Errorf("after a second copy and a stroke the seat reads %d, want %d: the copy moves nothing, "+
+						"the stroke counts once", got, c.n-k-1)
+				}
+			})
 		}
-	}()
-	// The invariant, read as one instant: under countMu (no tick between its
-	// runtime write and its record) and the flush lock (no window between the
-	// net and the pending snapshot).
-	gap := func() int64 {
-		eng.countMu.Lock()
-		defer eng.countMu.Unlock()
-		var g int64
-		testutil.MustNoErr(t, mut.WithPending(func(p uop.Pending) error {
-			n, err := db.InventoryDeltaNet(protocol.InvDeltaScopeBin, "15", epoch)
-			if err != nil {
-				return err
-			}
-			rt, err := db.GetProcessNodeRuntime(nodeID)
-			if err != nil {
-				return err
-			}
-			g = int64(rt.RemainingUOPCached) - (n + int64(p.Bin(binID, epoch)))
-			return nil
-		}), "read the invariant")
-		return g
 	}
-	adjustments, broken := 0, 0
-	for running := true; running; {
-		select {
-		case <-done:
-			running = false
-		default:
-		}
+
+	t.Run("an older Core's count names no row", func(t *testing.T) {
+		t.Parallel()
+		eng, nodeID, stroke := rowFixture(t, "ROW-OLD")
+		stroke(2)
+		stroke(3)
+		var adj protocol.UOPAdjustment
+		testutil.MustNoErr(t, json.Unmarshal([]byte(`{"bin_id":4401,"core_node_name":"ROW-OLD","new_remaining":50,`+
+			`"actor":"cycle-counter","epoch":3}`), &adj), "decode the announcement")
 		eng.HandleUOPAdjustment(adj)
-		adjustments++
-		if g := gap(); g != counted-asOfNet {
-			broken++
-			if broken <= 3 {
-				t.Errorf("after fenced count %d: runtime - (net + pending) = %d, want %d", adjustments, g, counted-asOfNet)
-			}
+		if got := runtimeCount(t, eng, nodeID); got != 50 {
+			t.Errorf("the seat reads %d, want 50: a count with no row and no fence is written as is", got)
 		}
-	}
-	mut.Flush()
+	})
 
-	net, err := db.InventoryDeltaNet(protocol.InvDeltaScopeBin, "15", epoch)
-	testutil.MustNoErr(t, err, "read net")
-	if net == 0 {
-		t.Fatal("no net flushed: the ticks did not reach the bin, so the race was not exercised")
+	t.Run("an older Core's announcement of the generation the seat holds", func(t *testing.T) {
+		t.Parallel()
+		eng, nodeID, stroke := rowFixture(t, "ROW-ECHO")
+		stroke(2)
+		before := runtimeCount(t, eng, nodeID)
+		var adj protocol.UOPAdjustment
+		testutil.MustNoErr(t, json.Unmarshal([]byte(`{"bin_id":4401,"core_node_name":"ROW-ECHO","new_remaining":60,`+
+			`"actor":"`+protocol.ActorCoreLifecycle+`","epoch":3}`), &adj), "decode the announcement")
+		eng.HandleUOPAdjustment(adj)
+		if got := runtimeCount(t, eng, nodeID); got != before {
+			t.Errorf("the seat reads %d, want %d kept: a lifecycle announcement of the generation the seat "+
+				"holds is news already taken", got, before)
+		}
+	})
+}
+
+// rowFixture is fenceFixture's seat (bin 4401 at epoch 3) with a stroke of
+// parts, as a PLC tick charges it.
+func rowFixture(t *testing.T, coreNode string) (*Engine, int64, func(parts int)) {
+	t.Helper()
+	eng, nodeID, _, _ := fenceFixture(t, coreNode)
+	node, err := eng.db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "the node")
+	return eng, nodeID, func(parts int) {
+		eng.handleConsumeTick(node, runtimeOf(t, eng, nodeID), windowClaim, windowTick(node, parts))
 	}
-	got := runtimeCount(t, eng, nodeID)
-	if want := counted + int(net-asOfNet); got != want {
-		t.Errorf("after %d fenced counts racing %d ticks: runtime = %d, want %d (counted %d + net %d)",
-			adjustments, ticks, got, want, counted, net)
-	}
-	t.Logf("%d fenced counts raced %d ticks; net %d", adjustments, ticks, net)
 }
 
 // TestSeatWriters_TakeTheCountLock: the seat writers wait for countMu. Each is
 // started while the test holds the lock; it must not have written the seat
-// until the lock is let go, and must have written it after.
+// (its cart or its count) until the lock is let go, and must have written
+// what it writes (the count, or for bindsOnly the cart) after.
 func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name  string
-		write func(eng *Engine, nodeID, binID int64)
+		name      string
+		write     func(eng *Engine, nodeID, binID int64)
+		bindsOnly bool // writes the cart, not the count
 	}{
-		{"carrierLeftLocked", func(eng *Engine, nodeID, _ int64) { _ = eng.carrierLeftLocked(nodeID, "LOCK-SEAT") }},
-		{"setSeatCountLocked", func(eng *Engine, nodeID, binID int64) { _ = eng.setSeatCountLocked(nodeID, nil, 7, binID, 4) }},
-		{"the release count's unfenced arm", func(eng *Engine, nodeID, binID int64) {
+		{"carrierLeftAsSeen", func(eng *Engine, nodeID, _ int64) {
+			rt, err := eng.db.GetProcessNodeRuntime(nodeID)
+			if err == nil {
+				err = eng.carrierLeftAsSeen(nodeID, "LOCK-SEAT", seatSawOf(rt), 0, "reseat")
+			}
+			_ = err // a failed write reads back as the fixture's 25
+		}, false},
+		{"setSeatCountLocked", func(eng *Engine, nodeID, binID int64) {
+			rt, err := eng.db.GetProcessNodeRuntime(nodeID)
+			if err == nil {
+				_, err = eng.setSeatCountLocked(processes.CarrierOf(rt), nil, 7, binID, 4, "")
+			}
+			_ = err // as carrierLeftAsSeen's: a failed write reads back as the fixture's 25
+		}, false},
+		{"the release count", func(eng *Engine, nodeID, binID int64) {
 			node, err := eng.db.GetProcessNode(nodeID)
-			if err != nil {
+			rt, rerr := eng.db.GetProcessNodeRuntime(nodeID)
+			if err != nil || rerr != nil {
 				return
 			}
-			eng.writeReleaseCount(node, nil, binID, 7, false)
-		}},
+			eng.writeReleaseCount(node, rt, binID, 7, false, false)
+		}, false},
+		{"the release count with no accumulator", func(eng *Engine, nodeID, binID int64) {
+			eng.SetInventoryDeltaSink(nil)
+			node, err := eng.db.GetProcessNode(nodeID)
+			rt, rerr := eng.db.GetProcessNodeRuntime(nodeID)
+			if err != nil || rerr != nil {
+				return
+			}
+			eng.writeReleaseCount(node, rt, binID, 7, false, false)
+		}, false},
+		{"the loaded cart's bind", func(eng *Engine, nodeID, binID int64) {
+			eng.bindLoadedCart(nodeID, binID+1, 9)
+		}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			eng, nodeID, _, binID := fenceFixture(t, "LOCK-SEAT")
+			cart := func() string { return orderRef(runtimeOf(t, eng, nodeID).ActiveBinID) }
+			fixtureCart := cart()
 			eng.countMu.Lock()
 			done := make(chan struct{})
 			go func() { c.write(eng, nodeID, binID); close(done) }()
@@ -374,12 +385,189 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 			if got := runtimeCount(t, eng, nodeID); got != 25 {
 				t.Errorf("%s: the seat reads %d while the lock is held, want the fixture's 25", c.name, got)
 			}
+			if got := cart(); got != fixtureCart {
+				t.Errorf("%s: the seat holds cart %s while the lock is held, want the fixture's %s", c.name, got, fixtureCart)
+			}
 			eng.countMu.Unlock()
 			<-done
-			if got := runtimeCount(t, eng, nodeID); got == 25 {
+			if c.bindsOnly {
+				if got := cart(); got == fixtureCart {
+					t.Errorf("%s: the seat still holds cart %s after the lock was let go: nothing was bound", c.name, got)
+				}
+			} else if got := runtimeCount(t, eng, nodeID); got == 25 {
 				t.Errorf("%s: the seat still reads 25 after the lock was let go: nothing was written", c.name)
 			}
 		})
+	}
+}
+
+// TestSetSeatCount_LandsOnTheNamedCartOrTheEmptySeatRead: a count Core made
+// for the carrier it names (a CLEAR's zero, an unfenced Record Count) lands
+// while that carrier is bound, or, when the act read the seat with no cart,
+// while it still holds none. The act reads A (bin 4401 at epoch 3) or an empty
+// seat; B (bin 4402 at 40) can land, or A leave, before the write.
+func TestSetSeatCount_LandsOnTheNamedCartOrTheEmptySeatRead(t *testing.T) {
+	t.Parallel()
+	const a, b = int64(4401), int64(4402)
+	bindB := func(t *testing.T, eng *Engine, nodeID int64) {
+		t.Helper()
+		testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 1, 40), "B lands at 40")
+	}
+	leave := func(t *testing.T, eng *Engine, nodeID int64) {
+		t.Helper()
+		testutil.MustNoErr(t, eng.db.ClearProcessNodeActiveBinAndCount(nodeID), "the cart leaves")
+	}
+	for _, c := range []struct {
+		name               string
+		beforeRead, change func(t *testing.T, eng *Engine, nodeID int64)
+		lands              bool
+		wantBin            int64 // 0: none
+		wantCount          int
+	}{
+		{name: "A read, A bound", lands: true, wantBin: a, wantCount: 7},
+		{name: "A read, B landed", change: bindB, wantBin: b, wantCount: 40},
+		{name: "A read, A left", change: leave},
+		{name: "no cart read, none since", beforeRead: leave, lands: true, wantCount: 7},
+		{name: "no cart read, B landed", beforeRead: leave, change: bindB, wantBin: b, wantCount: 40},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng, nodeID, _, _ := fenceFixture(t, "SEAT-COUNT")
+			if c.beforeRead != nil {
+				c.beforeRead(t, eng, nodeID)
+			}
+			read := runtimeOf(t, eng, nodeID)
+			if c.change != nil {
+				c.change(t, eng, nodeID)
+			}
+			landed, err := eng.setSeatCountLocked(processes.CarrierOf(read), nil, 7, a, 4, "")
+			testutil.MustNoErr(t, err, "Core's count")
+			rt := runtimeOf(t, eng, nodeID)
+			var bin int64
+			if rt.ActiveBinID != nil {
+				bin = *rt.ActiveBinID
+			}
+			if landed != c.lands || bin != c.wantBin || rt.RemainingUOPCached != c.wantCount {
+				t.Errorf("landed=%t, the seat holds bin %d at %d; want landed=%t, bin %d at %d",
+					landed, bin, rt.RemainingUOPCached, c.lands, c.wantBin, c.wantCount)
+			}
+		})
+	}
+}
+
+// TestReleaseCount_GoesOnlyToTheCartThePressRead: a release's count is
+// written only onto the cart the press read at the seat, including none, and
+// only while the seat still holds it as read. The press reads A (bin 4401 at
+// epoch 3, count 25), B (bin 4402 at epoch 1, count 40) or an empty seat; B
+// can land, or A be restamped, between the read and the write. A refused
+// write writes nothing, and the envelope carries the count the press read. A
+// read of another cart than the order names takes the count the leg read: the
+// order's bin can be the incoming cart
+// (TestRuntimeBinding_ReleaseDoesNotPreloadIncomingBin). No release sends a
+// stream fence.
+func TestReleaseCount_GoesOnlyToTheCartThePressRead(t *testing.T) {
+	t.Parallel()
+	const a, b = int64(4401), int64(4402)
+	type change func(t *testing.T, eng *Engine, nodeID int64)
+	bindB := func(t *testing.T, eng *Engine, nodeID int64) {
+		t.Helper()
+		testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 1, 40), "B lands at 40")
+	}
+	emptySeat := func(t *testing.T, eng *Engine, nodeID int64) {
+		t.Helper()
+		testutil.MustNoErr(t, eng.db.ClearProcessNodeActiveBinAndCount(nodeID), "A leaves")
+	}
+	restampA := func(t *testing.T, eng *Engine, nodeID int64) {
+		t.Helper()
+		_, err := eng.db.Exec(`UPDATE process_node_runtime_states SET active_bin_epoch = 4, remaining_uop_cached = 0
+			WHERE process_node_id = ?`, nodeID)
+		testutil.MustNoErr(t, err, "Core's clear restamps A")
+	}
+	for _, c := range []struct {
+		name       string
+		noSink     bool
+		beforeRead change // the seat as the press finds it
+		afterRead  change // what lands between the press's read and its write
+		released   int64  // the cart the press releases; 0 names none
+		count      int
+		fromSeat   bool
+		lands      bool
+		wantSent   int   // the count the envelope carries
+		wantBin    int64 // 0: none
+		wantCount  int
+	}{
+		{name: "released empty, A stands", released: a, lands: true,
+			wantBin: a},
+		{name: "released empty, B landed after the read", afterRead: bindB, released: a,
+			wantBin: b, wantCount: 40},
+		{name: "the seat's count, A stands", released: a, count: 25, fromSeat: true, lands: true,
+			wantSent: 25, wantBin: a, wantCount: 25},
+		{name: "the seat's count, B landed after the read", afterRead: bindB, released: a, count: 25, fromSeat: true,
+			wantSent: 25, wantBin: b, wantCount: 40},
+		{name: "released with 5, A stands", released: a, count: 5, lands: true,
+			wantSent: 5, wantBin: a, wantCount: 5},
+		{name: "the seat read B, the order names A, released with 5", beforeRead: bindB, released: a, count: 5,
+			lands: true, wantSent: 5, wantBin: b, wantCount: 5},
+		{name: "no cart read, none since", beforeRead: emptySeat, count: 5, lands: true,
+			wantSent: 5, wantCount: 5},
+		{name: "no cart read, B landed after the read", beforeRead: emptySeat, afterRead: bindB, count: 5,
+			wantSent: 5, wantBin: b, wantCount: 40},
+		{name: "A restamped after the read", afterRead: restampA, released: a, count: 5,
+			wantSent: 5, wantBin: a},
+		{name: "no accumulator control: A stands", noSink: true, released: a, count: 5, lands: true,
+			wantSent: 5, wantBin: a, wantCount: 5},
+		{name: "no accumulator: B landed after the read", noSink: true, afterRead: bindB, released: a, count: 5,
+			wantSent: 5, wantBin: b, wantCount: 40},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng, nodeID, _, _ := fenceFixture(t, "REL-OWN")
+			if c.noSink {
+				eng.SetInventoryDeltaSink(nil)
+			}
+			node, err := eng.db.GetProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the node")
+			if c.beforeRead != nil {
+				c.beforeRead(t, eng, nodeID)
+			}
+			read := runtimeOf(t, eng, nodeID)
+			if c.afterRead != nil {
+				c.afterRead(t, eng, nodeID)
+			}
+
+			sent, ref := eng.writeReleaseCount(node, read, c.released, c.count, c.fromSeat, false)
+
+			if sent != c.wantSent {
+				t.Errorf("the envelope carries %d, want %d", sent, c.wantSent)
+			}
+			if wrote := ref != (stationlog.Ref{}); wrote != c.lands {
+				t.Errorf("the release wrote its RELEASE row: %t (%+v), want %t: a refused write writes nothing", wrote, ref, c.lands)
+			}
+			s := readReleaseSeat(t, eng, nodeID)
+			if s.bin.Valid != (c.wantBin != 0) || s.bin.Int64 != c.wantBin || s.count != c.wantCount {
+				t.Errorf("the seat reads bin %v count %d, want bin %d count %d", s.bin, s.count, c.wantBin, c.wantCount)
+			}
+		})
+	}
+}
+
+// TestReleaseCount_ARefusedWriteSaysWhichCarts: a release count the seat
+// refuses is said in one line naming the writer, the node, the cart the press
+// read and the cart the seat holds (Engine.logRefusedCartWrite), the line the
+// sim's ledger counts by writer (scripts/sim-4x2.sh refused_cart_writes). Not
+// parallel: it captures the stdlib logger.
+func TestReleaseCount_ARefusedWriteSaysWhichCarts(t *testing.T) {
+	eng, nodeID, _, binID := fenceFixture(t, "REL-SAYS")
+	node, err := eng.db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "the node")
+	read := runtimeOf(t, eng, nodeID)
+	landed := binID + 1
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &landed, 1, 40), "B lands")
+	buf := captureLog(t)
+	eng.writeReleaseCount(node, read, binID, 5, false, false)
+	want := "cart write refused: release count at node REL-SAYS was for bin 4401 epoch 3; the seat holds bin 4402 epoch 1"
+	if got := buf.String(); !strings.Contains(got, want) {
+		t.Errorf("the refused release logged %q, want a line containing %q", got, want)
 	}
 }
 

@@ -637,8 +637,8 @@ func (e *MouthUnreadableError) Unwrap() error { return ErrMouthUnreadable }
 // blockers in a lane another order holds, and may not. The more specific
 // sibling of ErrNoShuffleSlot (same wait, different releaser): a caller that
 // names a cause to an operator tests this one first, because it names an
-// order. The holder may be a demand's source hold
-// (DigParkingHeldError.HolderIsExcavation).
+// order. The holder may be a dig row that is not an excavation's
+// (DigParkingHeldError.HolderIsExcavation; CauseDemandHoldsParking says which).
 var ErrDigHoldsTheParking = errors.New("the parking this dig needs is inside a lane another order holds")
 
 // DigParkingHeldError carries who is holding the parking, so the wait can name
@@ -647,8 +647,8 @@ type DigParkingHeldError struct {
 	Lane     string // a lane that would have satisfied the count, held by another order
 	HolderID int64  // the order holding it, or 0 if it could not be read back
 	Short    int    // how many slots short the pool came
-	// HolderIsExcavation says which kind of hold removed the lane: a reshuffle
-	// finishes, a demand's robot carries one bin out.
+	// HolderIsExcavation says which kind of dig row removed the lane: a
+	// reshuffle's, or one that is not an excavation's (CauseDemandHoldsParking).
 	// PIN: TestRightOfWay_NamesTheKindOfHolderItWasRefusedBy
 	HolderIsExcavation bool
 }

@@ -14,9 +14,10 @@ import (
 // for a release whose order.BinID is nil (REP and complex orders whose
 // OrderDelivered reply carried no bin id), the Edge resolves the bin at the
 // slot from the bins table and threads that id into the CaptureEvent, so the
-// paired BinUOPDelta(capture_reduction) lands on the right bin row. Without it
-// the delta is dropped at the BinID==0 gate in capture.go and the bin returns
-// to the marshalling area with its original UOP.
+// capture's reduction (the sink's capture_reduction bin call) names the right
+// bin. Without it the capture names no bin and the release falls back to
+// RemainingUOP &0, the path
+// TestReleaseCaptureLineside_NilBinID_Unresolvable_FallsBackToZero pins.
 func TestReleaseCaptureLineside_NilBinID_ResolvesFromCore(t *testing.T) {
 	t.Parallel()
 	const resolvedBinID int64 = 7777
@@ -53,8 +54,8 @@ func TestReleaseCaptureLineside_NilBinID_ResolvesFromCore(t *testing.T) {
 	}
 	testutil.MustNoErr(t, eng.ReleaseOrderWithLineside(orderID, disp), "ReleaseOrderWithLineside")
 
-	// Wire RemainingUOP must stay nil — the delta stream owns the count
-	// change now that we resolved the bin.
+	// Wire RemainingUOP must stay nil: with the bin resolved, the station
+	// log's capture row carries the count change.
 	releases := findOutboxByType(t, db, protocol.TypeOrderRelease)
 	if len(releases) != 1 {
 		t.Fatalf("OrderRelease envelopes = %d, want 1", len(releases))
@@ -65,7 +66,7 @@ func TestReleaseCaptureLineside_NilBinID_ResolvesFromCore(t *testing.T) {
 			*rel.RemainingUOP)
 	}
 
-	// Exactly one BinUOPDelta(capture_reduction) against the resolved id.
+	// Exactly one capture_reduction bin call against the resolved id.
 	if len(sink.binCalls) != 1 {
 		t.Fatalf("bin calls = %d, want 1: %+v", len(sink.binCalls), sink.binCalls)
 	}

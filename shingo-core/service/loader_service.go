@@ -74,6 +74,9 @@ var ErrHoldLoadedConsume = errors.New("only a produce loader can hold its loaded
 type LoaderService struct {
 	db       *store.DB
 	notifier ThresholdNotifier
+	// holdsReleased hears the bins a save's hold toggle-off unlocked, after
+	// the write (SetHoldsReleasedFunc); nil hears nothing.
+	holdsReleased func([]bins.HoldRelease)
 	// FeedDoors: every loader write goes through the plant-wide door after it
 	// (rederive, SyncPairs): every station's node list carries the loaders.
 	FeedDoors
@@ -84,6 +87,10 @@ type LoaderService struct {
 func NewLoaderService(db *store.DB, notifier ThresholdNotifier) *LoaderService {
 	return &LoaderService{db: db, notifier: notifier}
 }
+
+// SetHoldsReleasedFunc installs what hears the bins a save's hold toggle-off
+// unlocked: Engine.New wires their bin-update events, before any save.
+func (s *LoaderService) SetHoldsReleasedFunc(fn func([]bins.HoldRelease)) { s.holdsReleased = fn }
 
 // ── Reads (no re-derive) ──────────────────────────────────────────────
 
@@ -468,8 +475,12 @@ func (s *LoaderService) afterSave(cur *loaders.Loader, in LoaderUpdate, pair loa
 	// behavior immediately - held carts release, not stay stuck until the
 	// dwell expires.
 	if wasHolding && !in.HoldLoaded {
-		if err := bins.ClearHoldsForLoader(s.db.DB, cur.ID); err != nil {
+		released, err := bins.ClearHoldsForLoader(s.db.DB, cur.ID)
+		if err != nil {
 			log.Printf("loader %d: hold toggled off but clearing holds failed: %v", cur.ID, err)
+		}
+		if len(released) > 0 && s.holdsReleased != nil {
+			s.holdsReleased(released)
 		}
 	}
 	// The groups are found by the column, so a rename carries the same ones
@@ -499,7 +510,7 @@ func applyHold(cur *loaders.Loader, in LoaderUpdate) error {
 	cur.HoldLoaded = in.HoldLoaded
 	cur.DwellMinutes = in.DwellMinutes
 	if cur.DwellMinutes <= 0 {
-		cur.DwellMinutes = 5
+		cur.DwellMinutes = loaders.DefaultDwellMinutes
 	}
 	return nil
 }
@@ -533,9 +544,11 @@ func (s *LoaderService) checkSavedGroupNames(cur *loaders.Loader, name string, p
 // keeps for it is dropped (nodes.DeleteGroup), giving its positions back to
 // the grid, unless a claim or another live loader names it: then the delete
 // refuses before anything is written (refuseNamedGroup, the loaders this
-// delete archives counted as archived). Deleting either stage of a two-stage
-// unloader deletes the pair, one unloader to the plant.
+// delete archives counted as archived), as it does when a kanban names a lane
+// in the group as a source (a *LaneSourcedError). Deleting either stage of a
+// two-stage unloader deletes the pair, one unloader to the plant.
 // PIN: TestApiDeleteLoader_ItsGroupGoesWithItUnlessSomethingNamesIt
+// PIN: TestApiDeleteLoader_ALaneAKanbanNamesAsASource
 func (s *LoaderService) Delete(id int64) error {
 	l, err := s.db.GetLoader(id)
 	if err != nil {
@@ -564,6 +577,17 @@ func (s *LoaderService) Delete(id int64) error {
 		}
 		if err := refuseNamedGroup(s.db, grp, ids); err != nil {
 			return fmt.Errorf("delete %s: %w", l.Name, err)
+		}
+		lanes, err := lanesGoingWith(s.db, grp.ID)
+		if err != nil {
+			return err
+		}
+		held, err := lanesSourcedGuard(s.db, lanes, false)
+		if err != nil {
+			return err
+		}
+		if held.Blocked != "" {
+			return fmt.Errorf("delete %s: %w", l.Name, &LaneSourcedError{Guard: held})
 		}
 		groups = append(groups, grp)
 	}

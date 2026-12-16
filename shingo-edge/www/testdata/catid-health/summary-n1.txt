@@ -3,15 +3,6 @@ GET /api/catid-health
 200 application/json
 [
   {
-    "process_id": 2,
-    "name": "CELL-HELD",
-    "worst": "info",
-    "count": 2,
-    "red": 0,
-    "amber": 0,
-    "headline": "3 held on CATID 4002"
-  },
-  {
     "process_id": 3,
     "name": "CELL-SHARED",
     "worst": "amber",

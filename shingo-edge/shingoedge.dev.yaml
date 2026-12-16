@@ -247,10 +247,17 @@ sim:
       - {station: KP-UNLOAD-OPS, tap: lit}
       - {station: KW-UNLOAD-OPS, tap: lit}
       - {station: P5-UNLOAD-OPS, tap: lit}
+      - {station: LK1-UNLOAD-OPS, tap: lit}
+      - {station: LK2-UNLOAD-OPS, tap: lit}
     # The floor's pull (owner, 2026-10-10): at a consume release with 5% of the
     # pack or less left, the operator pulls it into the lineside bucket and
     # releases the bin empty; the weld runs on the bucket through the exchange.
     lineside_pull_percent: 5
+    # A release Core rolls back is offered again; off, the operator presses it again on
+    # its next sweep, as the standing runs were measured. A run that must see who re-asks
+    # for a press (a release run) sets it true and rebuilds the edge image
+    # (simOperator.pressedAtThisWait).
+    release_once: false
   # NO DOWNTIME MODEL (removed 2026-10-26, owner). It gave PRESS-1, PRESS-2 and
   # WELD-1..4 85% availability in clustered 5-30 min outages; PRESS-1 is WELD-1's
   # only feed with no PANEL-A full spare in the market, so every press outage read

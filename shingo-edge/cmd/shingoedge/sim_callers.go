@@ -61,13 +61,11 @@ var callerTable = []callerPattern{
 	{tag: tagSim, fn: "shingoedge/plc/simwarlink."},
 
 	// tick: the counter change, as the PLC manager writes it and as the
-	// engine and its subscribers apply it, and the shipping of what it wrote.
+	// engine and its subscribers apply it, and the flush of what it wrote.
 	{tag: tagTick, fn: "shingoedge/plc.(*Manager).pollReportingPoint"},
 	{tag: tagTick, fn: "shingoedge/engine.(*Engine).handleCounterDelta"},
 	{tag: tagTick, file: "engine/wiring_counter_delta.go"},
 	{tag: tagTick, fn: "shingoedge/engine.(*HourlyTracker).HandleDelta"},
-	{tag: tagLoop, fn: "shingoedge/messaging.(*TickShipper).Lag"}, // read by the heartbeat
-	{tag: tagTick, fn: "shingoedge/messaging.(*TickShipper)."},
 	{tag: tagTick, fn: "shingoedge/uop.(*accumulator)."},
 
 	// order
@@ -107,7 +105,6 @@ var callerTable = []callerPattern{
 	{tag: tagLoop, file: "engine/handler_sourcing_state.go"},
 	{tag: tagLoop, fn: "shingoedge/store.(*DB).CheckpointWAL"},
 	{tag: tagLoop, fn: "shingoedge/store.(*DB).VacuumIfFragmented"},
-	{tag: tagLoop, fn: "shingoedge/store/counters.PurgeOldSnapshots"},
 
 	// poll: the PLC manager's own reads and the tag monitors. After the tick
 	// row for pollReportingPoint, which this package prefix would also match.

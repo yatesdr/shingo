@@ -4,13 +4,16 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
+	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -69,6 +72,88 @@ func TestBinMove_ToAGroupWithRoomDispatches(t *testing.T) {
 	testutil.MustNoErr(t, err, "reload the move")
 	if o.DeliveryNode != slot.Name || o.Status != protocol.StatusDispatched {
 		t.Errorf("move is %s to %s, want dispatched to %s", o.Status, o.DeliveryNode, slot.Name)
+	}
+}
+
+// TestGroupNotInUse_OrdersToItsSlotsStillRun: a group switched off still
+// takes the orders aimed at its slots, as it does switched on. A store (a
+// move from the line) naming a slot, a retrieve naming a slot as its source,
+// and a person's Request Move to a slot are each dispatched there: the slot's
+// own switch is read, never its group's.
+func TestGroupNotInUse_OrdersToItsSlotsStillRun(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		inUse bool
+	}{{"in use", true}, {"not in use", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			sd := testdb.SetupStandardData(t, db)
+			eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+			grpType, err := db.GetNodeTypeByCode("NGRP")
+			testutil.MustNoErr(t, err, "NGRP type")
+			grp := &nodes.Node{Name: "OFF-GRP", NodeTypeID: &grpType.ID, Enabled: c.inUse, IsSynthetic: true}
+			testutil.MustNoErr(t, db.CreateNode(grp), "create group")
+			node := func(name string, parent *int64) *nodes.Node {
+				n := &nodes.Node{Name: name, ParentID: parent, Enabled: true}
+				testutil.MustNoErr(t, db.CreateNode(n), "create "+name)
+				return n
+			}
+			into, from, asked := node("OFF-S1", &grp.ID), node("OFF-S2", &grp.ID), node("OFF-S3", &grp.ID)
+			line2, away := node("OFF-LINE2", nil), node("OFF-AWAY", nil)
+			testdb.CreateBinAtNode(t, db, sd.Payload.Code, from.ID, "OFF-STOCK")
+			testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.LineNode.ID, "OFF-STORED")
+			moved := testdb.CreateBinAtNode(t, db, sd.Payload.Code, away.ID, "OFF-MOVED")
+
+			eng.Dispatcher().HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{OrderUUID: "off-store",
+				OrderType: protocol.OrderTypeMove, PayloadCode: sd.Payload.Code, Quantity: 1,
+				SourceNode: sd.LineNode.Name, DeliveryNode: into.Name})
+			if o := testdb.RequireOrderStatus(t, db, "off-store", protocol.StatusDispatched); o.DeliveryNode != into.Name {
+				t.Errorf("the store went to %s, want %s", o.DeliveryNode, into.Name)
+			}
+			eng.Dispatcher().HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{OrderUUID: "off-retrieve",
+				OrderType: protocol.OrderTypeRetrieve, PayloadCode: sd.Payload.Code, Quantity: 1,
+				SourceNode: from.Name, DeliveryNode: line2.Name})
+			if o := testdb.RequireOrderStatus(t, db, "off-retrieve", protocol.StatusDispatched); o.SourceNode != from.Name {
+				t.Errorf("the retrieve came from %s, want %s", o.SourceNode, from.Name)
+			}
+			res, err := eng.CreateBinMove(BinMoveRequest{Selection: BinSelectionByLabel, BinLabel: moved.Label,
+				DestNodeName: asked.Name, StationID: "test"})
+			testutil.MustNoErr(t, err, "Request Move to a slot")
+			if res.Queued || res.VendorOrderID == "" || res.ToNode != asked.Name {
+				t.Errorf("Request Move: %+v, want dispatched to %s", res, asked.Name)
+			}
+		})
+	}
+}
+
+// TestBinMove_AGroupNotInUseIsRefusedInItsScreensWords: Request Move naming a
+// group switched off is refused in the words of its switch, In use; a node
+// that is no group keeps the word of the node form's switch, Enabled.
+func TestBinMove_AGroupNotInUseIsRefusedInItsScreensWords(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	sd := testdb.SetupStandardData(t, db)
+	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+	grpType, err := db.GetNodeTypeByCode("NGRP")
+	testutil.MustNoErr(t, err, "NGRP type")
+	grp := &nodes.Node{Name: "OFF-WORDS-GRP", NodeTypeID: &grpType.ID, Enabled: false, IsSynthetic: true}
+	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
+	testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: "OFF-WORDS-SLOT", ParentID: &grp.ID, Enabled: true}), "a slot")
+	plain := &nodes.Node{Name: "OFF-WORDS-NODE", Enabled: false}
+	testutil.MustNoErr(t, db.CreateNode(plain), "a node switched off")
+	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.LineNode.ID, "OFF-WORDS-BIN")
+
+	for dest, says := range map[string]string{
+		grp.Name:   "OFF-WORDS-GRP is not in use, so nothing can be moved there",
+		plain.Name: "OFF-WORDS-NODE is disabled, so nothing can be moved there",
+	} {
+		_, err := eng.CreateBinMove(BinMoveRequest{Selection: BinSelectionByLabel, BinLabel: bin.Label,
+			DestNodeName: dest, StationID: "test"})
+		if err == nil || err.Error() != says {
+			t.Errorf("move to %s: %v, want %q", dest, err, says)
+		}
 	}
 }
 
@@ -313,4 +398,121 @@ func TestBinMoveAsItStands_ConfirmedIsCarriedOut(t *testing.T) {
 	if !errors.As(err, &refused) || refused.Kind != BinMoveFault || refused.Sentence != "the move could not be carried out: no robot" {
 		t.Errorf("failed move = %v, want the fault refusal with its detail", err)
 	}
+}
+
+// TestBinMove_IssuedWhileALayoutSaveChecksIsNotSeenByItsBoundCheck
+// characterises the window a door that issues outside the scanner's lock
+// leaves the layout save's bound-order check: the check reads the orders once,
+// inside the save's transaction, and the bin move's issue waits on no lock the
+// save holds, so a move born between that read and the commit is not seen and
+// the save commits. The move's acquire waits for the scanner's lock, held by
+// the save, and runs under the new layout. The save is paused after its bound
+// read by a lock on a table its kanban check reads next. The save reads the
+// bound orders again after its commit and names the move in its answer
+// (LayoutSaved.Issued, IssuedWhileSaving).
+func TestBinMove_IssuedWhileALayoutSaveChecksIsNotSeenByItsBoundCheck(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	sd := testdb.SetupStandardData(t, db)
+	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+	grp, err := db.CreateNodeGroup("WIN-GRP")
+	testutil.MustNoErr(t, err, "the group")
+	x := &nodes.Node{Name: "WIN-X", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(x), "the node the save takes in")
+	away := &nodes.Node{Name: "WIN-AWAY", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(away), "where the cart stands")
+	cart := testdb.CreateBinAtNode(t, db, sd.Payload.Code, away.ID, "WIN-CART")
+	was, err := db.GroupLayoutVersion(grp)
+	testutil.MustNoErr(t, err, "the version")
+	within := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(20 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("waited 20 s for %s", what)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	pause, err := db.Begin()
+	testutil.MustNoErr(t, err, "begin the pause")
+	defer pause.Rollback() //nolint:errcheck // released below; the defer covers a failed test
+	_, err = pause.Exec(`LOCK TABLE kanban_levels IN ACCESS EXCLUSIVE MODE`)
+	testutil.MustNoErr(t, err, "hold the kanban check's table")
+
+	saved := make(chan error, 1)
+	var answer *service.LayoutSaved
+	go func() {
+		var err error
+		answer, err = eng.WriteGroupLayout(service.GroupLayoutWrite{GroupID: grp, Was: was, Direct: []int64{x.ID}}, false)
+		saved <- err
+	}()
+	// At its kanban check: past its writes (it holds the row of the node it
+	// takes in) and a read of the paused table waits. Both, because the
+	// started engine's own loops may wait on that table too.
+	within("the save to wait at its kanban check, past its writes", func() bool {
+		var waiting int
+		if db.QueryRow(`SELECT COUNT(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+			WHERE c.relname = 'kanban_levels' AND NOT l.granted`).Scan(&waiting) != nil || waiting == 0 {
+			return false
+		}
+		probe, err := db.Begin()
+		if err != nil {
+			return false
+		}
+		defer probe.Rollback() //nolint:errcheck // a read-only probe
+		_, err = probe.Exec(`SELECT 1 FROM nodes WHERE id = $1 FOR UPDATE NOWAIT`, x.ID)
+		return err != nil
+	})
+
+	moved := make(chan error, 1)
+	go func() {
+		_, err := eng.CreateBinMove(BinMoveRequest{Selection: BinSelectionByLabel, BinLabel: cart.Label,
+			DestNodeName: x.Name, StationID: "test"})
+		moved <- err
+	}()
+	var orderID int64
+	within("the move's row", func() bool {
+		return db.QueryRow(`SELECT id FROM orders WHERE delivery_node = $1`, x.Name).Scan(&orderID) == nil
+	})
+	if n, err := db.GetNode(x.ID); err != nil || n.ParentID != nil {
+		t.Fatalf("the save committed before the move's row was born (err %v)", err)
+	}
+
+	testutil.MustNoErr(t, pause.Rollback(), "release the pause")
+	select {
+	case err := <-saved:
+		if err != nil {
+			// A save paused past the pool's lock_timeout (3 s) gives up: the
+			// move's issue waited on a lock the save holds (the window is
+			// closed), or this run was slow.
+			t.Fatalf("the save was refused: %v; the window is closed, or the move took longer than lock_timeout to be born", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the save did not finish")
+	}
+	select {
+	case err := <-moved:
+		if err != nil {
+			t.Errorf("the move: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the move did not finish")
+	}
+	n, err := db.GetNode(x.ID)
+	testutil.MustNoErr(t, err, "the node")
+	o, err := db.GetOrder(orderID)
+	testutil.MustNoErr(t, err, "the move")
+	if n.ParentID == nil || *n.ParentID != grp || o.DeliveryNode != x.Name {
+		t.Errorf("node under %v, move to %s: want the node in WIN-GRP and the move bound to it, saved past the check",
+			n.ParentID, o.DeliveryNode)
+	}
+	if answer.Unchecked != nil || len(answer.Issued) != 1 || answer.Issued[0] != (service.BoundOrder{ID: o.ID, Slot: x.Name}) {
+		t.Errorf("the save's read after its commit = %+v (err %v), want the move %d at %s", answer.Issued, answer.Unchecked, o.ID, x.Name)
+	}
+	if got, want := answer.IssuedWhileSaving(), fmt.Sprintf("Saved. Order %d was issued to a changed slot while this saved.", o.ID); got != want {
+		t.Errorf("the save's line = %q, want %q", got, want)
+	}
+	t.Logf("the move %d to %s is %s after the save that moved %s", o.ID, o.DeliveryNode, o.Status, x.Name)
 }

@@ -426,19 +426,38 @@ func v185Up(tx *sql.Tx) error {
 	return v185Exec(tx, "comments", v185CommentsFor(tx, schema.Comments))
 }
 
-// v185CommentsFor is comments.sql without the statements on a table that is
-// not there: a table a later migration dropped (v189, cell_config), on a
-// re-run of v185Up after it. On a v184 database every table is there and this
-// is comments.sql whole. Statements on an index or a sequence are kept.
+// v185CommentsFor is comments.sql without the statements on a table or a
+// column that is not there: one a later migration dropped (v189, cell_config;
+// v212, bins.lifted_at), on a re-run of v185Up after it. On a v184 database
+// every table and column is there and this is comments.sql whole. Statements
+// on an index or a sequence are kept.
+// PIN: TestV185_EveryRowLandsPerTheMoveRules
 func v185CommentsFor(tx *sql.Tx, comments string) string {
 	var out []string
 	for _, line := range strings.Split(comments, "\n") {
 		if t := v185CommentTable(line); t != "" && !schema.TableExists(tx, t) {
 			continue
 		}
+		if t, c := v185CommentColumn(line); c != "" && !schema.ColumnExists(tx, t, c) {
+			continue
+		}
 		out = append(out, line)
 	}
 	return strings.Join(out, "\n")
+}
+
+// v185CommentColumn is the table and column a COMMENT ON COLUMN statement is
+// on; "" for any other line.
+func v185CommentColumn(line string) (table, column string) {
+	obj, _, ok := strings.Cut(line, " IS '")
+	if !ok {
+		return "", ""
+	}
+	if f := strings.Fields(obj); len(f) == 4 && f[2] == "COLUMN" {
+		table, column, _ = strings.Cut(f[3], ".")
+		return table, column
+	}
+	return "", ""
 }
 
 // v185CommentTable is the table a COMMENT ON TABLE, COLUMN or CONSTRAINT

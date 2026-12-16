@@ -10,6 +10,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/reservations"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
+	"shingocore/store"
 )
 
 func TestCreateBin_CRUD(t *testing.T) {
@@ -531,6 +533,99 @@ func TestFindEmptyCompatible_BuriedEmptyIsLastResort(t *testing.T) {
 	testutil.MustNoErr(t, err, "FindEmptyCompatible")
 	if got == nil || got.ID != buried.ID {
 		t.Fatalf("got %+v, want the buried empty %d — a buried empty must stay selectable as last resort", got, buried.ID)
+	}
+}
+
+// noDepthGroup builds a group with one flat slot per depth given and an empty
+// on each, the empties' ids rising in the order given. A nil depth is written
+// underneath the store's writers, as an old database held it, and refused by
+// the database (migration v215's nodes_parented_has_depth): that slot keeps the
+// 1 it was placed at. It returns the group's id and the empties.
+func noDepthGroup(t *testing.T, db *store.DB, std *testdb.StandardData, prefix string, depths ...*int) (int64, []*bins.Bin) {
+	t.Helper()
+	grp := testdb.MarkedGroup(t, db, prefix+"-GRP")
+	var empties []*bins.Bin
+	for i, d := range depths {
+		slot := &nodes.Node{Name: fmt.Sprintf("%s-S%d", prefix, i), Enabled: true, ParentID: grp}
+		testutil.MustNoErr(t, nodes.Create(db.DB, slot), "create slot")
+		_, err := db.DB.Exec(`UPDATE nodes SET depth = $1 WHERE id = $2`, d, slot.ID)
+		if d == nil {
+			if err == nil || !strings.Contains(err.Error(), "nodes_parented_has_depth") {
+				t.Fatalf("a group's slot given no depth: err = %v, want the database's refusal", err)
+			}
+		} else {
+			testutil.MustNoErr(t, err, "set the slot's depth")
+		}
+		b := &bins.Bin{BinTypeID: std.BinType.ID, Label: fmt.Sprintf("%s-E%d", prefix, i), NodeID: &slot.ID, Status: "available"}
+		testutil.MustNoErr(t, bins.Create(db.DB, b), "create empty")
+		empties = append(empties, b)
+	}
+	return *grp, empties
+}
+
+// TestFindEmptyCompatibleInGroup_NoDepthBesideOne: a group whose flat slots
+// would mix no depth and depth 1. The database refuses the no depth, so both
+// stand at 1, they tie, and the empty pull takes the lower bin id. A slot left
+// with no depth would sort as depth 0 (accessibleEmptyTerms) and be taken
+// whatever its bin id.
+func TestFindEmptyCompatibleInGroup_NoDepthBesideOne(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	std := testdb.SetupStandardData(t, db)
+	one := 1
+	grp, empties := noDepthGroup(t, db, std, "M2", &one, nil)
+	got, err := bins.FindEmptyCompatibleInGroup(db.DB, std.Payload.Code, grp, 0, reservations.Anyone, domain.Height{})
+	testutil.MustNoErr(t, err, "FindEmptyCompatibleInGroup")
+	if got == nil || got.ID != empties[0].ID {
+		t.Fatalf("got %+v, want the lower bin id (%d): both slots stand at 1", got, empties[0].ID)
+	}
+}
+
+// TestFindEmptyCompatibleInGroup_NoDepthAnywhere: a group none of whose flat
+// slots would have a depth. Every slot ties, so the bin id decides.
+func TestFindEmptyCompatibleInGroup_NoDepthAnywhere(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	std := testdb.SetupStandardData(t, db)
+	grp, empties := noDepthGroup(t, db, std, "M2B", nil, nil)
+	got, err := bins.FindEmptyCompatibleInGroup(db.DB, std.Payload.Code, grp, 0, reservations.Anyone, domain.Height{})
+	testutil.MustNoErr(t, err, "FindEmptyCompatibleInGroup")
+	if got == nil || got.ID != empties[0].ID {
+		t.Fatalf("got %+v, want the lowest bin id (%d)", got, empties[0].ID)
+	}
+}
+
+// TestFindEmptyOfType_ALooseNodeAheadOfAGroupSlot: a plant-wide empty search over
+// a carrier at a loose node (no parent, no depth) and one at a group's flat
+// position. The loose node's ranks first whatever the bin ids: the empty order
+// sorts no depth as 0 (accessibleEmptyTerms), and a node put in a group takes
+// depth 1 (nodes.placedDepth).
+func TestFindEmptyOfType_ALooseNodeAheadOfAGroupSlot(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	sdb := db.DB
+	var bt int64
+	testutil.MustNoErr(t, sdb.QueryRow(`INSERT INTO bin_types (code) VALUES ('LOOSE-45x58') RETURNING id`).Scan(&bt), "bin type")
+	grp, err := nodes.CreateGroup(sdb, "LOOSE-GRP")
+	testutil.MustNoErr(t, err, "group")
+	place := func(name string, parent *int64) int64 {
+		t.Helper()
+		n := &nodes.Node{Name: name, Enabled: true, ParentID: parent}
+		testutil.MustNoErr(t, nodes.Create(sdb, n), "create "+name)
+		var id int64
+		testutil.MustNoErr(t, sdb.QueryRow(`INSERT INTO bins (bin_type_id, label, node_id, status) VALUES ($1, $2, $3, 'available') RETURNING id`,
+			bt, name+"-BIN", n.ID).Scan(&id), "carrier at "+name)
+		return id
+	}
+	inGroup := place("LOOSE-POS", &grp)
+	loose := place("LOOSE-FAR", nil)
+	if inGroup >= loose {
+		t.Fatalf("fixture: the group's carrier %d does not precede the loose one %d", inGroup, loose)
+	}
+	got, err := bins.FindEmptyOfType(sdb, "LOOSE-45x58", "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
+	testutil.MustNoErr(t, err, "FindEmptyOfType")
+	if got == nil || got.ID != loose {
+		t.Fatalf("got %+v, want the loose node's carrier %d ahead of the group's %d", got, loose, inGroup)
 	}
 }
 

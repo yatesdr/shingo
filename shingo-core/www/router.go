@@ -163,8 +163,6 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 		r.Get("/wiki/all", h.handleWikiIndex)
 		r.Get("/wiki/*", h.handleWikiPage)
 		r.Get("/inventory", h.handleInventory)
-		// The count ledger lists, on their own page beside /inventory.
-		r.Get("/inventory/count-history", h.handleInventoryCountHistory)
 		// The demand grain.
 		r.Get("/demand-episodes", h.handleDemandEpisodes)
 		// Origin-indexed forensics: one demand and every order it spawned, each
@@ -242,8 +240,6 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			r.Get("/map/points", h.apiScenePoints)
 			// The waiting-point picker's view of the same data: slim and searchable.
 			r.Get("/map/marks", h.apiSceneMarks)
-			r.Get("/nodes/lane-waiting", h.apiLaneWaiting)
-			r.Get("/nodes/lane-gate-points", h.apiLaneGatePoints)
 			r.Get("/map/edges", h.apiSceneEdges)
 			// Structure lives beside structure. Areas and reflectors are not
 			// owned by the page that first needed them.
@@ -346,13 +342,9 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 
 			// Inventory & diagnostics
 			r.Get("/inventory/loop", h.apiInventoryLoop)
-			r.Get("/inventory/anomaly-summary", h.apiInventoryAnomalySummary)
-			r.Get("/inventory/ledger-exceptions", h.apiInventoryLedgerExceptions)
 			r.Get("/nodes/kanban/levels", h.apiKanbanLevels)
 			r.Get("/sourceability/events", h.apiSourceabilityEvents)
 			r.Get("/core/health", h.apiCoreHealth)
-			r.Get("/inventory/rejected-deltas", h.apiInventoryRejectedDeltas)
-			r.Get("/inventory/invariant", h.apiInventoryInvariant)
 			r.Get("/buckets", h.apiBuckets)
 
 			// Audit: bin_uop_ledger read endpoints
@@ -398,20 +390,14 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 				// an edit box may touch (handlers_nodes.go) - the node's own
 				// name is the fleet's identity and scenesync owns it.
 				r.Post("/nodes/{id}/display-name", h.apiNodeDisplayNameSet)
-				// Kanbans: one endpoint per thing an operator edits.
-				// A single save-everything call would have to decide what an
-				// omitted field means, and both answers are wrong — one deletes
-				// a level when the form fails to populate, the other makes
-				// clearing impossible.
+				// Kanbans: /nodes/kanban/save takes every part in one save; an
+				// absent key leaves its part as stored and a list, empty
+				// included, replaces it, so a form that failed to populate a
+				// part deletes nothing and clearing stays possible. It is
+				// the one kanban write; check-types only asks.
+				r.Post("/nodes/kanban/save", h.apiKanbanSave)
 				r.Post("/nodes/kanban/check-types", h.apiKanbanCheckTypes)
-				r.Post("/nodes/kanban/settings", h.apiKanbanSettingsSet)
-				r.Post("/nodes/kanban/pools", h.apiKanbanPoolsSet)
-				r.Post("/nodes/kanban/level", h.apiKanbanLevelSet)
-				r.Post("/nodes/kanban/level/remove", h.apiKanbanLevelRemove)
-				r.Post("/nodes/kanban/sources", h.apiKanbanSourcesSet)
-				r.Post("/nodes/kanban/supports", h.apiKanbanSupportsSet)
 				r.Post("/nodes/properties/delete", h.apiNodePropertyDelete)
-				r.Post("/nodes/reparent", h.apiReparentNode)
 
 				// Test orders (Kafka path)
 				r.Get("/test-orders", h.apiTestOrdersList)
@@ -472,9 +458,10 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 				// Node groups
 				r.Post("/nodegroup/create", h.apiCreateNodeGroup)
 				r.Get("/nodegroup/layout", h.apiGetGroupLayout)
+				r.Post("/nodegroup/layout", h.apiWriteGroupLayout)
+				r.Post("/nodegroup/wait-spots", h.apiNodeGroupWaitSpots)
+				r.Post("/nodegroup/settings", h.apiNodeGroupSettings)
 				r.Post("/nodegroup/delete", h.apiDeleteNodeGroup)
-				r.Post("/nodegroup/add-lane", h.apiAddLane)
-				r.Post("/nodegroup/reorder-lane", h.apiReorderLaneSlots)
 				r.Post("/loader/create", h.apiCreateLoader)
 				r.Post("/loader/create-two-stage", h.apiCreateTwoStageLoader)
 				r.Post("/loader/update", h.apiUpdateLoader)
@@ -576,7 +563,6 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			r.Post("/bin-types/delete", h.handleBinTypeDelete)
 			r.Post("/bin-types/family-keys", h.handleBinTypeFamilyKeys)
 			r.Post("/bins/create", h.handleBinCreate)
-			r.Post("/bins/retire", h.handleBinRetire)
 		})
 	}) // end compression group (wraps all routes except SSE)
 

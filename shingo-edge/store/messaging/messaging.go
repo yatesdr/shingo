@@ -285,10 +285,12 @@ func Requeue(db *sql.DB, id int64) error {
 // rows past their own, longer one. See Core's PurgeOldOutbox for why the
 // statement splits (the cutoffs differ; it is not a performance change).
 //
-// An undelivered row of a count subject (bin_uop_delta, lineside_bucket_level)
-// is not deleted, at any age. The drainer does not dead-letter those, so one is
-// exhausted by the panic boundary or by a budget spent before that rule
-// existed, and either way it is the one record of counts Core has not received.
+// An undelivered row of the count subject (lineside_bucket_level) is not
+// deleted, at any age. The drainer does not dead-letter it, so one is exhausted
+// by the panic boundary or by a budget spent before that rule existed, and
+// either way it is the one record of a level Core has not received. The bin
+// delta was the other count subject; Edge v72 marked its unsent rows sent, and
+// nothing writes one now.
 // PIN: TestPurgeKeepsAnUndeliveredCountRow
 func PurgeOld(db *sql.DB, delivered, deadLetter time.Duration) (int64, error) {
 	// .UTC() is load-bearing: created_at and sent_at are SQLite's
@@ -310,8 +312,8 @@ func PurgeOld(db *sql.DB, delivered, deadLetter time.Duration) (int64, error) {
 		return 0, err
 	}
 	deadRes, err := tx.Exec(`DELETE FROM outbox WHERE sent_at IS NULL AND retries >= ? AND created_at < ?
-		AND msg_type NOT IN (?, ?)`,
-		MaxRetries, deadCutoff, protocol.SubjectBinUOPDelta, protocol.SubjectLinesideBucketLevel)
+		AND msg_type <> ?`,
+		MaxRetries, deadCutoff, protocol.SubjectLinesideBucketLevel)
 	if err != nil {
 		return 0, err
 	}

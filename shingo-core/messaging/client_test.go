@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"strings"
 	"sync"
@@ -361,15 +362,20 @@ func TestClient_DebugLog(t *testing.T) {
 }
 
 // TestKafkaWriterSetsRequiredAcks pins that every kafka.Writer literal in the
-// package sets RequiredAcks (writerBatchTimeout says why). It reads the source,
-// not a built writer, because Connect needs a live broker to reach the
-// construction site, and a composite literal is the shape that lost the field.
+// package sets RequiredAcks, and BatchTimeout to writerBatchTimeout, which is
+// under kafka-go's one-second default (it says why). It reads the source, not
+// a built writer, because Connect needs a live broker to reach the
+// construction site, and a composite literal is the shape that lost the
+// field. shingo-edge/messaging's guard of the same name holds its writers too.
 //
 // Scar: the writer was a struct literal that never set RequiredAcks, so it
 // published at RequireNone: WriteMessages reported success for a message the
 // broker rejected, and the outbox drainer marked the row sent.
 func TestKafkaWriterSetsRequiredAcks(t *testing.T) {
 	t.Parallel()
+	if writerBatchTimeout >= time.Second {
+		t.Errorf("writerBatchTimeout = %v, want under kafka-go's 1s default: a synchronous Publish waits it out", writerBatchTimeout)
+	}
 
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
@@ -398,19 +404,32 @@ func TestKafkaWriterSetsRequiredAcks(t *testing.T) {
 				return true
 			}
 			found++
+			set := map[string]ast.Expr{}
 			for _, elt := range lit.Elts {
-				kv, ok := elt.(*ast.KeyValueExpr)
-				if !ok {
-					continue
-				}
-				if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "RequiredAcks" {
-					return true
+				if kv, ok := elt.(*ast.KeyValueExpr); ok {
+					if key, ok := kv.Key.(*ast.Ident); ok {
+						set[key.Name] = kv.Value
+					}
 				}
 			}
-			t.Errorf("%s:%d: kafka.Writer literal does not set RequiredAcks — "+
-				"it will publish at RequireNone and the drainer will treat "+
-				"broker rejections as successful sends",
-				path, fset.Position(lit.Pos()).Line)
+			if _, ok := set["RequiredAcks"]; !ok {
+				t.Errorf("%s:%d: kafka.Writer literal does not set RequiredAcks: "+
+					"it will publish at RequireNone and the drainer will treat "+
+					"broker rejections as successful sends",
+					path, fset.Position(lit.Pos()).Line)
+			}
+			bt, hasBT := set["BatchTimeout"]
+			switch id, ok := bt.(*ast.Ident); {
+			case !hasBT:
+				t.Errorf("%s:%d: kafka.Writer literal does not set BatchTimeout: "+
+					"kafka-go's 1s default holds every synchronous Publish a second; "+
+					"set it to writerBatchTimeout",
+					path, fset.Position(lit.Pos()).Line)
+			case !ok || id.Name != "writerBatchTimeout":
+				t.Errorf("%s:%d: kafka.Writer literal sets BatchTimeout to %s, not the "+
+					"bound checked above; set it to writerBatchTimeout",
+					path, fset.Position(lit.Pos()).Line, types.ExprString(bt))
+			}
 			return true
 		})
 	}

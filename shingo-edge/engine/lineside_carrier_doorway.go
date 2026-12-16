@@ -4,8 +4,6 @@
 package engine
 
 import (
-	"fmt"
-
 	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
@@ -13,7 +11,7 @@ import (
 
 // recordLinesideCarrier is the doorway for the lineside identity, the carrier
 // standing on a node (process_node_runtime_states.lineside_payload_code): every
-// write should come through here or recordLinesideCarrierIn and name its
+// write should come through it (or its In and Undoably forms) and name its
 // source. A count never reaches it, because a count is about parts. An
 // operator's answer is recorded like any other: on a manual load no envelope
 // arrives ahead of the person. An unknown carrier clears the field, since a
@@ -40,6 +38,32 @@ func (e *Engine) recordLinesideCarrier(nodeID int64, nodeName string, carrier do
 	}
 }
 
+// recordLinesideCarrierUndoably is the doorway for a write made ahead of the
+// step it describes (a LOAD's part before the L1's confirm): it records
+// carrier and returns the write's undo (nil when nothing was written), which
+// puts back the identity it replaced unless one was written since.
+// PIN: TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote
+func (e *Engine) recordLinesideCarrierUndoably(nodeID int64, nodeName string, carrier domain.LinesideCarrier, src domain.CarrierSource) (undo func()) {
+	payload, known := carrier.Recorded()
+	was, wrote, err := processes.SwapRuntimeLinesidePayload(e.db.DB, nodeID, string(payload), known, string(src))
+	if err != nil {
+		e.logFn("lineside carrier: record node=%d (%s) source=%s: %v", nodeID, nodeName, src, err)
+		return nil
+	}
+	e.debugFn("lineside carrier: node=%d (%s) is %s (known=%v), source=%s", nodeID, nodeName, payload, known, src)
+	return func() {
+		put, err := processes.RestoreRuntimeLinesidePayload(e.db.DB, nodeID, was, wrote)
+		switch {
+		case err != nil:
+			e.logFn("lineside carrier: put back node=%d (%s) %q from %s: %v", nodeID, nodeName, was.Code, was.Source, err)
+		case put:
+			e.debugFn("lineside carrier: node=%d (%s) put back to %q from %s", nodeID, nodeName, was.Code, was.Source)
+		default:
+			e.debugFn("lineside carrier: node=%d (%s) not put back: written since", nodeID, nodeName)
+		}
+	}
+}
+
 // recordLinesideCarrierIn is the doorway on a caller's transaction, for an
 // identity write that must land with a seat write or not at all. It logs
 // nothing: the caller logs after its commit.
@@ -59,56 +83,33 @@ func (e *Engine) recordLinesideCarrierIn(ex processes.DBTX, nodeID int64, carrie
 // PIN: TestCarrierBound_ByAdjustmentIsTheClaimsPartAssumed
 func (e *Engine) recordBoundCarrier(node *processes.Node, carrier domain.LinesideCarrier, src domain.CarrierSource) {
 	if !carrier.Known() {
-		if part := e.assumedPartAt(node.ID); part != "" {
-			carrier, src = domain.AssumedCarrier(domain.LinesidePayloadCode(part)), domain.CarrierAssumed
+		if rt, err := e.db.GetProcessNodeRuntime(node.ID); err == nil {
+			carrier, src = boundCarrier(e.db.DB, rt, carrier, src)
 		}
 	}
 	e.recordLinesideCarrier(node.ID, node.CoreNodeName, carrier, src)
 }
 
-// assumedPartAt is the part a cart no source could name is assumed to be: the
-// part of the consume claim the seat's runtime points at, "" for none, a
-// loader's, or a claim naming no part.
-func (e *Engine) assumedPartAt(nodeID int64) string {
-	rt, err := e.db.GetProcessNodeRuntime(nodeID)
-	if err != nil || rt == nil || rt.ActiveClaimID == nil {
-		return ""
-	}
-	claim, err := e.db.GetStyleNodeClaim(*rt.ActiveClaimID)
-	if err != nil || claim == nil || claim.Role != protocol.ClaimRoleConsume || claim.IsLoaderNode() {
-		return ""
-	}
-	return claim.PayloadCode
+// recordBoundCarrierIn is recordBoundCarrier on the landing's transaction
+// (countDB), with rt the seat as read under countMu before it (the bind moves
+// no claim). It logs nothing: the landing logs after its commit. Caller holds
+// countMu.
+// PIN: TestCartWord_AKillBetweenAnyTwoStatementsLosesNothing
+func (e *Engine) recordBoundCarrierIn(nodeID int64, rt *processes.RuntimeState, carrier domain.LinesideCarrier, src domain.CarrierSource) error {
+	carrier, src = boundCarrier(e.countDB(), rt, carrier, src)
+	return e.recordLinesideCarrierIn(e.countDB(), nodeID, carrier, src)
 }
 
-// carrierRecordSaid says where a seat's recorded carrier came from, in the
-// words of the act that recorded it: "from the delivery", "by the operator",
-// "from Core's record of the bin", "assumed at its bind"; "" for a source no
-// person would recognise.
-func carrierRecordSaid(rt *processes.RuntimeState) string {
-	switch domain.CarrierSource(rt.LinesideSource) {
-	case domain.CarrierFromLanding, domain.CarrierFromDelivery:
-		return "from the delivery"
-	case domain.CarrierFromOperator:
-		return "by the operator"
-	case domain.CarrierFromReconcile:
-		return "from Core's record of the bin"
-	case domain.CarrierAssumed:
-		return "assumed at its bind"
+// boundCarrier is what a bind records: carrier, from src, when it knows its
+// part, else the part of the consume claim rt points at, assumed
+// (CarrierAssumed); unknown for none, a loader's, or a claim naming no part.
+func boundCarrier(ex processes.DBTX, rt *processes.RuntimeState, carrier domain.LinesideCarrier, src domain.CarrierSource) (domain.LinesideCarrier, domain.CarrierSource) {
+	if carrier.Known() || rt == nil || rt.ActiveClaimID == nil {
+		return carrier, src
 	}
-	return ""
-}
-
-// recordedAs is "recorded as P (said)": what a seat's recorded carrier is
-// recorded as, an empty one as empty, and where the record came from when said
-// names it.
-func recordedAs(rt *processes.RuntimeState, said string) string {
-	part := string(rt.LinesidePayloadCode)
-	if part == "" {
-		part = "empty"
+	claim, err := processes.GetClaim(ex, *rt.ActiveClaimID)
+	if err != nil || claim == nil || claim.Role != protocol.ClaimRoleConsume || claim.IsLoaderNode() || claim.PayloadCode == "" {
+		return carrier, src
 	}
-	if said == "" {
-		return "recorded as " + part
-	}
-	return fmt.Sprintf("recorded as %s (%s)", part, said)
+	return domain.AssumedCarrier(domain.LinesidePayloadCode(claim.PayloadCode)), domain.CarrierAssumed
 }

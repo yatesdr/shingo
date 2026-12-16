@@ -5,7 +5,6 @@ package engine
 
 import (
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -47,7 +46,7 @@ func otherPartRig(t *testing.T, onRun bool, part string, known bool, altAllowed 
 	testutil.MustNoErr(t, db.SetActiveStyle(pid, &active), "active style")
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "runtime")
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claim, binPtr(9901), 30), "the cart")
+	testutil.MustNoErr(t, seatBind(db, nodeID, &claim, binPtr(9901), 30), "the cart")
 	if known {
 		testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, part, true, "landing"), "the cart's part")
 	}
@@ -55,10 +54,13 @@ func otherPartRig(t *testing.T, onRun bool, part string, known bool, altAllowed 
 }
 
 // wantSeat fails unless the seat's cart reads count, nothing is held, and the
-// ledger has logged at the position.
+// draw rows have logged at the position (seatDrawn).
 func wantSeat(t *testing.T, eng *Engine, pid, nodeID int64, what string, count int, logged int64) {
 	t.Helper()
-	wantSeat55(t, eng, pid, nodeID, what, seat55{cart: count, logged: logged})
+	if got, want := seatDrawn(t, eng, nodeID), (seat55{cart: count, logged: logged}); got != want {
+		t.Errorf("%s: cart %d, hold %d, logged %d; want cart %d, hold %d, logged %d", what,
+			got.cart, got.hold, got.logged, want.cart, want.hold, want.logged)
+	}
 }
 
 // deltasSince is the bin deltas the sink recorded after mark.
@@ -248,39 +250,6 @@ func TestPinChangeover_ACartAssumedAtItsBindKeepsItsPart(t *testing.T) {
 			wantSeat(t, eng, pid, nodeID, "after an ALT stroke", 30, 1)
 			if d := deltasSince(eng, mark); len(d) != 0 {
 				t.Errorf("deltas %+v, want none: the cart's bind assumed MIRROR-L", d)
-			}
-		})
-	}
-}
-
-// TestPreview_TheRefusalSaysWhatTheCartIsRecordedAs: a Charge of an ALT share
-// at a cart of another part is refused with what the cart is recorded as and
-// by what, so a person knows to name the cart or land one of the part; the row
-// carries who recorded it. Before, it said only that the cart was not ALT's.
-func TestPreview_TheRefusalSaysWhatTheCartIsRecordedAs(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		source, said string
-	}{
-		{"assumed", "assumed at its bind"},
-		{"landing", "from the delivery"},
-		{"operator", "by the operator"},
-	} {
-		t.Run(tc.source, func(t *testing.T) {
-			t.Parallel()
-			eng, pid, _, alt, nodeID := otherPartRig(t, true, "", false, nil)
-			testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeLinesidePayload(nodeID, "MIRROR-L", tc.source != "assumed", tc.source),
-				"the cart's record")
-			testutil.MustNoErr(t, eng.SetProcessActiveStyle(pid, &alt), "the switch to ALT")
-			_, err := eng.db.HoldCatidDraw(pid, "1002", nodeID, "MIRROR-R", holdReasonOffPlan, 4, time.Now())
-			testutil.MustNoErr(t, err, "an ALT share held")
-			pv, err := eng.PreviewCatidHold(openHolds(t, eng, pid)[0].ID)
-			testutil.MustNoErr(t, err, "preview")
-			if want := "the cart at OP-P4 is recorded as MIRROR-L (" + tc.said + "), not ALT's part"; pv.Refusal != want {
-				t.Errorf("refusal = %q, want %q", pv.Refusal, want)
-			}
-			if len(pv.Rows) != 1 || pv.Rows[0].CarrierPart != "MIRROR-L" || pv.Rows[0].CarrierSource != tc.source || !pv.Rows[0].WrongPart {
-				t.Errorf("rows = %+v, want the MIRROR-L cart recorded by %s, the wrong part", pv.Rows, tc.source)
 			}
 		})
 	}

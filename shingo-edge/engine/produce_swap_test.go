@@ -62,7 +62,7 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	cID := claimID
-	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &cID, 50), "set runtime")
+	testutil.MustNoErr(t, seatClaimCount(db, nodeID, &cID, 50), "set runtime")
 
 	return processID, nodeID, styleID, claimID
 }
@@ -96,6 +96,10 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 	eng.points = dbPoints{db: db}
 	eng.stationService = service.NewStationService(db)
 	eng.changeoverService = service.NewChangeoverService(db)
+	// As engine.New wires them: a write that makes a seat asks the seat repair.
+	eng.stationService.SetSeatsMade(eng.askMadeSeats)
+	eng.stationService.SetPositionSeatsMade(eng.awaitClaimsReport)
+	eng.changeoverService.SetSeatsMade(eng.askMadeSeats)
 	// DeleteProcess composes its demand-episode closes on top of this one, so a
 	// fixture without it nil-panics on the delete rather than on anything the
 	// test is about.
@@ -104,11 +108,16 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 	// tells the engine, which sends the spare back.
 	eng.styleService = service.NewStyleService(db)
 	eng.styleService.OnKeepStagedSpotsCleared(eng.spotsCleared)
+	// And as engine.New wires it: a claim write makes the claims' seats.
+	eng.styleService.SetSeatDeriver(eng.deriveSeats)
 	// A default sink that does real DB writes, so tests of state-mutation
 	// verbs see post-state without each injecting its own; tests asserting on
 	// recorded calls override it with eng.SetInventoryDeltaSink.
 	eng.SetInventoryDeltaSink(&fakeDeltaSink{db: db})
 	eng.loaderStore = newLoaderStore(eng)
+	// Its group's spawns are counted before any is made, so a test can wait
+	// until what a call handed off has finished (twiceWorld.settle).
+	eng.loops.seen = newSpawnWatch()
 	return eng
 }
 
@@ -422,8 +431,8 @@ func TestReleaseStagedOrders_BothStaged(t *testing.T) {
 // StagedOrderID slot) staged and Robot A still in a status Core would refuse
 // (acknowledged), one click releases only the staged leg. Order A is skipped,
 // not flipped to in_transit (release.Releasable is false for acknowledged):
-// it holds a release intent and goes when it reaches staged (Core's
-// OrderStaged wakes its node's intents).
+// it holds a release intent, which goes on its node's first wake once it is
+// moving or staged (Core's OrderStaged is one such wake).
 //
 // Scar: the release fanned out on IsTerminal alone and moved Order A to
 // in_transit; Core refused it ("invalid_state"), Edge and Core diverged with no

@@ -524,6 +524,59 @@ func doorCases() []ruleCase {
 	}
 }
 
+func closedCases() []ruleCase {
+	list := lines("# the list",
+		"closed shingo-edge/store DB.Seat a facade writer",
+		"closed shingo-edge/store/processes Stmt the statement under it",
+		"closed shingo-core/service BinService.Arrive a method writer",
+		"closed shingo-edge/store DB.Gone deleted", // 5: not declared
+		"caller shingo-edge/store DB.Seat shingo-edge/engine/a_test.go 2",
+		"caller shingo-edge/store DB.Seat shingo-edge/engine/b_test.go 3",    // 7: it has 1
+		"caller shingo-edge/store DB.Nope shingo-edge/engine/a_test.go 1",    // 8: no such closed door
+		"caller shingo-edge/store DB.Seat shingo-edge/engine/x_test.go many") // 9: no count
+	tr := treeOf(closedList, list,
+		"shingo-core/go.mod", "module shingocore\n",
+		"shingo-edge/go.mod", "module shingoedge\n",
+		// The facade's own call of its statement is no caller.
+		"shingo-edge/store/s.go", "package store\n\nimport \"shingoedge/store/processes\"\n\nfunc (db *DB) Seat() error { return processes.Stmt() }\n",
+		"shingo-edge/store/processes/p.go", "package processes\n\nfunc Stmt() error { return nil }\n",
+		"shingo-edge/engine/a_test.go", "package engine\n\nfunc TestA(t *testing.T) { db.Seat(); db.Seat() }\n",
+		"shingo-edge/engine/b_test.go", "package engine\n\nfunc TestB(t *testing.T) { db.Seat() }\n",
+		"shingo-edge/engine/c_test.go", "package engine\n\nimport \"shingoedge/store/processes\"\n\nfunc TestC(t *testing.T) { processes.Stmt() }\n", // 5
+		"shingo-edge/engine/e.go", "package engine\n\nfunc run() { db.Seat() }\n", // 3: a product call
+		"shingo-core/service/bin.go", "package service\n\nfunc (s *BinService) Arrive() {}\n",
+		// A method door is called by a selector on a value, not by pkg.Name.
+		"shingo-core/service/bin_test.go", "package service\n\nimport \"shingocore/store/orders\"\n\nfunc TestS(t *testing.T) { orders.Arrive(); svc.Arrive() }\n")
+	hist := func(base, now string, a int) *tree {
+		calls := strings.Repeat("db.Seat(); ", a)
+		return withHist(treeOf(closedList, now,
+			"shingo-edge/go.mod", "module shingoedge\n",
+			"shingo-edge/store/s.go", "package store\n\nfunc (db *DB) Seat() error { return nil }\n",
+			"shingo-edge/engine/a_test.go", "package engine\n\nfunc TestA(t *testing.T) { "+calls+"}\n",
+			"shingo-edge/engine/d_test.go", "package engine\n\nfunc TestD(t *testing.T) { db.Seat() }\n"),
+			&memHistory{base: map[string]string{closedList: base}})
+	}
+	closedSeat := "closed shingo-edge/store DB.Seat a facade writer"
+	return []ruleCase{
+		{"closed-doors", "a product call, an unlisted caller, a count that is not exact, a gone door and a bad line fire; a facade over its statement and a pkg.Name selector do not",
+			fixed(tr), []string{closedList + ":5", closedList + ":7", closedList + ":8", closedList + ":9",
+				"shingo-edge/engine/e.go:3", "shingo-edge/engine/c_test.go:5", "shingo-core/service/bin_test.go:5"}},
+		{"closed-doors", "no list is a finding, not a pass", fixed(treeOf("shingo-edge/store/s.go", "package store\n")),
+			[]string{closedList}},
+		{"closed-doors", "a caller line new since the base, or a count above the base's, fires", fixed(hist(
+			lines(closedSeat, "caller shingo-edge/store DB.Seat shingo-edge/engine/a_test.go 2"),
+			lines(closedSeat, "caller shingo-edge/store DB.Seat shingo-edge/engine/a_test.go 3",
+				"caller shingo-edge/store DB.Seat shingo-edge/engine/d_test.go 1"), 3)),
+			[]string{closedList + ":2", closedList + ":3"}},
+		{"closed-doors", "a count lowered since the base passes", fixed(hist(
+			lines(closedSeat, "caller shingo-edge/store DB.Seat shingo-edge/engine/a_test.go 2",
+				"caller shingo-edge/store DB.Seat shingo-edge/engine/d_test.go 1"),
+			lines(closedSeat, "caller shingo-edge/store DB.Seat shingo-edge/engine/a_test.go 1",
+				"caller shingo-edge/store DB.Seat shingo-edge/engine/d_test.go 1"), 1)),
+			nil},
+	}
+}
+
 // jsTree writes path, content pairs under a temp root, as node reads them from
 // disk. Without node it skips; the rule's own missing-node failure has its
 // own test. PIN: TestJSParse_MissingNodeFails
@@ -608,7 +661,7 @@ func jsCases() []ruleCase {
 func allCases() []ruleCase {
 	var cs []ruleCase
 	for _, f := range []func() []ruleCase{busCases, commentRefCases, conflictCases, expiryCases, goroutineCases, jsCases, pathCaseCases,
-		plantCases, serialCases, sliceCases, swapCases, syntheticCases, costCases, doorCases, textFileCases, commentCases} {
+		plantCases, serialCases, sliceCases, swapCases, syntheticCases, costCases, doorCases, closedCases, textFileCases, commentCases} {
 		cs = append(cs, f()...)
 	}
 	return cs

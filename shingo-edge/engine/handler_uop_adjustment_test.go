@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -205,6 +206,28 @@ func TestHandleUOPAdjustment_ALateReleasedDoesNotClearTheCarrierLandedAgain(t *t
 					"the carrier landed again at 70, after that move", tc.stamp, rt.ActiveBinID, rt.RemainingUOPCached, bin)
 			}
 		})
+	}
+}
+
+// TestHandleUOPAdjustment_ALateReleasedSaysTheCartIsStillSeated: a Released
+// whose stay ended before the cart landed again leaves the seat as it stands
+// and says so in the refused-write line, naming the cart still seated. It used
+// to say the bin was no longer bound, which the seat it left contradicted.
+func TestHandleUOPAdjustment_ALateReleasedSaysTheCartIsStillSeated(t *testing.T) {
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	emptySeat(t, eng, "RLSAY", "PART-RLS", 100)
+	const bin = int64(8902)
+	eng.HandleBinLanded(protocol.BinLanded{BinID: bin, CoreNodeName: "RLSAY-NODE", Count: 40, Epoch: 3,
+		PayloadCode: "PART-RLS", PayloadKnown: true, PlacedSeq: 70})
+	buf := captureLog(t)
+	eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: bin, CoreNodeName: "RLSAY-NODE", Released: true,
+		PlacedSeq: 60, Actor: protocol.AuditActorUI})
+	got := buf.String()
+	want := "cart write refused: a named cart's leave at node RLSAY-NODE was for bin 8902 placed at or before 60; " +
+		"the seat holds bin 8902 epoch 3"
+	if !strings.Contains(got, want) || strings.Contains(got, "no longer bound") {
+		t.Errorf("the late Released logged %q, want a line containing %q and none saying the bin is no longer bound", got, want)
 	}
 }
 

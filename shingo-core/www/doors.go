@@ -118,6 +118,7 @@ func (d *Doors) AskDoors() []AskDoor {
 		{protocol.AskReleasePoints, d.AskReleasePoints, false},
 		{protocol.AskHeldPartials, d.AskHeldPartials, false},
 		{protocol.AskReseat, d.AskReseat, false},
+		{protocol.AskSeatRepair, d.AskSeatRepair, false},
 		{protocol.AskLoaderRetrieve, d.AskLoaderRetrieve, false},
 		{protocol.AskPartCreate, d.AskPartCreate, true},
 	}
@@ -135,15 +136,19 @@ func (d *Doors) AskBinLoad(_ string, raw json.RawMessage) asks.Result {
 }
 
 // AskBinPush answers protocol.AskBinPush: the bin hold's release. The
-// operator pushed the cart; the hold goes and the demand resolver finds the
-// bin sourceable on its next pass.
-func (d *Doors) AskBinPush(_ string, raw json.RawMessage) asks.Result {
+// operator pushed the cart; the hold goes, and its bin-update event
+// (engine.HoldUnlockedEvent) wakes the fulfillment scanner and the bins feed.
+func (d *Doors) AskBinPush(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinPushRequest) asks.Result {
 		if req.BinID == 0 {
 			return badRequest("bin_id is required")
 		}
-		if err := d.engine.BinService().PushBin(req.BinID); err != nil {
+		released, err := d.engine.BinService().PushBin(req.BinID)
+		if err != nil {
 			return refused(http.StatusInternalServerError, fmt.Sprintf("push bin %d: %v", req.BinID, err))
+		}
+		if released != nil {
+			d.engine.EventBus().Emit(engine.HoldUnlockedEvent(*released, station))
 		}
 		return accepted(protocol.BinPushResponse{Status: "ok"})
 	})
@@ -201,9 +206,14 @@ func (d *Doors) AskHeldPartials(_ string, raw json.RawMessage) asks.Result {
 }
 
 // AskReseat answers protocol.AskReseat, which has no HTTP door: Core
-// re-announces the carrier at the node to the asking station
-// (service.BinService.Reseat) and answers whether one stands there. A node
-// Core does not know is refused (AnswerNotFound), never answered as empty.
+// re-announces the carrier at the node to the asking station under a fresh
+// stamp (service.BinService.Reseat) and answers whether one stands there. A
+// node Core does not know is refused (AnswerNotFound), never answered as
+// empty; a cart the landing's rule addresses to another station, or to none,
+// is refused (AnswerRefused), so the asker, an Edge older than the seat
+// repair, leaves its seat as it is: it reads an OK with no carrier as the
+// cart gone.
+// PIN: TestDoorAsk_Reseat
 func (d *Doors) AskReseat(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.ReseatRequest) asks.Result {
 		return d.reseat(station, req)
@@ -215,14 +225,41 @@ func (d *Doors) reseat(station string, req protocol.ReseatRequest) asks.Result {
 	if req.Node == "" {
 		return badRequest("node is required")
 	}
-	landed, err := d.engine.BinService().Reseat(station, req.Node)
+	r, err := d.engine.BinService().Reseat(station, req.Node, nil)
 	switch {
 	case errors.Is(err, service.ErrReseatUnknownNode):
 		return refused(http.StatusNotFound, fmt.Sprintf("Core has no node %s", req.Node))
 	case err != nil:
 		return refused(http.StatusInternalServerError, err.Error())
+	case r.NotYours:
+		return refused(http.StatusConflict, fmt.Sprintf("the cart at %s is not this station's to bind", req.Node))
 	}
-	return accepted(protocol.ReseatAnswer{Node: req.Node, Landed: landed})
+	return accepted(protocol.ReseatAnswer{Node: req.Node, Landed: r.Landed})
+}
+
+// AskSeatRepair answers protocol.AskSeatRepair, born on the ask: Core answers
+// with the cart at the node, sending it to the asking station as a landing
+// that names what the seat saw, stamped with the placement that put it there,
+// when the landing's rule addresses it there (service.BinService.Reseat), and
+// NotYours when it addresses another station or none; the answer carries that
+// stamp too (SeatRepairAnswer.PlacedSeq). A node Core does not know is refused
+// (AnswerNotFound).
+// PIN: TestDoorAsk_SeatRepair
+func (d *Doors) AskSeatRepair(station string, raw json.RawMessage) asks.Result {
+	return askDoor(raw, errText, func(req protocol.SeatRepairRequest) asks.Result {
+		if req.Node == "" {
+			return badRequest("node is required")
+		}
+		r, err := d.engine.BinService().Reseat(station, req.Node, &req.Saw)
+		switch {
+		case errors.Is(err, service.ErrReseatUnknownNode):
+			return refused(http.StatusNotFound, fmt.Sprintf("Core has no node %s", req.Node))
+		case err != nil:
+			return refused(http.StatusInternalServerError, err.Error())
+		}
+		return accepted(protocol.SeatRepairAnswer{Node: req.Node, Saw: req.Saw, BinID: r.BinID, NotYours: r.NotYours,
+			PlacedSeq: r.PlacedSeq})
+	})
 }
 
 // AskLoaderRetrieve answers protocol.AskLoaderRetrieve: carriers asked for at a

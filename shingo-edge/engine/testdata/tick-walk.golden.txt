@@ -48,12 +48,12 @@
    pile GCP_1 SYN-PILE active drained=7
    seat GCP_1 bin=151 count=37 hold=0 holdPart=""
    seat GCP_NOCART bin=- count=0 hold=0 holdPart=""
-   ledger GCP_NOCART catid="9100" part="SYN-PILE2" no-cart qty=10 strokes=1
+   drawn GCP_NOCART part="SYN-PILE2" no_cart qty=10 strokes=1
 -- stroke 5
    bin 151 SYN-PILE -5 consume_tick epoch=0
    seat GCP_1 bin=151 count=32 hold=0 holdPart=""
    seat GCP_NOCART bin=- count=0 hold=0 holdPart=""
-   ledger GCP_NOCART catid="9100" part="SYN-PILE2" no-cart qty=15 strokes=2
+   drawn GCP_NOCART part="SYN-PILE2" no_cart qty=15 strokes=2
 
 == consume of a kit (two manifest lines)
 -- stroke 4
@@ -73,29 +73,22 @@
    seat GST_2 bin=172 count=37 hold=0 holdPart=""
    seat GST_CELL bin=173 count=38 hold=0 holdPart=""
 
-== held, off-plan, today's and a release
+== held, off-plan and today's
 -- held stroke 3
    seat GHO_1 bin=181 count=40 hold=0 holdPart=""
    seat GHO_2 bin=182 count=40 hold=0 holdPart=""
-   ledger cell catid="9001" part="" held qty=3 strokes=1
+   drawn cell part="" wrong_part plc=unplaced qty=3 strokes=1
 -- off-plan stroke 2 of B
-   bin 182 SYN-HO-B -2 consume_tick epoch=0
    seat GHO_1 bin=181 count=40 hold=0 holdPart=""
-   seat GHO_2 bin=182 count=38 hold=0 holdPart=""
-   ledger cell catid="9001" part="" held qty=3 strokes=1
-   ledger GHO_1 catid="9002" part="SYN-HO-B" off-plan qty=2 strokes=1
+   seat GHO_2 bin=182 count=40 hold=0 holdPart=""
+   drawn cell part="" wrong_part plc=unplaced qty=3 strokes=1
+   drawn GHO_1 part="SYN-HO-B" wrong_part plc=other qty=2 strokes=1
+   drawn GHO_2 part="SYN-HO-B" wrong_part plc=other qty=2 strokes=1
 -- today's stroke 1 of A
    bin 181 SYN-HO-A -1 consume_tick epoch=0
    seat GHO_1 bin=181 count=39 hold=0 holdPart=""
-   seat GHO_2 bin=182 count=38 hold=0 holdPart=""
-   ledger cell catid="9001" part="" held qty=3 strokes=1
-   ledger GHO_1 catid="9002" part="SYN-HO-B" off-plan qty=2 strokes=1
-   ledger GHO_2 catid="9003" part="SYN-HO-A" no-cart qty=1 strokes=1
--- the held draw released under A
-   bin 181 SYN-HO-A -3 consume_tick epoch=0
-   seat GHO_1 bin=181 count=36 hold=0 holdPart=""
-   seat GHO_2 bin=182 count=38 hold=0 holdPart=""
-   ledger cell catid="9001" part="" held qty=3 strokes=1
-   ledger GHO_1 catid="9002" part="SYN-HO-B" off-plan qty=2 strokes=1
-   ledger GHO_2 catid="9003" part="SYN-HO-A" no-cart qty=1 strokes=1
-   ledger GHO_2 catid="9001" part="SYN-HO-A" held qty=3 strokes=1
+   seat GHO_2 bin=182 count=40 hold=0 holdPart=""
+   drawn cell part="" wrong_part plc=unplaced qty=3 strokes=1
+   drawn GHO_1 part="SYN-HO-B" wrong_part plc=other qty=2 strokes=1
+   drawn GHO_2 part="SYN-HO-B" wrong_part plc=other qty=2 strokes=1
+   drawn GHO_2 part="SYN-HO-A" no_cart qty=1 strokes=1

@@ -67,6 +67,17 @@
 </div>
 {{end}}
 
+{{/* The counted reads' road to Core: the station log's shipper (logship.Status). */}}
+{{with .StationLog}}
+<div class="card mt-2" data-station-log>
+  <h2 style="margin:0 0 0.5rem 0;">Station log</h2>
+  <div style="font-size:0.9rem;"><span class="chip {{.Chip}}">{{.Label}}</span> {{.Says}}</div>
+  <div class="text-muted tnum" style="font-size:0.9rem;">
+    State: {{.State}} | Era: {{.Era}} | Core holds through row: {{.Applied}} | Behind: {{.Behind}}
+  </div>
+</div>
+{{end}}
+
 {{if .Recon}}
 <div class="card mt-2">
   <div class="flex flex-between mb-1">

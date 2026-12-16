@@ -3,6 +3,7 @@
 package store_test
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -256,4 +257,46 @@ func TestSaveKanban_OneTransaction(t *testing.T) {
 	if got := kanbanAudit(t, db, *k); len(got) != 0 {
 		t.Errorf("the failed save left audit rows: %v", got)
 	}
+}
+
+// TestSaveKanban_AStaleSaveWritesNothing: a save carrying the supports its saver loaded is
+// made only while they are what is stored, as a set: order and repeats aside. One made over a
+// read gone stale writes nothing, not even its parts that leave the supports alone.
+func TestSaveKanban_AStaleSaveWritesNothing(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	k := testdb.MarkedGroup(t, db, "SKS-K")
+	a, b := &nodes.Node{Name: "SKS-A", Enabled: true}, &nodes.Node{Name: "SKS-B", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(a), "a")
+	testutil.MustNoErr(t, db.CreateNode(b), "b")
+	var typ int64
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_types (code) VALUES ('SKS-T') RETURNING id`).Scan(&typ), "type")
+	one, two := 1, 2
+	testutil.MustNoErr(t, db.SaveKanban(store.KanbanChange{NodeID: *k, EnsureRow: true,
+		Levels:   []store.KanbanLevelChange{{BinTypeID: typ, Want: &one}},
+		Supports: &[]int64{a.ID, b.ID}}, "test"), "the kanban")
+	audit := kanbanAudit(t, db, *k)
+	want := func(label string, n int) {
+		t.Helper()
+		levels, err := db.ListKanbanLevels(*k)
+		testutil.MustNoErr(t, err, "levels")
+		if len(levels) != 1 || levels[0].Want != n {
+			t.Errorf("%s: levels = %+v, want one at %d", label, levels, n)
+		}
+	}
+
+	stale := store.KanbanChange{NodeID: *k, WasSupports: &[]int64{a.ID},
+		Levels: []store.KanbanLevelChange{{BinTypeID: typ, Want: &two}}}
+	if err := db.SaveKanban(stale, "test"); !errors.Is(err, store.ErrKanbanChanged) {
+		t.Fatalf("a save over a read of one of two supports: err = %v, want ErrKanbanChanged", err)
+	}
+	want("after the stale save", 1)
+	if got := kanbanAudit(t, db, *k); !reflect.DeepEqual(got, audit) {
+		t.Errorf("the stale save wrote audit rows: %v, was %v", got, audit)
+	}
+
+	fresh := stale
+	fresh.WasSupports = &[]int64{b.ID, a.ID, b.ID}
+	testutil.MustNoErr(t, db.SaveKanban(fresh, "test"), "a save over the stored set, in another order")
+	want("after the fresh save", 2)
 }

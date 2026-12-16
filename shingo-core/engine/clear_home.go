@@ -248,7 +248,10 @@ func clearPartialOn(e *Engine, spot *nodes.Node, payload string) *bins.Bin {
 
 // issueClear is step 3's one transaction: the CMS departure the zero owes
 // (if the home is a CMS boundary), the parent and the partial's move, and the
-// carrier's zero — all or nothing. Returns the carrier's new delta epoch.
+// carrier's zero — all or nothing. Returns the carrier's new delta epoch. The
+// zero declares a count, so the stations it anchors at are locked first, the
+// house order (audit.LockAnchorsTx).
+// PIN: TestDeclaration_EveryClearWaitsForTheStationBeforeItHoldsTheCart
 func (e *Engine) issueClear(job dispatch.ClearJob) (*dispatch.ClearIssue, int64, error) {
 	txns := e.buildClearDeparture(job.Empty.ID, job.Home.ID)
 	tx, err := e.db.Begin()
@@ -256,6 +259,9 @@ func (e *Engine) issueClear(job dispatch.ClearJob) (*dispatch.ClearIssue, int64,
 		return nil, 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+	if err := audit.LockAnchorsTx(tx, job.Empty.ID); err != nil {
+		return nil, 0, err
+	}
 	if len(txns) > 0 {
 		if err := cms.CreateInTx(tx, txns); err != nil {
 			return nil, 0, fmt.Errorf("book the cms departure of %s: %w", job.Empty.Label, err)

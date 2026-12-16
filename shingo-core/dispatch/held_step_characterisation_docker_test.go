@@ -150,7 +150,7 @@ func (r *htRig) lift(binID int64) {
 	tx, err := r.db.Begin()
 	testutil.MustNoErr(r.t, err, "begin lift")
 	defer func(tx *sql.Tx) { _ = tx.Rollback() }(tx)
-	_, err = r.db.LiftBinToTransitTx(tx, binID, transit.ID, "", time.Now().UTC())
+	_, err = r.db.LiftBinToTransitTx(tx, binID, transit.ID, time.Now().UTC())
 	testutil.MustNoErr(r.t, err, "lift")
 	testutil.MustNoErr(r.t, tx.Commit(), "commit lift")
 }

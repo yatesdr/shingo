@@ -21,6 +21,7 @@ package scenarios
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,19 +38,20 @@ import (
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	corepayloads "shingocore/store/payloads"
+	corestationlog "shingocore/store/stationlog"
 	coreharness "shingocore/testharness"
 
 	edgeconfig "shingoedge/config"
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
 	"shingoedge/engine/releasefake"
-	edgemessaging "shingoedge/messaging"
 	"shingoedge/plc"
 	"shingoedge/plc/simwarlink"
 	edgeservice "shingoedge/service"
 	"shingoedge/store"
 	"shingoedge/store/catalog"
 	"shingoedge/store/processes"
+	edgestationlog "shingoedge/store/stationlog"
 	edgeharness "shingoedge/testharness"
 	edgeuop "shingoedge/uop"
 )
@@ -468,8 +470,6 @@ type w6Cell struct {
 	plc      *w6WarLink
 	tickers  *w6Tickers
 	sink     *edgeuop.Mutator
-	shipper  *edgemessaging.TickShipper
-	coreIn   *protocol.Ingestor
 	nodes    [5]int64
 	run, alt int64
 	counter  int64 // the load station's counter, 0 when the cell has none
@@ -497,9 +497,6 @@ func newW6Cell(t *testing.T, o w6Opts) *w6Cell {
 		c.reorder = 10
 	}
 	c.core = startKeepStagedCore(t)
-	// Core's heartbeat maintenance makes the part-event partitions a plant
-	// Core keeps; this Core runs none, so the scenario makes today's.
-	mustNil(t, c.core.eng.DB().EnsureHeartbeatPartitions(time.Now()), "part-event partitions")
 	c.seedCore()
 
 	var (
@@ -521,12 +518,6 @@ func newW6Cell(t *testing.T, o w6Opts) *w6Cell {
 		mustNil(t, db.RecordPLCCATIDObservation(c.processID, w6PLC, fmt.Sprint(v)), "observation")
 	}
 	c.restart("boot")
-
-	c.shipper, err = edgemessaging.NewTickShipper(db, func(data []byte) error {
-		c.coreIn.HandleRaw(data)
-		return nil
-	}, w6Edge)
-	mustNil(t, err, "tick shipper")
 	c.fill()
 	// The first pass reads the counters where they stand: each seeds.
 	c.cycle(0)
@@ -684,26 +675,27 @@ func (c *w6Cell) restart(label string) {
 }
 
 // wireBus routes the Edge and Core to each other, as ksrCell does: Core's
-// order handlers, the Edge's register, its draws (bin_uop_delta), its
-// production ticks, its claims and Core's asks. Core is composed on the first
-// call and kept, as a plant's Core runs on while its Edge restarts (a cell
-// whose ksrCell composed it, counted, keeps that one): NewCore's, less the
-// redirect, every other subject (its Edge also sends demand origins, never
-// routed here) and every hook but the bins feed's (FeedHooks). Each call
-// takes a new Bus for the Edge it has now, on Core's real bins feed: a
-// restarted Edge sends its watch list and heartbeat as a booted one does.
+// order handlers, the Edge's register, its station log (Core counts from it),
+// its claims and Core's asks. Core is composed on the first call and kept, as
+// a plant's Core runs on while its Edge restarts (a cell whose ksrCell
+// composed it, counted, keeps that one): NewCore's, less the redirect, every
+// other subject (its Edge also sends demand origins, never routed here) and
+// every hook but the bins feed's (FeedHooks). Each call takes a new Bus for
+// the Edge it has now, on Core's real bins feed, and a new log shipper
+// (shipLog; settle ships it): a restarted Edge sends its watch list and
+// heartbeat as a booted one does.
 func (c *w6Cell) wireBus() {
 	t, coreDB := c.t, c.core.eng.DB()
 	if c.side == nil {
 		c.side = coreharness.NewCore(t, c.core.eng,
 			coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
 				protocol.TypeOrderReceipt, protocol.TypeOrderRelease, protocol.TypeOrderIngest,
-				protocol.SubjectEdgeRegister, protocol.SubjectBinUOPDelta, protocol.SubjectProductionTicks,
+				protocol.SubjectEdgeRegister, protocol.SubjectLogPage,
 				protocol.SubjectPlantClaims, protocol.SubjectEdgeAsk, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),
 			coreharness.HooksOnly(coreharness.FeedHooks...))
 	}
 	coreSide := c.side
-	c.coreIn = coreSide.Ingestor
+	c.ship = shipLog(t, c.edge.Engine, c.edge.DB, w6Edge)
 	c.bus = harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: c.edge.DB, EdgeIngestor: c.edge.Ingestor},
 		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
@@ -934,7 +926,8 @@ func (c *w6Cell) drawnNow() [5]int64 {
 	return d
 }
 
-// flush sends the Edge's draws to Core and lets Core apply them.
+// flush sends the Edge's pile levels and its log's rows (its draws) to Core
+// and lets Core apply them (settle ships the log).
 func (c *w6Cell) flush() {
 	c.sink.Flush()
 	c.settle()
@@ -987,116 +980,107 @@ func (c *w6Cell) swapAll(label string) {
 
 // ── the ledger ──────────────────────────────────────────────────────────────
 
-// w6Holds is the holds ledger as it stands, read from the table.
-type w6Holds struct {
-	rows                []store.CatidHold
-	open, charged, writ int64
+// w6Line is one draw no cart took, as the Edge's station log holds it (a
+// draw row): the row, its position (0 for the cell counter's whole draw, seat
+// 0), the strokes no cart took (ledger: the wrong part or an off-plan share,
+// the PLC's part other or unplaced; logged: no cart of its part), the stroke's
+// part ("" for a part no style pins), the PLC's part's place, and the CATID
+// its reading counted.
+type w6Line struct {
+	era, id        int64
+	node           int64
+	ledger, logged int64
+	part           string
+	plc            protocol.PLCPart
+	catid          string
 }
 
-func (c *w6Cell) holds() w6Holds {
+// lines is every draw no cart took in the Edge's live eras, oldest first.
+func (c *w6Cell) lines() []w6Line {
 	c.t.Helper()
-	rows, err := c.edge.DB.Query(`SELECT id FROM catid_holds WHERE process_id = ? ORDER BY id`, c.processID)
-	mustNil(c.t, err, "holds")
-	var ids []int64
+	rows, err := c.edge.DB.Query(`SELECT d.era, d.id, d.body, COALESCE(json_extract(r.body, '$.catid'), '')
+		FROM station_log d LEFT JOIN station_log r ON r.era = d.era AND r.kind = 'reading'
+		  AND r.id = json_extract(d.body, '$.reading')
+		WHERE d.era > 0 AND d.kind = 'draw'
+		  AND COALESCE(json_extract(d.body, '$.out.ledger'), 0) + COALESCE(json_extract(d.body, '$.out.logged'), 0) > 0
+		ORDER BY d.era, d.id`)
+	mustNil(c.t, err, "the draws no cart took")
+	defer rows.Close()
+	var out []w6Line
 	for rows.Next() {
-		var id int64
-		mustNil(c.t, rows.Scan(&id), "hold id")
-		ids = append(ids, id)
+		var (
+			l    w6Line
+			body string
+			d    edgestationlog.Draw
+		)
+		mustNil(c.t, rows.Scan(&l.era, &l.id, &body, &l.catid), "a draw")
+		mustNil(c.t, json.Unmarshal([]byte(body), &d), "decode a draw")
+		l.node, l.ledger, l.logged = d.Seat, int64(d.Out.Ledger), int64(d.Out.Logged)
+		l.part, l.plc = d.In.Part, d.In.PLCPart
+		out = append(out, l)
 	}
-	mustNil(c.t, rows.Close(), "holds")
-	var h w6Holds
-	for _, id := range ids {
-		r, err := c.edge.DB.GetCatidHold(id)
-		mustNil(c.t, err, "hold")
-		h.rows = append(h.rows, *r)
-		switch {
-		case r.ResolvedAt == nil:
-			h.open += r.Qty
-		case r.Resolution == "written-off":
-			h.writ += r.Qty
-		default:
-			h.charged += r.Qty
-		}
-	}
-	return h
+	mustNil(c.t, rows.Err(), "the draws no cart took")
+	return out
 }
 
-// shares is the ledger's held and off-plan rows alone: a CATID's draw Shingo
-// could not place, without the strokes logged with no cart of their part (a
-// swap's gap, a cart of another part standing there).
-func (c *w6Cell) shares() w6Holds {
+// shareLines is the lines with a share, the wrong part or off-plan (ledger),
+// without the strokes logged with no cart of their part (a swap's gap, a cart
+// of another part standing there).
+func (c *w6Cell) shareLines() []w6Line {
 	c.t.Helper()
-	all := c.holds()
-	var h w6Holds
-	for _, r := range all.rows {
-		if r.Reason == "no-cart" {
-			continue
-		}
-		h.rows = append(h.rows, r)
-		switch {
-		case r.ResolvedAt == nil:
-			h.open += r.Qty
-		case r.Resolution == "written-off":
-			h.writ += r.Qty
-		default:
-			h.charged += r.Qty
+	var out []w6Line
+	for _, l := range c.lines() {
+		if l.ledger > 0 {
+			out = append(out, l)
 		}
 	}
-	return h
+	return out
 }
 
-// loggedAt is what the ledger keeps of position i's draw, open or written
-// off: its own rows (a held or off-plan share, a stroke with no cart of its
-// part), and on the cell counter the whole-draw (node 0) rows.
-func (c *w6Cell) loggedAt(h w6Holds, i int) int64 {
+// loggedAt is what position i's draws left on no cart: its own draw rows (a
+// wrong-part or off-plan share, a stroke with no cart of its part), and on
+// the cell counter the whole draw (seat 0).
+func (c *w6Cell) loggedAt(ls []w6Line, i int) int64 {
 	var n int64
-	for _, r := range h.rows {
-		if r.ResolvedAt != nil && r.Resolution != "written-off" {
-			continue // charged or released: it is on a cart now
-		}
-		if r.ProcessNodeID == c.nodes[i] || (r.ProcessNodeID == 0 && !c.station[i]) {
-			n += r.Qty
+	for _, l := range ls {
+		if l.node == c.nodes[i] || (l.node == 0 && !c.station[i]) {
+			n += l.ledger + l.logged
 		}
 	}
 	return n
 }
 
-// w6Ledger is the run's three ledgers: the carts' draws and the ledger's logged
-// strokes, against the loads. They are read one after another, after a flush
-// (ledger), and agree as one instant's would only because nothing ticks while
-// they are read.
+// w6Ledger is the run's three ledgers: the carts' draws and the strokes the
+// draw rows left on no cart, against the loads. They are read one after
+// another, after a flush (ledger), and agree as one instant's would only
+// because nothing ticks while they are read.
 type w6Ledger struct {
 	carts, logged, loads int64
-	// holdsOpen is the open held and off-plan shares (shares); noCart the
-	// open strokes logged with no cart of their part.
-	holdsOpen, noCart int64
-	snapByStyle       map[int64]int64
-	snapByCATID       map[string]int64
-	hourly            map[int64]int64
-	core              map[int64]int64
+	// shares is the strokes the draw rows left on no cart as the wrong part or
+	// off-plan (w6Line.ledger); noCart those logged with no cart of their part.
+	shares, noCart int64
+	snapByStyle    map[int64]int64
+	snapByCATID    map[string]int64
+	hourly         map[int64]int64
+	core           map[int64]int64
 }
 
 // ledger reads the three ledgers and fails on the first disagreement with the
-// line: each cart against its own stream (cartStreams) and against the line
-// (cartsAgainstLine), then at each position carts + logged + written off =
-// loads; checkCarts is false for a position-by-position check
-// the scenario makes itself.
+// line: each cart against its rows in the log (cartRows) and against the line
+// (cartsAgainstLine), then at each position carts + logged = loads;
+// checkCarts is false for a position-by-position check the scenario makes
+// itself.
 func (c *w6Cell) ledger(label string, checkCarts bool) w6Ledger {
 	c.t.Helper()
 	c.flush()
 	c.noteCarts()
-	c.cartStreams(label)
+	c.cartRows(label)
 	st := c.plc.state()
-	h := c.holds()
+	ls := c.lines()
 	l := w6Ledger{}
-	for _, r := range h.rows {
-		switch {
-		case r.ResolvedAt != nil:
-		case r.Reason == "no-cart":
-			l.noCart += r.Qty
-		default:
-			l.holdsOpen += r.Qty
-		}
+	for _, r := range ls {
+		l.shares += r.ledger
+		l.noCart += r.logged
 	}
 	for i := range w6Pos {
 		var drawn int64
@@ -1111,9 +1095,9 @@ func (c *w6Cell) ledger(label string, checkCarts bool) w6Ledger {
 				rt.PendingUOPDelta, rt.PendingUOPPayload)
 		}
 		if checkCarts {
-			c.cartsAgainstLine(label, h, i)
+			c.cartsAgainstLine(label, ls, i)
 		}
-		logged := c.loggedAt(h, i)
+		logged := c.loggedAt(ls, i)
 		got := drawn + logged
 		want := st.Loads
 		if !c.station[i] {
@@ -1121,7 +1105,7 @@ func (c *w6Cell) ledger(label string, checkCarts bool) w6Ledger {
 		}
 		if got != want {
 			c.dump(label)
-			c.t.Fatalf("%s: %s: carts drew %d and the ledger logged %d (= %d), the line counted %d at "+
+			c.t.Fatalf("%s: %s: carts drew %d and the draw rows logged %d (= %d), the line counted %d at "+
 				"its counter (%d loads, %d in flight)\n%s", label, w6Pos[i], drawn, logged, got, want, st.Loads, st.InFlight,
 				c.cartDraws(i))
 		}
@@ -1137,18 +1121,17 @@ func (c *w6Cell) ledger(label string, checkCarts bool) w6Ledger {
 // line took from it: the strokes of its own part in its stay (share), loads at
 // the load station, counts at the cell counter. It runs before the position's
 // sum, so a draw on the wrong cart or a count applied twice names its cart. It
-// skips a position holding a logged stroke of a part no style pins (a row with
-// no part, open or written off; at the cell counter the node-0 row): share
-// gives that stroke to the standing cart, and the Edge holds it in the ledger
-// until a person charges it there. A row of a part a style pins is no cart's
-// draw at either end, so it does not stop the read.
+// skips a position holding a logged stroke of a part no style pins (a draw row
+// with no part; at the cell counter the seat-0 row): share gives that stroke
+// to the standing cart, and the Edge's draw row leaves it on no cart. A row of
+// a part a style pins is no cart's draw at either end, so it does not stop the
+// read.
 // Scar: integration-cart-check-reads-pinned-part-rows
-// PIN: TestCatid4x2_S6_MixedCell, whose 1003 strokes are held that way, fails here without the skip.
-func (c *w6Cell) cartsAgainstLine(label string, h w6Holds, i int) {
+// PIN: TestCatid4x2_S6_MixedCell, whose 1003 strokes are left on no cart that way, fails here without the skip.
+func (c *w6Cell) cartsAgainstLine(label string, ls []w6Line, i int) {
 	c.t.Helper()
-	for _, r := range h.rows {
-		open := r.ResolvedAt == nil || r.Resolution == "written-off"
-		if open && r.PayloadCode == "" && (r.ProcessNodeID == c.nodes[i] || (r.ProcessNodeID == 0 && !c.station[i])) {
+	for _, r := range ls {
+		if r.part == "" && (r.node == c.nodes[i] || (r.node == 0 && !c.station[i])) {
 			return
 		}
 	}
@@ -1165,85 +1148,74 @@ func (c *w6Cell) cartsAgainstLine(label string, h w6Holds, i int) {
 	}
 }
 
-// w6Stream is one generation of a cart's count stream as each end holds it:
-// the Edge's last seq and running net of the windows it has flushed
-// (inventory_delta_seq), and Core's cursor for the same scope
-// (inventory_delta_dedup: the last seq and the net it has applied). core is
-// false when Core holds no cursor for it.
-type w6Stream struct {
-	epoch            int64
-	edgeSeq, edgeNet int64
-	core             bool
-	coreSeq, coreNet int64
-}
-
-// streams reads every generation of a cart's stream at both ends, by
-// generation. Call after a flush: the Edge's net is what it has flushed.
-func (c *w6Cell) streams(bin int64) []w6Stream {
+// logHeads is how far each end holds the Edge's station log: the Edge's live
+// era and its last row there, and the era and row Core has applied through
+// (station_log_applied; 0 and 0 with no row). Call after a flush: settle ships
+// every row the Edge has written (the shipper's cursor moves on the send).
+func (c *w6Cell) logHeads() (edgeEra, edgeID, coreEra, coreID int64) {
 	c.t.Helper()
-	key := fmt.Sprint(bin)
-	var out []w6Stream
-	rows, err := c.edge.DB.Query(`SELECT epoch, next_seq, net FROM inventory_delta_seq
-		WHERE scope_kind = ? AND scope_key = ? ORDER BY epoch`, protocol.InvDeltaScopeBin, key)
-	mustNil(c.t, err, "the Edge's streams")
-	for rows.Next() {
-		var s w6Stream
-		mustNil(c.t, rows.Scan(&s.epoch, &s.edgeSeq, &s.edgeNet), "an Edge stream")
-		out = append(out, s)
+	mustNil(c.t, c.edge.DB.QueryRow(`SELECT COALESCE(MAX(era), 0), COALESCE(MAX(id), 0) FROM station_log
+		WHERE era = (SELECT MAX(era) FROM station_log WHERE era > 0)`).Scan(&edgeEra, &edgeID), "the Edge's log head")
+	err := c.core.eng.DB().QueryRow(`SELECT era, applied_id FROM station_log_applied WHERE station_uid = $1`,
+		w6Edge).Scan(&coreEra, &coreID)
+	if !errors.Is(err, sql.ErrNoRows) {
+		mustNil(c.t, err, "Core's applied row")
 	}
-	mustNil(c.t, rows.Err(), "the Edge's streams")
-	mustNil(c.t, rows.Close(), "the Edge's streams")
-	for i := range out {
-		var net *int64
-		err := c.core.eng.DB().QueryRow(`SELECT last_seq, applied_net FROM inventory_delta_dedup
-			WHERE station_uid = $1 AND scope_kind = $2 AND scope_key = $3 AND epoch = $4`,
-			w6Edge, protocol.InvDeltaScopeBin, key, out[i].epoch).Scan(&out[i].coreSeq, &net)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		mustNil(c.t, err, "Core's cursor")
-		out[i].core = true
-		if net != nil {
-			out[i].coreNet = *net
-		}
-	}
-	return out
+	return edgeEra, edgeID, coreEra, coreID
 }
 
-// cartStreams is the guard under the ledger: at ledger time, in every
-// generation of a cart's stream, Core has applied exactly the net the Edge
-// flushed, and the cart's count at Core is its stated count plus that net
+// draws is a cart's draws in the station log at each end: edge, the parts
+// the Edge's draw rows charged it (charged or strict, signed as the count
+// moves: a consume draw takes parts off); core, the parts Core's verdicts on
+// the Edge's rows placed on it (stationlog.CartRowsSQL's rows read from the
+// log), which Core counts the cart by.
+func (c *w6Cell) draws(bin int64) (edge, core int64) {
+	c.t.Helper()
+	mustNil(c.t, c.edge.DB.QueryRow(`SELECT COALESCE(SUM(CASE WHEN json_extract(body, '$.in.role') = ?1
+			THEN -json_extract(body, '$.out.charge') ELSE json_extract(body, '$.out.charge') END), 0)
+		FROM station_log WHERE kind = 'draw' AND era > 0 AND json_extract(body, '$.cart') = ?2
+		  AND json_extract(body, '$.out.kind') IN (?3, ?4)`, string(protocol.ClaimRoleConsume), bin,
+		string(protocol.StrokeCharged), string(protocol.StrokeStrict)).Scan(&edge), "the Edge's draws on a cart")
+	mustNil(c.t, c.core.eng.DB().QueryRow(`SELECT COALESCE(SUM(parts), 0) FROM (`+corestationlog.CartRowsSQL()+`) r
+		WHERE r.bin_id = $1 AND r.station_uid = $2 AND r.source = $3`, bin, w6Edge, corestationlog.LogSource).
+		Scan(&core), "Core's verdicts on a cart")
+	return edge, core
+}
+
+// cartRows is the guard under the ledger, at both ends of the station log:
+// Core has applied every row the Edge's log holds (logHeads); on every cart
+// Core's verdicts placed exactly the parts the Edge's draw rows charged it
+// (draws); and the cart's count at Core is its stated count plus those parts
 // (every cart here is loaded once, at w6Full: seedCore). The ledger's sum adds
 // a position's carts up, so a count applied twice to one cart shows there only
-// as a sum that is off; this names the cart. A release fenced at net 0 over
-// unflushed draws fails it on the count, as both ends' nets agree
-// (TestIntentWorker_AStoppedEngineReleasesNothing tells that run).
-func (c *w6Cell) cartStreams(label string) {
+// as a sum that is off; this names the cart.
+func (c *w6Cell) cartRows(label string) {
 	c.t.Helper()
+	if ee, ei, ce, ci := c.logHeads(); ee != ce || ei != ci {
+		c.dump(label)
+		c.t.Fatalf("%s: the Edge's log holds through row %d of era %d, Core has applied through row %d of era %d",
+			label, ei, ee, ci, ce)
+	}
 	for i := range w6Pos {
 		for _, tn := range c.tenures[i] {
-			var net int64
-			for _, s := range c.streams(tn.bin) {
-				net += s.edgeNet
-				if s.edgeSeq > 0 && (!s.core || s.coreNet != s.edgeNet) {
-					c.dump(label)
-					c.t.Fatalf("%s: cart %s at %s, generation %d: the Edge flushed a net of %d through seq %d, Core applied %d "+
-						"through seq %d (cursor held: %t)\n%s", label, tn.label, w6Pos[i], s.epoch, s.edgeNet, s.edgeSeq,
-						s.coreNet, s.coreSeq, s.core, c.cartDraws(i))
-				}
-			}
-			if applied := c.count(tn) - w6Full; applied != net {
+			edge, core := c.draws(tn.bin)
+			if edge != core {
 				c.dump(label)
-				c.t.Fatalf("%s: cart %s at %s counts %d at Core, %d from its stated %d, and its stream nets %d at the Edge: "+
-					"Core applied %d the stream does not hold\n%s", label, tn.label, w6Pos[i], c.count(tn), applied, w6Full, net,
-					applied-net, c.cartDraws(i))
+				c.t.Fatalf("%s: cart %s at %s: the Edge's log charged it %d, Core's verdicts placed %d on it\n%s",
+					label, tn.label, w6Pos[i], edge, core, c.cartDraws(i))
+			}
+			if applied := c.count(tn) - w6Full; applied != core {
+				c.dump(label)
+				c.t.Fatalf("%s: cart %s at %s counts %d at Core, %d from its stated %d, and Core's verdicts placed %d on it: "+
+					"Core applied %d the log does not hold\n%s", label, tn.label, w6Pos[i], c.count(tn), applied, w6Full, core,
+					applied-core, c.cartDraws(i))
 			}
 		}
 	}
 }
 
 // cartDraws is position i's carts for a failure: each cart's count and draw at
-// Core, what the line took from it, and its stream at both ends.
+// Core, what the line took from it, and its draws in the log at both ends.
 func (c *w6Cell) cartDraws(i int) string {
 	c.t.Helper()
 	var b strings.Builder
@@ -1257,19 +1229,27 @@ func (c *w6Cell) cartDraws(i int) string {
 		if !c.station[i] {
 			took = c.counts(tn)
 		}
-		fmt.Fprintf(&b, "\n    cart %s (bin %d, %s, %s): Core counts %d, drew %d; the line took %d (%d loads, %d counts of its part)",
-			tn.label, tn.bin, tn.part, state, count, w6Full-count, took, c.truth(tn), c.counts(tn))
-		for _, s := range c.streams(tn.bin) {
-			fmt.Fprintf(&b, "\n      generation %d: the Edge flushed net %d through seq %d; Core applied net %d through seq %d (cursor held: %t)",
-				s.epoch, s.edgeNet, s.edgeSeq, s.coreNet, s.coreSeq, s.core)
-		}
+		edge, core := c.draws(tn.bin)
+		fmt.Fprintf(&b, "\n    cart %s (bin %d, %s, %s): Core counts %d, drew %d; the line took %d (%d loads, %d counts of its part)"+
+			"; the Edge's log charged it %d, Core's verdicts placed %d",
+			tn.label, tn.bin, tn.part, state, count, w6Full-count, took, c.truth(tn), c.counts(tn), edge, core)
 	}
 	return b.String()
 }
 
+// w6CountedRows is the record's counted rows of a process (?1): the Edge's
+// log's reporting point readings that moved the count (delta > 0), as
+// stationlog.CountedSince reads them, in the live eras (above 0), not the
+// readings history; a row's id is its id in its era.
+const w6CountedRows = `FROM station_log WHERE era > 0 AND kind = 'reading'
+	AND COALESCE(json_extract(body, '$.point'), 0) <> 0 AND json_extract(body, '$.process') = ?1
+	AND json_extract(body, '$.delta') > 0`
+
 // record reads the production record three ways and checks it against the
-// PLC: counter_snapshots by CATID is what the line counted under each
-// identity; by style it agrees with hourly and with what Core received.
+// PLC: the Edge's counted rows (w6CountedRows) by CATID are what the line
+// counted under each identity; by style they agree with hourly and with what
+// Core received, its copy of the log's readings (ListCellPartEvents) as the
+// ledger's flush shipped it.
 func (c *w6Cell) record(label string, l *w6Ledger) {
 	c.t.Helper()
 	l.snapByStyle, l.snapByCATID, l.hourly, l.core = map[int64]int64{}, map[string]int64{}, map[int64]int64{}, map[int64]int64{}
@@ -1294,13 +1274,12 @@ func (c *w6Cell) record(label string, l *w6Ledger) {
 			into[id] = v
 		}
 	}
-	sums(`SELECT CAST(COALESCE(style_id, 0) AS TEXT), SUM(delta) FROM counter_snapshots WHERE process_id = ? AND delta > 0 GROUP BY style_id`,
-		style(l.snapByStyle))
-	sums(`SELECT catid, SUM(delta) FROM counter_snapshots WHERE process_id = ? AND delta > 0 GROUP BY catid`,
-		func(k string, v int64) { l.snapByCATID[k] = v })
+	sums(`SELECT CAST(COALESCE(json_extract(body, '$.style'), 0) AS TEXT), SUM(json_extract(body, '$.delta')) `+
+		w6CountedRows+` GROUP BY 1`, style(l.snapByStyle))
+	sums(`SELECT COALESCE(json_extract(body, '$.catid'), ''), SUM(json_extract(body, '$.delta')) `+w6CountedRows+
+		` GROUP BY 1`, func(k string, v int64) { l.snapByCATID[k] = v })
 	sums(`SELECT CAST(style_id AS TEXT), SUM(delta) FROM hourly_counts WHERE process_id = ? GROUP BY style_id`,
 		style(l.hourly))
-	mustNil(c.t, c.shipper.ShipPending(), "ship the production ticks")
 	events, err := c.core.eng.DB().ListCellPartEvents(w6Edge, time.Now().Add(-24*time.Hour), time.Now().Add(time.Hour))
 	mustNil(c.t, err, "Core's part events")
 	for _, e := range events {
@@ -1316,7 +1295,7 @@ func (c *w6Cell) record(label string, l *w6Ledger) {
 	}
 	for _, s := range []int64{c.run, c.alt} {
 		if l.snapByStyle[s] != l.hourly[s] || l.snapByStyle[s] != l.core[s] {
-			c.t.Fatalf("%s: style %d: counter_snapshots %d, hourly %d, Core received %d", label, s, l.snapByStyle[s],
+			c.t.Fatalf("%s: style %d: the Edge's counted rows %d, hourly %d, Core received %d", label, s, l.snapByStyle[s],
 				l.hourly[s], l.core[s])
 		}
 	}
@@ -1324,8 +1303,8 @@ func (c *w6Cell) record(label string, l *w6Ledger) {
 
 // line prints the ledger line.
 func (c *w6Cell) line(label string, l w6Ledger) {
-	c.t.Logf("LEDGER %s: carts Σ %d + logged (written off included) %d = loads Σ %d; shares open %d, no cart %d; "+
-		"record RUN %d / ALT %d; Core received %d+%d", label, l.carts, l.logged, l.loads, l.holdsOpen, l.noCart,
+	c.t.Logf("LEDGER %s: carts Σ %d + logged %d = loads Σ %d; shares %d, no cart %d; "+
+		"record RUN %d / ALT %d; Core received %d+%d", label, l.carts, l.logged, l.loads, l.shares, l.noCart,
 		l.snapByStyle[c.run], l.snapByStyle[c.alt], l.core[c.run], l.core[c.alt])
 }
 

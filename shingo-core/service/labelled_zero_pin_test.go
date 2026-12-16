@@ -16,17 +16,22 @@ import (
 // reading 0. The pool then refuses it both ways (dispatch/binsource
 // TestPin_LabelledCarrierAtZeroIsNeitherStockNorContainer) and the loader
 // refuses to load it (shingo-edge TestPin_LoaderRefusesALabelledCarrierAtZero).
-// The release at 1 carries the stream fence and keeps the generation; the
-// tick, counted before the lift, lands in it; the lift starts the next one.
+// The release at 1, at its row of the station's log, keeps the generation; the
+// tick, the stroke at the next row, counted before the lift, lands in it; the
+// lift keeps it too (bins.LiftToTransitTx ends no generation).
 func TestPin_ReleaseAtOneThenATickLeavesTheCarrierLabelledAtZero(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
 	manifest := announcingService(db)
 	binSvc := NewBinService(db, manifest)
-	deltas := NewInventoryDeltaService(db, manifest, EpochAnnounce{Topic: announceTopic, CoreStation: "core.test"})
 
-	bin := createTestBin(t, db, sd.LineNode.ID, "BIN-LZ", "PART-A", 1)
+	seat := ownedSeat(t, db, "SEAT-LZ", pinStation)
+	setApplied(t, db, pinStation, 1, 0)
+	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-LZ", "PART-A", 1)
+	_, err := binSvc.MoveByHand(placedBinAt(t, db, bin.ID), seat.ID)
+	testutil.MustNoErr(t, err, "the carrier set down at the seat")
+	landed := placementsOf(t, db, bin.ID)[0].Seq
 	order := createTestOrder(t, db, sd.StorageNode.ID)
 	claimBinForTest(t, db, bin.ID, order.ID)
 	before := binEpoch(t, db, bin.ID)
@@ -34,17 +39,17 @@ func TestPin_ReleaseAtOneThenATickLeavesTheCarrierLabelledAtZero(t *testing.T) {
 	one := 1
 	testutil.MustNoErr(t, manifest.SyncOrClearForReleasedFenced(bin.ID, order.ID, &one,
 		protocol.DispositionReleasePartial, "sim-operator",
-		&ReleaseFence{Station: pinStation, ReleaseFence: protocol.ReleaseFence{BinID: bin.ID, Epoch: before}}),
+		&ReleaseFence{Station: pinStation, Log: &LogAnchor{Station: pinStation, Era: 1, ID: 1}}),
 		"release partial 1")
 	if after := binEpoch(t, db, bin.ID); after != before {
-		t.Fatalf("release partial moved delta_epoch %d -> %d; a fenced release declares the count inside the generation", before, after)
+		t.Fatalf("release partial moved delta_epoch %d -> %d; a release at its log row declares the count inside the generation", before, after)
 	}
 
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(pinStation, consumeDelta(bin.ID, before, 1, -1)),
-		"the tick after the release, before the lift, stamped with the generation it still is")
+	// The release's row, then the tick after it, before the lift.
+	logAt(t, db, pinStation, seat, bin.ID, landed, 1, "release", "draw")
 	testutil.MustNoErr(t, binSvc.MoveToTransit(bin.ID), "MoveToTransit (the lift)")
-	if lifted := binEpoch(t, db, bin.ID); lifted != before+1 {
-		t.Errorf("the lift left delta_epoch %d -> %d, want a new generation: the lift ends it (D11 (i))", before, lifted)
+	if lifted := binEpoch(t, db, bin.ID); lifted != before {
+		t.Errorf("the lift moved delta_epoch %d -> %d; a lift ends no generation", before, lifted)
 	}
 	if _, err := binSvc.ApplyArrival(bin.ID, sd.StorageNode.ID, false, nil, order.ID); err != nil {
 		t.Fatalf("ApplyArrival at the loader: %v", err)
