@@ -549,6 +549,27 @@ export function renderModal(entry) {
             if (btn) {
                 html += actionBtn(btn.label, btn.cls, btn.enabled, btn.action, btn.why);
             }
+            // The claim tiles' order descriptions, per the settled demo: the
+            // live orders for this window, each with the Order / AMR / Final
+            // destination rows, the inbound halves first (the orders delivering
+            // here), the outbound halves second (the orders carrying the
+            // window's bin to its outbound destination). A queued order's AMR
+            // reads "not yet assigned" - Core names the robot at dispatch.
+            const liveOrders = activeOrders.filter(function(o) { return o.id; });
+            if (liveOrders.length > 0) {
+                var inbound = liveOrders.filter(function(o) { return o.delivery_node === entry.node.name; });
+                var outbound = liveOrders.filter(function(o) { return o.delivery_node !== entry.node.name; });
+                html += '<div class="os-order-desc">';
+                inbound.concat(outbound).forEach(function(o) {
+                    var half = o.delivery_node === entry.node.name
+                        ? 'INBOUND \u2014 NEW MATERIAL' : 'OUTBOUND \u2014 YOUR CURRENT BIN';
+                    html += '<div class="os-od-half">' + esc(half) + '</div>';
+                    html += '<div class="os-od-line"><span class="os-od-key">Order</span><span class="os-od-val">' + esc(String(o.id)) + '</span></div>';
+                    html += '<div class="os-od-line"><span class="os-od-key">AMR</span><span class="os-od-val">' + esc(o.robot_id || 'not yet assigned') + '</span></div>';
+                    html += '<div class="os-od-line"><span class="os-od-key">Final destination</span><span class="os-od-val">' + esc(o.delivery_node || 'the source') + '</span></div>';
+                });
+                html += '</div>';
+            }
             // SEND BACK, secondary to the card's own action: the server
             // decides the line (send_back, domain.SendBackLine) and this
             // renders it.
