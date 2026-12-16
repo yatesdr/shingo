@@ -172,7 +172,7 @@ function thrTitle(r) {
 // lower case but for Core and the Edge. The page says bin, never cart; the
 // reason codes keep the wire's spelling. A catch-up's three (late_on_bin,
 // late_on_none, left_unread) and unplaced name their parts, and counts_apart
-// the bin's other count (doubtReason); the phrase here is the rest of the cell.
+// the bin's two counts (doubtReason); the phrase here is the rest of the cell.
 const DOUBT = {
   below_zero: 'below zero',
   unconfirmed: 'not confirmed',
@@ -186,24 +186,27 @@ const DOUBT = {
   late_on_bin: 'read late put on this bin',
   late_on_none: 'read late put on no bin',
   left_unread: 'read late',
-  counts_apart: 'its last count and the parts since come to',
+  counts_apart: 'but its last count and the parts since come to',
 };
 
 // doubtReason is a doubt row's Reason cell: the reason's phrase, naming the
 // bin Core holds there when it holds another, how many parts Core placed on no
 // bin that a station charged the bin, or charged another at the spot where
 // Core held it, and how many parts a catch-up read late; where Core's two
-// counts of a bin differ, the one its last count and the parts since come to,
-// beside the one Core keeps in Reads / Pack. A bin that left inside the
-// stretch left before the catch-up read its parts, some of them made after it
-// left: "left before", never "while".
+// counts of a bin differ, the one Core keeps, then the one its last count and
+// the parts since come to. A bin that left inside the stretch left before the
+// catch-up read its parts, some of them made after it left: "left before",
+// never "while".
 function doubtReason(d) {
   const parts = num(d.parts) + (d.parts === 1 ? ' part' : ' parts');
   if (d.reason === 'another_cart' && d.core_cart_label) return 'Core holds ' + d.core_cart_label + ' here';
   if (d.reason === 'unplaced') return parts + ' not placed';
   if (d.reason === 'counts_apart') {
-    const r = countReading(d.count, ratioOf(d.payload_code));
-    return DOUBT.counts_apart + ' ' + (r.split ? num(r.big) + ' (' + r.small + ')' : num(d.count));
+    const at = (n) => {
+      const r = countReading(n, ratioOf(d.payload_code));
+      return r.split ? num(r.big) + ' (' + r.small + ')' : num(n);
+    };
+    return 'reads ' + at(d.uop) + ', ' + DOUBT.counts_apart + ' ' + at(d.count);
   }
   if (d.reason === 'late_on_bin' || d.reason === 'late_on_none') return parts + ' ' + DOUBT[d.reason];
   if (d.reason === 'left_unread') return 'left before ' + parts + (d.parts === 1 ? ' was ' : ' were ') + DOUBT.left_unread;

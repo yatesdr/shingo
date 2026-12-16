@@ -235,11 +235,11 @@ const listRows = (html) => (html.match(/<tbody>([\s\S]*)<\/tbody>/) || ['', ''])
     ]);
     ctx.view = null;
     const rows = listRows(list).map(cells);
-    check('two counts that differ: both numbers, the one Core keeps in its reads',
+    check('two counts that differ: the one Core keeps, then the other, and the one it keeps in its reads',
         JSON.stringify(rows) === JSON.stringify([
-            ['C26', 'ALN_017', 'its last count and the parts since come to 1,500', '480 / 2,000'],
-            ['C27', 'SMN_034', 'its last count and the parts since come to -2', '0 / —'],
-            ['C28', 'ALN_018', 'its last count and the parts since come to 50 (404 parts)', '50 / 100 400 / 800 parts']]),
+            ['C26', 'ALN_017', 'reads 480, but its last count and the parts since come to 1,500', '480 / 2,000'],
+            ['C27', 'SMN_034', 'reads 0, but its last count and the parts since come to -2', '0 / —'],
+            ['C28', 'ALN_018', 'reads 50 (400 parts), but its last count and the parts since come to 50 (404 parts)', '50 / 100 400 / 800 parts']]),
         JSON.stringify(rows));
     check('two counts that differ: each row links to its bin, the chip counts the rows',
         listRows(list).every((tr, i) => tr.includes('href="/bins?open=' + (26 + i) + '"'))

@@ -227,7 +227,7 @@ from there, so a stroke after the row counts once whether the page or the count 
 bin released empty too: its 0 stands at the RELEASE's row and the strokes made before the robot took it put it below
 zero. Opening /inventory folds every bin Core holds but the retired (`stationlog.FoldBins`, in one snapshot with the
 stored counts, so a page part-way through is read whole or not at all) and its doubtful list names each whose two
-counts differ, with both: "its last count and the parts since come to 500", and the stored count in Reads / Pack. It
+counts differ, with both: "reads 480, but its last count and the parts since come to 500", the stored count first. It
 corrects neither. The line leaves at the bin's next count, clear, load or release. A bin with no declared count has no
 fold to compare.
 
