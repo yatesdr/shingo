@@ -7607,3 +7607,12 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### STALE — `TestBinsPage_CountShownOnEveryBinThatHasOne`
+- test: `TestBinsPage_CountShownOnEveryBinThatHasOne` · pkg `shingocore/www` · run `-run '^TestBinsPage_CountShownOnEveryBinThatHasOne$'` · `shingo-core/www/handlers_bins_carried_docker_test.go:262` @ `60aa0b56` · tags `docker`
+- code: STALE (inverted and renamed `TestBinsPage_OnlyABinWithAPartShowsACount`, same file and fixture; the owner's ruling of 2026-12-15: "The Bins page shows a dash, not a count, for a bin with no part, as it does for the other empty bins.")
+- assertion map: "a payload-less bin at -3 shows -3" → it shows the dash, sorts as 0 with the other empty bins, and its stored count is still -3; a loaded bin's count and an empty bin's dash are kept; a bin with a part at -4 shows -4 is added. The JavaScript twin's case in `bins.row.test.js` is inverted with it
+- mutation: none run · rewritten red against the page before the change: `handlers_bins_carried_docker_test.go:212: no UoP cell sorted by 0 in row`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

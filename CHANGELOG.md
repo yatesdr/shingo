@@ -55,7 +55,7 @@ While the Edge is down (about a minute and a half from step 4 to `shipping` in t
 **Restoring one Edge from a backup** (the swaps made since the backup are stranded): load the saved Edge database and start the Edge; in Core, cancel that station's open orders; count the bins at that station's spots.
 
 - Core counts every cart from the Edge's log (Edge v72); bin counts and ticks stop
-- A bin released empty reads below zero on the Bins page by the strokes made before the robot took it, whether the strokes or the RELEASE reached Core first; it read 0 where the strokes came first
+- The Bins page shows a dash, not a count, for every bin with no part; a bin released empty showed the strokes made before the robot took it, as a count below zero. The count Core keeps for it is not changed
 - A stroke's time on a bin's timeline is closer to the stroke, by up to 5 s
 - A cart with no count declared at Core gets no count correction from it: its position keeps its own count until a person counts the cart. Core v213 declares every cart's count at the upgrade, and every bin made since starts declared at 0 when it is created, so Core puts the Edge right for a new bin too
 - In poll mode (the sims, or a site set to `mode: poll`), a WarLink outage now stops counting as in stream mode: the PLC shows Disconnected and each counter unreadable on the station health strip, and the first read after it is a catch-up

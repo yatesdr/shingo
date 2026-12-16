@@ -576,7 +576,7 @@ async function renderActions(data) {
   html += '<div class="action-group"><h4>Record Count</h4>';
   html += '<div class="inline-form">';
   var countRatio = uopRatio(data.template_manifest);
-  html += '<div class="form-group"><label>' + escapeHtml(countBoxLabel(countRatio, 'Actual UoP')) + '</label><input type="number" id="bd-count-uop" min="0" style="width:80px" value="' + b.uop_remaining + '"' +
+  html += '<div class="form-group"><label>' + escapeHtml(countBoxLabel(countRatio, 'Actual UoP')) + '</label><input type="number" id="bd-count-uop" min="0" style="width:80px" value="' + (b.payload_code ? b.uop_remaining : 0) + '"' +
     ' data-pack="' + (b.uop_capacity || 0) + '" data-ratio="' + countRatio + '" data-action-input="showCountNote">' +
     '<small id="bd-count-note" class="text-muted" style="display:block" hidden></small></div>';
   html += '<div class="form-group"><label>Counter</label><input type="text" id="bd-count-actor" placeholder="Name" style="width:150px"></div>';
