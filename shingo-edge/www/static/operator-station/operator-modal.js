@@ -326,7 +326,10 @@ export function renderModal(entry) {
             } else if (inTransit) {
                 html += '<div style="background:#2a2a1a;border:1px solid #5a5a2a;border-radius:6px;padding:10px;margin-bottom:10px;display:flex;align-items:center;gap:8px">';
                 html += '<span style="font-size:14px;font-weight:700;color:#ff6">[IN TRANSIT]</span>';
-                html += '<span style="color:#ff6;font-weight:600">Robot in transit</span>';
+                html += '<span style="color:#ff6;font-weight:600">' + esc((inTransit.payload_code || 'the bin')
+                    + ' from ' + (inTransit.source_node || 'the source')
+                    + ' — ' + (inTransit.robot_id || 'robot pending')
+                    + (inTransit.eta ? ', ' + formatETA(inTransit.eta).text : '')) + '</span>';
                 html += '</div>';
             } else if (acknowledged) {
                 html += '<div style="background:#1a2a4a;border:1px solid #3a5a8a;border-radius:6px;padding:10px;margin-bottom:10px;display:flex;align-items:center;gap:8px">';
@@ -344,6 +347,34 @@ export function renderModal(entry) {
                 causes.forEach(function(c) {
                     html += '<div style="color:#999;font-size:12px;margin-bottom:10px;padding-left:8px;border-left:2px solid #444">' + esc(c) + '</div>';
                 });
+            }
+
+            // The order descriptions, per the settled demo: one block per
+            // live order, the inbound half first (the order delivering here),
+            // the outbound half second (the order carrying the window's bin
+            // away), each with the Order / AMR / Final destination rows and
+            // the carrying line naming the bin's state on its way out.
+            var liveOrders = activeOrders.filter(function(o) { return o.id; });
+            if (liveOrders.length > 0) {
+                var inbound = liveOrders.filter(function(o) { return o.delivery_node === entry.node.name; });
+                var outbound = liveOrders.filter(function(o) { return o.delivery_node !== entry.node.name; });
+                html += '<div class="os-order-desc">';
+                inbound.concat(outbound).forEach(function(o) {
+                    var half = o.delivery_node === entry.node.name
+                        ? 'INBOUND — NEW MATERIAL' : 'OUTBOUND — YOUR CURRENT BIN';
+                    html += '<div class="os-od-half">' + esc(half) + '</div>';
+                    html += '<div class="os-od-line"><span class="os-od-key">Order</span><span class="os-od-val">' + esc(String(o.id)) + '</span></div>';
+                    html += '<div class="os-od-line"><span class="os-od-key">AMR</span><span class="os-od-val">' + esc(o.robot_id || 'not yet assigned') + '</span></div>';
+                    html += '<div class="os-od-line"><span class="os-od-key">Final destination</span><span class="os-od-val">' + esc(o.delivery_node || 'the source') + '</span></div>';
+                    if (o.delivery_node !== entry.node.name) {
+                        var rem = (entry.runtime && entry.runtime.remaining_uop_cached != null) ? entry.runtime.remaining_uop_cached : null;
+                        var carrying = rem != null && rem > 0
+                            ? 'your current bin — ' + rem + ' parts · goes back as a partial'
+                            : 'your current bin — empty · goes back as an empty';
+                        html += '<div class="os-od-line"><span class="os-od-key">Carrying</span><span class="os-od-val">' + esc(carrying) + '</span></div>';
+                    }
+                });
+                html += '</div>';
             }
 
             // The node's own empty-out names no part, so it is matched by

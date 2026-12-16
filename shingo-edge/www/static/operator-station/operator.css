@@ -656,6 +656,11 @@ body {
     text-align: right;
 }
 
+.modal--touch .os-order-desc { margin-top: 14px; border-top: 1px solid var(--os-border); padding-top: 12px; }
+.modal--touch .os-od-half { font-size: 12px; font-weight: 700; letter-spacing: 1px; margin: 10px 0 4px; color: var(--os-text-muted); }
+.modal--touch .os-od-line { display: flex; gap: 8px; padding: 3px 0; font-size: 15px; }
+.modal--touch .os-od-key { min-width: 110px; color: var(--os-text-muted); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; font-weight: 700; padding-top: 2px; }
+.modal--touch .os-od-val { color: var(--os-text); font-weight: 600; }
 .modal--touch .modal-status {
     font-size: 14px;
     color: var(--os-text-muted);
