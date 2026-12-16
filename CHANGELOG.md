@@ -16,6 +16,10 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+Deploy: no migration. Core only; the Edges are unchanged and need no install.
+
+- One nonsense localization reading from a robot no longer takes Core down: a confidence outside 0 to 1 is refused and logged with the robot's name, one already stored is skipped, and a failure in the nightly confidence roll-up is a line in the log instead of a crash that repeats on every restart
+
 ## v0.23.2 — 2026-12-15
 
 Deploy: no migration. Core only; the Edge is unchanged.

@@ -36,18 +36,19 @@ type Hist [HistLen]int32
 //
 // The sentinel test is NoEstimate's, not a separate threshold: `<= 0` catches
 // the negative zero the wire actually sends, and re-deriving that rule here is
-// how the two drift apart.
+// how the two drift apart. NaN is no estimate either.
+//
+// The top of the range is settled before the conversion to int, not after: a
+// float too large for an int converts to a negative one.
+// PIN: TestHist_AddNeverIndexesOutOfRange
 func (h *Hist) Add(conf float64) {
-	if conf <= 0 {
+	if conf <= 0 || math.IsNaN(conf) {
 		h[0]++
 		return
 	}
-	j := int(conf / HistBinWidth)
-	if j >= HistBins {
-		// 1.0 exactly, or anything above it the vendor ever sends, belongs in
-		// the top bin rather than off the end.
-		j = HistBins - 1
-	}
+	// 1.0 exactly, and anything above it, belongs in the top bin. The min on
+	// the quotient is for a figure just under 1 whose division rounds up to it.
+	j := min(int(min(conf, 1)/HistBinWidth), HistBins-1)
 	h[1+j]++
 }
 

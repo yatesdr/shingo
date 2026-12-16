@@ -34,6 +34,9 @@ type robotConfidenceSampler struct {
 	last     map[string]robotconfidence.LastStored
 	orders   map[string]int64
 	ordersAt time.Time
+	// invalid is the robots whose last poll carried a figure that is not a
+	// confidence, so the log gets one line per run of them, not one per poll.
+	invalid map[string]bool
 }
 
 // alarmCodes flattens the robot's active alarms to their codes for the
@@ -66,7 +69,10 @@ func (e *Engine) sampleRobotConfidence(robots []fleet.RobotStatus, now time.Time
 		return
 	}
 	if e.confidence == nil {
-		e.confidence = &robotConfidenceSampler{last: map[string]robotconfidence.LastStored{}}
+		e.confidence = &robotConfidenceSampler{
+			last:    map[string]robotconfidence.LastStored{},
+			invalid: map[string]bool{},
+		}
 	}
 	s := e.confidence
 
@@ -90,7 +96,7 @@ func (e *Engine) sampleRobotConfidence(robots []fleet.RobotStatus, now time.Time
 		if v, ok := s.last[r.VehicleID]; ok {
 			last = &v
 		}
-		keep, _ := rule.Decide(robotconfidence.Observation{
+		keep, reason := rule.Decide(robotconfidence.Observation{
 			Connected:   r.Connected,
 			RelocStatus: r.RelocStatus,
 			Confidence:  r.Confidence,
@@ -98,6 +104,12 @@ func (e *Engine) sampleRobotConfidence(robots []fleet.RobotStatus, now time.Time
 			Y:           r.Y,
 			OnTask:      r.Busy,
 		}, last, now)
+		invalid := reason == robotconfidence.ReasonInvalid
+		if invalid && !s.invalid[r.VehicleID] {
+			e.logFn("engine: robot confidence: %s reported %g, not a figure from 0 to 1; reading not stored",
+				r.VehicleID, r.Confidence)
+		}
+		s.invalid[r.VehicleID] = invalid
 		if !keep {
 			continue
 		}

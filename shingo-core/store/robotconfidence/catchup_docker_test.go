@@ -3,10 +3,14 @@
 package robotconfidence_test
 
 import (
+	"database/sql"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
 	"shingo/protocol/testutil"
+	"shingocore/store"
 	"shingocore/store/robotconfidence"
 )
 
@@ -220,5 +224,81 @@ func TestCatchUp_RefillsAggregatesAddedAfterAnEarlierRollUp(t *testing.T) {
 		`SELECT count(*) FROM lane_confidence_daily WHERE day=$1`, yesterday).Scan(&rows), "count")
 	if rows != 1 {
 		t.Errorf("lane rows after the backfill pass = %d, want 1 — a table added after the fact never fills", rows)
+	}
+}
+
+// TestCatchUp_SkipsAStoredInvalidReading: a row stored before the write rule
+// refused invalid figures costs the day that one reading, in the day's
+// statistics and in the baseline, and nothing else.
+func TestCatchUp_SkipsAStoredInvalidReading(t *testing.T) {
+	t.Parallel()
+	db := openWithWindow(t)
+	addSegment(t, db, "area-a", "SEG", 0, 0, 10, 0)
+
+	yesterday := testDay.AddDate(0, 0, -1)
+	insert(t, db,
+		sample("AMR-01", yesterday.Add(9*time.Hour), 0.90, 5, 0, 1),
+		sample("AMR-01", yesterday.Add(10*time.Hour), math.Float64frombits(0x745f656369766564), 5, 0, 1),
+		sample("AMR-02", yesterday.Add(11*time.Hour), 0.90, 6, 0, 1),
+	)
+
+	results, err := robotconfidence.CatchUp(db.DB, testDay, 14, rollUpCfg())
+	testutil.MustNoErr(t, err, "catch up")
+	if len(results) != 1 || results[0].SamplesRead != 2 {
+		t.Fatalf("results = %v, want one day of 2 samples", results)
+	}
+
+	var n int
+	var mean float64
+	testutil.MustNoErr(t, db.QueryRow(
+		`SELECT samples, mean_good FROM lane_confidence_daily WHERE day=$1 AND lane=$2`,
+		yesterday, laneOf("SEG")).Scan(&n, &mean), "read lane row")
+	if n != 2 || math.Abs(mean-0.90) > 1e-9 {
+		t.Errorf("lane row = %d samples, mean %g; want 2 samples, mean 0.9", n, mean)
+	}
+}
+
+// panicOnDay is a version resolver that panics for one day and resolves the
+// rest, standing in for any roll-up defect a day's data can trigger.
+type panicOnDay struct {
+	store.LaneVersionResolver
+	day time.Time
+}
+
+func (p panicOnDay) Load(db *sql.DB, from, to time.Time) (robotconfidence.VersionLookup, error) {
+	if from.Equal(p.day) {
+		panic("resolver broke on this day")
+	}
+	return p.LaneVersionResolver.Load(db, from, to)
+}
+
+// TestCatchUp_APanicOnOneDayIsThatDaysError: CatchUp runs on a goroutine with
+// nothing above it, so a panic that escapes it ends Core. It comes back as the
+// day's error, the later day is still rolled up, and the failed day stays
+// pending.
+func TestCatchUp_APanicOnOneDayIsThatDaysError(t *testing.T) {
+	t.Parallel()
+	db := openWithWindow(t)
+	addSegment(t, db, "area-a", "SEG", 0, 0, 10, 0)
+
+	bad, good := testDay.AddDate(0, 0, -2), testDay.AddDate(0, 0, -1)
+	for _, day := range []time.Time{bad, good} {
+		insert(t, db, sample("AMR-01", day.Add(9*time.Hour), 0.90, 5, 0, 1))
+	}
+
+	cfg := rollUpCfg()
+	cfg.Versions = panicOnDay{day: bad}
+	results, err := robotconfidence.CatchUp(db.DB, testDay, 14, cfg)
+	if err == nil || !strings.Contains(err.Error(), "resolver broke on this day") {
+		t.Errorf("err = %v, want the panic's text", err)
+	}
+	if len(results) != 1 || !results[0].Day.Equal(good) {
+		t.Errorf("results = %v, want only %s", results, good.Format("2006-01-02"))
+	}
+
+	pending, err := robotconfidence.PendingDays(db.DB, testDay, 14)
+	testutil.MustNoErr(t, err, "pending days")
+	if len(pending) != 1 || !pending[0].Equal(bad) {
+		t.Errorf("pending = %v, want only %s", pending, bad.Format("2006-01-02"))
 	}
 }
