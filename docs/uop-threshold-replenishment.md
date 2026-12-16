@@ -279,9 +279,10 @@ A parked A/B side is evaluated on the same terms as every other node.
 
 Between physical pickup of the old bin at the cell and delivery of the new one, no bin is bound: the pickup clears
 `active_bin_id` and zeroes `remaining_uop_cached` (`processes.LeaveSeat`), and the new bin's count arrives on its
-`OrderDelivered` envelope. The bin portion of each tick during the gap accumulates in `pending_uop_delta` and
-replays onto the next bin of the part when it binds. A level sweep in the gap reads the zeroed count; what keeps it
-from asking is the node dedup (step 4 above), while a live order of the node is bringing the replacement.
+`OrderDelivered` envelope. The Edge logs each stroke of the gap with no bin. At a consume position Core charges it to
+the bin that left, which may go below zero, for at most one pack (`docs/uop-architecture.md`, "The gap"); nothing is
+held for the next bin. A level sweep in the gap reads the zeroed count; what keeps it from asking is the node dedup
+(step 4 above), while a live order of the node is bringing the replacement.
 
 ### Core's piles are a mirror
 

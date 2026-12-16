@@ -185,7 +185,7 @@ stands on none. The rows, in order, the first match ending it:
 | 0 | the seat has no told stamp | stands, not judged |
 | 1 | t is above every placement Core holds at the node and above Core's lowest stamp: Core's record there is older than what it told the seat (a restored Core lost the stamps its catch-up moved past) | stands, on the Edge's word |
 | 2 | D is a catch-up that charged a cart, or was no cart with an arrival in U; and a cart word moved the told stamp since the stop (or the Edge kept no told stamp before the stop), or U is not empty | a catch-up: charged to the one cart that arrived in its stretch (the placements stamped above the told stamp before the stop, before D or in U, less the upgrade's row) when that cart carries D's part, a robot landed it (`helpers.RobotLanded`: `bin_placements.source` `arrival`, `observed` or `completion_repair`; a cart made at the seat, or set there by a person or by `BinService.Move`, keeps its count) and it did not leave again in the stretch, the rest: L less what the split took ("The split" below); otherwise unplaced, flagged, keeping the rest as its parts |
-| 3 | U is empty and E = C | stands (a catch-up less what its split took, "The split" below) |
+| 3 | U is empty and E = C | stands (a catch-up less what its split took, "The split" below); at a consume seat a bin left, charged to that bin ("The gap" below) |
 | 4 | U is empty and E differs from C | the seat is corrected to C; D is flagged if it charged a cart or was no cart, stands otherwise |
 | 5 | U is one arrival, of a cart carrying D's part; E and C are none; D was no cart | charged to the arriving cart |
 | 6 | D charged no cart | stands |
@@ -197,6 +197,23 @@ whatever its word (a pickup, a retire, or the seat repair's `repair` when it hea
 "Core not heard" row lies in the log between the lift's applied row and it; otherwise it is flagged
 (`TestWait_ALiftTheSeatRepairHealedStandsOnItsStamp`). A wait that outlasts `stationlog.WaitAcks` heartbeat acks, or meets the seat's deletion, ends
 flagged, "no cart word followed".
+
+**The gap** (`stationlog.chargeGap`). The strokes a consume line makes after its bin's pickup and before the next bin's
+set-down are parts of the bin that left: the operator had them at hand when it went. Such a draw is row 3 with no cart
+on either side, and it is charged to the bin whose stay at the seat ended last, below zero if need be, in that stay, so
+the bin's RELEASE comes before it whichever reaches Core first (`TestGap_StrokesAfterThePickupChargeTheBinThatLeft`).
+Charging stops, and the strokes go on no bin, once (`TestGap_ChargingStops`, `TestGap_OnePackIsTheMost`):
+
+- the next bin is set down there: the table's other rows decide from then on;
+- the bin that left is set down at a claimed position, or a count is declared for it: a load, a clear, or a person's
+  count. Its own RELEASE is not one, however late;
+- the gap has charged one pack of the part. The stroke that reaches the pack is split.
+
+None is charged to a retired bin, for a part the bin did not hold, for a part with no pack, or at a produce position
+(`TestGap_WhatStaysOnNoBin`). A catch-up counts as a gap's when its whole stretch was in it; one whose stop began with
+the bin at the seat is the split's. The bin's row is locked first, so a set-down at another station beside the page is
+waited for, and that station is told the count the bin then keeps (`TestGap_ASetDownCommittingBesideThePageStopsIt`).
+/inventory's Parts with no bin counts only what no bin was charged (`stationlog.NoCartSince`).
 
 **The fold** (`stationlog.Fold`) is a cart's count from its parts: the latest count declared for it plus the parts of
 every standing or charged-to verdict after it. Each declaration op (`audit.DeclarationOps`) records its count in

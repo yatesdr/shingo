@@ -18,7 +18,8 @@ type Seat struct {
 // logged there with no cart (the draw's cart none) since Core's last cart word
 // at the node: draws whose told stamp is at or above the latest placement's
 // stamp there (every draw with a told stamp when Core holds none at the node).
-// A catch-up's parts are its verdict's, the rest of its lump (judgeOne). A
+// A catch-up's parts are its verdict's, the rest of its lump (judgeOne). The
+// parts a draw charged the cart that left (chargeGap) are not among them. A
 // node whose latest placement set a cart down holds a cart and reads nothing.
 // A draw with no told stamp is a seat no cart word ever reached, and is not
 // read. Nodes with no such parts are absent. One statement.
@@ -57,7 +58,8 @@ func NoCartSince(q querier, seats []Seat) (map[string]int, error) {
 			         WHERE p.to_node_id = s.node_id OR p.from_node_id = s.node_id
 			         ORDER BY p.seq DESC LIMIT 1) w ON true
 			 WHERE NOT COALESCE(w.arrived, false))
-		SELECT w.node, COALESCE(sum(CASE WHEN COALESCE(d.body->>'catch_up', '') <> '' THEN abs(v.parts)
+		SELECT w.node, COALESCE(sum(CASE WHEN v.cart IS NOT NULL THEN (d.body->'in'->>'parts')::bigint - abs(v.parts)
+		                                 WHEN COALESCE(d.body->>'catch_up', '') <> '' THEN abs(v.parts)
 		                                 ELSE (d.body->'in'->>'parts')::bigint END), 0)
 		  FROM word w
 		  JOIN station_log_verdicts v ON v.station_uid = w.station_uid AND (v.era, v.id) > (w.lo_era, w.lo_id)

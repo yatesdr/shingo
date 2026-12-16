@@ -55,3 +55,6 @@ func WholeFoldForTest(q querier, carts []int64) (map[int64]Folded, error) {
 	}
 	return out, rows.Err()
 }
+
+// OwnReleasePrefix is ownReleasePrefix.
+const OwnReleasePrefix = ownReleasePrefix

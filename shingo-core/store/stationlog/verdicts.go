@@ -99,7 +99,8 @@ type rowVerdict struct {
 //     (arrivalCharge's fold); a row-4 row: 2 more (its seat correction,
 //     helpers.WriteSeatCorrectionTx), 1 where that writes nothing; a
 //     catch-up carrying its seat's cart and count before its stop: 1 more
-//     (splitOf), and 1 more where record writes what its split took;
+//     (splitOf), and 1 more where record writes what its split took; a consume
+//     draw on no cart at a seat a cart left: 2 more (chargeGap);
 //   - every page: 1 for the waiting draws, then 1 per waiting draw and 1 more
 //     where it settles (settleWaits);
 //   - per cart re-placed (recountCarts: once for the page's rows, once for the
@@ -296,10 +297,11 @@ func judgeDraws(tx *sql.Tx, station string, era, last int64, draws []pendingDraw
 // charged what the count rule charges it of the rest (arrivalCharge); the
 // seat's cart a release in the stretch left (split.onSeat) the rest up to the
 // Edge's charge, noted in recount; on that cart a person cleared, parts left
-// over flag the draw at RowCatchUp. A catch-up's verdict that moves no cart
+// over flag the draw at RowCatchUp. A draw made in a gap is charged to the cart
+// that left (chargeGap). A catch-up's verdict that moves no cart
 // keeps the rest as its parts. What the end took off is recorded once, on
 // every verdict (record; nil records nothing). One statement for the split,
-// two for an arrival's fold, one for the record.
+// two for a gap, two for an arrival's fold, one for the record.
 // PIN: TestCatchUp_TheOldBinsEndIsRecordedOnceOnEveryArm
 func judgeOne(tx *sql.Tx, station string, era int64, d pendingDraw, floor int64, ps []NodePlacement,
 	recount map[int64]string, record AbsorptionRecorder) (rowVerdict, error) {
@@ -311,6 +313,16 @@ func judgeOne(tx *sql.Tx, station string, era int64, d pendingDraw, floor int64,
 	}
 	rest := d.in.Parts - sp.absorbed
 	v := whoseParts(f)
+	sign := signOf(d.role)
+	gv, n, err := chargeGap(tx, station, d, f, v)
+	if err != nil {
+		return rowVerdict{}, err
+	}
+	if n > 0 {
+		j := place(d, gv)
+		j.parts = sign * int64(n)
+		return j, nil
+	}
 	onSeat := sp.onSeat(d, v)
 	if onSeat && sp.cleared && rest > 0 {
 		v = Verdict{Row: RowCatchUp, Flagged: true, CatchUp: true}
@@ -318,7 +330,6 @@ func judgeOne(tx *sql.Tx, station string, era int64, d pendingDraw, floor int64,
 	j := place(d, v)
 	took := Absorption{Station: station, Era: era, ID: d.id, Node: d.node, Bin: sp.bin, Parts: sp.absorbed,
 		Release: sp.release, Rest: rest}
-	sign := signOf(d.role)
 	effect, charged := effectOf(d.out)
 	switch {
 	case v.ChargeTo != 0 && d.kind == KindDraw:
@@ -351,7 +362,8 @@ func judgeOne(tx *sql.Tx, station string, era int64, d pendingDraw, floor int64,
 // seatCorrection keeps row 4's correction of the seat to Core's cart, one
 // per disagreement (helpers.WriteSeatCorrectionTx), and notes the cart a
 // re-placed row moved parts to or off (the arriving cart rows 2 and 5 charge;
-// the Edge's cart of a flagged row that charged one) in recount, by its node.
+// the cart that left a gap's draw charges, which recountCarts finds gone; the
+// Edge's cart of a flagged row that charged one) in recount, by its node.
 func seatCorrection(tx *sql.Tx, station string, era int64, d pendingDraw, j rowVerdict,
 	recount map[int64]string, states *pageStates) error {
 	if to := j.v.CorrectTo; to != nil && d.node != "" {
@@ -496,6 +508,8 @@ func place(d pendingDraw, v Verdict) rowVerdict {
 		j.ruleAgrees = &agrees
 	}
 	switch {
+	case v.Row == 3 && v.ChargeTo != 0:
+		j.reason = "made after the bin's pickup, before the next bin was set down"
 	case v.Row == RowFirstSinceClose:
 		j.reason = "the first count of its counter after the station's era closed"
 	case v.CatchUp && v.ChargeTo != 0:

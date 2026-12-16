@@ -104,13 +104,29 @@
   },
   {
     "keys": [
-      "core/*/bin/10[1-3]/count",
+      "core/*/bin/10[12]/count",
       "core/*/bin/10[6-7]/count",
       "core/*/bin/11[12]/count",
       "core/*/bin/20[1-3]/count"
     ],
     "class": "same",
     "change": "None: these carts' draws are charged as today (M6 rows 3 and 6). CART-106's outage strokes are dropped today and unplaced tomorrow, and neither moves the cart (M7). CART-111 reads the person's counts on both sides: 25 at counted (30 counted at the count door at 06:10, then five strokes) and 22 at released (22 typed at the Material page's RELEASE); CART-203 reads its seat's own 20 at released (the RELEASE with none typed). A restore (CS40, a named gap: not in this script) would reach every count here through the fold (stationlog.Fold on CountsSQL) and the cutover (cutoverAt)."
+  },
+  {
+    "keys": ["core/*/bin/103/count"],
+    "checkpoints": ["day1-run", "day1", "day2", "log-begins"],
+    "class": "same",
+    "change": "None: before CART-103's lift at C-A after the log begins."
+  },
+  {
+    "keys": [
+      "core/*/bin/103/count",
+      "core/*/timeline/103/02[1-4]"
+    ],
+    "checkpoints": ["slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "named",
+    "ruling": "Owner 12-16: at a consume position, strokes after the old cart's pickup and before the next cart's set-down charge the old cart, below zero if need be, until it is set down at a claimed position, is loaded or counted, or has been charged one pack (stationlog.chargeGap).",
+    "change": "CART-103's count goes from 10 to 6, from the four strokes at C-A (06:02 to 06:05) after its lift at 06:00 and before the next cart. They were on no cart. Its timeline gains those four charges after its lift row. A restore (CS40, a named gap: not in this script) would reach CART-103's count and timeline through the fold and CartRowsSQL's log arm, both on CountsSQL."
   },
   {
     "keys": ["core/*/bin/104/count"],
@@ -154,8 +170,8 @@
     "keys": ["core/*/threshold/total/PART-1"],
     "checkpoints": ["slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
     "class": "named",
-    "ruling": "Owner 12-07 (from slot-lead) and owner 12-09 (from day3): the CART-104 and CART-105 rows above.",
-    "change": "PART-1's total falls by CART-104's five from slot-lead (216 to 211) and by CART-105's two more from day3 (211 to 204; 206 to 199 from after-outage). Nothing else moves it."
+    "ruling": "Owner 12-07 and owner 12-16 (from slot-lead) and owner 12-09 (from day3): the CART-104, CART-103 and CART-105 rows above.",
+    "change": "PART-1's total falls by CART-104's five and CART-103's four from slot-lead (216 to 207) and by CART-105's two more from day3 (211 to 200; 206 to 195 from after-outage). Nothing else moves it."
   },
   {
     "keys": [
@@ -178,7 +194,9 @@
       "core/*/bin/107/anomaly",
       "core/*/bin/11[12]/anomaly",
       "core/*/bin/20[1-3]/anomaly",
-      "core/*/timeline/10[1-3]/*",
+      "core/*/timeline/10[12]/*",
+      "core/*/timeline/103/0[01]?",
+      "core/*/timeline/103/020",
       "core/*/timeline/105/005",
       "core/*/timeline/106/00[56]",
       "core/*/timeline/107/005",
@@ -302,7 +320,7 @@
     "checkpoints": ["slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
     "class": "named",
     "ruling": "K10: cycle time, consumption rate and sourcing read the log's polls instead of the ledger's 5-second windows. CS33: \"the reading's own `at`. Differences on one Edge's clock decide no cart. Name it in the readers pin as a difference.\"",
-    "change": "Each series' events, samples, gaps and quantiles are recomputed from polls, each stroke at its reading's own at, on the Edge's clock; a stroke no reading made (a capture, a hold carried, a hold's charge) at its page's apply. Today a cycle event is a ledger window's delta (consume_tick, produce_tick), stamped when Core applied it. The strokes of one page keep their own gaps, a page sent after an outage puts its strokes over the outage, and the gap into a station's first stroke on its log runs from Core's apply to the Edge's clock. A restore (CS40, a named gap: not in this script) would reach every series through DrawsSQL, as the rates."
+    "change": "Each series' events, samples, gaps and quantiles are recomputed from polls, each stroke at its reading's own at, on the Edge's clock; a stroke no reading made (a capture, a hold carried, a hold's charge) at its page's apply. Today a cycle event is a ledger window's delta (consume_tick, produce_tick), stamped when Core applied it. The strokes of one page keep their own gaps, a page sent after an outage puts its strokes over the outage, and the gap into a station's first stroke on its log runs from Core's apply to the Edge's clock. CART-103's four strokes at C-A (the owner's 12-16 ruling, its row above) are four more events and samples of PART-1's series, from 06:02. A restore (CS40, a named gap: not in this script) would reach every series through DrawsSQL, as the rates."
   },
   {
     "keys": [
