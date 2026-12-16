@@ -1,6 +1,6 @@
 # The engine test harness
 
-Verified against: bebf14bf
+Verified against: 3aa05909
 
 How Core's engine tests drive a real Engine against the fleet simulator, for anyone who needs to add a test
 or modify the simulator.

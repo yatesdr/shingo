@@ -1,6 +1,6 @@
 # Order Status Lifecycle
 
-Verified against: bebf14bf
+Verified against: 3aa05909
 
 **What this is:** the order lifecycle status vocabulary — every status × who
 writes it × who reads it × what the operator sees — then the swap modes that

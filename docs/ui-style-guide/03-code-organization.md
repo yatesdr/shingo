@@ -1,6 +1,6 @@
 ## Code organization
 
-Verified against: bebf14bf
+Verified against: 3aa05909
 
 ### The shared module
 

@@ -1,6 +1,6 @@
 # Designing a Sim Plant
 
-Verified against: bebf14bf
+Verified against: 3aa05909
 
 Reference for building a section of `plants/master.yaml`, the one plant spec, so it **flows end-to-end in the
 local-dev simulator** (the dockerized `shingo-dev` stack + `//go:build sim`
