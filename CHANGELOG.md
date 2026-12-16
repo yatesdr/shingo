@@ -16,6 +16,8 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+## v0.24.2 — 2026-12-16
+
 Deploy: no migration. Core first, then the Edges, in any order. The Edges are unchanged: nothing has to be stopped or shipped first, and each installer restarts its own side.
 
 - Parts a line makes after its bin is picked up and before the next one is set down now come off the bin that left, which can go below zero; they were on no bin. It stops when the next bin is set down, when the old bin is set down at another claimed position, loaded, cleared or counted, or after one pack of the part; after that the parts are on no bin, as before. Inventory's Parts with no bin shows only those
