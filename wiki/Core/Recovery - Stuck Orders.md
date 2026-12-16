@@ -35,7 +35,7 @@ directly:
   list or the position's stock, not the order.
 - **The pair stranded by a cancel** - one leg of a swap was cancelled by
   hand; the system cancels the partner automatically so no robot holds a bin
-  with nowhere to put it. If a cart ends up somewhere odd, the bin's history
+  with nowhere to put it. If a bin ends up somewhere odd, the bin's history
   tells the story.
 - **The group with no free child** - every child of the named group is
   occupied or blocked; the order waits under `ngrp-resolve`. The group's

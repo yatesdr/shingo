@@ -151,7 +151,7 @@ func (m *KanbanKeeper) surplusToWindows(k store.KanbanPictureRow, queue []*bins.
 		}
 		evacs = max(0, evacs-max(0, free-1))
 		if free >= 2 && len(moved) == 0 {
-			why = "above its want, and its windows are for the carts coming off the line"
+			why = "above its want, and its windows are for the bins coming off the line"
 		}
 		went := make(map[int64]bool, len(moved))
 		for _, c := range moved {

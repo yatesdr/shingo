@@ -12,7 +12,7 @@
     'use strict';
 
     // The applicability rule, said where a station counter is made and bound.
-    const RULE = 'A station counter clicks where the part leaves the cart, once per assembly, under every ' +
+    const RULE = 'A station counter clicks where the part leaves the bin, once per assembly, under every ' +
         'style that uses the positions counted at it. It reads the cell’s own PLC; there is no ratio.';
 
     // The second tag, said where it is typed.
@@ -199,7 +199,7 @@
         const list = v.counters || [];
         if (!wired && !list.length) return '';
         return field('stations', 'Station counters',
-            'where a part leaves the cart, in place of the production counter',
+            'where a part leaves the bin, in place of the production counter',
             list.map(c => counterRow(c, v)).join('') +
             (wired ? '<div><button class="pd-btn" data-act="sc-new">+ Add station counter</button></div>' : ''));
     }

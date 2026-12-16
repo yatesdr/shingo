@@ -297,7 +297,7 @@ function renderLayerWants(l) {
     return '<div class="loader-mix-line" style="margin-left:1.5rem">'
       + '<span class="text-sm">' + Number(w.layers) + ' high</span>'
       + '<input type="number" class="form-input loader-mix-want" min="0" value="' + Number(w.want) + '"'
-      + ' aria-label="How many ' + code + ' carts ' + Number(w.layers) + ' high"'
+      + ' aria-label="How many ' + code + ' bins ' + Number(w.layers) + ' high"'
       + ' data-action-change="setKanbanLayerWant" data-bin-type-id="' + id + '"'
       + ' data-layers="' + Number(w.layers) + '">'
       + '<button type="button" class="btn btn-sm" title="Remove this height"'
@@ -311,7 +311,7 @@ function renderLayerWants(l) {
     + ' id="nf-kanban-add-layers-' + id + '" aria-label="' + code + ' height in layers">'
     + '<span class="text-sm">high, want</span>'
     + '<input type="number" class="form-input loader-mix-want" min="0" value="1"'
-    + ' id="nf-kanban-add-layer-want-' + id + '" aria-label="How many ' + code + ' carts at that height">'
+    + ' id="nf-kanban-add-layer-want-' + id + '" aria-label="How many ' + code + ' bins at that height">'
     + '<button type="button" class="btn btn-sm" data-action="addKanbanLayerWant"'
     + ' data-bin-type-id="' + id + '">Add height</button>'
     + '</div>';
@@ -822,7 +822,7 @@ export function familyNoteHtml(rows) {
     (r.strangers || []).forEach(function (s) { lines.push(escapeHtml(s) + ': past the pool of ' + name); });
     if (r.lost) lines.push(r.lost + ' of ' + name + ' left the loop');
     if (r.unowned) lines.push(r.unowned + ' of ' + name + ' in flight, unowned');
-    if (r.cannot_cover) lines.push(r.cannot_cover + ' of ' + name + ' cannot be covered: ' + (r.pool || 0) + ' carts on ' + (r.room || 0) + ' slots');
+    if (r.cannot_cover) lines.push(r.cannot_cover + ' of ' + name + ' cannot be covered: ' + (r.pool || 0) + ' bins on ' + (r.room || 0) + ' slots');
     if (r.pool < r.minimum) lines.push(name + ' is under its minimum: the line eats the mix');
     if (!r.pool_declared && r.pool) lines.push(name + ' stands at its minimum: nobody has typed a pool');
     if (r.dips) lines.push(name + ': running level dips by ' + r.dips + ' during unloads');

@@ -214,7 +214,7 @@ function refreshToteHint(prefix) {
       // Above a ratio of 1 the product is parts: the UoP they make, then the
       // parts (count-words.js countSaid); at 1, as it always read.
       lines.push(cb.dataset.code + ': ' + perTote + ' × ' + perLayer + ' × ' + layers +
-        ' = ' + countSaid(full, formRatio(prefix), full + ' UoP') + ' a full cart');
+        ' = ' + countSaid(full, formRatio(prefix), full + ' UoP') + ' a full bin');
     });
   }
   hint.textContent = lines.join(' · ');

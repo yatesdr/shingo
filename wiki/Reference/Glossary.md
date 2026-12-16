@@ -43,7 +43,7 @@ the screen is wrong - tell someone.
 - **CATID** - the press's part-identity reading; which part the PLC says it
   is making.
 - **Stroke** - one counted press stroke. The counting block charges strokes
-  to the cart that is filling.
+  to the bin that is filling.
 - **Draw** - the UoP a stroke charges against a bin.
 - **Hold** - a stroke that could not be charged (no place for its part)
   waits in the holds ledger until someone charges or writes it off.

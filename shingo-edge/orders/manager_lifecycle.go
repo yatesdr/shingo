@@ -195,7 +195,7 @@ func (m *Manager) SetOrderETA(uuid, eta string) error {
 // past it. Callers read it with errors.Is; its words are the Orders page's
 // toast, after "order N is".
 // PIN: TestAbortOrder_RefusesADeliveredOrder
-var ErrDelivered = errors.New("delivered: its cart is already set down. Confirm it instead of cancelling")
+var ErrDelivered = errors.New("delivered: its bin is already set down. Confirm it instead of cancelling")
 
 // operatorCancelReason is the reason a person's cancel carries when its door
 // names none: CancelOrder's (the Orders page, the changeover CANCEL), and the

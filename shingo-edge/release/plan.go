@@ -185,7 +185,7 @@ func legStatesCount(l Leg) bool { return l.Mode != "" && l.Pulled == 0 }
 
 // countNotApplied is the order's history sentence for a count its release
 // does not take: a release that lifts no cart off the line.
-const countNotApplied = "count not applied: this release lifts no cart off the line and ships none"
+const countNotApplied = "count not applied: this release lifts no bin off the line and ships none"
 
 // withNote marks a release that goes without the count its press stated
 // (CountNotApplied), and logs it beside the disposition it drops. A produce

@@ -65,7 +65,7 @@ type OrderFinishedError struct {
 
 func (e *OrderFinishedError) Error() string {
 	if e.SetDown {
-		return "cannot cancel this order: its cart is already set down"
+		return "cannot cancel this order: its bin is already set down"
 	}
 	return fmt.Sprintf("cannot cancel this order: it has already ended (%s)", e.Status)
 }

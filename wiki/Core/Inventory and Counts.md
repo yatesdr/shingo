@@ -6,7 +6,7 @@ holds, where it stands, and what it is promised to.
 ## Reading a bin
 
 - **Label** - the carrier's identity (`CARRIER-0041`)
-- **Type** - the cart or bin type; the bare types are the carts with no bin
+- **Type** - the bin type; the bare types are the carts with no bin
 - **Payload and count** - the part and its UoP; `stocked` and `partial` say
   whether the count is a real load and whether it is below capacity
 - **Position** - the node it stands on
@@ -14,7 +14,7 @@ holds, where it stands, and what it is promised to.
   known next step), or in transit with an order
 
 A bin's detail page is its biography: every move, load, count, and claim in
-order, with the actor. When the floor asks "how did this cart get here,"
+order, with the actor. When the floor asks "how did this bin get here,"
 the answer is on that page.
 
 ## Counts and cycle counts
@@ -28,13 +28,13 @@ the belief gets corrected:
   corrects the count to the physical
 - The bin's detail page lists every correction, who made it, and when - a
   bin whose counts are corrected every week is telling you something about
-  its part's counting, not about the cart
+  its part's counting, not about the bin
 
 ## Moves
 
 A bin can be moved by hand (the Bins page's move) - the robot does not have
 to be the mover for Shingo to know about it, but Shingo only knows what it
-is told: a cart carried across the room without a move or a count is a cart
+is told: a bin carried across the room without a move or a count is a bin
 the system misplaces.
 
 ## Related

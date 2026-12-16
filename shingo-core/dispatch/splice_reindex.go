@@ -162,10 +162,10 @@ func cartsPlanMismatch(steps []resolvedStep, carts []domain.Cart) error {
 		pick := *c.PickStep
 		if pick != domain.InHand {
 			if pick < 0 || pick >= len(steps) {
-				return fmt.Errorf("the row for cart %d names pick step %d, but the plan has %d steps", c.BinID, pick, len(steps))
+				return fmt.Errorf("the row for bin %d names pick step %d, but the plan has %d steps", c.BinID, pick, len(steps))
 			}
 			if steps[pick].Action != protocol.ActionPickup {
-				return fmt.Errorf("the row for cart %d names step %d as its pickup, but step %d of the plan is %q at %q — "+
+				return fmt.Errorf("the row for bin %d names step %d as its pickup, but step %d of the plan is %q at %q — "+
 					"the rows describe a different plan than the one that will run", c.BinID, pick, pick, steps[pick].Action, steps[pick].Node)
 			}
 		}
@@ -174,10 +174,10 @@ func cartsPlanMismatch(steps []resolvedStep, carts []domain.Cart) error {
 		}
 		drop := *c.DropStep
 		if drop <= pick || drop >= len(steps) {
-			return fmt.Errorf("the row for cart %d names drop step %d after pick step %d, outside a plan of %d steps", c.BinID, drop, pick, len(steps))
+			return fmt.Errorf("the row for bin %d names drop step %d after pick step %d, outside a plan of %d steps", c.BinID, drop, pick, len(steps))
 		}
 		if steps[drop].Action != protocol.ActionDropoff {
-			return fmt.Errorf("the row for cart %d names step %d as its set-down, but step %d of the plan is %q at %q — "+
+			return fmt.Errorf("the row for bin %d names step %d as its set-down, but step %d of the plan is %q at %q — "+
 				"the rows describe a different plan than the one that will run", c.BinID, drop, drop, steps[drop].Action, steps[drop].Node)
 		}
 	}

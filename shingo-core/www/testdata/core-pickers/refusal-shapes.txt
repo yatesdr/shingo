@@ -71,7 +71,7 @@ nodegroup.delete.409.needs_force  (apiDeleteNodeGroup, a lane a kanban names as 
   "{\"error\":\"Lane LAN-01 is a source of kanban KAN-A: removing it drops that source. 1 order waiting to take from GRP-A: deleting the group fails it.\",\"kanbans\":[\"KAN-A\"],\"needs_force\":true,\"order_ids\":[41]}\n"
 nodegroup.settings.500.partway  (apiNodeGroupSettings, a part whose write failed (writeGroupSettings, notSavedSentence))
   500 application/json
-  "{\"error\":\"The Full carts out setting of GRP-A was not saved: the write to the database failed (Core's log says why)\"}\n"
+  "{\"error\":\"The Full bins out setting of GRP-A was not saved: the write to the database failed (Core's log says why)\"}\n"
 orders.spot.400  (apiManualOrderSubmit, staged with no source)
   400 application/json
   "{\"error\":\"source node is required for staged orders\"}\n"

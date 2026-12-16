@@ -1082,7 +1082,7 @@ func (d *Dispatcher) setDownSentence(order *orders.Order) string {
 			}
 		}
 	}
-	return fmt.Sprintf("Not cancelled: its cart was set down at %s on %s. Confirm it at the station.",
+	return fmt.Sprintf("Not cancelled: its bin was set down at %s on %s. Confirm it at the station.",
 		strings.Join(where, " and "), d.plantTime(at))
 }
 

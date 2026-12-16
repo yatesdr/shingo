@@ -68,7 +68,7 @@ door2/changeover supply that lifts nothing, parts pulled to the bench
   refuse G9: this release pulls no parts: release without PULL PARTS (5 parts were to be pulled to the bench)
 door2/changeover leg that lifts nothing, a count typed
   go lineside flip=false finalize=false suppress=false u1=false
-    log release: order 11 on node Press 1 — count not applied: this release lifts no cart off the line and ships none (disposition "send_partial_back")
+    log release: order 11 on node Press 1 — count not applied: this release lifts no bin off the line and ships none (disposition "send_partial_back")
 sweep/changeover leg that lifts nothing, handed none of the press's count (the act records it)
   go lineside flip=false finalize=false suppress=false u1=false
 door2/produce changeover leg that lifts nothing, a count typed
@@ -279,7 +279,7 @@ pair at a held TOOLING DONE: the evac is gone, the count is recorded on the supp
   purpose="tooling_done"
   order 11: out G1
   order 12: go lineside flip=false finalize=false suppress=true u1=false
-    log release: order 12 on node Press 1 — count not applied: this release lifts no cart off the line and ships none (disposition "")
+    log release: order 12 on node Press 1 — count not applied: this release lifts no bin off the line and ships none (disposition "")
 re-evaluation: a leg at its intent's wait goes
   purpose=""
   order 12: go lineside flip=false finalize=false suppress=true u1=false

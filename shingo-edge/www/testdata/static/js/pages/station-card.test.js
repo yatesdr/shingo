@@ -144,7 +144,7 @@ check('the counting rows: unread slots fold, a slot leading with no record says 
 check('the station list: one row per counter, its tags, its positions as words, its status; then + Add', () => {
     const html = C.countingHTML(block);
     const st = rowOf(html, 'stations');
-    assert.strictEqual(text(st), 'Station counters | where a part leaves the cart, in place of the production counter | ' +
+    assert.strictEqual(text(st), 'Station counters | where a part leaves the bin, in place of the production counter | ' +
         'op 10 | Sta010.CNT | Edit | Remove | counts POS-1, POS-2 | ≈1.0 per part · last click 1 stroke ago | ' +
         'op 20 | Sta020_Fix1.CNT + Sta020_Fix2.CNT | Edit | Remove | counts no position yet | ' +
         'not read yet · clicks per part not measured yet · no click for 40 strokes, more than the deepest run-out seen | ' +

@@ -114,7 +114,7 @@ func TestKanbanPin_ALoopPushToAKanbanNotInUseWaits(t *testing.T) {
 	o := r.parked(t, "loop-off", r.windows[1].Name, r.push)
 	r.eng.fulfillment.RunOnce()
 	got := r.reload(t, o)
-	want := "KC-K is not in use — waiting for it to be in use, or for one of its sources short of a cart of KC-45 " +
+	want := "KC-K is not in use — waiting for it to be in use, or for one of its sources short of a bin of KC-45 " +
 		"to have a slot for it"
 	if got.Status != dispatch.StatusQueued || got.DeliveryNode != r.k.Name ||
 		got.QueueCause != string(dispatch.CauseNGRPFull) || got.QueueReason != want {
@@ -214,7 +214,7 @@ func TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole(t *testing.T) {
 	t.Run("not in use: the wait", func(t *testing.T) {
 		t.Parallel()
 		wait(t, rig(t, false), "KC-K is not in use — waiting for it to be in use, or for one of its sources "+
-			"short of a cart of KC-45 to have a slot for it")
+			"short of a bin of KC-45 to have a slot for it")
 	})
 	t.Run("not in use: the cancel-return", func(t *testing.T) {
 		t.Parallel()
@@ -226,7 +226,7 @@ func TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole(t *testing.T) {
 	})
 	t.Run("in use: the wait", func(t *testing.T) {
 		t.Parallel()
-		wait(t, rig(t, true), "No slot of KC-K admits a cart of KC-45 — waiting for one to leave")
+		wait(t, rig(t, true), "No slot of KC-K admits a bin of KC-45 — waiting for one to leave")
 	})
 }
 

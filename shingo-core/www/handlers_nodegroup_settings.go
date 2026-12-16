@@ -247,7 +247,7 @@ func (h *Handlers) resolveGroupSettings(groupID int64, req groupSettingsReq) (gr
 // setting by: the screen's word, never its key.
 // PIN: TestGroupSettingLabelsAreThePopUps
 var settingLabels = map[string]string{
-	binresolver.PropRetrieveAlgorithm: "Full carts out",
+	binresolver.PropRetrieveAlgorithm: "Full bins out",
 	binresolver.PropStoreAlgorithm:    "Putting away",
 	binresolver.PropResolveAround:     "Prefer a free lane",
 }

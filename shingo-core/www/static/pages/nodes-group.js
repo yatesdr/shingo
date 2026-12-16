@@ -1,6 +1,6 @@
 // nodes-group.js is a node group's pop-up on the Nodes page (#group-modal): one
 // settings page (shared/settings.js settingsPage) in a wide modal, its sections
-// in this order: General, Nodes, Lanes, Cart order, Kanban, Contents, then the
+// in this order: General, Nodes, Lanes, Bin order, Kanban, Contents, then the
 // foot bar. It reads the group once (GET
 // /api/nodegroup/layout) and writes through three doors, each only when its
 // part changed: the layout (POST /api/nodegroup/layout, with the version read),
@@ -285,7 +285,7 @@ function generalHTML() {
     // A plain group's overflow; a kanban has none (service.KanbanSave Overflow).
     // A stored group no longer on the page still names the button.
     if (G.read.kanban && G.read.kanban.state === 'off') {
-        h += fld('Overflow', 'Where a cart goes when this group has no slot for it.', btn('overflow', (s.overflow || NO_OVERFLOW) + ' ▾'));
+        h += fld('Overflow', 'Where a bin goes when this group has no slot for it.', btn('overflow', (s.overflow || NO_OVERFLOW) + ' ▾'));
     }
     return h;
 }
@@ -398,14 +398,14 @@ function seg(gs, choices, on) {
 function orderHTML() {
     const s = G.draft.settings, L = G.draft.layout;
     if (oneLane(L)) {
-        return sect('Cart order', 'front first')
-            + fld('Full carts out', '', '<span class="grp-val">' + LANE_OUT + '</span>')
+        return sect('Bin order', 'front first')
+            + fld('Full bins out', '', '<span class="grp-val">' + LANE_OUT + '</span>')
             + fld('Putting away', '', '<span class="grp-val">' + LANE_IN + '</span>')
-            + fld('Empty carts out', '', '<span class="grp-val">' + EMPTY_OUT + '</span>');
+            + fld('Empty bins out', '', '<span class="grp-val">' + EMPTY_OUT + '</span>');
     }
     const word = (RETRIEVE.find((r) => r[0] === s.retrieve_algorithm) || ['', s.retrieve_algorithm])[1];
-    let h = sect('Cart order', String(word).toLowerCase());
-    h += fld('Full carts out', '', seg('retrieve', RETRIEVE, s.retrieve_algorithm));
+    let h = sect('Bin order', String(word).toLowerCase());
+    h += fld('Full bins out', '', seg('retrieve', RETRIEVE, s.retrieve_algorithm));
     h += fld('Putting away', '', seg('store', STORE, s.store_algorithm));
     // Prefer a free lane is resolve-around: a choice among like-kind lanes, so
     // it is asked only where there are two lanes and like-kind put-away. Its
@@ -414,7 +414,7 @@ function orderHTML() {
         h += fld('Prefer a free lane', '', '<button type="button" class="set-chk' + (s.resolve_around === 'on' ? ' on' : '')
             + '" data-gs="resolve" aria-label="Prefer a free lane" aria-pressed="' + (s.resolve_around === 'on') + '"></button>');
     }
-    h += fld('Empty carts out', '', '<span class="grp-val">' + EMPTY_OUT + '</span>');
+    h += fld('Empty bins out', '', '<span class="grp-val">' + EMPTY_OUT + '</span>');
     return h;
 }
 
@@ -463,7 +463,7 @@ function openKanban() {
 function contentsHTML() {
     const ids = G.draft.layout.direct.concat(...G.draft.layout.lanes.map((l) => l.slots));
     const carts = ids.reduce((n, id) => { const t = tileOf(id); return n + (t ? Number(t.dataset.count || 0) : 0); }, 0);
-    return sect('Contents', carts + ' cart' + (carts === 1 ? '' : 's'), false, carts ? btn('contents', 'Show', 'quiet') : '')
+    return sect('Contents', carts + ' bin' + (carts === 1 ? '' : 's'), false, carts ? btn('contents', 'Show', 'quiet') : '')
         + '<div class="grp-contents" hidden></div>';
 }
 

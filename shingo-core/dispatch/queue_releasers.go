@@ -378,7 +378,7 @@ var causeReleasers = []causeReleaser{
 		// a slot freeing, a running dig's legs ending or the robot leaving each fires
 		// a scan trigger, and PopAcquiring is re-asked on every pass.
 		what: "any order anywhere in the group releases a slot; in a group whose only storage is one lane " +
-			"no slot can take a blocker, so the carts in front of the wanted one leaving ends it",
+			"no slot can take a blocker, so the bins in front of the wanted one leaving ends it",
 	},
 	{
 		cause:       CauseDigBlockerClaimed,

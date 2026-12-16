@@ -1056,7 +1056,7 @@ func TestCoreWord_ARefusalWritesOnlyTheSentence(t *testing.T) {
 			r.live("refused-leg", protocol.StatusInTransit, 2)
 			r.askCancelByHand(id, domain.CancelByPerson, "env-1")
 			before := len(r.history(id))
-			const sentence = "Not cancelled: its cart was set down at TEST-NODE on 2026-11-25 at 12:00. Confirm it at the station."
+			const sentence = "Not cancelled: its bin was set down at TEST-NODE on 2026-11-25 at 12:00. Confirm it at the station."
 
 			r.h.HandleOrderError(&protocol.Envelope{CorID: "env-0"}, &protocol.OrderError{OrderUUID: "refused-leg",
 				ErrorCode: code, Detail: "stale"})

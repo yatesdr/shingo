@@ -258,7 +258,7 @@ func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim, waitsAt s
 		// No staging is the direct trip.
 		if waitErr != nil {
 			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes here: "+
-				"it fetches its cart from its keep-staged spot, and a kept spot needs a staging node", node.Name)
+				"it fetches its bin from its keep-staged spot, and a kept spot needs a staging node", node.Name)
 		}
 		if (claim.InboundStaging == "") != (claim.OutboundStaging == "") {
 			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes, "+
@@ -269,11 +269,11 @@ func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim, waitsAt s
 		}
 	case protocol.SwapModeTwoRobot:
 		if waitErr != nil {
-			return fmt.Errorf("node %s: two-robot swap has nowhere for the new cart to wait: "+
+			return fmt.Errorf("node %s: two-robot swap has nowhere for the new bin to wait: "+
 				"set an inbound staging node, or an inbound source it can wait at", node.Name)
 		}
 		if waitsAt == "" {
-			return directTripNeeds(node, claim, "two-robot swap with nowhere for the new cart to wait")
+			return directTripNeeds(node, claim, "two-robot swap with nowhere for the new bin to wait")
 		}
 	case protocol.SwapModeTwoRobotPressIndex:
 		if claim.PairedCoreNode == "" {

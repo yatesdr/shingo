@@ -70,7 +70,7 @@ function pairRefusal(c, spot) {
     if (x.staging && !x.parkOld) return { field: 'outbound_staging', message: word + ' requires outbound staging, or neither staging (No staging)' };
     if (x.staging) return null;
     if (spot) {
-        return { field: 'inbound_staging', message: word + ' requires a staging spot here: this line fetches its cart from ' +
+        return { field: 'inbound_staging', message: word + ' requires a staging spot here: this line fetches its bin from ' +
             'its keep-staged spot ' + spot + ', and a kept spot needs a staging node' };
     }
     if (!x.source) {

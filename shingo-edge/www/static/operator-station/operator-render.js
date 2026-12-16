@@ -654,9 +654,9 @@ function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
 function confirmPush(nodeID, binID, payload, cartType) {
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
-    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Release cart' }));
+    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Release bin' }));
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Send the loaded cart on its way - the line waiting for it gets the order.' }));
+        textContent: 'Send the loaded bin on its way - the line waiting for it gets the order.' }));
     const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH · ' + (cartType || payload || '') });
     push.addEventListener('click', function() {
         overlay.remove();

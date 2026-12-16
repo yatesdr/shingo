@@ -25,7 +25,7 @@ var Drainable = [...]protocol.CarrierState{
 }
 
 // ErrNotDrainable refuses a state no box drains.
-var ErrNotDrainable = errors.New("an unloader drains empty, tops & bottoms, leftover or unverified carts")
+var ErrNotDrainable = errors.New("an unloader drains empty, tops & bottoms, leftover or unverified bins")
 
 // NewDrainStates is the set naming states, in Drainable's order and each once.
 // A state no box drains (loaded, bare, or a value that is no state) is refused

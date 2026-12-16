@@ -828,12 +828,12 @@ func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked b
 	}
 	src := strings.TrimSpace(in.InboundSource)
 	word := swapModeLabel(protocol.SwapModeTwoRobot)
-	const waits = "with No staging the robot waits under the new cart at the source"
+	const waits = "with No staging the robot waits under the new bin at the source"
 	switch {
 	case src == "":
 		return word + " requires a staging spot or a source: " + waits + ", and this line names none"
 	case spot != "":
-		return fmt.Sprintf("%s requires a staging spot here: this line fetches its cart from its keep-staged spot %s, "+
+		return fmt.Sprintf("%s requires a staging spot here: this line fetches its bin from its keep-staged spot %s, "+
 			"so it cannot wait at the source", word, spot)
 	case kindsHas(k.Lanes, src):
 		return fmt.Sprintf("%s requires a staging spot here: %s, which must be one spot or a group, and %s is a lane",
@@ -866,7 +866,7 @@ func SingleRobotStagingRefusal(in NodeClaimInput, spot string) (field, msg strin
 		return "", ""
 	case strings.TrimSpace(spot) != "":
 		return string(flowspec.InboundStaging), fmt.Sprintf("%s requires a staging spot here: this line fetches "+
-			"its cart from its keep-staged spot %s, and a kept spot needs a staging node", word, spot)
+			"its bin from its keep-staged spot %s, and a kept spot needs a staging node", word, spot)
 	case strings.TrimSpace(in.InboundSource) == "":
 		return string(flowspec.InboundSource), word + " requires an inbound source with No staging: one robot " +
 			"takes the old bin out, then fetches the new one from it"

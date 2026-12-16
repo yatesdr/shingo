@@ -149,7 +149,7 @@ func TestTableTurnDoor_RefusesATurnThatCannotWork(t *testing.T) {
 			testutil.MustNoErr(t, f.db.DeleteNodeProperty(f.recognizing.ID, PropTableTurnSide), "reset side")
 		}()
 		err := f.d.CheckTableTurnProperty(f.recognizing.ID, PropTableTurnRad, "1.57", false)
-		if !errors.Is(err, ErrTableTurnRefused) || !strings.Contains(err.Error(), "recognizes the cart") {
+		if !errors.Is(err, ErrTableTurnRefused) || !strings.Contains(err.Error(), "recognizes the bin") {
 			t.Fatalf("an angle with the set-down side on a recognizing Wait: got %v, want a refusal", err)
 		}
 		// And the other way round: the side moved to set-down under a standing angle.
@@ -159,7 +159,7 @@ func TestTableTurnDoor_RefusesATurnThatCannotWork(t *testing.T) {
 			testutil.MustNoErr(t, f.db.DeleteNodeProperty(f.recognizing.ID, PropTableTurnRad), "reset angle")
 		}()
 		err = f.d.CheckTableTurnProperty(f.recognizing.ID, PropTableTurnSide, TableTurnSideSetDown, false)
-		if !errors.Is(err, ErrTableTurnRefused) || !strings.Contains(err.Error(), "recognizes the cart") {
+		if !errors.Is(err, ErrTableTurnRefused) || !strings.Contains(err.Error(), "recognizes the bin") {
 			t.Fatalf("the side moved to set-down under an angle on a recognizing Wait: got %v, want a refusal", err)
 		}
 	})
@@ -262,9 +262,9 @@ func TestTableTurnDoor_ChecksEveryWaitKeyTheLocationLists(t *testing.T) {
 		{"set-down: wait_4548 listed without Wait", setDown,
 			map[string]string{"wait_4548": waitPlain}, "TT-KEYS has no Wait key"},
 		{"set-down: wait_4548 recognizes", setDown,
-			map[string]string{"Wait": waitPlain, "wait_4548": waitRecognizes}, "TT-KEYS's wait_4548 key recognizes the cart"},
+			map[string]string{"Wait": waitPlain, "wait_4548": waitRecognizes}, "TT-KEYS's wait_4548 key recognizes the bin"},
 		{"set-down: Wait recognizes beside a plain wait_4548", setDown,
-			map[string]string{"Wait": waitRecognizes, "wait_4548": waitPlain}, "TT-KEYS's Wait key recognizes the cart"},
+			map[string]string{"Wait": waitRecognizes, "wait_4548": waitPlain}, "TT-KEYS's Wait key recognizes the bin"},
 		{"set-down: neither recognizes", setDown,
 			map[string]string{"Wait": waitPlain, "wait_4548": waitPlain}, ""},
 		{"lift: no wait key listed", lift, noWaitKey, "TT-KEYS has no Wait key"},
@@ -351,7 +351,7 @@ func TestTableTurnDoor_AFamilyWaitKeySaveIsCheckedAtEveryTurnNode(t *testing.T) 
 
 	for _, tc := range []struct{ wait, want string }{
 		{"wait_4548", "TT-REC's wait_4548 key does not recognize"},
-		{"wait_big", "TT-PLAIN's wait_big key recognizes the cart"},
+		{"wait_big", "TT-PLAIN's wait_big key recognizes the bin"},
 	} {
 		err := f.d.SaveCarrierFamilyKeys(fam, "jackload_4548", tc.wait)
 		if !errors.Is(err, ErrTableTurnRefused) || !strings.Contains(err.Error(), tc.want) ||

@@ -5,10 +5,10 @@ runs on the Edge's Changeover page; the floor's side is here.
 
 ## Before you start
 
-- The incoming cart is staged: the right part, in the right carrier, at the
+- The incoming bin is staged: the right part, in the right carrier, at the
   line's staging spot (the SLN). The changeover's hot-swap exists so the
-  line never waits on a cart that is not there.
-- The outgoing cart's count is where you want it - the run-out charges what
+  line never waits on a bin that is not there.
+- The outgoing bin's count is where you want it - the run-out charges what
   the line actually makes.
 
 ## The switch
@@ -17,11 +17,11 @@ runs on the Edge's Changeover page; the floor's side is here.
    changeover waits for. If a gate is red, the page says which condition.
 2. **Start the changeover.** The outgoing style keeps running; the holds
    ledger catches any stroke that has nowhere to go.
-3. **Let the outgoing cart run out.** The strokes across the changeover
-   prepay the incoming cart - the line's counting does not pause because the
+3. **Let the outgoing bin run out.** The strokes across the changeover
+   prepay the incoming bin - the line's counting does not pause because the
    style did.
-4. **Swap the staging spots** - the full outgoing cart goes out through the
-   staging lane, the incoming cart takes its place. The line keeps running
+4. **Swap the staging spots** - the full outgoing bin goes out through the
+   staging lane, the incoming bin takes its place. The line keeps running
    through the swap.
 5. **Cut over.** The counted incoming part completes the cutover past its
    gate. If the floor knows the press switched before the counter says so,
@@ -33,9 +33,9 @@ runs on the Edge's Changeover page; the floor's side is here.
 ## After
 
 - The holds ledger: any strokes held during the switch need a charge to the
-  incoming cart or a write-off. A hold left waiting is a count that never
+  incoming bin or a write-off. A hold left waiting is a count that never
   happened.
-- The incoming cart's count starts from its manifest - confirm it on the
+- The incoming bin's count starts from its manifest - confirm it on the
   station screen so the run-out and the new part both read true.
 
 ## When the identity is unreadable

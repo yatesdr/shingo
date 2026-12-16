@@ -1402,7 +1402,7 @@ func TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs(t *testing.T) {
 		return refusal(station, "not_found", "order not found or access denied")
 	}
 	setDown := func(clock string) line {
-		return refusal("line-1", protocol.CancelRefusedSetDown, "Not cancelled: its cart was set down at LINE1-IN on Nov 25 at "+
+		return refusal("line-1", protocol.CancelRefusedSetDown, "Not cancelled: its bin was set down at LINE1-IN on Nov 25 at "+
 			clock+" CST. Confirm it at the station.")
 	}
 	// The ending's detail is not in the sentence: it stays on the ending's

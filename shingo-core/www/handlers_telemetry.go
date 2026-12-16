@@ -360,7 +360,7 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 		}
 		if !kanban.SameFamily(bin.BinFamilyID, bt.FamilyID) {
 			return d.refuseAt(req.NodeName, http.StatusConflict, fmt.Sprintf(
-				"bin %s is a %s and cannot be set as %s, which is another cart: re-type it on the Bins page if that is meant",
+				"bin %s is a %s and cannot be set as %s, which is another bin: re-type it on the Bins page if that is meant",
 				bin.Label, bin.BinTypeCode, req.BinTypeCode))
 		}
 		id := bt.ID

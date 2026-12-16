@@ -281,12 +281,12 @@ func repaymentWarnings(r kanbanReads, cfg KanbanConfig, groupName string, feedin
 			}
 			if ofFamily {
 				routed = true
-				out = append(out, fmt.Sprintf("%s declares no level for %s — a cart of it never repays that source",
+				out = append(out, fmt.Sprintf("%s declares no level for %s — a bin of it never repays that source",
 					src.SourceNodeName, l.BinTypeCode))
 			}
 		}
 		if !routed && len(cfg.Sources) > 0 && (feeding || len(cfg.Supports) > 0) {
-			out = append(out, fmt.Sprintf("%s declares %s with no source of its family — with no slot left here a cart of it waits on its window",
+			out = append(out, fmt.Sprintf("%s declares %s with no source of its family — with no slot left here a bin of it waits on its window",
 				groupName, l.BinTypeCode))
 		}
 	}

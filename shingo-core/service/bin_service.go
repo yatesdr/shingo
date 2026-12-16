@@ -968,8 +968,8 @@ func (s *BinService) guardNoOrphanedOrder(binID int64, action string) error {
 		return nil
 	}
 	o := active[0]
-	return fmt.Errorf("cannot %s: bin is committed to order %d (%s, %s); that order still counts on this cart, "+
-		"so look at it first — a %s now would leave it pointing at a cart that is not there",
+	return fmt.Errorf("cannot %s: bin is committed to order %d (%s, %s); that order still counts on this bin, "+
+		"so look at it first — a %s now would leave it pointing at a bin that is not there",
 		action, o.ID, o.Status, orderRoute(o), action)
 }
 

@@ -86,9 +86,9 @@ The work is **per node**, not per changeover. START orders every robot for every
 |-----------------|------------------------|
 | `swap_required` | "Not ordered yet"; **Skip**. A Sequential A/B side waiting for its partner's cart reads so until its own order is made |
 | `staging_requested` | "Robots ordered: in progress" |
-| `empty_requested` | "Old cart being taken away" (a drop marked for a tool change) |
-| `line_cleared` | a drop: "Line cleared"; otherwise "Line cleared: new cart to come", **Skip** |
-| `staged`, `release_requested` | "New cart staged" (**Skip**) / "New cart on its way": rows from before the hand-walked buttons went |
+| `empty_requested` | "Old bin being taken away" (a drop marked for a tool change) |
+| `line_cleared` | a drop: "Line cleared"; otherwise "Line cleared: new bin to come", **Skip** |
+| `staged`, `release_requested` | "New bin staged" (**Skip**) / "New bin on its way": rows from before the hand-walked buttons went |
 | `released` / `switched` / `verified` | "Complete" |
 | `unchanged` | "No change needed" |
 | `error` | the reason START gave (the task's note), **Retry**, **Skip**. Retry is refused, saying why, while one of the node's orders is still live, and on a Sequential A/B side that waits for its partner |

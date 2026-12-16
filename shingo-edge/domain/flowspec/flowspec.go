@@ -107,7 +107,7 @@ var fieldLabels = map[Field]string{
 	CurtainRequired:                "Curtain required",
 	StrictPack:                     "Strict pack",
 	PackTolerancePct:               "Pack tolerance %",
-	HoldLimit:                      "Most held off the cart",
+	HoldLimit:                      "Most held off the bin",
 	SwapMode:                       "Swap mode",
 	Role:                           "Role",
 }

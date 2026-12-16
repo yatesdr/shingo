@@ -523,7 +523,7 @@ func (d *Dispatcher) issueClearTrade(f ClearFacts) error {
 	}
 	partial, err := l1.OnlyBin()
 	if err != nil || partial == nil {
-		return fmt.Errorf("clear %d: the partial's move %d carries no one cart (%v)", f.Parent.ID, l1.ID, err)
+		return fmt.Errorf("clear %d: the partial's move %d carries no one bin (%v)", f.Parent.ID, l1.ID, err)
 	}
 	now := clock.Now().UTC()
 	l2Steps, err := json.Marshal(tradeSteps(f.Home.Name, f.PartialAt,

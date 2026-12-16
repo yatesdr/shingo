@@ -351,7 +351,7 @@ func (e *Engine) recordedCart(orderID int64, isSupply bool) (*store.ReleaseCaptu
 	}
 	rec, err := e.db.GetReleaseCapture(orderID)
 	if err != nil {
-		return nil, fmt.Errorf("order %d: could not read the cart this release captured against (%w)", orderID, err)
+		return nil, fmt.Errorf("order %d: could not read the bin this release captured against (%w)", orderID, err)
 	}
 	if rec == nil || rec.BinID == 0 {
 		return nil, nil
@@ -770,7 +770,7 @@ func (e *Engine) personsMaterialCount(tx *sql.Tx, node *processes.Node, rt *proc
 			return landed, err
 		})
 		if err == nil && !landed {
-			err = fmt.Errorf("seat %d no longer holds cart %d at generation %d", node.ID, cart, gen)
+			err = fmt.Errorf("seat %d no longer holds bin %d at generation %d", node.ID, cart, gen)
 		}
 		return err
 	})

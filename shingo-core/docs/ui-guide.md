@@ -253,7 +253,7 @@ A row opens the bin's detail, in four tabs:
 - **Actions** — status (**Activate**, **Flag**, **Maintenance**, the
   **Staged** toggle, **Retire**); **Lock** with a name / **Unlock**; **Move**
   by hand, or **Request Move** to send a robot; **Record Count**; the
-  properties (label, description, bin type, totes on cart).
+  properties (label, description, bin type, totes on bin).
 - **Journal** — **Add Note**, the audit trail, and recent orders.
 
 Selecting rows raises a bulk bar: Activate, Flag, Maintenance, Lock, Unlock,

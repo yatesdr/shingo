@@ -374,11 +374,11 @@ func slotSentence(p QueueParams) string {
 		return fmt.Sprintf("Waiting on destination %s — cannot be resolved right now", p.Destination)
 	}
 	if p.NotInUse {
-		return fmt.Sprintf("%s is not in use — waiting for it to be in use, or for one of its sources short of a cart of %s "+
+		return fmt.Sprintf("%s is not in use — waiting for it to be in use, or for one of its sources short of a bin of %s "+
 			"to have a slot for it", p.Destination, p.Family)
 	}
 	if p.Family != "" {
-		return fmt.Sprintf("No slot of %s admits a cart of %s — waiting for one to leave", p.Destination, p.Family)
+		return fmt.Sprintf("No slot of %s admits a bin of %s — waiting for one to leave", p.Destination, p.Family)
 	}
 	// A CONTAINMENT DESTINATION INSIDE A GROUP names the group to set instead:
 	// the claim is the thing to fix, not the floor.
@@ -448,9 +448,9 @@ func rearrangingSentence(p QueueParams) string {
 	s := "Rearranging storage to reach this material"
 	switch {
 	case p.CartsInFront && p.Lane != "" && wanted != "":
-		s = fmt.Sprintf("Waiting for the carts in front of %s in lane %s to leave", wanted, p.Lane)
+		s = fmt.Sprintf("Waiting for the bins in front of %s in lane %s to leave", wanted, p.Lane)
 	case p.CartsInFront && p.Lane != "":
-		s = fmt.Sprintf("Waiting for the carts in front of this material in lane %s to leave", p.Lane)
+		s = fmt.Sprintf("Waiting for the bins in front of this material in lane %s to leave", p.Lane)
 	case p.Lane != "" && wanted != "":
 		s = fmt.Sprintf("Rearranging lane %s to reach %s", p.Lane, wanted)
 	case p.Lane != "":

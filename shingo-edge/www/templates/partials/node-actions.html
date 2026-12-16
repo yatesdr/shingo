@@ -10,19 +10,19 @@
 {{else if eq .State "staging_requested"}}
     <span style="font-size:0.85rem">Robots ordered: in progress</span>
 {{else if eq .State "staged"}}
-    <span style="font-size:0.85rem">New cart staged</span>
+    <span style="font-size:0.85rem">New bin staged</span>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "empty_requested"}}
-    <span style="font-size:0.85rem">Old cart being taken away</span>
+    <span style="font-size:0.85rem">Old bin being taken away</span>
 {{else if eq .State "line_cleared"}}
     {{if eq .Situation "drop"}}
     <span style="color:var(--text-muted);font-size:0.85rem">Line cleared</span>
     {{else}}
-    <span style="font-size:0.85rem">Line cleared: new cart to come</span>
+    <span style="font-size:0.85rem">Line cleared: new bin to come</span>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
     {{end}}
 {{else if eq .State "release_requested"}}
-    <span style="font-size:0.85rem">New cart on its way</span>
+    <span style="font-size:0.85rem">New bin on its way</span>
 {{else if eq .State "error"}}
     {{/* The reason is the one START (or Retry) gave (failNodeTask). */}}
     {{if .SkipNote}}<div style="font-size:0.85rem;margin-bottom:0.35rem">{{.SkipNote}}</div>{{end}}

@@ -4800,7 +4800,7 @@ const SET_COPY = {
     auto_push: ['auto_push', 'drain the source whenever the window is free'],
     keep_staged_node: ['keep_staged_node', 'a spare waits here, and the full or empty comes from it instead of the market'],
     evac_nodes: ['changeover_evac_nodes', 'cleared for a setup; the changeover waits for Tooling done'],
-    strict_pack: ['strict_pack', 'counted only up to its pack; parts made past it wait for the next bin, up to what the line holds off the cart'],
+    strict_pack: ['strict_pack', 'counted only up to its pack; parts made past it wait for the next bin, up to what the line holds off the bin'],
     partial_dest: ['partial_destination', 'where a bin released short goes; a node group holds it to be finished, an unloader unloads it'],
     // Which robot, for this part: stored per style and differing by part;
     // what each answer does is the position's work list (workListHTML), and

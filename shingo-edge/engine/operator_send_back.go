@@ -136,7 +136,7 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 		return nil, e.sendBackRefusal(node, c, f, line)
 	}
 	if f.Outside == nil || f.Outside.BinID == 0 {
-		return nil, fmt.Errorf("%s: the cart on %s is not known to Core", node.Name, f.Paired)
+		return nil, fmt.Errorf("%s: the bin on %s is not known to Core", node.Name, f.Paired)
 	}
 	// Both orders are made on the outside's row, whose claim lookup finds no
 	// claim (the press's claim is under the press's name), so each names the

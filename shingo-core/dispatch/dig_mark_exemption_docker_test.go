@@ -562,7 +562,7 @@ func TestInLaneMove_TheWedgeInATwoLaneGroupFinishesBoth(t *testing.T) {
 	move := moveBehindThePull(t, d, l.m, l.s[1], l.s[0], "ilmw-move")
 	pull := sendPullFor(t, d, l.b, l.s[2], "ilmw-pull")
 	// The cart in front is the move's, and no dig is planned for the pull.
-	want := fmt.Sprintf("Waiting for the carts in front of ILMW-P in lane ILMW-LANE to leave — order %d is "+
+	want := fmt.Sprintf("Waiting for the bins in front of ILMW-P in lane ILMW-LANE to leave — order %d is "+
 		"ahead of it on that bin", move.ID)
 	if pull.QueueReason != want {
 		t.Errorf("before the move is sent the pull reads %q, want %q", pull.QueueReason, want)
@@ -620,7 +620,7 @@ func TestInLaneMove_TheWedgeInAOneLaneGroupLetsTheMoveIn(t *testing.T) {
 	l := inLaneMoveLane(t, d, "ILM1", false)
 	move := moveBehindThePull(t, d, l.m, l.s[1], l.s[0], "ilm1-move")
 	pull := sendPullFor(t, d, l.b, l.s[2], "ilm1-pull")
-	if want := "Waiting for the carts in front of ILM1-P in lane ILM1-LANE to leave"; pull.QueueReason != want {
+	if want := "Waiting for the bins in front of ILM1-P in lane ILM1-LANE to leave"; pull.QueueReason != want {
 		t.Errorf("before the move is sent the pull reads %q, want %q: the cart in front is the move's, "+
 			"and no dig can park in a group of one lane", pull.QueueReason, want)
 	}

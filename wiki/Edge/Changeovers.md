@@ -21,8 +21,8 @@ it.
 ## Running one
 
 1. **Start** - the changeover opens; the outgoing part runs out.
-2. **The run-out** - the line finishes the outgoing cart; the strokes it
-   makes across the changeover prepay the incoming cart.
+2. **The run-out** - the line finishes the outgoing bin; the strokes it
+   makes across the changeover prepay the incoming bin.
 3. **The cutover** - the incoming part takes over. A counted incoming part
    completes the changeover past its gate; the operator can also complete it
    by hand when the floor knows better than the counters.
@@ -32,8 +32,8 @@ it.
 ## The holds
 
 Strokes that arrive with no place for their part hold in the holds ledger
-instead of charging a wrong cart. Each hold names its part, its count, and
-when it started. **Charge** puts it on a cart of its part; **write off**
+instead of charging a wrong bin. Each hold names its part, its count, and
+when it started. **Charge** puts it on a bin of its part; **write off**
 declares it gone. A hold is a question the floor answers - not a system
 guess.
 

@@ -124,7 +124,7 @@ func familyRefusal(r kanbanReads, cfg KanbanConfig, refuse func(string, ...any))
 		return err
 	}
 	for _, c := range clashes {
-		refuse("%s already levels %s on %s: two kanbans on one support would both count the same carts on the line", c.Kanban, c.Family, c.Support)
+		refuse("%s already levels %s on %s: two kanbans on one support would both count the same bins on the line", c.Kanban, c.Family, c.Support)
 	}
 	return nil
 }
@@ -157,7 +157,7 @@ func (s *NodeService) familyWarnings(groupNodeID int64, actor string) ([]string,
 			out = append(out, fmt.Sprintf("%s holds a pool of %d of %s, its minimum: nobody has said otherwise", group.Name, r.Minimum, r.Family))
 		}
 		if r.Room < r.Pool {
-			out = append(out, fmt.Sprintf("%s has room for %d of %s's %d carts: %d cannot come back while the rest stand there", group.Name, r.Room, r.Family, r.Pool, r.Pool-r.Room))
+			out = append(out, fmt.Sprintf("%s has room for %d of %s's %d bins: %d cannot come back while the rest stand there", group.Name, r.Room, r.Family, r.Pool, r.Pool-r.Room))
 		}
 		if r.Pool < r.Minimum {
 			out = append(out, fmt.Sprintf("%s's pool of %d of %s is under its minimum of %d: the line eats the mix", group.Name, r.Pool, r.Family, r.Minimum))

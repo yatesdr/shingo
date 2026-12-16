@@ -823,7 +823,7 @@ func HoldLimitRefusal(n int) string {
 	if n >= 0 {
 		return ""
 	}
-	return fmt.Sprintf("Most held off the cart is a number of parts, 0 or more; %d is out of range", n)
+	return fmt.Sprintf("Most held off the bin is a number of parts, 0 or more; %d is out of range", n)
 }
 
 // NegativeCountRefusal is the sentence for a count setting typed below zero:

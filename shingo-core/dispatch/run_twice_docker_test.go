@@ -852,7 +852,7 @@ func TestRunTwice_Cancel(t *testing.T) {
 		)},
 		// Set down is "cannot": one order.error, nothing written.
 		{"delivered, asking", "delivered", "rt-cn-asks-set-down", true, "", lines(
-			`order.error to line-1: {"detail":"Not cancelled: its cart was set down at LINE1-IN on Nov 25 at 08:32 CST. Confirm it at the station.","error_code":"cancel_refused_set_down","order_uuid":"rt-cn-asks-set-down"}`,
+			`order.error to line-1: {"detail":"Not cancelled: its bin was set down at LINE1-IN on Nov 25 at 08:32 CST. Confirm it at the station.","error_code":"cancel_refused_set_down","order_uuid":"rt-cn-asks-set-down"}`,
 		)},
 	} {
 		t.Run(c.name, func(t *testing.T) {

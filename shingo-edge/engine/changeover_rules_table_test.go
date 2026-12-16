@@ -1523,7 +1523,7 @@ func TestChangeoverRules_6_AKeptSpotNeedsAStagingNode(t *testing.T) {
 	t.Run("at REQUEST", func(t *testing.T) {
 		c := kept(rulesClaimsOn(2, twoR, protocol.ClaimRoleConsume, "LINE", "PART-E", false))[0]
 		_, err := BuildSwapDispatch(&processes.Node{Name: "LINE"}, &c)
-		if err == nil || !strings.Contains(err.Error(), "two-robot swap has nowhere for the new cart to wait") {
+		if err == nil || !strings.Contains(err.Error(), "two-robot swap has nowhere for the new bin to wait") {
 			t.Fatalf("REQUEST: %v; want brief J's refusal", err)
 		}
 	})

@@ -220,13 +220,13 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			name:   "a one-lane group's buried wait names lane and payload",
 			code:   protocol.QueueStorageRearranging,
 			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06", CartsInFront: true},
-			want:   "Waiting for the carts in front of SYN-PART06A.06 in lane L12 to leave",
+			want:   "Waiting for the bins in front of SYN-PART06A.06 in lane L12 to leave",
 		},
 		{
 			name:   "a one-lane group's buried wait with no payload",
 			code:   protocol.QueueStorageRearranging,
 			params: QueueParams{Lane: "L12", CartsInFront: true},
-			want:   "Waiting for the carts in front of this material in lane L12 to leave",
+			want:   "Waiting for the bins in front of this material in lane L12 to leave",
 		},
 		{
 			// With no lane named there is no lane to say the carts are in.
@@ -367,7 +367,7 @@ func TestFormatQueueSentence_Snapshot(t *testing.T) {
 			name:   "a one-lane group's buried wait for an empty names an empty bin",
 			code:   protocol.QueueStorageRearranging,
 			params: QueueParams{Lane: "L12", Payload: "SYN-PART06A.06", Kind: plan.KindEmpty, CartsInFront: true},
-			want:   "Waiting for the carts in front of an empty bin in lane L12 to leave",
+			want:   "Waiting for the bins in front of an empty bin in lane L12 to leave",
 		},
 		{
 			name:   "storage rearranging for tops & bottoms names them",
@@ -668,7 +668,7 @@ func TestWriteQueueDetail_AnEmptyPullsWaitNamesNoPart(t *testing.T) {
 // for, or one is working, keeps "Rearranging".
 func TestWriteQueueDetail_ABinBehindOthersCartsWaitsForThemWhereNoDigIsPlanned(t *testing.T) {
 	t.Parallel()
-	const waits = "Waiting for the carts in front of SYN-PART06A.06 in lane L12 to leave"
+	const waits = "Waiting for the bins in front of SYN-PART06A.06 in lane L12 to leave"
 	const rearranging = "Rearranging lane L12 to reach SYN-PART06A.06"
 	for _, c := range []struct {
 		cause QueueCause

@@ -68,7 +68,7 @@ var ErrAutoPushProduce = errors.New("only an unloader can re-pull its next full:
 // a loaded cart sourceable until the operator pushes it; a consume loader's
 // fulls are unloaded, not sourced, so the hold would store, show, and do
 // nothing.
-var ErrHoldLoadedConsume = errors.New("only a produce loader can hold its loaded carts: a consume loader's fulls are unloaded, not sourced")
+var ErrHoldLoadedConsume = errors.New("only a produce loader can hold its loaded bins: a consume loader's fulls are unloaded, not sourced")
 
 // LoaderService wraps the bin_loaders store CRUD with the demand re-derive.
 type LoaderService struct {

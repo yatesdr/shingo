@@ -496,7 +496,7 @@ function misattributed(g, edges) {
         check('no comma box while a map is synced', !p.root().querySelector('[data-gs-field="wait_typed"]'));
         check('no kanban note', !/Inert for empty pulls/.test(t));
         check('the group is deleted as a group', !!p.btn('Delete group…') && !/Delete Node/.test(t));
-        check('Empty carts out is the fixed line', /Empty carts outRight height, then easiest to reach\./.test(t), t);
+        check('Empty bins out is the fixed line', /Empty bins outRight height, then easiest to reach\./.test(t), t);
         check('Make it a lane is offered for the row the map shows', !!p.btn('Make it a lane'));
         check('no override rows', !p.root().querySelector('[data-lane-id]'));
     }
@@ -507,9 +507,9 @@ function misattributed(g, edges) {
         await p.open();
         const t = p.text();
         check('one bin type', /One lane holds one bin type\./.test(t) && !!p.btn('BT-A ▾'), t);
-        check('the section word stays front first', /Cart orderfront first/.test(t), t);
-        check('full carts out from the front', /Full carts outFrom the front of the lane\./.test(t), t);
-        check('empty carts out by height, then reach', /Empty carts outRight height, then easiest to reach\./.test(t), t);
+        check('the section word stays front first', /Bin orderfront first/.test(t), t);
+        check('full bins out from the front', /Full bins outFrom the front of the lane\./.test(t), t);
+        check('empty bins out by height, then reach', /Empty bins outRight height, then easiest to reach\./.test(t), t);
         check('put away to the back', /Putting awayTo the back of the lane\./.test(t), t);
         check('no segments', !p.root().querySelector('.set-seg'));
         check('the rail runs Front to Back', /Front.*SPOT-1.*1.*SPOT-3.*3.*Back/.test(t), t);
@@ -1284,7 +1284,7 @@ function misattributed(g, edges) {
         same('what Core holds is shown: the name it wrote, the algorithm it did not',
             [p.root().querySelector('[data-gs-field="display_name"]').value, p.root().querySelectorAll('[data-gs="retrieve"]').filter((b) => b.classList.contains('on')).map((b) => b.getAttribute('data-v'))], ['Buffer A', ['FIFO']]);
         same('said in one line, the door\'s words with no "Not saved." before them', p.root().querySelector('.set-refusal').textContent,
-            'The Full carts out setting of GRP-A was not saved: the write to the database failed (Core\'s log says why); shown as Core holds it now.');
+            'The Full bins out setting of GRP-A was not saved: the write to the database failed (Core\'s log says why); shown as Core holds it now.');
         check('nothing left unsaved', !p.saveOn());
     }
     {

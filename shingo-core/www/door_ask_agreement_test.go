@@ -253,7 +253,7 @@ func TestDoorAsk_SeatRepair(t *testing.T) {
 	testutil.MustNoErr(t, err, "marshal reseat request")
 	old := doorAsk{kind: protocol.AskReseat, door: func(d *Doors) asks.Door { return d.AskReseat }}
 	assertAnswerAgrees(t, askThrough(t, f, old, "edge.sr", reseat), http.StatusConflict,
-		doorErr("the cart at "+f.sd.LineNode.Name+" is not this station's to bind"))
+		doorErr("the bin at "+f.sd.LineNode.Name+" is not this station's to bind"))
 	var after int
 	testutil.MustNoErr(t, f.db.QueryRow(`SELECT COUNT(*) FROM outbox`).Scan(&after), "count outbox")
 	if after != before {

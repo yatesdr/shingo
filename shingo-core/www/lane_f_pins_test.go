@@ -230,7 +230,7 @@ func TestPinOrders_CancelFailureAnswers(t *testing.T) {
 		testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &resp), "decode")
 		want := fmt.Sprintf("cannot cancel this order: it has already ended (%s)", status)
 		if status == protocol.StatusDelivered {
-			want = "cannot cancel this order: its cart is already set down"
+			want = "cannot cancel this order: its bin is already set down"
 		}
 		if rec.Code != http.StatusConflict || resp.Error != want {
 			t.Errorf("%s order = %d %q, want 409 %q", status, rec.Code, resp.Error, want)
@@ -309,7 +309,7 @@ func TestPinOrders_CancelRefusesAnOrderWhoseCartIsSetDown(t *testing.T) {
 	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &resp), "decode")
 	after, err := db.GetOrder(landed.ID)
 	testutil.MustNoErr(t, err, "reload the landed order")
-	const want = "cannot cancel this order: its cart is already set down"
+	const want = "cannot cancel this order: its bin is already set down"
 	if rec.Code != http.StatusConflict || resp.Error != want || after.Status != protocol.StatusInTransit {
 		t.Errorf("landed order = %d %q, then %q; want 409 %q and the order untouched", rec.Code, resp.Error,
 			after.Status, want)

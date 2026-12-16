@@ -960,7 +960,7 @@ await (async function edgePick() {
     ['Drain empty bins', 'Drain tops &amp; bottoms', 'Drain leftover totes (not a whole layer)',
         'Drain tote bins with an unverified count',
         'Tote bins nobody counted are drained by the unverified box.',
-        'Drains carts that land in this unloader&#39;s inbound source. Point it at a line&#39;s outbound, not a stock group.',
+        'Drains bins that land in this unloader&#39;s inbound source. Point it at a line&#39;s outbound, not a stock group.',
     ].forEach(function (w) { check('drain words: "' + w + '"', html.indexOf(w) >= 0); });
     const at = function (w) { return html.indexOf(w); };
     check('the four boxes sit beside Accept partials: after it, before the next full row',
@@ -968,7 +968,7 @@ await (async function edgePick() {
         at('Drain tote bins with an unverified count') < at('Pull the next full automatically'));
     check('the unverified line is under "Drain empty bins", before the next box',
         at('Drain empty bins') < at('Tote bins nobody counted') && at('Tote bins nobody counted') < at('Drain tops'));
-    check('the source line is under the four', at('Drains carts that land') > at('Drain tote bins with an unverified count'));
+    check('the source line is under the four', at('Drains bins that land') > at('Drain tote bins with an unverified count'));
     check('each box is a row that saves as ticked',
         (html.match(/data-action-change="saveStationSetting" data-loader-id="20" data-field="drain-/g) || []).length === 4);
 

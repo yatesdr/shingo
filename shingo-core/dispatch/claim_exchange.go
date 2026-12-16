@@ -343,7 +343,7 @@ func (d *Dispatcher) reaimAtFront(claim *waitClaim, lane *nodes.Node) bool {
 	r := store.HeldPickupReaim{
 		OrderID: o.ID, LaneOwner: digAskerFor(o).LaneOwner, WaitIndex: o.WaitIndex, UpdatedAt: o.UpdatedAt,
 		From: held.ID, To: front.bin.ID, FromNodeID: *held.NodeID, ToNodeID: front.slot.ID,
-		OrderNote: fmt.Sprintf("re-aimed from bin %s to bin %s at %s in lane %s: nobody collects the cart in front",
+		OrderNote: fmt.Sprintf("re-aimed from bin %s to bin %s at %s in lane %s: nobody collects the bin in front",
 			held.Label, front.bin.Label, front.slot.Name, lane.Name),
 		FromNote: fmt.Sprintf("pickup re-aimed: order %d gave it up for bin %s in front", o.ID, front.bin.Label),
 		ToNote:   fmt.Sprintf("pickup re-aimed: claimed by order %d in place of bin %s behind it", o.ID, held.Label),

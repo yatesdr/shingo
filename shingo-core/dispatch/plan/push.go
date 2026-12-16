@@ -150,7 +150,7 @@ func (p *Planner) ChoosePush(ask PushAsk) PushChoice {
 		return PushChoice{Applies: true, Err: fmt.Errorf("a slot at %s's door could not be resolved: %w", door.Kanban.Group.Name, unread)}
 	}
 	p.debug("plan: no slot admits a %s from %s — it parks named at %s", state, ask.Source, door.Kanban.Group.Name)
-	return PushChoice{Applies: true, Err: fmt.Errorf("no slot of %s admits a cart of %s", door.Kanban.Group.Name, door.Family), RoomOnly: true, Family: door.Family,
+	return PushChoice{Applies: true, Err: fmt.Errorf("no slot of %s admits a bin of %s", door.Kanban.Group.Name, door.Family), RoomOnly: true, Family: door.Family,
 		NotInUse: !door.Kanban.Group.Enabled}
 }
 

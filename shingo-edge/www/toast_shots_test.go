@@ -478,7 +478,7 @@ func TestCancelAskShots(t *testing.T) {
 	eng.Start()
 	t.Cleanup(eng.Stop)
 	router := shotsRouter(t, eng)
-	const refusal = "Not cancelled: its cart was set down at SYN-LINE-01 on Nov 25 at 12:00 UTC. Confirm it at the station."
+	const refusal = "Not cancelled: its bin was set down at SYN-LINE-01 on Nov 25 at 12:00 UTC. Confirm it at the station."
 	var refusing atomic.Bool
 	// answerAsCore waits for the tap's cancel to be on the row, then answers
 	// as Core does for a cart set down: its delivered tell, then its refusal.

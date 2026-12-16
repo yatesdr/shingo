@@ -96,7 +96,7 @@ console.log('the kanban on the Nodes page');
                 check('family: found under the pool is marked', row.includes('kanban-short'), row);
                 const words = vm.runInContext('familyNoteHtml(mergeFamilies([' + said + '], [' + tick + ']))', kctx);
                 check('family: the lost, the uncovered and the dip are in words', words.includes('1 of 45x48 left the loop')
-                    && words.includes('2 of 45x48 cannot be covered: 10 carts on 8 slots') && words.includes('running level dips by 4 during unloads'), words);
+                    && words.includes('2 of 45x48 cannot be covered: 10 bins on 8 slots') && words.includes('running level dips by 4 during unloads'), words);
                 const stranger = vm.runInContext('familyNoteHtml(mergeFamilies([], [' + JSON.stringify({ family_id: 2, family: 'CART-32', found: 1, strangers: ['KB-C7 stands at PKB_007'] }) + ']))', kctx);
                 check('family: a cart past the pool is named where it stands', stranger.includes('KB-C7 stands at PKB_007'), stranger);
             }

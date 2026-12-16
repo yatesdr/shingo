@@ -841,7 +841,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     ]);
     render();
     eq(pcCards().length, 3, 'two-stage: a card per cart');
-    eq(part(winCard('ST2_A2'), 'os-pc-instruction'), 'The cart waits here for the line',
+    eq(part(winCard('ST2_A2'), 'os-pc-instruction'), 'The bin waits here for the line',
         'stage 2 pulled directly: the empty cart waits for the line');
     await tap(winCard('ST1_A1'));
     eq(overlayButtons(), ['BIN OFF', 'CANCEL'], 'stage 1 full: one tap, BIN OFF');
@@ -1082,7 +1082,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     setView(unloaderHomes, { serves: [row('PRESS-1', 'PART-B', 40, { role: 'produce' })] });
     render();
     eq([pcCards().length, part(zoneEl('At the windows'), 'os-pc-zone-empty'), headerButtons()],
-        [0, 'No cart at any window.', []], 'dedicated unloader: no cart, one quiet line, no header buttons');
+        [0, 'No bin at any window.', []], 'dedicated unloader: no cart, one quiet line, no header buttons');
     // A full delivered to a home with no cart read yet: the old card's Unload,
     // in its own zone.
     setView([loaderTile(1, 'SMN_U1', { role: 'consume', parts: ['PART-A'], bin: NONE, dedicated: true, operator: true,

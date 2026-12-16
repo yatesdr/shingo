@@ -232,7 +232,7 @@ func (d *Doors) reseat(station string, req protocol.ReseatRequest) asks.Result {
 	case err != nil:
 		return refused(http.StatusInternalServerError, err.Error())
 	case r.NotYours:
-		return refused(http.StatusConflict, fmt.Sprintf("the cart at %s is not this station's to bind", req.Node))
+		return refused(http.StatusConflict, fmt.Sprintf("the bin at %s is not this station's to bind", req.Node))
 	}
 	return accepted(protocol.ReseatAnswer{Node: req.Node, Landed: r.Landed})
 }

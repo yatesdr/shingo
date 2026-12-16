@@ -20,7 +20,7 @@ serves, their tiles, and the feed of what is happening.
 A tile's three lines are the whole story: the spot's name and state word,
 what is on it (the part and the count, the type for an empty, the cart for a
 bare), and the instruction. The colours are the urgency - green is arrived
-and ready, red with NOW is a stopped line waiting on that exact cart.
+and ready, red with NOW is a stopped line waiting on that exact bin.
 
 ## The live updates
 

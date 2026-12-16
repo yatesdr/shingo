@@ -75,7 +75,7 @@
       <tr>
         <td>{{.ID}}</td>
         <td><code>{{.Code}}</code></td>
-        <td>{{$cap := false}}{{if $.CapacityInUoP}}{{$cap = index $.CapacityInUoP .ID}}{{end}}{{if $cap}}{{$cap.Shown}} <span class="text-muted bin-uop-parts">{{$cap.Parts}}</span>{{else}}{{.UOPCapacity}}{{end}}{{if $.FullCartTotes}}{{range index $.FullCartTotes .ID}}<br><span class="text-muted" style="font-size:0.8rem" title="A full cart by its tote numbers: UOP per tote × totes per layer × layers">{{.}}</span>{{end}}{{end}}</td>
+        <td>{{$cap := false}}{{if $.CapacityInUoP}}{{$cap = index $.CapacityInUoP .ID}}{{end}}{{if $cap}}{{$cap.Shown}} <span class="text-muted bin-uop-parts">{{$cap.Parts}}</span>{{else}}{{.UOPCapacity}}{{end}}{{if $.FullCartTotes}}{{range index $.FullCartTotes .ID}}<br><span class="text-muted" style="font-size:0.8rem" title="A full bin by its tote numbers: UOP per tote × totes per layer × layers">{{.}}</span>{{end}}{{end}}</td>
         <td class="text-muted" style="font-size:0.8rem">{{if .RobotGroup}}{{.RobotGroup}}{{else}}<span class="text-muted">-</span>{{end}}{{if .NearEmptyEnabled}}<br><span title="near-empty relaxation">&rarr; {{if .NearEmptyRobotGroup}}{{.NearEmptyRobotGroup}}{{else}}any robot{{end}} @ &le;{{.NearEmptyThresholdPct}}%</span>{{end}}</td>
         <td class="text-muted" style="font-size:0.8rem">{{with index $.PayloadBinTypes .ID}}{{range $i, $bt := .}}{{if $i}}, {{end}}{{$bt}}{{end}}{{else}}<span class="text-muted">-</span>{{end}}</td>
         <td>{{if .Description}}{{.Description}}{{else}}<span class="text-muted">-</span>{{end}}</td>
@@ -191,7 +191,7 @@
       </div>
       <div class="grid grid-2">
         <div class="form-group">
-          <label>Tote layers <span class="tooltip-trigger" title="How many layers of totes a full cart of this payload stands. Blank if it does not travel in totes, or if nobody has said.">?</span></label>
+          <label>Tote layers <span class="tooltip-trigger" title="How many layers of totes a full bin of this payload stands. Blank if it does not travel in totes, or if nobody has said.">?</span></label>
           <input type="number" name="tote_layers" id="plc-tote-layers" min="1" step="1" placeholder="(not in totes)" data-action-input="refreshToteHint:plc">
         </div>
         <div class="form-group">
@@ -292,7 +292,7 @@
       </div>
       <div class="grid grid-2">
         <div class="form-group">
-          <label>Tote layers <span class="tooltip-trigger" title="How many layers of totes a full cart of this payload stands. Blank if it does not travel in totes, or if nobody has said.">?</span></label>
+          <label>Tote layers <span class="tooltip-trigger" title="How many layers of totes a full bin of this payload stands. Blank if it does not travel in totes, or if nobody has said.">?</span></label>
           <input type="number" name="tote_layers" id="ple-tote-layers" min="1" step="1" placeholder="(not in totes)" data-action-input="refreshToteHint:ple">
         </div>
         <div class="form-group">

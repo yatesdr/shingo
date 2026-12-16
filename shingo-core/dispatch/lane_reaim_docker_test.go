@@ -349,7 +349,7 @@ func TestReaim_APullKeptOnItsBuriedCartSaysWhatItWaitsFor(t *testing.T) {
 	if !IsGateStaged(pull) {
 		t.Fatalf("the pull is not waiting at the spot (status %s, wait_index %d)", pull.Status, pull.WaitIndex)
 	}
-	want := "Waiting for the carts in front of RBAM-P in lane RBAM-LANE to leave"
+	want := "Waiting for the bins in front of RBAM-P in lane RBAM-LANE to leave"
 	if pull.QueueReason != want || pull.QueueCause != string(CauseLaneTargetBuried) ||
 		pull.QueueCode != string(protocol.QueueStorageRearranging) {
 		t.Errorf("the pull waits under %s / %s reading %q, want %s / %s reading %q: its cart is buried in "+

@@ -556,7 +556,7 @@ func (h *Handlers) apiBinRows(w http.ResponseWriter, r *http.Request) {
 		for _, oid := range orderIDs {
 			carts, err := svc.CartsOfOrder(oid)
 			if err != nil {
-				h.jsonError(w, fmt.Sprintf("could not read the carts of order %d: %v", oid, err), http.StatusInternalServerError)
+				h.jsonError(w, fmt.Sprintf("could not read the bins of order %d: %v", oid, err), http.StatusInternalServerError)
 				return
 			}
 			for _, b := range carts {

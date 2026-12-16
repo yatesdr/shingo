@@ -304,7 +304,7 @@ func (d *Dispatcher) turnWaitKeysRefusal(turns map[string]string, families map[i
 	names := slices.Sorted(maps.Keys(turns))
 	checker, ok := d.backend.(fleet.BinTaskChecker)
 	if !ok {
-		return fmt.Errorf("%w: this fleet cannot report the wait keys at %s, so whether the robot stands under the cart "+
+		return fmt.Errorf("%w: this fleet cannot report the wait keys at %s, so whether the robot stands under the bin "+
 			"there cannot be checked", ErrTableTurnRefused, strings.Join(names, ", "))
 	}
 	tasks, err := checker.CheckLocationTasks(names)
@@ -336,7 +336,7 @@ func (d *Dispatcher) turnWaitKeysRefusal(turns map[string]string, families map[i
 		}
 		if _, ok := lt.TaskArgs[def]; !ok {
 			return fmt.Errorf("%w: %s has no %s key in the fleet's scene, and a turn wait there goes out as %s for "+
-				"every cart whose family's wait key the location does not list, which the fleet would refuse — add a "+
+				"every bin whose family's wait key the location does not list, which the fleet would refuse — add a "+
 				"%s key to %s in the fleet's scene first", ErrTableTurnRefused, name, def, def, def, name)
 		}
 		for _, key := range waits {
@@ -349,13 +349,13 @@ func (d *Dispatcher) turnWaitKeysRefusal(turns map[string]string, families map[i
 				return fmt.Errorf("%w: %s: %v", ErrTableTurnRefused, name, err)
 			}
 			if turns[name] == TableTurnSideSetDown && recognizes {
-				return fmt.Errorf("%w: %s's %s key recognizes the cart, and %s turns the table before the set-down, "+
+				return fmt.Errorf("%w: %s's %s key recognizes the bin, and %s turns the table before the set-down, "+
 					"where no wait key may recognize: a loaded robot pausing on a recognizing wait has nothing under it "+
 					"to find — turn before the lift here, or clear recognize on %s's %s key in the fleet's scene",
 					ErrTableTurnRefused, name, key, name, name, key)
 			}
 			if turns[name] != TableTurnSideSetDown && !recognizes {
-				return fmt.Errorf("%w: %s's %s key does not recognize the cart, so the robot is not under it when it "+
+				return fmt.Errorf("%w: %s's %s key does not recognize the bin, so the robot is not under it when it "+
 					"waits there and the table would turn with nothing on it — set recognize on %s's %s key in the "+
 					"fleet's scene first", ErrTableTurnRefused, name, key, name, key)
 			}

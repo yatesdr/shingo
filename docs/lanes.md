@@ -129,12 +129,12 @@ such a group has nowhere to park one; it takes the cart of the part nearest the 
 (`TestOneLaneGroup_AFullPullTakesTheFrontCart`). COST and FAVL stand as stored, so a FAVL group whose part stands
 behind another part's cart waits for material, and a FIFO or COST group plans a dig and waits under
 `no-shuffle-slot` until the carts in front leave. The stored value is kept, and a group with two or more lanes runs
-it. The group pop-up shows a one-lane group's cart order as fixed lines, under "front first": "Full carts out: From
-the front of the lane.", "Putting away: To the back of the lane." and "Empty carts out: Right height, then easiest
+it. The group pop-up shows a one-lane group's bin order as fixed lines, under "front first": "Full bins out: From
+the front of the lane.", "Putting away: To the back of the lane." and "Empty bins out: Right height, then easiest
 to reach." An empty pull ranks the height it wants ahead of reach (`bins.rankedEmptyOrder`), so an empty of the
 height wanted can stand behind another and wait the same way.
 
-A pull waiting on a cart buried in a one-lane group's lane says so: "Waiting for the carts in front of P in lane X to
+A pull waiting on a cart buried in a one-lane group's lane says so: "Waiting for the bins in front of P in lane X to
 leave", and "this material" for P when the order names no part (`TestOneLaneGroup_ABuriedPullWaitsForTheCartsInFront`).
 So does a pull in a group of any size whose dig was refused because the carts in front are other orders' to collect
 (`dig-blocker-claimed`, `dig-blocker-promised`): no dig is planned for it

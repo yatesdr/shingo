@@ -191,7 +191,7 @@ func TestOneLaneGroup_ABuriedPullWaitsForTheCartsInFront(t *testing.T) {
 			}
 			want := fmt.Sprintf("Rearranging lane %s to reach %s", lane, wanted)
 			if tc.oneLane {
-				want = fmt.Sprintf("Waiting for the carts in front of %s in lane %s to leave", wanted, lane)
+				want = fmt.Sprintf("Waiting for the bins in front of %s in lane %s to leave", wanted, lane)
 			}
 			if o.QueueReason != want {
 				t.Errorf("the pull's wait reads %q, want %q: in a group whose only storage is one lane no dig "+
