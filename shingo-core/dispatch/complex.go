@@ -275,7 +275,7 @@ func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 		d.Step, d.HasStep = stepFromResolutionError(msg)
 		var room *binresolver.NoRoomError
 		if errors.As(err, &room) {
-			d.Takers = strings.Join(room.Takers, ", ")
+			d.Takers = room.TakerNames()
 		}
 		return ResolutionCapacity, d
 	}

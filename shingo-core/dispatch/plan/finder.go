@@ -241,7 +241,7 @@ func (f *Finder) Pick(need Need) Plan {
 		// foreignCarrier: tier 4 took a full on a carrier its part may not ride
 		// into storage (see the node-local arm). Carried on the found plan.
 		foreignCarrier bool
-		// passedOver: tier 2 took another bin than FIFO's for Need.LiftFrom.
+		// passedOver: tier 1 or 2 took another bin than FIFO's for Need.LiftFrom.
 		// Carried on the found plan.
 		passedOver *bins.Bin
 	)
@@ -317,7 +317,7 @@ func (f *Finder) Pick(need Need) Plan {
 				Params:    Params{Payload: payloadCode, Group: need.SourceNode},
 			}
 		}
-		bin = result.Bin
+		bin, passedOver = result.Bin, result.PassedOver
 	}
 
 	// What the empty should be, resolved once before any tier reads it

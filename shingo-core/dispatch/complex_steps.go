@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"shingocore/dispatch/plan"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -344,14 +345,14 @@ func blockActions(blocks []fleet.OrderBlock) map[string]string {
 
 // widenSupplyPickups lets a complex supply pickup see the loader pool, not one
 // node: a pool hit rewrites the step to the bin's real node, and a dry pool is
-// returned for the caller to hold under a scoped cause rather than a terminal
-// skip. It widens a pickup that is not Empty and not a removal (an evac stays
-// node-bound and payload-agnostic: it clears whatever sits at the line). The
-// anchor is the step's Group if set, else its Node, re-derived every pass so a
-// widened step survives restarts; synthetic anchors are skipped. A rewrite
-// stamps Group, and changed is set explicitly for a Group-only stamp, since the
-// caller persists on changed. It returns the first non-Found result of a
-// widened need, nil when all resolved. PIN: TestWidenSupplyPickups_ScopeMatrix
+// returned for the caller to hold under a scoped cause. Not widened: an Empty
+// pickup, a removal (it clears whatever sits at the line), and one anchored at a
+// lane. One anchored at a node group is the group pick's, moved only when the
+// swap's return has nowhere to land (returnLiftFrom). The anchor is the step's
+// Group if set, else its Node, re-derived every pass; a rewrite stamps Group, and
+// changed is set for a Group-only stamp too, since the caller persists on it. It
+// returns the first non-Found result of a widened need, nil when all resolved.
+// PIN: TestWidenSupplyPickups_ScopeMatrix, TestSwapThroughBuffer_AWaitingPairPicksAgain
 func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedStep) ([]resolvedStep, bool, *SourceResult) {
 	if d.finder == nil {
 		return steps, false, nil
@@ -418,14 +419,18 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 		if anchor == "" {
 			continue
 		}
-		if n, err := d.db.GetNodeByDotName(anchor); err != nil || n == nil || n.IsSynthetic {
-			continue // unknown or synthetic anchor — not this seam's job
+		n, err := d.db.GetNodeByDotName(anchor)
+		if err != nil || n == nil || (n.IsSynthetic && n.NodeTypeCode != protocol.NodeClassNGRP) {
+			continue // unknown anchor, or a lane's: not this seam's job
 		}
 		// A swap's return is asked first where it can land, once per call and
 		// only for a leg with a sibling (returnLiftFrom).
 		if !liftRead && order.SiblingOrderUUID != "" {
 			liftFrom, liftWhy = d.returnLiftFrom(order)
 			liftRead = true
+		}
+		if n.IsSynthetic && len(liftFrom) == 0 {
+			continue // the group pick's choice stands: the return has room, or there is none
 		}
 		// The STEP's part when it names one: a changeover supply carries the
 		// outgoing part on the order and names the incoming one on its fetch.
@@ -438,6 +443,9 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 			Asker:        digAskerFor(order),
 			LiftFrom:     liftFrom,
 		})
+		if n.IsSynthetic && (MapFinderOutcome(res) != OutcomeFound || !slices.Contains(liftFrom, res.Node.ID)) {
+			continue // no cart to lift where the return could land: the group pick's choice stands, and the return waits
+		}
 		switch MapFinderOutcome(res) {
 		case OutcomeFound:
 			if res.PassedOver != nil {
@@ -581,11 +589,12 @@ func (d *Dispatcher) recalcBuriedNeed(order *orders.Order, hb *heldReservation, 
 // to the group it was made from, so this pass makes it again
 // (reResolveComplexStepsFor's group arm): acquiring is where a choice is made,
 // or a slot an earlier pass chose is re-checked forever after another order
-// takes its bin. Kept as chosen: a step the Edge named (no Group); a step the
-// vacated-slot rule stamped (its own arm re-asks it); a step whose Group is a
-// concrete pool anchor (the supply widen re-derives it); and a pickup at a
-// node where the order soft-holds a bin (asIntentKeeping: the hold is the
-// choice, and the owner-blind finders cannot see it).
+// takes its bin. A pickup widened from a concrete pool anchor goes back to that
+// anchor the same way, and the supply widen re-derives it. Kept as chosen: a
+// step the Edge named (no Group); a step the vacated-slot rule stamped (its own
+// arm re-asks it); and a pickup at a node where the order soft-holds a bin
+// (asIntentKeeping: the hold is the choice, and the owner-blind finders cannot
+// see it).
 func asIntent(steps []resolvedStep) []resolvedStep {
 	return asIntentKeeping(steps, nil)
 }

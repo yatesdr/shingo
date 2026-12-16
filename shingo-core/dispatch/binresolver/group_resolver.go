@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"shingocore/domain"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -443,8 +444,10 @@ func (r *GroupResolver) scanChildren(children []*nodes.Node, payloadCode string,
 //   - narrowed to LiftFrom when set (LiftWhereTheReturnLands).
 //
 // A lane child is scanned as any group's (scanChildren over the lanes alone),
-// and the older of the two answers wins. Reads: the bins (one) and the rule
-// (one, when any bin stands).
+// and the older of the two answers wins, unless LiftFrom put the pool's on a
+// spot it names: a lane's cart frees none of them
+// (TestScanLoaderGroup_TakesTheCartWhereTheReturnLands). Reads: the bins (one)
+// and the rule (one, when any bin stands).
 // PIN: TestFinder_ANamedLoaderGroupRanksAsItsPool (dispatch)
 func (r *GroupResolver) scanLoaderGroup(children []*nodes.Node, payloadCode string, s retrieveStrategy,
 	asker domain.DigAsker, accept BinFilter) (*ResolveResult, error) {
@@ -470,7 +473,9 @@ func (r *GroupResolver) scanLoaderGroup(children []*nodes.Node, payloadCode stri
 		}
 		laneRes = res
 	}
-	var flatRes *ResolveResult
+	// fifo is the pool's oldest, flatRes the pool's answer: the same cart unless
+	// LiftFrom took another.
+	var fifo, flatRes *ResolveResult
 	if len(ids) > 0 {
 		onPool, err := r.DB.ListBinsByNodes(ids)
 		if err != nil {
@@ -492,23 +497,29 @@ func (r *GroupResolver) scanLoaderGroup(children []*nodes.Node, payloadCode stri
 			}
 			want := binsource.Want{Payload: payloadCode, Intent: binsource.Drain, BinTypes: rule, Asker: asker.OrderID}
 			if best, ok := binsource.Source(cands, want); ok {
-				if len(r.LiftFrom) > 0 {
-					best = LiftWhereTheReturnLands(cands, byID, r.LiftFrom, want, best)
+				at := func(c binsource.Cand) *ResolveResult {
+					b := byID[c.BinID]
+					return &ResolveResult{Node: member[*b.NodeID], Bin: b}
 				}
-				b := byID[best.BinID]
-				flatRes = &ResolveResult{Node: member[*b.NodeID], Bin: b}
+				fifo = at(best)
+				flatRes = fifo
+				if len(r.LiftFrom) > 0 {
+					flatRes = at(LiftWhereTheReturnLands(cands, byID, r.LiftFrom, want, best))
+				}
 			}
 		}
 	}
-	switch {
-	case flatRes == nil:
-		return laneRes, nil
-	case laneRes == nil || laneRes.Bin == nil:
-		return flatRes, nil
-	case binTimestamp(laneRes.Bin).Before(binTimestamp(flatRes.Bin)):
+	if flatRes == nil {
 		return laneRes, nil
 	}
-	return flatRes, nil
+	if laneRes != nil && laneRes.Bin != nil && binTimestamp(laneRes.Bin).Before(binTimestamp(fifo.Bin)) {
+		fifo = laneRes
+	}
+	if flatRes.Bin.ID != fifo.Bin.ID && slices.Contains(r.LiftFrom, flatRes.Node.ID) {
+		flatRes.PassedOver = fifo.Bin
+		return flatRes, nil
+	}
+	return fifo, nil
 }
 
 // ResolveRetrieveInLane resolves a retrieve inside one lane, for a need that
@@ -1141,11 +1152,21 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 // would take it (Takers, in the group's child order): a member pinned to the
 // cart's part, an unpinned member, and for an empty another part's home its
 // carrier rides, each where the cart's carrier fits. The wait it parks under
-// says which to empty. Its text is the group's plain no-room error, so every
-// reader that classifies capacity by its words reads it the same.
+// says which to empty, and a swap's supply lifts from one of them when it can
+// (plan.Planner.NoRoomFor). Its text is the group's plain no-room error, so
+// every reader that classifies capacity by its words reads it the same.
 type NoRoomError struct {
 	Group  string
-	Takers []string
+	Takers []*nodes.Node
+}
+
+// TakerNames lists the takers' node names, for a sentence or a record.
+func (e *NoRoomError) TakerNames() string {
+	names := make([]string, 0, len(e.Takers))
+	for _, n := range e.Takers {
+		names = append(names, n.Name)
+	}
+	return strings.Join(names, ", ")
 }
 
 func (e *NoRoomError) Error() string {
@@ -1168,7 +1189,7 @@ func (r *GroupResolver) noRoom(group *nodes.Node, children []*nodes.Node, payloa
 			continue
 		}
 		if r.payloadAllowedFor(c, payloadCode, cart) && r.ridesHome(c, cart, binTypeID) && r.binTypeAllowed(c.ID, binTypeID) {
-			e.Takers = append(e.Takers, c.Name)
+			e.Takers = append(e.Takers, c)
 		}
 	}
 	return e

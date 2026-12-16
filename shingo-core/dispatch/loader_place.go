@@ -541,21 +541,36 @@ func tripSetsDownAt(steps []resolvedStep, node string, except int) bool {
 	return false
 }
 
-// returnLiftFrom is asked for a swap's supply leg before its bin is chosen:
-// the position nodes it may lift from so its sibling's returning carrier has
-// somewhere to land, or nil for no restriction (plan.Need.LiftFrom). The two
-// choices are one: a supply that empties a pinned home leaves another part's
-// return nowhere, so the return is asked first. nil, and plain FIFO, when the
-// leg has no live sibling whose last set-down is at a dedicated-loader member,
-// when spotsThatTake has nothing to say, or when one of its spots stands free
-// (a bare home with no part pinned excepted, see spotsThatTake). Otherwise the
-// spots; why names them for the record a changed pick writes.
+// returnLiftFrom is asked for a swap's supply leg before its bin is chosen: the
+// position nodes it may lift from so its sibling's returning carrier has
+// somewhere to land (plan.Need.LiftFrom), or nil, plain FIFO. A return bound for
+// a loader's position is answered by the loader's members (spotsThatTake), one
+// bound for its group by the group's own pick (plan.Planner.NoRoomFor). nil when
+// no live sibling is bound for a dedicated loader, when the loader has nothing to
+// say, or when a spot stands free (a bare home with no part pinned excepted, see
+// spotsThatTake). why names the spots for the record a changed pick writes.
+// docs/bin-loader-unloader-architecture.md, "Parking at a dedicated loader".
+// PIN: TestSwapThroughBuffer_ChangeoverTakesTheBufferCart
 func (d *Dispatcher) returnLiftFrom(supply *orders.Order) (liftFrom []int64, why string) {
 	ret, retSteps, ok := d.siblingLeg(supply, nil).get()
 	if !ok || protocol.IsTerminal(ret.Status) {
 		return nil, ""
 	}
-	spots, carrier, ok := d.spotsThatTake(ret, retSteps)
+	dest := d.returnBoundFor(ret, retSteps)
+	if dest == nil {
+		return nil, ""
+	}
+	if dest.IsSynthetic && dest.NodeTypeCode == protocol.NodeClassNGRP {
+		room := d.pure.NoRoomFor(dest, retSteps, lastDropIndex(retSteps), ret.PayloadCode, digAskerFor(ret))
+		if room == nil {
+			return nil, ""
+		}
+		for _, n := range room.Takers {
+			liftFrom = append(liftFrom, n.ID)
+		}
+		return liftFrom, fmt.Sprintf("order %d's returning bin has no free spot in %s (%s)", ret.ID, dest.Name, room.TakerNames())
+	}
+	spots, carrier, ok := d.spotsThatTake(ret, retSteps, dest)
 	if !ok {
 		return nil, ""
 	}
@@ -570,25 +585,43 @@ func (d *Dispatcher) returnLiftFrom(supply *orders.Order) (liftFrom []int64, why
 	return liftFrom, fmt.Sprintf("order %d's returning %s has no free spot (%s)", ret.ID, carrier, spotNames(spots))
 }
 
-// spotsThatTake is the members of the dedicated loader a return leg parks at
-// that take its carrier: every buffer, and any home the carrier belongs on
-// (homeAcceptsCarrier). They are what the wait's sentence names
-// (parkNoSlotParams) and what returnLiftFrom asks about, so emptying any of
-// them should let a waiting return go. One exception: a home with no part
-// pinned is named but not taken (placeForLoader offers only a home of the
-// carrier's part, placeVacated only a member a lift empties). ok is false when
-// the leg does not park at a dedicated loader, or its carrier's part cannot be
-// read or it carries none. PIN: TestLoaderPark_TheBriefsRows
-func (d *Dispatcher) spotsThatTake(ret *orders.Order, retSteps []resolvedStep) (spots []store.LoaderPlacementMember, carrier string, ok bool) {
+// returnBoundFor is the node a return leg's last set-down was bound for before
+// Core chose it a spot: the group it was chosen from, else the position it was
+// authored at, else where it delivers. nil when that is unreadable or it has no
+// set-down.
+func (d *Dispatcher) returnBoundFor(ret *orders.Order, retSteps []resolvedStep) *nodes.Node {
+	f := lastDropIndex(retSteps)
+	if f < 0 {
+		return nil
+	}
 	target := ret.DeliveryNode
-	if f := lastDropIndex(retSteps); f >= 0 && retSteps[f].Anchor != "" {
-		target = retSteps[f].Anchor
+	switch s := retSteps[f]; {
+	case s.Group != "":
+		target = s.Group
+	case s.Anchor != "":
+		target = s.Anchor
 	}
 	if target == "" {
-		return nil, "", false
+		return nil
 	}
 	dest, err := d.db.GetNodeByDotName(target)
-	if err != nil || dest == nil {
+	if err != nil {
+		return nil
+	}
+	return dest
+}
+
+// spotsThatTake is the members of the dedicated loader with a position at dest,
+// where a return leg parks (returnBoundFor), that take its carrier: every
+// buffer, and any home the carrier belongs on (homeAcceptsCarrier). They are
+// what the wait's sentence names (parkNoSlotParams) and what returnLiftFrom
+// asks about, so emptying any of them should let a waiting return go. One
+// exception: a home with no part pinned is named but not taken (placeForLoader
+// offers only a home of the carrier's part, placeVacated only a member a lift
+// empties). ok is false when the leg does not park at a dedicated loader, or
+// its carrier's part cannot be read or it carries none. PIN: TestLoaderPark_TheBriefsRows
+func (d *Dispatcher) spotsThatTake(ret *orders.Order, retSteps []resolvedStep, dest *nodes.Node) (spots []store.LoaderPlacementMember, carrier string, ok bool) {
+	if dest == nil {
 		return nil, "", false
 	}
 	members, err := d.db.LoaderMembersForPlacement(dest.ID, ret.ID)
@@ -616,7 +649,7 @@ func (d *Dispatcher) spotsThatTake(ret *orders.Order, retSteps []resolvedStep) (
 // with no part pinned among them is not taken; see spotsThatTake).
 func (d *Dispatcher) parkNoSlotParams(ret *orders.Order, retSteps []resolvedStep, waitHome string) QueueParams {
 	params := QueueParams{Destination: waitHome}
-	if spots, _, ok := d.spotsThatTake(ret, retSteps); ok {
+	if spots, _, ok := d.spotsThatTake(ret, retSteps, d.returnBoundFor(ret, retSteps)); ok {
 		params.EmptyOneOf = spotNames(spots)
 	}
 	return params
