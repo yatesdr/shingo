@@ -16,6 +16,8 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+## v0.24.1 — 2026-12-16
+
 Deploy: no migration. Core only; the Edges are unchanged and need no install.
 
 - A part change whose routing names a loader's group no longer waits for good when the old bin's home and every buffer are full: Core takes the new part's bin out of a buffer, so the old bin has that spot to go to. It did this only when the routing named one of the loader's spots, and stopped for lines moved to the loader's group since v0.21.0
