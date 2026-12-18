@@ -46,9 +46,8 @@ func (d *Dispatcher) HandleOrderRelease(env *protocol.Envelope, p *protocol.Orde
 	// duplicate). splitSegment alone does not gate a duplicate (for a multi-wait
 	// order it returns the next wait's segment); the in_transit repeat below, the
 	// gate fence and splitSegment's nil past the final wait do.
-	if order.Status != StatusStaged && order.Status != StatusInTransit {
-		d.sendError(env, p.OrderUUID, "invalid_state",
-			fmt.Sprintf("order must be staged or in_transit to release, got %s", order.Status))
+	if why := releaseClosed(order); why != "" {
+		d.sendError(env, p.OrderUUID, "invalid_state", why)
 		return
 	}
 
@@ -258,6 +257,21 @@ func describePoint(at *int, kind string) string {
 	}
 }
 
+// releaseClosed is why a station release is refused before its plan is read:
+// the order is not staged or in_transit, or Core has redirected it home (its
+// rest is Core's, held or sent, and a release that lost the race is refused
+// whatever wait it names, so the station rolls it back). "" for neither.
+// PIN: TestRedirectHome_AReleaseAfterTheRedirectIsRefused
+func releaseClosed(order *orders.Order) string {
+	switch {
+	case order.Status != StatusStaged && order.Status != StatusInTransit:
+		return fmt.Sprintf("order must be staged or in_transit to release, got %s", order.Status)
+	case RedirectedHome(order):
+		return supersededByRedirect
+	}
+	return ""
+}
+
 // refuseCoreOwnedRelease answers a station release of a wait Core owns
 // (coreOwnsWait) with invalid_state and coreHeldRefusal's sentence. The press
 // Core holds while it settles, delivered again (pressHeld), is answered with
@@ -275,11 +289,14 @@ func (d *Dispatcher) refuseCoreOwnedRelease(env *protocol.Envelope, uuid string,
 
 // coreHeldRefusal is the sentence the station gets when it releases a wait Core
 // owns (coreOwnsWait): a lane's, a vacate hold naming the bin and node, a turn
-// naming the node whose table Core is turning, or a release Core holds while it
-// settles.
+// naming the node whose table Core is turning, a redirect, or a release Core
+// holds while it settles.
 func coreHeldRefusal(order *orders.Order) string {
 	steps, ok := decodeSteps(order.StepsJSON)
 	if ok {
+		if w, at := waitAt(steps, order.WaitIndex); at && redirectHeld(w) {
+			return supersededByRedirect
+		}
 		if w, at := waitAt(steps, order.WaitIndex); at && coreWaitKind(w) == WaitKindTurn {
 			return fmt.Sprintf("this order is held by Core until the table at %s is turned; Core releases it then", w.Node)
 		}
@@ -460,12 +477,13 @@ func logRowFence(env *protocol.Envelope, p *protocol.OrderRelease) *service.Rele
 	return &service.ReleaseFence{Station: row.Station, Log: row}
 }
 
-// patchRedirectSegments replaces the last dropoff node in the segment with
-// the order's current DeliveryNode when the order was redirected while staged.
-// Only the final segment is patched: intermediate segments have legitimate
-// dropoffs that differ from the final destination. It trusts delivery_node to
-// be the final drop; the gate's re-bind writes the column only for a last
-// drop, so an interior drop is not the target here.
+// patchRedirectSegments makes the final segment's last dropoff the order's
+// DeliveryNode wherever the two differ, on every release, not only after a
+// redirect. Only the final segment is patched: intermediate segments have
+// legitimate dropoffs that differ from the final destination. It trusts
+// delivery_node to be the final drop: its writers (a repoint, a widen, a dig
+// leg's dwell, the gate's re-bind) write where the plan ends, and every leg
+// ends on a dropoff (TestSwapBuilders_EveryLegEndsOnADropoff).
 // PIN: TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination
 func (d *Dispatcher) patchRedirectSegments(segment []resolvedStep, order *orders.Order, moreWaits bool) {
 	if order.DeliveryNode == "" || moreWaits {
@@ -530,11 +548,11 @@ func (d *Dispatcher) HardReleaseStagedOrder(orderID int64, actor string) error {
 // group's pass for a lane wait (every waiter of the group, ranked, under the
 // group's lock), else the vacate hold's re-driver, then the table turn's (which
 // sends the turn when one is owed and the robot can take it), then the settle
-// hold's (which sends the segment again only as its floor would). Each takes
-// the order's claim, so a releaser already at the wait answers for it. passWhy
-// is the pass's own word on an order it did not let in (groupPass.held),
-// naming the order it waits behind, the order inside the lane or the slot's
-// holder.
+// hold's and the redirect's (which send again only as their floor would). Each
+// takes the order's claim, so a releaser already at the wait answers for it.
+// passWhy is the pass's own word on an order it did not let in
+// (groupPass.held), naming the order it waits behind, the order inside the
+// lane or the slot's holder.
 func (d *Dispatcher) askWaitsReleaser(order *orders.Order) (passWhy error) {
 	if group := d.laneWaitGroup(order); group != 0 {
 		_, held := d.runGroupPass(group)
@@ -546,6 +564,7 @@ func (d *Dispatcher) askWaitsReleaser(order *orders.Order) (passWhy error) {
 	if fresh, err := d.db.GetOrder(order.ID); err == nil && fresh != nil {
 		d.redriveTurnOrder(fresh)
 		d.redriveUnsettledOrder(fresh, clock.Now().UTC())
+		d.redriveRedirectOrder(fresh)
 	}
 	return nil
 }

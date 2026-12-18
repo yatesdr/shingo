@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store"
 )
@@ -119,6 +121,43 @@ func TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDeliv
 	driveTo(t, eng, *retry, parkedNodeID, orders.StatusDelivered)
 	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next == nil {
 		t.Fatal("pulling side has no leg after the partner's retry delivered")
+	}
+}
+
+// TestSequentialChangeover_APartnerDeliveredWhileItsCancelIsOutMakesNoLeg —
+// the changeover's CANCEL has its act out, Core not yet answered, when the
+// partner's leg delivers: the pulling side's leg is not made (cancelOut), so
+// nothing new is ordered for a changeover Core's answer is about to cancel.
+// The answer then cancels it, the pulling side still with no leg.
+func TestSequentialChangeover_APartnerDeliveredWhileItsCancelIsOutMakesNoLeg(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng, processID, activeNodeID, parkedNodeID, co := seedSequentialScenarioRaw(t, db, false)
+	parked, _ := seqTaskOf(t, db, co.ID, parkedNodeID)
+	if parked == nil {
+		t.Fatal("parked side at start has no leg")
+	}
+	core := coreFor(t, eng)
+	core.holdActs(true)
+	if err := eng.CancelChangeover(processID, true); !errors.Is(err, ErrCancelAwaitsCore) {
+		t.Fatalf("CANCEL with Core's answer still to come = %v, want ErrCancelAwaitsCore", err)
+	}
+
+	driveTo(t, eng, *parked, parkedNodeID, orders.StatusDelivered)
+	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
+		t.Errorf("pulling side has leg %d after its partner delivered with the CANCEL's act out, want none", *next)
+	}
+	if got := ordersDroppingAt(t, db, "SEQ-A"); len(got) != 0 {
+		t.Errorf("orders bringing SEQ-A a carrier with the CANCEL's act out = %v, want none", got)
+	}
+
+	core.holdActs(false)
+	core.answer(t, eng)
+	if now, err := db.GetProcessChangeoverByID(co.ID); err != nil || now.State != domain.ChangeoverCancelled {
+		t.Errorf("the changeover after Core's answer = %+v (%v), want cancelled", now, err)
+	}
+	if got := ordersDroppingAt(t, db, "SEQ-A"); len(got) != 0 {
+		t.Errorf("orders bringing SEQ-A a carrier after the cancel = %v, want none", got)
 	}
 }
 

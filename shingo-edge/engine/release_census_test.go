@@ -152,8 +152,6 @@ var orderCreationSites = map[string]string{
 	"operator_produce.go:dispatchPairedLeg":           "produce REQUEST: a paired leg",
 	"operator_send_back.go:SendBack":                  "SEND BACK: the outside cart by name to the outbound, and tops & bottoms to the outside (no wait: the operator's tap is the release, and a drop finishes)",
 	"keep_staged_spot.go:returnSpare":                 "keep-staged spot: a wrong or unwanted spare back to its inbound source (no wait)",
-	"changeover_cancel_park.go:clearStrandedPark":     "single-robot REQUEST: a bin left on outbound staging after a cancel, on to the outbound destination (no wait)",
-	"changeover_cancel_park.go:finishParkedTrips":     "changeover cancel: the line's bin an aborted leg parked on staging, on to that leg's destination, and the incoming bin its stage left, back to its source (no wait)",
 	"operator_quality_hold.go:RecallContainedPayload": "quality: recall a contained payload",
 	"operator_quality_hold.go:ReleaseFromContainment": "quality: release from containment (a creation, not a release door)",
 	"operator_quality_hold.go:SendBinToQualityHold":   "quality: send a bin to hold (a wait in front of a curtained pickup, S7)",

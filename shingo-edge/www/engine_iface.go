@@ -101,7 +101,7 @@ type EngineOrchestration interface {
 	ReleaseNodeWithRemainingUOP(nodeID int64, qty int64, remainingUOP int, actor string) (*domain.Order, error)
 	ReleaseOrderWithLineside(orderID int64, disp engine.ReleaseDisposition) error
 	ReleaseStagedOrders(nodeID int64, disp engine.ReleaseDisposition) error
-	ResumeKeepStaged(nodeID int64) error
+	RestartKeeper(nodeID int64, keeper domain.Keeper) error
 	FlipAutoReorder(processID int64, on bool, by, source string) error
 	SendBack(nodeID int64) (*engine.SendBackResult, error)
 	CancelSendBack(nodeID int64) (int, error)
@@ -139,7 +139,9 @@ type EngineOrchestration interface {
 
 	// ── Changeover orchestration ───────────────────────────────────
 	PreviewChangeoverPlan(processID, toStyleID int64) (changeover.Plan, error)
-	StartProcessChangeover(processID, toStyleID int64, calledBy, notes string) (*domain.Changeover, error)
+	// StartChangeover is START; unconfirmed, it returns *engine.ChangeoverConfirm
+	// having written nothing when Core would send a robot home with a bin.
+	StartChangeover(processID, toStyleID int64, calledBy, notes string, confirmed bool) (*domain.Changeover, error)
 	// The flow composer: PreviewFlow plans a draft without writing; SaveFlow
 	// writes it in one transaction under the fingerprint it was previewed
 	// with; FlowFingerprint is what a start compares its flow_fingerprint
@@ -172,12 +174,11 @@ type EngineOrchestration interface {
 	// process, binding nothing, keyed by position id (nil: countable): the
 	// station card's dry run greys a refused box with its sentence.
 	StationCountables(processID int64) (map[int64]error, error)
-	CancelProcessChangeover(processID int64) error
-	CancelProcessChangeoverRedirect(processID int64, nextStyleID *int64) error
-	// AbandonChangeoverSupply is the operator exit from awaiting_material:
-	// cancel the parked supply half (both halves unless acceptHalf) and land
-	// the node task abandoned-terminal.
-	AbandonChangeoverSupply(processID, processNodeID int64, acceptHalf bool, calledBy string) error
+	// CancelChangeover is CANCEL; unconfirmed, it returns
+	// *engine.ChangeoverConfirm having written nothing when Core would send a
+	// robot home with a bin; engine.ErrCancelAwaitsCore when Core has not
+	// answered its act in the tap's wait.
+	CancelChangeover(processID int64, confirmed bool) error
 	// ChangeoverGateStatus is a pure read of the cutover gate — safe to poll.
 	ChangeoverGateStatus(processID int64) (bool, []domain.Blocker, error)
 	// CatidHealth and CatidHealthSummary are the part-identity health strip,

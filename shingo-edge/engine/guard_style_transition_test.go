@@ -30,7 +30,7 @@ func TestGuardStyleTransition_ExemptsLoaderAndNonOutgoingStyle(t *testing.T) {
 
 	// Arm a changeover FROM styleID TO otherStyleID.
 	fromStyle := styleID
-	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 
 	// Loader (manual_swap) claim is exempt even when it is the outgoing style.
@@ -78,7 +78,7 @@ func TestRequestProduceSwap_BlockedForOutgoingStyleDuringChangeover(t *testing.T
 	otherStyleID, err := db.CreateStyle("CO-TARGET", "target", processID)
 	testutil.MustNoErr(t, err, "create target style")
 	fromStyle := styleID
-	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 
 	if _, err := eng.RequestProduceSwap(nodeID, 0); err == nil {
@@ -101,7 +101,7 @@ func TestChangeoverAbandonThenRequest_Succeeds(t *testing.T) {
 	otherStyleID, err := db.CreateStyle("CO-TARGET", "target", processID)
 	testutil.MustNoErr(t, err, "create target style")
 	fromStyle := styleID
-	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 
 	// 1. Armed changeover ⇒ refused with the actionable typed error carrying the
@@ -177,7 +177,7 @@ func TestGuardStyleTransition_RefusesByPosition(t *testing.T) {
 	for _, n := range []string{"N-COMMON", "N-EVAC", "N-MIRROR"} {
 		participants = append(participants, domain.ParticipantInput{CoreNodeName: n, Role: domain.ParticipantRoleTask})
 	}
-	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, []processes.NodeTaskInput{
+	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", []processes.NodeTaskInput{
 		{ProcessID: pid, CoreNodeName: "N-COMMON", Situation: string(SituationUnchanged), State: "unchanged"},
 		{ProcessID: pid, CoreNodeName: "N-EVAC", Situation: string(SituationEvacuate), State: "swap_required"},
 		{ProcessID: pid, CoreNodeName: "N-MIRROR", Situation: string(SituationSwap), State: "swap_required"},

@@ -47,8 +47,8 @@ func CoreOwnsWaitAt(stepsJSON string, waitIndex int) bool {
 // stored kind is (protocol.IsCoreWaitKind: lane and vacate; an unrecognised
 // kind too, which assertEveryWaitDeclaresAnOwner refuses before persisting),
 // when its next drop carries a held vacate stamp, or when it carries the table
-// turn's held mark (TurnHeldAt) or the settle mark (Settle). Station and
-// untagged waits are the station's.
+// turn's held mark (TurnHeldAt), the settle mark (Settle) or the redirect mark
+// (Redirect). Station and untagged waits are the station's.
 // PIN: TestCoreOwnsWait
 // PIN: TestOnlyCoreOwnsWaitReadsTheHeldStamp
 func coreOwnsWait(steps []resolvedStep, waitIndex int) bool {
@@ -59,7 +59,7 @@ func coreOwnsWait(steps []resolvedStep, waitIndex int) bool {
 	if protocol.IsCoreWaitKind(w.WaitKind) {
 		return true
 	}
-	if w.TurnHeldAt != nil || w.Settle != nil {
+	if w.TurnHeldAt != nil || w.Settle != nil || w.Redirect != nil {
 		return true
 	}
 	return heldVacateAfter(steps, waitIndex) != nil
@@ -96,13 +96,16 @@ func heldVacateAfter(steps []resolvedStep, waitIndex int) *plan.Vacate {
 // coreWaitKind is the kind Core reports for a wait coreOwnsWait answered true
 // for: the stored kind when it is a Core kind (lane, vacate, turn, or one this
 // build does not know, reported as written), turn for a station wait Core holds
-// for the table, settle for one whose release Core holds while it settles, and
-// vacate for a station wait Core holds on a vacate stamp. Held for both turn
-// and vacate, it is turn: the Edge reads either as Core's, and the row's cause
-// says which is outstanding.
+// for the table, settle for one whose release Core holds while it settles or
+// whose redirect it holds, and vacate for a station wait Core holds on a vacate
+// stamp. Held for both turn and vacate, it is turn: the Edge reads either as
+// Core's, and the row's cause says which is outstanding.
 func coreWaitKind(w resolvedStep) string {
 	if protocol.IsCoreWaitKind(w.WaitKind) {
 		return w.WaitKind
+	}
+	if redirectHeld(w) {
+		return WaitKindSettle
 	}
 	if w.TurnHeldAt != nil {
 		return WaitKindTurn
@@ -112,6 +115,11 @@ func coreWaitKind(w resolvedStep) string {
 	}
 	return WaitKindVacate
 }
+
+// redirectHeld reports whether the wait carries the redirect mark: Core holds
+// it as it holds a settling release (coreWaitKind), and says so in its own
+// words (coreHeldRefusal).
+func redirectHeld(w resolvedStep) bool { return w.Redirect != nil }
 
 // claimedBin records which bin was claimed at which pickup step.
 type claimedBin struct {

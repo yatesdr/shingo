@@ -79,13 +79,15 @@ func (e *dispatchEmitter) EmitOrderSkipped(orderID int64, edgeUUID, stationID, e
 	}})
 }
 
-func (e *dispatchEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, recovers *int64) {
+func (e *dispatchEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, code protocol.TermCode, byPerson bool, recovers *int64) {
 	e.bus.Emit(Event{Type: EventOrderCancelled, Payload: OrderCancelledEvent{
 		OrderID:         orderID,
 		EdgeUUID:        edgeUUID,
 		StationID:       stationID,
 		Reason:          reason,
 		PreviousStatus:  previousStatus,
+		Code:            code,
+		ByPerson:        byPerson,
 		RecoversOrderID: recovers,
 	}})
 }

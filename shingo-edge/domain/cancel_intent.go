@@ -18,10 +18,12 @@ type CancelIntent struct {
 	Reason string `json:"reason"`
 	Actor  string `json:"actor,omitempty"`
 	// By is who asked, for what follows Core's end of the order: CancelByPerson
-	// writes the person's pause there (orders coreEnded); CancelByDecided
-	// leaves the keep-staged keeper's next pass to the flow that decided the
-	// order's spot (engine handleNodeOrderCompleted). "" for the other doors.
-	By string `json:"by,omitempty"`
+	// writes the person's hold there (orders coreEnded), with Who, the
+	// person's name, as the hold's who; CancelByDecided leaves the keep-staged
+	// keeper's next pass to the flow that decided the order's spot (engine
+	// handleNodeOrderCompleted). "" for the other doors.
+	By  string `json:"by,omitempty"`
+	Who string `json:"who,omitempty"`
 	// Env is the id of the envelope that carried the cancel last: Core's
 	// refusal is a reply to it (its CorID), and only a refusal that matches it
 	// is written (orders.RefuseCancel).
@@ -39,9 +41,9 @@ type CancelIntent struct {
 const (
 	// CancelByPerson is the Orders page's cancel: a person said stop.
 	CancelByPerson = "person"
-	// CancelByDecided is a cancel a changeover's START or CANCEL asked for an
-	// order whose spot it decides itself: the keep-staged keeper's pass is
-	// the flow's, not the cancel's end's.
+	// CancelByDecided is a cancel a changeover's START asked for an order
+	// whose spot it decides itself (SEND BACK's, at CONFIRM): the keep-staged
+	// keeper's pass is the flow's, not the cancel's end's.
 	CancelByDecided = "decided"
 )
 

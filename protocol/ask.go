@@ -68,6 +68,15 @@ const (
 	// picker; Core creates it through the checks every create runs and answers
 	// with its catalog row and carrier rows.
 	AskPartCreate = "part.create" // PartCreateRequest → PartCreateResponse
+	// AskChangeoverLook: a changeover START's question, ChangeoverAsk →
+	// ChangeoverOrders: what Core would do with each of the station's orders
+	// still bringing a bin to the changeover's nodes. It writes nothing.
+	AskChangeoverLook = "changeover.look"
+	// AskChangeoverAct: the act at CONFIRM, and at a changeover's CANCEL and
+	// forced cutover, ChangeoverAsk → ChangeoverOrders: Core does it, on what
+	// is true when the ask arrives, and answers what it did. A repeat is
+	// answered with the first answer.
+	AskChangeoverAct = "changeover.act"
 )
 
 // AskKinds is every kind Core answers, in a fixed order. Each side's census
@@ -77,7 +86,8 @@ const (
 // PIN: TestAskKinds_NamesEveryAskConst
 func AskKinds() []string {
 	return []string{AskBinLoad, AskBinPush, AskBinCount, AskBinClear, AskQualityHold, AskClearHome,
-		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskSeatRepair, AskLoaderRetrieve, AskPartCreate}
+		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskSeatRepair, AskLoaderRetrieve, AskPartCreate,
+		AskChangeoverLook, AskChangeoverAct}
 }
 
 // EdgeAsk is one question. Body is the kind's request, encoded.

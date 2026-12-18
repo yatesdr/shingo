@@ -94,7 +94,7 @@ func TestKeepStagedOneOwner_ABareSpotIsRefilledBehindTheLeg(t *testing.T) {
 	if refills, _ := liveSpot(t, fx, pinSpot); len(refills) != 0 {
 		t.Fatalf("the keeper refilled while the leg still brings a carrier to the spot")
 	}
-	if note := fx.eng.KeepStagedNote("L1"); !strings.Contains(note, "still bringing") {
+	if note := fx.eng.KeepStagedNote("L1").Note; !strings.Contains(note, "still bringing") {
 		t.Errorf("board note = %q, want it to say the leg is still bringing a bin", note)
 	}
 
@@ -329,14 +329,13 @@ func TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint(t *testing.T) {
 func runTurnedAway(eng *Engine) { eng.drainKeeperMarks() }
 
 // A CHANGEOVER'S OWN DECISION IS ITS SPOTS' UNTIL THE KEEPER'S NEXT. A start
-// and a cancel hold their lines' cells for their whole body, and the orders
-// they cancel end on their own goroutine, so the keeper's pass at each end is
+// and a cancel hold their lines' cells for their whole body, and an order that
+// ends meanwhile ends on its own goroutine, so the keeper's pass at that end is
 // turned away. The passes on a spot their decision covers are theirs to drop:
 // run the moment they let go, such a pass orders a refill they leave to the
-// keeper (one the cancel then withdrew, or one ahead of the flown return's
-// landing). A pass turned away on a spot they do not decide is run once the
-// cell is free, whoever held it: here a second process's line on the same
-// cell, whose order to the line the start cancels.
+// keeper's next decision point. A pass turned away on a spot they do not
+// decide is run once the cell is free, whoever held it: here a second
+// process's line on the same cell, whose order to the line the start cancels.
 func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T) {
 	t.Parallel()
 
@@ -371,7 +370,7 @@ func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T
 		other, err := fx.eng.orderMgr.CreateRetrieveOrder(orders.RetrieveSpec{Process: &n2, Quantity: 1,
 			Delivery: "L1", Source: "SRC-X", Payload: "PART-X", Origin: orders.NoDemand()})
 		testutil.MustNoErr(t, err, "its order to the line")
-		queueKeeperRefill(t, fx)
+		queueKeeperRefill(t, fx, "L1")
 
 		startKSChangeover(t, fx)
 		if o, err := fx.db.GetOrder(other.ID); err != nil || o.Status != orders.StatusCancelled {
@@ -393,17 +392,19 @@ func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T
 	})
 
 	// The F5 shape (TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying):
-	// the staying style's spare is leaving on a flown return when the cancel
-	// aborts the legs, so a pass run as the cancel lets go would order the
-	// staying part at once, ahead of the keeper's next decision point.
+	// the staying style's spare is leaving on a flown return at the cancel. The
+	// cancel orders nothing, and drops what it turned away on its spot; Core's
+	// word ending the legs, here by hand, is the keeper's next decision point.
 	t.Run("a cancel", func(t *testing.T) {
 		t.Parallel()
 		fx := seedLanding(t, protocol.ClaimRoleConsume, map[string]protocol.NodeBinInfo{
 			"L1": {Occupied: true, PayloadCode: "PART-OLD"}, "SPOT": {Occupied: true, PayloadCode: "PART-OLD"}})
+		coreFor(t, fx.eng).orders = pickNothing
 		startKSChangeover(t, fx)
 		_, returns := liveSpot(t, fx, "SPOT")
-		if len(returns) != 1 || len(changeoverLegs(t, fx)) == 0 {
-			t.Fatalf("fixture: the start made %d returns and %d legs, want 1 and some", len(returns), len(changeoverLegs(t, fx)))
+		legs := changeoverLegs(t, fx)
+		if len(returns) != 1 || len(legs) == 0 {
+			t.Fatalf("fixture: the start made %d returns and %d legs, want 1 and some", len(returns), len(legs))
 		}
 		testutil.MustNoErr(t, fx.db.UpdateOrderStatus(returns[0].ID, string(protocol.StatusInTransit)), "the return flies")
 
@@ -411,28 +412,35 @@ func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T
 		runTurnedAway(fx.eng)
 		if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 0 {
 			t.Fatalf("refills = %+v once the cancel let go, want none: the cancel decides the spot, and the passes "+
-				"its legs' ends were turned away with wait for the keeper's next", refills)
+				"it turned away there are dropped", refills)
+		}
+		for _, o := range legs {
+			testutil.MustNoErr(t, fx.eng.orderMgr.HandleCancelledNotice(&protocol.OrderCancelled{OrderUUID: o.UUID,
+				Reason: "changeover: no robot has it yet", Code: protocol.TermNotNeeded}), "Core's word on a leg")
+		}
+		if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 1 || refills[0].PayloadCode != "PART-OLD" {
+			t.Fatalf("refills at Core's word = %+v, want the keeper's one for PART-OLD", refills)
 		}
 		fx.eng.sweepCellLevels()
-		if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 1 || refills[0].PayloadCode != "PART-OLD" {
-			t.Fatalf("refills after the sweep = %+v, want the keeper's one for PART-OLD", refills)
+		if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 1 {
+			t.Fatalf("refills after the sweep = %+v, want the one still", refills)
 		}
 	})
 }
 
 // A START THAT ABORTS THE KEEPER'S QUEUED REFILL LEAVES IT ARMED. The start's
-// legs are written in the abort's own second, so they cannot re-arm the
-// keeper; the start writes the resume stamp, as REQUEST does
-// (rearmKeptLines). Here the stamps are the abort's second, as at the plant.
+// cancel is the changeover's decision (domain.CancelByDecided), which holds no
+// keeper, so the keeper refills the spot at its next pass. Here the start's
+// legs are written in the abort's own second, as at the plant.
 func TestKeepStagedOneOwner_AStartThatAbortsARefillLeavesTheKeeperArmed(t *testing.T) {
 	t.Parallel()
 	c := pinCase{role: protocol.ClaimRoleProduce, mode: protocol.SwapModeTwoRobot, read: readBare, queuedRef: true}
 	fx := c.seed(t)
-	queueKeeperRefill(t, fx)
+	queueKeeperRefill(t, fx, "L1")
 	startKSChangeover(t, fx)
 	sameSecondAsTheAbort(t, fx)
 
-	if pinPaused(t, fx, fx.toStyleID) {
+	if pinPaused(t, fx) {
 		t.Fatal("the keeper reads paused after a START that aborted its queued refill")
 	}
 	fx.eng.sweepCellLevels()
@@ -447,7 +455,7 @@ func TestKeepStagedOneOwner_AnUnknownSpotRefusesStart(t *testing.T) {
 	t.Parallel()
 	c := pinCase{role: protocol.ClaimRoleProduce, mode: protocol.SwapModeTwoRobot, read: readUnknown, staging: true}
 	fx := c.seed(t)
-	queueKeeperRefill(t, fx)
+	queueKeeperRefill(t, fx, "L1")
 
 	co, err := fx.eng.StartProcessChangeover(fx.processID, fx.toStyleID, "test", "keep-staged")
 	if err == nil || co != nil {

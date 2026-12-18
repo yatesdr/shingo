@@ -36,13 +36,20 @@ func scanProcess(scanner interface{ Scan(...any) error }) (Process, error) {
 	var createdAt string
 	var groupID sql.NullInt64
 	var deletedAt sql.NullString
+	var flipID sql.NullInt64
+	var flip domain.AutoReorderFlip
+	var flipAt string
 	if err := scanner.Scan(&p.ID, &p.Name, &p.Description, &p.ActiveStyleID, &p.TargetStyleID, &p.CounterPLCName, &p.CounterTagName, &p.CounterEnabled,
 		&p.IdentityTagName, &p.IdentityNone, &p.IdentityWarlinkManaged, &p.ChangeoverAutoArm, &groupID, &p.FlowComposerEnabled, &createdAt, &p.AutoReorderSwitchHMI,
-		&deletedAt); err != nil {
+		&deletedAt, &flipID, &flip.TurnedOn, &flip.By, &flip.Source, &flipAt); err != nil {
 		return p, err
 	}
 	p.CreatedAt = helpers.ScanTime(createdAt)
 	p.DeletedAt = helpers.ScanTimePtr(deletedAt)
+	if flipID.Valid {
+		flip.ID, flip.ProcessID, flip.At = flipID.Int64, p.ID, helpers.ScanTime(flipAt)
+		p.AutoReorderLastFlip = &flip
+	}
 	if groupID.Valid {
 		id := groupID.Int64
 		p.GroupID = &id
@@ -50,9 +57,14 @@ func scanProcess(scanner interface{ Scan(...any) error }) (Process, error) {
 	return p, nil
 }
 
-const processSelect = `id, name, description, active_style_id, target_style_id, counter_plc_name, counter_tag_name, counter_enabled,
+// processSelect is a process row and its newest auto-reorder flip (the
+// line's switch, Process.AutoReorderLastFlip), in one statement: every read of
+// a process carries the switch both keepers read.
+const processSelect = `processes.id, name, description, active_style_id, target_style_id, counter_plc_name, counter_tag_name, counter_enabled,
 	identity_tag_name, identity_none, identity_warlink_managed, changeover_auto_arm, group_id, flow_composer_enabled, created_at,
-	auto_reorder_switch_hmi, deleted_at`
+	auto_reorder_switch_hmi, deleted_at, f.id, COALESCE(f.turned_on, 1), COALESCE(f.by, ''), COALESCE(f.source, ''), COALESCE(f.at, '')
+	FROM processes
+	LEFT JOIN auto_reorder_flips f ON f.id = (SELECT MAX(id) FROM auto_reorder_flips WHERE process_id = processes.id)`
 
 // liveProcessRow is the WHERE fragment for "this processes row is not a
 // tombstone" (Edge v64). Every process-row write in this package carries it
@@ -63,7 +75,7 @@ const liveProcessRow = ` AND deleted_at IS NULL`
 // List returns every live process row sorted by name: a tombstone (a deleted
 // process the delete kept, Edge v64) is left out. Get reads one.
 func List(db *sql.DB) ([]Process, error) {
-	rows, err := db.Query(`SELECT ` + processSelect + ` FROM processes WHERE deleted_at IS NULL ORDER BY name`)
+	rows, err := db.Query(`SELECT ` + processSelect + ` WHERE deleted_at IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +95,7 @@ func List(db *sql.DB) ([]Process, error) {
 // GetStyle reads a deleted style: history that names a deleted process reads
 // its row. A door that acts on the process asks GetLive.
 func Get(db DBTX, id int64) (*Process, error) {
-	l, err := scanProcess(db.QueryRow(`SELECT `+processSelect+` FROM processes WHERE id = ?`, id))
+	l, err := scanProcess(db.QueryRow(`SELECT `+processSelect+` WHERE processes.id = ?`, id))
 	if err != nil {
 		return nil, err
 	}
@@ -800,8 +812,9 @@ func SetNodeCurtain(db *sql.DB, id int64, enabled bool, plcName, tagName string,
 
 // DeleteNode retires a process_node: in one transaction it sets deleted_at,
 // deletes the node's runtime row (stale runtime state for a node nobody can
-// address shows as a phantom badge) and deletes its lineside piles (stock at a
-// retired cell is a number Core would mirror with no place to put it). A
+// address shows as a phantom badge), its keeper rows (a hold at a position
+// nobody can restart) and its lineside piles (stock at a retired cell is a
+// number Core would mirror with no place to put it). A
 // runtime row with a cart bound is kept, the cart's pointer and count with it,
 // so the lift should still flush the count and leave the seat
 // (Engine.leaveSeatsAtLift finds the seats by bin, retired or not). The node
@@ -821,6 +834,9 @@ func DeleteNode(db *sql.DB, id int64) error {
 	seat, err := oneRow(tx.Exec(`DELETE FROM process_node_runtime_states WHERE process_node_id = ? AND active_bin_id IS NULL`,
 		id))
 	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM keeper_states WHERE process_node_id = ?`, id); err != nil {
 		return err
 	}
 	if seat {
@@ -878,25 +894,35 @@ func generateNodeCode(db *sql.DB, processID int64, coreNodeName, name string) (s
 
 // --- process node runtime states ---
 
-// closedCart is a runtime row's closed cart in its SELECTs (scanRuntime's
-// ClosedBinID), read from the log.
+// closedCart is a runtime row's closed cart in its writes' guards, read from
+// the log (runtimeSelect reads it for ClosedBinID under its alias).
 var closedCart = stationlog.ClosedCartSQL("process_node_runtime_states")
+
+// runtimeSelect is a runtime row and its position's auto-reorder keeper row
+// (RuntimeState.AutoReorder), in one statement: the sweep's batched read
+// carries the hold it decides on.
+var runtimeSelect = `SELECT r.id, r.process_node_id, active_claim_id, active_bin_id, active_bin_epoch, lineside_payload_code,
+		lineside_payload_known, lineside_source, lineside_at, remaining_uop_cached,
+		pending_uop_delta, pending_uop_payload, hold_stopped, ` + keeperCols + `,
+		active_order_id, staged_order_id, active_pull, updated_at, ` + stationlog.ClosedCartSQL("r") + `, placed_seq, told_seq
+		FROM process_node_runtime_states r
+		LEFT JOIN keeper_states k ON k.process_node_id = r.process_node_id AND k.keeper = '` + string(domain.KeeperAutoReorder) + `'`
 
 func scanRuntime(scanner interface{ Scan(...any) error }) (RuntimeState, error) {
 	var r RuntimeState
-	var updatedAt, linesideAt, holdAt, goAt string
+	var updatedAt, linesideAt string
+	var ks keeperScan
 	err := scanner.Scan(&r.ID, &r.ProcessNodeID, &r.ActiveClaimID, &r.ActiveBinID, &r.ActiveBinEpoch,
 		&r.LinesidePayloadCode, &r.LinesidePayloadKnown, &r.LinesideSource, &linesideAt, &r.RemainingUOPCached,
 		&r.PendingUOPDelta, &r.PendingUOPPayload, &r.HoldStopped,
-		&r.ReorderHold, &holdAt, &r.ReorderHoldNote, &goAt, &r.ActiveOrderID, &r.StagedOrderID, &r.ActivePull, &updatedAt,
+		&ks.held, &ks.at, &ks.by, &ks.why, &ks.restarted, &r.ActiveOrderID, &r.StagedOrderID, &r.ActivePull, &updatedAt,
 		&r.ClosedBinID, &r.PlacedSeq, &r.ToldSeq)
 	if err != nil {
 		return r, err
 	}
 	r.UpdatedAt = helpers.ScanTime(updatedAt)
 	r.LinesideAt = helpers.ScanTime(linesideAt)
-	r.ReorderHoldAt = helpers.ScanTime(holdAt)
-	r.ReorderGoAt = helpers.ScanTime(goAt)
+	r.AutoReorder = ks.state()
 	return r, nil
 }
 
@@ -979,11 +1005,7 @@ func RuntimesForNodes(db DBTX, processNodeIDs []int64) (map[int64]*RuntimeState,
 		placeholders.WriteByte('?')
 		args = append(args, id)
 	}
-	rows, err := db.Query(`SELECT id, process_node_id, active_claim_id, active_bin_id, active_bin_epoch, lineside_payload_code,
-		lineside_payload_known, lineside_source, lineside_at, remaining_uop_cached,
-		pending_uop_delta, pending_uop_payload, hold_stopped, reorder_hold, reorder_hold_at, reorder_hold_note, reorder_go_at,
-		active_order_id, staged_order_id, active_pull, updated_at, `+closedCart+`, placed_seq, told_seq
-		FROM process_node_runtime_states WHERE process_node_id IN (`+placeholders.String()+`)`, args...)
+	rows, err := db.Query(runtimeSelect+` WHERE r.process_node_id IN (`+placeholders.String()+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1001,11 +1023,9 @@ func RuntimesForNodes(db DBTX, processNodeIDs []int64) (map[int64]*RuntimeState,
 
 // EnsureRuntime returns the runtime row for a process_node, inserting a fresh
 // one when none exists; INSERT OR IGNORE keeps concurrent callers (the tick,
-// an HMI handler, the station service) from racing. A fresh row takes the
-// line's auto-reorder switch: a line whose last flip (auto_reorder_flips,
-// FlipAutoReorder) switched it off starts the new position off, with that
-// flip's who and when, in the same INSERT; a line never flipped, or last
-// switched on, starts it on.
+// an HMI handler, the station service) from racing. The line's auto-reorder
+// switch is the line's setting (Process.AutoReorderOff), so a fresh row copies
+// nothing of it.
 func EnsureRuntime(db *sql.DB, processNodeID int64) (*RuntimeState, error) {
 	if r, err := GetRuntime(db, processNodeID); err == nil {
 		return r, nil
@@ -1019,31 +1039,18 @@ func EnsureRuntime(db *sql.DB, processNodeID int64) (*RuntimeState, error) {
 }
 
 // writeEnsureRuntimeRow is EnsureRuntime's insert, for a caller in a transaction
-// or one that needs no row back: one INSERT OR IGNORE that takes the line's
-// auto-reorder switch, as EnsureRuntime says. activePull is the new row's
-// pull side; an existing row is left as it is. Every writer of a fresh seat
-// row inserts through here (EnsureRuntime, InsertSeat,
-// ChangeoverService.Create, StationService.ensureSeat), so none starts a
-// switched-off line's position on.
+// or one that needs no row back: one INSERT OR IGNORE of a node that exists.
+// activePull is the new row's pull side; an existing row is left as it is.
+// Every writer of a fresh seat row inserts through here (EnsureRuntime,
+// InsertSeat, ChangeoverService.Create, StationService.ensureSeat).
 func writeEnsureRuntimeRow(ex DBTX, processNodeID int64, activePull bool) (bool, error) {
-	return oneRow(ex.Exec(`INSERT OR IGNORE INTO process_node_runtime_states (process_node_id, reorder_hold, reorder_hold_at, reorder_hold_note, active_pull)
-		SELECT pn.id,
-		       CASE WHEN f.turned_on = 0 THEN ? ELSE '' END,
-		       CASE WHEN f.turned_on = 0 THEN f.at ELSE '' END,
-		       CASE WHEN f.turned_on = 0 THEN f.by ELSE '' END,
-		       ?
-		FROM process_nodes pn
-		LEFT JOIN auto_reorder_flips f ON f.id = (SELECT MAX(id) FROM auto_reorder_flips WHERE process_id = pn.process_id)
-		WHERE pn.id = ?`, string(domain.ReorderHoldPersonOff), activePull, processNodeID))
+	return oneRow(ex.Exec(`INSERT OR IGNORE INTO process_node_runtime_states (process_node_id, active_pull)
+		SELECT pn.id, ? FROM process_nodes pn WHERE pn.id = ?`, activePull, processNodeID))
 }
 
 // GetRuntime returns the runtime row for a process_node.
 func GetRuntime(db DBTX, processNodeID int64) (*RuntimeState, error) {
-	r, err := scanRuntime(db.QueryRow(`SELECT id, process_node_id, active_claim_id, active_bin_id, active_bin_epoch, lineside_payload_code,
-		lineside_payload_known, lineside_source, lineside_at, remaining_uop_cached,
-		pending_uop_delta, pending_uop_payload, hold_stopped, reorder_hold, reorder_hold_at, reorder_hold_note, reorder_go_at,
-		active_order_id, staged_order_id, active_pull, updated_at, `+closedCart+`, placed_seq, told_seq
-		FROM process_node_runtime_states WHERE process_node_id=?`, processNodeID))
+	r, err := scanRuntime(db.QueryRow(runtimeSelect+` WHERE r.process_node_id=?`, processNodeID))
 	if err != nil {
 		return nil, err
 	}

@@ -469,6 +469,9 @@ function finish() {
         process.exit(1);
     }
     console.log('all passed');
+    // Its fakes that never answer are still waiting: the end is said
+    // (ran-to-end.js).
+    process.exit(0);
 }
 feedTests().then(finish, (e) => {
     failures++;

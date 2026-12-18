@@ -140,9 +140,9 @@ type StationService struct {
 	// loaders resolves a node's parent loader for the operator view
 	// (SetLoaderResolver). Optional: nil makes no tile a loader tile.
 	loaders LoaderResolver
-	// keepStaged resolves a line's keep-staged keeper sentence; nil leaves
+	// keepStaged resolves a line's keep-staged keeper word; nil leaves
 	// KeepStagedNote empty. The engine injects KeepStagedNote.
-	keepStaged func(coreNodeName string) string
+	keepStaged func(coreNodeName string) domain.KeepStagedWord
 	// unloaderAsk resolves an unloader window's pending U1 note (the engine's
 	// UnloaderAskNote); nil leaves AskPending empty.
 	unloaderAsk func(coreNodeName string) string
@@ -705,10 +705,12 @@ func (s *StationService) binTypeForPayload(payloadCode string) string {
 	return s.binTypes(payloadCode)
 }
 
-// SetKeepStagedResolver injects the keep-staged keeper's sentence per line (the
+// SetKeepStagedResolver injects the keep-staged keeper's word per line (the
 // engine's KeepStagedNote) so BuildView can render its chip. Optional; unset
 // leaves KeepStagedNote empty.
-func (s *StationService) SetKeepStagedResolver(r func(coreNodeName string) string) { s.keepStaged = r }
+func (s *StationService) SetKeepStagedResolver(r func(coreNodeName string) domain.KeepStagedWord) {
+	s.keepStaged = r
+}
 
 // SetUnloaderAskResolver injects the pending U1 note per unloader window (the
 // engine's UnloaderAskNote) so BuildView can put it on the window's card.
@@ -1102,10 +1104,9 @@ func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store
 	}
 
 	// The line's auto-reorder switch, where Processes shows it on the station:
-	// on unless a person has switched it off at one of this board's positions,
-	// read from the runtime rows the tiles already hold.
+	// the line's setting, read with the process row.
 	if process.AutoReorderSwitchHMI {
-		view.AutoReorderSwitch = &domain.StationAutoReorderSwitch{On: !domain.SwitchedOffOnTiles(view.Nodes)}
+		view.AutoReorderSwitch = &domain.StationAutoReorderSwitch{On: process.AutoReorderOff() == nil}
 	}
 	rows, claims := s.servedPass(view.Nodes)
 	view.Serves = rows
@@ -1563,9 +1564,6 @@ func (s *StationService) newStationView(stationID int64) (*store.OperatorStation
 	})
 	if co, err := s.db.GetActiveProcessChangeover(process.ID); err == nil {
 		view.ActiveChangeover = co
-		if stationTask, err := s.db.GetChangeoverStationTaskByStation(co.ID, stationID); err == nil {
-			view.StationTask = stationTask
-		}
 	}
 	return view, nil
 }
@@ -1851,6 +1849,36 @@ func (s *StationService) nodeTileClaim(node *processes.Node, process *processes.
 	return tileClaim(f)
 }
 
+// keepStagedTile draws the keep-staged keeper's word on a line's tile: its
+// sentence, its chip (domain.KeepStagedChip), and whether tapping the chip
+// restarts the keeper (a hold a person may end).
+func (s *StationService) keepStagedTile(nv *store.StationNodeView, coreNode string, switchOnBoard bool) {
+	if s.keepStaged == nil {
+		return
+	}
+	w := s.keepStaged(coreNode)
+	nv.KeepStagedNote = w.Note
+	nv.KeepStagedChip = domain.KeepStagedChip(w, switchOnBoard)
+	nv.KeepStagedRestart = domain.KeeperHeld{Hold: w.Hold, Sentence: w.Note}.Restartable()
+}
+
+// autoReorderTile draws a held automatic ask on a position's tile: the sweep's
+// own decider (domain.AutoReorderHeld) on the claim, row and line switch in
+// hand, on the engine's clock, which stamped the hold; its sentence for the
+// panel, its chip, and whether tapping the chip restarts the keeper. The
+// line's switch draws no chip where the header carries it (ReorderHoldChip);
+// the panel still says it.
+// PIN: TestBuildView_AHeldTileCarriesItsChip
+func autoReorderTile(nv *store.StationNodeView, process *processes.Process, runtime *processes.RuntimeState) {
+	held := domain.AutoReorderHeld(nv.ActiveClaim, process.AutoReorderOff(), runtime, clock.Now())
+	if !held.Holds() {
+		return
+	}
+	nv.AutoReorderHold, nv.AutoReorderNote = held.Hold, held.Sentence
+	nv.AutoReorderChip = domain.ReorderHoldChip(nv.ActiveClaim, held.Hold, runtime.AutoReorder.By, process.AutoReorderSwitchHMI)
+	nv.AutoReorderRestart = held.Restartable()
+}
+
 // buildNodeTile assembles one tile: its claims, runtime, orders, swap-readiness,
 // lineside buckets, release error, stranded chip, refusals, and -- for a
 // loader window or position -- the loader as the board reads it.
@@ -1901,6 +1929,7 @@ func (s *StationService) buildNodeTile(
 	if nodeTask, ok := nodeTaskMap[node.ID]; ok {
 		taskCopy := nodeTask
 		nodeView.ChangeoverTask = &taskCopy
+		nodeView.ChangeoverDone = taskCopy.State.IsTerminal(taskCopy.Situation)
 	}
 	// A child tile is here because the node it extends is: it owns no task
 	// and no order, so the board draws no release button.
@@ -1910,7 +1939,6 @@ func (s *StationService) buildNodeTile(
 	// operator needs to see the demand (orders.ListActiveByNodeKeys).
 	// Scar: service-loader-tile-shows-sourced-orders
 	nodeView.Orders = b.boardOrders[node.ID]
-	nodeView.CanSkip = canSkipChangeoverStep(nodeView.ChangeoverTask, nodeView.Orders)
 	nodeView.SwapReady = store.ComputeSwapReady(s.db, nodeView.ActiveClaim, runtime, nodeView.ChangeoverTask)
 	nodeView.ReleasesAsPair = store.ReleasesAsPair(nodeView.ActiveClaim)
 	// The RELEASE button's word: the claim the tile already holds against the
@@ -1936,23 +1964,14 @@ func (s *StationService) buildNodeTile(
 		NodeID: node.ID, CoreNode: node.CoreNodeName, Claim: OfferClaim(claims), Runtime: runtime,
 		Legs: nodeView.Orders, Changeover: b.changeoverLegs, Steps: b.storedBefore,
 		TaskChanges: task != nil && task.Situation != string(domain.SituationUnchanged),
+		WaitsOnCore: task != nil && task.State == domain.NodeTaskWaiting,
 	}, releasePurposes(nodeView.Orders))
-	if s.keepStaged != nil {
-		nodeView.KeepStagedNote = s.keepStaged(node.CoreNodeName)
-	}
+	s.keepStagedTile(&nodeView, node.CoreNodeName, process.AutoReorderSwitchHMI)
 	if s.unloaderAsk != nil {
 		nodeView.AskPending = s.unloaderAsk(node.CoreNodeName)
 	}
 	nodeView.CountWaits = countWaits(node.CoreNodeName, nodeView.ActiveClaim, runtime)
-	// The chip and the panel's sentence for a held automatic ask: the sweep's
-	// own decider on the claim and row in hand, on the engine's clock, which
-	// stamped the hold. A person's off draws no chip where the header carries
-	// the line's switch (ReorderHoldChip); the panel still says it.
-	if held := domain.AutoReorderHeld(nodeView.ActiveClaim, runtime, clock.Now()); held.Holds() {
-		nodeView.AutoReorderHold, nodeView.AutoReorderNote = held.Hold, held.Sentence
-		nodeView.AutoReorderChip = domain.ReorderHoldChip(nodeView.ActiveClaim, held.Hold,
-			runtime.ReorderHoldNote, process.AutoReorderSwitchHMI)
-	}
+	autoReorderTile(&nodeView, process, runtime)
 	// The customer's half: this node has a live order for a part a loader
 	// has refused. The supplier is not its own customer: a window's own
 	// orders are the calls it was asked to fill, so its own refusal (keyed
@@ -2066,25 +2085,4 @@ func countWaits(coreNode string, claim *processes.NodeClaim, rt *processes.Runti
 		return ""
 	}
 	return fmt.Sprintf("The line is on %s; its parts are logged until %s's bin lands.", coreNode, coreNode)
-}
-
-// canSkipChangeoverStep is domain.AbandonRefusal over the orders the board
-// already holds for the node. An order the board does not list is not live,
-// which is how the abandon reads a terminal one: nothing left to cancel.
-func canSkipChangeoverStep(task *domain.NodeTask, nodeOrders []domain.Order) bool {
-	if task == nil {
-		return false
-	}
-	find := func(id *int64) *domain.Order {
-		if id == nil {
-			return nil
-		}
-		for i := range nodeOrders {
-			if nodeOrders[i].ID == *id {
-				return &nodeOrders[i]
-			}
-		}
-		return nil
-	}
-	return domain.AbandonRefusal(*task, find(task.NextMaterialOrderID), find(task.OldMaterialReleaseOrderID), false) == nil
 }

@@ -63,23 +63,9 @@ func pressHeld(order *orders.Order, env *protocol.Envelope) bool {
 // held at its wait, the claim's read, one fleet read, and the append path or
 // one plan write when the segment is sent again.
 func (d *Dispatcher) RedriveUnsettledReleases(orderID int64) []int64 {
-	var cands []*orders.Order
-	if orderID != 0 {
-		o, err := d.db.GetOrder(orderID)
-		if err != nil || o == nil {
-			return nil
-		}
-		cands = []*orders.Order{o}
-	} else {
-		var err error
-		if cands, err = d.db.SettleWaitCandidates(); err != nil {
-			log.Printf("dispatch: held release: could not read the held set: %v (the floor retries)", err)
-			return nil
-		}
-	}
 	now := clock.Now().UTC()
 	var advanced []int64
-	for _, o := range cands {
+	for _, o := range d.heldCandidates(orderID, "settle") {
 		if d.redriveUnsettledOrder(o, now) {
 			advanced = append(advanced, o.ID)
 		}
@@ -87,11 +73,33 @@ func (d *Dispatcher) RedriveUnsettledReleases(orderID int64) []int64 {
 	return advanced
 }
 
-// sweepSettleWaiters is PopReleaseUnsettled's floor, on the lane floor's 60 s
-// tick, with a record for each order whose row advanced.
+// heldCandidates is a held release's re-driver's set: the one order, or (0)
+// every live order whose plan carries mark (store.DB.HeldWaitCandidates).
+func (d *Dispatcher) heldCandidates(orderID int64, mark string) []*orders.Order {
+	if orderID != 0 {
+		o, err := d.db.GetOrder(orderID)
+		if err != nil || o == nil {
+			return nil
+		}
+		return []*orders.Order{o}
+	}
+	cands, err := d.db.HeldWaitCandidates(mark)
+	if err != nil {
+		log.Printf("dispatch: held %s: could not read the held set: %v (the floor retries)", mark, err)
+	}
+	return cands
+}
+
+// sweepSettleWaiters is the floor of the two sends Core holds while it
+// settles them against the fleet, PopReleaseUnsettled's and PopRedirectHeld's
+// (redirect_home.go), on the lane floor's 60 s tick, with a record for each order
+// whose row advanced.
 func (d *Dispatcher) sweepSettleWaiters() {
 	for _, id := range d.RedriveUnsettledReleases(0) {
 		d.recordFloorRelease(floorWaiter{orderID: id, pop: PopReleaseUnsettled, cause: CauseSegmentUnsettled})
+	}
+	for _, id := range d.RedriveRedirects(0) {
+		d.recordFloorRelease(floorWaiter{orderID: id, pop: PopRedirectHeld, cause: CauseSegmentUnsettled})
 	}
 }
 
@@ -202,16 +210,24 @@ func (d *Dispatcher) handBack(claim *waitClaim, steps []resolvedStep, mark plan.
 		d.setQueueReason(order, protocol.QueueWaitingForPartner, CauseReleaseHandedBack,
 			QueueParams{Destination: steps[idx].Node})
 	}
+	d.tellHandedBack(order, mark, sentence)
+}
+
+// tellHandedBack tells a station that Core gave up a release it held: the row
+// says why, and the press is refused under its own envelope, so the Edge rolls
+// that release back and offers RELEASE with the sentence. Sent through the
+// outbox after the hold's write commits.
+func (d *Dispatcher) tellHandedBack(order *orders.Order, press plan.SettleHold, sentence string) {
 	log.Printf("dispatch: held release handed back: order %d at wait_index %d: %s", order.ID, order.WaitIndex, sentence)
 	d.db.AppendAudit("order", order.ID, "release_handed_back", "", sentence, "system")
-	press := &protocol.Envelope{ID: mark.Env, Src: protocol.Address{Station: mark.Station}}
-	d.replies.SendError(press, order.EdgeUUID, "invalid_state", sentence)
+	env := &protocol.Envelope{ID: press.Env, Src: protocol.Address{Station: press.Station}}
+	d.replies.SendError(env, order.EdgeUUID, "invalid_state", sentence)
 }
 
 // stampAsked records a send of a held segment that the fleet did not take, or
-// did not answer, as the last call that failed. Only while the row is still the
-// one the send was cut from: an order cancelled, advanced or re-planned since
-// keeps what it has.
+// did not answer, as the last call that failed, on the wait's settle mark or
+// its redirect mark. Only while the row is still the one the send was cut
+// from: an order cancelled, advanced or re-planned since keeps what it has.
 func (d *Dispatcher) stampAsked(sent *orders.Order, now time.Time) {
 	fresh, err := d.db.GetOrder(sent.ID)
 	if err != nil || fresh == nil || protocol.IsTerminal(fresh.Status) || fresh.WaitIndex != sent.WaitIndex ||
@@ -222,11 +238,16 @@ func (d *Dispatcher) stampAsked(sent *orders.Order, now time.Time) {
 	if !ok {
 		return
 	}
-	_, w := settleMarkAt(steps, fresh.WaitIndex)
-	if w == nil {
+	switch i := waitPosition(steps, fresh.WaitIndex); {
+	case i < 0:
+		return
+	case steps[i].Redirect != nil:
+		steps[i].Redirect.AskedAt = now
+	case steps[i].Settle != nil:
+		steps[i].Settle.AskedAt = now
+	default:
 		return
 	}
-	w.Settle.AskedAt = now
 	if err := d.storeHeldSteps(fresh, steps); err != nil {
 		log.Printf("dispatch: held release: order %d: record the send that failed: %v", fresh.ID, err)
 	}

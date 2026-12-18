@@ -344,7 +344,7 @@ func TestReconciler_ClosesChangeoverOnTerminalState(t *testing.T) {
 			testutil.MustNoErr(t, err, "create from style")
 			toStyle, err := db.CreateStyle("TO-"+tc.name, "", procID)
 			testutil.MustNoErr(t, err, "create to style")
-			if _, err := eng.changeoverService.Create(procID, &fromStyle, toStyle, "op", "", nil, nil, nil, nil); err != nil {
+			if _, err := eng.changeoverService.Create(procID, &fromStyle, toStyle, "op", "", nil, nil, nil); err != nil {
 				t.Fatalf("create changeover: %v", err)
 			}
 			co, err := db.GetActiveProcessChangeover(procID)

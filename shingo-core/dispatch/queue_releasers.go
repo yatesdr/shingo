@@ -64,6 +64,12 @@ const (
 	// the fleet, so it re-drives it and floors it, for five minutes from the
 	// press; then the wait is handed back to the station (PopStationWait).
 	PopReleaseUnsettled WaitPopulation = "release-unsettled"
+	// PopRedirectHeld is an order whose robot Core is sending home from a
+	// station wait (redirect_home.go): the wait carries the redirect mark and Core
+	// holds the send of the new rest as it holds a station's release, for
+	// five minutes from the act; then the order is cancelled and the recovery
+	// takes its bins.
+	PopRedirectHeld WaitPopulation = "redirect-held"
 	// PopNone is the honest answer for a declared cause nothing produces. It is
 	// not a population; it is the absence of one, named so the totality test can
 	// tell "no orders wait under this" from "nobody wrote the row".
@@ -203,6 +209,17 @@ var waitPopulations = []populationReleaser{
 		population: PopReleaseUnsettled,
 		owner:      OwnerCore,
 		redriver:   "Dispatcher.RedriveUnsettledReleases",
+		events:     []string{"StatusStaged"},
+		floor:      "Dispatcher.SweepLaneWaiters (60s)",
+	},
+	{
+		// The same machinery for a redirect's send: the staged hook asks it,
+		// the floor re-reads the population from the plans, and a resend waits
+		// settleResendAfter. A redirect not yet written (the fleet had not said
+		// whether it held the old rest) is the act again.
+		population: PopRedirectHeld,
+		owner:      OwnerCore,
+		redriver:   "Dispatcher.RedriveRedirects",
 		events:     []string{"StatusStaged"},
 		floor:      "Dispatcher.SweepLaneWaiters (60s)",
 	},
@@ -661,12 +678,13 @@ var causeReleasers = []causeReleaser{
 	},
 	{
 		cause:       CauseSegmentUnsettled,
-		populations: []WaitPopulation{PopGateStaged, PopReleaseUnsettled},
+		populations: []WaitPopulation{PopGateStaged, PopReleaseUnsettled, PopRedirectHeld},
 		what: "a later ask's read of the fleet: the next append's own compare, the robot reporting at a wait, " +
-			"a held station release's re-driver, or boot — held as sent, the row advances; held none, the " +
-			"order is released again (a held station release once its failed call is 70 s old, and handed " +
-			"back to the station, release-handed-back, when nothing settled five minutes from the press); " +
-			"held in part, segment-disagrees",
+			"a held station release's or a redirect's re-driver, or boot — held as sent, the row advances; " +
+			"held none, the order is released again (a held station release or a redirect once its failed " +
+			"call is 70 s old; when nothing settled five minutes from the press a station release is handed " +
+			"back to the station, release-handed-back, and a redirected order is cancelled for the " +
+			"recovery); held in part, segment-disagrees",
 	},
 	{
 		cause:       CauseSegmentDisagrees,

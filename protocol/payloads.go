@@ -375,16 +375,17 @@ const CancelActorEdge = "edge"
 // accepted the half-swap: the partner evac the fleet has committed is not
 // cancelled in response, since Core cannot recall a robot mid-drive. Core's
 // swap-peer unwind switches on this exact reason; every other reason keeps
-// the fail-closed peer cancel.
+// the fail-closed peer cancel. Only an Edge from before its Accept Half-Swap
+// button was removed sends it; Core reads it for such an Edge.
 const CancelReasonAcceptHalfSwap = "accept_half_swap"
 
 // CancelReasonAbandonedPrefix opens the reason of a cancel made because an
 // order waited too long, not because anyone asked. The Edge's idle rule
 // writes it (CancelReasonLineIdle); a Core before v0.9.0 also wrote it, from a
 // stuck-order sweep, and no current Core does. The Edge reads it on a cancel
-// Core sends and switches the position's auto-reorder off rather than pausing
-// it (shingo-edge/orders.holdOnCoreCancel); from a current Core that cancel is
-// the echo of the Edge's own idle cancel.
+// Core sends and holds the position's auto-reorder idle rather than for a
+// retry (shingo-edge/orders.coreCancelHold); from a current Core that cancel
+// is the echo of the Edge's own idle cancel.
 const CancelReasonAbandonedPrefix = "abandoned:"
 
 // CancelReasonLineIdle is the reason of the Edge's own cancel of the robots
@@ -392,6 +393,13 @@ const CancelReasonAbandonedPrefix = "abandoned:"
 // (shingo-edge/engine/idle_cancel.go). It opens CancelReasonAbandonedPrefix,
 // so a reader of the prefix files it as a wait given up, not a person's stop.
 const CancelReasonLineIdle = CancelReasonAbandonedPrefix + " line idle"
+
+// CancelReasonChangeoverPrefix opens the reason of each cancel Core's
+// changeover act writes (shingocore/dispatch's changeoverAct), the process's
+// name after it. The Edge reads it on a changeover's own leg as that
+// changeover's CANCEL (shingoedge/engine's endedByCancelsAct), so the read
+// holds across an Edge restart.
+const CancelReasonChangeoverPrefix = "changeover of process "
 
 // OrderReceipt confirms delivery acceptance.
 type OrderReceipt struct {
@@ -511,6 +519,23 @@ type OrderUpdate struct {
 	// Core that does not version, and the station then applies as it always
 	// did. Additive: an older Edge ignores it.
 	Version int64 `json:"version,omitempty"`
+	// Steps is the order's plan, sent when Core changes a live order's plan
+	// in a way the station's copy should follow (Core's plan-change door);
+	// nil on every other update, and nil is not a clear. The station keeps
+	// its own copy of the steps and decides from it, so it is sent the steps,
+	// not a destination. Additive: an older Edge ignores it.
+	Steps *OrderSteps `json:"steps,omitempty"`
+}
+
+// OrderSteps is an order's plan as the station sees it, on an OrderUpdate.
+type OrderSteps struct {
+	// Steps is the plan with Core's own waits left out (a lane's, a turn's, a
+	// vacate's, a settle's): the steps the station built, as Core now holds
+	// them.
+	Steps []ComplexOrderStep `json:"steps"`
+	// Done is how many of Steps the fleet has finished. The steps still to
+	// run are Steps[Done:].
+	Done int `json:"done"`
 }
 
 // OrderDelivered signals fleet delivery complete. It closes the order; the
@@ -522,12 +547,12 @@ type OrderDelivered struct {
 	OrderUUID string `json:"order_uuid"`
 	// DeliveredAt is when the fleet reported the physical delivery.
 	DeliveredAt time.Time `json:"delivered_at"`
-	// BinID is the Core id of the carrier the order leaves at its process
-	// node: the order's one cart, or, for an order that carries several, the
-	// cart its plan sets down last at the process node (see BinDestNode). Nil
-	// when the order carries no cart at delivery, or when no cart of a
-	// multi-bin order rests at the process node. The Edge checks it against
-	// the carrier bound at that seat.
+	// BinID is the Core id of the carrier the order delivered: the order's
+	// one cart, wherever it rests, or, for an order that carries several, the
+	// cart its plan sets down last at the process node. BinDestNode says
+	// where it rests. Nil when the order carries no cart at delivery, or when
+	// no cart of a multi-bin order rests at the process node. The Edge checks
+	// it against the carrier bound at that seat when it rests there.
 	BinID *int64 `json:"bin_id,omitempty"`
 
 	// DeliveryNode is the Core dot-name of the destination, set on every order,
@@ -537,12 +562,12 @@ type OrderDelivered struct {
 	DeliveryNode string `json:"delivery_node,omitempty"`
 
 	// BinDestNode is the Core dot-name of the node BinID's cart comes to rest
-	// at, set only for an order that carries several carts. For a swap it is
-	// the authoritative per-bin landing node, unlike DeliveryNode (the last
-	// dropoff — the supermarket for the evac leg) or a steps-derived final
-	// dropoff. The Edge's check applies when BinDestNode equals its process
-	// node's CoreNodeName. Empty for a single-cart order, which the Edge gates
-	// on its steps' final dropoff or DeliveryNode.
+	// at. For a swap it is the authoritative per-bin landing node, unlike
+	// DeliveryNode (the last dropoff — the supermarket for the evac leg) or a
+	// steps-derived final dropoff. The Edge's check applies when BinDestNode
+	// equals its process node's CoreNodeName. Empty from an older Core for a
+	// single-cart order, which the Edge then gates on its steps' final dropoff
+	// or DeliveryNode.
 	BinDestNode string `json:"bin_dest_node,omitempty"`
 }
 
@@ -616,13 +641,15 @@ type BinLanded struct {
 	Repair *SeatSaw `json:"repair,omitempty"`
 }
 
-// BinReturn tells a station what became of the bin its cancelled order left
-// on a robot's deck. Sent on SubjectBinReturn, keyed by the cancelled order's
-// uuid, at most twice per episode: returning (the return order was dispatched
-// or parked), then returned (it completed); or held, when no return was made
-// or the return order ended without placing the bin. Destination is where the
-// return takes the bin and Reason the hold's sentence: display text the Edge
-// stores and shows, and decides nothing from.
+// BinReturn tells a station what became of a bin its cancelled or failed order
+// left on a robot's deck or short of its last drop. Sent on SubjectBinReturn,
+// keyed by that order's uuid, at most twice per bin: returning (the return
+// order was dispatched or parked), then returned (it completed); or held, when
+// no return was made or the return order ended without placing the bin.
+// Destination is where the return takes the bin and Reason the hold's
+// sentence, which says where the bin is when Core knows (on a robot, or set
+// down at a node): display text the Edge stores and shows, and decides nothing
+// from.
 type BinReturn struct {
 	OrderUUID   string    `json:"order_uuid"`
 	BinLabel    string    `json:"bin_label"`
@@ -680,13 +707,22 @@ type OrderCancelled struct {
 	OrderUUID string `json:"order_uuid"`
 	// Reason is the cancellation reason, echoed from the cancel.
 	Reason string `json:"reason"`
-	// PreviousStatus is the status Core held when it cancelled the order. A
-	// station acts on it where the cancel's moment matters, not its own copy
-	// of the status: an order cancelled while staged at a station wait left
-	// its carrier there, and the station sends it back. "" from an older Core,
-	// and on the cancel reply to a station's own cancel request (the
-	// cancellation notice that follows it carries it). Additive.
+	// PreviousStatus is the status Core held when it cancelled the order. No
+	// station reads it: a carrier the cancel left on staging is Core's to take
+	// home (shingocore's Engine.returnSetDownBins), not the station's to send
+	// back. "" from an older Core, and on the cancel reply to a station's own
+	// cancel request (the cancellation notice that follows it carries it).
+	// Additive.
 	PreviousStatus string `json:"previous_status,omitempty"`
+	// Code is why: the term code Core wrote on the order's cancelled row, ""
+	// when it wrote none. Additive: an older Core sends none.
+	Code TermCode `json:"code,omitempty"`
+	// ByPerson is who: true when a person cancelled the order (an operator's
+	// cancel at the station, an admin's on Core), false when Core or the
+	// system did (a swap partner's unwind, a recovery's own end, a teardown).
+	// The station holds a keeper only for a person's cancel. Additive: an
+	// older Core sends false.
+	ByPerson bool `json:"by_person,omitempty"`
 }
 
 // --- Complex order payloads ---

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/lockcheck"
@@ -23,9 +22,9 @@ import (
 // spot, or the spot's row changing in the bins copy. A REQUEST asks only for
 // the line (requestClaim), so cancelling what it made leaves nothing of the
 // spot's behind. The keeper reads the legs' steps rather than assuming them,
-// orders nothing while a leg still drops onto the spot, and stops on a cancel.
-// Its cost is one indexed read of the line's orders (ListKeptSpotRows) and,
-// unless the rows settle it, the spot's row from the bins table, per sweep.
+// and orders nothing while a leg still drops onto the spot or a hold stops it
+// (domain.KeepStagedHeld). Per sweep: the line's orders (ListKeptSpotRows), its
+// keeper row and switch (KeepStagedState), and maybe the spot's bins row.
 // PIN: TestArch_RefillSpotHasOneCaller
 
 // keepSpot runs the keeper for one keep-staged line; trigger names what asked
@@ -59,23 +58,36 @@ func (e *Engine) keepSpot(node *processes.Node, claim *processes.NodeClaim, trig
 }
 
 // keepSpotLocked is the keeper's pass for one line, run under the cell's lock
-// (keepSpot, runMarked): it decides from the rows it reads now.
+// (keepSpot, runMarked): it decides from the rows it reads now. A changing
+// position (changingTask) still waiting on Core's act orders nothing: its legs
+// are not planned yet, and the orders Core's act ends there are the
+// changeover's to replace; the keeper's next decision point after they are
+// planned asks. Once planned, it keeps the spot for the incoming claim
+// (keptFor), so what it orders is not old-style. Nor does a spot a changeover
+// act is out for (actOutAt): Core's answer is its decision point.
+// PIN: TestKeepStaged_AChangingPositionWaitingOnCoreOrdersNothing
 func (e *Engine) keepSpotLocked(node *processes.Node, claim *processes.NodeClaim) {
 	spot := spotNode(claim)
+	if task, _ := e.changingTask(node); (task != nil && task.State == domain.NodeTaskWaiting) || e.actOutAt(spot) {
+		e.setKeepStagedNote(claim.CoreNodeName, domain.KeepStagedWord{
+			Note: "Keep-staged waits: the changeover is waiting for Core to clear the robots in process."})
+		return
+	}
 	rows, err := storeorders.ListKeptSpotRows(e.db.DB, node.ID, spot, claim.CoreNodeName)
 	if err != nil {
 		e.logFn("keep-staged: node %s: read the line's orders: %v — the next pass re-asks", node.Name, err)
 		return
 	}
-	resumed, rerr := processes.KeepStagedResumedAt(e.db.DB, node.ID)
+	st, lineOff, rerr := processes.KeepStagedState(e.db.DB, node.ID)
 	if rerr != nil {
-		e.logFn("keep-staged: node %s: read the resume stamp: %v — the next pass re-asks", node.Name, rerr)
+		e.logFn("keep-staged: node %s: read its keeper row: %v — the next pass re-asks", node.Name, rerr)
 		return
 	}
-	f := e.spotFactsOf(claim, spotRead{known: true}, rows, resumed)
-	if f.paused != "" || f.drops {
+	held := domain.KeepStagedHeld(st, lineOff, e.reconcilerClock().Now())
+	f := e.spotFactsOf(claim, spotRead{known: true}, rows, held)
+	if f.held.Holds() || f.drops {
 		_, note := decideSpot(claim, f)
-		e.setKeepStagedNote(claim.CoreNodeName, note)
+		e.setKeepStagedNote(claim.CoreNodeName, domain.KeepStagedWord{Note: note, Hold: held.Hold, By: st.By})
 		return
 	}
 	// The spot from the bins table (site 3 of the reads), unattended: a table
@@ -92,9 +104,9 @@ func (e *Engine) keepSpotLocked(node *processes.Node, claim *processes.NodeClaim
 	if !read.known {
 		return
 	}
-	f = e.spotFactsOf(claim, read, rows, resumed)
+	f = e.spotFactsOf(claim, read, rows, held)
 	plan, note := decideSpot(claim, f)
-	e.setKeepStagedNote(claim.CoreNodeName, note)
+	e.setKeepStagedNote(claim.CoreNodeName, domain.KeepStagedWord{Note: note})
 	e.applySpotPlan(node, claim, plan, liftingOrigin(rows, claim))
 }
 
@@ -106,6 +118,7 @@ const (
 	keeperLift     = "a lift at the spot"
 	keeperBinsCopy = "the bins copy"
 	keeperResume   = "RESUME"
+	keeperAct      = "Core's answer to a changeover act"
 )
 
 // keeperQueue is the keeper passes a held cell lock turned away, one mark per
@@ -226,9 +239,9 @@ func (e *Engine) runMarked(m keeperMark) {
 // its own decision covers, each with the lines that keep or kept it (spotChange's
 // keeper and leaver), then it releases the cells' locks (unlock), so the worker,
 // which takes a cell's marks only under its lock, never runs one of them. A
-// mark on any other spot stays. Run as the cancel lets go, the passes its own
-// aborts turned away would order refills ahead of the landing of its flown
-// return.
+// mark on any other spot stays. Run as the start or cancel lets go, a pass it
+// turned away would decide its spots again ahead of the keeper's next decision
+// point (an order's end, the sweep).
 // PIN: TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots, TestScenario_KeepStagedCell_CallChangeoverCancel
 func (e *Engine) letGoDecided(what string, processID int64, spots []spotChange, unlock func()) {
 	covered := map[keeperCellSpot]bool{}
@@ -290,16 +303,15 @@ func (e *Engine) runKeeperWorker() {
 }
 
 // spotFactsOf reads the facts decideSpot decides from: the spot read with a
-// spare already going taken off it, and from the line's rows what is coming,
-// whether a leg still drops onto it, and the pause.
-// resumed is the line's board RESUME stamp (nil when never), one of the things
-// that re-arms the pause.
-func (e *Engine) spotFactsOf(claim *processes.NodeClaim, read spotRead, rows []domain.Order, resumed *time.Time) spotFacts {
+// spare already going taken off it, and from the line's rows what is coming
+// and whether a leg still drops onto it; held is the keeper's hold, read
+// beside the rows (keepSpotLocked).
+func (e *Engine) spotFactsOf(claim *processes.NodeClaim, read spotRead, rows []domain.Order, held domain.KeeperHeld) spotFacts {
 	spot := spotNode(claim)
 	f := spotFacts{
 		read:   read.lessLeaving(spotLeaving(rows, spot, claim.CoreNodeName)),
 		coming: spotComing(rows, claim, read.inbound),
-		paused: spotPause(rows, claim, resumed),
+		held:   held,
 	}
 	f.drops = e.legDropsOnSpot(rows, claim)
 	return f
@@ -345,75 +357,37 @@ func isSpotReturn(o *domain.Order, c *processes.NodeClaim) bool {
 		o.DeliveryNode != c.CoreNodeName
 }
 
-// spotPause is the keeper's stop, decided from the rows: the sentence when the
-// line's newest keep-staged order (a refill or a return) ended cancelled,
-// failed or skipped and nothing has re-armed it since, blank otherwise. Any
-// cancel stops it: a cancel is someone saying stop, and Core fails a plain order
-// for a structural reason. An order of the line created after the end, a save
-// of the claim, or the line's resume stamp (the board's RESUME, a REQUEST and a
-// changeover START write it; rearmKeptLines) re-arms it. Rows are stamped to
-// the second, so a resume in the cancel's own second re-arms (it is a person
-// saying go), and an order or a save must be strictly later. Not stored: the
-// rows survive a restart.
-// PIN: TestSpotPause_FromTheRows
-func spotPause(rows []domain.Order, c *processes.NodeClaim, resumed *time.Time) string {
-	var last *domain.Order
-	var rearmed time.Time
-	for i := range rows {
-		o := &rows[i]
-		if (isRetrieve(o.OrderType) && o.DeliveryNode == spotNode(c)) || isSpotReturn(o, c) {
-			if last == nil || o.ID > last.ID {
-				last = o
-			}
-			continue
-		}
-		if o.CreatedAt.After(rearmed) {
-			rearmed = o.CreatedAt
-		}
-	}
-	if last == nil {
-		return ""
-	}
-	switch last.Status {
-	case ordermgr.StatusCancelled, ordermgr.StatusFailed, ordermgr.StatusSkipped:
-	default:
-		return ""
-	}
-	if c.UpdatedAt != nil && c.UpdatedAt.After(rearmed) {
-		rearmed = *c.UpdatedAt
-	}
-	if rearmed.After(last.UpdatedAt) || (resumed != nil && !resumed.Before(last.UpdatedAt)) {
-		return ""
-	}
-	what := "refill to"
-	if isSpotReturn(last, c) {
-		what = "return from"
-	}
-	return fmt.Sprintf("Keep-staged is paused: the last %s %s was %s. Tap to resume.",
-		what, spotNode(c), last.Status)
-}
-
-// ResumeKeepStaged is the board's RESUME on a line whose keep-staged keeper a
-// cancel paused: it stamps the line's resume and runs the keeper at once, so the
-// spot is refilled without a REQUEST and without anything sent to the line. A
-// tap that meets the cell being decided marks the pass, and the keeper's worker
+// RestartKeeper is a person restarting one keeper at a position from its tile
+// (processes.RestartKeepers), without a REQUEST and without anything sent to
+// the line. Auto-reorder asks at the sweep's next pass, if the position is at
+// its reorder point. Keep-staged runs at once, so the spot is refilled: a tap
+// that meets the cell being decided marks the pass, and the keeper's worker
 // runs it once the cell is free (keepSpot); a changeover start or cancel
-// deciding the spot drops it as it lets go, and the stamp stands for the
+// deciding the spot drops it as it lets go, and the restart stands for the
 // keeper's next pass.
-func (e *Engine) ResumeKeepStaged(nodeID int64) error {
+// PIN: TestKeepStagedKeeper_CancelPausesAndRequestResumes, TestRestartKeeper_TheTileRestartsOneKeeper
+func (e *Engine) RestartKeeper(nodeID int64, keeper domain.Keeper) error {
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil || node == nil {
 		return fmt.Errorf("node %d: not found", nodeID)
 	}
 	claim := e.claimAtNode(node)
-	if spotNode(claim) == "" {
-		return fmt.Errorf("node %s does not keep a spare staged", node.Name)
+	switch keeper {
+	case domain.KeeperAutoReorder:
+	case domain.KeeperKeepStaged:
+		if spotNode(claim) == "" {
+			return fmt.Errorf("node %s does not keep a spare staged", node.Name)
+		}
+	default:
+		return fmt.Errorf("no keeper %q", keeper)
 	}
-	if err := processes.ResumeKeepStaged(e.db.DB, node.ID); err != nil {
+	if err := processes.RestartKeepers(e.db.DB, node.ID, e.reconcilerClock().Now(), keeper); err != nil {
 		return err
 	}
-	e.logFn("keep-staged: node %s: resumed from the board", node.Name)
-	e.keepSpot(node, claim, keeperResume)
+	e.logFn("%s: node %s: restarted from the board", keeper, node.Name)
+	if keeper == domain.KeeperKeepStaged {
+		e.keepSpot(node, claim, keeperResume)
+	}
 	return nil
 }
 
@@ -429,28 +403,29 @@ func liftingOrigin(rows []domain.Order, c *processes.NodeClaim) ordermgr.Origin 
 	return ordermgr.NoDemand()
 }
 
-// setKeepStagedNote records the sentence the board shows for a keep-staged
-// line, blank to clear it, and nudges the boards when the sentence changed
-// (the keeper sets it on every sweep; only a change is news to a board).
-func (e *Engine) setKeepStagedNote(line, note string) {
+// setKeepStagedNote records the word the board shows for a keep-staged line,
+// a blank note to clear it, and nudges the boards when it changed (the keeper
+// sets it on every sweep; only a change is news to a board).
+func (e *Engine) setKeepStagedNote(line string, w domain.KeepStagedWord) {
 	var prev any
-	if note == "" {
+	if w.Note == "" {
+		w = domain.KeepStagedWord{}
 		prev, _ = e.keepStagedNotes.LoadAndDelete(line)
 	} else {
-		prev, _ = e.keepStagedNotes.Swap(line, note)
+		prev, _ = e.keepStagedNotes.Swap(line, w)
 	}
-	if was, _ := prev.(string); was != note {
+	if was, _ := prev.(domain.KeepStagedWord); was != w {
 		e.nudgeBoards()
 	}
 }
 
-// KeepStagedNote is the board's sentence for a keep-staged line (the station
-// view's keep_staged_note), blank when there is nothing to say.
-func (e *Engine) KeepStagedNote(line string) string {
+// KeepStagedNote is the board's word for a keep-staged line (the station
+// view's keep_staged_note and chip), blank when there is nothing to say.
+func (e *Engine) KeepStagedNote(line string) domain.KeepStagedWord {
 	if v, ok := e.keepStagedNotes.Load(line); ok {
-		return v.(string)
+		return v.(domain.KeepStagedWord)
 	}
-	return ""
+	return domain.KeepStagedWord{}
 }
 
 // keptFor is the claim a line's keep-staged spot is kept for: from a
@@ -519,14 +494,21 @@ type keptSpotLine struct {
 // the copy travels apart. Only lines the keeper has run for since start; a line
 // that no longer keeps the spot (lineKeeping) is forgotten.
 // PIN: TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint
-func (e *Engine) keepSpotsOnBinsChange(nodes []string) {
-	changed := make(map[string]bool, len(nodes))
+func (e *Engine) keepSpotsOnBinsChange(nodes []string) { e.keepSpotsAt(nodes, keeperBinsCopy) }
+
+// keepSpotsAt runs the keeper again, for trigger, for every line it has run
+// for whose spot is one of nodes: the bins copy's change there
+// (keepSpotsOnBinsChange), or Core's answer to a changeover act naming the
+// spot (HandleEdgeAnswer), the keeper's decision point after the orders the
+// act ended there (actOutAt).
+func (e *Engine) keepSpotsAt(nodes []string, trigger string) {
+	at := make(map[string]bool, len(nodes))
 	for _, n := range nodes {
-		changed[n] = true
+		at[n] = true
 	}
 	e.keptSpotLines.Range(func(k, _ any) bool {
 		l := k.(keptSpotLine)
-		if !changed[l.spot] {
+		if !at[l.spot] {
 			return true
 		}
 		node, claim := e.lineKeeping(l.nodeID, l.spot)
@@ -534,8 +516,8 @@ func (e *Engine) keepSpotsOnBinsChange(nodes []string) {
 			e.keptSpotLines.Delete(k)
 			return true
 		}
-		e.logFn("keep-staged: node %s: spot %s changed in the bins copy — the keeper decides it again", node.Name, l.spot)
-		e.keepSpot(node, claim, keeperBinsCopy)
+		e.logFn("keep-staged: node %s: spot %s: %s — the keeper decides it again", node.Name, l.spot, trigger)
+		e.keepSpot(node, claim, trigger)
 		return true
 	})
 }
@@ -573,6 +555,26 @@ func (e *Engine) spotClaimAt(node *processes.Node) *processes.NodeClaim {
 		}
 		return c
 	})
+}
+
+// keeperOf is the keeper an order of a position was for (orders.Manager.
+// KeeperOf): keep-staged for a refill of the spot the line keeps now
+// (spotClaimAt) or a return from it, auto-reorder for any other, and for an
+// order whose line cannot be read. Read when an order's end holds a keeper,
+// so a cancelled refill holds keep-staged and leaves the line's auto-reorder.
+// PIN: TestKeepStagedKeeper_APersonsCancelOfARefillHoldsOnlyKeepStaged
+func (e *Engine) keeperOf(order *domain.Order) domain.Keeper {
+	if order.ProcessNodeID == nil {
+		return domain.KeeperAutoReorder
+	}
+	node, err := e.db.GetProcessNode(*order.ProcessNodeID)
+	if err != nil || node == nil {
+		return domain.KeeperAutoReorder
+	}
+	if c := e.spotClaimAt(node); c != nil && (isSpotRefill(order, c) || isSpotReturn(order, c)) {
+		return domain.KeeperKeepStaged
+	}
+	return domain.KeeperAutoReorder
 }
 
 // returnUnwantedLanding sends a refill's bin straight back when it lands on a

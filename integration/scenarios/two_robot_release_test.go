@@ -1,9 +1,10 @@
 // A two-robot changeover's release end to end through the Edge's wire
 // encoding, decoding and dispatch: the release goes to both legs at the click,
 // the evac carrying the operator's disposition and the supply none, and the
-// evac's pickup sends nothing more. Core is not driven: the BinPickedUp Core's
-// lift would send is built inline and fed to the Edge's ingestor;
-// partial_release_test.go holds the OrderRelease's shape at Core.
+// evac's pickup sends nothing more. Core answers START's act and nothing else
+// (answeringCore): the BinPickedUp Core's lift would send is built inline and
+// fed to the Edge's ingestor; partial_release_test.go holds the OrderRelease's
+// shape at Core.
 //
 //go:build docker
 
@@ -14,8 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"shingo/integration/harness"
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+
+	coreharness "shingocore/testharness"
 
 	"shingoedge/orders"
 	"shingoedge/store/processes"
@@ -101,8 +105,8 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	}
 	testutil.MustNoErr(t, edge.DB.SetProcessNodeRuntime(nodeID, &fromClaimID, 50), "set runtime")
 
-	// ── Start changeover; it creates the evac and supply orders ──
-	changeover, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "test", "scenario two-robot release")
+	// ── Start changeover; Core finds nothing coming, and START creates the evac and supply orders ──
+	changeover, err := startedThroughCore(answeringCore(t, edge), edge, processID, toStyleID, "scenario two-robot release")
 	testutil.MustNoErr(t, err, "start changeover")
 	task, err := edge.DB.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	testutil.MustNoErr(t, err, "get node task")
@@ -242,6 +246,39 @@ func drainOutbox(t *testing.T, edge *edgeharness.Edge) {
 	for _, m := range msgs {
 		testutil.MustNoErr(t, edge.DB.AckOutbox(m.ID), "ack outbox during drain")
 	}
+}
+
+// answeringCore is a Core for an Edge whose scenario drives no Core: its real
+// engine and ask server behind the Bus, routing only the heartbeat and the
+// asks, so the Edge hears Core's ack name the kinds (harness.HearCore) and a
+// changeover's START is answered (startedThroughCore). Core holds none of the
+// Edge's orders, so its act finds nothing coming to the changeover's nodes.
+func answeringCore(t *testing.T, edge *edgeharness.Edge) *harness.Bus {
+	t.Helper()
+	core := startKeepStagedCore(t)
+	side := coreharness.NewCore(t, core.eng,
+		coreharness.RoutesOnly(protocol.SubjectEdgeHeartbeat, protocol.SubjectEdgeAsk),
+		coreharness.HooksOnly(coreharness.HookAskKinds))
+	bus := harness.NewBus(t,
+		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
+		harness.CoreSide{CoreStore: core.eng.DB(), CoreIngestor: side.Ingestor},
+	)
+	harness.HearCore(t, bus, edge)
+	return bus
+}
+
+// startedThroughCore is the operator's START, confirmed, while the Bus carries
+// its act to Core and Core's answer back (Bus.Asking), as a plant's outbox
+// drainers do while START waits on the answer.
+func startedThroughCore(bus *harness.Bus, edge *edgeharness.Edge, processID, toStyleID int64,
+	notes string) (*processes.Changeover, error) {
+	var co *processes.Changeover
+	err := bus.Asking(func() error {
+		var err error
+		co, err = edge.Engine.StartProcessChangeover(processID, toStyleID, "test", notes)
+		return err
+	})
+	return co, err
 }
 
 func ptr[T any](v T) *T { return &v }

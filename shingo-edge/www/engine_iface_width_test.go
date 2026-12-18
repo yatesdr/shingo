@@ -81,14 +81,12 @@ func TestServiceAccessWidth(t *testing.T) {
 func TestEngineOrchestrationWidth(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"AbandonChangeoverSupply",
 		"AckSupplyRefusal",
 		"AdminClearLinesideBucket",
 		"AdminService",
 		"AppConfig",
 		"ApplyWarLinkConfig",
-		"CancelProcessChangeover",
-		"CancelProcessChangeoverRedirect",
+		"CancelChangeover",
 		"CatalogService",
 		"AddStyleCATID",
 		"CatidHealth",
@@ -141,7 +139,7 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"ReleaseNodeWithRemainingUOP",
 		"ReleaseOrderWithLineside",
 		"ReleaseStagedOrders",
-		"ResumeKeepStaged",
+		"RestartKeeper",
 		"FlipAutoReorder",
 		"SendBack",
 		"CancelSendBack",
@@ -162,7 +160,7 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"SetProcessActiveStyle",
 		"ShiftService",
 		"SourcingStateForProcess",
-		"StartProcessChangeover",
+		"StartChangeover",
 		"StationService",
 		"StyleService",
 		"SwitchNodeToTarget",

@@ -116,7 +116,6 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	existing, err := db.ListProcessNodesByProcess(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "list nodes")
 	if _, err := co.Create(seeded.ProcessID, nil, styleID, "test", "",
-		nil,
 		[]processes.NodeTaskInput{{
 			ProcessID: seeded.ProcessID, CoreNodeName: "PLN_MINTED",
 			Situation: "swap", State: "swap_required",

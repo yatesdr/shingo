@@ -9,7 +9,7 @@
 // after the operator's own taps; a stream with no frame for 75 s is treated as
 // dead, and an idle board makes no request. PIN: TestJSUnits/operator-refresh.test.js
 
-import { stationID, STATION_TOASTS, friendlyOrderError, postAction, el, fetchWithTimeout } from './operator-util.js';
+import { stationID, STATION_TOASTS, friendlyOrderError, postAction, el, fetchWithTimeout, takeExitAs } from './operator-util.js';
 import {
     getView, setView, getSelectedNodeID,
     getLastViewJSON, setLastViewJSON,
@@ -18,7 +18,7 @@ import {
     eventConcerns, claimedNodes, setLink,
 } from './operator-state.js';
 import {
-    renderHeader, renderGrid, renderFooter, setRenderRefs, openComposerPicker, stationSign,
+    renderHeader, renderGrid, renderFooter, setRenderRefs, openComposerPicker, stationSign, cancelChangeoverAt,
 } from './operator-render.js';
 import { isBoard } from './operator-board-model.js';
 import {
@@ -506,6 +506,9 @@ function renderPostCutoverFlag(pid, flag) {
 // ─── Wire sub-module callbacks (one-way, breaks the import cycle) ───
 
 setRenderRefs({ openModal, openLoadBin, loadView });
+// A request refused by an open changeover offers CANCEL as its exit, which
+// asks Core's confirm as the header's CANCEL does.
+takeExitAs('cancel_changeover', cancelChangeoverAt);
 setModalLoadView(loadView);
 setLoadView(loadView);
 setReleaseRefs({ renderModal, modalOpening, closeModalFrom, loadView });

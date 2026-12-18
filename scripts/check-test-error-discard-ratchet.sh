@@ -150,7 +150,12 @@ cd "$(dirname "$0")/.."
 # (SetNodePayloads, SetNodeStations) with the door (three).
 # 1272 → 1271: TestDigMarkExemption_TheInLaneMoveCycleBreaksEndToEnd, re-based
 # on the lane lock for in-lane moves, checks the move's lane holds it read.
-FROZEN=1271
+# 1271 → 1270: one discard went with the tests START's confirm rewrote (the
+# scenarios' asks answered through Core's heartbeat ack, the sim's START
+# refusals, START's refusal on an older Core).
+# 1270 → 1261: nine went with the tests stage 6 removed or trimmed, chiefly
+# Abandon's and the changeover station task's.
+FROZEN=1261
 
 if ! command -v golangci-lint >/dev/null 2>&1; then
   echo "FAIL test-error-discard ratchet — golangci-lint not on PATH"

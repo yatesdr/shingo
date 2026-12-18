@@ -97,7 +97,7 @@ func c2cAtSpot(t *testing.T, db *store.DB, uuid, payload string, priority int, s
 		o.DeliveryNode = steps[len(steps)-1].Node
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(o.ID, string(planJSON)), "persist the plan of "+uuid)
+	testutil.MustNoErr(t, testdb.SeedPlan(db, o.ID, string(planJSON)), "persist the plan of "+uuid)
 	testutil.MustNoErr(t, db.UpdateOrderVendor(o.ID, strings.ToUpper(uuid)+"-V1", "WAITING", "AMR-1"), "set the vendor order")
 	testutil.MustNoErr(t, db.UpdateOrderWaitIndex(o.ID, 0, 1), "stand it at the group's spot")
 	if priority != 0 {

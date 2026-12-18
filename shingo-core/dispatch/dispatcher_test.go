@@ -51,8 +51,10 @@ type emitSkipped struct {
 	errorCode string
 }
 type emitCancelled struct {
-	orderID int64
-	reason  string
+	orderID  int64
+	reason   string
+	code     protocol.TermCode
+	byPerson bool
 }
 type emitCompleted struct {
 	orderID int64
@@ -84,8 +86,8 @@ func (m *mockEmitter) EmitOrderFailed(orderID int64, _, _, errorCode, _ string, 
 func (m *mockEmitter) EmitOrderSkipped(orderID int64, _, _, errorCode, _ string) {
 	m.skipped = append(m.skipped, emitSkipped{orderID, errorCode})
 }
-func (m *mockEmitter) EmitOrderCancelled(orderID int64, _, _, reason, _ string, _ *int64) {
-	m.cancelled = append(m.cancelled, emitCancelled{orderID, reason})
+func (m *mockEmitter) EmitOrderCancelled(orderID int64, _, _, reason, _ string, code protocol.TermCode, byPerson bool, _ *int64) {
+	m.cancelled = append(m.cancelled, emitCancelled{orderID, reason, code, byPerson})
 }
 func (m *mockEmitter) EmitOrderCompleted(orderID int64, _, _ string, _ *int64) {
 	m.completed = append(m.completed, emitCompleted{orderID})

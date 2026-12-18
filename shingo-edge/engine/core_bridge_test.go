@@ -14,7 +14,9 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingoedge/internal/askbridge"
+	storemsg "shingoedge/store/messaging"
 )
 
 // core_bridge_test.go: a test's stub Core, reached the way the Edge reaches
@@ -80,6 +82,9 @@ type askBridge struct {
 	mu     sync.Mutex // guards inner: setAskClock writes it beside a tap's wait
 	inner  clock.Clock
 	done   atomic.Bool // the test has ended: answer nothing more
+	// changeover, when set, is a changeover Core answering in process in
+	// place of the stub (installChangeoverCore).
+	changeover *changeoverCore
 }
 
 func (b *askBridge) waits() clock.Clock {
@@ -100,12 +105,258 @@ func (b *askBridge) setInner(c clock.Clock) {
 func (b *askBridge) Now() time.Time                         { return b.waits().Now() }
 func (b *askBridge) NewTicker(d time.Duration) clock.Ticker { return b.waits().NewTicker(d) }
 
-// After answers the bridged asks on the outbox, then waits d on inner.
+// After answers the bridged asks on the outbox (a changeover Core's in
+// process, the stub's over HTTP), then waits d on inner.
 func (b *askBridge) After(d time.Duration) <-chan time.Time {
-	if !b.done.Load() {
+	switch {
+	case b.done.Load():
+	case b.changeover != nil:
+		b.changeover.answer(b.t, b.eng)
+	default:
 		bridgeAsks(b.t, b.eng, b.client, b.url)
 	}
 	return b.waits().After(d)
+}
+
+// changeoverCore is a test's Core for a changeover's two asks
+// (protocol.AskChangeoverLook, AskChangeoverAct), answered in process from
+// the outbox as the bridge answers its kinds: each ask is recorded, and
+// answered OK with the orders orders gives for it, coreLikePicks when nil;
+// refuseAct refuses the act with its sentence, refuseCancel a CANCEL's alone;
+// holdAct leaves each act unanswered, as a Core whose answer is to come. The
+// act ends on the Edge each order it answers ended, as Core's order.cancelled
+// would (coded protocol.TermNotNeeded); a redirected one is left running.
+// testEngine installs one, so a START in a test meets a Core that acts.
+type changeoverCore struct {
+	mu           sync.Mutex
+	asks         []changeoverAsked
+	orders       func(kind string, ask protocol.ChangeoverAsk) []protocol.ChangeoverOrder
+	refuseAct    string
+	refuseCancel string
+	holdAct      bool
+}
+
+// holdActs sets whether the Core leaves its acts unanswered (holdAct).
+func (c *changeoverCore) holdActs(hold bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.holdAct = hold
+}
+
+// refuseCancels sets the sentence the Core refuses a CANCEL's act with, ""
+// for none (refuseCancel).
+func (c *changeoverCore) refuseCancels(sentence string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refuseCancel = sentence
+}
+
+// pickNothing is a changeover Core that picks no order.
+func pickNothing(string, protocol.ChangeoverAsk) []protocol.ChangeoverOrder { return nil }
+
+// coreLikePicks is dispatch.ChangeoverOrders as far as the Edge's rows show
+// it: each live order of the ask's process not of ask.Origin (of it alone, for
+// a CANCEL's ask.OnlyOrigin), not delivered,
+// and still the process's at one of the ask's nodes (protocol.Departed over
+// its rest: a complex order's stored steps until the Edge marks it departed, a
+// plain one's lift done once it is with the fleet); unheard, the orders whose
+// create comes after the ask in the outbox, are not at Core yet. One staged
+// bringing a bin to the node is sent home, a faulted one called out, a plain
+// one carrying from the node recovered, any other cancelled.
+func coreLikePicks(eng *Engine, ask protocol.ChangeoverAsk, unheard map[string]bool) []protocol.ChangeoverOrder {
+	live, err := eng.db.ListActiveOrders()
+	if err != nil {
+		return nil
+	}
+	var out []protocol.ChangeoverOrder
+	for _, o := range live {
+		if unheard[o.UUID] || o.Departed || o.Status == protocol.StatusDelivered ||
+			(ask.OnlyOrigin && o.OriginID != ask.Origin) ||
+			(!ask.OnlyOrigin && ask.Origin != "" && o.OriginID == ask.Origin) {
+			continue
+		}
+		flown := protocol.ChangeoverStartActionFor(o.Status) == protocol.ChangeoverStartBlock
+		rest, err := eng.storedStepsOf(o.ID)
+		if err != nil || len(rest) == 0 {
+			rest = []protocol.ComplexOrderStep{{Action: protocol.ActionPickup, Node: o.SourceNode},
+				{Action: protocol.ActionDropoff, Node: o.DeliveryNode}}
+			if flown {
+				rest = rest[1:]
+			}
+		}
+		node := ""
+		for _, n := range ask.Nodes {
+			if n != "" && !protocol.Departed(rest, n) {
+				node = n
+			}
+		}
+		if node == "" {
+			continue
+		}
+		verdict := protocol.ChangeoverCancel
+		switch {
+		case o.Status == protocol.StatusStaged && o.DeliveryNode == node:
+			verdict = protocol.ChangeoverRedirect
+		case o.Status == protocol.StatusFaulted:
+			verdict = protocol.ChangeoverFaulted
+		case flown && o.OrderType != protocol.OrderTypeComplex && o.SourceNode == node:
+			verdict = protocol.ChangeoverRecover
+		}
+		out = append(out, protocol.ChangeoverOrder{OrderUUID: o.UUID, Node: node, Robot: o.RobotID, Verdict: verdict})
+	}
+	return out
+}
+
+// createdAfter is the UUIDs of the orders whose create is on the outbox after
+// position i of msgs: Core hears of them only after the message at i.
+func createdAfter(msgs []storemsg.Message, i int) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range msgs[i+1:] {
+		if m.MsgType != protocol.TypeOrderRequest && m.MsgType != protocol.TypeComplexOrderRequest {
+			continue
+		}
+		var env protocol.Envelope
+		var body struct {
+			OrderUUID string `json:"order_uuid"`
+		}
+		if json.Unmarshal(m.Payload, &env) == nil && json.Unmarshal(env.Payload, &body) == nil && body.OrderUUID != "" {
+			out[body.OrderUUID] = true
+		}
+	}
+	return out
+}
+
+// changeoverAsked is one ask the changeover Core took.
+type changeoverAsked struct {
+	kind string
+	ask  protocol.ChangeoverAsk
+}
+
+// installChangeoverCore makes eng's Core answer the changeover asks for the
+// test's life (changeoverCore), under any ask clock a test sets later.
+func installChangeoverCore(t *testing.T, eng *Engine) *changeoverCore {
+	t.Helper()
+	c := &changeoverCore{}
+	answerChangeovers(eng)
+	eng.asks.mu.Lock()
+	b := &askBridge{t: t, eng: eng, inner: eng.asks.waitClock, changeover: c}
+	eng.asks.waitClock = b
+	eng.asks.mu.Unlock()
+	changeoverCores.Store(eng, c)
+	t.Cleanup(func() { b.done.Store(true); changeoverCores.Delete(eng) })
+	return c
+}
+
+// answerChangeovers adds the changeover kinds to the kinds eng's Core is known
+// to answer, as an ack naming them would, after a test set its own
+// (setAskKinds replaces them all).
+func answerChangeovers(eng *Engine) {
+	eng.asks.mu.Lock()
+	defer eng.asks.mu.Unlock()
+	if eng.asks.kinds == nil {
+		eng.asks.kinds = map[string]bool{}
+	}
+	eng.asks.kinds[protocol.AskChangeoverLook] = true
+	eng.asks.kinds[protocol.AskChangeoverAct] = true
+}
+
+// beforeAnyAck puts eng as before Core's first heartbeat ack, no kind known:
+// testEngine's changeover kinds included.
+func beforeAnyAck(eng *Engine) {
+	eng.asks.mu.Lock()
+	defer eng.asks.mu.Unlock()
+	eng.asks.kinds = nil
+}
+
+// changeoverCores is each test engine's changeover Core (coreFor).
+var changeoverCores sync.Map
+
+// coreFor is eng's changeover Core, installed by testEngine.
+func coreFor(t *testing.T, eng *Engine) *changeoverCore {
+	t.Helper()
+	c, ok := changeoverCores.Load(eng)
+	if !ok {
+		t.Fatal("the engine has no changeover Core (installChangeoverCore)")
+	}
+	return c.(*changeoverCore)
+}
+
+// end is Core's order.cancelled for an order its act for process ended, in
+// the words Core's act writes (dispatch's changeoverAct).
+func (c *changeoverCore) end(t *testing.T, eng *Engine, process string, o protocol.ChangeoverOrder) {
+	t.Helper()
+	if err := eng.orderMgr.HandleCancelledNotice(&protocol.OrderCancelled{OrderUUID: o.OrderUUID,
+		Reason: protocol.CancelReasonChangeoverPrefix + process + ": " + o.Why, Code: protocol.TermNotNeeded}); err != nil {
+		t.Logf("the changeover Core's cancel of %s: %v", o.OrderUUID, err)
+	}
+}
+
+// taken is every changeover ask the Core took, in order.
+func (c *changeoverCore) taken() []changeoverAsked {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]changeoverAsked(nil), c.asks...)
+}
+
+// answer takes each changeover ask off eng's outbox and answers it.
+func (c *changeoverCore) answer(t *testing.T, eng *Engine) {
+	msgs, err := eng.db.ListPendingOutbox(100)
+	if err != nil {
+		return // the test's db is closing
+	}
+	for i, m := range msgs {
+		if m.MsgType != protocol.SubjectEdgeAsk {
+			continue
+		}
+		var env protocol.Envelope
+		var data protocol.Data
+		var ask protocol.EdgeAsk
+		var body protocol.ChangeoverAsk
+		if json.Unmarshal(m.Payload, &env) != nil || json.Unmarshal(env.Payload, &data) != nil ||
+			json.Unmarshal(data.Body, &ask) != nil || (ask.Kind != protocol.AskChangeoverLook &&
+			ask.Kind != protocol.AskChangeoverAct) || json.Unmarshal(ask.Body, &body) != nil {
+			continue
+		}
+		c.mu.Lock()
+		held := c.holdAct && ask.Kind == protocol.AskChangeoverAct
+		c.mu.Unlock()
+		if held {
+			continue
+		}
+		if err := eng.db.AckOutbox(m.ID); err != nil {
+			t.Errorf("take the %s ask off the outbox: %v", ask.Kind, err)
+			continue
+		}
+		c.mu.Lock()
+		c.asks = append(c.asks, changeoverAsked{kind: ask.Kind, ask: body})
+		orders, refuse := c.orders, c.refuseAct
+		if body.OnlyOrigin && c.refuseCancel != "" {
+			refuse = c.refuseCancel
+		}
+		c.mu.Unlock()
+		act := ask.Kind == protocol.AskChangeoverAct
+		a := &protocol.EdgeAnswer{Kind: ask.Kind, Status: protocol.AnswerOK}
+		if act && refuse != "" {
+			a.Status, a.Sentence = protocol.AnswerRefused, refuse
+		} else {
+			got := protocol.ChangeoverOrders{Process: body.Process, Changeover: body.Changeover,
+				OnlyOrigin: body.OnlyOrigin}
+			if orders != nil {
+				got.Orders = orders(ask.Kind, body)
+			} else {
+				got.Orders = coreLikePicks(eng, body, createdAfter(msgs, i))
+			}
+			for _, o := range got.Orders {
+				if act && o.Verdict != protocol.ChangeoverRedirect {
+					c.end(t, eng, body.Process, o)
+				}
+			}
+			raw, err := json.Marshal(got)
+			testutil.MustNoErr(t, err, "encode the changeover answer")
+			a.Body = raw
+		}
+		eng.HandleEdgeAnswer(answerTo(&env), a)
+	}
 }
 
 // bridgeAsks carries every bridged ask on eng's outbox to the stub once.

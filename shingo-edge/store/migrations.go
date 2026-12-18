@@ -48,6 +48,7 @@ func edgeMigrations() []migrate.Migration {
 		{Version: 72, Name: "station_log_cutover", Fn: v72Up, Down: v72Down},
 		{Version: 73, Name: "drop_the_old_stream", Fn: v73Up, Verify: v73Verify, Down: v73Down},
 		{Version: 74, Name: "drop_the_count_fence", Fn: v74Up, Verify: v74Verify, Down: v74Down},
+		{Version: 75, Name: "keeper_states", Fn: v75Up, Verify: v75Verify, Down: v75Down},
 	}
 }
 

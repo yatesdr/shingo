@@ -233,6 +233,75 @@ func TestSwapPeerTerminal_PressIndexR2Skipped_CancelsEvac(t *testing.T) {
 	}
 }
 
+// TestStillTheProcesss: when one leg of a swap ends, its partner is cancelled
+// only while it is still the process's (answer 63, every swap): a step it has
+// still to run (from steps_done) sets a bin on, or lifts one from, the line or
+// the position a claim pairs with it. An evac carrying the line's bin away, and
+// a supply Core has sent home, finish; a supply carrying its bin to the line,
+// and an Index Robot 1 still to set a refill on the back, are cancelled.
+func TestStillTheProcesss(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	_, line, bp := testdb.SetupTestData(t, db)
+	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+	back := "PAIR-BACK-" + line.Name
+	if _, err := db.Exec(`INSERT INTO style_claims (process_id, style_id, core_node_name, role, swap_mode, paired_core_node)
+		VALUES ('PAIR-PROC', 'S1', $1, 'consume', 'two_robot_press_index', $2)`, line.Name, back); err != nil {
+		t.Fatalf("seed the pairing claim: %v", err)
+	}
+	evac := []resolvedStep{
+		{Action: protocol.ActionWait, Node: line.Name},
+		{Action: protocol.ActionPickup, Node: line.Name},
+		{Action: protocol.ActionDropoff, Node: "PAIR-OUT"},
+	}
+	supply := []resolvedStep{
+		{Action: protocol.ActionPickup, Node: "PAIR-IN"},
+		{Action: protocol.ActionDropoff, Node: "PAIR-STG"},
+		{Action: protocol.ActionWait, Node: "PAIR-STG"},
+		{Action: protocol.ActionPickup, Node: "PAIR-STG"},
+		{Action: protocol.ActionDropoff, Node: line.Name},
+	}
+	sentHome := []resolvedStep{
+		{Action: protocol.ActionPickup, Node: "PAIR-IN"},
+		{Action: protocol.ActionDropoff, Node: "PAIR-STG"},
+		{Action: protocol.ActionWait, Node: "PAIR-STG"},
+		{Action: protocol.ActionPickup, Node: "PAIR-STG"},
+		{Action: protocol.ActionDropoff, Node: "PAIR-IN"},
+	}
+	r1Refill := append(append([]resolvedStep{}, evac...),
+		resolvedStep{Action: protocol.ActionPickup, Node: "PAIR-IN"},
+		resolvedStep{Action: protocol.ActionDropoff, Node: back})
+	for i, tc := range []struct {
+		name          string
+		dead, partner []resolvedStep
+		done          int
+		wantCancelled bool
+	}{
+		{"an evac still to lift is cancelled", supply, evac, 1, true},
+		{"an evac carrying the line's bin away finishes", supply, evac, 2, false},
+		{"a supply carrying its bin to the line is cancelled", evac, supply, 4, true},
+		{"a supply set down at staging is cancelled", evac, supply, 3, true},
+		{"a supply sent home from staging finishes", evac, sentHome, 3, false},
+		{"Robot 1 still to set a refill on the back is cancelled", supply, r1Refill, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dead := mkSwapLegWithSteps(t, db, fmt.Sprintf("stp-dead-%d", i), fmt.Sprintf("stp-live-%d", i),
+				StatusFailed, line.Name, line.Name, bp.Code, tc.dead)
+			live := mkSwapLegWithSteps(t, db, fmt.Sprintf("stp-live-%d", i), fmt.Sprintf("stp-dead-%d", i),
+				protocol.StatusInTransit, line.Name, "PAIR-OUT", bp.Code, tc.partner)
+			testutil.MustNoErr(t, db.AdvanceOrderStepsDone(live.ID, tc.done), "steps done")
+
+			d.HandleSwapPeerTerminal(dead.ID, SwapTerminalFailed)
+
+			got, err := db.GetOrder(live.ID)
+			testutil.MustNoErr(t, err, "re-read the partner")
+			if cancelled := got.Status == StatusCancelled; cancelled != tc.wantCancelled {
+				t.Errorf("partner %s after its sibling failed; want cancelled %v", got.Status, tc.wantCancelled)
+			}
+		})
+	}
+}
+
 // TestSwapPeerTerminal_Abandoned_LeavesPartner: the operator abandons a supply
 // Core parked for material, accepting the half-swap; the cancel carries
 // protocol.CancelReasonAcceptHalfSwap, which the engine maps to
@@ -491,5 +560,208 @@ func TestSwapPeerTerminal_EvacDies_ASupplyThatSetItsBinDownIsSurfaced(t *testing
 					got.Status, got.ErrorDetail, hasSwapHalfAudit(t, db, got.ID))
 			}
 		})
+	}
+}
+
+// TestSwapPeerPin_TheDeathRuleByWhereThePartnerStands: HandleSwapPeerTerminal
+// for each dead leg (two-robot supply or evac, trade leg) and terminal kind
+// against where the partner and its bin stand. A partner delivered, confirmed
+// or with its bin on its last drop, unclaimed, gets only swap_half_completed.
+// A live partner still the process's is cancelled (peer_terminal), a supply
+// set down on staging included; an evac carrying the line's bin away finishes
+// (swap_partner_departed). A trade leg (no process node) is cancelled until
+// its vacate wait, then kept (trade_leg_kept). An abandoned leg leaves every
+// partner (swap_half_accepted); a skipped evac leaves every supply partner.
+func TestSwapPeerPin_TheDeathRuleByWhereThePartnerStands(t *testing.T) {
+	t.Parallel()
+	const (
+		cancelled = "cancelled"
+		surfaced  = "left, swap_half_completed"
+		accepted  = "left, swap_half_accepted"
+		kept      = "left, trade_leg_kept"
+		untouched = "left, nothing written"
+		departed  = "left, swap_partner_departed"
+	)
+	type stand struct {
+		name    string
+		status  protocol.Status
+		wait    int    // the partner's wait_index
+		done    int    // its steps_done: the steps the fleet has reported finished, as the stand has them
+		at      string // where its bin stands: "" (no bin), "pickup", "transit", "short", "drop"
+		claimed bool
+		death   string // the partner's outcome when its sibling's end is a death
+	}
+	// shape is the partner's plan (and so the dead leg's role): "supply" (a
+	// staged two-robot supply; its sibling, the evac, died), "evac" (the
+	// supply died) or "trade" (a home clear's trade leg; the other trade leg
+	// died).
+	shapes := []struct {
+		shape  string
+		stands []stand
+	}{
+		{"supply", []stand{
+			{"queued", protocol.StatusQueued, 0, 0, "", false, cancelled},
+			{"dispatched, its bin not lifted", StatusDispatched, 0, 0, "pickup", true, cancelled},
+			{"carrying its bin to staging", protocol.StatusInTransit, 0, 1, "transit", true, cancelled},
+			{"at its station wait, its bin set down on staging", StatusStaged, 0, 2, "short", true, cancelled},
+			{"released, carrying its bin to the line", protocol.StatusInTransit, 1, 4, "transit", true, cancelled},
+			{"its bin set down on the line, still in_transit", protocol.StatusInTransit, 1, 5, "drop", false, surfaced},
+			{"delivered", StatusDelivered, 1, 5, "drop", false, surfaced},
+			{"confirmed", protocol.StatusConfirmed, 1, 5, "drop", false, surfaced},
+			{"already cancelled", StatusCancelled, 0, 0, "pickup", false, untouched},
+		}},
+		{"evac", []stand{
+			{"queued", protocol.StatusQueued, 0, 0, "", false, cancelled},
+			{"dispatched, the line's bin not lifted", StatusDispatched, 0, 0, "pickup", true, cancelled},
+			{"at its station wait, the line's bin not lifted", StatusStaged, 0, 0, "pickup", true, cancelled},
+			{"released, carrying the line's bin", protocol.StatusInTransit, 1, 2, "transit", true, departed},
+			{"the line's bin set down at its drop, still in_transit", protocol.StatusInTransit, 1, 3, "drop", false, surfaced},
+			{"delivered", StatusDelivered, 1, 3, "drop", false, surfaced},
+			{"confirmed", protocol.StatusConfirmed, 1, 3, "drop", false, surfaced},
+			{"already failed", StatusFailed, 0, 0, "pickup", false, untouched},
+		}},
+		{"trade", []stand{
+			{"carrying its bin at its vacate wait", StatusStaged, 0, 1, "transit", true, cancelled},
+			{"its drop appended, carrying its bin", protocol.StatusInTransit, 1, 1, "transit", true, kept},
+			{"its bin set down at its drop, still in_transit", protocol.StatusInTransit, 1, 3, "drop", false, kept},
+			{"delivered", StatusDelivered, 1, 3, "drop", false, kept},
+			{"confirmed", protocol.StatusConfirmed, 1, 3, "drop", false, surfaced},
+			{"already cancelled", StatusCancelled, 0, 0, "pickup", false, untouched},
+		}},
+	}
+	kinds := []struct {
+		kind string
+		dead protocol.Status
+	}{
+		{SwapTerminalFailed, StatusFailed}, {SwapTerminalCancelled, StatusCancelled},
+		{SwapTerminalSkipped, StatusSkipped}, {SwapTerminalAbandoned, StatusCancelled},
+	}
+	n := 0
+	for _, sh := range shapes {
+		for _, st := range sh.stands {
+			for _, k := range kinds {
+				n++
+				want := st.death
+				switch {
+				case k.kind == SwapTerminalAbandoned:
+					want = accepted
+				case sh.shape == "supply" && k.kind == SwapTerminalSkipped:
+					want = untouched // the dead leg is the evac
+				}
+				p := fmt.Sprintf("DRM%02d", n)
+				t.Run(sh.shape+"/"+st.name+"/"+k.kind, func(t *testing.T) {
+					t.Parallel()
+					db := testDBShared(t)
+					_, _, bp := testdb.SetupTestData(t, db)
+					node := func(suffix string) *nodes.Node {
+						nd := &nodes.Node{Name: p + "-" + suffix, Enabled: true}
+						testutil.MustNoErr(t, db.CreateNode(nd), "create node "+nd.Name)
+						return nd
+					}
+					line, src, stage, out := node("LINE"), node("SRC"), node("STAGE"), node("OUT")
+					transit, err := db.GetNodeByDotName("_TRANSIT")
+					testutil.MustNoErr(t, err, "resolve _TRANSIT")
+					supplySteps := []resolvedStep{vsPick(src.Name), vsDrop(stage.Name),
+						rlWait(stage.Name, WaitKindStation), vsPick(stage.Name), vsDrop(line.Name)}
+					evacSteps := []resolvedStep{rlWait(line.Name, WaitKindStation), vsPick(line.Name), vsDrop(out.Name)}
+					trade := func(from, to string) []resolvedStep {
+						return []resolvedStep{vsPick(from), {Action: protocol.ActionWait, WaitKind: WaitKindVacate}, vsDrop(to)}
+					}
+					var peerSteps, deadSteps []resolvedStep
+					var pickup, drop *nodes.Node
+					var parent *int64
+					process, orderType := line.Name, OrderTypeComplex
+					switch sh.shape {
+					case "supply":
+						peerSteps, deadSteps, pickup, drop = supplySteps, evacSteps, src, line
+					case "evac":
+						peerSteps, deadSteps, pickup, drop = evacSteps, supplySteps, line, out
+					case "trade":
+						peerSteps, deadSteps, pickup, drop = trade(src.Name, out.Name), trade(out.Name, src.Name), src, out
+						process, orderType = "", OrderTypeMove
+						clear := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = p + "-clear" })
+						parent = &clear.ID // a trade leg is a compound child (heldTradePlan)
+					}
+					leg := func(uuid, sib string, status protocol.Status, steps []resolvedStep) *orders.Order {
+						j, err := json.Marshal(steps)
+						testutil.MustNoErr(t, err, "marshal "+uuid)
+						return testdb.CreateOrder(t, db, func(o *orders.Order) {
+							o.EdgeUUID, o.StationUID, o.OrderType, o.Status = uuid, "ST", orderType, status
+							o.PayloadCode, o.ProcessNode, o.SiblingOrderUUID, o.StepsJSON = bp.Code, process, sib, string(j)
+							o.ParentOrderID = parent
+							if status == StatusDispatched {
+								o.VendorOrderID = "V-" + uuid
+							}
+						})
+					}
+					peer := leg(p+"-peer", p+"-dead", st.status, peerSteps)
+					dead := leg(p+"-dead", p+"-peer", k.dead, deadSteps)
+					if st.wait > 0 {
+						testutil.MustNoErr(t, db.UpdateOrderWaitIndex(peer.ID, 0, st.wait), "stand the partner past its wait")
+					}
+					if st.done > 0 {
+						testutil.MustNoErr(t, db.AdvanceOrderStepsDone(peer.ID, st.done), "the partner's finished steps")
+					}
+					if st.at != "" {
+						at := map[string]*nodes.Node{"pickup": pickup, "transit": transit, "short": stage, "drop": drop}[st.at]
+						bin := testdb.CreateBinAtNode(t, db, bp.Code, at.ID, p+"-BIN")
+						testdb.HoldCart(t, db, peer.ID, bin.ID)
+						if st.claimed {
+							testdb.ClaimBinForTest(t, db, bin.ID, peer.ID)
+						}
+					}
+					historyBefore, err := db.ListOrderHistory(peer.ID)
+					testutil.MustNoErr(t, err, "the partner's history before")
+					d, emitter := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+
+					d.HandleSwapPeerTerminal(dead.ID, k.kind)
+
+					got := prReload(t, db, peer.ID)
+					audits, err := db.ListEntityAudit("order", peer.ID)
+					testutil.MustNoErr(t, err, "the partner's audit")
+					var rows []string
+					for _, a := range audits {
+						switch a.Action {
+						case "swap_half_completed", "swap_half_accepted", "trade_leg_kept", "swap_partner_departed":
+							rows = append(rows, a.Action)
+						}
+					}
+					historyAfter, err := db.ListOrderHistory(peer.ID)
+					testutil.MustNoErr(t, err, "the partner's history after")
+					var cancels int
+					for _, e := range emitter.cancelled {
+						if e.orderID == peer.ID {
+							cancels++
+						}
+					}
+					outcome := untouched
+					switch {
+					case got.Status == StatusCancelled && st.status != StatusCancelled:
+						outcome = cancelled
+					case len(rows) == 1:
+						outcome = "left, " + rows[0]
+					case len(rows) > 1:
+						outcome = fmt.Sprintf("left, %v", rows)
+					}
+					if outcome != want {
+						t.Fatalf("the partner (%s) after its sibling ended %s: %s (status %s, %q); want %s",
+							st.name, k.kind, outcome, got.Status, got.ErrorDetail, want)
+					}
+					if outcome == cancelled {
+						h, err := db.LatestOrderHistoryForStatus(peer.ID, StatusCancelled)
+						testutil.MustNoErr(t, err, "the partner's cancelled row")
+						if h == nil || h.Code != string(protocol.TermPeerTerminal) || cancels != 1 || len(rows) != 0 {
+							t.Errorf("the partner's cancel: row %+v, %d cancel(s) emitted, audit %v; want one cancel "+
+								"coded %s and no half-swap row", h, cancels, rows, protocol.TermPeerTerminal)
+						}
+						return
+					}
+					if got.Status != st.status || len(historyAfter) != len(historyBefore) || cancels != 0 {
+						t.Errorf("a partner left (%s) was written to: status %s (was %s), history %d rows (was %d), "+
+							"%d cancel(s) emitted", outcome, got.Status, st.status, len(historyAfter), len(historyBefore), cancels)
+					}
+				})
+			}
+		}
 	}
 }

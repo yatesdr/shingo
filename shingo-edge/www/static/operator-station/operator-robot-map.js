@@ -641,13 +641,15 @@ export function createRobotMap(opts) {
 
     // etaWords is a row's words for shown robot r, as the tile's pill words its
     // order (operator-render.js appendETAPills): the fault's first word when
-    // faulted; Arrived when staged and not drawn driving; else the order's ETA
+    // faulted; Going home when Core's changeover act sends it home, Arrived
+    // when staged and not drawn driving; else the order's ETA
     // words (formatETA) when it comes to this screen's nodes, an ETA Core
     // stamped at in-transit even on a staged order its robot drives.
     function etaWords(r, names) {
         const o = r.o;
         if (o.status === 'faulted') return (o.fault_line || 'Replanning').split(' · ')[0];
         if (!names[o.delivery_node]) return '';
+        if (o.status === 'staged' && o.sent_home) return 'Going home';
         if (o.status === 'staged' && !r.along) return 'Arrived';
         const d = formatETA(o.eta);
         return d.empty ? '' : d.text;

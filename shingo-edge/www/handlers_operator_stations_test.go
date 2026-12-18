@@ -2,6 +2,8 @@ package www
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -1409,17 +1411,6 @@ func TestOperatorStations_CancelChangeover_Success(t *testing.T) {
 	assertJSONPath(t, resp, "status", "ok")
 }
 
-func TestOperatorStations_CancelChangeover_AsRedirect(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	nextStyle := int64(7)
-	body := map[string]any{"next_style_id": nextStyle}
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/cancel", body, nil)
-	assertStatus(t, resp, http.StatusOK)
-	assertJSONPath(t, resp, "action", "redirected")
-}
-
 // The CUTOVER door's three answers, on the real engine behind the HTTP door:
 // the engine's CUTOVER is a logged no-op with nothing to cut over
 // (engine/changeover_door_test.go), so only the door can say so to the caller.
@@ -1456,7 +1447,7 @@ func TestOperatorStations_CompleteProductionCutover_OpenChangeoverCutsOver(t *te
 	from := seedStyle(t, db, "CutoverOpen-From", pid)
 	to := seedStyle(t, db, "CutoverOpen-To", pid)
 	testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
-	coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+	coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 
 	resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
@@ -1498,6 +1489,20 @@ func (e cutoverRaceEngine) CompleteProcessProductionCutover(processID int64) err
 	return e.Engine.CompleteProcessProductionCutover(processID)
 }
 
+// cancelAnsweredLate is CANCEL with Core's answer to its act after the tap's
+// wait, as Core's edge.answer would bring it: the changeover is cancelled then.
+func cancelAnsweredLate(eng *engine.Engine, processID, _, coID int64) error {
+	if err := eng.CancelProcessChangeover(processID); !errors.Is(err, engine.ErrCancelAwaitsCore) {
+		return fmt.Errorf("CANCEL with no answer in its wait = %v, want ErrCancelAwaitsCore", err)
+	}
+	body, err := json.Marshal(protocol.ChangeoverOrders{Changeover: coID, OnlyOrigin: true})
+	if err != nil {
+		return err
+	}
+	eng.HandleEdgeAnswer(nil, &protocol.EdgeAnswer{Kind: protocol.AskChangeoverAct, Status: protocol.AnswerOK, Body: body})
+	return nil
+}
+
 // TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused:
 // the changeover the door read ends before the engine reaches it, cancelled or
 // completed by another door. The engine returns nil having cut nothing over;
@@ -1507,12 +1512,11 @@ func TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused(
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
-		end   func(eng *engine.Engine, processID, toStyleID int64) error
+		end   func(eng *engine.Engine, processID, toStyleID, coID int64) error
 		ended string
 	}{
-		{"cancelled", func(eng *engine.Engine, pid, _ int64) error { return eng.CancelProcessChangeover(pid) },
-			"was cancelled before this CUTOVER reached it: nothing to cut over"},
-		{"marked as running", func(eng *engine.Engine, pid, to int64) error { return eng.SetProcessActiveStyle(pid, &to) },
+		{"cancelled", cancelAnsweredLate, "was cancelled before this CUTOVER reached it: nothing to cut over"},
+		{"marked as running", func(eng *engine.Engine, pid, to, _ int64) error { return eng.SetProcessActiveStyle(pid, &to) },
 			"was completed (Mark as running) before this CUTOVER reached it: nothing to cut over"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1520,13 +1524,16 @@ func TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused(
 			h, router := newOperatorStationsRouter(t)
 			db := dbOf(h)
 			eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+			// A Core that answers every ask kind: CANCEL goes through Core's act
+			// (cancelAnsweredLate).
+			eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds()})
 			pid := seedProcess(t, db, "CutoverEnded")
 			from := seedStyle(t, db, "CutoverEnded-From", pid)
 			to := seedStyle(t, db, "CutoverEnded-To", pid)
 			testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
-			coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+			coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil)
 			testutil.MustNoErr(t, err, "create changeover")
-			h.orchestration = cutoverRaceEngine{eng, func(pid int64) error { return tc.end(eng, pid, to) }}
+			h.orchestration = cutoverRaceEngine{eng, func(pid int64) error { return tc.end(eng, pid, to, coID) }}
 
 			resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
 			assertStatus(t, resp, http.StatusBadRequest)
@@ -1535,6 +1542,53 @@ func TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused(
 				t.Errorf("broadcasts = %d, want none: this CUTOVER cut nothing over", n)
 			}
 		})
+	}
+}
+
+// TestOperatorStations_CancelChangeover_ALateAnswerTellsTheStations: a
+// CANCEL Core has not answered in the tap's wait is 202 pending, telling no
+// station; Core's late answer cancels the changeover, and the stations are
+// told as the door tells them of an answered one: one changeover-update,
+// "cancelled", for the process.
+func TestOperatorStations_CancelChangeover_ALateAnswerTellsTheStations(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds()})
+	h.orchestration = eng
+	h.eventHub.SetupEngineListeners(eng)
+	pid := seedProcess(t, db, "CancelLate")
+	from := seedStyle(t, db, "CancelLate-From", pid)
+	to := seedStyle(t, db, "CancelLate-To", pid)
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
+	coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil)
+	testutil.MustNoErr(t, err, "create changeover")
+
+	resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cancel", map[string]any{"confirm": true}, nil)
+	assertStatus(t, resp, http.StatusAccepted)
+	if n := len(h.eventHub.broadcast); n != 0 {
+		t.Errorf("broadcasts = %d before Core answered the CANCEL, want none", n)
+	}
+	body, err := json.Marshal(protocol.ChangeoverOrders{Changeover: coID, OnlyOrigin: true})
+	testutil.MustNoErr(t, err, "the answer's body")
+	eng.HandleEdgeAnswer(nil, &protocol.EdgeAnswer{Kind: protocol.AskChangeoverAct, Status: protocol.AnswerOK, Body: body})
+
+	if co, err := db.GetProcessChangeoverByID(coID); err != nil || co.State != domain.ChangeoverCancelled {
+		t.Fatalf("the changeover after Core's late answer = %+v (%v), want cancelled", co, err)
+	}
+	var updates []map[string]any
+	for len(h.eventHub.broadcast) > 0 {
+		if evt := <-h.eventHub.broadcast; evt.Type == "changeover-update" {
+			data, err := json.Marshal(evt.Data)
+			testutil.MustNoErr(t, err, "the update's data")
+			var m map[string]any
+			testutil.MustNoErr(t, json.Unmarshal(data, &m), "the update's data, read back")
+			updates = append(updates, m)
+		}
+	}
+	if len(updates) != 1 || updates[0]["action"] != "cancelled" || updates[0]["process_id"] != float64(pid) {
+		t.Errorf("changeover-updates after Core's late answer = %v, want one cancelled for process %d", updates, pid)
 	}
 }
 

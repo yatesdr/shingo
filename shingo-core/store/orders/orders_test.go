@@ -1242,3 +1242,51 @@ func TestRobotsByUUID_OrdersTheFleetHoldsOnARobot(t *testing.T) {
 		t.Errorf("no uuids = %v, %v; want nothing and no error", got, err)
 	}
 }
+
+// TestGetByVendorID_TwoOrdersNamingOneJob: vendor_order_id has a plain,
+// non-unique index (idx_orders_vendor) and GetByVendorID reads LIMIT 1 with no
+// ORDER BY, so of two orders naming one job it answers one by where their rows
+// lie, not by status or id. With each row written whole before the other is
+// created, it answers the one written first, whether that one has ended or is
+// live. Its callers are the fleet's order resolver (engine orderResolver,
+// which every fleet status change and finished block is resolved through) and
+// the drop gate (engine CanEnterPosition).
+func TestGetByVendorID_TwoOrdersNamingOneJob(t *testing.T) {
+	t.Parallel()
+	for _, endedFirst := range []bool{true, false} {
+		name := map[bool]string{true: "the ended order written first", false: "the live order written first"}[endedFirst]
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			const job = "sg-shared-job"
+			mk := func(uuid string, end bool) *domain.Order {
+				o := newPendingOrder(uuid)
+				o.Status = protocol.StatusDispatched
+				createAt(t, db, o, job)
+				if end {
+					won, err := db.TerminalizeOrder(o.ID, protocol.StatusCancelled, "cancelled by an operator")
+					if err != nil || !won {
+						t.Fatalf("cancel %s: won=%v err=%v", uuid, won, err)
+					}
+				}
+				return o
+			}
+			var ended, live *domain.Order
+			if endedFirst {
+				ended = mk("vid-ended", true)
+				live = mk("vid-live", false)
+			} else {
+				live = mk("vid-live", false)
+				ended = mk("vid-ended", true)
+			}
+			want := map[bool]*domain.Order{true: ended, false: live}[endedFirst]
+
+			got, err := orders.GetByVendorID(db.DB, job)
+			testutil.MustNoErr(t, err, "GetByVendorID")
+			if got == nil || got.ID != want.ID {
+				t.Fatalf("GetByVendorID(%s) with %s = %+v; want order %d (%s), the one written first",
+					job, name, got, want.ID, want.EdgeUUID)
+			}
+		})
+	}
+}

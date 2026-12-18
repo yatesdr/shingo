@@ -88,6 +88,13 @@ type Step struct {
 	// again. From then the wait is Core's (dispatch.coreOwnsWait), reported as
 	// WaitKindSettle, and it keeps its own kind, as a turn-held wait does.
 	Settle *SettleHold `json:"settle,omitempty"`
+	// Redirect is set on the STATION wait a robot stood at when Core replaced
+	// the rest of its route with one that takes its bins home
+	// (dispatch/redirect_home.go), and Core holds the send of that rest. While the
+	// row is at the wait it is Core's (dispatch.coreOwnsWait), reported as
+	// WaitKindSettle; it stays once passed, so the order is not redirected
+	// again and confirms itself at delivered.
+	Redirect *RedirectHold `json:"redirect,omitempty"`
 
 	// Vacate is set on a DROPOFF the vacated-slot rule admitted: a drop that
 	// would otherwise have waited, onto a node whose only bin a committed lift
@@ -146,6 +153,24 @@ type SettleHold struct {
 	// Station and Env are the press's station and envelope id.
 	Station string `json:"station"`
 	Env     string `json:"env,omitempty"`
+}
+
+// RedirectHold is the mark of a redirect (Step.Redirect).
+type RedirectHold struct {
+	// At is when Core took the wait: five minutes on, with the fleet not
+	// holding the new rest, the order is cancelled.
+	At time.Time `json:"redirected_at"`
+	// AskedAt is when the last fleet call for the new rest failed, as on
+	// SettleHold.
+	AskedAt time.Time `json:"redirect_asked_at"`
+	// Written is set once the new rest is in the plan. Until then Core waits
+	// for the fleet to answer whether it took the rest the wait was gating.
+	Written bool `json:"rest_written,omitempty"`
+	// Supersedes is the station's release Core held at the wait when the
+	// redirect took it, kept while the new rest is not written; the write hands
+	// it back (dispatch.supersededPress). For a turn or vacate hold Core kept
+	// the station but no envelope.
+	Supersedes *SettleHold `json:"supersedes,omitempty"`
 }
 
 // TransportLegs expresses a single-bin transport (retrieve, retrieve_empty or

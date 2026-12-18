@@ -158,7 +158,7 @@ func TestFlip_ChangesNoSeat(t *testing.T) {
 		flip  func(t *testing.T, eng *Engine, pid, from, to int64, nodes map[string]int64)
 	}{
 		{"completeCutover gated", true, func(t *testing.T, eng *Engine, pid, from, to int64, nodes map[string]int64) {
-			coID, err := eng.changeoverService.Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+			coID, err := eng.changeoverService.Create(pid, &from, to, "test", "", nil, nil, nil)
 			testutil.MustNoErr(t, err, "a changeover with nothing to do: the gate is green")
 			openedBefore(t, eng, coID)
 			landUnnamed(t, eng, nodes)
@@ -167,7 +167,7 @@ func TestFlip_ChangesNoSeat(t *testing.T) {
 		{"completeCutover forced", true, func(t *testing.T, eng *Engine, pid, from, to int64, nodes map[string]int64) {
 			ns, err := eng.db.ListProcessNodesByProcess(pid)
 			testutil.MustNoErr(t, err, "nodes")
-			coID, err := eng.changeoverService.Create(pid, &from, to, "test", "", nil, []processes.NodeTaskInput{{ProcessID: pid,
+			coID, err := eng.changeoverService.Create(pid, &from, to, "test", "", []processes.NodeTaskInput{{ProcessID: pid,
 				CoreNodeName: "FS-ASSUMED", Situation: "swap", State: "swap_required"}}, nil, ns)
 			testutil.MustNoErr(t, err, "a changeover with a swap still to do: the gate is red")
 			if ok, _, err := eng.canCompleteChangeover(coID); err != nil || ok {
@@ -182,7 +182,7 @@ func TestFlip_ChangesNoSeat(t *testing.T) {
 			}
 		}},
 		{"SetProcessActiveStyle completing a changeover", true, func(t *testing.T, eng *Engine, pid, from, to int64, nodes map[string]int64) {
-			coID, err := eng.changeoverService.Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+			coID, err := eng.changeoverService.Create(pid, &from, to, "test", "", nil, nil, nil)
 			testutil.MustNoErr(t, err, "a changeover open")
 			openedBefore(t, eng, coID)
 			landUnnamed(t, eng, nodes)

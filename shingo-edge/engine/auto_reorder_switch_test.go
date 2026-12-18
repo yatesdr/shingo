@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
@@ -15,11 +16,16 @@ import (
 
 // auto_reorder_switch_test.go — a line's auto-reorder switch (auto_reorder_switch.go).
 
-// TestFlipAutoReorder_OffAndOnAtEveryPosition: off is a person's off at every
-// position of the line, over any hold, with who as its note; on clears every
-// hold, a person's off included, and stamps the go; each flip is recorded,
-// newest first, and the sweep does not ask while it is off.
-func TestFlipAutoReorder_OffAndOnAtEveryPosition(t *testing.T) {
+// TestFlipAutoReorder_TheSwitchWritesNothingIntoTheRows: the line's switch is
+// its own setting (Process.AutoReorderOff). Off holds every position of the
+// line, the sweep does not ask while it is off, and the rows are as they
+// were; on ends the line's hold and leaves the rows' holds standing, so a
+// hold outlives the switch. The process row reads the newest flip, who and
+// where from.
+//
+// Scar: the switch wrote a person's off into every row and on cleared every
+// row, so turning a line off and on ended a person's hold at a position.
+func TestFlipAutoReorder_TheSwitchWritesNothingIntoTheRows(t *testing.T) {
 	t.Parallel()
 	l := newIdleLine(t, time.Minute)
 	second, err := l.db.CreateProcessNode(processes.NodeInput{
@@ -28,33 +34,42 @@ func TestFlipAutoReorder_OffAndOnAtEveryPosition(t *testing.T) {
 	testutil.MustNoErr(t, err, "a second position")
 	_, err = l.db.EnsureProcessNodeRuntime(second)
 	testutil.MustNoErr(t, err, "its runtime row")
-	_, err = processes.HoldReorder(l.db.DB, l.nodeID, domain.ReorderHoldOff, time.Now(), "idle")
-	testutil.MustNoErr(t, err, "an off first")
-
-	testutil.MustNoErr(t, l.eng.FlipAutoReorder(l.processID, false, "Pat", domain.FlipFromProcesses), "switch off")
-	for _, id := range []int64{l.nodeID, second} {
-		rt, err := l.db.GetProcessNodeRuntime(id)
-		testutil.MustNoErr(t, err, "read a position")
-		if rt.ReorderHold != domain.ReorderHoldPersonOff || rt.ReorderHoldNote != "Pat" {
-			t.Errorf("position %d after the switch off: %q by %q, want person_off by Pat", id, rt.ReorderHold, rt.ReorderHoldNote)
+	holdAt(t, l.eng, l.nodeID, domain.KeeperAutoReorder, domain.HoldPerson, time.Now(), "Pat")
+	rows := func(when string) {
+		t.Helper()
+		for id, want := range map[int64]domain.KeeperHold{l.nodeID: domain.HoldPerson, second: domain.HoldNone} {
+			rt, err := l.db.GetProcessNodeRuntime(id)
+			testutil.MustNoErr(t, err, "read a position")
+			if rt.AutoReorder.Held != want {
+				t.Errorf("%s: position %d holds %q, want %q as before", when, id, rt.AutoReorder.Held, want)
+			}
 		}
+	}
+	armed := &domain.NodeClaim{Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSingleRobot, AutoReorder: true}
+	lineHeld := func(on bool) domain.KeeperHold {
+		t.Helper()
+		p, err := l.db.GetProcess(l.processID)
+		testutil.MustNoErr(t, err, "read the process")
+		if f := p.AutoReorderLastFlip; f == nil || f.TurnedOn != on || f.By != "Sam" || f.Source != domain.FlipFromProcesses ||
+			f.At.IsZero() {
+			t.Errorf("the line's last flip reads %+v, want Sam's (on %v) from Processes, stamped", f, on)
+		}
+		return domain.AutoReorderHeld(armed, p.AutoReorderOff(), &domain.RuntimeState{}, time.Now()).Hold
+	}
+
+	testutil.MustNoErr(t, l.eng.FlipAutoReorder(l.processID, false, "Sam", domain.FlipFromProcesses), "switch off")
+	rows("after the switch off")
+	if got := lineHeld(false); got != domain.HoldLineOff {
+		t.Errorf("a position with no hold of its own, the line switched off: held %q, want the line's", got)
 	}
 	l.eng.sweepCellLevels()
 	if got := countOrders(t, l.db); got != 0 {
 		t.Errorf("the sweep asked %d orders with the line switched off", got)
 	}
-	before := time.Now().Add(-time.Second)
 	testutil.MustNoErr(t, l.eng.FlipAutoReorder(l.processID, true, "Sam", domain.FlipFromProcesses), "switch on")
-	rt, err := l.db.GetProcessNodeRuntime(l.nodeID)
-	testutil.MustNoErr(t, err, "read the position")
-	if rt.ReorderHold != domain.ReorderHoldNone || rt.ReorderGoAt.Before(before) {
-		t.Errorf("after the switch on: hold %q, go %v; want none and a go now", rt.ReorderHold, rt.ReorderGoAt)
-	}
-	flips, err := processes.ListAutoReorderFlips(l.db.DB, l.processID, 10)
-	testutil.MustNoErr(t, err, "read the flips")
-	if len(flips) != 2 || !flips[0].TurnedOn || flips[0].By != "Sam" || flips[1].TurnedOn || flips[1].By != "Pat" ||
-		flips[0].Source != domain.FlipFromProcesses || flips[0].At.IsZero() {
-		t.Errorf("flips = %+v, want Sam's on then Pat's off, from Processes, stamped", flips)
+	rows("after the switch on")
+	if got := lineHeld(true); got != domain.HoldNone {
+		t.Errorf("the line switched on: held %q, want none", got)
 	}
 }
 

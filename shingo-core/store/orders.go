@@ -1304,6 +1304,32 @@ func (db *DB) robotWrite(write func(*sql.Tx) (orders.Told, bool, error)) error {
 	return tx.Commit()
 }
 
+// ChangePlan is the plan-change door's one transaction (orders.ChangePlanTx):
+// the plan, its columns and its bin rows, compare-and-set on what the writer
+// read, and the station's tell, queued when what the station sees of the plan
+// changed, carrying the plan as it sees it (protocol.OrderUpdate.Steps). A
+// refused change (orders.ErrPlanChangeRefused) writes nothing. Its one caller
+// is dispatch.storePlan.
+// PIN: TestChangePlan_TellsTheStationOnceWhenItsStepsChange
+// PIN: TestChangePlan_AnOrdersFirstPlanTellsNothing
+func (db *DB) ChangePlan(c orders.PlanChange) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+	told, view, err := orders.ChangePlanTx(tx, c)
+	if err != nil {
+		return err
+	}
+	if view != nil {
+		if err := db.queueTellTx(tx, told, protocol.OrderUpdate{Steps: view}, ""); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // OrderRobotsByUUID is orders.RobotsByUUID: the station and robot of each
 // order among uuids the fleet holds on a robot, for the live robot feed.
 func (db *DB) OrderRobotsByUUID(uuids []string) ([]orders.OrderRobot, error) {
@@ -1320,10 +1346,6 @@ func (db *DB) UpdateOrderDeliveryNode(id int64, deliveryNode string) error {
 
 func (db *DB) UpdateOrderRemainingUOP(id int64, remainingUOP *int, logEra, logID int64) error {
 	return orders.UpdateRemainingUOP(db.DB, id, remainingUOP, logEra, logID)
-}
-
-func (db *DB) UpdateOrderStepsJSON(id int64, stepsJSON string) error {
-	return orders.UpdateStepsJSON(db.DB, id, stepsJSON)
 }
 
 func (db *DB) CompleteOrder(id int64) error             { return orders.Complete(db.DB, id) }
@@ -1364,8 +1386,9 @@ func (db *DB) GetIntakeRefusal(edgeUUID string) (*orders.IntakeRefusal, error) {
 	return orders.GetIntakeRefusal(db.DB, edgeUUID)
 }
 
-// GetOrderRecovering returns the return order that recovers the cancelled
-// order cancelledID, or (nil, nil) when none does. See orders.GetRecovering.
+// GetOrderRecovering returns the newest return order that recovers the
+// cancelled or failed order cancelledID, or (nil, nil) when none does. See
+// orders.GetRecovering.
 func (db *DB) GetOrderRecovering(cancelledID int64) (*orders.Order, error) {
 	return orders.GetRecovering(db.DB, cancelledID)
 }
@@ -1882,9 +1905,9 @@ func (db *DB) TurnWaitCandidates() ([]*orders.Order, error) {
 	return orders.TurnWaitCandidates(db.DB)
 }
 
-// SettleWaitCandidates is orders.SettleWaitCandidates.
-func (db *DB) SettleWaitCandidates() ([]*orders.Order, error) {
-	return orders.SettleWaitCandidates(db.DB)
+// HeldWaitCandidates is orders.HeldWaitCandidates.
+func (db *DB) HeldWaitCandidates(mark string) ([]*orders.Order, error) {
+	return orders.HeldWaitCandidates(db.DB, mark)
 }
 
 // LiveClearForHome is orders.LiveClearForHome.

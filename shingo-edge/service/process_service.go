@@ -478,24 +478,12 @@ func (s *ProcessService) SetAutoReorderSwitchHMI(processID int64, allowed bool) 
 	return processes.SetAutoReorderSwitchHMI(s.db.DB, processID, allowed)
 }
 
-// AutoReorderSwitch is a line's switch as Processes shows it: the setting, the
-// positions a person has switched off, and the last flips.
+// AutoReorderSwitch is a line's switch as Processes shows it: the setting and
+// the last flip, both from the process row.
 func (s *ProcessService) AutoReorderSwitch(processID int64) (*domain.AutoReorderSwitch, error) {
 	p, err := s.db.GetProcess(processID)
 	if err != nil || p == nil {
 		return nil, fmt.Errorf("process %d: not found", processID)
 	}
-	off, positions, err := processes.SwitchedOffPositions(s.db.DB, processID)
-	if err != nil {
-		return nil, err
-	}
-	flips, err := processes.ListAutoReorderFlips(s.db.DB, processID, 1)
-	if err != nil {
-		return nil, err
-	}
-	sw := &domain.AutoReorderSwitch{Positions: positions, SwitchedOff: off}
-	if len(flips) > 0 {
-		sw.LastFlip = &flips[0]
-	}
-	return sw, nil
+	return &domain.AutoReorderSwitch{On: p.AutoReorderOff() == nil, LastFlip: p.AutoReorderLastFlip}, nil
 }

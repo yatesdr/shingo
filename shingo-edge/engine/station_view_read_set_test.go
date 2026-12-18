@@ -28,9 +28,14 @@ import (
 // state none of them is in reaches (an active changeover's node tasks) is not
 // seen here, and is the walk's to cover through the changeover routes.
 var stationViewTables = map[string]string{
-	// Read only when a position's first runtime row is made, which takes the
-	// line's switch from its last flip (processes.EnsureRuntime).
-	"auto_reorder_flips":          "POST /api/processes/{id}/auto-reorder, POST /api/operator-stations/{id}/auto-reorder",
+	// Read with the process row: the line's switch is its newest flip
+	// (Process.AutoReorderOff).
+	"auto_reorder_flips": "POST /api/processes/{id}/auto-reorder, POST /api/operator-stations/{id}/auto-reorder",
+	// Read with the runtime rows (auto-reorder's) and by the keep-staged
+	// keeper's word (keep-staged's). Its writers end or restart a keeper.
+	"keeper_states": "/api/orders/{orderID}/cancel and /abort; POST /api/process-nodes/{id}/request, " +
+		"POST /api/process-nodes/{id}/keepers/{keeper}/restart, the claim save (auto-reorder on), the cutover, the position's delete; " +
+		"inbound order.update, order.cancelled and the dispatch replies; the idle rule's send-back",
 	"line_counters":               "the station-counter poll (counter-update); a counter's delete unbinds its positions in its transaction",
 	"node_lineside_bucket":        "POST /api/lineside/buckets/{id}/clear, the release verbs; the PLC count",
 	"operator_stations":           "/api/operator-stations (POST, PUT, move, DELETE), POST /api/loader-boards",

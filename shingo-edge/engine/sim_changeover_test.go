@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
@@ -149,31 +148,41 @@ func TestSimChangeover_NoCutoverWhileTheGateBlocks(t *testing.T) {
 	}
 }
 
-// A START refused over a carrier on its way is waited out and pressed again;
-// one refused over something nothing at the screen can clear is left.
+// A START refused while another START of the process waits on Core, or before
+// Core's first ack, is waited out and pressed again; one refused over a Core
+// that does not answer the changeover is left: nothing at the screen clears it.
 func TestSimChangeover_ARefusalIsReadAsAPersonReadsIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name   string
-		status protocol.Status
+		refuse func(t *testing.T, eng *Engine, processID int64) (letGo func())
 		left   bool
 	}{
-		{"a carrier on its way is waited out", protocol.StatusInTransit, false},
-		{"a faulted order is left", protocol.StatusFaulted, true},
+		{"a START already waiting on Core is waited out", func(t *testing.T, eng *Engine, processID int64) func() {
+			letGo, err := eng.holdStartAsk(processID, "start")
+			testutil.MustNoErr(t, err, "the other START")
+			return letGo
+		}, false},
+		{"a Core not yet heard from is waited out", func(_ *testing.T, eng *Engine, _ int64) func() {
+			beforeAnyAck(eng)
+			return func() { answerChangeovers(eng) }
+		}, false},
+		{"a Core that does not answer is left", func(_ *testing.T, eng *Engine, _ int64) func() {
+			eng.setAskKinds(nil) // an ack naming no ask kind
+			return func() {}
+		}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			db := testEngineDB(t)
-			processID, nodeID, _, _, _, _ := seedChangeoverScenario(t, db)
+			processID, _, _, _, _, _ := seedChangeoverScenario(t, db)
 			eng := testEngine(t, db)
-			id, err := db.CreateOrder("co-blocker", "retrieve", &nodeID, false, 1, "CO-NODE", "", "SOURCE-OLD", protocol.Height{}, false, "PART-OLD", "", "")
-			testutil.MustNoErr(t, err, "the blocking order")
-			testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(c.status)), "its status")
+			letGo := c.refuse(t, eng, processID)
 			op, clk := coOperator(eng, "CO-PROC", "Style-TO", 0)
 
 			op.driveChangeovers()
 			if co, err := db.GetActiveProcessChangeover(processID); err == nil && co != nil {
-				t.Fatalf("fixture: START was accepted with order %d %s at the node", id, c.status)
+				t.Fatalf("fixture: START was accepted; the case refuses nothing")
 			}
 			want := coWaiting
 			if c.left {
@@ -185,11 +194,11 @@ func TestSimChangeover_ARefusalIsReadAsAPersonReadsIt(t *testing.T) {
 			if c.left {
 				return
 			}
-			testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusConfirmed)), "the carrier lands")
+			letGo()
 			clk.Advance(10 * time.Second)
 			op.driveChangeovers()
 			if co, err := db.GetActiveProcessChangeover(processID); err != nil || co == nil {
-				t.Errorf("START was not pressed again once the carrier landed: %v", err)
+				t.Errorf("START was not pressed again once the refusal cleared: %v", err)
 			}
 		})
 	}

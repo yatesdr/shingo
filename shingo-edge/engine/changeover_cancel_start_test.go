@@ -1,24 +1,28 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
 
-// changeover_cancel_start_test.go: cancelling pre-dispatch orders at changeover
-// initiation, asserted through StartProcessChangeover, never the mechanism. A
-// pre-dispatch order has no carrier assigned, so left alive it survives the
-// cutover, keeps its claim on the old style's payload and delivers to a cell
-// that stopped running that style. The cancel is scoped by status to
-// protocol.IsPreDispatch, so it cannot touch a carrier: an in-flight leg on a
-// press-index swap often carries the empties the changeover's own index legs
-// pick up, and cancelling it mid-delivery deadlocks the changeover
-// (TestChangeoverStart_LeavesBlockingOrdersAlone).
+// changeover_cancel_start_test.go: START and the orders already out, asserted
+// through StartChangeover. The Edge cancels none of them: START asks Core what
+// it would do with each order still bringing a bin to the changeover's nodes,
+// confirms only when a robot is sent home with a bin, and writes the row with
+// Core's act, whose answer plans the waiting positions (changeover_core_act.go).
+// What Core does with each order is Core's to say:
+// PIN: TestChangeoverOrders_EachOrderByWhatItsRobotHasDone
 
 // seedSecondProcess creates an independent process + node, for asserting the
 // cancel does not reach across process boundaries.
@@ -63,78 +67,257 @@ func reloadStatus(t *testing.T, db *store.DB, orderID int64) protocol.Status {
 	return o.Status
 }
 
-// TestChangeoverStart_CancelsPreDispatchAtParticipant is the floor complaint,
-// stated as a test. Every status in protocol.IsPreDispatch gets its own subtest:
-// `queued` is the one operators hit, but pending is the same fact
-// one step earlier and a cancel that missed it would leave the same stale
-// order behind for a narrower reason.
-//
-// The order is a SIMPLE move on purpose. BuildConsumePlan downgrades a swap to a
-// simple move when the head node is empty, and an empty head IS the starvation
-// condition this project exists for — so a type filter would systematically miss
-// the case the work was called for.
-func TestChangeoverStart_CancelsPreDispatchAtParticipant(t *testing.T) {
+// TestChangeoverStart_NothingInFlightRefusesIt: an order at a changing node,
+// at any status a robot can be in, neither refuses START nor is cancelled by
+// the Edge: START writes its row with Core's act, and Core acts on the order
+// (here a Core that picks nothing, so what the Edge does shows alone).
+// It inverts TestChangeoverStart_LeavesBlockingOrdersAlone, and replaces
+// TestStartChangeover_RefusesWhileNodeHasOrderInFlight (START refused a
+// carrier in motion), and inverts
+// TestChangeoverStart_CancelsPreDispatchAtParticipant (START cancelled a
+// queued one itself).
+func TestChangeoverStart_NothingInFlightRefusesIt(t *testing.T) {
 	t.Parallel()
-	for _, status := range []protocol.Status{
-		orders.StatusQueued,
-		orders.StatusPending,
-	} {
+	for _, status := range []protocol.Status{orders.StatusQueued, orders.StatusPending, orders.StatusInTransit,
+		orders.StatusStaged, orders.StatusFaulted} {
 		t.Run(string(status), func(t *testing.T) {
 			t.Parallel()
 			db := testEngineDB(t)
 			processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
 			eng := testEngine(t, db)
+			coreFor(t, eng).orders = pickNothing
+			orderID := seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-out-"+string(status), "PART-OLD", status)
 
-			orderID := seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-cancel-"+string(status), "PART-OLD", status)
-
-			if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err != nil {
-				t.Fatalf("changeover refused with only a %s order at the node: %v", status, err)
+			co, err := eng.StartChangeover(processID, toStyleID, "test", "", true)
+			if err != nil {
+				t.Fatalf("START refused with a %s order at the node: %v", status, err)
 			}
-
-			if got := reloadStatus(t, db, orderID); got != orders.StatusCancelled {
-				t.Errorf("order status = %s, want cancelled — a pre-dispatch order has no "+
-					"carrier and the operator has said the line is going elsewhere", got)
+			if got := reloadStatus(t, db, orderID); got != status {
+				t.Errorf("the %s order is %s after START: the Edge cancels nothing, Core's act does", status, got)
+			}
+			acts := coreFor(t, eng).taken()
+			if len(acts) != 1 || acts[0].kind != protocol.AskChangeoverAct || acts[0].ask.Changeover != co.ID {
+				t.Errorf("Core was asked %+v, want the one act for changeover %d", acts, co.ID)
 			}
 		})
 	}
 }
 
-// TestChangeoverStart_CancelsBothSwapSiblings pins the sibling rule. A complex
-// consume request is created as a LINKED PAIR, and cancelling one leg leaves the
-// survivor parked on QueueWaitingForPartner waiting for a partner that will
-// never claim a bin — a strictly worse state than the one the cancel set out to
-// clear.
-func TestChangeoverStart_CancelsBothSwapSiblings(t *testing.T) {
+// TestChangeoverStart_TheEdgeCancelsNeitherLegOfAPair: a queued leg's linked
+// sibling, whatever it is doing, is left to Core: its act cancels the leg its
+// rest brings a bin to, and the death rule takes the partner unless it has
+// lifted (resolveSwapPeer). It inverts
+// TestChangeoverStart_CancelsAQueuedLegsSiblingAtAnyStatus (the Edge cancelled
+// both), which replaced TestChangeoverStart_CancelsBothSwapSiblings.
+func TestChangeoverStart_TheEdgeCancelsNeitherLegOfAPair(t *testing.T) {
+	t.Parallel()
+	for _, status := range []protocol.Status{orders.StatusInTransit, orders.StatusStaged} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
+			eng := testEngine(t, db)
+			coreFor(t, eng).orders = pickNothing
+
+			supplyID := seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-queued-supply", "PART-OLD", orders.StatusQueued)
+			evacID, err := db.CreateOrder("uuid-moving-evac", orders.TypeComplex, &nodeID, false, 1,
+				"CO-NODE", "", "SOURCE-OLD", protocol.Height{}, false, "PART-OLD", "", "")
+			testutil.MustNoErr(t, err, "create evac leg")
+			testutil.MustNoErr(t, db.UpdateOrderStatus(evacID, string(status)), "the evac's status")
+			testutil.MustNoErr(t, db.LinkOrderSiblings(supplyID, evacID), "link siblings")
+			testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &supplyID, &evacID), "attach both legs")
+
+			if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err != nil {
+				t.Fatalf("START refused with the queued leg's sibling %s: %v", status, err)
+			}
+			if got := reloadStatus(t, db, supplyID); got != orders.StatusQueued {
+				t.Errorf("queued supply = %s, want queued: Core's act ends it", got)
+			}
+			if got := reloadStatus(t, db, evacID); got != status {
+				t.Errorf("its %s sibling = %s, want as it was", status, got)
+			}
+		})
+	}
+}
+
+// TestChangeoverStart_ARefusedStartHasWrittenNothing: a START that is refused
+// or not confirmed has changed nothing. Core's look finds a robot it would
+// send home with a bin, so START asks the operator to confirm: no changeover,
+// the post-cutover flag standing, the queued order as it was, no act asked. A
+// Core that will not answer the act refuses START the same way, in the
+// operator's words.
+// It inverts TestChangeoverStart_ARefusedStartHasAlreadyWritten (START
+// cancelled and cleared the flag before its gate refused it).
+func TestChangeoverStart_ARefusedStartHasWrittenNothing(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, nodeID, fromStyleID, toStyleID, _, _ := seedChangeoverScenario(t, db)
+	eng := testEngine(t, db)
+	core := coreFor(t, eng)
+	core.orders = func(string, protocol.ChangeoverAsk) []protocol.ChangeoverOrder {
+		return []protocol.ChangeoverOrder{{OrderUUID: "uuid-moving", Node: "CO-NODE", Robot: "AMR-1",
+			Verdict: protocol.ChangeoverRedirect}}
+	}
+
+	earlier, err := db.InsertCompletedChangeover(processID, &fromStyleID, fromStyleID, "test", "test", "an earlier cutover")
+	testutil.MustNoErr(t, err, "an earlier changeover")
+	testutil.MustNoErr(t, db.SetChangeoverVerifyMismatch(earlier, "CATID-OTHER"), "flag it")
+	queued := seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-queued", "PART-OLD", orders.StatusQueued)
+	unchanged := func(why string) {
+		t.Helper()
+		if got := reloadStatus(t, db, queued); got != orders.StatusQueued {
+			t.Errorf("%s: the queued order = %s, want queued as it was", why, got)
+		}
+		if _, ok := eng.PostCutoverFlag(processID); !ok {
+			t.Errorf("%s: the post-cutover flag was cleared", why)
+		}
+		if co, err := db.GetActiveProcessChangeover(processID); err == nil && co != nil {
+			t.Errorf("%s: a changeover is open: %+v", why, co)
+		}
+	}
+
+	_, err = eng.StartChangeover(processID, toStyleID, "test", "", false)
+	var confirm *ChangeoverConfirm
+	if !errors.As(err, &confirm) || confirm.Sentence != "1 robot in process. It will be sent home with its bin." {
+		t.Fatalf("START with a robot to send home = %v, want the confirm", err)
+	}
+	unchanged("not confirmed")
+	for _, a := range core.taken() {
+		if a.kind != protocol.AskChangeoverLook {
+			t.Errorf("Core was asked %s before CONFIRM, want the look alone", a.kind)
+		}
+	}
+
+	// A Core that will not answer the act refuses START in the operator's
+	// words, having asked nothing: one older than this Edge (its ack names
+	// every kind but the changeover's), and none heard since this Edge started.
+	var older []string
+	for _, k := range protocol.AskKinds() {
+		if k != protocol.AskChangeoverLook && k != protocol.AskChangeoverAct {
+			older = append(older, k)
+		}
+	}
+	for _, c := range []struct {
+		name, want string
+		ack        func()
+	}{
+		{"a Core older than this Edge",
+			"cannot start changeover — Core must be updated before a changeover can start; nothing was changed",
+			func() { eng.setAskKinds(older) }},
+		// START's words name no button: the station's reads Start (or CONFIRM),
+		// the Changeover page's Start Changeover, the health strip's Start
+		// changeover to its style.
+		{"no Core heard yet", "cannot start changeover — Core has not answered this station yet; nothing was " +
+			"changed, try again in a minute", func() { beforeAnyAck(eng) }},
+	} {
+		c.ack()
+		asked := len(core.taken())
+		if _, err := eng.StartChangeover(processID, toStyleID, "test", "", true); err == nil || err.Error() != c.want {
+			t.Errorf("START with %s = %v, want %q", c.name, err, c.want)
+		}
+		if n := len(core.taken()) - asked; n != 0 {
+			t.Errorf("START with %s asked Core %d times, want none", c.name, n)
+		}
+		unchanged(c.name)
+	}
+}
+
+// TestChangeoverConfirm_ARefusalAtItsDecideHasWrittenNothing: CONFIRM decides
+// again under its locks (confirmChangeover) before it writes, so a refusal
+// there leaves nothing behind: here the first changeover of a marked press,
+// whose paired position has no process_nodes row, with a keep-staged spot Core
+// has not answered for. No row is made for the position, no changeover
+// opens, and Core is asked nothing (SHAPE section 7 step 1).
+func TestChangeoverConfirm_ARefusalAtItsDecideHasWrittenNothing(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, _, toStyleID := seedMarkedPressScenario(t, db)
+	_, err := db.DB.Exec(`UPDATE style_node_claims SET keep_staged_node = 'KS-SPOT' WHERE style_id = ?`, toStyleID)
+	testutil.MustNoErr(t, err, "keep a spot")
+	eng := testEngine(t, db)
+	coreNeverAnswers(t, eng)
+	before, err := db.ListPendingOutbox(100)
+	testutil.MustNoErr(t, err, "the outbox before")
+
+	_, _, _, err = eng.confirmChangeover(processID, toStyleID, "test", "")
+	if err == nil || !strings.Contains(err.Error(), "KS-SPOT") {
+		t.Fatalf("CONFIRM with the spot unread = %v, want the refusal naming KS-SPOT", err)
+	}
+	nodes, err := db.ListProcessNodesByProcess(processID)
+	testutil.MustNoErr(t, err, "the process's nodes")
+	for _, n := range nodes {
+		if n.CoreNodeName == "PRESS-B" {
+			t.Errorf("a refused CONFIRM made a row for the press's position PRESS-B (%+v)", n)
+		}
+	}
+	if co, err := db.GetActiveProcessChangeover(processID); err == nil && co != nil {
+		t.Errorf("a refused CONFIRM opened a changeover: %+v", co)
+	}
+	after, err := db.ListPendingOutbox(100)
+	testutil.MustNoErr(t, err, "the outbox after")
+	if len(after) != len(before) {
+		t.Errorf("a refused CONFIRM queued %d message(s), want none", len(after)-len(before))
+	}
+	if asked := coreFor(t, eng).taken(); len(asked) != 0 {
+		t.Errorf("a refused CONFIRM asked Core %+v, want nothing", asked)
+	}
+}
+
+// TestChangeoverStart_PositionsWaitForCoresAct: the changing positions wait
+// (NodeTaskWaiting) until Core's act is done, so the cutover waits too: a
+// refused act leaves them waiting with no leg made, and Retry on one asks
+// for the act again, whose answer plans them; with no Core heard, Retry is
+// refused in the operator's words, asking nothing. The look and the act name
+// the changing node.
+func TestChangeoverStart_PositionsWaitForCoresAct(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
 	eng := testEngine(t, db)
+	core := coreFor(t, eng)
+	core.refuseAct = "Core is busy"
 
-	supplyID := seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-swap-supply", "PART-OLD", orders.StatusQueued)
-	evacID, err := db.CreateOrder("uuid-swap-evac", orders.TypeComplex, &nodeID, false, 1,
-		"CO-NODE", "", "SOURCE-OLD", protocol.Height{}, false, "PART-OLD", "", "")
-	testutil.MustNoErr(t, err, "create evac leg")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(evacID, string(orders.StatusQueued)), "queue evac leg")
-	testutil.MustNoErr(t, db.LinkOrderSiblings(supplyID, evacID), "link siblings")
-	// Both legs of a swap occupy the head node's two runtime slots.
-	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &supplyID, &evacID), "attach both legs")
-
-	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err != nil {
-		t.Fatalf("changeover refused with two queued legs at the node: %v", err)
+	co, err := eng.StartChangeover(processID, toStyleID, "test", "", false)
+	testutil.MustNoErr(t, err, "START")
+	if asks := core.taken(); len(asks) != 2 || asks[0].kind != protocol.AskChangeoverLook ||
+		!slices.Contains(asks[0].ask.Nodes, "CO-NODE") || asks[1].ask.Changeover != co.ID {
+		t.Fatalf("Core was asked %+v, want the look then the act, naming CO-NODE", asks)
+	}
+	task, err := db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	if task.State != domain.NodeTaskWaiting || task.NextMaterialOrderID != nil {
+		t.Fatalf("the task after a refused act is %s with leg %v, want waiting with none", task.State, task.NextMaterialOrderID)
+	}
+	ok, _, err := eng.canCompleteChangeover(co.ID)
+	testutil.MustNoErr(t, err, "the cutover's gate")
+	if ok {
+		t.Error("the cutover may complete with a position waiting on Core's act")
 	}
 
-	if got := reloadStatus(t, db, supplyID); got != orders.StatusCancelled {
-		t.Errorf("supply leg = %s, want cancelled", got)
+	core.mu.Lock()
+	core.refuseAct = ""
+	core.mu.Unlock()
+	beforeAnyAck(eng)
+	asked := len(core.taken())
+	want := "cannot retry — Core has not answered this station yet; nothing was changed, press Retry again in a minute"
+	if err := eng.ReplanChangeoverNode(processID, nodeID); err == nil || err.Error() != want {
+		t.Errorf("Retry with no Core heard = %v, want %q", err, want)
 	}
-	if got := reloadStatus(t, db, evacID); got != orders.StatusCancelled {
-		t.Errorf("evac leg = %s, want cancelled — cancelling one leg of a linked pair "+
-			"strands the other on waiting_for_partner forever", got)
+	if n := len(core.taken()) - asked; n != 0 {
+		t.Errorf("Retry with no Core heard asked Core %d times, want none", n)
+	}
+	answerChangeovers(eng)
+	testutil.MustNoErr(t, eng.ReplanChangeoverNode(processID, nodeID), "Retry the waiting position")
+	task, err = db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	if task.State == domain.NodeTaskWaiting || task.NextMaterialOrderID == nil {
+		t.Errorf("the task after Core acted is %s with leg %v, want planned with its leg", task.State, task.NextMaterialOrderID)
 	}
 }
 
-// TestChangeoverStart_LeavesAnotherProcessAlone scopes the cancel. A changeover
-// on one process must not reach into another's orders, however similar they
-// look — the node set is the changeover's own participants and nothing else.
+// TestChangeoverStart_LeavesAnotherProcessAlone scopes the act. A changeover
+// on one process names only its own nodes to Core, so an order at another
+// process's node, however similar it looks, is not ended by its act.
 func TestChangeoverStart_LeavesAnotherProcessAlone(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -148,80 +331,25 @@ func TestChangeoverStart_LeavesAnotherProcessAlone(t *testing.T) {
 	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err != nil {
 		t.Fatalf("changeover refused: %v", err)
 	}
-
 	if got := reloadStatus(t, db, mine); got != orders.StatusCancelled {
-		t.Errorf("own-process order = %s, want cancelled", got)
+		t.Errorf("own-process order = %s, want cancelled by Core's act", got)
 	}
 	if got := reloadStatus(t, db, theirs); got == orders.StatusCancelled {
-		t.Error("an order at another process's node was cancelled — the cancel must be " +
-			"scoped to this changeover's participants")
+		t.Error("an order at another process's node was cancelled: the act names this changeover's nodes alone")
+	}
+	for _, a := range coreFor(t, eng).taken() {
+		if slices.Contains(a.ask.Nodes, "OTHER-NODE") {
+			t.Errorf("the %s named another process's node: %v", a.kind, a.ask.Nodes)
+		}
 	}
 }
 
-// TestChangeoverStart_LeavesBlockingOrdersAlone: a carrier in motion is
-// refused, not cancelled.
-//
-// Scar: a node-keyed AbortNodeOrders sweep cancelled orders mid-delivery on a
-// press-index swap at Hopkinsville; two escaped it by accident, which is why
-// the swap recovered.
-func TestChangeoverStart_LeavesBlockingOrdersAlone(t *testing.T) {
-	t.Parallel()
-	for _, status := range []protocol.Status{
-		orders.StatusInTransit,
-		orders.StatusStaged,
-		orders.StatusFaulted,
-	} {
-		t.Run(string(status), func(t *testing.T) {
-			t.Parallel()
-			db := testEngineDB(t)
-			processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-			eng := testEngine(t, db)
-
-			orderID := seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-block-"+string(status), "PART-OLD", status)
-
-			if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err == nil {
-				t.Fatalf("changeover started with a %s order at the node — live choreography must block", status)
-			}
-			if got := reloadStatus(t, db, orderID); got != status {
-				t.Errorf("order moved to %s — a blocking order must be left EXACTLY as it was; "+
-					"cancelling a carrier mid-delivery is the HK 2026-07-28 deadlock", got)
-			}
-		})
-	}
-}
-
-// TestChangeoverStart_CancelReportsWhatItCancelled pins the return contract the
-// abandon path depends on. Cancelling at initiation destroys a request the
-// process may still need if the changeover is later abandoned, and it self-heals
-// only where the claim has auto-reorder. The minimum owed to the operator is
-// that the system can say what it took away, which requires the cancel to return
-// the list rather than discard it.
-func TestChangeoverStart_CancelReportsWhatItCancelled(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-
-	orderID := seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-reported", "PART-OLD", orders.StatusQueued)
-
-	plan, err := eng.planChangeover(processID, toStyleID, false)
-	testutil.MustNoErr(t, err, "plan changeover")
-	live, err := db.ListActiveOrders()
-	testutil.MustNoErr(t, err, "the live orders START reads")
-	cancelled := eng.cancelPreDispatchAtParticipants(plan, live, nil)
-	if len(cancelled) != 1 || cancelled[0] != orderID {
-		t.Errorf("cancelled = %v, want exactly [%d] — the abandon path needs the ID list "+
-			"to tell the operator what was taken away", cancelled, orderID)
-	}
-}
-
-// TestChangeoverStart_ClearsTheRuntimeSlotItCancelled: after the cancel the
-// slot names no dead work. A pointer left at a cancelled order is the
-// phantom-badge family: the board reads the slot, finds a terminal order and
-// renders state for work that no longer exists. The invariant is not "the slot
-// is empty": the applier repoints the slots at the legs it creates
-// (changeover_applier.go), so the fresh supply leg sits where the cancelled
-// order was.
+// TestChangeoverStart_ClearsTheRuntimeSlotItCancelled: after Core's act ends
+// an order the slot names no dead work. A pointer left at a cancelled order is
+// the phantom-badge family: the board reads the slot, finds a terminal order
+// and renders state for work that no longer exists. The invariant is not "the
+// slot is empty": the plan repoints the slots at the legs it creates
+// (applyChangeoverPlan), so the fresh supply leg sits where the order was.
 func TestChangeoverStart_ClearsTheRuntimeSlotItCancelled(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -233,7 +361,9 @@ func TestChangeoverStart_ClearsTheRuntimeSlotItCancelled(t *testing.T) {
 	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err != nil {
 		t.Fatalf("changeover refused: %v", err)
 	}
-
+	if got := reloadStatus(t, db, cancelledID); got != orders.StatusCancelled {
+		t.Fatalf("fixture: the queued order is %s, want cancelled by Core's act", got)
+	}
 	runtime, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "reload runtime")
 	if runtime == nil {
@@ -242,19 +372,10 @@ func TestChangeoverStart_ClearsTheRuntimeSlotItCancelled(t *testing.T) {
 	for _, slot := range []struct {
 		name string
 		id   *int64
-	}{
-		{"active", runtime.ActiveOrderID},
-		{"staged", runtime.StagedOrderID},
-	} {
+	}{{"active", runtime.ActiveOrderID}, {"staged", runtime.StagedOrderID}} {
 		if slot.id == nil {
 			continue
 		}
-		if *slot.id == cancelledID {
-			t.Errorf("%s slot still points at order %d after it was cancelled", slot.name, cancelledID)
-			continue
-		}
-		// Whatever replaced it must be live work, or the phantom badge is
-		// back wearing a different order ID.
 		o, gerr := db.GetOrder(*slot.id)
 		if gerr != nil || o == nil {
 			t.Errorf("%s slot points at order %d which does not load: %v", slot.name, *slot.id, gerr)
@@ -262,6 +383,186 @@ func TestChangeoverStart_ClearsTheRuntimeSlotItCancelled(t *testing.T) {
 		}
 		if orders.IsTerminal(protocol.Status(o.Status)) {
 			t.Errorf("%s slot points at order %d in terminal status %s", slot.name, o.ID, o.Status)
+		}
+	}
+}
+
+// TestChangeoverStart_NoReleaseForALegCoreSendsHome: once Core has answered
+// the act (here inside START's wait for it), the station view offers no
+// RELEASE for a leg the act sends home: no ready purpose and no offer for the
+// leg, while its robot is still parked staged at the station wait (Core
+// holding the redirect for the fleet), and after Core's word with the new
+// steps home; the leg's row reads sent home and released, so its tile says
+// "Going home". From CONFIRM to the answer the position waits on Core and
+// offers no RELEASE at all (TestChangeoverStart_NoReleaseWhileCoreActs).
+// Core refusing a RELEASE that reaches it after the redirect is the backstop
+// for a tap already in flight.
+func TestChangeoverStart_NoReleaseForALegCoreSendsHome(t *testing.T) {
+	t.Parallel()
+	h := newRelHarness(t)
+	spec := pairSpec{mode: protocol.SwapModeTwoRobot}
+	h.steadyPair(spec)
+	h.coreStagesAt("supply", 0)
+	supply := h.order("supply")
+	offered := func(when string) (ready bool, offer bool) {
+		t.Helper()
+		purposes, offers, err := h.eng.stationService.NodeReleaseOffers(h.nodeID)
+		testutil.MustNoErr(t, err, "the node's offers "+when)
+		for _, p := range purposes {
+			ready = ready || p.Ready
+		}
+		_, offer = offers[fmt.Sprint(supply.ID)]
+		return ready, offer
+	}
+	if ready, offer := offered("before START"); !ready || !offer {
+		t.Fatalf("fixture: the parked supply is not offered RELEASE before START (ready %v, offer %v)", ready, offer)
+	}
+
+	toID, err := h.db.CreateStyle("SYN-NEXT", "", h.processID)
+	testutil.MustNoErr(t, err, "the next style")
+	_, err = h.db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spec.claimInput(toID, fxPartNext))
+	testutil.MustNoErr(t, err, "its claim")
+	_, err = h.eng.StartChangeover(h.processID, toID, "test", "", true)
+	testutil.MustNoErr(t, err, "START, confirmed")
+	if s := h.order("supply").Status; s != protocol.StatusStaged {
+		t.Fatalf("fixture: the supply is %s after the act, want still parked staged", s)
+	}
+	if ready, offer := offered("after CONFIRM"); ready || offer {
+		t.Errorf("after CONFIRM, Core sending the supply home: RELEASE ready %v, offer for the leg %v; want neither", ready, offer)
+	}
+	goingHome := func(when string) {
+		t.Helper()
+		if o := h.order("supply"); !o.SentHome || !o.ReleaseSent {
+			t.Errorf("%s: the supply reads sent home %v, release sent %v; want both, so its tile says Going home",
+				when, o.SentHome, o.ReleaseSent)
+		}
+	}
+	goingHome("after CONFIRM")
+
+	steps, err := h.eng.storedStepsOf(supply.ID)
+	testutil.MustNoErr(t, err, "the supply's steps")
+	at := slices.IndexFunc(steps, func(s protocol.ComplexOrderStep) bool { return s.Action == protocol.ActionWait })
+	if at < 0 {
+		t.Fatal("fixture: the supply has no wait")
+	}
+	home := append(slices.Clone(steps[:at+1]), protocol.ComplexOrderStep{Action: protocol.ActionDropoff, Node: "SYN-HOME"})
+	o := h.order("supply")
+	h.handler.HandleOrderUpdate(&protocol.Envelope{}, &protocol.OrderUpdate{OrderUUID: o.UUID,
+		Status: string(protocol.StatusStaged), Version: o.CoreVersion + 1, Steps: &protocol.OrderSteps{Steps: home, Done: at}})
+	if ready, offer := offered("after Core's word with the steps home"); ready || offer {
+		t.Errorf("after Core's new steps home: RELEASE ready %v, offer for the leg %v; want neither", ready, offer)
+	}
+	goingHome("after Core's word with the steps home")
+}
+
+// TestChangeoverStart_NoReleaseWhileCoreActs: from the operator's CONFIRM until
+// Core answers the act, the position waits on Core (NodeTaskWaiting) and the
+// changeover overrides a RELEASE there: no ready purpose, no offer for its
+// legs, no swap-ready, and a tap that still arrives at the pair's, the order's
+// or the node's door is refused having written nothing. Core's answer then
+// plans the position.
+func TestChangeoverStart_NoReleaseWhileCoreActs(t *testing.T) {
+	t.Parallel()
+	h := newRelHarness(t)
+	spec := pairSpec{mode: protocol.SwapModeTwoRobot}
+	h.steadyPair(spec)
+	h.coreStagesAt("supply", 0)
+	supply := h.order("supply")
+	core := coreFor(t, h.eng)
+	core.holdActs(true)
+	toID, err := h.db.CreateStyle("SYN-NEXT", "", h.processID)
+	testutil.MustNoErr(t, err, "the next style")
+	_, err = h.db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spec.claimInput(toID, fxPartNext))
+	testutil.MustNoErr(t, err, "its claim")
+	co, err := h.eng.StartChangeover(h.processID, toID, "test", "", true)
+	testutil.MustNoErr(t, err, "START, confirmed")
+	task := func() domain.NodeTaskState {
+		t.Helper()
+		tk, err := h.db.GetChangeoverNodeTaskByNode(co.ID, h.nodeID)
+		testutil.MustNoErr(t, err, "the position's task")
+		return tk.State
+	}
+	if s := task(); s != domain.NodeTaskWaiting {
+		t.Fatalf("fixture: the position's task is %s with Core's act unanswered, want waiting", s)
+	}
+
+	purposes, offers, err := h.eng.stationService.NodeReleaseOffers(h.nodeID)
+	testutil.MustNoErr(t, err, "the node's offers")
+	for _, p := range purposes {
+		if p.Ready {
+			t.Errorf("RELEASE %s is ready while Core decides the changeover's robots", p.Purpose)
+		}
+	}
+	if len(offers) != 0 {
+		t.Errorf("the node offers RELEASE for %v while Core decides the changeover's robots", offers)
+	}
+	view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
+	testutil.MustNoErr(t, err, "the station's view")
+	for i := range view.Nodes {
+		if view.Nodes[i].Node.ID == h.nodeID && view.Nodes[i].SwapReady {
+			t.Error("the tile is swap-ready while Core decides the changeover's robots")
+		}
+	}
+
+	node, err := h.db.GetProcessNode(h.nodeID)
+	testutil.MustNoErr(t, err, "the node")
+	want := "RELEASE waits at " + node.CoreNodeName + ": Core is deciding what the changeover does with the robots " +
+		"coming there; nothing was changed"
+	disp := ReleaseDisposition{CalledBy: "test"}
+	for _, door := range []struct {
+		name string
+		tap  func() error
+	}{
+		{"the pair's", func() error { return h.eng.ReleaseStagedOrders(h.nodeID, disp) }},
+		{"the order's", func() error { return h.eng.ReleaseOrderWithLineside(supply.ID, disp) }},
+		{"the node's", func() error {
+			_, err := h.eng.ReleaseChangeoverWaitForNode(h.processID, h.nodeID, disp)
+			return err
+		}},
+	} {
+		if err := door.tap(); err == nil || err.Error() != want {
+			t.Errorf("RELEASE at %s door while Core decides = %v, want %q", door.name, err, want)
+		}
+		if o := h.order("supply"); o.ReleaseIntent != "" {
+			t.Errorf("RELEASE at %s door wrote the supply's intent %q", door.name, o.ReleaseIntent)
+		}
+		if s := task(); s != domain.NodeTaskWaiting {
+			t.Errorf("RELEASE at %s door moved the position's task to %s", door.name, s)
+		}
+	}
+
+	core.holdActs(false)
+	core.answer(t, h.eng)
+	if s := task(); s == domain.NodeTaskWaiting {
+		t.Errorf("the position still waits after Core's answer, want it planned")
+	}
+}
+
+// TestChangeoverConfirm_TheSentence: the confirm is one brief message, only
+// when a robot is sent home with a bin, a faulted robot called out.
+func TestChangeoverConfirm_TheSentence(t *testing.T) {
+	t.Parallel()
+	o := func(verdict, robot string) protocol.ChangeoverOrder {
+		return protocol.ChangeoverOrder{Verdict: verdict, Robot: robot}
+	}
+	for _, tc := range []struct {
+		look []protocol.ChangeoverOrder
+		want string
+	}{
+		{nil, ""},
+		{[]protocol.ChangeoverOrder{o(protocol.ChangeoverCancel, "")}, ""},
+		{[]protocol.ChangeoverOrder{o(protocol.ChangeoverRedirect, "AMR-1"), o(protocol.ChangeoverRecover, "AMR-2"),
+			o(protocol.ChangeoverCancel, "")}, "2 robots in process. Both will be sent home with their bins."},
+		{[]protocol.ChangeoverOrder{o(protocol.ChangeoverRedirect, "AMR-1"), o(protocol.ChangeoverFaulted, "AMR-3")},
+			"2 robots in process. One will be sent home with its bin. Robot AMR-3 has faulted: its job is cancelled " +
+				"and recovery is tried. Get the team lead."},
+	} {
+		got := ""
+		if c := changeoverConfirmFor(tc.look); c != nil {
+			got = c.Sentence
+		}
+		if got != tc.want {
+			t.Errorf("confirm for %+v = %q, want %q", tc.look, got, tc.want)
 		}
 	}
 }
@@ -290,7 +591,7 @@ func TestChangeoverPlan_ParticipantsNeverContainALoaderNode(t *testing.T) {
 	db.EnsureProcessNodeRuntime(loaderNodeID)
 
 	eng := testEngine(t, db)
-	plan, err := eng.planChangeover(processID, toStyleID, false)
+	plan, err := eng.planChangeover(processID, toStyleID)
 	testutil.MustNoErr(t, err, "plan changeover")
 
 	for _, p := range plan.participants {

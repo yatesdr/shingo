@@ -205,8 +205,9 @@ const (
 	TermOperatorCancelled TermCode = "operator_cancelled"
 	// TermPeerTerminal: a swap sibling died and this leg was unwound with it.
 	TermPeerTerminal TermCode = "peer_terminal"
-	// TermNotNeeded: the work turned out to be unnecessary (the skip case —
-	// every pickup node was already empty).
+	// TermNotNeeded: the work turned out to be unnecessary: the skip case
+	// (every pickup node was already empty), and a changeover's act, which
+	// cancels the orders the changeover makes unnecessary (ChangeoverOrders).
 	TermNotNeeded TermCode = "not_needed"
 	// TermBinDugAway: a dig took the bin a hand-placed order was pointed at. It
 	// is not TermClaimFailed or TermStructural: nothing raced and nothing is

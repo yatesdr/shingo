@@ -5,8 +5,8 @@ package engine
 // ReleaseOrderWithDisposition): the leg stays staged with its release sent
 // until Core says its robot moves, and every reader of "released" reads that
 // sent intent (release.ReleasedFromWait): the act's point, the board's order
-// JSON, swap-ready. A Core rejection clears the intent and offers RELEASE
-// again; a release Core holds while the fleet settles it stays out until Core
+// JSON, swap-ready. A Core rejection clears the intent, puts a changeover
+// position's task back and offers RELEASE again; a release Core holds while the fleet settles it stays out until Core
 // hands it back. An older Core's leg (version 0) still moves to in_transit at
 // the tap (orders/status_mirror_pin_test.go).
 
@@ -14,11 +14,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/release"
 )
 
@@ -535,4 +537,263 @@ func releaseSinceMark(t *testing.T, h *relHarness, leg string) protocol.OrderRel
 	}
 	t.Fatalf("no order.release for %s since the mark", leg)
 	return protocol.OrderRelease{}
+}
+
+// TestVersionedRelease_CoresRejectionPutsTheTaskBackAndLeavesTheCounts: once
+// Core rejects a RELEASE (invalid_state) or hands back one it held while it
+// settled, a changeover position's task the tap marked released goes back to
+// its state before the tap (released lets the changeover cut over with the old
+// bin on the line). What the person declared at the bin stands: the lineside
+// capture and its ledger row, the seat's count, a produce bin's finalize, and
+// a flip. The rejection writes the task, the order row
+// (TestVersionedRelease_CoresRejectionOffersReleaseAgain) and a hand-back's
+// history row, nothing else. Each case lists the tables its tap wrote, so the
+// rejection is shown to have had something to leave.
+func TestVersionedRelease_CoresRejectionPutsTheTaskBackAndLeavesTheCounts(t *testing.T) {
+	t.Parallel()
+	// atCoresWord puts each leg at Core's word, staged at version 2 and parked
+	// at its station wait 0, as versionedPairAtItsWaits does.
+	atCoresWord := func(h *relHarness, legs ...string) {
+		h.t.Helper()
+		for _, leg := range legs {
+			coreWord(h.handler, h.order(leg).UUID, protocol.StatusStaged, 2)
+			h.coreStagesAt(leg, 0)
+		}
+	}
+	// changed names the tables whose rows differ between two dumps.
+	changed := func(a, b map[string][]string) []string {
+		var out []string
+		for table, rows := range b {
+			if strings.Join(rows, "\n") != strings.Join(a[table], "\n") {
+				out = append(out, table)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	for _, c := range []struct {
+		name    string
+		build   func(t *testing.T) *relHarness
+		tap     func(h *relHarness) error
+		refused string
+		// probe renders the Edge's own facts the tap wrote: wantProbe after
+		// the tap, wantRefused after the rejection.
+		probe       func(h *relHarness) string
+		wantProbe   string
+		wantRefused string
+		// wantTapped is every table the tap wrote, and wantPutBack every one
+		// the rejection wrote beside the order row and a hand-back's history.
+		wantTapped  []string
+		wantPutBack []string
+	}{
+		{
+			name:    "consume two_robot pair, PULL PARTS 20",
+			build:   versionedPairAtItsWaits,
+			tap:     func(h *relHarness) error { return h.eng.ReleaseStagedOrders(h.nodeID, dispPull(20)) },
+			refused: "evac",
+			probe: func(h *relHarness) string {
+				rec, err := h.db.GetReleaseCapture(h.leg("evac"))
+				testutil.MustNoErr(h.t, err, "the evac's capture")
+				captured := "-"
+				if rec != nil {
+					captured = fmt.Sprint(rec.Parts[fxPart])
+				}
+				return fmt.Sprintf("pile=%d %s captured=%s", h.pile(fxPart), uopOf(h), captured)
+			},
+			wantProbe:   "pile=20 uop=20 captured=20",
+			wantRefused: "pile=20 uop=20 captured=20",
+			wantTapped: []string{"inventory_delta_seq", "node_lineside_bucket", "order_history", "orders", "outbox",
+				"release_paperwork", "station_log"},
+		},
+		{
+			name: "produce two_robot pair, RELEASE EMPTY",
+			build: func(t *testing.T) *relHarness {
+				h := newRelHarness(t)
+				h.steadyPair(pairSpec{mode: protocol.SwapModeTwoRobot})
+				statuses(h, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)
+				atCoresWord(h, "evac", "supply")
+				return h
+			},
+			tap:     func(h *relHarness) error { return h.eng.ReleaseStagedOrders(h.nodeID, dispEmpty) },
+			refused: "evac",
+			probe: func(h *relHarness) string {
+				shipped, err := h.db.ReleaseIngestShipped(h.leg("evac"))
+				testutil.MustNoErr(h.t, err, "the evac's ingest")
+				return fmt.Sprintf("%s %s ingest shipped=%v", uopOf(h), pBin(h)[0], shipped)
+			},
+			wantProbe:   "uop=0 bin=nil ingest shipped=true",
+			wantRefused: "uop=0 bin=nil ingest shipped=true",
+			wantTapped: []string{"order_history", "orders", "outbox", "process_node_runtime_states", "release_paperwork",
+				"station_log"},
+		},
+		{
+			name: "changeover, consume two_robot, the node's RELEASE EMPTY",
+			build: func(t *testing.T) *relHarness {
+				h := newRelHarness(t)
+				h.coID = h.changeover(coSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume})
+				statuses(h, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)
+				atCoresWord(h, "evac", "supply")
+				return h
+			},
+			tap: func(h *relHarness) error {
+				_, err := h.eng.ReleaseChangeoverWaitForNode(h.processID, h.nodeID, dispEmpty)
+				return err
+			},
+			refused: "evac",
+			probe: func(h *relHarness) string {
+				task, err := h.db.GetChangeoverNodeTaskByNode(h.coID, h.nodeID)
+				testutil.MustNoErr(h.t, err, "the front node's task")
+				return fmt.Sprintf("task=%s %s", task.State, uopOf(h))
+			},
+			wantProbe:   "task=released uop=0",
+			wantRefused: "task=staging_requested uop=0",
+			wantTapped: []string{"changeover_node_tasks", "order_history", "orders", "outbox", "process_node_runtime_states",
+				"station_log"},
+			wantPutBack: []string{"changeover_node_tasks"},
+		},
+		{
+			name: "sequential produce, the removal's RELEASE EMPTY flips the line",
+			build: func(t *testing.T) *relHarness {
+				h := newRelHarness(t)
+				h.sequentialAB(protocol.ClaimRoleProduce, true)
+				statuses(h, "removal", protocol.StatusStaged)
+				atCoresWord(h, "removal")
+				return h
+			},
+			tap:     func(h *relHarness) error { return h.eng.ReleaseOrderWithLineside(h.leg("removal"), dispEmpty) },
+			refused: "removal",
+			probe: func(h *relHarness) string {
+				return fmt.Sprintf("%s %s", h.activePull(), uopOf(h))
+			},
+			wantProbe:   "pull=SYN-PRESS-B uop=0",
+			wantRefused: "pull=SYN-PRESS-B uop=0",
+			wantTapped: []string{"order_history", "orders", "outbox", "process_node_runtime_states", "release_paperwork",
+				"station_log"},
+		},
+	} {
+		for _, handBack := range []bool{false, true} {
+			name := c.name + ", refused"
+			if handBack {
+				name = c.name + ", handed back"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				h := c.build(t)
+				before := dumpEdgeTables(t, h.db, nil)
+				testutil.MustNoErr(t, c.tap(h), "the tap")
+				tapped := dumpEdgeTables(t, h.db, nil)
+				if o := h.order(c.refused); o.ReleaseIntent == "" || !o.ReleaseSent {
+					t.Fatalf("fixture: the tap sent no release for %s (intent %q)", c.refused, o.ReleaseIntent)
+				}
+				probed := c.probe(h)
+				if probed != c.wantProbe {
+					t.Errorf("after the tap: %q, want %q", probed, c.wantProbe)
+				}
+				if got := changed(before, tapped); !slices.Equal(got, c.wantTapped) {
+					t.Errorf("the tap wrote %q, want %q", got, c.wantTapped)
+				}
+
+				wrote := append([]string{"orders"}, c.wantPutBack...)
+				if handBack {
+					tapped = h.coreHoldsThenHandsBack(c.refused)
+					wrote = append(wrote, "order_history")
+				} else {
+					h.coreRefuses(c.refused, "invalid_state")
+				}
+				slices.Sort(wrote)
+				if o := h.order(c.refused); o.ReleaseIntent != "" || o.ReleaseHeld == "" {
+					t.Fatalf("Core's rejection did not land: %s's intent %q, chip %q", c.refused, o.ReleaseIntent, o.ReleaseHeld)
+				}
+				if got := c.probe(h); got != c.wantRefused {
+					t.Errorf("after Core's rejection: %q, want %q", got, c.wantRefused)
+				}
+				if got := changed(tapped, dumpEdgeTables(t, h.db, nil)); !slices.Equal(got, wrote) {
+					t.Errorf("Core's rejection wrote %q, want %q", got, wrote)
+				}
+			})
+		}
+	}
+}
+
+// TestRelease_AVersionZeroRefusalPutsTheTaskBackToo: an older Core's refusal
+// rolls the leg back from in_transit (Manager.rollbackRelease), and the
+// changeover position's task the tap marked released goes back with it, as
+// for a versioned order.
+func TestRelease_AVersionZeroRefusalPutsTheTaskBackToo(t *testing.T) {
+	t.Parallel()
+	h := newRelHarness(t)
+	h.coID = h.changeover(coSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume})
+	statuses(h, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)
+	h.coreStagesAt("evac", 0)
+	h.coreStagesAt("supply", 0)
+	task := func() domain.NodeTaskState {
+		tk, err := h.db.GetChangeoverNodeTaskByNode(h.coID, h.nodeID)
+		testutil.MustNoErr(t, err, "the front node's task")
+		return tk.State
+	}
+	was := task()
+	_, err := h.eng.ReleaseChangeoverWaitForNode(h.processID, h.nodeID, dispEmpty)
+	testutil.MustNoErr(t, err, "the tap")
+	if o := h.order("evac"); o.CoreVersion != 0 || o.Status != protocol.StatusInTransit || task() != domain.NodeTaskReleased {
+		t.Fatalf("fixture: after the tap the evac is %s at version %d and the task %s, want in_transit at 0 and released",
+			o.Status, o.CoreVersion, task())
+	}
+	h.coreRefuses("evac", "invalid_state")
+	if o := h.order("evac"); o.Status != protocol.StatusStaged || task() != was {
+		t.Errorf("after Core's refusal the evac is %s and the task %s, want staged and %s as before the tap",
+			o.Status, task(), was)
+	}
+}
+
+// TestRelease_ARefusalLeavesATaskAPartnersCompletionReleased: the put-back
+// undoes only the tap's mark. Of a two-robot pair released together, the evac's
+// release is taken and its completion releases the position's task; a later
+// refusal or hand-back of the supply's release leaves the task released.
+func TestRelease_ARefusalLeavesATaskAPartnersCompletionReleased(t *testing.T) {
+	t.Parallel()
+	h := newRelHarness(t)
+	h.coID = h.changeover(coSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume})
+	statuses(h, "evac", protocol.StatusStaged, "supply", protocol.StatusStaged)
+	for _, leg := range []string{"evac", "supply"} {
+		coreWord(h.handler, h.order(leg).UUID, protocol.StatusStaged, 2)
+		h.coreStagesAt(leg, 0)
+	}
+	_, err := h.eng.ReleaseChangeoverWaitForNode(h.processID, h.nodeID, dispEmpty)
+	testutil.MustNoErr(t, err, "the tap")
+	h.coreConfirms("evac")
+	task := func() domain.NodeTaskState {
+		tk, err := h.db.GetChangeoverNodeTaskByNode(h.coID, h.nodeID)
+		testutil.MustNoErr(t, err, "the front node's task")
+		return tk.State
+	}
+	if o := h.order("supply"); task() != domain.NodeTaskReleased || !o.ReleaseSent {
+		t.Fatalf("fixture: after the evac's completion the task is %s and the supply's release sent %v, "+
+			"want released and sent", task(), o.ReleaseSent)
+	}
+	h.coreRefuses("supply", "invalid_state")
+	if got := task(); got != domain.NodeTaskReleased {
+		t.Errorf("the supply's refusal put the task to %s, want it left released by the evac's completion", got)
+	}
+}
+
+// coreHoldsThenHandsBack is Core holding a leg's sent release while it
+// settles, then handing it back under the release's envelope, as a redirect
+// home that wins over the release does. It returns the tables as they stood
+// once the hold was taken.
+func (h *relHarness) coreHoldsThenHandsBack(leg string) map[string][]string {
+	h.t.Helper()
+	in, err := release.DecodeIntent(h.order(leg).ReleaseIntent)
+	if err != nil || in == nil || in.Env == "" {
+		h.t.Fatalf("fixture: %s's release out names no envelope (%+v, %v)", leg, in, err)
+	}
+	env := &protocol.Envelope{CorID: in.Env}
+	h.handler.HandleOrderStaged(env, &protocol.OrderStaged{OrderUUID: h.order(leg).UUID,
+		Detail: "held by Core until the fleet says whether it took the release", WaitKind: protocol.WaitKindSettle})
+	if !h.order(leg).ReleaseUnsettled {
+		h.t.Fatalf("fixture: Core's hold of %s's release did not land", leg)
+	}
+	held := dumpEdgeTables(h.t, h.db, nil)
+	h.handler.HandleOrderError(env, &protocol.OrderError{OrderUUID: h.order(leg).UUID, ErrorCode: "invalid_state",
+		Detail: "Core is sending this robot home with its bins; the station's release no longer applies"})
+	return held
 }

@@ -129,11 +129,37 @@ func (e *Engine) loadOrderCompletionCtx(completed OrderCompletedEvent) *orderCom
 
 	if changeover, err := e.db.GetActiveProcessChangeover(node.ProcessID); err == nil {
 		ctx.toStyleID = changeover.ToStyleID
-		if t, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, node.ID); err == nil {
+		if t, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, node.ID); err == nil &&
+			!e.redirectedOffItsTask(order.ID, t, node) {
 			ctx.nodeTask = t
 		}
 	}
 	return ctx
+}
+
+// redirectedOffItsTask reports whether orderID, task's next-material order,
+// no longer brings node its new carrier: its stored steps, Core's plan since it
+// sent the leg home (planRowOf applies it), are not arriving at any position
+// of the node's claim (protocol.Arriving). It is then no longer the task's
+// order: its delivery at home advances no task and makes no held leg. A leg
+// with no stored steps (a plain retrieve) keeps its task. One read of the
+// steps, then the claim's.
+// PIN: TestFollowOns_APartnerRedirectedHomeMakesNoHeldLeg
+func (e *Engine) redirectedOffItsTask(orderID int64, task *processes.NodeTask, node *processes.Node) bool {
+	if task.NextMaterialOrderID == nil || *task.NextMaterialOrderID != orderID {
+		return false
+	}
+	steps, err := e.storedStepsOf(orderID)
+	if err != nil || len(steps) == 0 {
+		return false
+	}
+	positions := append([]string{node.CoreNodeName}, e.claimAtNode(node).Positions()...)
+	if protocol.Arriving(steps, positions...) {
+		return false
+	}
+	log.Printf("changeover: order %d no longer brings %s its carrier (Core sent it home): it is not task %d's order",
+		orderID, node.CoreNodeName, task.ID)
+	return true
 }
 
 func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
@@ -142,11 +168,11 @@ func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
 		return
 	}
 	// Any order of a keep-staged line going terminal re-runs the spot's
-	// keeper once the cascade below has settled the line's slots
-	// (kickKeepSpot), except a cancel a deciding flow asked
-	// (domain.CancelByDecided: a changeover's START or CANCEL, which decides
-	// the spot itself and drops the pass as it lets go, letGoDecided).
-	// PIN: TestCancelDoorPin_KeepStagedSpotCancels
+	// keeper once the cascade has settled the line's slots (kickKeepSpot),
+	// Core's act ending one included, except a cancel a deciding flow asked
+	// (domain.CancelByDecided: START's SEND BACK, whose START decides the
+	// spot itself and drops the pass as it lets go, letGoDecided).
+	// PIN: TestCancelDoorPin_KeepStagedSpotAsksNoCancel
 	if completed.CancelBy != domain.CancelByDecided {
 		defer e.kickKeepSpot(ctx)
 	}
@@ -569,8 +595,8 @@ func (e *Engine) handleNormalReplenishment(ctx *orderCompletionCtx) {
 }
 
 // handleOrphanedTaskOrderCompleted reconciles a changeover_node_task whose
-// linked order reached cancelled or failed outside
-// cancelProcessChangeoverInternal (the per-order cancel, a Core-side cancel):
+// linked order reached cancelled or failed outside a changeover CANCEL (the
+// per-order cancel, a Core-side cancel):
 // the success path bails on a non-confirmed status, and EventOrderFailed fires
 // only for a failure. It looks the task up by order id
 // (FindChangeoverNodeTaskByOrderID), so a task whose changeover already
@@ -584,10 +610,13 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 		log.Printf("orphan: skip task %d stamp — changeover %d already %s", task.ID, task.ProcessChangeoverID, changeoverState)
 		return
 	}
-	// A cancelled task is the changeover cancel's own, aborting its legs: not an
-	// operator cancelling one order, and nothing for the changeover's completion
-	// (operator_changeover_cancel.go, which stamps its tasks before it aborts).
-	if task.State == domain.NodeTaskCancelled {
+	// A task whose changeover's CANCEL has its act out (cancelOut, or after a
+	// restart Core's end: endedByCancelsAct) is CANCEL's: Core's act ends its
+	// legs, then its answer cancels the task (cancelChangeoverWrites); a
+	// cancelled task was CANCEL's. Not an operator cancelling one order, and
+	// nothing for the completion.
+	// PIN: TestChangeoverCancel_AppliesOnCoresAnswer
+	if task.State == domain.NodeTaskCancelled || e.cancelOut(task.ProcessChangeoverID) || e.endedByCancelsAct(order) {
 		return
 	}
 	// An operator-cancelled order lands the task abandoned, not cancelled: the
@@ -602,14 +631,6 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 	}
 	if order.Status == orders.StatusFailed {
 		newState = domain.NodeTaskError
-		note = ""
-	}
-	// Abandon's own supply, ended by Core's word after ABANDON stamped the
-	// task (AbandonChangeoverSupply): the note stays ABANDON's. Any other
-	// order of the task is stamped as above.
-	// PIN: TestCancelDoorPin_Abandon
-	if task.State == domain.NodeTaskAbandoned && order.Status == orders.StatusCancelled &&
-		task.NextMaterialOrderID != nil && *task.NextMaterialOrderID == order.ID {
 		note = ""
 	}
 	if err := e.db.UpdateChangeoverNodeTaskState(task.ID, newState); err != nil {
@@ -627,6 +648,22 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 		return
 	}
 	e.pokeCutover(node.ProcessID)
+}
+
+// endedByCancelsAct reports whether Core ended order, a leg of an open
+// changeover's task, by that changeover's act, or by the pair rule after its
+// swap partner (SiblingOrderID) ended so: read off the ends Core sent
+// (orderEndReason), so it holds across a restart. START's and Retry's acts
+// leave the changeover's own legs (protocol.ChangeoverAsk.Origin), so on such
+// a leg the act is its CANCEL's.
+// PIN: TestChangeoverCancel_AppliesOnCoresAnswer
+func (e *Engine) endedByCancelsAct(order *storeorders.Order) bool {
+	if strings.HasPrefix(e.orderEndReason(order.ID, orders.StatusCancelled), protocol.CancelReasonChangeoverPrefix) {
+		return true
+	}
+	return order.SiblingOrderID != nil &&
+		strings.HasPrefix(e.orderEndReason(*order.SiblingOrderID, orders.StatusCancelled),
+			protocol.CancelReasonChangeoverPrefix)
 }
 
 // orderEndReasonMax bounds the reason a chip line carries.

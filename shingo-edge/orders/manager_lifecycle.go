@@ -143,8 +143,8 @@ func (m *Manager) SetOrderFaultClock(uuid string, since, deadline *time.Time, no
 // Best-effort: a miss costs only visibility, so it returns no error. Guards:
 // the supply leg only (an evac never parks for material), the changeover live,
 // the task not terminal for its situation. The task does not revert when the
-// order un-parks: the staged delivery advances it, and the abandon path
-// re-reads the order's live status.
+// order un-parks: the staged delivery advances it, or the changeover's CANCEL
+// ends it.
 func (m *Manager) stampAwaitingMaterial(uuid string) {
 	order, err := m.db.GetOrderByUUID(uuid)
 	if err != nil || order == nil {
@@ -224,10 +224,12 @@ func (m *Manager) CancelOrderWithReason(orderID int64, reason string) error {
 
 // cancelOrder is the one door's body for an order with no versioned word of
 // Core's (AskCancel): the cancel queued first, so Core is sure to hear it and
-// no robot goes on working an order ended here, then the row ended at the
-// tap. It refuses an order that has ended, and one that reads delivered
-// (ErrDelivered), sending nothing.
-func (m *Manager) cancelOrder(orderID int64, reason, actor string) error {
+// no robot goes on working an order ended here, then a person's hold
+// (a.By, keeper_hold.go), then the row ended at the tap. The hold is written
+// before the end, whose completion runs the keeper (engine kickKeepSpot), so
+// the keeper reads it. It refuses an order that has ended, and one that reads
+// delivered (ErrDelivered), sending nothing.
+func (m *Manager) cancelOrder(orderID int64, reason string, a CancelAsk) error {
 	m.DebugLog.Log("cancel: id=%d reason=%q", orderID, reason)
 	order, err := m.db.GetOrder(orderID)
 	if err != nil {
@@ -246,11 +248,13 @@ func (m *Manager) cancelOrder(orderID int64, reason, actor string) error {
 	if err := m.sender.Queue(protocol.TypeOrderCancel, &protocol.OrderCancel{
 		OrderUUID: order.UUID,
 		Reason:    reason,
-		Actor:     actor,
+		Actor:     a.Actor,
 	}); err != nil {
 		return fmt.Errorf("enqueue cancel message: %w", err)
 	}
-
+	if a.By == domain.CancelByPerson {
+		m.holdPersonAt(order, a.Who)
+	}
 	if err := m.TransitionOrder(orderID, StatusCancelled, reason); err != nil {
 		return err
 	}
@@ -267,8 +271,10 @@ type CancelAsk struct {
 	Actor string
 	// By is who asked, for what follows Core's end of the order
 	// (domain.CancelIntent.By): domain.CancelByPerson or
-	// domain.CancelByDecided, "" for the other doors.
-	By string
+	// domain.CancelByDecided, "" for the other doors. Who is the person's
+	// name for CancelByPerson (CancelOrderByPerson), "" when not known.
+	By  string
+	Who string
 }
 
 // errCancelRowMoved is the ask's write finding the row moved since the door
@@ -297,7 +303,7 @@ func (m *Manager) AskCancel(orderID int64, a CancelAsk) error {
 			return fmt.Errorf("get order: %w", err)
 		}
 		if !versioned(order) {
-			return m.cancelOrder(orderID, reason, a.Actor)
+			return m.cancelOrder(orderID, reason, a)
 		}
 		err = m.askCancel(order, reason, a)
 		if !errors.Is(err, errCancelRowMoved) || attempt > 0 {
@@ -329,7 +335,7 @@ func (m *Manager) askCancel(order *orders.Order, reason string, a CancelAsk) err
 	if err != nil {
 		return fmt.Errorf("enqueue cancel message: marshal envelope: %w", err)
 	}
-	intent, err := domain.CancelIntent{Reason: reason, Actor: a.Actor, By: a.By, Env: env.ID,
+	intent, err := domain.CancelIntent{Reason: reason, Actor: a.Actor, By: a.By, Who: a.Who, Env: env.ID,
 		SentAt: clock.Now().UTC().Format(time.RFC3339Nano)}.Encode()
 	if err != nil {
 		return err
@@ -423,7 +429,7 @@ func (m *Manager) RollbackForRetry(corID, orderUUID, detail string) error {
 			orderUUID, corID, in.Env)
 		return nil
 	}
-	m.clearIntentForRejection(order.ID, detail)
+	m.clearIntentForRejection(order, detail)
 	if versioned(order) {
 		// The tap wrote no status (ReleaseOrderWithDisposition): the leg never
 		// left staged, and the cleared intent is the rollback.
@@ -461,7 +467,7 @@ func (m *Manager) rollbackRelease(order *orders.Order, sentence string) error {
 			m.DebugLog.Log("release rejection ignored for order %s (no release sent)", order.UUID)
 			return nil
 		}
-		m.clearIntentForRejection(order.ID, sentence)
+		m.clearIntentForRejection(order, sentence)
 		m.emitter.EmitOrderTouched(order.ID, order.UUID, order.ProcessNodeID)
 		return nil
 	}
@@ -469,7 +475,7 @@ func (m *Manager) rollbackRelease(order *orders.Order, sentence string) error {
 		m.DebugLog.Log("release rejection ignored for order %s (status=%s, not in_transit)", order.UUID, order.Status)
 		return nil
 	}
-	m.clearIntentForRejection(order.ID, sentence)
+	m.clearIntentForRejection(order, sentence)
 	m.lifecycle.debug = m.DebugLog
 	return m.lifecycle.ForceTransition(order.ID, StatusStaged, sentence)
 }
@@ -572,15 +578,23 @@ func releaseRejectionDetail(order *orders.Order, coreDetail string) string {
 const ReleasedFromStagingDetail = "released from staging"
 
 // clearIntentForRejection is a Core rejection's effect on the release intent:
-// cleared, in its own statement, before the rollback's status emit (so the
-// emit cannot wake a re-fire of the release Core just refused), and the
-// rejection's sentence written for the chip.
-func (m *Manager) clearIntentForRejection(orderID int64, sentence string) {
-	if err := m.db.SetOrderReleaseIntent(orderID, ""); err != nil {
-		m.DebugLog.Log("rollback: clear release intent for order %d: %v", orderID, err)
+// the changeover position's task the release marked released goes back to its
+// state before the tap (release.Intent.TaskWas) while nothing has moved it on
+// (store.DB.PutBackReleasedNodeTask);
+// the intent is cleared, in its own statement, before the rollback's status
+// emit (so the emit cannot wake a re-fire of the release Core just refused);
+// and the rejection's sentence is written for the chip.
+func (m *Manager) clearIntentForRejection(order *orders.Order, sentence string) {
+	if in, _ := release.DecodeIntent(order.ReleaseIntent); in != nil && in.TaskID != 0 && in.TaskWas != "" {
+		if err := m.db.PutBackReleasedNodeTask(in.TaskID, order.ID, domain.NodeTaskState(in.TaskWas)); err != nil {
+			m.DebugLog.Log("rollback: put node task %d back to %s for order %d: %v", in.TaskID, in.TaskWas, order.ID, err)
+		}
 	}
-	if err := m.db.SetOrderReleaseHeld(orderID, sentence); err != nil {
-		m.DebugLog.Log("rollback: write release held for order %d: %v", orderID, err)
+	if err := m.db.SetOrderReleaseIntent(order.ID, ""); err != nil {
+		m.DebugLog.Log("rollback: clear release intent for order %d: %v", order.ID, err)
+	}
+	if err := m.db.SetOrderReleaseHeld(order.ID, sentence); err != nil {
+		m.DebugLog.Log("rollback: write release held for order %d: %v", order.ID, err)
 	}
 }
 

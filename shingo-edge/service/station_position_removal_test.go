@@ -208,11 +208,11 @@ func TestRemovalImpact_APositionNothingClaimsHasNoWarning(t *testing.T) {
 
 // TestRemovalImpact_WhatThePositionTakesWithItIsNamed: taking a position off
 // retires its row and adding the name back makes a new one, so what a person
-// set on the old row and its runtime row does not come back: the light
-// curtain, the station counter it is counted at, and a person's auto-reorder
-// off. The warning names each, after what still names the position, and the
-// last part of the test is the fact the sentence states: a take-off and a
-// re-add leave a new row with none of the three.
+// set on the old row does not come back: the light curtain, the station
+// counter it is counted at, and each keeper a person holds there. The warning
+// names each, after what still names the position, and the last part of the
+// test is the fact the sentence states: the take-off deletes the old row's
+// keeper rows, and a re-add leaves a new row with none of the four.
 func TestRemovalImpact_WhatThePositionTakesWithItIsNamed(t *testing.T) {
 	t.Parallel()
 	svc, station := removalFixture(t)
@@ -235,14 +235,18 @@ func TestRemovalImpact_WhatThePositionTakesWithItIsNamed(t *testing.T) {
 	counter, err := svc.db.CreateLineCounter(st.ProcessID, "Station 2", "PLC_T", "Count_T", "")
 	testutil.MustNoErr(t, err, "CreateLineCounter")
 	testutil.MustNoErr(t, svc.db.SetNodeLineCounter(ids["PLN_09"], &counter), "count PLN_09 at Station 2")
-	if held, err := processes.HoldReorder(svc.db.DB, ids["PLN_09"], domain.ReorderHoldPersonOff, time.Now(), "Pat"); err != nil || !held {
-		t.Fatalf("setup: a person's off at PLN_09: held %v, %v", held, err)
+	for _, k := range domain.Keepers {
+		if held, err := processes.HoldKeeper(svc.db.DB, ids["PLN_09"], processes.KeeperHoldRow{Keeper: k,
+			Held: domain.HoldPerson, At: time.Now(), By: "Pat", Why: "cancelled order 7"}); err != nil || !held {
+			t.Fatalf("setup: a person's %s hold at PLN_09: held %v, %v", k, held, err)
+		}
 	}
+	const pln09 = `PLN_09 has a light curtain, is counted at Station 2, has auto-reorder stopped by a person and has ` +
+		`keep-staged stopped by a person; taking it off clears all 4, and adding it back does not restore them.`
 
 	got, err := svc.RemovalImpact(station, own)
 	testutil.MustNoErr(t, err, "RemovalImpact")
-	want := `PLN_09 has a light curtain, is counted at Station 2 and has auto-reorder switched off; taking it off ` +
-		`clears all three, and adding it back does not restore them. Save again to remove it anyway.`
+	want := pln09 + ` Save again to remove it anyway.`
 	if got != want {
 		t.Errorf("removing PLN_09, which nothing names:\n got %q\nwant %q", got, want)
 	}
@@ -251,9 +255,7 @@ func TestRemovalImpact_WhatThePositionTakesWithItIsNamed(t *testing.T) {
 	testutil.MustNoErr(t, err, "RemovalImpact")
 	want = `Removing PLN_03 leaves recipe "Swap pair" and 3 styles "PART SYN-A-S002", "PART SYN-A-S007" and ` +
 		`"PART SYN-A-S008" naming a position this process no longer has. PLN_03 has a light curtain; taking it ` +
-		`off clears that, and adding it back does not restore it. PLN_09 has a light curtain, is counted at ` +
-		`Station 2 and has auto-reorder switched off; taking it off clears all three, and adding it back does ` +
-		`not restore them. Save again to remove them anyway.`
+		`off clears that, and adding it back does not restore it. ` + pln09 + ` Save again to remove them anyway.`
 	if got != want {
 		t.Errorf("removing PLN_03 and PLN_09:\n got %q\nwant %q", got, want)
 	}
@@ -265,8 +267,7 @@ func TestRemovalImpact_WhatThePositionTakesWithItIsNamed(t *testing.T) {
 	testutil.MustNoErr(t, err, "take PLN_09 off the screen")
 	got, err = svc.LooseRemovalImpact(st.ProcessID, loose)
 	testutil.MustNoErr(t, err, "LooseRemovalImpact")
-	want = `PLN_09 has a light curtain, is counted at Station 2 and has auto-reorder switched off; taking it off ` +
-		`clears all three, and adding it back does not restore them. Save again to remove it anyway.`
+	want = pln09 + ` Save again to remove it anyway.`
 	if got != want {
 		t.Errorf("dropping PLN_09 from the positions on no screen:\n got %q\nwant %q", got, want)
 	}
@@ -274,6 +275,9 @@ func TestRemovalImpact_WhatThePositionTakesWithItIsNamed(t *testing.T) {
 	// What the sentence says: off and back on, PLN_09 is a new row with none of it.
 	if _, err := svc.SetLoosePositions(st.ProcessID, loose); err != nil {
 		t.Fatalf("take PLN_09 off: %v", err)
+	}
+	if left, err := processes.PersonHolds(svc.db.DB, []int64{ids["PLN_09"]}); err != nil || len(left) != 0 {
+		t.Errorf("the retired PLN_09 keeps a person's holds %v (%v); the take-off deletes its keeper rows", left, err)
 	}
 	if _, err := svc.SetLoosePositions(st.ProcessID, append(append([]string{}, loose...), "PLN_09")); err != nil {
 		t.Fatalf("add PLN_09 back: %v", err)
@@ -296,10 +300,8 @@ func TestRemovalImpact_WhatThePositionTakesWithItIsNamed(t *testing.T) {
 		t.Errorf("PLN_09 came back with curtain %v %q and counter %v; the warning says they are gone",
 			back.CurtainEnabled, back.CurtainTagName, back.LineCounterID)
 	}
-	rt, err := svc.db.GetProcessNodeRuntime(back.ID)
-	testutil.MustNoErr(t, err, "GetProcessNodeRuntime")
-	if rt != nil && rt.ReorderHold != domain.ReorderHoldNone {
-		t.Errorf("PLN_09 came back with auto-reorder hold %q; the warning says it is gone", rt.ReorderHold)
+	if held, err := processes.PersonHolds(svc.db.DB, []int64{back.ID}); err != nil || len(held) != 0 {
+		t.Errorf("PLN_09 came back with a person's holds %v (%v); the warning says they are gone", held, err)
 	}
 }
 
@@ -307,7 +309,7 @@ func TestRemovalImpact_WhatThePositionTakesWithItIsNamed(t *testing.T) {
 // and costs the same at 40 styles as at 4. A list that removes nothing reads
 // the station and its positions, and stops: 2. One that removes a position
 // adds the recipes, the claims, the styles, the process and the removed
-// positions' runtime rows (a person's auto-reorder off): 7. One that removes
+// positions' keeper rows (each keeper a person holds): 7. One that removes
 // a position counted at a station counter adds the counters, for the
 // counter's name: 8. All reads.
 func TestRemovalImpact_Statements(t *testing.T) {

@@ -16,22 +16,26 @@ import (
 
 // TestBuildView_AHeldTileCarriesItsChip: a held tile's JSON carries the chip
 // (domain.ReorderHoldChip) and the decider's sentence for its panel, and not
-// the kind, which the board no longer reads. The chip reads the runtime row's
-// note (an idle off says LINE IDLE) and the process's switch flag (a person's
-// off draws none where the header carries the line's switch; the sentence
-// stays).
+// the kind, which the board no longer reads. The chip reads the keeper row
+// (an idle hold by the idle rule says LINE IDLE, a person's says STOPPED), the
+// line's switch and the process's switch flag (the line switched off draws no
+// chip where the header carries the switch; the sentence stays). A row's hold
+// offers the restart on its chip (auto_reorder_restart); the line's does not.
 func TestBuildView_AHeldTileCarriesItsChip(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name     string
-		hold     domain.ReorderHold
-		note     string
+		hold     domain.KeeperHold
+		by       string
+		lineOff  bool
 		switchOn bool
 		chip     any
+		restart  any
 	}{
-		{"the idle rule's off", domain.ReorderHoldOff, domain.IdleOffNote("1 hour"), false, "REORDER AT 110: LINE IDLE"},
-		{"a person's off, no switch on the board", domain.ReorderHoldPersonOff, "LINE-OPS", false, "REORDER AT 110: SWITCHED OFF"},
-		{"a person's off, the switch on the board", domain.ReorderHoldPersonOff, "LINE-OPS", true, nil},
+		{"the idle rule's hold", domain.HoldIdle, "the idle rule", false, false, "REORDER AT 110: LINE IDLE", true},
+		{"a person's hold", domain.HoldPerson, "Pat", false, true, "REORDER AT 110: STOPPED", true},
+		{"the line switched off, no switch on the board", domain.HoldNone, "", true, false, "REORDER AT 110: SWITCHED OFF", nil},
+		{"the line switched off, the switch on the board", domain.HoldNone, "", true, true, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -60,8 +64,15 @@ func TestBuildView_AHeldTileCarriesItsChip(t *testing.T) {
 			if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 				t.Fatalf("runtime: %v", err)
 			}
-			if _, err := processes.HoldReorder(db.DB, nodeID, c.hold, time.Now(), c.note); err != nil {
-				t.Fatalf("hold: %v", err)
+			if c.hold != domain.HoldNone {
+				if _, err := processes.HoldKeeper(db.DB, nodeID, processes.KeeperHoldRow{Keeper: domain.KeeperAutoReorder,
+					Held: c.hold, At: time.Now(), By: c.by, Why: "fixture"}); err != nil {
+					t.Fatalf("hold: %v", err)
+				}
+			}
+			if c.lineOff {
+				testutil.MustNoErr(t, processes.FlipAutoReorder(db.DB, processID, false, "LINE-OPS", domain.FlipFromProcesses,
+					time.Now()), "the line switched off")
 			}
 			testutil.MustNoErr(t, processes.SetAutoReorderSwitchHMI(db.DB, processID, c.switchOn), "switch on the board")
 
@@ -77,7 +88,12 @@ func TestBuildView_AHeldTileCarriesItsChip(t *testing.T) {
 			if got := tile["auto_reorder_chip"]; got != c.chip {
 				t.Errorf("auto_reorder_chip = %v, want %v", got, c.chip)
 			}
-			want := domain.AutoReorderHeld(view.Nodes[0].ActiveClaim, view.Nodes[0].Runtime, time.Now()).Sentence
+			if got := tile["auto_reorder_restart"]; got != c.restart {
+				t.Errorf("auto_reorder_restart = %v, want %v", got, c.restart)
+			}
+			p, err := db.GetProcess(processID)
+			testutil.MustNoErr(t, err, "the process")
+			want := domain.AutoReorderHeld(view.Nodes[0].ActiveClaim, p.AutoReorderOff(), view.Nodes[0].Runtime, time.Now()).Sentence
 			if got := tile["auto_reorder_note"]; want == "" || got != want {
 				t.Errorf("auto_reorder_note = %v, want the decider's %q", got, want)
 			}

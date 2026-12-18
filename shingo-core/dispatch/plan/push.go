@@ -84,7 +84,7 @@ type PushChoice struct {
 	// does, not at a level: a loop cart is not refused at its level. A push with
 	// no slot and no RoomOnly is one whose door, or a slot at it, could not be
 	// resolved (slotInLine's unanswered), and the park (dispatch.PushParkBlock)
-	// and the cancel-return's refusal (engine's cancelledPushRefusal) say so,
+	// and the cancel-return's refusal (dispatch's cancelledPushRefusal) say so,
 	// not that it has no slot.
 	// PIN: TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo (engine)
 	// PIN: TestChoosePush_ASlotReadThatFailsIsNotRoom
@@ -93,7 +93,7 @@ type PushChoice struct {
 	Family string
 	// NotInUse says the kanban the push names is switched off (its group's
 	// In use), so its own slots took nothing (slotInLine): the park
-	// (dispatch.PushParkBlock) and the cancel-return's refusal (engine's
+	// (dispatch.PushParkBlock) and the cancel-return's refusal (dispatch's
 	// cancelledPushRefusal) say so instead of a slot rule.
 	// PIN: TestKanbanPin_ALoopPushToAKanbanNotInUseWaits (engine)
 	// PIN: TestKanbanPin_ACancelReturnToAKanbanNotInUseSaysSo (engine)

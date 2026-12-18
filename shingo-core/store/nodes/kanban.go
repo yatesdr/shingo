@@ -324,7 +324,7 @@ type OverflowReader interface {
 // group's overflow is the name in its overflow_destination property, which may
 // not resolve; a kanban has none, whatever a stale copy of the property says
 // (OverflowTargetOf). It is the one lookup behind plan.Planner's
-// OverflowDestination, the cancel-return policy (engine/cancel_return.go) and
+// OverflowDestination, the home chooser (dispatch/bin_home.go) and
 // the loader drains (service/loader_drains.go), so the three read one answer.
 // PIN: TestOverflow_APlainGroupKeepsItsProperty
 func OverflowGroupOf(db OverflowReader, group *Node) (*Node, string) {

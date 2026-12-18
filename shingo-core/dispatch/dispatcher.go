@@ -678,8 +678,9 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 	}
 	// A gated order's plan is persisted (buildUnsealedCreate), so its carts'
 	// rows are written against it by the walk; so is a plan that gained a turn
-	// wait. The cause goes on the row here: both callers read any error from
-	// this function as a fleet refusal, so only here is the real cause known.
+	// wait. The cause goes on the row here: a caller reads an error it has no
+	// arm for as a fleet refusal (it yields to MovedUnderThePass), so only here
+	// is the real cause known.
 	turned := hasTurnWait(spliced)
 	if gated || turned {
 		if rErr := d.recordCartsForPlan(order, spliced); rErr != nil {

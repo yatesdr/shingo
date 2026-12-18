@@ -143,7 +143,7 @@ func TestIdleCancel_ARobotCoreReleasedIsNotSentBack(t *testing.T) {
 			if got != tc.sentBack {
 				t.Errorf("sent back = %v, want %v", got, tc.sentBack)
 			}
-			if want := domain.ReorderHoldNone; !tc.sentBack && l.hold(t) != want {
+			if want := domain.HoldNone; !tc.sentBack && l.hold(t) != want {
 				t.Errorf("the position holds %q, want nothing", l.hold(t))
 			}
 		})

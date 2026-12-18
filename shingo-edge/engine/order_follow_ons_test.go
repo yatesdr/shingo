@@ -3,11 +3,10 @@ package engine
 // order_follow_ons_test.go — the follow-ons of an order whose status is Core's
 // versioned word hang on the messages that carry their causes
 // (order_follow_ons.go): Core's order.delivered makes a held sequential
-// pulling leg, and Core's order.cancelled sends back the carrier a leg
-// cancelled at its staging wait left there. The status event declines such an
-// order, so a status learned late, twice or alone makes nothing. An order that
-// ends wakes its sibling's release intents from EventOrderCompleted, whoever
-// ended it.
+// pulling leg, unless Core sent the partner home. The status event declines
+// such an order, so a status learned late, twice or alone makes nothing. A cancel at a staging wait sends no
+// carrier back: Core takes it home. An order that ends wakes its sibling's
+// release intents from EventOrderCompleted, whoever ended it.
 
 import (
 	"encoding/json"
@@ -20,8 +19,10 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/messaging"
 	"shingoedge/orders"
+	"shingoedge/release"
 	"shingoedge/store"
 	storeorders "shingoedge/store/orders"
 )
@@ -35,7 +36,7 @@ func rewireOrdersOntoTheBus(eng *Engine) {
 	eng.orderMgr = orders.NewManager(eng.db, &orderEmitter{bus: eng.Events}, "test.station")
 	eng.orderMgr.OnStagedMessage = eng.onStagedMessage
 	eng.orderMgr.OnDeliveredMessage = eng.onDeliveredMessage
-	eng.orderMgr.OnCancelledMessage = eng.onCancelledMessage
+	eng.orderMgr.PlanRowOf = eng.planRowOf
 }
 
 // busTrail is what the bus carried for the named orders: each status event as
@@ -242,6 +243,67 @@ func TestFollowOns_ThePartnersOrderDeliveredMakesTheHeldLegOnce(t *testing.T) {
 	}
 }
 
+// TestFollowOns_APartnerRedirectedHomeMakesNoHeldLeg: Core sends the
+// partner's leg home with its new carrier and tells the station the new steps,
+// which set no bin on the partner's node (dispatch.RedirectHome on Core). The
+// leg is no longer its task's order: delivered at home and confirmed, it makes
+// no held leg for the pulling side and releases no task.
+func TestFollowOns_APartnerRedirectedHomeMakesNoHeldLeg(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng, _, pullingNodeID, partnerNodeID, co := seedSequentialScenarioRaw(t, db, false)
+	rewireOrdersOntoTheBus(eng)
+	h := newEdgeHandlerFor(eng)
+	partnerID, _ := seqTaskOf(t, db, co.ID, partnerNodeID)
+	if partnerID == nil {
+		t.Fatal("the partner has no leg at the start")
+	}
+	partner := orderRow(t, db, *partnerID)
+	steps, err := eng.storedStepsOf(partner.ID)
+	testutil.MustNoErr(t, err, "the partner's steps")
+	last := len(steps) - 1
+	if steps[last].Action != protocol.ActionDropoff || steps[last].Node != "SEQ-B" {
+		t.Fatalf("fixture drift: the partner's leg ends %v, want its new carrier set down on SEQ-B", steps[last])
+	}
+	home := slices.Clone(steps)
+	home[last].Node = "SEQ-HOME"
+	coreWord(h, partner.UUID, protocol.StatusInTransit, 2)
+	h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: partner.UUID, Status: string(protocol.StatusInTransit),
+		Version: 3, Steps: &protocol.OrderSteps{Steps: home, Done: last}})
+	if o := orderRow(t, db, partner.ID); o.DeliveryNode != "SEQ-HOME" || !o.AutoConfirm {
+		t.Fatalf("fixture: Core's new plan did not land: delivery %q, auto_confirm %v", o.DeliveryNode, o.AutoConfirm)
+	}
+
+	h.HandleOrderDelivered(wire, &protocol.OrderDelivered{OrderUUID: partner.UUID,
+		DeliveredAt: time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)})
+	coreWord(h, partner.UUID, protocol.StatusDelivered, 4)
+	if o := orderRow(t, db, partner.ID); o.Status != protocol.StatusConfirmed {
+		t.Fatalf("the partner reads %s after its delivery home, want confirmed by itself", o.Status)
+	}
+	if next, _ := seqTaskOf(t, db, co.ID, pullingNodeID); next != nil {
+		t.Errorf("the pulling side has leg %d: a partner Core sent home made its held leg", *next)
+	}
+	task, err := db.GetChangeoverNodeTaskByNode(co.ID, partnerNodeID)
+	testutil.MustNoErr(t, err, "the partner's task")
+	if task.State == domain.NodeTaskReleased {
+		t.Errorf("the partner's task reads %s: a leg Core sent home released it", task.State)
+	}
+}
+
+// twoRobotSupplySteps is a two-robot supply's plan: fetch at source, set down
+// on stage, wait there for the release, then take it on to line.
+func twoRobotSupplySteps(source, stage, line string) []protocol.ComplexOrderStep {
+	drop := buildStep("dropoff", stage)
+	drop.ExclusiveSlot = true
+	return []protocol.ComplexOrderStep{
+		buildStep("pickup", source),
+		drop,
+		stationWait(stage, release.PurposeSwap),
+		buildStep("pickup", stage),
+		buildStep("dropoff", line),
+	}
+}
+
 // seedVersionedSupplyAtItsStagingWait is a two-robot supply at the changeover
 // scenario's line that set its carrier down on STG-1 and stands at its station
 // wait 0 there, at Core's word: Core's staged at version 3, then order.staged
@@ -288,47 +350,28 @@ func movesOffStaging(t *testing.T, db *store.DB) []storeorders.Order {
 	return out
 }
 
-// expectOneCarrierBack waits for the one move the cancel sends off its
-// goroutine, checks where it goes, then waits on to see that no second one
-// comes from any earlier step's goroutine.
-func expectOneCarrierBack(t *testing.T, db *store.DB, nodeID int64) {
-	t.Helper()
-	eventually(t, "a move takes the carrier off STG-1", func() bool { return len(movesOffStaging(t, db)) > 0 })
-	time.Sleep(200 * time.Millisecond)
-	moves := movesOffStaging(t, db)
-	if len(moves) != 1 {
-		t.Fatalf("moves off STG-1 = %d, want 1: one cancel sends one carrier back", len(moves))
-	}
-	if m := moves[0]; m.DeliveryNode != "SRC-LOADER" || m.PayloadCode != "PART-NEW" ||
-		m.ProcessNodeID == nil || *m.ProcessNodeID != nodeID {
-		t.Errorf("the move goes %s->%s carrying %q at node %v, want ->SRC-LOADER carrying PART-NEW at node %d",
-			m.SourceNode, m.DeliveryNode, m.PayloadCode, m.ProcessNodeID, nodeID)
-	}
-}
-
-// expectNoCarrierBack is the negative: the step's decision is synchronous, and
-// a carrier sent back would be a move off STG-1 within the wait.
+// expectNoCarrierBack: no move takes the carrier off STG-1. The Edge decides
+// nothing about a bin a cancel left on staging; Core takes it home.
 func expectNoCarrierBack(t *testing.T, db *store.DB, step string) {
 	t.Helper()
 	time.Sleep(100 * time.Millisecond)
 	if moves := movesOffStaging(t, db); len(moves) != 0 {
-		t.Errorf("%s: %d move(s) off STG-1, want none", step, len(moves))
+		t.Errorf("%s: %d move(s) off STG-1: the Edge makes no move for a carrier a cancel left on staging, "+
+			"Core takes it home", step, len(moves))
 	}
 }
 
-// TestFollowOns_CoresCancelledNoticeSendsTheWaitingCarrierBackOnce: a two-robot
+// TestFollowOns_ACancelAtTheStagingWaitLeavesTheCarrierToCore: a two-robot
 // supply cancelled at its station wait after its drop at staging left its
-// carrier there. With a Core that versions its orders the carrier goes back
-// on Core's order.cancelled that says the order was staged, once: not on the
-// status that ended the row (Core's cancelled tell, which ends the operator's
-// own cancel too since it asks Core; the event declines a versioned order),
-// and not on the cancel reply to the station's own request, which carries no
-// previous status. An
-// older Core's cancel (version 0) sends it back from the status event.
-func TestFollowOns_CoresCancelledNoticeSendsTheWaitingCarrierBackOnce(t *testing.T) {
+// carrier there. Core takes that bin home (its set-down return), so the Edge
+// sends nothing back: not on Core's cancelled tell, not on its order.cancelled
+// notice, not on the reply to the station's own cancel, not on an older Core's
+// cancel, and not from the demand reconciler's pass after any of them. Each
+// way still ends the row as it did.
+func TestFollowOns_ACancelAtTheStagingWaitLeavesTheCarrierToCore(t *testing.T) {
 	t.Parallel()
 	const uuid = "supply-at-staging"
-	fixture := func(t *testing.T, version int64) (*Engine, *messaging.EdgeHandler, int64, int64) {
+	fixture := func(t *testing.T, version int64) (*Engine, *messaging.EdgeHandler, int64) {
 		t.Helper()
 		db := testEngineDB(t)
 		_, nodeID, _, _, _, _ := seedChangeoverScenario(t, db)
@@ -336,93 +379,70 @@ func TestFollowOns_CoresCancelledNoticeSendsTheWaitingCarrierBackOnce(t *testing
 		eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
 		eng.wireEventHandlers()
 		h := newEdgeHandlerFor(eng)
-		return eng, h, nodeID, seedVersionedSupplyAtItsStagingWait(t, eng, h, nodeID, uuid, version)
+		return eng, h, seedVersionedSupplyAtItsStagingWait(t, eng, h, nodeID, uuid, version)
 	}
 	notice := func(h *messaging.EdgeHandler, previous protocol.Status) {
 		h.HandleOrderCancelled(wire, &protocol.OrderCancelled{OrderUUID: uuid, Reason: "terminated at Core",
 			PreviousStatus: string(previous)})
 	}
-	stagedToCancelled := func(id, nodeID int64) OrderStatusChangedEvent {
-		return OrderStatusChangedEvent{OrderID: id, OldStatus: string(protocol.StatusStaged),
-			NewStatus: string(protocol.StatusCancelled), ProcessNodeID: &nodeID}
+	reconciled := func(t *testing.T, eng *Engine) {
+		t.Helper()
+		eng.reconcileDemand()
+		expectNoCarrierBack(t, eng.db, "the demand reconciler's pass")
 	}
 
 	t.Run("Core cancels it", func(t *testing.T) {
 		t.Parallel()
-		eng, h, nodeID, id := fixture(t, 3)
+		eng, h, id := fixture(t, 3)
 		trail := trailOf(eng, map[int64]string{id: "supply"})
 
 		coreWord(h, uuid, protocol.StatusCancelled, 4)
 		trail.expect(t, "cancelled v4", "supply staged->cancelled", "supply completed")
-		if o := orderRow(t, eng.db, id); o.Status != protocol.StatusCancelled || o.CoreVersion != 4 {
-			t.Errorf("after Core's cancelled the supply reads %s at %d, want cancelled at 4", o.Status, o.CoreVersion)
-		}
-		// The status event's own decision, read directly: it declines.
-		if p, ok := eng.carrierLeftWaiting(stagedToCancelled(id, nodeID)); ok {
-			t.Errorf("the status event answered a versioned order's carrier (%+v); want it declined", p)
-		}
 		expectNoCarrierBack(t, eng.db, "Core's cancelled tell")
-
 		notice(h, protocol.StatusStaged)
 		trail.expect(t, "order.cancelled from staged")
-		expectOneCarrierBack(t, eng.db, nodeID)
+		expectNoCarrierBack(t, eng.db, "Core's order.cancelled")
 		if o := orderRow(t, eng.db, id); o.Status != protocol.StatusCancelled || o.CoreVersion != 4 {
 			t.Errorf("after the notice the supply reads %s at %d, want cancelled at 4", o.Status, o.CoreVersion)
 		}
-		// The same notice again (a broker redelivers it): the carrier a live
-		// move already takes off the park is not sent a second robot.
-		notice(h, protocol.StatusStaged)
-		expectOneCarrierBack(t, eng.db, nodeID)
 		expectRows(t, "the supply's history", orderHistory(t, eng.db, id), []string{
 			"in_transit->staged: core: staged (version 3)",
 			"staged->cancelled: core: cancelled (version 4)",
 		})
+		reconciled(t, eng)
 	})
 
 	t.Run("the operator aborts it", func(t *testing.T) {
 		t.Parallel()
-		eng, h, nodeID, id := fixture(t, 3)
+		eng, h, id := fixture(t, 3)
 		trail := trailOf(eng, map[int64]string{id: "supply"})
 
-		// The operator's cancel asks Core: no status, only the
-		// boards told the row changed, nothing sent back at the tap.
+		// The operator's cancel asks Core: no status, only the boards told the
+		// row changed.
 		testutil.MustNoErr(t, eng.orderMgr.CancelOrderWithReason(id, "cancelled by operator"), "the operator's cancel")
 		trail.expect(t, "the cancel", "supply touched")
-		expectNoCarrierBack(t, eng.db, "the operator's cancel")
-
-		// Core's word ends the row; its status event declines a versioned order.
 		h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusCancelled),
 			Version: 4, Detail: "cancelled by operator"})
 		trail.expect(t, "Core's cancelled", "supply staged->cancelled", "supply completed")
-		expectNoCarrierBack(t, eng.db, "Core's cancelled")
-
-		// Core's reply to the station's own cancel carries no previous status.
 		notice(h, "")
-		trail.expect(t, "the cancel reply")
-		if p, ok := eng.carrierLeftWaitingBy(id, true); !ok || p.park != "STG-1" || p.dest != "SRC-LOADER" {
-			t.Fatalf("the notice's read of the carrier = (%+v, %v), want STG-1 back to SRC-LOADER", p, ok)
-		}
-		expectNoCarrierBack(t, eng.db, "the cancel reply")
-
 		notice(h, protocol.StatusStaged)
-		trail.expect(t, "order.cancelled from staged")
-		expectOneCarrierBack(t, eng.db, nodeID)
-		if o := orderRow(t, eng.db, id); o.Status != protocol.StatusCancelled || o.CoreVersion != 4 {
-			t.Errorf("after the notice the supply reads %s at %d, want cancelled at 4", o.Status, o.CoreVersion)
-		}
+		trail.expect(t, "the cancel reply and the notice")
+		expectNoCarrierBack(t, eng.db, "the operator's cancel, Core's word and its notices")
+		reconciled(t, eng)
 	})
 
 	t.Run("an older Core cancels it", func(t *testing.T) {
 		t.Parallel()
-		eng, h, nodeID, id := fixture(t, 0)
+		eng, h, id := fixture(t, 0)
 		trail := trailOf(eng, map[int64]string{id: "supply"})
 
 		notice(h, "")
 		trail.expect(t, "an older Core's order.cancelled", "supply staged->cancelled", "supply completed")
-		expectOneCarrierBack(t, eng.db, nodeID)
+		expectNoCarrierBack(t, eng.db, "an older Core's cancel")
 		if o := orderRow(t, eng.db, id); o.Status != protocol.StatusCancelled || o.CoreVersion != 0 {
 			t.Errorf("after an older Core's cancel the supply reads %s at %d, want cancelled at 0", o.Status, o.CoreVersion)
 		}
+		reconciled(t, eng)
 	})
 }
 

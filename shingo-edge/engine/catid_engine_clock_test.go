@@ -162,7 +162,7 @@ func (r *clockRig) facts() catidFacts { return r.cm.factsOf(r.pid, clock.Now()) 
 
 // open starts a changeover A → B, at the engine's time.
 func (r *clockRig) open() int64 {
-	id, err := r.eng.changeoverService.Create(r.pid, &r.a, r.b, "test", "", nil, nil, nil, nil)
+	id, err := r.eng.changeoverService.Create(r.pid, &r.a, r.b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(r.t, err, "start the changeover")
 	return id
 }

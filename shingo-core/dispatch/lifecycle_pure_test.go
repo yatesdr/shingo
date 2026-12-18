@@ -14,7 +14,28 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingocore/store/orders"
 )
+
+// TestMovedUnderThePass: a lost ask CAS and a refused plan write, wrapped as
+// their callers get them, are the pass's to yield; a fleet's refusal is not.
+// A compound leg yields on a refused plan write before any write: the zero
+// Dispatcher has no store, so the demote it would otherwise make panics.
+func TestMovedUnderThePass(t *testing.T) {
+	t.Parallel()
+	planChanged := fmt.Errorf("persist gated plan for order 7: %w", orders.ErrPlanChangeRefused)
+	lost := fmt.Errorf("hand: %w", ConcurrentTransition{OrderID: 7, Expected: protocol.StatusQueued,
+		To: protocol.StatusDispatched})
+	for _, err := range []error{planChanged, lost} {
+		if !MovedUnderThePass(err) {
+			t.Errorf("%v: not read as moved under the pass", err)
+		}
+	}
+	if MovedUnderThePass(errors.New("fleet create failed")) {
+		t.Error("a fleet refusal read as moved under the pass")
+	}
+	new(Dispatcher).parkLegOnFleetRefusal(1, &orders.Order{ID: 7}, nil, planChanged)
+}
 
 func TestIllegalTransition_ErrorFormat(t *testing.T) {
 	t.Parallel()
@@ -160,5 +181,37 @@ func TestIsPostDelivery(t *testing.T) {
 		if IsPostDelivery(s) {
 			t.Errorf("IsPostDelivery(%q) = true, want false", s)
 		}
+	}
+}
+
+// TestCancelledByPerson pins who the station is told cancelled an order: a
+// person for operator_cancelled, unless the order is a recovery (its own
+// cancel is a person superseding it, not a person stopping the position's
+// ordering); Core or the system for every other code.
+func TestCancelledByPerson(t *testing.T) {
+	t.Parallel()
+	recovers := int64(7)
+	for _, tc := range []struct {
+		name     string
+		code     protocol.TermCode
+		recovery bool
+		want     bool
+	}{
+		{"an operator's or an admin's cancel", protocol.TermOperatorCancelled, false, true},
+		{"a recovery superseded by a person's new Recover", protocol.TermOperatorCancelled, true, false},
+		{"a swap partner's unwind", protocol.TermPeerTerminal, false, false},
+		{"the idle rule's send-back", protocol.TermAbandoned, false, false},
+		{"uncoded (a fleet stop, a teardown)", "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ord := &orders.Order{}
+			if tc.recovery {
+				ord.RecoversOrderID = &recovers
+			}
+			if got := cancelledByPerson(ord, tc.code); got != tc.want {
+				t.Errorf("cancelledByPerson(%q, recovery %v) = %v, want %v", tc.code, tc.recovery, got, tc.want)
+			}
+		})
 	}
 }

@@ -74,7 +74,7 @@ func TestKanbanPin_ALoopCartLandsWithASlotFree(t *testing.T) {
 		o := r.parked(t, "loop-cancel", r.windows[1].Name, r.push)
 		bin, err := r.db.GetBin(r.push)
 		testutil.MustNoErr(t, err, "the cart")
-		c := r.eng.dispatcher.ChooseCancelledPush(cartPickNode(o, r.push), r.k, binresolver.KnownCarrier(bin))
+		c := r.eng.dispatcher.ChooseCancelledPush(dispatch.CartPickNode(o, r.push), r.k, binresolver.KnownCarrier(bin))
 		if !c.Applies || c.Slot == nil {
 			t.Errorf("the return: %+v, want a slot of K", c)
 		}
@@ -95,7 +95,7 @@ func TestKanbanPin_ALoopCartLandsWithASlotFree(t *testing.T) {
 		o.SourceNode = from
 		bin, err := r.db.GetBin(cart)
 		testutil.MustNoErr(t, err, "the cart")
-		c := r.eng.dispatcher.ChooseCancelledPush(cartPickNode(o, cart), r.k, binresolver.KnownCarrier(bin))
+		c := r.eng.dispatcher.ChooseCancelledPush(dispatch.CartPickNode(o, cart), r.k, binresolver.KnownCarrier(bin))
 		if !c.Applies || c.Slot == nil {
 			t.Errorf("a cancelled leg off K's own slot: %+v, want a slot of K", c)
 		}
@@ -237,7 +237,7 @@ func cancelledPushReturn(t *testing.T, r *kanbanCostRig) (*nodes.Node, string) {
 	bin, err := r.db.GetBin(r.push)
 	testutil.MustNoErr(t, err, "the cart")
 	carrier := &orders.Order{SourceIntent: dispatch.SourceIntentLocal, SourceNode: r.windows[1].Name, NamedBinID: &r.push}
-	return r.eng.storeInto(r.k, bin, carrier)
+	return r.eng.dispatcher.StoreInto(r.k, bin, carrier)
 }
 
 // TestKanbanPin_AStrangerStillMeetsTheCap: the cap stays for a cart from outside the loop.

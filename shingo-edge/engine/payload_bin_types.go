@@ -126,3 +126,28 @@ func partPermitsCarrier(catalog []protocol.PayloadBinTypeInfo, part, carrier str
 	}
 	return !listed
 }
+
+// ridesStanding is partPermitsCarrier asked of a bin a changeover leaves
+// standing for the entering part: may entering ride it. standing is the bin
+// type Core's record names there. Blank when it names none: the bin is then one
+// Core could have brought for the leaving part, so every carrier leaving may
+// ride must be one entering may ride, and a leaving part with no carrier rows
+// (it could stand on anything) is ridden only by a part with none.
+// PIN: TestChangeoverRules_9_AShiftAsksWhetherTheEnteringPartRidesTheBinStanding
+func ridesStanding(catalog []protocol.PayloadBinTypeInfo, leaving, entering, standing string) bool {
+	if standing != "" {
+		return partPermitsCarrier(catalog, entering, standing)
+	}
+	listed, enteringListed := false, false
+	for _, row := range catalog {
+		enteringListed = enteringListed || row.PayloadCode == entering
+		if row.PayloadCode != leaving {
+			continue
+		}
+		listed = true
+		if !partPermitsCarrier(catalog, entering, row.BinTypeCode) {
+			return false
+		}
+	}
+	return listed || !enteringListed
+}

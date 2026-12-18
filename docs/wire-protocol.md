@@ -1645,6 +1645,11 @@ with `SeatRepairAnswer`: the cart at the node, or `not_yours` where the landing'
 station or none. A cart sent to the asker is a `BinLanded` with no stamp that echoes the saw (`repair`), on Core's
 outbox ahead of the answer. `reseat`, its older form, answers with a stamped landing and refuses a cart that is not
 the asker's (409); Core keeps it for Edges that do not ask `seat.repair`.
+`changeover.look` and `changeover.act` carry `ChangeoverAsk` (the process, the Edge's changeover, its episode
+`origin` and the changing `nodes`) and are answered with `ChangeoverOrders`, per order what Core would do or did.
+START's and a forced cutover's leave `origin`'s orders alone; a CANCEL's sets `only_origin` and Core takes
+`origin`'s orders alone. The answer echoes the changeover and `only_origin`, so an edge applies a CANCEL's answer
+as a CANCEL however late it comes.
 An edge sends a kind only while Core's last heartbeat ack named it (`asks`). The ask rides the edge outbox and
 expires after `AskTTL` (25 s); Core answers it with `edge.answer` (a reply carrying the ask's envelope ID as
 `cor`), and answers one that arrives expired with status 408 (`AnswerExpired`) and does nothing.
@@ -1734,8 +1739,9 @@ only while that seat still holds exactly this.
 
 #### BinReturn
 
-Sent on `transit.bin_return`, notice only: the bin a cancelled order left on a robot is returning, returned, or
-held — keyed by the cancelled order's uuid. No status or count changes.
+Sent on `transit.bin_return`, notice only: the bin a cancelled or failed order left on a robot, or set down short of
+its last drop, is returning, returned, or held — keyed by that order's uuid. A hold's `reason` says where the bin is
+when Core knows; the station's line names no place. No status or count changes.
 
 <!-- generated: protocol struct BinReturn -->
 
@@ -2217,6 +2223,18 @@ Status change or ETA update for an in-progress order. May be sent multiple times
 | `fault_notice_after_s` | integer | omitempty | FaultNoticeAfterS is Core's threshold in whole seconds (config rds.fault_notice_after), echoed so the Edge flips its sentence from "Replanning" to "Fault" as its clock passes it, without owning the rule or waiting for another push; no Edge release reads a notice Core decided, and an older Core's fault_notice key is dropped by the decoder. Whole seconds because a browser does millisecond arithmetic on it. |
 | `fault_ref` | [`TermRef`](#termref) | omitempty | FaultRef is the fleet's reason, the reference stored on the faulted history row; nil when the fleet gave none, the common case. The reference crosses, not the sentence: Detail is written as the order faults, under the threshold, so it reads "Replanning" and no later push reveals the reason. With the ref the Edge calls FormatFaultSentence, Core's own code, and crosses the threshold on its own clock. |
 | `version` | integer | omitempty | Version is the order's version at Core when this was written (orders.version): one counter, bumped in the same statement as every write Core tells the station about (its status, its robot, its wait). A station applies a message only when its version is newer than the one it last applied, so a late or repeated copy cannot move the row back. Every order Core holds is at 1 or more; 0 (absent) is an older Core that does not version, and the station then applies as it always did. Additive: an older Edge ignores it. |
+| `steps` | [`OrderSteps`](#ordersteps) | omitempty | Steps is the order's plan, sent when Core changes a live order's plan in a way the station's copy should follow (Core's plan-change door); nil on every other update, and nil is not a clear. The station keeps its own copy of the steps and decides from it, so it is sent the steps, not a destination. Additive: an older Edge ignores it. |
+
+<!-- /generated -->
+
+##### OrderSteps
+
+<!-- generated: protocol struct OrderSteps -->
+
+| Field | Type | Omitted when zero | Description |
+|---|---|---|---|
+| `steps` | [`ComplexOrderStep`](#complexorderstep)[] |  | Steps is the plan with Core's own waits left out (a lane's, a turn's, a vacate's, a settle's): the steps the station built, as Core now holds them. |
+| `done` | integer |  | Done is how many of Steps the fleet has finished. The steps still to run are Steps[Done:]. |
 
 <!-- /generated -->
 
@@ -2254,9 +2272,9 @@ Fleet reports that the robot has completed delivery at the destination node. The
 |---|---|---|---|
 | `order_uuid` | string |  | OrderUUID is the edge's order UUID; for a dig's retrieve leg, the leg's parent, the station's order, as on BinPickedUp. The parent never goes to the fleet itself, so the station's order is told delivered once. |
 | `delivered_at` | timestamp |  | DeliveredAt is when the fleet reported the physical delivery. |
-| `bin_id` | integer | omitempty | BinID is the Core id of the carrier the order leaves at its process node: the order's one cart, or, for an order that carries several, the cart its plan sets down last at the process node (see BinDestNode). Nil when the order carries no cart at delivery, or when no cart of a multi-bin order rests at the process node. The Edge checks it against the carrier bound at that seat. |
+| `bin_id` | integer | omitempty | BinID is the Core id of the carrier the order delivered: the order's one cart, wherever it rests, or, for an order that carries several, the cart its plan sets down last at the process node. BinDestNode says where it rests. Nil when the order carries no cart at delivery, or when no cart of a multi-bin order rests at the process node. The Edge checks it against the carrier bound at that seat when it rests there. |
 | `delivery_node` | string | omitempty | DeliveryNode is the Core dot-name of the destination, set on every order, so the Edge can find the seat to check by name when it holds no row for the order or a row with no process node. An order with no requester goes to every Edge (StationBroadcast). Additive: an older Edge ignores it. |
-| `bin_dest_node` | string | omitempty | BinDestNode is the Core dot-name of the node BinID's cart comes to rest at, set only for an order that carries several carts. For a swap it is the authoritative per-bin landing node, unlike DeliveryNode (the last dropoff — the supermarket for the evac leg) or a steps-derived final dropoff. The Edge's check applies when BinDestNode equals its process node's CoreNodeName. Empty for a single-cart order, which the Edge gates on its steps' final dropoff or DeliveryNode. |
+| `bin_dest_node` | string | omitempty | BinDestNode is the Core dot-name of the node BinID's cart comes to rest at. For a swap it is the authoritative per-bin landing node, unlike DeliveryNode (the last dropoff — the supermarket for the evac leg) or a steps-derived final dropoff. The Edge's check applies when BinDestNode equals its process node's CoreNodeName. Empty from an older Core for a single-cart order, which the Edge then gates on its steps' final dropoff or DeliveryNode. |
 
 <!-- /generated -->
 
@@ -2302,7 +2320,9 @@ Confirms that an order has been successfully cancelled on the core side.
 |---|---|---|---|
 | `order_uuid` | string |  | OrderUUID is the cancelled order's UUID. |
 | `reason` | string |  | Reason is the cancellation reason, echoed from the cancel. |
-| `previous_status` | string | omitempty | PreviousStatus is the status Core held when it cancelled the order. A station acts on it where the cancel's moment matters, not its own copy of the status: an order cancelled while staged at a station wait left its carrier there, and the station sends it back. "" from an older Core, and on the cancel reply to a station's own cancel request (the cancellation notice that follows it carries it). Additive. |
+| `previous_status` | string | omitempty | PreviousStatus is the status Core held when it cancelled the order. No station reads it: a carrier the cancel left on staging is Core's to take home (shingocore's Engine.returnSetDownBins), not the station's to send back. "" from an older Core, and on the cancel reply to a station's own cancel request (the cancellation notice that follows it carries it). Additive. |
+| `code` | string (`TermCode`) | omitempty | Code is why: the term code Core wrote on the order's cancelled row, "" when it wrote none. Additive: an older Core sends none. |
+| `by_person` | boolean | omitempty | ByPerson is who: true when a person cancelled the order (an operator's cancel at the station, an admin's on Core), false when Core or the system did (a swap partner's unwind, a recovery's own end, a teardown). The station holds a keeper only for a person's cancel. Additive: an older Core sends false. |
 
 <!-- /generated -->
 

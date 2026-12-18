@@ -39,9 +39,11 @@ func TestLooseSave_KeepsAClaimedBackRow(t *testing.T) {
 	_, err = db.Exec(`UPDATE process_nodes SET curtain_enabled = 1, curtain_plc_name = 'SYN-PLC',
 		curtain_tag_name = 'SYN-TAG', curtain_safe_value = 1, line_counter_id = 7 WHERE id = ?`, back.ID)
 	testutil.MustNoErr(t, err, "a person's curtain and counter at the back")
-	_, err = db.Exec(`UPDATE process_node_runtime_states SET reorder_hold = ?, reorder_hold_note = 'SYN'
-		WHERE process_node_id = ?`, string(domain.ReorderHoldPersonOff), back.ID)
-	testutil.MustNoErr(t, err, "a person's auto-reorder off at the back")
+	for _, k := range domain.Keepers {
+		_, err = processes.HoldKeeper(db.DB, back.ID, processes.KeeperHoldRow{Keeper: k, Held: domain.HoldPerson,
+			At: time.Now(), By: "SYN", Why: "cancelled order 7"})
+		testutil.MustNoErr(t, err, "a person's hold at the back")
+	}
 
 	_, err = eng.stationService.SetLoosePositions(processID, nil)
 	testutil.MustNoErr(t, err, "the loose save that leaves it out")
@@ -76,8 +78,11 @@ func TestLooseSave_KeepsAClaimedBackRow(t *testing.T) {
 	}
 	rt, err := db.GetProcessNodeRuntime(back.ID)
 	testutil.MustNoErr(t, err, "the seat's runtime")
-	if rt.ReorderHold != domain.ReorderHoldNone {
-		t.Errorf("the kept seat keeps the auto-reorder hold %q, want none", rt.ReorderHold)
+	var rows int
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM keeper_states WHERE process_node_id = ?`, back.ID).Scan(&rows),
+		"the seat's keeper rows")
+	if rt.AutoReorder.Held != domain.HoldNone || rows != 0 {
+		t.Errorf("the kept seat keeps the auto-reorder hold %q and %d keeper rows, want none", rt.AutoReorder.Held, rows)
 	}
 }
 
@@ -458,9 +463,10 @@ func TestSeat_ARetireWaitsForTheCart(t *testing.T) {
 // a picker draws from answers as it did before the seat derivation: the
 // desktop's node list (GET /api/process-nodes, its "On no screen", the
 // curtain and counted cards, the manual-order and production pickers), the
-// desktop composer's cell, the auto-reorder switch's count, the counted-at
-// verdicts, the routing set a preset is checked against. The board's three
-// reads are TestBoard_AClaimOnlyBackPosition's.
+// desktop composer's cell, the counted-at verdicts, the routing set a preset
+// is checked against. The board's three reads are
+// TestBoard_AClaimOnlyBackPosition's. (The auto-reorder switch counted
+// positions until it became the line's setting.)
 func TestPositionReaders_DoNotListADerivedSeat(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -487,24 +493,21 @@ func TestPositionReaders_DoNotListADerivedSeat(t *testing.T) {
 			cell = append(cell, p.CoreNodeName)
 		}
 	}
-	sw, err := eng.processService.AutoReorderSwitch(processID)
-	testutil.MustNoErr(t, err, "the auto-reorder switch")
 	countables, err := eng.StationCountables(processID)
 	testutil.MustNoErr(t, err, "the counted-at verdicts")
 	routing, err := processes.RoutingSetNames(db.DB, processID)
 	testutil.MustNoErr(t, err, "the routing set")
 
 	got := map[string]string{
-		"node list":          strings.Join(names(all), ","),
-		"process node list":  strings.Join(names(byProcess), ","),
-		"desktop cell":       strings.Join(cell, ","),
-		"auto-reorder count": fmt.Sprint(sw.Positions),
-		"counted-at":         fmt.Sprint(len(countables)),
-		"routing set":        fmt.Sprint(routing["SYN-BACK"]),
+		"node list":         strings.Join(names(all), ","),
+		"process node list": strings.Join(names(byProcess), ","),
+		"desktop cell":      strings.Join(cell, ","),
+		"counted-at":        fmt.Sprint(len(countables)),
+		"routing set":       fmt.Sprint(routing["SYN-BACK"]),
 	}
 	want := map[string]string{
 		"node list": "SYN-FRONT", "process node list": "SYN-FRONT", "desktop cell": "SYN-FRONT",
-		"auto-reorder count": "1", "counted-at": "1", "routing set": "false",
+		"counted-at": "1", "routing set": "false",
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -536,9 +539,9 @@ func TestLooseSave_LeavesADerivedSeat(t *testing.T) {
 
 // TestLooseSave_AClaimedBackRowOnASwitchedOffLine: as
 // TestLooseSave_KeepsAClaimedBackRow, on a line a person switched auto-reorder
-// off for. The seat the save keeps takes the line's switch, as a new row
-// takes it (processes.EnsureRuntimeRow): it stays off, and does not ask for
-// material the line was switched off for.
+// off for. The seat the save keeps is held by the line's switch, the line's
+// setting, as every position of the line is: it does not ask for material the
+// line was switched off for.
 func TestLooseSave_AClaimedBackRowOnASwitchedOffLine(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -548,16 +551,20 @@ func TestLooseSave_AClaimedBackRowOnASwitchedOffLine(t *testing.T) {
 	testutil.MustNoErr(t, err, "the back position on no screen")
 	back, err := db.GetProcessNodeByCoreNodeName("SYN-BACK")
 	testutil.MustNoErr(t, err, "the back position's row")
-	_, err = processes.FlipAutoReorder(db.DB, processID, false, "SYN-LEAD", "test", time.Now())
-	testutil.MustNoErr(t, err, "the line switched off")
+	testutil.MustNoErr(t, processes.FlipAutoReorder(db.DB, processID, false, "SYN-LEAD", "test", time.Now()),
+		"the line switched off")
 
 	_, err = eng.stationService.SetLoosePositions(processID, nil)
 	testutil.MustNoErr(t, err, "the loose save that leaves it out")
 
 	rt, err := db.GetProcessNodeRuntime(back.ID)
 	testutil.MustNoErr(t, err, "the seat's runtime")
-	if rt.ReorderHold != domain.ReorderHoldPersonOff || rt.ReorderHoldNote != "SYN-LEAD" {
-		t.Errorf("the kept seat on a switched-off line holds %q by %q, want the line's off by SYN-LEAD",
-			rt.ReorderHold, rt.ReorderHoldNote)
+	p, err := db.GetProcess(processID)
+	testutil.MustNoErr(t, err, "the process")
+	armed := &domain.NodeClaim{Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSingleRobot, AutoReorder: true}
+	if h := domain.AutoReorderHeld(armed, p.AutoReorderOff(), rt, time.Now()); h.Hold != domain.HoldLineOff ||
+		!strings.Contains(h.Sentence, "SYN-LEAD") {
+		t.Errorf("the kept seat on a switched-off line is held %q (%q), want the line's switch by SYN-LEAD",
+			h.Hold, h.Sentence)
 	}
 }

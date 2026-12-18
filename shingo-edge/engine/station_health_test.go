@@ -52,7 +52,7 @@ func TestHealth_QuietThroughARunOut(t *testing.T) {
 	}
 	other, err := r.db.CreateStyle("PAIR-ALT", "", r.pid)
 	testutil.MustNoErr(t, err, "second style")
-	_, err = r.eng.changeoverService.Create(r.pid, &r.style, other, "test", "", nil, nil, nil, nil)
+	_, err = r.eng.changeoverService.Create(r.pid, &r.style, other, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover")
 	if _, ok := healthKinds(t, r.eng, r.pid)[stationKindStopped]; ok {
 		t.Error("stopped shown while a changeover is open")
@@ -198,7 +198,7 @@ func TestHealth_RatioQuietWhileAChangeoverIsOpen(t *testing.T) {
 	}
 	other, err := r.db.CreateStyle("PAIR-ALT", "", r.pid)
 	testutil.MustNoErr(t, err, "second style")
-	_, err = r.eng.changeoverService.Create(r.pid, &r.style, other, "test", "", nil, nil, nil, nil)
+	_, err = r.eng.changeoverService.Create(r.pid, &r.style, other, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover")
 	if it, ok := healthKinds(t, r.eng, r.pid)[stationKindRatio]; ok {
 		t.Errorf("ratio item while a changeover is open: %+v", it)

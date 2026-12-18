@@ -603,16 +603,23 @@ its own node, and the setup screens offer and show that choice as **No partner (
 blank, never a mode of its own (no `simple`), and the save warns in one line ("PLN_01 has no partner: one node,
 empty from each lift until the next bin is set down") without refusing it.
 
-### Departed
+### Arriving, the process's, and departed
 
-A swap leg that has finished with its **cell** but is not finished as an order: the fleet has confirmed the last step
-of the leg's plan whose node belongs to the cell, and the robot is now carrying a bin away from it.
+How a live order stands to a **process**, read from the steps it still has to run (`protocol.Arriving`,
+`protocol.Departed`, beside `protocol.PlacesBinAt`). Core reads Departed over the order's process node and its
+paired positions (the swap partner rule, a changeover's act); the Edge reads Departed over the claim's cell set (its
+positions and both stagings, `shingo-edge/engine/leg_departure.go`), and Arriving over a whole plan (the cutover
+gate, a leg Core sent home).
 
-A departed leg is still live — Core, telemetry, the orders page and swap-peer handling all still own it. What it
-stops being is the *cell's*: the two admission guards, the station card's action button and the auto-relief tick all
-treat the cell as free. Rendered on the card as **TO MARKET**, the opposite number of ROBOT IN TRANSIT (a cell
-*waiting on* a delivery). Derived from `steps_json` against the claim's cell set, never from the swap mode
-(`shingo-edge/engine/leg_departure.go`). See [order-lifecycle.md](order-lifecycle.md).
+- **Arriving:** a step still to run sets a bin on the process that no later step takes off again. It is the
+  order-level word for `protocol.PlacesBinAt` over the process's nodes.
+- **The process's:** a step still to run sets a bin on the process or lifts one from it. An evac waiting to lift
+  the line's bin is the process's and is not arriving.
+- **Departed:** no step still to run does either. A departed order is still live: Core, telemetry, the orders page
+  and swap-peer handling still own it. What it stops being is the process's: the two admission guards, the station
+  card's action button and the auto-relief tick treat the position as free. Rendered on the card as **TO MARKET**,
+  the opposite number of ROBOT IN TRANSIT (a position *waiting on* a delivery). Derived from the steps, never from
+  the swap mode. See [order-lifecycle.md](order-lifecycle.md).
 
 ### Other material-flow terms
 

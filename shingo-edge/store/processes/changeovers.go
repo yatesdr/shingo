@@ -9,18 +9,20 @@ package processes
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingoedge/domain"
 	"shingoedge/store/internal/helpers"
 )
 
-// Changeover, StationTask, NodeTask and NodeTaskInput are aliases of the
-// domain changeover types.
+// Changeover, NodeTask and NodeTaskInput are aliases of the domain
+// changeover types.
 type (
 	Changeover    = domain.Changeover
-	StationTask   = domain.StationTask
 	NodeTask      = domain.NodeTask
 	NodeTaskInput = domain.NodeTaskInput
 )
@@ -243,60 +245,6 @@ func LatestFlaggedChangeover(db *sql.DB, processID int64) (*Changeover, error) {
 	return &c, nil
 }
 
-// --- station tasks ---
-
-// ListChangeoverStationTasks returns every changeover_station_task for
-// one changeover.
-func ListChangeoverStationTasks(db *sql.DB, changeoverID int64) ([]StationTask, error) {
-	rows, err := db.Query(`SELECT t.id, t.process_changeover_id, t.operator_station_id, t.state,
-		t.updated_at, COALESCE(s.name, '')
-		FROM changeover_station_tasks t
-		LEFT JOIN operator_stations s ON s.id = t.operator_station_id
-		WHERE t.process_changeover_id = ?
-		ORDER BY s.sequence, s.name`, changeoverID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []StationTask
-	for rows.Next() {
-		var t StationTask
-		var updatedAt string
-		if err := rows.Scan(&t.ID, &t.ProcessChangeoverID, &t.OperatorStationID, &t.State,
-			&updatedAt, &t.StationName); err != nil {
-			return nil, err
-		}
-		t.UpdatedAt = helpers.ScanTime(updatedAt)
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-// UpdateChangeoverStationTaskState writes the state on a station task.
-func UpdateChangeoverStationTaskState(db *sql.DB, id int64, state domain.StationTaskState) error {
-	_, err := db.Exec(`UPDATE changeover_station_tasks SET state=?, updated_at=? WHERE id=?`,
-		state, clock.Now().UTC().Format(helpers.TimeLayout), id)
-	return err
-}
-
-// GetChangeoverStationTaskByStation returns the station task for one
-// (changeover, station) pair.
-func GetChangeoverStationTaskByStation(db *sql.DB, changeoverID, stationID int64) (*StationTask, error) {
-	row := db.QueryRow(`SELECT t.id, t.process_changeover_id, t.operator_station_id, t.state,
-		t.updated_at, COALESCE(s.name, '')
-		FROM changeover_station_tasks t
-		LEFT JOIN operator_stations s ON s.id = t.operator_station_id
-		WHERE t.process_changeover_id = ? AND t.operator_station_id = ? LIMIT 1`, changeoverID, stationID)
-	var t StationTask
-	var updatedAt string
-	if err := row.Scan(&t.ID, &t.ProcessChangeoverID, &t.OperatorStationID, &t.State,
-		&updatedAt, &t.StationName); err != nil {
-		return nil, err
-	}
-	t.UpdatedAt = helpers.ScanTime(updatedAt)
-	return &t, nil
-}
-
 // --- node tasks ---
 
 func scanNodeTask(scanner interface{ Scan(...any) error }) (NodeTask, error) {
@@ -425,9 +373,59 @@ func GetChangeoverNodeTaskByEvacOrderID(db *sql.DB, orderID int64) (*NodeTask, e
 	return &t, nil
 }
 
-// UpdateChangeoverNodeTaskState writes the state on a node task.
+// ErrNodeTaskMove is a node-task write the transition table refuses
+// (domain.NodeTaskState.CanMoveTo): nothing was written.
+var ErrNodeTaskMove = errors.New("the node task's state may not move there")
+
+// UpdateChangeoverNodeTaskState writes the state on a node task, guarded by
+// the transition table: the write lands only while the task is in a state that
+// may move to state (domain.NodeTaskStatesBefore), in the statement's own
+// condition, so a late writer cannot move a task another writer has moved on.
+// A refusal wraps ErrNodeTaskMove and names the state the task is in; a task
+// that does not exist is written nothing, as before the guard. It is the one
+// writer of a node task's state after its insert.
+// PIN: TestUpdateChangeoverNodeTaskState_RefusesAMoveTheTableDoesNotHold
 func UpdateChangeoverNodeTaskState(db *sql.DB, id int64, state domain.NodeTaskState) error {
-	_, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, updated_at=? WHERE id=?`, state, clock.Now().UTC().Format(helpers.TimeLayout), id)
+	from := domain.NodeTaskStatesBefore(state)
+	args := []any{state, clock.Now().UTC().Format(helpers.TimeLayout), id}
+	for _, s := range from {
+		args = append(args, s)
+	}
+	res, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, updated_at=? WHERE id=? AND state IN (`+
+		strings.TrimSuffix(strings.Repeat("?,", len(from)), ",")+`)`, args...)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	var was domain.NodeTaskState
+	if err := db.QueryRow(`SELECT state FROM changeover_node_tasks WHERE id=?`, id).Scan(&was); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("node task %d: %w", id, err)
+	}
+	return fmt.Errorf("node task %d is %s, not moved to %s: %w", id, was, state, ErrNodeTaskMove)
+}
+
+// PutBackReleasedNodeTask writes was on a node task still at released, for
+// orderID's release that Core did not take, in one statement. It undoes only
+// that release's mark: a task anything has moved on since, or one released by
+// its other order's end (delivered, confirmed or skipped, as the completion
+// chain and the skip write it), is left as it stands. A was the transition
+// table does not allow out of released (CanPutBackTo) is refused with
+// ErrNodeTaskMove and writes nothing.
+func PutBackReleasedNodeTask(db *sql.DB, id, orderID int64, was domain.NodeTaskState) error {
+	if !domain.NodeTaskReleased.CanPutBackTo(was) {
+		return fmt.Errorf("node task %d not put back to %q: %w", id, was, ErrNodeTaskMove)
+	}
+	_, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, updated_at=? WHERE id=? AND state=?
+		AND NOT EXISTS (SELECT 1 FROM orders o
+			WHERE o.id IN (changeover_node_tasks.next_material_order_id, changeover_node_tasks.old_material_release_order_id)
+			  AND o.id <> ? AND o.status IN (?, ?, ?))`,
+		was, clock.Now().UTC().Format(helpers.TimeLayout), id, domain.NodeTaskReleased,
+		orderID, protocol.StatusDelivered, protocol.StatusConfirmed, protocol.StatusSkipped)
 	return err
 }
 

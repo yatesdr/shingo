@@ -113,7 +113,7 @@ func TestStation_HeldStrokeHoldsAtAPositionOnlyTheTargetClaims(t *testing.T) {
 	t.Parallel()
 	eng, pid, a, b, _ := attributeRig(t, "1007", "1001")
 	eng.wireEventHandlers()
-	coID, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	coID, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open A → B")
 	x := cartNode(t, eng, pid, b, "IX", "PART-B", "PART-B", 9991)
 	lc := stationCounter(t, eng.db, pid, x)

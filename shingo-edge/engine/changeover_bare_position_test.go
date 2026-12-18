@@ -42,7 +42,7 @@ func planPress(state func(string) NodeState) map[string]ChangeoverSituation {
 	from.Role, to.Role = protocol.ClaimRoleProduce, protocol.ClaimRoleProduce
 	diffs := []ChangeoverNodeDiff{{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"} // one carrier: no bin-type split
-	diffs = PlanPressPositions(diffs, binTypes, state)
+	diffs = PlanPressPositions(diffs, ksCatalog(binTypes), state)
 	diffs = ApplyNodeState(diffs, state)
 	out := map[string]ChangeoverSituation{}
 	for _, d := range diffs {
@@ -93,7 +93,7 @@ func TestChangeoverPress_BarePositionGetsNoLift(t *testing.T) {
 	state := seatsAt("BACK")
 	diffs := []ChangeoverNodeDiff{{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"}
-	diffs = ApplyNodeState(PlanPressPositions(diffs, binTypes, state), state)
+	diffs = ApplyNodeState(PlanPressPositions(diffs, ksCatalog(binTypes), state), state)
 	nodes := []processes.Node{{ID: 1, Name: "FRONT", CoreNodeName: "FRONT"}, {ID: 3, Name: "BACK", CoreNodeName: "BACK"}}
 	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 	for _, a := range plan.Actions {

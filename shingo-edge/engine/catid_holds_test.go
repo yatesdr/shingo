@@ -112,7 +112,7 @@ func hourlyUnder(t *testing.T, eng *Engine, pid, styleID int64) int64 {
 // produce node would gate it).
 func landOn(t *testing.T, eng *Engine, pid, from, to int64) int64 {
 	t.Helper()
-	coID, err := eng.changeoverService.Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+	coID, err := eng.changeoverService.Create(pid, &from, to, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover")
 	_, err = eng.completeCutover(pid, coID, triggeredManual, CutoverForced)
 	testutil.MustNoErr(t, err, "land it")

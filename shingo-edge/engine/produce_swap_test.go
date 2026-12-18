@@ -92,6 +92,9 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 	eng.hourlyTracker = NewHourlyTracker(db)
 	// Each ask kind's answer applied as engine.New applies it.
 	eng.askAppliers = askAppliersByKind()
+	// A Core that answers a changeover's look and act, picking nothing: a
+	// START goes through Core's act as on a plant.
+	installChangeoverCore(t, eng)
 	// Core's release points, answered from the database (release_fake_points_test.go).
 	eng.points = dbPoints{db: db}
 	eng.stationService = service.NewStationService(db)
@@ -115,6 +118,9 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 	// recorded calls override it with eng.SetInventoryDeltaSink.
 	eng.SetInventoryDeltaSink(&fakeDeltaSink{db: db})
 	eng.loaderStore = newLoaderStore(eng)
+	// As engine.New wires it (wireEventHandlers): an order's end holds the
+	// keeper the order was for.
+	eng.orderMgr.KeeperOf = eng.keeperOf
 	// Its group's spawns are counted before any is made, so a test can wait
 	// until what a call handed off has finished (twiceWorld.settle).
 	eng.loops.seen = newSpawnWatch()

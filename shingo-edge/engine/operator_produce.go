@@ -160,9 +160,7 @@ func (e *Engine) produceRequest(node *processes.Node, runtime *processes.Runtime
 		log.Printf("[produce-swap] node %s is empty (no bin), sending an empty from %s instead of a %s swap",
 			node.Name, plan.SimpleSource, claim.SwapMode)
 	}
-	e.clearStrandedPark(node, claim, cell.park)
-	e.rearmKeepStaged(node, claim)
-	e.goAtRequest(node, ask.trigger)
+	e.restartAtRequest(node, claim, ask.trigger)
 
 	// The evacuate-direction episode, opened after the plan exists and before
 	// any order. A round of clears and primes alone opens it too: the cell

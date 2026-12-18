@@ -84,7 +84,6 @@ func TestBuildChangeoverViewData_ActiveChangeoverWithPendingNodeTasks(t *testing
 		toStyleID,
 		"test",
 		"test changeover",
-		[]int64{stationID},
 		[]processes.NodeTaskInput{{
 			ProcessID:    pid,
 			CoreNodeName: "CO-NODE-A",
@@ -108,8 +107,8 @@ func TestBuildChangeoverViewData_ActiveChangeoverWithPendingNodeTasks(t *testing
 	if d.CurrentStyleName != "From-Style" {
 		t.Errorf("CurrentStyleName: got %q, want From-Style", d.CurrentStyleName)
 	}
-	if len(d.StationTasks) != 1 {
-		t.Errorf("StationTasks: got %d, want 1", len(d.StationTasks))
+	if len(d.Stations) != 1 || d.Stations[0].OperatorStationID != stationID || d.Stations[0].Badge != "0 of 1 position done" {
+		t.Errorf("Stations: got %+v, want the one station, 0 of 1 position done (its one task pending)", d.Stations)
 	}
 	if len(d.NodeTaskMap[stationID]) != 1 {
 		t.Errorf("NodeTaskMap[stationID]: got %d, want 1", len(d.NodeTaskMap[stationID]))
@@ -137,7 +136,6 @@ func TestBuildChangeoverViewData_AllSwitchedTasksMarkComplete(t *testing.T) {
 	fromCopy := from
 	cid, err := service.NewChangeoverService(db).Create(
 		pid, &fromCopy, to, "tester", "",
-		[]int64{stationID},
 		[]processes.NodeTaskInput{{
 			ProcessID:    pid,
 			CoreNodeName: "CO-NODE-B",
@@ -178,8 +176,7 @@ func TestBuildChangeoverViewData_CentralNodeTasksWhenNoStation(t *testing.T) {
 	existing, _ := db.ListProcessNodesByProcess(pid)
 	fromCopy := from
 	if _, err := service.NewChangeoverService(db).Create(
-		pid, &fromCopy, to, "tester", "",
-		nil, // no station tasks
+		pid, &fromCopy, to, "tester", "", // no station tasks
 		[]processes.NodeTaskInput{{
 			ProcessID:    pid,
 			CoreNodeName: "CO-CENTRAL-A",
@@ -201,5 +198,35 @@ func TestBuildChangeoverViewData_CentralNodeTasksWhenNoStation(t *testing.T) {
 	}
 	if d.AllNodesComplete {
 		t.Error("AllNodesComplete: got true, want false (pending central task)")
+	}
+}
+
+// TestStationBadge: a station card's badge is how many of its positions are
+// done by the cutover gate's rule, with nothing stored, in floor words: never
+// "waiting" (a node task's state beside it) or a code word. An unchanged
+// position is done from the start.
+func TestStationBadge(t *testing.T) {
+	t.Parallel()
+	task := func(state domain.NodeTaskState, situation string) changeoverNodeView {
+		return changeoverNodeView{NodeTask: domain.NodeTask{State: state}, Situation: situation}
+	}
+	swap := task(domain.NodeTaskSwapRequired, "swap")
+	switched := task(domain.NodeTaskSwitched, "swap")
+	unchanged := task(domain.NodeTaskUnchanged, "unchanged")
+	for _, c := range []struct {
+		name  string
+		tasks []changeoverNodeView
+		want  string
+	}{
+		{"none done", []changeoverNodeView{swap, swap}, "0 of 2 positions done"},
+		{"one switched", []changeoverNodeView{swap, switched}, "1 of 2 positions done"},
+		{"an unchanged position beside one to swap", []changeoverNodeView{unchanged, swap}, "1 of 2 positions done"},
+		{"all done", []changeoverNodeView{switched, unchanged}, "2 of 2 positions done"},
+		{"one position, not done", []changeoverNodeView{swap}, "0 of 1 position done"},
+		{"no positions", nil, "no positions"},
+	} {
+		if got := stationBadge(c.tasks); got != c.want {
+			t.Errorf("%s: badge %q, want %q", c.name, got, c.want)
+		}
 	}
 }

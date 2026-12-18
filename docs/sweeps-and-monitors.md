@@ -202,28 +202,30 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 ## Edge — the idle cancel rule
 
 When a line has counted no part for its idle hour (`idle_cancel.go`), the Edge sends back the robots parked at that
-line waiting on a person, tells Core, and the positions they were parked at go off until the line counts a part
-after the stop or someone gives a go. On a running line nothing is cancelled. Core keeps no clock of its own for
-this: the Edge has the counter.
+line waiting on a person, tells Core, and the positions they were parked at hold their auto-reorder idle until the
+line counts a part or a person restarts it. On a running line nothing is cancelled. Core keeps no clock of its own
+for this: the Edge has the counter.
 
 - **The line's clock** is `reporting_points.last_poll_at`, the engine's clock at the last read that counted, stamped
   before the stroke reaches the engine, so a stroke the strict-pack hold sets aside still moves it. One reporting
   point per process (`counters.ListPolledReportingPoints`); a process with no counter is outside the rule.
 - **The hour starts** at the latest of the line's last counted part, the end of its last changeover, the position's
-  last go (a REQUEST, or turning auto-reorder on: `reorder_go_at`), and when the group parked (the latest
-  `orders.staged_at` among its legs). `orders.created_at` is never read: it is SQLite's wall clock.
+  last restart (a person's REQUEST, or turning auto-reorder on in Processes: the keeper row's `restarted_at`), the
+  line's switch turned on, and when the group parked (the latest `orders.staged_at` among its legs).
+  `orders.created_at` is never read: it is SQLite's wall clock.
 - **It stands down**, with no limit, while a changeover is open, and while the counter has not read since this Edge
   started or has failed since (`stationHealthTracker.readSinceBoot`): a silence it cannot hear is not a stopped line.
 - **What it sends back** is a parked group, a lone order or a whole swap pair, every live leg staged at a station
   wait this Edge authored (`parkedLeg`): never an order no robot has reached, one moving, one Core released, or a leg
   Core made. Cancelling a leg makes Core cancel its partner, so a pair goes back only whole.
-- **Within a pass** it runs first (`reconcileDemand`) and writes the off at a group's position before it cancels, so
-  the level pass after it asks for nothing. The cancels go through `orders.Manager.AskCancel`, with
+- **Within a pass** it runs first (`reconcileDemand`) and writes the idle hold at a group's position before it
+  cancels, so the level pass after it asks for nothing. The cancels go through `orders.Manager.AskCancel`, with
   `protocol.CancelReasonLineIdle` and `protocol.CancelActorEdge`; the cancel never expires.
-- **A part after a stop ends an off.** The rule's own off (`domain.IsIdleOff`) ends when the line's last counted part
-  (`reporting_points.last_part_at`) passes the off's `reorder_hold_at`, read from the database, so a restart while
-  the Edge was down ends it too. An off an older Core wrote may have been written at a running line, so for that one
-  the rule remembers in memory whether the line was stopped at the last pass (`lineStops`); a go still ends it.
+- **A counted part ends an idle hold.** The rule's own hold (`held_by` the idle rule, `domain.KeeperByIdleRule`)
+  ends when the line's last counted part (`reporting_points.last_part_at`) passes its `held_at`, read from the
+  database, so a restart while the Edge was down ends it too (`processes.EndIdleHolds`). Core's give-up (an idle hold
+  by Core) may have been written at a running line, so for that one the rule remembers in memory whether the line
+  was stopped at the last pass (`lineStops`); a person's restart still ends it.
 - **Cost per pass:** one statement (the polled points); per line silent for its hour, one more (`ChangeoverBounds`)
   and its live orders when no changeover is open; only for a group parked past its hour, the line's nodes and a
   re-read under the locks. Nothing per PLC tick.

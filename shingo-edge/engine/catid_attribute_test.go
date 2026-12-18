@@ -223,7 +223,7 @@ func TestTick_TargetCATIDChargesAnIncomingOnlyNode(t *testing.T) {
 	_, err = eng.db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "runtime")
 	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, binPtr(9401), 40), "a cart")
-	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 
 	em := &plcEmitter{bus: eng.Events, eng: eng}
@@ -266,7 +266,7 @@ func TestHourly_CountsUnderTheAttributedStyle(t *testing.T) {
 	t.Parallel()
 	eng, pid, a, b, _ := attributeRig(t, "1002", "1001")
 	eng.wireEventHandlers()
-	_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 	em := &plcEmitter{bus: eng.Events, eng: eng}
 	em.EmitCounterDelta(0, pid, 3, 3, "", em.AttributeTick(pid, a))

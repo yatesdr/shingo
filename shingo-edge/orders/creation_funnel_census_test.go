@@ -243,7 +243,6 @@ func TestCensus_EdgeConstructorFunnel(t *testing.T) {
 		"CreateMoveOrder":                      "createMoveOrder",
 		"CreateMoveOrderWithPayloadCode":       "createMoveOrder",
 		"CreateMoveOrderWithUOP":               "createMoveOrder",
-		"CreateMoveOrderCarrying":              "createMoveOrder",
 		"CreateMoveOrderCarryingTo":            "createMoveOrder",
 		"CreateMoveOrderForBin":                "createMoveOrder",
 		"CreateMoveOrderForBinServing":         "createMoveOrder",
@@ -313,10 +312,8 @@ var edgeCreationSites = map[string]string{
 	"engine/loader_outbound_guard.go:fileLoadedOutbound": "CreateMoveOrderWithPayloadCodeForBin",
 	"engine/operator_bin_ops.go:createUnloaderEmptyOut":  "CreateMoveOrderForBin",
 	"engine/operator_window_pullback.go:PullFromMarket":  "CreateMoveOrderWithPayloadCodeForBin",
-	// the keep-staged spot and a cancelled changeover's parked trips
-	"engine/keep_staged_spot.go:returnSpare":             "CreateMoveOrderForBin",
-	"engine/changeover_cancel_park.go:clearStrandedPark": "CreateMoveOrderCarrying",
-	"engine/changeover_cancel_park.go:finishParkedTrips": "CreateMoveOrderCarrying",
+	// the keep-staged spot
+	"engine/keep_staged_spot.go:returnSpare": "CreateMoveOrderForBin",
 	// SEND BACK on a tote press: the cart by name to the outbound, and tops
 	// & bottoms in its place
 	"engine/operator_send_back.go:SendBack": "CreateMoveOrderForBinServing,CreateRetrieveOrder",

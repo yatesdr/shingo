@@ -239,7 +239,7 @@ func TestScenario_TwoRobotSupplyDiggingAtThePress_TakeAwayCancelledReleasesNothi
 	}
 
 	// ── 6. A person cancels the take-away while the supply digs. ──
-	mustNil(t, c.edge.Engine.OrderManager().CancelOrderByPerson(evac.ID), "a person cancels the take-away")
+	mustNil(t, c.edge.Engine.OrderManager().CancelOrderByPerson(evac.ID, "SYN-OPERATOR"), "a person cancels the take-away")
 	c.driveUntil("the take-away ended at Core", func() bool { return protocol.IsTerminal(c.coreOf(evac).Status) })
 	for i := 0; i < ksrPasses && !protocol.IsTerminal(c.coreOf(supply).Status); i++ {
 		c.tick()

@@ -155,6 +155,13 @@ const (
 	// new changeover, a switch. Every station of the process takes the banner
 	// down (SSE "changeover-verify-cleared").
 	EventChangeoverVerifyCleared
+
+	// EventChangeoverChanged fires when the engine changes a changeover with
+	// no door to tell the stations (ChangeoverChangedEvent): Core's answer to
+	// a CANCEL's act cancelled it (applyCancelAnswer), in the tap's wait or
+	// after it. The stations are told as a door tells them (SSE
+	// "changeover-update").
+	EventChangeoverChanged
 )
 
 // Event is the envelope emitted by the Engine's EventBus.
@@ -290,6 +297,14 @@ type BoardNudgeEvent struct {
 	ProcessNodeID *int64 `json:"process_node_id,omitempty"`
 }
 
+// ChangeoverChangedEvent is EventChangeoverChanged's payload: what happened
+// to the process's changeover, in a changeover-update's words ("cancelled").
+type ChangeoverChangedEvent struct {
+	eventbus.PayloadBase
+	ProcessID int64  `json:"process_id"`
+	Action    string `json:"action"`
+}
+
 // ContainmentUpdatedEvent names the digest of the containment copy just held.
 type ContainmentUpdatedEvent struct {
 	eventbus.PayloadBase
@@ -395,12 +410,12 @@ type OrderDeliveredEvent struct {
 	// to resolve the process node when ProcessNodeID is absent.
 	DeliveryNode string `json:"delivery_node,omitempty"`
 	// BinDestNode is the Core dot-name of the node the carried bin came to rest
-	// at, set only for multi-tote deliveries, where Core already selected the
-	// one bin destined for the consuming process node. When present,
-	// deliveredAtNode checks iff BinDestNode == the node's CoreNodeName,
-	// trusting Core's per-bin resolution over the steps' final dropoff (which
-	// for a swap names the last leg, not where this bin landed). Empty for
-	// single-bin orders.
+	// at: for a multi-tote delivery the one bin Core selected for the
+	// consuming process node, for a single-bin order its one bin. When
+	// present, deliveredAtNode checks iff BinDestNode == the node's
+	// CoreNodeName, trusting Core's per-bin resolution over the steps' final
+	// dropoff (which for a swap names the last leg, not where this bin
+	// landed). Empty from an older Core for a single-bin order.
 	BinDestNode string `json:"bin_dest_node,omitempty"`
 	// FromNotice says an order.delivered is behind this event: the notice's
 	// handler (orders.HandleDeliveredNotice) sets it. Either way the event

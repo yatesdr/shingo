@@ -296,7 +296,7 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			r.Post("/process-nodes/{id}/request", h.apiRequestNodeMaterial)
 			r.Post("/process-nodes/{id}/release-empty", h.apiReleaseNodeEmpty)
 			r.Post("/process-nodes/{id}/release-staged", h.apiReleaseNodeStagedOrders)
-			r.Post("/process-nodes/{id}/keep-staged/resume", h.apiResumeKeepStaged)
+			r.Post("/process-nodes/{id}/keepers/{keeper}/restart", h.apiRestartKeeper)
 			r.Post("/process-nodes/{id}/send-back", h.apiSendBack)
 			r.Post("/process-nodes/{id}/send-back/cancel", h.apiCancelSendBack)
 			r.Post("/process-nodes/{id}/finalize", h.apiRequestProduceSwap)
@@ -365,7 +365,6 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			r.Post("/processes/{id}/changeover/switch-node/{nodeID}", h.apiSwitchNodeToTarget)
 			// A changeover node's Retry: START's plan for that one node.
 			r.Post("/processes/{id}/changeover/replan-node/{nodeID}", h.apiReplanChangeoverNode)
-			r.Post("/processes/{id}/changeover/abandon-node/{nodeID}", h.apiAbandonChangeoverNode)
 			// The changeover-wide release: the operator marking the setup
 			// finished, one click that moves every leg of the press in.
 			r.Post("/processes/{id}/changeover/release", h.apiReleaseChangeoverProcess)
@@ -404,7 +403,7 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 
 				// Submit and cancel: the Orders page (orders.js) is their one
 				// caller; the station posts neither. Cancel writes a person's
-				// pause on its position's auto-reorder (CancelOrderByPerson),
+				// hold on the keeper the order was for (CancelOrderByPerson),
 				// so a person is signed in. /abort is cancel's old route, kept
 				// one release for a page open across the upgrade.
 				r.Post("/orders/{orderID}/submit", h.apiSubmitOrder)

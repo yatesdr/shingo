@@ -391,3 +391,69 @@ type BinPushRequest struct {
 type BinPushResponse struct {
 	Status string `json:"status"`
 }
+
+// ChangeoverAsk is the body of a changeover's two asks, its look and its act:
+// the process changing, which Core names in its log and audit; the Edge's id
+// for the changeover (0 for a START's look, before its row), which Core only
+// echoes; the changeover's own episode origin when the act is asked again
+// once it has orders ("" before), whose orders Core leaves alone, or, with
+// OnlyOrigin (a changeover's CANCEL), the only orders Core takes; and one list
+// of node names, the process's changing positions and changing spots
+// together. Core is told nothing else: not which spot is kept, not the styles.
+// PIN: TestChangeoverOrders_EachOrderByWhatItsRobotHasDone
+type ChangeoverAsk struct {
+	Process    string   `json:"process"`
+	Changeover int64    `json:"changeover,omitempty"`
+	Origin     string   `json:"origin,omitempty"`
+	OnlyOrigin bool     `json:"only_origin,omitempty"`
+	Nodes      []string `json:"nodes"`
+}
+
+// ChangeoverOrders is the answer to both, echoing the ask: an answer the Edge
+// applies with no tap waiting finds its changeover by Changeover, and which act
+// it answers, a START's or a CANCEL's, by OnlyOrigin (a late one for an ended
+// changeover does nothing); Process names the process in the Edge's log line.
+// Then each order Core picked, the station's orders still the process's at one
+// of Nodes (a step still to run sets a bin there or lifts one), with what Core
+// would do with it (the look, which writes nothing) or did (the act). An order
+// that has lifted and whose rest only takes bins out finishes, and is not in
+// it; nor is one Core has already sent home.
+// PIN: TestChangeoverCancel_AppliesOnCoresAnswer
+type ChangeoverOrders struct {
+	Process    string            `json:"process"`
+	Changeover int64             `json:"changeover,omitempty"`
+	OnlyOrigin bool              `json:"only_origin,omitempty"`
+	Orders     []ChangeoverOrder `json:"orders"`
+}
+
+// ChangeoverOrder is one order Core picked: the Edge's UUID for it, the node
+// of the ask its rest sets a bin on, its robot ("" before one is assigned),
+// what Core would do or did with it (Verdict, one of the Changeover* verdicts),
+// and why, in a sentence.
+type ChangeoverOrder struct {
+	OrderUUID string `json:"order_uuid"`
+	Node      string `json:"node"`
+	Robot     string `json:"robot,omitempty"`
+	Verdict   string `json:"verdict"`
+	Why       string `json:"why,omitempty"`
+}
+
+// What Core does with an order a changeover picked, by what its robot has done.
+const (
+	// ChangeoverCancel: no robot yet, or its robot has lifted nothing: cancelled.
+	ChangeoverCancel = "cancel"
+	// ChangeoverRedirect: its robot waits at a station wait with a bin it set
+	// down or carries: sent home with its bins (Core's redirect home).
+	ChangeoverRedirect = "redirect"
+	// ChangeoverRecover: its robot is moving with a bin, or waits at Core's own
+	// wait with one: cancelled, and the recovery takes its bins home.
+	ChangeoverRecover = "recover"
+	// ChangeoverFaulted: its robot faulted: cancelled, and the recovery is
+	// tried; it is the team lead's from there, not the process's.
+	ChangeoverFaulted = "faulted"
+)
+
+// SendsHome reports whether the order's robot is sent home with a bin: every
+// verdict but a plain cancel. A changeover START asks the operator to confirm
+// only when one is.
+func (o ChangeoverOrder) SendsHome() bool { return o.Verdict != ChangeoverCancel }

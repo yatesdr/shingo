@@ -105,7 +105,7 @@ func TestCatidHealth_EveryItemShowsWhileTrueAndClears(t *testing.T) {
 			}},
 		{catidKindChangeoverWaits,
 			func(t *testing.T, eng *Engine, db *store.DB, pid, a, b int64, cm *catidMonitor) {
-				_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+				_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 				testutil.MustNoErr(t, err, "open a changeover")
 				setLive(cm, pid, "1002")
 			},
@@ -206,7 +206,7 @@ func TestCatidHealth_IdentityNoneIsNotAnItem(t *testing.T) {
 func TestCatidHealth_ChangeoverWaitingNamesTheTargetAndItsGate(t *testing.T) {
 	t.Parallel()
 	eng, _, pid, a, b, cm := healthRig(t, "1001")
-	co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 	setLive(cm, pid, "1002")
 	it, ok := healthKinds(t, eng, pid)[catidKindChangeoverWaits]
@@ -228,7 +228,7 @@ func TestCatidHealth_NoCATIDsOnlyForActiveAndTarget(t *testing.T) {
 	testutil.MustNoErr(t, err, "style C")
 	testutil.MustNoErr(t, db.SetStyleExpectedCATID(a, ""), "unpin A")
 	testutil.MustNoErr(t, db.SetStyleExpectedCATID(b, ""), "unpin B")
-	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 
 	items, err := eng.CatidHealth(pid)

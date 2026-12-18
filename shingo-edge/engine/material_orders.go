@@ -54,7 +54,8 @@ const waitKindStation = orders.WaitKindStation
 // reserved before a robot is sent (ExclusiveSlot). Only the cell config knows a
 // station is a staging; Core sees a parentless station and its destination gates
 // stand down, so unflagged, a second order takes the node while the first robot
-// is on its way with a bin it then cannot put down.
+// is on its way with a bin it then cannot put down. A tool change's carry-over
+// trip sets down at staging without it (setCarryoverRoundTrip), undeclared.
 // PIN: TestEveryStagingDropoffIsDeclared
 //
 // Not for line nodes: Core checks an exclusive dropoff before the sources are

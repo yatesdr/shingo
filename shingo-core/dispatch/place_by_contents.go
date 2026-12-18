@@ -391,13 +391,8 @@ func (d *Dispatcher) repointAtRelease(order *orders.Order, steps []resolvedStep,
 	if err != nil || tn == nil {
 		return false
 	}
-	if err := d.db.ReserveSlot(tn.ID, order.ID); err != nil {
-		log.Printf("dispatch: slot %s is held — order %d keeps its drop at %s: %v", target, order.ID, was, err)
-		return false
-	}
-	if err := d.db.ConfirmSlotClaim(tn.ID, order.ID, nil); err != nil {
-		d.giveBackSlot(tn, order.ID)
-		log.Printf("dispatch: slot %s refused the claim — order %d keeps its drop at %s: %v", target, order.ID, was, err)
+	if err := d.holdDrop(tn, order.ID); err != nil {
+		log.Printf("dispatch: order %d keeps its drop at %s: %v", order.ID, was, err)
 		return false
 	}
 	inside, err := d.laneAt(steps, from)
@@ -417,6 +412,20 @@ func (d *Dispatcher) repointAtRelease(order *orders.Order, steps []resolvedStep,
 	}
 	log.Printf("dispatch: order %d: bin %d %s %s instead of %s", order.ID, b.ID, why, target, was)
 	return true
+}
+
+// holdDrop holds n for the order's drop: the slot reserved, then claimed,
+// given back when the claim is refused. Its callers are the two doors that
+// move a drop after the splice, repointAtRelease and the redirect (holdHome).
+func (d *Dispatcher) holdDrop(n *nodes.Node, orderID int64) error {
+	if err := d.db.ReserveSlot(n.ID, orderID); err != nil {
+		return fmt.Errorf("slot %s is held: %w", n.Name, err)
+	}
+	if err := d.db.ConfirmSlotClaim(n.ID, orderID, nil); err != nil {
+		d.giveBackSlot(n, orderID)
+		return fmt.Errorf("slot %s refused the claim: %w", n.Name, err)
+	}
+	return nil
 }
 
 // giveBackSlot drops the hold a refused re-point took on n: the claim, and

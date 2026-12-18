@@ -55,7 +55,7 @@ func openAB(t *testing.T, eng *Engine, pid, a, b int64, tasks map[string]string)
 		in = append(in, processes.NodeTaskInput{ProcessID: pid, CoreNodeName: node, Situation: situation, State: "swap_required"})
 		parts = append(parts, domain.ParticipantInput{CoreNodeName: node, Role: domain.ParticipantRoleTask})
 	}
-	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, in, parts, ns)
+	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", in, parts, ns)
 	testutil.MustNoErr(t, err, "the changeover A -> B")
 }
 
@@ -135,7 +135,7 @@ func TestChangesNothingAt_AnAbsentTaskIsAChange(t *testing.T) {
 	eng, _, pid, a, b, nodes := guardCountRig(t)
 	ns, err := eng.db.ListProcessNodesByProcess(pid)
 	testutil.MustNoErr(t, err, "nodes")
-	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil,
+	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil,
 		[]domain.ParticipantInput{{CoreNodeName: "N-COMMON", Role: domain.ParticipantRoleTask}}, ns)
 	testutil.MustNoErr(t, err, "a changeover with no task at N-COMMON")
 	common := nodes["N-COMMON"]

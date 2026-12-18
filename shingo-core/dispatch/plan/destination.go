@@ -110,7 +110,7 @@ func (p *Planner) KanbanSlot(group *nodes.Node, binTypeID int64) (*binresolver.R
 // GroupStoreSlot chooses the free child of a node group a carrier is stored in:
 // the group resolver's store mode, asked with the carrier the caller states and
 // as nobody's dig. The cancel-return's store into a claim's declared source
-// asks it (engine storeInto), and reads its refusal: a kanban at its
+// asks it (dispatch StoreInto), and reads its refusal: a kanban at its
 // level answers kanban.ErrAtLevel, which is what sends the bin
 // one hop to the group's overflow.
 func (p *Planner) GroupStoreSlot(group *nodes.Node, payloadCode string, stated binresolver.BinTypeStatement) (*binresolver.ResolveResult, error) {

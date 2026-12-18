@@ -331,10 +331,10 @@ func outgoingPositions(fromClaims []processes.NodeClaim) map[string]bool {
 }
 
 // resolveToolingNodes makes sure every position the changeover acts on is a
-// node this plan can name. materialize splits the callers: Start writes here,
-// before planning, and re-reads for real ids; Preview writes nothing and
-// carries a missing position as an unsaved node. Start's writes: a derived
-// seat it acts on reads as a position on no screen from here on
+// node this plan can name. materialize splits the callers: START, once it has
+// decided (seatPlan), writes here and re-reads for real ids; a plan writes
+// nothing and carries a missing position as an unsaved node. The writes: a
+// derived seat it acts on reads as a position on no screen from here on
 // (processes.PromoteNode), as the row a mint leaves always has; a position
 // with no row at all (no derivation ran for its claims, or another process
 // holds it) gets one through the seat door (processes.InsertSeat), and the seat
@@ -526,7 +526,8 @@ func pressRoundTrips(all map[string]string, positions []string) map[string]strin
 //
 // One robot makes the whole trip: no outbound, no refill, no second order. The
 // wait is a station wait at the staging spot, on the same release as every
-// inbound leg of the press.
+// inbound leg of the press. Its set-down at staging is a bare dropoff, not
+// stagingDropoff: Core neither checks nor holds the spot for it.
 func setCarryoverRoundTrip(a *changeover.NodeAction, staging, payload string) {
 	position := a.CoreNodeName
 	steps := []protocol.ComplexOrderStep{

@@ -906,14 +906,6 @@ func UpdateRemainingUOP(db *sql.DB, id int64, remainingUOP *int, logEra, logID i
 	return err
 }
 
-// UpdateStepsJSON rewrites the steps_json field, a stored plan. Its writers are
-// named by TestCensus_RepointIsTheOneStepNodeWriter.
-func UpdateStepsJSON(db *sql.DB, id int64, stepsJSON string) error {
-	_, err := db.Exec(`UPDATE orders SET steps_json=$1, updated_at=$3 WHERE id=$2`,
-		stepsJSON, id, clock.Now().UTC())
-	return err
-}
-
 // Complete marks an order as completed (timestamp only; status transitions
 // happen via UpdateStatusFromWithReason and TerminalizeOrder).
 func Complete(db *sql.DB, id int64) error {
@@ -942,8 +934,8 @@ func GetByUUID(db *sql.DB, uuid string) (*Order, error) {
 
 // GetRecovering returns the order that recovers cancelledID -- the return
 // order whose recovers_order_id names it -- or (nil, nil) when there is none.
-// Newest first, so if a bin was ever returned twice for one cancel the page
-// shows the return that ran last. Served by the partial index v140 builds.
+// Newest first: an order that left several bins has a return for each, and
+// the page shows the one made last. Served by the partial index v140 builds.
 func GetRecovering(db *sql.DB, cancelledID int64) (*Order, error) {
 	row := db.QueryRow(fmt.Sprintf(
 		`SELECT %s FROM orders WHERE recovers_order_id=$1 ORDER BY id DESC LIMIT 1`, SelectCols), cancelledID)
@@ -2196,6 +2188,27 @@ func ForgetHeldCart(db *sql.DB, orderID int64) error {
 	return err
 }
 
+// EndedWithARelaySince lists, oldest first, the cancelled and failed orders
+// whose end is at or after since, that are no order's return themselves, and
+// that carry a bin with a drop before its last: only such a bin can be set down
+// short. updated_at is no clock of the end (a vendor update moves it), but it
+// is never before the end, so it narrows the status index's rows and the
+// terminal history row decides.
+func EndedWithARelaySince(db *sql.DB, since time.Time) ([]*Order, error) {
+	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders
+		WHERE status IN ($2, $3) AND recovers_order_id IS NULL AND updated_at >= $1
+		  AND EXISTS (SELECT 1 FROM order_history h
+		               WHERE h.order_id = orders.id AND h.status = orders.status AND h.created_at >= $1)
+		  AND EXISTS (SELECT 1 FROM order_bins ob WHERE ob.order_id = orders.id AND ob.drop_step IS NOT NULL
+		               GROUP BY ob.bin_id HAVING count(*) > 1)
+		ORDER BY id`, SelectCols), since, string(protocol.StatusCancelled), string(protocol.StatusFailed))
+	if err != nil {
+		return nil, fmt.Errorf("orders ended since %s with a relay: %w", since.Format(time.RFC3339), err)
+	}
+	defer rows.Close()
+	return ScanOrders(rows)
+}
+
 // ListByBinID returns recent orders involving a specific bin.
 // Owned by orders/ because the return type is *Order.
 func ListByBinID(db *sql.DB, binID int64, limit int) ([]*Order, error) {
@@ -2289,16 +2302,18 @@ func TurnWaitCandidates(db *sql.DB) ([]*Order, error) {
 	return ScanOrders(rows)
 }
 
-// SettleWaitCandidates is the settle hold's population (dispatch/settle_hold.go):
-// every live fleet order, staged or driving, whose plan carries a settle mark.
-// The mark can sit on a wait the row has passed; the re-driver asks only the
-// wait the row is at. One statement, the floor's.
-func SettleWaitCandidates(db *sql.DB) ([]*Order, error) {
+// HeldWaitCandidates is the population of a release Core holds on a station
+// wait by a mark in the plan (dispatch/settle_hold.go's "settle",
+// dispatch/redirect_home.go's "redirect", the mark's JSON key): every live fleet
+// order, staged or driving, whose plan carries the mark. The mark can sit on a
+// wait the row has passed; the re-driver asks only the wait the row is at. One
+// statement, the floor's.
+func HeldWaitCandidates(db *sql.DB, mark string) ([]*Order, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders
 		WHERE vendor_order_id <> '' AND status IN ($1, $2)
-		  AND steps_json LIKE '%%"settle":%%'
+		  AND steps_json LIKE $3
 		ORDER BY id`, SelectCols),
-		string(protocol.StatusStaged), string(protocol.StatusInTransit))
+		string(protocol.StatusStaged), string(protocol.StatusInTransit), `%"`+mark+`":%`)
 	if err != nil {
 		return nil, err
 	}

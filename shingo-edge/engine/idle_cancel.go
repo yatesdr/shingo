@@ -16,13 +16,13 @@ import (
 // idle_cancel.go: the one cancel rule. When a line has counted no part for its
 // idle hour, the Edge sends back the robots parked at that line waiting on a
 // person (a lone order or a whole swap pair, every live leg staged at a station
-// wait this Edge authored: parkedLeg), tells Core, and switches the positions
-// off until the line counts a part after the stop or someone gives a go. The
+// wait this Edge authored: parkedLeg), tells Core, and holds the positions'
+// auto-reorder idle until the line counts a part or a person restarts it. The
 // hour starts at the latest of the last counted part, the last changeover's
-// end, the position's last go and when the group parked; the rule stands down
-// while a changeover is open or the counter has not read since boot. It runs
-// first in reconcileDemand, writes the off before it cancels, and cancels
-// through orders.Manager.AskCancel. See docs/sweeps-and-monitors.md, "Edge — the idle cancel rule".
+// end, the line's switch turned on, the position's last restart and when the
+// group parked; it stands down while a changeover is open or the counter has
+// not read since boot. It runs first in reconcileDemand and writes the hold
+// before it cancels (orders.Manager.AskCancel). See docs/sweeps-and-monitors.md, "Edge — the idle cancel rule".
 // PIN: TestIdleCancel_TheHourSendsBackAParkedPairAndSwitchesOff, TestIdleCancel_WhatItLeavesAlone, TestIdleCancel_APartAfterTheStopEndsTheOff, TestIdleCancel_APairThatParksAtALineIdleForHours
 
 // lineStop is what the rule remembers of a line between passes (lineStops).
@@ -45,8 +45,9 @@ func (e *Engine) idleCancelLines() {
 	}
 }
 
-// idleCancelLine is the rule for one line: end the offs a restart ends, then,
-// if the line has been idle its hour, send back what is parked there.
+// idleCancelLine is the rule for one line: end the idle holds a counted part
+// ends (the rule's at any part after them, every one at a part after a stop),
+// then, if the line has been idle its hour, send back what is parked there.
 func (e *Engine) idleCancelLine(rp *counters.ReportingPoint, now time.Time, idle time.Duration) {
 	if rp.LastPollAt == nil {
 		return // never read: no clock yet
@@ -54,10 +55,10 @@ func (e *Engine) idleCancelLine(rp *counters.ReportingPoint, now time.Time, idle
 	part := *rp.LastPollAt
 	e.endIdleOffs(rp.ProcessID, rp.LastPartAt, now, idle)
 	if e.noteLinePart(rp.ProcessID, part, now, idle) {
-		if n, err := processes.ClearReorderOffAtProcess(e.db.DB, rp.ProcessID, part); err != nil {
-			e.logFn("idle-cancel: process %d restarted: clear its offs: %v", rp.ProcessID, err)
+		if n, err := processes.EndIdleHolds(e.db.DB, rp.ProcessID, part, ""); err != nil {
+			e.logFn("idle-cancel: process %d restarted: end its idle holds: %v", rp.ProcessID, err)
 		} else if n > 0 {
-			e.logFn("idle-cancel: process %d counted a part after a stop: auto-reorder back on at %d position(s)", rp.ProcessID, n)
+			e.logFn("idle-cancel: process %d counted a part after a stop: %d idle hold(s) ended", rp.ProcessID, n)
 			e.nudgeBoards()
 		}
 	}
@@ -84,8 +85,20 @@ func (e *Engine) idleCancelLine(rp *counters.ReportingPoint, now time.Time, idle
 		e.logFn("idle-cancel: process %d: read its live orders: %v — this pass cancels nothing", rp.ProcessID, err)
 		return
 	}
+	parked := parkedGroups(rows)
+	if len(parked) == 0 {
+		return
+	}
+	p, err := e.db.GetProcess(rp.ProcessID)
+	if err != nil || p == nil {
+		e.logFn("idle-cancel: process %d: read its switch: %v — this pass cancels nothing", rp.ProcessID, err)
+		return
+	}
+	if f := p.AutoReorderLastFlip; f != nil && f.TurnedOn {
+		since = latest(since, f.At) // a person turned the line on
+	}
 	var groups []parkedGroup
-	for _, g := range parkedGroups(rows) {
+	for _, g := range parked {
 		if now.Sub(latest(since, g.stagedAt)) >= idle {
 			groups = append(groups, g) // parked past its hour; robots that arrived within it wait
 		}
@@ -111,21 +124,21 @@ func (e *Engine) idleCancelLine(rp *counters.ReportingPoint, now time.Time, idle
 	}
 }
 
-// idleOffWatch is when the rule looks for its own offs to end at a line:
+// idleOffWatch is when the rule looks for its own holds to end at a line:
 // pending while one may wait there for a part (from a start, and from each
 // send-back, until the line is seen running), and the last part it looked at.
-// A line running past its last look holds none: the rule wrote each off at a
+// A line running past its last look holds none: the rule wrote each at a
 // moment the line had counted nothing for its hour, and a part since then has
-// ended it (ClearIdleOffAtProcess).
+// ended it (EndIdleHolds).
 type idleOffWatch struct {
 	checked time.Time
 	pending bool
 }
 
-// endIdleOffs ends the rule's offs at a line its last counted part has passed
-// (processes.ClearIdleOffAtProcess). It runs the statement once per line
-// after a start, then only where an off of the rule's may still wait and the
-// line has counted since the last look.
+// endIdleOffs ends the idle rule's holds at a line its last counted part has
+// passed (processes.EndIdleHolds); Core's give-up waits for a stop. It runs
+// the statement once per line after a start, then only where a hold of the
+// rule's may still wait and the line has counted since the last look.
 func (e *Engine) endIdleOffs(processID int64, lastPart *time.Time, now time.Time, idle time.Duration) {
 	if lastPart == nil {
 		return // no part counted since this clock began: nothing has restarted
@@ -135,20 +148,20 @@ func (e *Engine) endIdleOffs(processID int64, lastPart *time.Time, now time.Time
 	if seen && (!w.pending || !lastPart.After(w.checked)) {
 		return
 	}
-	n, err := processes.ClearIdleOffAtProcess(e.db.DB, processID, *lastPart)
+	n, err := processes.EndIdleHolds(e.db.DB, processID, *lastPart, domain.KeeperByIdleRule)
 	if err != nil {
-		e.logFn("idle-cancel: process %d: end its offs: %v", processID, err)
+		e.logFn("idle-cancel: process %d: end its idle holds: %v", processID, err)
 		return
 	}
 	if n > 0 {
-		e.logFn("idle-cancel: process %d counted a part after its offs were set: auto-reorder back on at %d position(s)", processID, n)
+		e.logFn("idle-cancel: process %d counted a part after its idle holds were set: %d ended", processID, n)
 		e.nudgeBoards()
 	}
 	e.idleOffs.Store(processID, idleOffWatch{checked: *lastPart, pending: now.Sub(*lastPart) >= idle})
 }
 
-// noteSentBack marks a line as holding an off of the rule's, which the next
-// part it counts ends (endIdleOffs).
+// noteSentBack marks a line as holding an idle hold of the rule's, which the
+// next part it counts ends (endIdleOffs).
 func (e *Engine) noteSentBack(processID int64) {
 	v, _ := e.idleOffs.Load(processID)
 	w, _ := v.(idleOffWatch)
@@ -168,8 +181,8 @@ func (e *Engine) noteLinePart(processID int64, part, now time.Time, idle time.Du
 // sendBackParked sends back one parked group at node, the line silent since
 // since. Under the position's release lock and its cell lock, it reads the
 // group and the position again: a RELEASE or a REQUEST that won the locks has
-// moved a leg or stamped a go, a leg staged again has a later arrival, and
-// the group is left. Then it writes off and cancels each leg.
+// moved a leg or stamped a restart, a leg staged again has a later arrival,
+// and the group is left. Then it writes the idle hold and cancels each leg.
 func (e *Engine) sendBackParked(processID int64, node *processes.Node, g parkedGroup, since, now time.Time, idle time.Duration) {
 	unlock := e.lockNode(node.ID)
 	defer unlock()
@@ -185,7 +198,7 @@ func (e *Engine) sendBackParked(processID int64, node *processes.Node, g parkedG
 		e.logFn("idle-cancel: node %s: read its runtime row: %v — nothing sent back", node.Name, err)
 		return
 	}
-	since = latest(since, rt.ReorderGoAt)
+	since = latest(since, rt.AutoReorder.RestartedAt)
 	for _, id := range g.orderIDs {
 		o, err := e.db.GetOrder(id)
 		if err != nil || !parkedLeg(o) {
@@ -196,8 +209,9 @@ func (e *Engine) sendBackParked(processID int64, node *processes.Node, g parkedG
 	if now.Sub(since) < idle {
 		return // someone said go here, or the robots parked, within the hour
 	}
-	if _, err := processes.HoldReorder(e.db.DB, node.ID, domain.ReorderHoldOff, now, domain.IdleOffNote(idleWords(idle))); err != nil {
-		e.logFn("idle-cancel: node %s: write off: %v — nothing sent back", node.Name, err)
+	if _, err := processes.HoldKeeper(e.db.DB, node.ID, processes.KeeperHoldRow{Keeper: domain.KeeperAutoReorder,
+		Held: domain.HoldIdle, At: now, By: domain.KeeperByIdleRule, Why: domain.IdleOffNote(idleWords(idle))}); err != nil {
+		e.logFn("idle-cancel: node %s: write the idle hold: %v — nothing sent back", node.Name, err)
 		return
 	}
 	e.noteSentBack(processID)
@@ -206,7 +220,7 @@ func (e *Engine) sendBackParked(processID int64, node *processes.Node, g parkedG
 			e.logFn("idle-cancel: node %s: cancel order %d: %v", node.Name, id, err)
 			continue
 		}
-		e.logFn("idle-cancel: node %s: order %d sent back — nothing has happened at the line since %s (its last part, changeover end, go or the robots' arrival)",
+		e.logFn("idle-cancel: node %s: order %d sent back — nothing has happened at the line since %s (its last part, changeover end, restart or the robots' arrival)",
 			node.Name, id, since.Format(time.RFC3339))
 	}
 	e.nudgeBoards()
@@ -297,7 +311,7 @@ func stagedAt(o *storeorders.Order) time.Time {
 // kind is not the station's here, though the board reads it so: it is a leg the
 // boot reconcile staged with no wait named, which may be at Core's lane wait. A
 // leg whose cancel is sent is not parked, or every pass until Core's word would
-// write the off again.
+// write the hold again.
 // PIN: TestCancelDoorPin_IdleRule, TestIdleCancel_ARobotCoreReleasedIsNotSentBack
 func parkedLeg(o *storeorders.Order) bool {
 	return o != nil && o.Status == protocol.StatusStaged && o.WaitKind == protocol.WaitKindStation &&

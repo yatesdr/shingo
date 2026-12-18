@@ -98,10 +98,6 @@ type stubEngine struct {
 	// lastClearBinLayers is the layers the clear-bin door passed on.
 	lastClearBinLayers *int
 
-	lastAbandonNodeID     int64
-	lastAbandonAcceptHalf bool
-	abandonErr            error
-
 	// requestProduceSwapErr, when set, is returned by RequestProduceSwap so a
 	// handler test can drive the armed-changeover exit path.
 	requestProduceSwapErr error
@@ -152,6 +148,10 @@ type stubEngine struct {
 	flowFingerprint    string
 	flowFingerprintErr error
 	startCalls         int
+	startConfirm       *engine.ChangeoverConfirm // an unconfirmed START's answer, when set
+	cancelConfirm      *engine.ChangeoverConfirm // an unconfirmed CANCEL's answer, when set
+	cancelCalls        []bool                    // each CANCEL's confirmed
+	cancelErr          error                     // a confirmed CANCEL's answer, when set
 	clearFlagCalls     int
 	pinSavedCalls      int
 
@@ -228,7 +228,7 @@ func (s *stubEngine) ReleaseOrderWithLineside(orderID int64, disp engine.Release
 	s.lastReleaseOrderDisposition = &d
 	return s.orderMgr.ReleaseOrder(orderID, nil, "", nil)
 }
-func (s *stubEngine) ResumeKeepStaged(int64) error                      { return nil }
+func (s *stubEngine) RestartKeeper(int64, domain.Keeper) error          { return nil }
 func (s *stubEngine) FlipAutoReorder(int64, bool, string, string) error { return nil }
 func (s *stubEngine) SendBack(int64) (*engine.SendBackResult, error) {
 	return &engine.SendBackResult{}, nil
@@ -307,8 +307,11 @@ func (s *stubEngine) CreateRetrieveForAPI(req engine.APIRetrieveRequest) ([]*sto
 func (s *stubEngine) PreviewChangeoverPlan(int64, int64) (changeover.Plan, error) {
 	return s.previewPlan, nil
 }
-func (s *stubEngine) StartProcessChangeover(int64, int64, string, string) (*processes.Changeover, error) {
+func (s *stubEngine) StartChangeover(_, _ int64, _, _ string, confirmed bool) (*processes.Changeover, error) {
 	s.startCalls++
+	if !confirmed && s.startConfirm != nil {
+		return nil, s.startConfirm
+	}
 	return nil, nil
 }
 func (s *stubEngine) PreviewFlow(_ context.Context, _ int64, req engine.FlowPreviewRequest) (*engine.FlowPreview, error) {
@@ -385,8 +388,13 @@ func (s *stubEngine) StationCountables(processID int64) (map[int64]error, error)
 	}
 	return map[int64]error{1: nil, 2: &engine.StationCounterRefused{Sentence: "no live style consumes there"}}, nil
 }
-func (s *stubEngine) CancelProcessChangeover(int64) error                   { return nil }
-func (s *stubEngine) CancelProcessChangeoverRedirect(int64, *int64) error   { return nil }
+func (s *stubEngine) CancelChangeover(_ int64, confirmed bool) error {
+	s.cancelCalls = append(s.cancelCalls, confirmed)
+	if !confirmed && s.cancelConfirm != nil {
+		return s.cancelConfirm
+	}
+	return s.cancelErr
+}
 func (s *stubEngine) PostCutoverFlag(int64) (*engine.PostCutoverFlag, bool) { return nil, false }
 func (s *stubEngine) ConfirmPostCutoverFlag(int64) error {
 	s.clearFlagCalls++
@@ -419,11 +427,6 @@ func (s *stubEngine) StyleCATIDPinSaved(int64) { s.pinSavedCalls++ }
 
 func (s *stubEngine) ChangeoverGateStatus(int64) (bool, []domain.Blocker, error) {
 	return s.gateCanComplete, s.gateBlockers, s.gateErr
-}
-func (s *stubEngine) AbandonChangeoverSupply(_, nodeID int64, acceptHalf bool, _ string) error {
-	s.lastAbandonNodeID = nodeID
-	s.lastAbandonAcceptHalf = acceptHalf
-	return s.abandonErr
 }
 func (s *stubEngine) SwitchNodeToTarget(int64, int64) error            { return nil }
 func (s *stubEngine) ReplanChangeoverNode(int64, int64) error          { return nil }

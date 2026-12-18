@@ -115,6 +115,12 @@ func (db *DB) UpdateOrderStepsJSON(id int64, stepsJSON string) error {
 	return orders.UpdateStepsJSON(db.DB, id, stepsJSON)
 }
 
+// MarkOrderSentHome records that Core's changeover act sent a live order home
+// (orders.MarkSentHome).
+func (db *DB) MarkOrderSentHome(uuid string) error {
+	return orders.MarkSentHome(db.DB, uuid)
+}
+
 // UpdateOrderStepsAndFacts stores an order's steps and their release facts.
 func (db *DB) UpdateOrderStepsAndFacts(id int64, stepsJSON, factsJSON string) error {
 	return orders.UpdateStepsAndFacts(db.DB, id, stepsJSON, factsJSON)
@@ -329,16 +335,4 @@ func (db *DB) ApplyCoreWord(id int64, w orders.CoreWordRow) (bool, error) {
 // does not move (orders.NoteCoreVersion).
 func (db *DB) NoteCoreVersion(id, version int64) error {
 	return orders.NoteCoreVersion(db.DB, id, version)
-}
-
-// LiveMoveOffNode reports whether a live move already takes a carrier off
-// node (orders.LiveMoveOffNode).
-func (db *DB) LiveMoveOffNode(node string) (bool, error) {
-	return orders.LiveMoveOffNode(db.DB, node)
-}
-
-// CancelledAtAWaitWithNothingSince lists the cancels at a station wait whose
-// carrier may still be owed a send-back (orders.CancelledAtAWaitWithNothingSince).
-func (db *DB) CancelledAtAWaitWithNothingSince() ([]int64, error) {
-	return orders.CancelledAtAWaitWithNothingSince(db.DB)
 }

@@ -1,18 +1,17 @@
 // cancel_return.go: a bin left riding a robot after its order was cancelled
-// goes back to where the plant will source it from next time. Branch B
+// or failed goes home (dispatch.Dispatcher.BinHome). Branch B
 // (stranded_transit.go) puts the bin on the robot's carrier node and the
 // carried-bin watch keeps reading the jack; this is the automatic exit, and
 // it is narrow:
 //
-//   - Only a cancelled order's bin (returnEligible): a failure says nothing
-//     trustworthy about what the robot holds, so a failed order's bin stays
-//     on the deck for an engineer.
-//   - Only into a place a claim declares, and only storage: a full to the
-//     inbound sources the claims name for its payload, an empty to where its
-//     type's empties are kept, the cancelled order's own line's places first
-//     (returnSources, store/return_sources.go). Where the order was taking or
-//     lifted the cart is neither a reason nor a bar. Not a press, a line or
-//     staging, and not a place the policy picked.
+//   - Only a cancelled or failed order's bin (returnEligible), never a cargo
+//     mismatch's, whose robot holds Core knows not what, nor a return's own.
+//     A failed order's robot was stopped at the failure; the return waits
+//     for it to read idle, as every return does.
+//   - Only to the bin's home by the one chooser (dispatch.Dispatcher.BinHome):
+//     back where it was set aside from or fetched from, else its own
+//     process's places by what it holds, else nowhere: the bin stays on the
+//     deck.
 //   - Once per episode, (bin, carrier order): a hold is final for it, and the
 //     Recover button is the retry.
 //   - Through the button's door (orderCarriedBinDown): only the policy and
@@ -26,23 +25,15 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
-	"log"
-	"strings"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/protocol/eventbus"
 	"shingocore/dispatch"
-	"shingocore/dispatch/binresolver"
-	"shingocore/dispatch/plan"
-	"shingocore/domain"
 	"shingocore/fleet"
-	"shingocore/kanban"
 	"shingocore/store/bins"
-	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 )
@@ -90,15 +81,21 @@ func (e *Engine) maybeReturnCarriedBin(bin *bins.Bin, robotID string, robot flee
 		return
 	}
 	var hist *orders.History
-	if carrier.Status == protocol.StatusCancelled {
+	if carrier.Status == protocol.StatusCancelled || carrier.Status == protocol.StatusFailed {
 		if hist, err = e.db.LatestOrderHistoryForStatus(carrier.ID, carrier.Status); err != nil {
 			e.dbg("engine: cancel return: bin %d — terminal row of order %d unreadable (%v)", bin.ID, carrier.ID, err)
 			return
 		}
 	}
 	if ok, why := returnEligible(carrier, hist, e.strandedSweepWindow(), clock.Now().UTC()); !ok {
-		e.markReturnTried(bin.ID, carrier.ID)
+		first := e.markReturnTried(bin.ID, carrier.ID)
 		e.dbg("engine: cancel return: bin %d not returned — %s", bin.ID, why)
+		// A failure whose robot read busy until the window ran out is held, not
+		// dropped: Core stopped that robot, and the bin is still on its deck.
+		if first && carrier.Status == protocol.StatusFailed && recoveryRefused(carrier, hist) == "" {
+			e.recordReturnHeld(bin, robotID, carrier, why)
+			e.notifyBinReturn(carrier, bin, protocol.BinReturnHeld, "", heldOnDeck(robotID, why))
+		}
 		return
 	}
 	// THE RESTART GUARD COUNTS TERMINAL ROWS. The map dies with the process; the
@@ -128,7 +125,7 @@ func (e *Engine) maybeReturnCarriedBin(bin *bins.Bin, robotID string, robot flee
 }
 
 // returnEligible: is this carrier's bin one the cancel-return policy returns.
-// Cancelled is cancelled: every producer of `cancelled` returns its bin.
+// A cancelled or a failed order's bin is (recoveryRefused says which are not).
 //
 //	person / station terminate     operator_cancelled             → returned
 //	fleet stop                     uncoded, "fleet order stopped"  → returned
@@ -136,28 +133,51 @@ func (e *Engine) maybeReturnCarriedBin(bin *bins.Bin, robotID string, robot flee
 //	reshuffle dissolve             uncoded, "reshuffle dissolved"  → returned
 //	reshuffle leg failed           uncoded, "reshuffle dissolved"  → returned
 //	swap-peer cascade              peer_terminal                   → returned
+//	a failure                      its code                        → returned
+//	a delivery the ledger refuses  cargo_ledger_mismatch           → a person's
+//	a return that itself ended     (recovers_order_id set)         → a person's
 //
-// There is no reason classifier: whether a bin left on a deck is safe to order
-// down is a question about the robot, which the trigger's physical gates
-// answer the same for every producer (a jack certain and loaded, a robot not
-// Busy, one the fleet will dispatch). A failed order is a different status and
-// is not returned. The episode must be fresh: the terminal row inside the
-// window the _TRANSIT sweep uses (terminalWithin).
+// No reason classifier beyond those two: whether a bin left on a deck is safe
+// to order down is a question about the robot, which the trigger's physical
+// gates answer alike for every producer (a jack certain and loaded, a robot not
+// Busy, one the fleet will dispatch). A cargo mismatch says Core cannot tell
+// what the robot holds, and a return gets one try. The episode must be fresh:
+// its terminal row inside the _TRANSIT sweep's window (terminalWithin).
 // PIN: TestReturnEligible_TheProducers
 func returnEligible(carrier *orders.Order, hist *orders.History, window time.Duration, now time.Time) (bool, string) {
 	if carrier == nil {
 		return false, "no order on record carried it"
 	}
-	if carrier.Status != protocol.StatusCancelled {
-		return false, fmt.Sprintf("order %d is %s; only a cancelled order's bin is returned", carrier.ID, carrier.Status)
-	}
-	if hist == nil {
-		return false, fmt.Sprintf("order %d has no cancelled row in its history", carrier.ID)
+	if why := recoveryRefused(carrier, hist); why != "" {
+		return false, why
 	}
 	if age := now.Sub(hist.CreatedAt); age > window {
-		return false, fmt.Sprintf("order %d ended %s ago, outside the %s window", carrier.ID, age.Round(time.Second), window)
+		return false, fmt.Sprintf("order %d ended %s ago, outside the %s window", carrier.ID,
+			protocol.FormatDuration(age), protocol.FormatDuration(window))
 	}
 	return true, ""
+}
+
+// recoveryRefused is why an ended order's bins get no recovery, "" when they
+// do: the order is cancelled or failed, not by a cargo mismatch, and is no
+// recovery itself. hist is its terminal row. The carried bin's return
+// (returnEligible) and the set-down bin's (returnSetDownBins) ask it.
+func recoveryRefused(o *orders.Order, hist *orders.History) string {
+	if o.RecoversOrderID != nil {
+		return fmt.Sprintf("order %d is itself the return of order %d: a return gets one try, then a person",
+			o.ID, *o.RecoversOrderID)
+	}
+	if o.Status != protocol.StatusCancelled && o.Status != protocol.StatusFailed {
+		return fmt.Sprintf("order %d is %s; only a cancelled or failed order's bin is returned", o.ID, o.Status)
+	}
+	if hist == nil {
+		return fmt.Sprintf("order %d has no %s row in its history", o.ID, o.Status)
+	}
+	if o.Status == protocol.StatusFailed && hist.Code == codeCargoLedgerMismatch {
+		return fmt.Sprintf("order %d failed with %s: Core cannot tell what the robot holds, so a person sorts it out",
+			o.ID, codeCargoLedgerMismatch)
+	}
+	return ""
 }
 
 // tryReturnCarriedBin is the door with the cancel-return policy, and the hold
@@ -180,16 +200,16 @@ func (e *Engine) tryReturnCarriedBin(bin *bins.Bin, robotID string, robot fleet.
 			reason = nr.Reason
 		}
 		e.recordReturnHeld(bin, robotID, carrier, reason)
-		e.notifyBinReturn(carrier, bin, protocol.BinReturnHeld, "", reason)
+		e.notifyBinReturn(carrier, bin, protocol.BinReturnHeld, "", heldOnDeck(robotID, reason))
 		return
 	}
-	e.logFn("engine: cancel return: bin %d returns for cancelled order %d as order %d — %s",
+	e.logFn("engine: cancel return: bin %d returns for ended order %d as order %d — %s",
 		bin.ID, carrier.ID, order.ID, detail)
 	e.notifyBinReturn(carrier, bin, protocol.BinReturnReturning, order.DeliveryNode, "")
 }
 
-// notifyBinReturn tells the cancelled order's station what became of its bin.
-// Notice-only: the Edge records it against the cancelled order and shows
+// notifyBinReturn tells the ended order's station what became of its bin.
+// Notice-only: the Edge records it against the ended order and shows
 // it; no order status and no lineside count moves. A station-less carrier has
 // nobody to tell. Best-effort: a send that fails is logged, and the bin's
 // fate is still on the order page and in recovery_actions.
@@ -239,9 +259,9 @@ func (e *Engine) orderTheEdgeHolds(o *orders.Order) *orders.Order {
 }
 
 // returnOrderEnded is the second half of the notice: a return order reaching a
-// terminal status tells the cancelled order's station how it ended. Delivered
-// is "returned"; failed or cancelled is "held", because the bin did not reach
-// the slot and is wherever the robot left it — on its deck, for the watch.
+// terminal status tells the ended order's station how it ended. Delivered
+// is "returned"; failed or cancelled is "held", naming no place: the bin is
+// on a deck, for the watch, or where it stood if the return never lifted it.
 //
 // EVERY OTHER ORDER COSTS NOTHING. The terminal events carry the emitting
 // order's recovers_order_id (set in dispatch.transition's fire actions, where
@@ -292,333 +312,43 @@ func (e *Engine) wireCancelReturnNotices() {
 	}, EventOrderCancelled)
 }
 
+// heldOnDeck is a held carried bin's reason for its station: where the bin is,
+// then why. The station's line names no place (the Edge's BinReturnLine), and
+// the watch holds a bin only while its robot's jack reads it loaded. The hold
+// of a bin recorded with another on one deck says which robot in its own words.
+// PIN: TestCancelReturn_EligibilityThroughTheWatch
+func heldOnDeck(robotID, why string) string { return "on robot " + robotID + "; " + why }
+
 // recordReturnHeld writes the episode's hold: the bin stays on the deck, as it
 // would have without this file, and the row says why.
 func (e *Engine) recordReturnHeld(bin *bins.Bin, robotID string, carrier *orders.Order, reason string) {
-	held := fmt.Sprintf("order %d cancelled with the bin on %s: held — %s", carrier.ID, robotID, reason)
+	held := fmt.Sprintf("order %d %s with the bin on %s: held — %s", carrier.ID, carrier.Status, robotID, reason)
 	if aerr := e.db.RecordRecoveryAction(actionReturnHeld, "bin", bin.ID, held, cancelReturnActor); aerr != nil {
 		e.logFn("engine: cancel return: audit hold for bin %d: %v", bin.ID, aerr)
 	}
 	e.logFn("engine: cancel return: bin %d %s", bin.ID, held)
 }
 
-// returnSource is one place the plant sources this bin from, by the name the
-// claim gave it, and the node that name resolves to (nil if it resolves to
-// nothing — kept so the hold sentence can say so).
-type returnSource struct {
-	name string
-	node *nodes.Node
-}
-
-// returnSources: the nodes a line will source this bin from, best first.
-//
-//	payload bin  the inbound sources the claims name for the payload — the
-//	             cancelled order's own process first, then styles running now,
-//	             then by name (store.ReturnSourcesForPayload).
-//	empty bin    the places the claims DECLARE empties of its bin type go to
-//	             and come from — a consume claim's outbound destination, a
-//	             produce claim's inbound source, and the loader equivalents —
-//	             the cancelled order's own process first, then styles running
-//	             now, then by name (store.EmptiesPlacesForBinType). "Another
-//	             area where they are used" is the walk past the own process.
-//
-// NOT node_payloads. That table is a store RESTRICTION that defaults to allow,
-// and no finder reads it to source: a bin put where it allows but no claim
-// names is a bin no need will look for.
-func (e *Engine) returnSources(bin *bins.Bin, carrier *orders.Order) ([]returnSource, error) {
-	own := ownProcessNodes(carrier)
-	if bin.PayloadCode != "" {
-		names, err := e.db.ReturnSourcesForPayload(bin.PayloadCode, own)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]returnSource, 0, len(names))
-		for _, name := range names {
-			node, nerr := e.db.GetNodeByDotName(name)
-			if nerr != nil {
-				node = nil
-			}
-			out = append(out, returnSource{name: name, node: node})
-		}
-		return out, nil
-	}
-	names, err := e.db.EmptiesPlacesForBinType(bin.BinTypeID, own)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]returnSource, 0, len(names))
-	for _, name := range names {
-		node, nerr := e.db.GetNodeByDotName(name)
-		if nerr != nil {
-			node = nil
-		}
-		out = append(out, returnSource{name: name, node: node})
-	}
-	return out, nil
-}
-
-// fencedFor reports whether a declared empties place is a strict kanban
-//
-//	that fences the cancelled order's process — the same admission the
-//
-// finder's tier 3 applies to a need naming that group (nodes.GroupFencesAsker).
-// DECLARED AND NOT FENCED: a place some claim declares, but that this process
-// may not draw from, is a place the next empty need from this process would be
-// turned away at. The asker is the press the order names (ownProcessNodes);
-// an order that names none is an outsider.
-func (e *Engine) fencedFor(src *nodes.Node, carrier *orders.Order) (bool, string) {
-	if src == nil || src.NodeTypeCode != protocol.NodeClassNGRP {
-		return false, ""
-	}
-	asker := ""
-	if own := ownProcessNodes(carrier); len(own) > 0 {
-		asker = own[0]
-	}
-	fenced, err := e.db.GroupFencesAsker(src.ID, asker)
-	if err != nil {
-		return true, "its fence could not be read"
-	}
-	if fenced {
-		return true, "it is a strict group that does not support " + asker
-	}
-	return false, ""
-}
-
-// storeInto: can this bin be stored at that source now, and where exactly: a
-// concrete node chosen before any order exists, so a hold is "no order", not an
-// order parked on a group. With a node, the string is a note for the audit row
-// ("" or the overflow hop); without one, the refusal. A lane is not a source:
-// lines name node groups or loader positions, the config checks refuse a lane
-// as a claim's source, and a bin set down in a sibling lane is one its line
-// never finds. A cancelled cart of a kanban's loop goes where a push of it
-// would (plan.Planner.ChoosePush: home first, then its sources); with none, the
-// refusal is cancelledPushRefusal's.
-// PIN: TestCancelReturn_WalkFallsToTheNextSourceAndALaneSourceIsRefused
-// PIN: TestKanbanPin_ALoopCartLandsWithASlotFree
-func (e *Engine) storeInto(src *nodes.Node, bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string) {
-	if src == nil {
-		return nil, "it names no node Core knows"
-	}
-	if home, err := e.db.GetLoaderHomeByPositionNode(src.ID); err == nil && home != nil {
-		return e.storeIntoLoader(home, bin)
-	}
-	group := src
-	switch src.NodeTypeCode {
-	case protocol.NodeClassNGRP:
-	case protocol.NodeClassLANE:
-		return nil, "a lane is not a source; name its group"
-	default:
-		return nil, "it is a single position, not a store group or a loader position"
-	}
-	// The slot is the planner's (plan.GroupStoreSlot), the group resolver the
-	// level keeper and intake ask.
-	stated := binresolver.KnownCarrier(bin)
-	if carrier != nil {
-		if c := e.dispatcher.ChooseCancelledPush(cartPickNode(carrier, bin.ID), group, stated); c.Applies {
-			if c.Slot == nil {
-				return nil, cancelledPushRefusal(group.Name, c)
-			}
-			return c.Slot, c.Why
-		}
-	}
-	res, err := e.dispatcher.PlanGroupStoreSlot(group, bin.PayloadCode, stated)
-	if err == nil && res != nil && res.Node != nil {
-		return res.Node, ""
-	}
-	// A PLAIN GROUP'S OVERFLOW, ONE HOP, as any store into it does at intake
-	// (LifecycleService.tryOverflow). Only that refusal holds: a group that is full, or a fence
-	// that refuses this bin. A kanban has none, and a stranger at its level holds.
-	if !errors.Is(err, kanban.ErrAtLevel) {
-		return nil, refusalText(err, "no slot in "+group.Name)
-	}
-	over, why := nodes.OverflowGroupOf(e.db, group)
-	if over == nil {
-		if why == "" {
-			why = "it names no overflow"
-		}
-		return nil, group.Name + " is at its declared level and " + why
-	}
-	res, err = e.dispatcher.PlanGroupStoreSlot(over, bin.PayloadCode, stated)
-	if err != nil || res == nil || res.Node == nil {
-		return nil, fmt.Sprintf("%s is at its declared level; its overflow %s refused too: %s",
-			group.Name, over.Name, refusalText(err, "no slot"))
-	}
-	return res.Node, group.Name + " at its declared level, overflowed to " + over.Name
-}
-
-// cancelledPushRefusal is storeInto's refusal for a cancelled cart of a kanban's loop that
-// the chooser found no slot for (plan.PushChoice): a door or a slot at it that it could
-// not read (no RoomOnly) says so, a kanban switched off says it is not in use, and only a
-// park for room says no slot of the kanban admits it.
-// PIN: TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo
-// PIN: TestKanbanPin_ACancelReturnToAKanbanNotInUseSaysSo
-// PIN: TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole
-func cancelledPushRefusal(group string, c plan.PushChoice) string {
-	switch {
-	case !c.RoomOnly:
-		return "could not read whether " + group + " or a source of it has a slot for it"
-	case c.NotInUse:
-		return group + " is not in use, and no source short of it has a slot for it"
-	}
-	return "no slot of " + group + " admits it, and no source short of it has a slot for it"
-}
-
-// storeIntoLoader is placeForLoader's reads for a source that is a loader's
-// position: the loader's home for this payload when it is free and takes this
-// carrier, else the first free buffer of the same loader.
-//
-// A loader position is held only from the return's acquire (holdPosition, after
-// this choice), so "free" here is CheckDropoffCapacity's answer at this
-// instant, the same race placeForLoader lives with.
-func (e *Engine) storeIntoLoader(home *loaders.Home, bin *bins.Bin) (*nodes.Node, string) {
-	l, err := e.db.GetLoader(home.LoaderID)
-	if err != nil || l == nil || l.ArchivedAt != nil {
-		return nil, "its loader is archived or unreadable"
-	}
-	members, err := e.db.ListLoaderHomes(l.ID)
-	if err != nil {
-		return nil, "its loader's positions could not be read"
-	}
-	// Whether a position takes this carrier is the one carrier question
-	// (binresolver.CarrierAllowedAt) of the position's Allowed Bin Types, the
-	// window's one carrier list. A list that cannot be read takes nothing.
-	reads := &binresolver.FenceReads{DB: e.db}
-	takes := func(m loaders.Home) bool {
-		ok, err := binresolver.CarrierAllowedAt(reads, m.PositionNodeID, bin.BinTypeID)
-		if err != nil {
-			log.Printf("engine: cancel return of %s: %s's carrier list unreadable (%v); not offered",
-				bin.Label, fmt.Sprintf("node %d", m.PositionNodeID), err)
-			return false
-		}
-		return ok
-	}
-	free := func(m loaders.Home) *nodes.Node {
-		n, nerr := e.db.GetNode(m.PositionNodeID)
-		if nerr != nil || n == nil || !n.Enabled || !takes(m) {
-			return nil
-		}
-		if blocked, _ := dispatch.CheckDropoffCapacityForType(e.db, n.Name, 0, binresolver.KnownCarrier(bin)); blocked {
-			return nil
-		}
-		return n
-	}
-	for _, m := range members {
-		if m.Kind != loaders.HomeKindBuffer && (m.PayloadCode == "" || m.PayloadCode == bin.PayloadCode) {
-			if n := free(m); n != nil {
-				return n, ""
-			}
-		}
-	}
-	for _, m := range members {
-		if m.Kind == loaders.HomeKindBuffer {
-			if n := free(m); n != nil {
-				return n, ""
-			}
-		}
-	}
-	return nil, fmt.Sprintf("loader %s has no free home or buffer for it", l.Name)
-}
-
-// chooseReturn binds the policy into the door's choose. It walks returnSources
-// and takes the first storeInto answer; with none, it refuses with a sentence
-// naming every source and why it said no, so the hold row is the whole story.
-//
-// The door hands choose the carrier from its own read. If that is no longer
-// the carrier the watch decided on, the bin's job changed under the attempt and
-// the policy declines rather than return a bin for an order it did not judge.
+// chooseReturn binds the one chooser (dispatch.Dispatcher.BinHome) into the
+// door's choose. The door hands choose the carrier from its own read. If that
+// is no longer the carrier the watch decided on, the bin's job changed under
+// the attempt and the policy declines rather than return a bin for an order it
+// did not judge.
 func (e *Engine) chooseReturn(judged *orders.Order) func(*bins.Bin, fleet.RobotStatus, *orders.Order) (*nodes.Node, string, error) {
 	return func(bin *bins.Bin, robot fleet.RobotStatus, carrier *orders.Order) (*nodes.Node, string, error) {
 		if carrier == nil || carrier.ID != judged.ID {
-			return nil, "", fmt.Errorf("the bin's last order is no longer cancelled order %d", judged.ID)
+			return nil, "", fmt.Errorf("the bin's last order is no longer order %d", judged.ID)
 		}
-		return e.chooseDeclared(bin, robot, carrier)
+		return e.chooseHome(bin, robot, carrier)
 	}
 }
 
-// chooseDeclared is the one chooser both triggers share — the watch through
-// chooseReturn, the bins page's Return button directly. It walks returnSources
-// and takes the first storeInto answer; with none, it refuses with a sentence
-// naming every place tried and why it said no. carrier may be nil (a bin with
-// no order on record): the walk then has no "own process" to put first.
-func (e *Engine) chooseDeclared(bin *bins.Bin, _ fleet.RobotStatus, carrier *orders.Order) (*nodes.Node, string, error) {
-	srcs, err := e.returnSources(bin, carrier)
-	if err != nil {
-		return nil, "", fmt.Errorf("could not read where %s is sourced from: %v", describeBinLoad(bin), err)
-	}
-	if len(srcs) == 0 {
-		if bin.PayloadCode == "" {
-			return nil, "", fmt.Errorf("no claim declares a place for an empty %s", bin.BinTypeCode)
-		}
-		return nil, "", fmt.Errorf("no claim reports where %s is sourced from", bin.PayloadCode)
-	}
-	var refusals []string
-	for _, s := range srcs {
-		if bin.PayloadCode == "" {
-			if fenced, why := e.fencedFor(s.node, carrier); fenced {
-				refusals = append(refusals, s.name+": "+why)
-				continue
-			}
-		}
-		dest, why := e.storeInto(s.node, bin, carrier)
-		if dest != nil {
-			tier := "returned to " + s.name + ", where " + describeBinLoad(bin) + " is sourced from"
-			if bin.PayloadCode == "" {
-				tier = "returned to " + s.name + ", a declared place for " + describeBinLoad(bin)
-			}
-			if why != "" {
-				tier += "; " + why
-			}
-			return dest, tier, nil
-		}
-		refusals = append(refusals, s.name+": "+why)
-	}
-	return nil, "", fmt.Errorf("every place %s is sourced from refused it (%s)",
-		describeBinLoad(bin), strings.Join(refusals, "; "))
-}
-
-// ownProcessNodes: the nodes that make a claim "the cancelled order's own":
-// the press the order names (protocol.OrderRequest.ProcessNode), which every
-// Edge authors. An order that names none has no own claims, and its cart goes
-// where any claim declares it. The guess from the cart's own drop and pick
-// nodes, for an order from an Edge older than the field, is gone.
-func ownProcessNodes(o *orders.Order) []string {
-	if o == nil || o.ProcessNode == "" {
-		return nil
-	}
-	return []string{o.ProcessNode}
-}
-
-// cartPickNode is where o lifted the cart binID: the pick step of its newest row for that cart
-// (domain.StepNode), the walk carrierProcessNodes reads. A row in hand from birth has no pick
-// node, and an order with no row for the cart names none: o.SourceNode, then.
-func cartPickNode(o *orders.Order, binID int64) string {
-	for i := len(o.Carts) - 1; i >= 0; i-- {
-		c := o.Carts[i]
-		if c.BinID != binID {
-			continue
-		}
-		if c.PickStep != nil {
-			if n := domain.StepNode(o, *c.PickStep); n != "" {
-				return n
-			}
-		}
-		break
-	}
-	return o.SourceNode
-}
-
-func describeBinLoad(bin *bins.Bin) string {
-	if bin.PayloadCode == "" {
-		return "an empty " + bin.BinTypeCode
-	}
-	return bin.PayloadCode
-}
-
-func refusalText(err error, fallback string) string {
-	if err != nil {
-		return err.Error()
-	}
-	return fallback
+// chooseHome is the one chooser both triggers share, the watch through
+// chooseReturn and the bins page's Return button directly: where a bin goes
+// home (dispatch.Dispatcher.BinHome), or a refusal naming every place tried.
+// carrier may be nil (a bin with no order on record).
+func (e *Engine) chooseHome(bin *bins.Bin, _ fleet.RobotStatus, carrier *orders.Order) (*nodes.Node, string, error) {
+	return e.dispatcher.BinHome(bin, carrier)
 }
 
 // returnTried reports whether this (bin, carrier) episode has had its attempt.

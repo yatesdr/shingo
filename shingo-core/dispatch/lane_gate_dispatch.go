@@ -541,14 +541,11 @@ func (d *Dispatcher) buildGatedCreate(order *orders.Order, target laneGateTarget
 func (d *Dispatcher) buildUnsealedCreate(order *orders.Order, plan []resolvedStep, loadSeq *payloads.LoadSequence, what string) (req fleet.CreateOrderRequest, preWait []resolvedStep, err error) {
 	vendorOrderID := mintVendorOrderID(order.ID)
 
-	stepsJSON, err := json.Marshal(plan)
-	if err != nil {
-		return req, nil, fmt.Errorf("marshal %s plan for order %d: %w", what, order.ID, err)
-	}
-	if err := d.db.UpdateOrderStepsJSON(order.ID, string(stepsJSON)); err != nil {
+	// The plan goes through the door (storePlan): a plan that changed since
+	// this pass read the order refuses the create, and nothing is sent.
+	if err := storePlan(d.db, order, plan, planWrite{}); err != nil {
 		return req, nil, fmt.Errorf("persist %s plan for order %d: %w", what, order.ID, err)
 	}
-	order.StepsJSON = string(stepsJSON)
 
 	preWait, hasWait := splitAtWait(plan)
 	if !hasWait {

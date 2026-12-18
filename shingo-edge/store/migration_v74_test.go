@@ -20,7 +20,9 @@ func v74Fixture(t *testing.T) string {
 	db, err := Open(path)
 	testutil.MustNoErr(t, err, "born")
 	db.Close()
-	testutil.MustNoErr(t, MigrateDown(path, 74), "migrate down to v73")
+	for v := latestVersion(); v > 73; v-- { // v74 and the versions above it, newest first
+		testutil.MustNoErr(t, MigrateDown(path, v), "migrate down to v73")
+	}
 	raw, err := sql.Open("sqlite", path)
 	testutil.MustNoErr(t, err, "open the v73 file")
 	defer raw.Close()
@@ -74,8 +76,8 @@ func v74Kept(t *testing.T, path string) string {
 // process_node_runtime_states loses adj_bin_id, adj_bin_epoch and
 // adj_as_of_seq and keeps every row, each kept column's value by name (the
 // dropped columns sat between kept ones), and its AUTOINCREMENT sequence; its
-// stored text is this build's (no adj_* column, told_seq last); a second run
-// changes nothing.
+// stored text is v74's (no adj_* column, told_seq last); a second run changes
+// nothing.
 func TestV74_TheFencesColumnsGoAndEverySeatKeepsItsRow(t *testing.T) {
 	t.Parallel()
 	path := v74Fixture(t)
@@ -83,8 +85,8 @@ func TestV74_TheFencesColumnsGoAndEverySeatKeepsItsRow(t *testing.T) {
 	if strings.Count(before, "\n") != 2 {
 		t.Fatalf("the fixture holds seats %q, want three", before)
 	}
-	db, err := Open(path)
-	testutil.MustNoErr(t, err, "this build on the v73 file")
+	db, err := openAt(path, 74)
+	testutil.MustNoErr(t, err, "v74 on the v73 file")
 	defer db.Close()
 
 	var cols []string
@@ -102,7 +104,7 @@ func TestV74_TheFencesColumnsGoAndEverySeatKeepsItsRow(t *testing.T) {
 	var text string
 	testutil.MustNoErr(t, db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'process_node_runtime_states'`).Scan(&text), "its text")
 	if strings.Contains(text, "adj_") || !strings.HasSuffix(text, "told_seq INTEGER\n)") {
-		t.Errorf("the stored text is not this build's:\n%s", text)
+		t.Errorf("the stored text is not v74's:\n%s", text)
 	}
 	if after := seatsOver(t, db, v74RuntimeColumns); after != before {
 		t.Errorf("the seats after v74:\n%s\nwant as before it:\n%s", after, before)
@@ -125,12 +127,14 @@ func TestV74_TheFencesColumnsGoAndEverySeatKeepsItsRow(t *testing.T) {
 // TestV74_TheDownStepPutsTheColumnsBack pins v74's down step: the three
 // columns come back at their defaults, every seat keeping the columns v74
 // keeps; v73's down step runs on what it left; and this build's start on it
-// reaches a born database's shape with the seats intact.
+// reaches a born database's shape with the seats intact (over the columns v75
+// keeps: the start runs v75 too).
 func TestV74_TheDownStepPutsTheColumnsBack(t *testing.T) {
 	t.Parallel()
 	path := v74Fixture(t)
-	db, err := Open(path)
-	testutil.MustNoErr(t, err, "this build on the v73 file")
+	db, err := openAt(path, 74)
+	testutil.MustNoErr(t, err, "v74 on the v73 file")
+	kept := seatsOver(t, db, v75RuntimeColumns)
 	db.Close()
 	seats := v74Kept(t, path)
 
@@ -154,8 +158,8 @@ func TestV74_TheDownStepPutsTheColumnsBack(t *testing.T) {
 	db, err = Open(path)
 	testutil.MustNoErr(t, err, "this build after down 73 and 74")
 	defer db.Close()
-	if got := seatsOver(t, db, v74RuntimeColumns); got != seats {
-		t.Errorf("the seats after down and up:\n%s\nwant\n%s", got, seats)
+	if got := seatsOver(t, db, v75RuntimeColumns); got != kept {
+		t.Errorf("the seats after down and up:\n%s\nwant\n%s", got, kept)
 	}
 	if missing, differs := schema.Compare(schema.ParseShape(schema.Baseline), v73Shape(t, path)); len(missing)+len(differs) > 0 {
 		t.Errorf("down and up again is not a born database's shape: missing %q, differs %q", missing, differs)
@@ -163,20 +167,20 @@ func TestV74_TheDownStepPutsTheColumnsBack(t *testing.T) {
 }
 
 // TestV74_ARunAfterAColumnCameBackDropsItAgain: a file at v74 that a release
-// before this one started may hold a fence column again; this build's next
-// start runs v74 again (v74Verify), which drops it and keeps every seat.
+// before this one started may hold a fence column again; the next start runs
+// v74 again (v74Verify), which drops it and keeps every seat.
 func TestV74_ARunAfterAColumnCameBackDropsItAgain(t *testing.T) {
 	t.Parallel()
 	path := v74Fixture(t)
-	db, err := Open(path)
-	testutil.MustNoErr(t, err, "this build on the v73 file")
+	db, err := openAt(path, 74)
+	testutil.MustNoErr(t, err, "v74 on the v73 file")
 	seats := seatsOver(t, db, v74RuntimeColumns)
 	_, err = db.Exec(`ALTER TABLE process_node_runtime_states ADD COLUMN adj_as_of_seq INTEGER NOT NULL DEFAULT 0`)
 	testutil.MustNoErr(t, err, "a column back")
 	db.Close()
 
-	db, err = Open(path)
-	testutil.MustNoErr(t, err, "this build's next start")
+	db, err = openAt(path, 74)
+	testutil.MustNoErr(t, err, "the next start")
 	defer db.Close()
 	if !v74Verify(db) {
 		t.Error("v74's state is not there after the start")

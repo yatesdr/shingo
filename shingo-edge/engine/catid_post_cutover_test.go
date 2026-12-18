@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/store"
 )
 
@@ -16,7 +17,7 @@ func seedChangeoverTo(t *testing.T, eng *Engine, db *store.DB, processID, toStyl
 	t.Helper()
 	fromID, err := db.CreateStyle("CO-FROM", "from", processID)
 	testutil.MustNoErr(t, err, "create from style")
-	coID, err := eng.changeoverService.Create(processID, &fromID, toStyleID, "test", "", nil, nil, nil, nil)
+	coID, err := eng.changeoverService.Create(processID, &fromID, toStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 	return coID
 }
@@ -89,9 +90,11 @@ func TestPostCutoverVerify_MismatchMapped(t *testing.T) {
 		}
 	}
 
-	// One-tap corrective changeover to the mapped style clears the flag (the flag
-	// clear is the first thing StartProcessChangeover does).
-	_, _ = eng.StartProcessChangeover(processID, styleB, "corrective", "")
+	// One-tap corrective changeover to the mapped style clears the flag once
+	// nothing refuses it: the verified changeover cut over first.
+	testutil.MustNoErr(t, db.UpdateProcessChangeoverState(coID, domain.ChangeoverCompleted), "cut over")
+	_, err = eng.StartProcessChangeover(processID, styleB, "corrective", "")
+	testutil.MustNoErr(t, err, "the corrective changeover")
 	co, err = db.LatestFlaggedChangeover(processID)
 	testutil.MustNoErr(t, err, "latest flagged after corrective")
 	if co != nil {

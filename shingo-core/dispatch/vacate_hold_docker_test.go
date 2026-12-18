@@ -99,7 +99,7 @@ func vhHeldReturn(t *testing.T, r releaseRig, prefix string) (z int64, partial i
 	stamped := time.Now().UTC().Add(-time.Minute)
 	steps, _ := decodeSteps(zo.StepsJSON)
 	steps[2].Vacate.StampedAt = &stamped
-	testutil.MustNoErr(t, r.db.UpdateOrderStepsJSON(zo.ID, string(mustJSON(t, steps))), "stamp time")
+	testutil.MustNoErr(t, testdb.SeedPlan(r.db, zo.ID, string(mustJSON(t, steps))), "stamp time")
 	if got := r.outcome(t, zo.EdgeUUID); got != "appends=0 wait_index=0 status=staged errors=[]" {
 		t.Fatalf("fixture: the return's release must be taken and held: %s", got)
 	}

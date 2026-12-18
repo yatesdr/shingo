@@ -172,7 +172,7 @@ func TestPinNoCart_TheRowsStayOpenAcrossACompletionAndALanding(t *testing.T) {
 		t.Fatalf("attribution = %+v, want off-plan", id)
 	}
 	testutil.MustNoErr(t, eng.carrierLeft(node, "NC-MIRROR"), "the MIRROR-L cart lifted")
-	coID, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	coID, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "the changeover onto B")
 	if id := strokeAt(eng, pid, a, 2); id.Kind != plc.TickTarget {
 		t.Fatalf("attribution = %+v, want the target's", id)

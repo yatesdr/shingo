@@ -13,6 +13,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/liveness"
 	"shingo/protocol/lockcheck"
+	"shingoedge/domain"
 	"shingoedge/internal/lockorder"
 	"shingoedge/release"
 	storeorders "shingoedge/store/orders"
@@ -125,10 +126,11 @@ func anyCovered(p release.ActPlan) bool {
 	return false
 }
 
-// writeIntent records the act's promise to a leg for its station wait. An
-// intent already held for the same wait keeps what its release out carries
-// (sent_at, envelope, Core's hold, re-send mark); a re-evaluation never
-// rewrites one.
+// writeIntent records the act's promise to a leg for its station wait, with
+// the changeover position's task the release marks released and its state
+// before. An intent already held for the same wait keeps what its release out
+// carries (sent_at, envelope, Core's hold, re-send mark, the task's state
+// before); a re-evaluation never rewrites one.
 func (e *Engine) writeIntent(act *releaseAct, d release.Decision, ll *legLoad) {
 	if act.Reevaluation || ll.order == nil || (!ll.point.HasWait && !ll.point.NoWaits) {
 		return
@@ -144,6 +146,10 @@ func (e *Engine) writeIntent(act *releaseAct, d release.Decision, ll *legLoad) {
 	}
 	if old := ll.snap.Intent; old != nil && old.StationWait == in.StationWait {
 		in.SentAt, in.Env, in.Unsettled, in.Resent = old.SentAt, old.Env, old.Unsettled, old.Resent
+		in.TaskID, in.TaskWas = old.TaskID, old.TaskWas
+	}
+	if t := ll.nodeTask; in.TaskID == 0 && t != nil && t.State != domain.NodeTaskReleased {
+		in.TaskID, in.TaskWas = t.ID, string(t.State)
 	}
 	raw, err := in.Encode()
 	if err == nil {

@@ -1035,13 +1035,15 @@ func (d *Dispatcher) advanceCompoundChapterEnd(parentOrderID int64) error {
 // quiet lane with no sibling in flight has no floor to re-ask it.
 // PIN: TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand
 func (d *Dispatcher) parkLegOnFleetRefusal(parentOrderID int64, leg *orders.Order, destNode *nodes.Node, cause error) {
-	// A LOST CAS OWNS NOTHING. Another caller won this leg and is dispatching it;
-	// rolling its status back or writing a cause on it would describe the loser's
-	// failure on the winner's live row. Same rule, same reason, as the occupancy
-	// release in commitToFleet.
-	if IsConcurrentTransition(cause) {
-		log.Printf("dispatch: compound %d child %d — fleet handover lost the CAS: %v (another caller "+
-			"owns this leg; leaving it alone)", parentOrderID, leg.ID, cause)
+	// A LOST CAS OR A REFUSED PLAN WRITE OWNS NOTHING (MovedUnderThePass): another
+	// caller won the leg, or it was cancelled or re-planned since the pass read
+	// it, and a status or cause written here would land on a row that moved on.
+	// The occupancy release in commitToFleet holds the same rule. It is ahead of
+	// the trade arm, so a moved leg never ends a trade.
+	// PIN: TestMovedUnderThePass
+	if MovedUnderThePass(cause) {
+		log.Printf("dispatch: compound %d child %d — moved under its fleet handover: %v (leaving it alone)",
+			parentOrderID, leg.ID, cause)
 		return
 	}
 

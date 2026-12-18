@@ -322,7 +322,7 @@ func (s *Scanner) stopping() bool {
 // every claim under the order's id, which are the winner's.
 // PIN: TestScanner_LosingTheCASToAHandYields
 func (s *Scanner) yieldLostHand(order *orders.Order, err error) {
-	s.logFn("fulfillment: order %d was dispatched by another caller first — yielding: %v", order.ID, err)
+	s.logFn("fulfillment: order %d moved under this pass (dispatched by another caller, or its plan changed) — yielding: %v", order.ID, err)
 }
 
 func (s *Scanner) scan(untilStop bool) int {
@@ -826,7 +826,7 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 	// keeping its soft holds, and re-enters through the held-bin arm.
 	vendorOrderID, err := s.dispatcher.DispatchHand(order, bin.ID, sourceNode, destNode)
 	if err != nil {
-		if dispatch.IsConcurrentTransition(err) {
+		if dispatch.MovedUnderThePass(err) {
 			s.yieldLostHand(order, err)
 			return false
 		}
@@ -981,7 +981,7 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 		return false
 	}
 	destNode, vendorOrderID := h.Dropoff.Node, h.Vendor
-	if dispatch.IsConcurrentTransition(err) {
+	if dispatch.MovedUnderThePass(err) {
 		s.yieldLostHand(order, err)
 		return false
 	}

@@ -1390,7 +1390,7 @@ func TestAbortOrder_RefusesADeliveredOrder(t *testing.T) {
 		{"AskCancelAsTheIdleRule", func(m *Manager, id int64) error {
 			return m.AskCancel(id, CancelAsk{Reason: protocol.CancelReasonLineIdle, Actor: protocol.CancelActorEdge})
 		}},
-		{"CancelOrderByPerson", func(m *Manager, id int64) error { return m.CancelOrderByPerson(id) }},
+		{"CancelOrderByPerson", func(m *Manager, id int64) error { return m.CancelOrderByPerson(id, "Pat") }},
 	} {
 		t.Run(door.name, func(t *testing.T) {
 			t.Parallel()

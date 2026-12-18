@@ -246,9 +246,11 @@ func (h *relHarness) changeover(s coSpec) int64 {
 		from.InboundStaging, from.OutboundStaging = "", ""
 		to.InboundStaging, to.OutboundStaging = "", ""
 	}
-	if s.perPosition {
-		// What the planner reads to decide a press-index fan-out: the catalog
-		// Core sends with the node list.
+	if s.perPosition || s.mode == protocol.SwapModeSequential {
+		// What the planner reads to decide a press-index fan-out and whether a
+		// Sequential pair's parked side stays (ridesBinAt): the catalog Core
+		// sends with the node list. The parts ride different carriers, so a
+		// Sequential pair's parked side is swapped, as every cell here expects.
 		h.eng.SetPayloadBinTypes([]protocol.PayloadBinTypeInfo{
 			{PayloadCode: fxPart, BinTypeCode: "SYN-BIN-A"},
 			{PayloadCode: fxPartNext, BinTypeCode: "SYN-BIN-B"},

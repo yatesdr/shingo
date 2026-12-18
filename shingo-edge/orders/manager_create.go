@@ -151,26 +151,14 @@ func (counted *CountRow) under() func(func() error) error {
 	return counted.Under
 }
 
-// CreateMoveOrderCarrying moves the carrier standing on sourceNode and names
-// it by what it CARRIES: carried is the bin's own payload as Core reported it,
-// and a blank means an empty carrier and stays blank.
-//
-// The other move variants backfill a blank payload from the node's claim,
-// which mid-changeover is the target style's (resolveClaimForNode): an empty
-// spare going back to its supply would go out tagged with the incoming part,
-// and Core's store restriction for that part would judge where it lands. This
-// one says what the bin is. Auto-confirmed: no operator receives a carrier
-// going back to where it came from.
-func (m *Manager) CreateMoveOrderCarrying(processNodeID *int64, sourceNode, deliveryNode, carried string, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{}, "", origin)
-}
-
-// CreateMoveOrderForBin is CreateMoveOrderCarrying for one bin: binID is Core's
-// id for the bin standing on sourceNode, as the read that decided the move saw
-// it. Core lifts that bin and no other, and only while it stands on sourceNode;
-// once it has left, the move ends skipped (protocol.OrderRequest.BinID). For a
-// move decided from a read of what stands on the source, which must not carry
-// away whatever lands there after.
+// CreateMoveOrderForBin moves the bin binID, Core's id for the bin a read saw
+// on sourceNode: Core lifts that bin only while it stands there, else the move
+// ends skipped (protocol.OrderRequest.BinID). It names the bin by what it
+// CARRIES, the payload Core reported, blank for an empty carrier. The other
+// variants backfill a blank from the node's claim, which mid-changeover is the
+// target style's (resolveClaimForNode), so an empty spare going back would go
+// out tagged with the incoming part. Auto-confirmed: no operator receives a
+// carrier going back to where it came from.
 func (m *Manager) CreateMoveOrderForBin(processNodeID *int64, sourceNode, deliveryNode, carried string, binID int64, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{id: binID}, "", origin)
 }
@@ -207,9 +195,9 @@ func (m *Manager) CreateHoldMoveOrder(processNodeID *int64, sourceNode, delivery
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, payloadCode, nil, true, false, namedBin{id: binID, holdBy: heldBy}, "", origin)
 }
 
-// CreateMoveOrderCarryingTo is CreateMoveOrderCarrying for a carrier delivered
-// to a line: the line's own confirm policy applies, since an operator may be
-// there to receive it.
+// CreateMoveOrderCarryingTo moves the carrier standing on sourceNode to a
+// line, named by what it carries (CreateMoveOrderForBin's carried): the line's
+// own confirm policy applies, since an operator may be there to receive it.
 func (m *Manager) CreateMoveOrderCarryingTo(processNodeID *int64, sourceNode, deliveryNode, carried string, autoConfirm bool, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, autoConfirm, true, namedBin{}, "", origin)
 }
@@ -218,7 +206,7 @@ func (m *Manager) CreateMoveOrderCarryingTo(processNodeID *int64, sourceNode, de
 // move carries (the origin) is carried by construction.
 //
 // carried says payloadCode is the carrier's own and is not back-filled when
-// blank (CreateMoveOrderCarrying). bin names the one bin the move is for, none
+// blank (CreateMoveOrderForBin). bin names the one bin the move is for, none
 // when zero (CreateMoveOrderForBin), and the hold it asks for (CreateHoldMoveOrder).
 // press is the press the move serves; blank reads it from processNodeID's
 // claim (pressOf). counted is the move's count and its row, written after the

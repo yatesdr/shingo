@@ -73,13 +73,12 @@ type StationNodeView struct {
 	Loader         *TileLoader `json:"loader,omitempty"`
 	TargetClaim    *NodeClaim  `json:"target_claim,omitempty"`
 	ChangeoverTask *NodeTask   `json:"changeover_task,omitempty"`
-	// CanSkip offers the operator's ABANDON - SKIP THIS STEP on this node: its
-	// changeover task is waiting for material, its supply is still queued, and
-	// nothing is moving at the node. Decided by domain.AbandonRefusal, the same
-	// rule the abandon refuses on, so the button is never offered for a step
-	// the server would refuse.
-	CanSkip bool    `json:"can_skip"`
-	Orders  []Order `json:"orders"`
+	// ChangeoverDone is whether ChangeoverTask has finished its work
+	// (NodeTaskState.IsTerminal for its situation, the cutover gate's own
+	// answer); the station footer counts it.
+	// PIN: TestBuildView_ChangeoverDoneIsTheGatesAnswer
+	ChangeoverDone bool    `json:"changeover_done,omitempty"`
+	Orders         []Order `json:"orders"`
 	// BinState is Core's bin at the node. The Production page marshals it
 	// whole and shows whether it holds parts (Stocked, Partial); the station's
 	// JSON carries its own shape (stationBinState: stocked in place of the count).
@@ -178,10 +177,13 @@ type StationNodeView struct {
 	// "Release:" chip. Empty when no leg has one.
 	LastReleaseError string `json:"last_release_error,omitempty"`
 	// KeepStagedNote is the keep-staged keeper's sentence for this line: that
-	// it is paused and REQUEST resumes it, or why it cannot keep its spot.
-	// Rendered as a chip on the node card, verbatim. Empty when there is
-	// nothing to say.
-	KeepStagedNote string `json:"keep_staged_note,omitempty"`
+	// it is held and who held it, or why it cannot keep its spot, in the
+	// tile's panel, verbatim. Empty when there is nothing to say.
+	// KeepStagedChip is its chip (KeepStagedChip); KeepStagedRestart: the hold
+	// is a row's (KeeperHeld.Restartable), so the chip offers the restart.
+	KeepStagedNote    string `json:"keep_staged_note,omitempty"`
+	KeepStagedChip    string `json:"keep_staged_chip,omitempty"`
+	KeepStagedRestart bool   `json:"keep_staged_restart,omitempty"`
 	// AskPending is the sentence for an unloader window whose unloader has a
 	// full (U1) asked of Core and not yet answered: the ask went without
 	// waiting, from a release or the window's own taps, and Core's answer clears
@@ -195,15 +197,19 @@ type StationNodeView struct {
 	CountWaits string `json:"count_waits,omitempty"`
 	// AutoReorderHold and AutoReorderNote are what holds this position's
 	// automatic ask, decided by AutoReorderHeld, the decider the demand sweep
-	// reads, from the runtime row and the claim the view already holds: the
-	// kind and the sentence, which the tile's panel shows verbatim. Empty when
-	// nothing holds it. The kind is not serialised: the board reads the chip.
-	AutoReorderHold ReorderHold `json:"-"`
-	AutoReorderNote string      `json:"auto_reorder_note,omitempty"`
+	// reads, from the runtime row, the line's switch and the claim the view
+	// already holds: the kind and the sentence, which the tile's panel shows
+	// verbatim. Empty when nothing holds it. The kind is not serialised: the
+	// board reads the chip.
+	AutoReorderHold KeeperHold `json:"-"`
+	AutoReorderNote string     `json:"auto_reorder_note,omitempty"`
 	// AutoReorderChip is the held tile's chip, verbatim (ReorderHoldChip): the
-	// point the claim asks at and the cause. Empty when nothing holds, and on
-	// a person's off where the board's header carries the line's switch.
-	AutoReorderChip string `json:"auto_reorder_chip,omitempty"`
+	// point the claim asks at and the cause. Empty when nothing holds, and for
+	// the line's switch where the board's header carries it.
+	// AutoReorderRestart: the hold is a row's (KeeperHeld.Restartable), so the
+	// chip offers the restart.
+	AutoReorderChip    string `json:"auto_reorder_chip,omitempty"`
+	AutoReorderRestart bool   `json:"auto_reorder_restart,omitempty"`
 	// ContainmentReleaseTarget marks this node as a QUALITY CONTAINMENT
 	// position: non-empty when some producing claim names this node as its
 	// containment destination, and carries that claim's OutboundDestination —
@@ -302,7 +308,6 @@ type OperatorStationView struct {
 	TargetStyle      *Style            `json:"target_style,omitempty"`
 	AvailableStyles  []Style           `json:"available_styles,omitempty"`
 	ActiveChangeover *Changeover       `json:"active_changeover,omitempty"`
-	StationTask      *StationTask      `json:"station_task,omitempty"`
 	Nodes            []StationNodeView `json:"nodes"`
 	// AutoReorderSwitch is the line's auto-reorder switch as the board's
 	// header draws it: nil unless Processes shows it on the station
@@ -702,6 +707,9 @@ type stationOrder struct {
 	// says whether it took it (Order.ReleaseUnsettled); the tile's pill says
 	// so. Absent while false.
 	ReleaseUnsettled bool `json:"release_unsettled,omitempty"`
+	// SentHome: Core's changeover act sends the leg home with its bins
+	// (Order.SentHome); the tile's pill says "Going home". Absent while false.
+	SentHome bool `json:"sent_home,omitempty"`
 	// CancelSent: this station's cancel of the order is out and Core has not
 	// answered (Order.CancelSent); the order keeps Core's status until Core's
 	// word ends it, and the tile's pill says "Cancel sent". Absent while false.
@@ -724,7 +732,7 @@ func stationOrders(orders []Order) []stationOrder {
 			SourceNode: o.SourceNode, DeliveryNode: o.DeliveryNode, ETA: o.ETA, AutoConfirm: o.AutoConfirm,
 			QueueReason: o.QueueReason, QueueCode: o.QueueCode, SiblingOrderID: o.SiblingOrderID, LaneHeld: o.LaneHeld,
 			Departed: o.Departed, CreatedAt: o.CreatedAt, FaultLine: stationFaultLine(o, now),
-			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, ReleaseUnsettled: o.ReleaseUnsettled,
+			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, ReleaseUnsettled: o.ReleaseUnsettled, SentHome: o.SentHome,
 			CancelSent: o.CancelSent, CancelRefused: o.CancelRefused,
 		}
 	}
@@ -803,9 +811,8 @@ type ReleasePurpose struct {
 	Offer   *release.Offer `json:"offer,omitempty"`
 }
 
-// StationAutoReorderSwitch is the switch on the board: On is false when a
-// person has switched the line's auto-reorder off at any of the board's
-// positions (SwitchedOffOnTiles).
+// StationAutoReorderSwitch is the switch on the board: On is the line's
+// setting (Process.AutoReorderOff nil).
 type StationAutoReorderSwitch struct {
 	On bool `json:"on"`
 }

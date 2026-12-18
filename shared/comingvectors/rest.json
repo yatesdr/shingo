@@ -1,0 +1,3729 @@
+[
+  {
+    "name": "sequential/consume/changeover/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "sequential/consume/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "sequential/produce/changeover/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "sequential/produce/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "single_robot/consume/changeover/B",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 6,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 7,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 8,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 9,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "single_robot/consume/steady/A",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 6,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 7,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 8,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 9,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "single_robot/produce/changeover/B",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 6,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 7,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 8,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 9,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "single_robot/produce/steady/A",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 6,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 7,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 8,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 9,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot/consume/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot/consume/changeover/supply",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot/consume/steady/A",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot/consume/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot/produce/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot/produce/changeover/supply",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot/produce/steady/A",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot/produce/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/consume/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/consume/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "B"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/consume/flipped/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/consume/flipped/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "B"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/consume/flipped/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/consume/flipped/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "B"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "IN"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/consume/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/consume/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "B"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/produce/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/produce/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "B",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/produce/flipped/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/produce/flipped/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "B",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/produce/flipped/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/produce/flipped/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "B",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/produce/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 4,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": false
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": true
+        }
+      },
+      {
+        "done": 5,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "two_robot_press_index/produce/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "B",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "node_sets": {
+      "cell": [
+        "B",
+        "IN-STG",
+        "LINE",
+        "OUT-STG"
+      ],
+      "positions": [
+        "LINE",
+        "B"
+      ],
+      "process": [
+        "LINE"
+      ]
+    },
+    "cuts": [
+      {
+        "done": 0,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 1,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 2,
+        "arriving": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        },
+        "departed": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        }
+      },
+      {
+        "done": 3,
+        "arriving": {
+          "cell": false,
+          "positions": false,
+          "process": false
+        },
+        "departed": {
+          "cell": true,
+          "positions": true,
+          "process": true
+        }
+      }
+    ]
+  }
+]

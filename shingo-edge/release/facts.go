@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"shingo/protocol"
 )
@@ -45,6 +46,39 @@ type Facts struct {
 	// Departs is ordinal 0's Lifts. A row stored before this field has none,
 	// and answers ordinal 0 from Departs and Places (releaseAt).
 	Releases []ReleaseFacts `json:"releases,omitempty"`
+	// SentHome: Core's changeover act took the leg's station wait for its
+	// redirect home (protocol.ChangeoverRedirect), as a RELEASE takes it with
+	// other blocks appended. Written by orders.MarkSentHome from the act's
+	// answer and kept across Core's later plan words, since neither Core's
+	// held redirect (no word) nor its written one (the new steps, the wait
+	// still the station's and not done) says the wait is passed.
+	SentHome bool `json:"sent_home,omitempty"`
+}
+
+// PointOfLeg is PointOf for a leg whose facts are read: a leg Core's act sent
+// home reads as released at the station wait it stands at, exactly as a leg
+// whose own RELEASE went out (PointOf's released arm), so RELEASE is not
+// offered there again while its robot is still parked.
+// PIN: TestChangeoverStart_NoReleaseForALegCoreSendsHome
+func PointOfLeg(status protocol.Status, stationWait *int, waitKind string, intent *Intent, f Facts) StaticPoint {
+	if f.SentHome && stationWait != nil && !intent.SentFor(stationWait) {
+		intent = &Intent{StationWait: *stationWait, SentAt: "Core's changeover act"}
+	}
+	return PointOf(status, stationWait, waitKind, intent, f.Purposes)
+}
+
+// SentHomeIn reports whether a leg's stored facts (orders.release_facts) say
+// Core's changeover act sent it home (Facts.SentHome), for a row read that
+// does not decode the rest.
+// PIN: TestChangeoverStart_NoReleaseForALegCoreSendsHome
+func SentHomeIn(stored string) bool {
+	if !strings.Contains(stored, `"sent_home"`) {
+		return false
+	}
+	var f struct {
+		SentHome bool `json:"sent_home"`
+	}
+	return json.Unmarshal([]byte(stored), &f) == nil && f.SentHome
 }
 
 // ReleaseFacts is what one release of a leg moves: the segment from its

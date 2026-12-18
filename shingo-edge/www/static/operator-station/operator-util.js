@@ -117,6 +117,30 @@ const ASK_HOLD_MS = 35000;
 // and not yet answered.
 const pendingAsks = new Map();
 
+// exitTakers is each refusal exit a surface takes itself, by its kind, in
+// place of a plain post of its url (takeExitAs, from the boot): the taker
+// resolves true once the exit is done, and the refused request is then sent
+// again. PIN: TestJSUnits/operator-safe-taps.test.js
+const exitTakers = new Map();
+export function takeExitAs(kind, taker) { exitTakers.set(kind, taker); }
+
+// postAnswer posts body to url and resolves {ok, status, body} whatever came
+// back, a fetch that failed or timed out as {ok: false, status: 0} with its
+// words: the answer changeover-start.js's flows read.
+export async function postAnswer(url, body) {
+    try {
+        const res = await fetchWithTimeout(url, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+        }, POST_TIMEOUT_MS);
+        let parsed = null;
+        try { parsed = await res.json(); } catch { parsed = null; }
+        return { ok: res.ok, status: res.status, body: parsed || {} };
+    } catch (err) {
+        return { ok: false, status: 0, body: { error: err && err.name === 'AbortError' ?
+            'No answer — check the board before trying again' : 'Network error' } };
+    }
+}
+
 // postAction is the single POST→refresh path: it posts an operator action,
 // says the answer in a toast, and refreshes the view with the caller's
 // loadView, so this module holds no view state. It returns true on a 2xx. A
@@ -170,7 +194,8 @@ export async function postAction(url, body, loadView, opts) {
             const exit = parsed && parsed.exit;
             if (exit && exit.url && exit.label) {
                 const takeExit = async () => {
-                    const took = await postAction(exit.url, {}, null);
+                    const taker = exitTakers.get(exit.kind);
+                    const took = taker ? await taker(exit.url) : await postAction(exit.url, {}, null);
                     if (took) await postAction(url, body, loadView);
                 };
                 toast(msg, 'error', Object.assign({ sticky: true, action: { label: exit.label, onClick: takeExit } }, STATION_TOASTS));

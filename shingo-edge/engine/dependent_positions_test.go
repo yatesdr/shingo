@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -234,6 +235,75 @@ func TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing(t *testing.T) {
 		if o.RetrieveEmpty && o.DeliveryNode == "INDEX-B" {
 			t.Errorf("order %d primes INDEX-B a second time; the blank-delivery leg is already bringing one", o.ID)
 		}
+	}
+}
+
+// TestGuardLineRequest_TheLineIsReadByDeliveryNodeNotBySteps is E3's line
+// half. The dependent positions are asked by what the steps place there
+// (PlacingAt); the line itself is asked by the live rows whose delivery_node
+// is the line, excused when departed or delivered. A complex leg's
+// delivery_node is the one written at its creation, and its steps are not
+// read here: a leg with a blank delivery_node whose steps set a bin on the
+// line is not seen coming, and a leg named for the line whose steps set no
+// bin there is.
+func TestGuardLineRequest_TheLineIsReadByDeliveryNodeNotBySteps(t *testing.T) {
+	t.Parallel()
+	toLine := []protocol.ComplexOrderStep{
+		{Action: protocol.ActionPickup, Node: "MARKET-EMPTIES"},
+		{Action: protocol.ActionDropoff, Node: "PRESS"},
+	}
+	elsewhere := []protocol.ComplexOrderStep{
+		{Action: protocol.ActionPickup, Node: "IN-STAGING"},
+		{Action: protocol.ActionDropoff, Node: "MARKET"},
+	}
+	for _, c := range []struct {
+		name         string
+		steps        []protocol.ComplexOrderStep
+		deliveryNode string
+		status       protocol.Status
+		departed     bool
+		refused      bool
+	}{
+		{"named for the line, its steps set a bin there", toLine, "PRESS", protocol.StatusInTransit, false, true},
+		{"named for the line, departed", toLine, "PRESS", protocol.StatusInTransit, true, false},
+		{"named for the line, delivered", toLine, "PRESS", protocol.StatusDelivered, false, false},
+		{"named for the line, its steps set no bin there", elsewhere, "PRESS", protocol.StatusInTransit, false, true},
+		{"no delivery_node, its steps set a bin on the line", toLine, "", protocol.StatusInTransit, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
+			_, err := db.EnsureProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "ensure runtime")
+			eng := testEngine(t, db)
+
+			// Another station's leg: no process node here, so no slot of this
+			// line's runtime names it.
+			id, err := db.CreateOrder("leg-at-the-line", protocol.OrderTypeComplex, nil, false, 1, c.deliveryNode, "", "",
+				protocol.Height{}, false, "", "", "")
+			testutil.MustNoErr(t, err, "create leg")
+			facts, err := release.FactsFromSteps(c.steps, "PRESS").Encode()
+			testutil.MustNoErr(t, err, "facts")
+			raw, err := json.Marshal(c.steps)
+			testutil.MustNoErr(t, err, "steps")
+			testutil.MustNoErr(t, db.UpdateOrderStepsAndFacts(id, string(raw), facts), "store steps")
+			testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(c.status)), "status")
+			if c.departed {
+				_, err := db.MarkOrderDeparted(id, time.Now().UTC())
+				testutil.MustNoErr(t, err, "departed")
+			}
+
+			rt, err := db.GetProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "runtime")
+			_, gerr := eng.guardLineRequest(node, rt, claim)
+			if refused := gerr != nil; refused != c.refused {
+				t.Fatalf("guardLineRequest = %v, want refused=%v", gerr, c.refused)
+			}
+			if c.refused && !strings.Contains(gerr.Error(), "is already bringing a bin to PRESS") {
+				t.Errorf("refusal %q, want it to name the leg bringing a bin to PRESS", gerr)
+			}
+		})
 	}
 }
 

@@ -71,9 +71,10 @@ type Need struct {
 	// SourceIntent is the sourcing intent when the type does not decide it: a
 	// carried-bin recovery's on_deck. Blank takes the type's (SourceIntentForType).
 	SourceIntent string
-	// Recovers is the cancelled order whose carried bin a Core-minted return
-	// puts down (orders.recovers_order_id); nil for every other order. Written
-	// once, at its issue.
+	// Recovers is the cancelled or failed order whose bin a Core-minted return
+	// takes home, from the robot's deck or from where that order set it down
+	// short of its last drop (orders.recovers_order_id); nil for every other
+	// order. Written once, at its issue.
 	Recovers *int64
 	// Robot is the one robot the order is for, in the INSERT (orders.robot_id):
 	// a carried-bin recovery's pin, the robot whose deck the bin rides. "" for

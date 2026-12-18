@@ -30,6 +30,7 @@
 
 import { renderFlowPicture } from './operator-flow.js';
 import { esc } from '/static/shared/esc.js';
+import { HELD_SUB, robotLine, startChangeover } from '/static/js/changeover-start.js';
 
 const M = () => window.ComposerModel;
 
@@ -52,6 +53,7 @@ let preview = null;     // the last mint preview's answer
 let previewStatus = 0;
 let previewAbort = null;
 let countdown = null;
+let confirmAnswer = null; // the open START confirm's resolve (startUI), null when none
 let np = null;          // the New part form's state while it is open (npBlank)
 
 const $ = id => document.getElementById(id);
@@ -133,9 +135,12 @@ function ensureFlow() {
 // show() rather than root() at every draw site: the root is created hidden,
 // and a screen drawn into it without clearing `hidden` renders into a box
 // nobody can see.
+// A screen drawn over START's open confirm answers it as its CANCEL
+// (keepOpenConfirm).
 function show() {
     const r = root();
     r.hidden = false;
+    keepOpenConfirm();
     return r;
 }
 
@@ -170,6 +175,7 @@ export function close() {
     flowPayloadFor = 0;
     if (countdown) { clearInterval(countdown); countdown = null; }
     if (previewAbort) { previewAbort.abort(); previewAbort = null; }
+    keepOpenConfirm();
 }
 
 // ── open ─────────────────────────────────────────────────────────────────────
@@ -484,11 +490,74 @@ async function startSaved() {
     const btn = root().querySelector('[data-act="start"]');
     if (btn) btn.disabled = true;
     const s = styles().find(x => x.id === chosen) || { name: '' };
-    const started = await postJSON('/api/processes/' + processID() + '/changeover/start', {
+    const ui = startUI({ style_name: s.name });
+    const url = '/api/processes/' + processID() + '/changeover/start';
+    const started = await startChangeover((body) => postJSON(url, body), {
         to_style_id: chosen, called_by: stationName(),
-    });
+    }, ui);
+    if (started.cancelled) return;
     if (!started.ok) { showRefusal(started.body, started.status); return; }
-    openStarted({ style_name: s.name });
+    if (!ui.held) openStarted({ style_name: s.name });
+}
+
+// startUI is startChangeover's ui on the station (changeover-start.js): the
+// confirm in the composer's own card, its CONFIRM and CANCEL taps answered by
+// answerConfirm, CANCEL going back to the screen START was pressed on; and the
+// held page, the started screen listing each robot sent home, which goes back
+// to the board once every robot is accepted or cancelled. res is what the
+// started screen names.
+function startUI(res) {
+    const ui = {
+        held: false,
+        confirm: (sentence) => new Promise((resolve) => {
+            show().innerHTML =
+                '<div class="os-comp-scrim on"></div>' +
+                '<div class="os-comp-setup on"><div class="os-comp-card os-comp-confirm" role="dialog" ' +
+                'aria-label="Confirm the changeover"><div class="top"><div><h2>Confirm the changeover</h2>' +
+                '<div class="os-confirm-sentence">' + esc(sentence) + '</div></div></div>' +
+                '<div class="os-comp-acts"><button class="os-btn os-btn-quiet os-btn-lg" data-act="cocancel">' +
+                'CANCEL</button><button class="os-btn os-btn-primary os-btn-lg" data-act="coconfirm">' +
+                'CONFIRM</button></div></div></div>';
+            confirmAnswer = resolve;
+        }),
+        hold: (robots) => {
+            ui.held = true;
+            openStarted(res, false, robots);
+            return drawHeld;
+        },
+        release: () => { if (screen === 'started') close(); },
+    };
+    return ui;
+}
+
+// answerConfirm answers the open START confirm (startUI) once: CONFIRM greys
+// its button while the confirmed START is out, CANCEL goes back.
+function answerConfirm(yes) {
+    const resolve = confirmAnswer;
+    confirmAnswer = null;
+    if (!resolve) return;
+    if (yes) {
+        const btn = root().querySelector('[data-act="coconfirm"]');
+        if (btn) btn.disabled = true;
+    }
+    resolve(yes);
+    if (!yes) back();
+}
+
+// keepOpenConfirm answers the open START confirm (startUI) as its CANCEL,
+// nothing posted, when its card leaves the screen unanswered: another screen
+// drawn in its place (show) or the composer closed (close). The START that
+// asked is answered, cancelled. PIN: TestComposerModalJS
+function keepOpenConfirm() {
+    const resolve = confirmAnswer;
+    confirmAnswer = null;
+    if (resolve) resolve(false);
+}
+
+// drawHeld writes each held robot's line on the started screen.
+function drawHeld(robots) {
+    const ul = $('os-comp-held');
+    if (ul) ul.innerHTML = robots.map(r => '<li>' + esc(robotLine(r)) + '</li>').join('');
 }
 
 // ── a part, and how the press runs it ────────────────────────────────────────
@@ -1061,15 +1130,19 @@ async function start() {
     if (btn) btn.disabled = true;
     const minted = await postJSON('/api/processes/' + processID() + '/flow/mint', mintBody());
     if (!minted.ok) { showRefusal(minted.body, minted.status); return; }
-    const started = await postJSON('/api/processes/' + processID() + '/changeover/start', {
+    const ui = startUI(minted.body);
+    const url = '/api/processes/' + processID() + '/changeover/start';
+    const started = await startChangeover((body) => postJSON(url, body), {
         to_style_id: minted.body.style_id, called_by: stationName(),
         flow_fingerprint: minted.body.fingerprint,
-    });
+    }, ui);
     // ANYTHING THAT IS NOT A 2xx IS NOT A STARTED CHANGEOVER: the engine's
     // refusals come back 400 and the stale fingerprint 409, and both are shown
-    // by name on the screen the operator is standing on.
+    // by name on the screen the operator is standing on. A 409 naming a
+    // confirm is Core's look, asked of the operator first (startUI).
+    if (started.cancelled) return;
     if (!started.ok) { showRefusal(started.body, started.status, minted.body.minted); return; }
-    openStarted(minted.body);
+    if (!ui.held) openStarted(minted.body);
 }
 
 async function postJSON(url, body) {
@@ -1100,19 +1173,23 @@ function showRefusal(json, status, minted) {
 
 // ── started ──────────────────────────────────────────────────────────────────
 // 4 s countdown, no button, back to the board by itself.
-function openStarted(res, hold) {
+function openStarted(res, hold, sentHome) {
     screen = 'started';
     const pv = preview || {};
     const n = typeof pv.order_count === 'number' ? ' · ' + pv.order_count + ' order' + (pv.order_count === 1 ? '' : 's') : '';
     const robots = orderRobots(pv);
-    const line = ((res && res.style_name) || '') + n + (robots ? ' · ' + robots : '') + '.' +
-        (res && res.minted ? ' New style from ' + (recipe ? recipe.name : 'the recipe') + '.' : '');
+    // A list of facts, not a sentence: no full stop after the style's name.
+    const line = ((res && res.style_name) || '') + n + (robots ? ' · ' + robots : '') +
+        (res && res.minted ? ' · new style from ' + (recipe ? recipe.name : 'the recipe') : '');
     show().innerHTML =
         '<div class="os-comp-started on"><div class="ring">✓</div>' +
         '<h2>Changeover started</h2><p>' + esc(line) + '</p>' +
+        (sentHome ? '<p>' + esc(HELD_SUB) + '</p><ul class="os-comp-held" id="os-comp-held"></ul>' : '') +
         '<span class="os-lbl">Started by ' + esc(stationName()) + ' · source HMI</span>' +
-        '<div class="count" id="os-comp-count">back to the board in 4</div></div>';
-    if (hold) return;   // the shot-only hold; see openFromHash
+        (sentHome ? '' : '<div class="count" id="os-comp-count">back to the board in 4</div>') + '</div>';
+    // The shot-only hold (see openFromHash), and the robots sent home, whose
+    // last update lets the screen go (startUI).
+    if (hold || sentHome) return;
     let k = 4;
     if (countdown) clearInterval(countdown);
     countdown = setInterval(() => {
@@ -1150,6 +1227,8 @@ function onClick(e) {
         case 'saved': onSaved(+btn.dataset.style); break;
         case 'topart': openPicker(); break;
         case 'back': back(); break;
+        case 'coconfirm': answerConfirm(true); break;
+        case 'cocancel': answerConfirm(false); break;
         case 'one': split = false; afterParts(); break;
         case 'two': split = false; screen = 'second'; drawPartSheet(secondTitle()); break;
         case 'split': split = true; afterParts(); break;

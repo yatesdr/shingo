@@ -20,9 +20,9 @@ import (
 
 // The engine's half of the drift guard in dispatch/slot_chooser_drift_docker_test.go:
 // no chooser offers a slot its own claim door refuses. The chooser here,
-// chooseDeclared (the carried-bin return's: a cancelled order's automatic
+// chooseHome (the carried-bin return's: a cancelled order's automatic
 // return and the bins page's Return button), picks a destination before an
-// order exists, in a claim's source group through storeInto, and hands it to an
+// order exists, in a claim's source group through dispatch StoreInto, and hands it to an
 // order that claims through the dispatcher's ReserveStorageDropoff
 // (claimStoreSlot for a storage-classed node). The candidate is a lane slot, so
 // the claim door is real; the "free" row is the control.
@@ -112,7 +112,7 @@ var engDriftChoosers = []engDriftChooser{
 			seedClaim(t, db, "PROC-"+fx.prefix, "STY", "LINE-"+fx.prefix, fx.payload, grp.Name, true)
 			bin, carrier := seedCancelledCarry(t, db, "AMR-"+fx.prefix, fx.payload, "LINE-"+fx.prefix)
 			return func() *nodes.Node {
-				dest, _, err := eng.chooseDeclared(bin, fleet.RobotStatus{}, carrier)
+				dest, _, err := eng.chooseHome(bin, fleet.RobotStatus{}, carrier)
 				if err != nil {
 					return nil // the chooser held the bin: it offered nothing
 				}

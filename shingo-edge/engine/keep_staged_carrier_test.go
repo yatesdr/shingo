@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -10,10 +11,10 @@ import (
 	"shingoedge/orders"
 )
 
-// AN EMPTY ON A PRODUCE SPOT IS JUDGED BY ITS CARRIER.
+// A SPARE ON A KEEP-STAGED SPOT IS JUDGED BY ITS CARRIER, FULL OR EMPTY.
 //
 // The node-bins read every decision point makes says what stands on the spot,
-// carrier type included. An empty is right when the claim's part may ride that
+// carrier type included. A spare is right when the claim's part may ride that
 // carrier, by the catalog Core sends with the node list: the part's carriers,
 // or any carrier when the part has none listed — Core's own rule at the
 // pickup. These drive each decision point end to end against a Core stub.
@@ -115,6 +116,72 @@ func TestKeepStagedCarrier_AWrongCarrierAtEveryDecision(t *testing.T) {
 		if len(got.returns) != 1 || got.returns[0].DeliveryNode != "SRC-NEW" || len(got.refills) != 0 {
 			t.Fatalf("returns=%+v refills=%v, want the wrong empty back to SRC-NEW and no refill from the cancel",
 				got.returns, got.refills)
+		}
+	})
+}
+
+// A full or a partial of the part on a carrier the part does not ride is wrong
+// too: Core's pickup refuses it (BinUnavailableReasonFor asks the carrier of
+// every bin), so the Edge does not count it a spare. A request builds the
+// market swap, the keeper leaves the full standing and names it for a person
+// to move, and a changeover to that part sends it back rather than lifting it.
+func TestKeepStagedCarrier_AFullOrPartialOnAWrongCarrierIsNotASpare(t *testing.T) {
+	t.Parallel()
+	wrong := protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart, BinTypeCode: ksTypeB}
+	rows := map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart},
+		ksPair: onDeckCarrier(protocol.ClaimRoleConsume), ksSpot: wrong}
+
+	t.Run("produce request, a partial", func(t *testing.T) {
+		t.Parallel()
+		eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot,
+			map[string]protocol.NodeBinInfo{ksLine: {Occupied: true}, ksSpot: {Occupied: true, PayloadCode: ksPart,
+				BinTypeCode: ksTypeB, UOPRemaining: 17, UOPCapacity: 40}})
+		eng.SetPayloadBinTypes(ksCatalog(map[string]string{ksPart: ksTypeA}))
+		_, err := eng.RequestProduceSwap(nodeID, 0)
+		testutil.MustNoErr(t, err, "request")
+		if got := swapFetchesFrom(t, eng, db, nodeID); got != "market" {
+			t.Errorf("the swap fetches from %q, want the market: Core's pickup refuses the partial's carrier", got)
+		}
+	})
+
+	t.Run("request", func(t *testing.T) {
+		t.Parallel()
+		eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, rows)
+		eng.SetPayloadBinTypes(ksCatalog(map[string]string{ksPart: ksTypeA}))
+		_, err := eng.RequestNodeMaterial(nodeID, 1)
+		testutil.MustNoErr(t, err, "request")
+		if got := swapFetchesFrom(t, eng, db, nodeID); got != "market" {
+			t.Errorf("the swap fetches from %q, want the market: Core's pickup refuses the full's carrier", got)
+		}
+	})
+
+	t.Run("level sweep", func(t *testing.T) {
+		t.Parallel()
+		eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, rows)
+		eng.SetPayloadBinTypes(ksCatalog(map[string]string{ksPart: ksTypeA}))
+		eng.sweepCellLevels()
+		if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
+			t.Fatalf("refills=%d returns=%d with the full on a wrong carrier, want none", got.refills, got.returns)
+		}
+		if note := eng.KeepStagedNote(ksLine).Note; !strings.Contains(note, "not a spare") {
+			t.Errorf("board note = %q, want it to name the full on %s as not a spare", note, ksSpot)
+		}
+	})
+
+	t.Run("changeover start", func(t *testing.T) {
+		t.Parallel()
+		fx := seedKeepStagedChangeover(t,
+			[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, false}},
+			[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, false}},
+			map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
+				"SPOT": {Occupied: true, PayloadCode: "PART-NEW", BinTypeCode: ksTypeB}})
+		fx.eng.SetPayloadBinTypes(ksCatalog(map[string]string{"PART-OLD": ksTypeA, "PART-NEW": ksTypeA}))
+		startKSChangeover(t, fx)
+		if got := readSpotTraffic(t, fx, "SPOT"); len(got.returns) != 1 {
+			t.Fatalf("returns = %+v, want the PART-NEW full on a wrong carrier sent back", got.returns)
+		}
+		if legsTakeTheSpare(t, fx) {
+			t.Error("a leg of the changeover takes the full off SPOT as its spare: Core's pickup refuses its carrier")
 		}
 	})
 }

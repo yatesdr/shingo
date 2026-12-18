@@ -276,6 +276,9 @@ func (f *cutoverFixture) cutover(t *testing.T) {
 	tasks, err := f.db.ListChangeoverNodeTasks(co.ID)
 	testutil.MustNoErr(t, err, "list tasks")
 	for _, task := range tasks {
+		if task.State.IsTerminal(task.Situation) {
+			continue // an unchanged position has nothing to release
+		}
 		for _, orderID := range []*int64{task.NextMaterialOrderID, task.OldMaterialReleaseOrderID} {
 			if orderID == nil {
 				continue

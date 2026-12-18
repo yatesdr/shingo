@@ -52,7 +52,7 @@ func TestDigFits_ADemandWhoseDropNeedsTheLastFreeSlotDoesNotDig(t *testing.T) {
 				{Action: protocol.ActionDropoff, Node: grp.Name, Group: grp.Name},
 			})
 			testutil.MustNoErr(t, err, "marshal the demand's steps")
-			testutil.MustNoErr(t, db.UpdateOrderStepsJSON(demand.ID, string(steps)), "the demand's steps")
+			testutil.MustNoErr(t, testdb.SeedPlan(db, demand.ID, string(steps)), "the demand's steps")
 			demand, err = db.GetOrder(demand.ID)
 			testutil.MustNoErr(t, err, "reload the demand")
 

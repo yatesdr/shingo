@@ -779,6 +779,7 @@ func orderChannelRows() []twiceRow {
 				}
 			}},
 		{key: protocol.TypeOrderCancelled, name: "a versioned leg cancelled at its staging wait",
+			inert: "a versioned order's notice does nothing: Core's tell ended the row, and the carrier on staging is Core's to take home",
 			prep: func(t *testing.T) (*twiceWorld, func(*twiceWorld)) {
 				db := testEngineDB(t)
 				_, nodeID, _, _, _, _ := seedChangeoverScenario(t, db)

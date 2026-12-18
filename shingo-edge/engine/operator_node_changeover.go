@@ -39,7 +39,7 @@ func (e *Engine) loadChangeoverNode(processID, nodeID int64) (*changeoverNodeCtx
 	if node.ProcessID != processID {
 		return nil, fmt.Errorf("node does not belong to process")
 	}
-	_, nodeTask, err := loadChangeoverNodeTask(e.db, changeover.ID, node)
+	nodeTask, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, node.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +84,11 @@ func (e *Engine) ReplanChangeoverNode(processID, nodeID int64) error {
 				ctx.node.Name, o.UUID, o.Status)
 		}
 	}
+	// A waiting position waits on Core's act: Retry asks for it again, and
+	// its answer plans the changeover's waiting positions.
+	if ctx.nodeTask.State == domain.NodeTaskWaiting {
+		return e.askChangeoverActFor(ctx.changeover)
+	}
 	if s := ctx.nodeTask.State; s != domain.NodeTaskError && s != domain.NodeTaskSwapRequired &&
 		s != domain.NodeTaskCapacityBlocked {
 		return fmt.Errorf("node %s is %s: Retry is for a node whose orders failed or were never made", ctx.node.Name, s)
@@ -110,43 +115,82 @@ func (e *Engine) ReplanChangeoverNode(processID, nodeID int64) error {
 	return nil
 }
 
-// replanAction is START's plan for one node of the open changeover co: the
-// changeover's two styles' claims through START's diff passes
-// (applyChangeoverDiffPostProcessors, on the seats as they stand now), the
-// keep-staged spots read as PreviewChangeoverPlan reads them, the whole plan
-// built by BuildChangeoverPlan with the pull bits as they stand and the
-// tool change's facts of the two styles, and node's action taken from it.
+// replanAction is START's plan for one node of the open changeover co
+// (replanOf), node's action taken from it.
 func (e *Engine) replanAction(co *processes.Changeover, node *processes.Node) (changeover.NodeAction, error) {
-	var fromClaims []processes.NodeClaim
+	in, err := e.replanInputsOf(co)
+	if err != nil {
+		return changeover.NodeAction{}, err
+	}
+	plan, err := e.replanOf(in)
+	if err != nil {
+		return changeover.NodeAction{}, err
+	}
+	for _, a := range plan.Actions {
+		if a.NodeID == node.ID {
+			return a, nil
+		}
+	}
+	return changeover.NodeAction{}, fmt.Errorf("START plans nothing at node %s now: it already holds the new style's "+
+		"part, or neither style changes it. Skip it", node.Name)
+}
+
+// replanInputs is what START's plan for an open changeover is built from: its
+// two styles' claims, their diffs through START's diff passes
+// (applyChangeoverDiffPostProcessors, on the seats as they stand now), and the
+// process's nodes.
+type replanInputs struct {
+	fromClaims, toClaims []processes.NodeClaim
+	diffs                []ChangeoverNodeDiff
+	nodes                []processes.Node
+}
+
+// replanInputsOf reads co's replanInputs.
+func (e *Engine) replanInputsOf(co *processes.Changeover) (*replanInputs, error) {
+	in := &replanInputs{}
 	if co.FromStyleID != nil {
 		claims, err := e.db.ListStyleNodeClaims(*co.FromStyleID)
 		if err != nil {
-			return changeover.NodeAction{}, fmt.Errorf("list from-style claims: %w", err)
+			return nil, fmt.Errorf("list from-style claims: %w", err)
 		}
-		fromClaims = claims
+		in.fromClaims = claims
 	}
 	toClaims, err := e.db.ListStyleNodeClaims(co.ToStyleID)
 	if err != nil {
-		return changeover.NodeAction{}, fmt.Errorf("list to-style claims: %w", err)
+		return nil, fmt.Errorf("list to-style claims: %w", err)
 	}
-	diffs, err := e.applyChangeoverDiffPostProcessors(co.ProcessID, DiffStyleClaims(fromClaims, toClaims))
-	if err != nil {
-		return changeover.NodeAction{}, err
+	in.toClaims = toClaims
+	if in.diffs, err = e.applyChangeoverDiffPostProcessors(co.ProcessID, DiffStyleClaims(in.fromClaims, toClaims)); err != nil {
+		return nil, err
 	}
-	nodes, err := e.db.ListProcessNodesByProcess(co.ProcessID)
-	if err != nil {
-		return changeover.NodeAction{}, err
+	if in.nodes, err = e.db.ListProcessNodesByProcess(co.ProcessID); err != nil {
+		return nil, err
 	}
-	tooling := planToolingChangeover(fromClaims, toClaims)
-	if spots := changeoverSpots(fromClaims, toClaims, nodes); len(spots) > 0 {
+	return in, nil
+}
+
+// lockedLines is the cells START's plan is decided under (startLockedLines).
+func (in *replanInputs) lockedLines() []string {
+	return startLockedLines(&changeoverPlan{fromClaims: in.fromClaims, toClaims: in.toClaims, diffs: in.diffs})
+}
+
+// replanOf is START's whole plan for an open changeover from its inputs: the
+// keep-staged spots read as PreviewChangeoverPlan reads them, built by
+// BuildChangeoverPlan with the pull bits as they stand and the tool change's
+// facts of the two styles. Retry takes one node's action from it, and the
+// act's answer the waiting positions' (planWaitingPositions).
+func (e *Engine) replanOf(in *replanInputs) (changeover.Plan, error) {
+	diffs := in.diffs
+	tooling := planToolingChangeover(in.fromClaims, in.toClaims)
+	if spots := changeoverSpots(in.fromClaims, in.toClaims, in.nodes); len(spots) > 0 {
 		reads := e.readSpots(spots)
 		if unknown := unknownSpots(spots, reads); len(unknown) > 0 {
-			return changeover.NodeAction{}, fmt.Errorf("Core did not say what stands on keep-staged spot %s; press Retry again",
+			return changeover.Plan{}, fmt.Errorf("Core did not say what stands on keep-staged spot %s; press Retry again",
 				strings.Join(unknown, ", "))
 		}
 		live, err := e.db.ListActiveOrders()
 		if err != nil {
-			return changeover.NodeAction{}, err
+			return changeover.Plan{}, err
 		}
 		less := readsLessLeaving(reads, live, spots, nil)
 		diffs = legDiffs(diffs, less)
@@ -155,15 +199,8 @@ func (e *Engine) replanAction(co *processes.Changeover, node *processes.Node) (c
 		// is carried by its leg as at START.
 		tooling = tooling.withSpots(less, spotReturns(spots, less))
 	}
-	plan := BuildChangeoverPlan(diffs, nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(nodes),
-		tooling, e.changeoverPlaces(fromClaims, toClaims))
-	for _, a := range plan.Actions {
-		if a.NodeID == node.ID {
-			return a, nil
-		}
-	}
-	return changeover.NodeAction{}, fmt.Errorf("START plans nothing at node %s now: it already holds the new style's "+
-		"part, or neither style changes it. Skip it", node.Name)
+	return BuildChangeoverPlan(diffs, in.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(in.nodes),
+		tooling, e.changeoverPlaces(in.fromClaims, in.toClaims)), nil
 }
 
 // SwitchNodeToTarget is the operator's Switch on one node: it points the
@@ -203,7 +240,6 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 			if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskLineCleared); err != nil {
 				log.Printf("switch_node: update drop task state for task %d: %v", nodeTask.ID, err)
 			}
-			e.rollupStationTaskAfterNodeSwitch(changeover.ID, node)
 			e.pokeCutover(processID)
 			return nil
 		}
@@ -245,41 +281,10 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 			if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskSwitched); err != nil {
 				log.Printf("switch_node: update node task state for task %d: %v", nodeTask.ID, err)
 			}
-			e.rollupStationTaskAfterNodeSwitch(changeover.ID, node)
 		}
 		e.pokeCutover(processID)
 	}
 	return nil
-}
-
-// rollupStationTaskAfterNodeSwitch updates the parent station task state
-// after a per-node switch / drop. Called by both the non-drop "switched"
-// path and the drop "line_cleared" early-return so the station tile
-// reflects partial vs. all-nodes-terminal regardless of which leg
-// finished the last node. No-op for nodes not assigned to a station.
-func (e *Engine) rollupStationTaskAfterNodeSwitch(changeoverID int64, node *processes.Node) {
-	if node.OperatorStationID == nil {
-		return
-	}
-	stationTask, err := e.db.GetChangeoverStationTaskByStation(changeoverID, *node.OperatorStationID)
-	if err != nil {
-		return
-	}
-	stationNodeTasks, _ := e.db.ListChangeoverNodeTasksByStation(changeoverID, stationTask.OperatorStationID)
-	allDone := true
-	for _, snt := range stationNodeTasks {
-		if !domain.IsNodeTaskStateTerminal(snt.State, snt.Situation) {
-			allDone = false
-			break
-		}
-	}
-	newState := domain.StationTaskInProgress
-	if allDone {
-		newState = domain.StationTaskSwitched
-	}
-	if err := e.db.UpdateChangeoverStationTaskState(stationTask.ID, newState); err != nil {
-		log.Printf("switch_node: update station task state (%s) for task %d: %v", newState, stationTask.ID, err)
-	}
 }
 
 // SwitchOperatorStationToTarget switches every node assigned to a station

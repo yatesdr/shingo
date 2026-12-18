@@ -14,18 +14,24 @@ import (
 // refetches on it only when it draws that process (operator-state.js
 // eventConcerns), so an emit site that names none would refresh every station
 // on the Edge. The start broadcasts the changeover row, which carries
-// process_id; every other site goes through changeoverAction.
+// process_id; every other site goes through changeoverAction, the engine's
+// (EventChangeoverChanged, forwarded in sse.go) with its event's process.
 func TestChangeoverUpdate_NamesItsProcess(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile("handlers_operator_changeover.go")
-	testutil.MustNoErr(t, err, "read")
+	var src []byte
+	for _, f := range []string{"handlers_operator_changeover.go", "sse.go"} {
+		b, err := os.ReadFile(f)
+		testutil.MustNoErr(t, err, "read "+f)
+		src = append(src, b...)
+	}
 	sites := regexp.MustCompile(`SSEEvent\{Type: "changeover-update", Data: ([^}]*\))?([^}]*)\}`).FindAllStringSubmatch(string(src), -1)
-	if len(sites) < 9 { // the file's emit sites, all nine
+	if len(sites) < 7 { // the door's six emit sites and the engine's
 		t.Fatalf("found %d changeover-update emit sites; the pattern has stopped seeing them", len(sites))
 	}
+	named := regexp.MustCompile(`^changeoverAction\(("[a-z-]+", processID|p\.Action, p\.ProcessID)\)$`)
 	for _, s := range sites {
 		data := s[1] + s[2]
-		if data != "co" && !regexp.MustCompile(`^changeoverAction\("[a-z-]+", processID\)$`).MatchString(data) {
+		if data != "co" && !named.MatchString(data) {
 			t.Errorf("a changeover-update carries %q, which names no process", data)
 		}
 	}

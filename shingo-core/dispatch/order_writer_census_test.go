@@ -221,6 +221,7 @@ var issueWalk = map[string]issueEntry{
 	"dispatch/loader_window.go:Dispatcher.windowMove":                 {issueSite, []string{"d"}, "a window pull's move: the drain's, stage 2's and the surplus arm's"},
 	"engine/bin_move.go:Engine.CreateBinMove":                         {issueSite, []string{"e", "orchestration"}, "a bin move"},
 	"engine/carried_bin_recovery.go:Engine.issueAndDispatchRecovery":  {issueSite, []string{"e"}, "the carried-bin recovery's unit"},
+	"engine/set_down_return.go:Engine.issueSetDownReturn":             {issueSite, []string{"e"}, "the set-down bin's return"},
 	"dispatch/clear_home.go:Dispatcher.IssueClearTx":                  {issueSite, []string{"dispatcher"}, "the home clear: its parent and the partial's move"},
 	"dispatch/clear_home.go:Dispatcher.issueClearSpot":                {issueSite, []string{"d"}, "the home clear: the empty's move to the open spot"},
 	"dispatch/clear_home.go:Dispatcher.issueClearTrade":               {issueSite, []string{"d"}, "the home clear: the trade's two moves"},
@@ -244,6 +245,8 @@ var issueWalk = map[string]issueEntry{
 	"engine/carried_bin_recovery.go:Engine.RecoverCarriedBin":           {issueOpener, nil, "the Recover button on an anomaly"},
 	"engine/cancel_return.go:Engine.tryReturnCarriedBin": {issueOpener, nil, "THE CANCEL'S RETURN: an order cancelled while its robot " +
 		"carries a bin opens the recovery's door with nobody pressing it"},
+	"engine/set_down_return.go:Engine.returnSetDownBin": {issueOpener, nil, "THE SET-DOWN BIN'S RETURN: a cancelled or failed order's " +
+		"bin set down short is ordered home with nobody pressing it, at the order's end or by the stranded sweep"},
 	"engine/clear_home.go:Engine.issueClear":              {issueOpener, nil, "the home clear's door, in the station's transaction"},
 	"dispatch/clear_home.go:Dispatcher.ChooseClearLocked": {issueOpener, nil, "the home clear's choice at confirm: the spot arm"},
 	"dispatch/clear_home.go:Dispatcher.chooseClearTrade":  {issueOpener, nil, "the home clear's choice at confirm: the trade"},
@@ -463,6 +466,8 @@ func TestCensus_OrderReceivedAtBirth(t *testing.T) {
 		"home clear's trade":     {"", "the same"},
 		"loader drain":           {"", "a drain's move: Core-born, no Edge asked, as the bin move is; seen at dispatch"},
 		"the surplus arm":        {"", "the keeper moving its own resident: Core-born, no Edge asked; seen at dispatch"},
+
+		"the set-down bin's return": {"", "Core taking home a bin an ended order set down short: no Edge asked; seen at dispatch"},
 	}
 	sources := scanCoreSources(t)
 	for _, d := range testdb.IssueDoors {

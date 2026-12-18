@@ -1,4 +1,4 @@
--- The Edge's schema at v74: GENERATED, never edited by hand.
+-- The Edge's schema at v75: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -956,6 +956,34 @@ CREATE TABLE station_log_history_sent (
 		through INTEGER NOT NULL
 	);
 
+CREATE TABLE keeper_states (
+    -- One row per position and keeper (domain.Keeper: 'auto_reorder',
+    -- 'keep_staged'); a position with no row is running. Written by the hold
+    -- (store/processes.HoldKeeper), Core's word on who cancelled
+    -- (SettleCancelHold), the restarts and the idle rule's end, and deleted
+    -- with a retired or demoted position; every writer is named in the
+    -- engine's census (keeperRowDoors). Read with the runtime row and by the
+    -- keep-staged keeper.
+    process_node_id INTEGER NOT NULL REFERENCES process_nodes(id) ON DELETE CASCADE,
+    keeper          TEXT NOT NULL,
+    -- held: '' running, 'retry' (timed: domain.KeeperRetry), 'idle' (until
+    -- the line counts a part) or 'person' (until a person restarts it),
+    -- ranked in that order; a write never sets a kind below the one held.
+    held            TEXT NOT NULL DEFAULT '',
+    -- held_at, held_by, held_why: when (the engine's clock), who and why, in
+    -- the board's words; '' while running.
+    held_at         TEXT NOT NULL DEFAULT '',
+    held_by         TEXT NOT NULL DEFAULT '',
+    held_why        TEXT NOT NULL DEFAULT '',
+    -- held_order_id: the order whose end set the hold, which Core's word on
+    -- who cancelled it settles; NULL for a hold no single order set.
+    held_order_id   INTEGER,
+    -- restarted_at: a person's last restart of auto-reorder here, where the
+    -- idle rule's hour starts ('' when never, and on keep-staged rows).
+    restarted_at    TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (process_node_id, keeper)
+);
+
 CREATE TABLE process_node_runtime_states (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     process_node_id    INTEGER NOT NULL UNIQUE REFERENCES process_nodes(id) ON DELETE CASCADE,
@@ -1034,11 +1062,6 @@ CREATE TABLE process_node_runtime_states (
     staged_order_id    INTEGER REFERENCES orders(id) ON DELETE SET NULL,
     active_pull        INTEGER NOT NULL DEFAULT 1,
     updated_at         TEXT NOT NULL DEFAULT (datetime('now')),
-    -- keep_staged_resumed_at is when an operator last resumed this line's
-    -- keep-staged keeper from the board after a cancel paused it ('' = never).
-    -- Its own column because the claim's updated_at is the setup card's "flow
-    -- saved" date, and a resume is not a change to the flow.
-    keep_staged_resumed_at TEXT NOT NULL DEFAULT '',
     -- pending_uop_payload is the part of the ticks held in pending_uop_delta,
     -- written by the hold's own statement and cleared with it. The hold
     -- replays only onto a bound carrier of that part; a different part's
@@ -1056,20 +1079,6 @@ CREATE TABLE process_node_runtime_states (
     -- here or a person enters a count (a Core lifecycle message never clears
     -- it).
     hold_stopped INTEGER NOT NULL DEFAULT 0,
-    -- reorder_hold: the position's auto-reorder hold ('' none, 'paused',
-    -- 'off', 'person_off'), ranked in that order; the one write
-    -- (HoldReorder) never sets a kind below the one held. The demand sweep
-    -- does not ask while it holds (domain.AutoReorderHeld).
-    reorder_hold TEXT NOT NULL DEFAULT '',
-    -- reorder_hold_at: when the hold was set, the engine's clock ('' when
-    -- never). A pause ends ten minutes after it.
-    reorder_hold_at TEXT NOT NULL DEFAULT '',
-    -- reorder_hold_note: who or what set the hold, in the board's words.
-    reorder_hold_note TEXT NOT NULL DEFAULT '',
-    -- reorder_go_at: the position's last go, the engine's clock ('' when
-    -- never): a REQUEST, or Processes turning a claim's auto-reorder on. The
-    -- same statement clears a pause or an off (GoReorder).
-    reorder_go_at TEXT NOT NULL DEFAULT '',
     -- told_seq: the seat's told stamp, the highest placement stamp of any
     -- cart word this Edge has applied at the seat's node (processes
     -- writeTellSeats). NULL until the first stamped cart word. Not
@@ -1085,4 +1094,4 @@ INSERT INTO schema_migrations (version) VALUES
     (41), (42), (43), (44), (45), (46), (47), (48), (49), (50),
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
     (61), (62), (63), (64), (65), (66), (67), (68), (69), (70),
-    (71), (72), (73), (74);
+    (71), (72), (73), (74), (75);

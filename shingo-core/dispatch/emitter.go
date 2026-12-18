@@ -11,7 +11,9 @@ type Emitter interface {
 	// terminal emits below.
 	EmitOrderFailed(orderID int64, edgeUUID, stationID, errorCode, detail string, recovers *int64)
 	EmitOrderSkipped(orderID int64, edgeUUID, stationID, errorCode, detail string)
-	EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, recovers *int64)
+	// code and byPerson are who cancelled and why (CancelCause, read by
+	// cancelledByPerson), carried to the station on order.cancelled.
+	EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, code protocol.TermCode, byPerson bool, recovers *int64)
 	EmitOrderCompleted(orderID int64, edgeUUID, stationID string, recovers *int64)
 	// EmitOrderResumed announces Reshuffling → Pending — a compound finished and
 	// its complex parent is live again. Its subscriber runs the parent's one

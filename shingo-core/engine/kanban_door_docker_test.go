@@ -493,11 +493,11 @@ func TestKanbanDoor_ACancelledPushReturnsToTheShortSource(t *testing.T) {
 	bin, err := r.db.GetBin(r.push)
 	testutil.MustNoErr(t, err, "the cart")
 	carrier := &orders.Order{SourceIntent: dispatch.SourceIntentLocal, SourceNode: r.windows[1].Name, NamedBinID: &r.push}
-	if slot, why := r.eng.storeInto(r.k, bin, carrier); slot == nil || !r.inGroup(t, slot.Name, r.k) {
+	if slot, why := r.eng.dispatcher.StoreInto(r.k, bin, carrier); slot == nil || !r.inGroup(t, slot.Name, r.k) {
 		t.Errorf("the return took %+v (%s), want a slot of K", slot, why)
 	}
 	r.fullK(t)
-	slot, why := r.eng.storeInto(r.k, bin, carrier)
+	slot, why := r.eng.dispatcher.StoreInto(r.k, bin, carrier)
 	if slot == nil || !r.inGroup(t, slot.Name, r.z45) {
 		t.Errorf("the return took %+v (%s), want a position of %s", slot, why, r.z45.Name)
 	}
@@ -671,7 +671,7 @@ func TestKanbanDoor_ACancelledSwapsCartLands(t *testing.T) {
 	bin, err := r.db.GetBin(r.push)
 	testutil.MustNoErr(t, err, "the cart")
 	carrier := &orders.Order{OrderType: dispatch.OrderTypeComplex, Coordinated: true, SourceIntent: dispatch.SourceIntentLocal, SourceNode: "KC-P6-LF"}
-	if slot, why := r.eng.storeInto(r.k, bin, carrier); slot == nil || !r.inGroup(t, slot.Name, r.k) {
+	if slot, why := r.eng.dispatcher.StoreInto(r.k, bin, carrier); slot == nil || !r.inGroup(t, slot.Name, r.k) {
 		t.Errorf("the return took %+v (%s), want a slot of K", slot, why)
 	}
 }
@@ -690,7 +690,7 @@ func TestKanbanDoor_ACancelledCartIsAskedFromItsOwnLift(t *testing.T) {
 		SourceNode: "KC-ELSEWHERE",
 		StepsJSON:  `[{"action":"pickup","node":"` + r.windows[1].Name + `"},{"action":"dropoff","node":"KC-P6-LF"}]`,
 		Carts:      []domain.Cart{{BinID: bin.ID, PickStep: &pick, DropStep: &drop}}}
-	if slot, why := r.eng.storeInto(r.k, bin, carrier); slot == nil || !r.inGroup(t, slot.Name, r.k) {
+	if slot, why := r.eng.dispatcher.StoreInto(r.k, bin, carrier); slot == nil || !r.inGroup(t, slot.Name, r.k) {
 		t.Errorf("the return took %+v (%s), want a slot of K: asked from the cart's own lift", slot, why)
 	}
 }

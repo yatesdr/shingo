@@ -574,7 +574,7 @@ func TestVacatedSlot_P14_ReplacesFromTheRealHomeAfterAPark(t *testing.T) {
 	testutil.MustNoErr(t, db.DeleteBin(partial.ID), "the buffer partial leaves")
 	supplySteps := vsSupply(home.Name)
 	sj := mustJSON(t, supplySteps)
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(supply.ID, string(sj)), "supply now lifts the home")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, supply.ID, string(sj)), "supply now lifts the home")
 	supply = prReload(t, db, supply.ID)
 	ret = prReload(t, db, ret.ID)
 	steps2, _ := decodeSteps(ret.StepsJSON)

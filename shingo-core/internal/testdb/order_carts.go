@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"shingo/protocol/clock"
+
 	"shingocore/domain"
 	"shingocore/store"
 	"shingocore/store/orders"
@@ -155,4 +157,13 @@ func SeedCarts(t testing.TB, db *store.DB, orderID int64, claims map[int]int64) 
 	if err := db.ReplaceOrderBins(orderID, orders.CartRows(o, claims)); err != nil {
 		t.Fatalf("testdb.SeedCarts(order=%d): %v", orderID, err)
 	}
+}
+
+// SeedPlan writes stepsJSON as orderID's stored plan, and updated_at, behind
+// every door: a fixture's plan for a row a pin builds by hand. Core writes a
+// live order's plan only through the plan-change door (store.DB.ChangePlan),
+// guarded on the order as read; a fixture states the plan the pin starts from.
+func SeedPlan(db *store.DB, orderID int64, stepsJSON string) error {
+	_, err := db.Exec(`UPDATE orders SET steps_json=$2, updated_at=$3 WHERE id=$1`, orderID, stepsJSON, clock.Now().UTC())
+	return err
 }

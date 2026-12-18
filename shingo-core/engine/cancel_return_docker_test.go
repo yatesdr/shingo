@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"sync"
@@ -19,6 +20,8 @@ import (
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/payloads"
+	"shingocore/store/plantclaims"
 	"shingocore/store/reservations"
 
 	"shingo/protocol/eventbus"
@@ -634,8 +637,9 @@ func TestCancelReturn_OneAttemptPerEpisode(t *testing.T) {
 
 // ── 9. E15b: keyed on the episode ───────────────────────────────────────────
 
-// A FAILED carrier is not returned, and that decline is about that carrier. A
-// later cancelled order for the same bin is a new episode.
+// A carrier whose failure leaves its bin to a person (a cargo mismatch) is not
+// returned, and that decline is about that carrier. A later cancelled order
+// for the same bin is a new episode.
 func TestCancelReturn_TheRecordIsKeyedOnTheCarrier(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -644,7 +648,8 @@ func TestCancelReturn_TheRecordIsKeyedOnTheCarrier(t *testing.T) {
 	g, slot := storeGroupWithSlot(t, db, "CR9")
 	seedClaim(t, db, "PROC-CR9", "STY", "LINE-CR9", "CR9-P", g.Name, true)
 	bin, first := seedCancelledCarry(t, db, "AMR-CR9", "CR9-P", "LINE-CR9")
-	setCarrierTerminalRow(t, db, first, protocol.StatusFailed, string(protocol.TermGraceTimeout), "grace timeout", clock.Now().UTC())
+	setCarrierTerminalRow(t, db, first, protocol.StatusFailed, codeCargoLedgerMismatch, "cargo does not match the ledger",
+		clock.Now().UTC())
 	cacheRobot(eng, loadedDispatchable("AMR-CR9"))
 	eng.sweepCarriedBins()
 	assertNoRecoveryOrder(t, db, bin.ID)
@@ -798,8 +803,9 @@ func TestCancelReturn_TwoHostsMakeOneReturn(t *testing.T) {
 // ── 13 and 14. who is eligible ──────────────────────────────────────────────
 
 // Through the watch: every cancelled producer returns — an abandon and a fleet
-// stop alike — while a failed or skipped order keeps its bin on the deck, and a
-// cancel older than the window is not this deck's episode.
+// stop alike — and so does a failure, while a cargo mismatch's failure and a
+// skipped order keep the bin on the deck, and a cancel older than the window is
+// not this deck's episode.
 func TestCancelReturn_EligibilityThroughTheWatch(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -808,8 +814,10 @@ func TestCancelReturn_EligibilityThroughTheWatch(t *testing.T) {
 	// A slot for each case that returns, so one return never leaves the next
 	// with nowhere to go.
 	st := storNodeType(t, db)
-	testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: "CR13-S2", NodeTypeID: &st.ID, ParentID: &g.ID, Enabled: true}),
-		"a second slot")
+	for _, s := range []string{"CR13-S2", "CR13-S3"} {
+		testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: s, NodeTypeID: &st.ID, ParentID: &g.ID, Enabled: true}),
+			"another slot")
+	}
 	seedClaim(t, db, "PROC-CR13", "STY", "LINE-CR13", "CR13-P", g.Name, true)
 	now := clock.Now().UTC()
 
@@ -821,12 +829,17 @@ func TestCancelReturn_EligibilityThroughTheWatch(t *testing.T) {
 		at     time.Time
 		want   bool
 	}{
-		{"AMR-CR13-FAIL", protocol.StatusFailed, string(protocol.TermGraceTimeout), "grace timeout", now, false},
+		{"AMR-CR13-FAIL", protocol.StatusFailed, string(protocol.TermGraceTimeout), "grace timeout", now, true},
+		{"AMR-CR13-CARGO", protocol.StatusFailed, codeCargoLedgerMismatch, "cargo does not match the ledger", now, false},
 		{"AMR-CR13-SKIP", protocol.StatusSkipped, string(protocol.TermNotNeeded), "not needed", now, false},
 		{"AMR-CR13-ABAN", protocol.StatusCancelled, "", "abandoned: stuck in in_transit past 30m0s", now, true},
 		{"AMR-CR13-FLEET", protocol.StatusCancelled, "", "fleet order stopped", now, true},
 		{"AMR-CR13-OLD", protocol.StatusCancelled, string(protocol.TermOperatorCancelled), "cancelled by operator", now.Add(-3 * time.Hour), false},
+		{"AMR-CR13-FOLD", protocol.StatusFailed, string(protocol.TermGraceTimeout), "grace timeout", now.Add(-3 * time.Hour), false},
 	}
+	// A failure older than the window is held for a person, with the station
+	// told; an old cancel is not this deck's episode and is left alone.
+	heldWant := map[string]bool{"AMR-CR13-FOLD": true}
 	for _, c := range cases {
 		bin, carrier := seedCancelledCarry(t, db, c.robot, "CR13-P", "LINE-CR13")
 		setCarrierTerminalRow(t, db, carrier, c.status, c.code, c.detail, c.at)
@@ -834,6 +847,23 @@ func TestCancelReturn_EligibilityThroughTheWatch(t *testing.T) {
 		eng.sweepCarriedBins()
 		if got := len(onDeckOrders(t, db, bin.ID)) == 1; got != c.want {
 			t.Errorf("%s (%s, %q, %q): returned=%v, want %v", c.robot, c.status, c.code, c.detail, got, c.want)
+		}
+		if c.want {
+			continue
+		}
+		eng.sweepCarriedBins()
+		got, _ := binReturnNotices(t, db, carrier.EdgeUUID)
+		held := countBinActions(t, db, bin.ID, actionReturnHeld)
+		if want := heldWant[c.robot]; (held == 1 && len(got) == 1 && got[0].State == protocol.BinReturnHeld) != want ||
+			(!want && (held != 0 || len(got) != 0)) {
+			t.Errorf("%s (%s): %d hold rows and notices %+v after two sweeps, want held once=%v", c.robot, c.status,
+				held, got, want)
+		}
+		// The station's line names no place (the Edge's BinReturnLine): the
+		// reason says where the bin is, and the durations as a person reads them.
+		if want := fmt.Sprintf("on robot %s; order %d ended 3h 00m ago, outside the 2h 00m window", c.robot,
+			carrier.ID); heldWant[c.robot] && len(got) == 1 && got[0].Reason != want {
+			t.Errorf("%s: the held notice's reason is %q, want %q", c.robot, got[0].Reason, want)
 		}
 	}
 }
@@ -1035,8 +1065,9 @@ func TestCancelReturn_AKanbanAtLevelHolds(t *testing.T) {
 
 // Every place the declarations name, resolved to the concrete node the policy
 // would set a bin down on, is a node at which the finder's own predicate finds
-// that bin: BinSourceableSQL (via FindSourceBinFIFO) for a full, the empty
-// carrier predicate (FindEmptyCompatibleBin) for an empty. One fixture; the two
+// that bin: BinSourceableSQL (via FindSourceBinFIFO) for a full (a consume
+// claim's inbound source, a produce claim's outbound), the empty carrier
+// predicate (FindEmptyCompatibleBin) for an empty. One fixture; the two
 // halves — store/return_sources.go and the find SQL — pinned against each other.
 func TestReturnSources_LandWhereTheFinderLooks(t *testing.T) {
 	t.Parallel()
@@ -1047,19 +1078,21 @@ func TestReturnSources_LandWhereTheFinderLooks(t *testing.T) {
 	seedRoleClaim(t, db, "PROC-DG1", "DG-LINE", protocol.ClaimRoleConsume, "DG-P", grp.Name, "")
 	outGrp, _ := storeGroupWithSlot(t, db, "DG-OUT")
 	seedRoleClaim(t, db, "PROC-DG2", "DG-LINE2", protocol.ClaimRoleConsume, "DG-Q", "", outGrp.Name)
+	fgGrp, _ := storeGroupWithSlot(t, db, "DG-FG")
+	seedRoleClaim(t, db, "PROC-DG3", "DG-LINE3", protocol.ClaimRoleProduce, "DG-R", "", fgGrp.Name)
 
 	check := func(payload string, carrierNode string) {
 		t.Helper()
 		b, carrier := seedCancelledCarry(t, db, "AMR-DG-"+payload, payload, carrierNode)
-		srcs, err := eng.returnSources(b, carrier)
+		srcs, err := eng.dispatcher.HomeSources(b, carrier)
 		testutil.MustNoErr(t, err, "returnSources")
 		if len(srcs) == 0 {
 			t.Fatalf("no declared place for %q — the fixture declares one", payload)
 		}
 		for _, s := range srcs {
-			dest, why := eng.storeInto(s.node, b, nil)
+			dest, why := eng.dispatcher.StoreInto(s.Node, b, nil)
 			if dest == nil {
-				t.Fatalf("%s refused (%s) in a fixture with room", s.name, why)
+				t.Fatalf("%s refused (%s) in a fixture with room", s.Name, why)
 			}
 			// A carried full has units: counted to nothing it would be no stock
 			// (helpers.BinCarriesSourceableStockSQL), and no finder's.
@@ -1074,10 +1107,126 @@ func TestReturnSources_LandWhereTheFinderLooks(t *testing.T) {
 			}
 			if err != nil || found == nil || found.ID != b.ID {
 				t.Errorf("%s: the bin set down at %s (declared via %s) is not what the finder finds (got %v, %v) — "+
-					"return_sources.go names a place the find predicate excludes", payload, dest.Name, s.name, found, err)
+					"return_sources.go names a place the find predicate excludes", payload, dest.Name, s.Name, found, err)
 			}
 		}
 	}
 	check("DG-P", "DG-LINE")
 	check("", "DG-LINE2")
+	check("DG-R", "DG-LINE3")
+}
+
+// TestBinHome_EachRuleInItsOrder pins the one home chooser
+// (dispatch.Dispatcher.BinHome), one case per rule. In each case the rules
+// before it do not apply and a later rule would answer differently. The walk's
+// answer, where nothing earlier applies, is BH-SRC-S1: the line's consume claim
+// sources the part from BH-SRC-GRP. want "" is a refusal: the bin stays where it is.
+func TestBinHome_EachRuleInItsOrder(t *testing.T) {
+	t.Parallel()
+	type setup func(t *testing.T, db *store.DB, binID int64)
+	binSet := func(set string) setup {
+		return func(t *testing.T, db *store.DB, binID int64) {
+			_, err := db.DB.Exec(`UPDATE bins SET `+set+` WHERE id=$1`, binID)
+			testutil.MustNoErr(t, err, "the bin: "+set)
+		}
+	}
+	type claimAt struct {
+		node                           string
+		role                           protocol.ClaimRole
+		inbound, outbound, contain, ph string
+	}
+	cases := []struct {
+		name   string
+		claims []claimAt
+		lift   string // where the order first lifted the bin; "" for none
+		drop   string // where its plan set it down; "" keeps BH-LINE
+		proc   string // the order's process node; "" keeps BH-LINE
+		setup  setup
+		want   string
+	}{
+		{name: "0 on hold, to its line's containment", lift: "BH-LINE",
+			claims: []claimAt{{node: "BH-LINE", role: protocol.ClaimRoleConsume, inbound: "BH-SRC-GRP", contain: "BH-CONT"}},
+			setup:  binSet("quality_hold=true"),
+			want:   "BH-CONT"},
+		{name: "0 on hold with no route, on to its order's drop", lift: "BH-LINE", drop: "BH-DOCK",
+			setup: binSet("quality_hold=true"), want: "BH-DOCK"},
+		{name: "0 on hold with no route, stays", lift: "BH-LINE",
+			setup: binSet("quality_hold=true")},
+		{name: "1 set aside, back on its position", lift: "BH-LINE", want: "BH-LINE"},
+		{name: "2 a partial off a produce line, to its partial home", lift: "BH-PL", drop: "BH-DOCK", proc: "BH-PL",
+			claims: []claimAt{{node: "BH-PL", role: protocol.ClaimRoleProduce, outbound: "BH-OUT-GRP", ph: "BH-PH"}},
+			setup:  binSet("uop_remaining=4"),
+			want:   "BH-PH"},
+		{name: "3 fetched off a group's slot, back to the group", lift: "BH-FET-S1", want: "BH-FET-S1"},
+		{name: "3 fetched off a node, back to it", lift: "BH-SPOT", want: "BH-SPOT"},
+		{name: "3 the node it was fetched off taken, by what it is", lift: "BH-SPOT",
+			setup: func(t *testing.T, db *store.DB, _ int64) {
+				spot, err := db.GetNodeByDotName("BH-SPOT")
+				testutil.MustNoErr(t, err, "the spot")
+				binAt(t, db, spot, "BH-P")
+			},
+			want: "BH-SRC-S1"},
+		{name: "4 contained at its line, to containment", lift: "BH-LINE", drop: "BH-DOCK",
+			claims: []claimAt{{node: "BH-LINE", role: protocol.ClaimRoleConsume, inbound: "BH-SRC-GRP", contain: "BH-CONT"}},
+			setup: func(t *testing.T, db *store.DB, _ int64) {
+				testutil.MustNoErr(t, db.SetPayloadContainment("BH-P", "alert", "tester", true), "contain the part")
+			},
+			want: "BH-CONT"},
+		{name: "5 a finished full off a produce line, to its outbound", lift: "BH-PL", drop: "BH-DOCK", proc: "BH-PL",
+			claims: []claimAt{{node: "BH-PL", role: protocol.ClaimRoleProduce, outbound: "BH-OUT-GRP"}},
+			setup:  binSet("uop_remaining=10"),
+			want:   "BH-OUT-S1"},
+		{name: "5 a full of parts, to its line's inbound source", want: "BH-SRC-S1"},
+		{name: "6 a part no claim names, stays",
+			setup: binSet("payload_code='BH-NONE'")},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+			testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "BH-P", Description: "home part",
+				UOPCapacity: 10}), "payload")
+			for _, g := range []string{"BH-SRC", "BH-FET", "BH-OUT"} {
+				storeGroupWithSlot(t, db, g)
+			}
+			for _, n := range []string{"BH-LINE", "BH-PL", "BH-SPOT", "BH-CONT", "BH-PH", "BH-DOCK"} {
+				testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: n, Enabled: true}), "node "+n)
+			}
+			claims := c.claims
+			if claims == nil || claims[0].node != "BH-LINE" {
+				claims = append([]claimAt{{node: "BH-LINE", role: protocol.ClaimRoleConsume, inbound: "BH-SRC-GRP"}}, claims...)
+			}
+			for i, cl := range claims {
+				proc := fmt.Sprintf("PROC-BH%d", i)
+				testutil.MustNoErr(t, db.ReplacePlantClaims(proc,
+					[]plantclaims.StyleRow{{ProcessID: proc, StyleID: "STY", ConfigGen: 1, IsActive: true}},
+					[]plantclaims.ClaimRow{{ProcessID: proc, StyleID: "STY", CoreNodeName: cl.node, Role: cl.role,
+						SwapMode: protocol.SwapModeSimple, PayloadCode: "BH-P", InboundSource: cl.inbound,
+						OutboundDestination: cl.outbound, ContainmentDestination: cl.contain,
+						PartialDestination: cl.ph}}, 0), "claim at "+cl.node)
+			}
+			bin, carrier := seedCancelledCarry(t, db, "AMR-BH", "BH-P", "BH-LINE")
+			drop, proc := cmp.Or(c.drop, "BH-LINE"), cmp.Or(c.proc, "BH-LINE")
+			_, err := db.DB.Exec(`UPDATE orders SET source_node=$1, delivery_node=$2, process_node=$3 WHERE id=$4`,
+				c.lift, drop, proc, carrier.ID)
+			testutil.MustNoErr(t, err, "the order's trip")
+			if c.setup != nil {
+				c.setup(t, db, bin.ID)
+			}
+			bin, err = db.GetBin(bin.ID)
+			testutil.MustNoErr(t, err, "reload the bin")
+			carrier, err = db.GetOrder(carrier.ID)
+			testutil.MustNoErr(t, err, "reload the order")
+
+			dest, why, err := eng.dispatcher.BinHome(bin, carrier)
+			got := ""
+			if err == nil {
+				got = dest.Name
+			}
+			if got != c.want {
+				t.Errorf("home %q (%s; refusal: %v), want %q", got, why, err, c.want)
+			}
+		})
+	}
 }

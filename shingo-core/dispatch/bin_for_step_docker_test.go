@@ -20,7 +20,7 @@ func setSteps(t *testing.T, db *store.DB, o *orders.Order, steps []resolvedStep)
 	t.Helper()
 	b, err := json.Marshal(steps)
 	testutil.MustNoErr(t, err, "marshal steps")
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(o.ID, string(b)), "persist steps")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, o.ID, string(b)), "persist steps")
 	reloaded, err := db.GetOrder(o.ID)
 	testutil.MustNoErr(t, err, "reload order")
 	return reloaded

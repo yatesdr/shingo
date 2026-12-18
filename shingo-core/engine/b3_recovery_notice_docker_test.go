@@ -17,7 +17,7 @@ import (
 // Edge that models the node binds the bin when order.delivered names it. The
 // broadcast to station "" that used to serve this told every Edge; a recovery to
 // storage tells no one (B3 close-out, stop 5). The destination is main's one
-// chooser (chooseDeclared) since rebase 4; these pins drive it through a claim's
+// chooser (chooseHome) since rebase 4; these pins drive it through a claim's
 // declared source group.
 
 // recoveryDelivered drives a recovery order's delivery through the engine's
@@ -48,7 +48,7 @@ func recoveryDelivered(t *testing.T, eng *Engine, db *store.DB, orderID int64) m
 }
 
 // declaredChildFor is a recovery's destination as main's chooser finds it
-// (chooseDeclared): a node group a consume claim names as its line's inbound
+// (chooseHome): a node group a consume claim names as its line's inbound
 // source, with one free child, which is a storage slot (STOR) when stor is set
 // and a plain position otherwise. The cancelled order carrying the bin is the
 // claim's line's.

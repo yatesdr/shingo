@@ -111,7 +111,11 @@ html, body {
 
 body {
     display: grid;
-    /* header, the alerts (no height while there are none), the grid, footer */
+    /* header, the alerts (no height while there are none), the grid, footer;
+       one column no wider than the screen, so a full header gives way inside
+       it and never widens the page past the kiosk's edge
+       (PIN: TestChangeoverConfirmShots, by hand) */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--os-header-h) auto 1fr var(--os-footer-h);
     height: 100vh;
 }
@@ -150,11 +154,13 @@ body {
     text-overflow: ellipsis;
 }
 
+/* The right side gives way only through the stale sign, which wraps: the
+   buttons and the style chip keep their size. */
 .os-header-right {
     display: flex;
     align-items: center;
     gap: 10px;
-    flex-shrink: 0;
+    min-width: 0;
 }
 
 .os-health-badge {
@@ -167,7 +173,7 @@ body {
 .os-health-badge.offline { background: var(--os-orange); }
 .os-health-badge.stale { background: var(--status-faulted-ink); }
 /* The stale sign (operator-board-model.js staleSign): what the screen knows. */
-.os-stale-sign { font-size: 14px; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.os-stale-sign { font-size: 14px; font-weight: 600; color: var(--text-muted); min-width: 0; line-height: 1.2; }
 .os-stale-sign--offline { color: var(--status-failed-ink); }
 .os-stale-sign--stale { color: var(--status-faulted-ink); }
 
@@ -217,6 +223,7 @@ body {
     min-height: 42px;
     box-sizing: border-box;
     max-width: 320px;
+    flex-shrink: 0;
 }
 .os-header-style.changing {
     border-color: var(--os-orange);
@@ -260,6 +267,14 @@ body {
 .os-co-picker-subtitle {
     font-size: 13px; text-align: center; color: #a8b3c4; margin-bottom: 8px; line-height: 1.4;
 }
+/* CORE'S CONFIRM SENTENCE IS READ AT ARM'S LENGTH: START's and CANCEL's
+   confirm, where how many robots are in process and which has faulted is what
+   CONFIRM agrees to. 20 px in the text's own colour; the cancel's panel is
+   widened so the sentence wraps as a paragraph. The shots driver (coShotDriver)
+   holds it at 20 px or more, with the dialog's buttons on the screen. */
+.os-confirm-sentence { font-size: 20px; line-height: 1.4; color: var(--os-text); }
+.os-co-picker--confirm { width: 640px; }
+.os-co-picker--confirm .os-co-picker-title { font-size: 24px; }
 /* The number a CLEAR is about to discard. Amber rather than the subtitle grey
    because the clear does not refuse on the count and never should — an
    unloader clears full finished bins by design — so the only thing standing

@@ -231,7 +231,9 @@ func scanOrders(rows *sql.Rows) ([]Order, error) {
 		}
 		readWant(&o, want)
 		o.StagedAt = helpers.ScanTimePtr(stagedAt)
-		o.ReleaseSent = o.Status == protocol.StatusStaged && release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent)
+		o.SentHome = release.SentHomeIn(o.ReleaseFacts)
+		o.ReleaseSent = o.Status == protocol.StatusStaged &&
+			(o.SentHome || release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent))
 		o.ReleaseUnsettled = o.ReleaseSent && release.Unsettled(o.ReleaseIntent)
 		applyCancelIntent(&o)
 		o.LaneHeld = laneHeld == 1
@@ -283,7 +285,9 @@ func scanOrder(o *Order, scanner interface{ Scan(...any) error }) error {
 	}
 	readWant(o, want)
 	o.StagedAt = helpers.ScanTimePtr(stagedAt)
-	o.ReleaseSent = o.Status == protocol.StatusStaged && release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent)
+	o.SentHome = release.SentHomeIn(o.ReleaseFacts)
+	o.ReleaseSent = o.Status == protocol.StatusStaged &&
+		(o.SentHome || release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent))
 	o.ReleaseUnsettled = o.ReleaseSent && release.Unsettled(o.ReleaseIntent)
 	applyCancelIntent(o)
 	o.LaneHeld = laneHeld == 1
@@ -536,6 +540,17 @@ func UpdateStepsJSON(db Execer, id int64, stepsJSON string) error {
 func UpdateStepsAndFacts(db Execer, id int64, stepsJSON, factsJSON string) error {
 	_, err := db.Exec(`UPDATE orders SET steps_json=?, release_facts=?, updated_at=datetime('now') WHERE id=?`,
 		stepsJSON, factsJSON, id)
+	return err
+}
+
+// MarkSentHome records on a live order's release facts that Core's changeover
+// act sent it home (release.Facts.SentHome), in one statement, a row with no
+// facts (NULL or empty) included. Its one writer is the act's answer
+// (engine.applyChangeoverAct); the keeper hold reads it (orders holdKeeperAt).
+func MarkSentHome(db Execer, uuid string) error {
+	_, err := db.Exec(`UPDATE orders SET release_facts = json_set(CASE WHEN COALESCE(release_facts, '') = '' THEN '{}'
+		ELSE release_facts END, '$.sent_home', json('true')), updated_at = datetime('now')
+		WHERE uuid = ? AND status NOT IN ('confirmed', 'cancelled', 'failed')`, uuid)
 	return err
 }
 

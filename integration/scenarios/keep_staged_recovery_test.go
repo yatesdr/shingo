@@ -14,7 +14,9 @@ package scenarios
 
 import (
 	"cmp"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -1395,6 +1397,10 @@ type ksrMoment struct {
 	buriedB bool
 	// claimC: a claim names the dig's blocker's part (see ksrOpts).
 	claimC bool
+	// mirror: Core's mirror holds the cell's claims (see ksrOpts), which is
+	// where Core reads the home of a bin a cancelled order set down short
+	// (dispatch.Dispatcher.BinHome).
+	mirror bool
 	// singleRobot: the moment exists only in the single-robot changeover leg.
 	singleRobot bool
 	// staging: the moment exists only in the two staging modes (ksrStaging),
@@ -1503,8 +1509,8 @@ var ksrMoments = []ksrMoment{
 			}
 			return true
 		})
-	}},
-	{name: "g", what: "with the line's bin parked on outbound staging", singleRobot: true, lineEmpty: true,
+	}, afterCancel: ksrSentHomeArrive},
+	{name: "g", what: "with the line's bin parked on outbound staging", singleRobot: true, lineEmpty: true, mirror: true,
 		at: ksrParkedMoment},
 	{name: "h", what: "before A's spare has left the spot, then the line's bin taken off by hand", lineEmpty: true,
 		at: func(c *ksrCell, co ksrCO) {
@@ -1769,6 +1775,21 @@ func ksrDigMomentOf(c *ksrCell, co ksrCO, laneHeld bool) {
 	}
 }
 
+// ksrSentHomeArrive runs to the end each robot the cancel's act at Core sent
+// home from its wait (dispatch.RedirectedHome): its new rest is appended to
+// the job it waits in, which the fleet then runs, as the robot would.
+func ksrSentHomeArrive(c *ksrCell) {
+	c.t.Helper()
+	c.quiet()
+	active, err := c.core.eng.DB().ListActiveOrders()
+	mustNil(c.t, err, "core active orders")
+	for _, o := range active {
+		if o.OrderType == protocol.OrderTypeComplex && o.VendorOrderID != "" && dispatch.RedirectedHome(o) {
+			c.drive(o, "RUNNING", "FINISHED")
+		}
+	}
+}
+
 // ── the end state ───────────────────────────────────────────────────────────
 
 func (c *ksrCell) assertRecovered() {
@@ -1798,7 +1819,9 @@ func (c *ksrCell) assertRecovered() {
 	active, err := coreDB.ListActiveOrders()
 	mustNil(c.t, err, "core active")
 	for _, o := range active {
-		if o.PayloadCode == ksrPartB {
+		// A return of B that set its bin down is done (the delivered-order
+		// auto-confirm, below).
+		if o.PayloadCode == ksrPartB && !(o.RecoversOrderID != nil && o.Status == protocol.StatusDelivered) {
 			c.t.Errorf("Core order %d (%s %s->%s) for B is still %s (cause %q: %s)", o.ID, o.OrderType,
 				o.SourceNode, o.DeliveryNode, o.Status, o.QueueCause, o.QueueReason)
 		}
@@ -1937,7 +1960,7 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 				t.Parallel()
 				started := time.Now()
 				defer func() { t.Logf("case %s ran %s", m.name, time.Since(started).Round(time.Second)) }()
-				c := newKsrCell(t, ksrOpts{role: cl.role, mode: cl.mode, buriedB: m.buriedB, claimC: m.claimC})
+				c := newKsrCell(t, ksrOpts{role: cl.role, mode: cl.mode, buriedB: m.buriedB, claimC: m.claimC, mirror: m.mirror})
 				// The cell's rows are logged when the leaf fails, and only then: a
 				// passing leaf's log is dropped (go test without -v), so a dump on
 				// the green path is reads nobody sees. reached names the last
@@ -1951,7 +1974,7 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 				co := c.startChangeover()
 				m.at(c, co)
 				reached = "at the cancel: " + m.what
-				mustNil(t, c.edge.Engine.CancelProcessChangeover(c.processID), "cancel")
+				mustNil(t, c.cancel(), "cancel")
 				if m.buriedB {
 					c.caseEStore()
 				}
@@ -2085,6 +2108,24 @@ func (c *ksrCell) assertNoTerminalReservations(when string) {
 	if c.laneB != nil && c.core.eng.Dispatcher().LaneLock().IsLocked(c.laneB.ID) {
 		c.t.Errorf("%s: B's lane is still held", when)
 	}
+}
+
+// cancel is the operator's CANCEL, confirmed, while the Bus carries the act
+// to Core and its answer back: the changeover is cancelled on that answer.
+// An answer later than the tap's wait (a loaded gate) is the door's pending
+// notice, not a refusal: the late answer cancels (applyChangeoverAct), so the
+// cell waits for it.
+func (c *ksrCell) cancel() error {
+	err := c.bus.Asking(func() error { return c.edge.Engine.CancelProcessChangeover(c.processID) })
+	if !errors.Is(err, edgeengine.ErrCancelAwaitsCore) {
+		return err
+	}
+	c.t.Logf("cancel: Core answered after the tap's wait; waiting for the late answer")
+	c.eventually("Core's late answer cancels the changeover", func() bool {
+		_, err := c.edge.DB.GetActiveProcessChangeover(c.processID)
+		return errors.Is(err, sql.ErrNoRows) // none open
+	})
+	return nil
 }
 
 // caseEStore follows the cancel while B's refill is a dig whose first leg is

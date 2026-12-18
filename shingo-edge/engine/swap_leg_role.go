@@ -188,12 +188,12 @@ const (
 
 // nodeStateAt reads what stands on each of a process's nodes, by core node
 // name: the seat, the carrier's part and the counter's drain answer, all from
-// the node's one runtime row. It is the one reader behind the changeover
-// planner's passes (the reuse shortcut's drain, ApplyNodeState, the old
-// carrier's aim) and the start gate's read (binAt): the process and its
-// nodes are read once, and each node's row at most once, however many passes
-// ask. A node the process does not own answers the zero NodeState: seat
-// unknown, part unknown, drain unknown.
+// the node's one runtime row, and the bin's type from Core's record. It is the
+// one reader behind the changeover planner's passes (the carrier rule, the
+// reuse shortcut's drain, ApplyNodeState, the old carrier's aim) and the start
+// gate's read (binAt): the process and its nodes are read once, and each
+// node's row at most once, however many passes ask. A node the process does
+// not own answers the zero NodeState: seat, part, drain and type unknown.
 func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 	process, _ := e.db.GetProcess(processID)
 	wired := counterWired(process)
@@ -203,12 +203,13 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 	}
 	read := map[string]NodeState{}
 	var record map[string]binAnswer // Core's bins record of the process's nodes, read once on first ask
+	var types map[string]string     // the bin type that record names at each node it reads a bin on
 	return func(coreNode string) NodeState {
 		if st, ok := read[coreNode]; ok {
 			return st
 		}
 		if record == nil {
-			record = e.processRecord(nodes)
+			record, types = e.processRecord(nodes)
 		}
 		var st NodeState
 		if node := findNodeByCoreName(nodes, coreNode); node != nil {
@@ -217,6 +218,9 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 			rt, err := e.db.GetProcessNodeRuntime(node.ID)
 			if err == nil || errors.Is(err, sql.ErrNoRows) {
 				st = nodeStateOf(rt, wired, record, coreNode, clock.Now())
+			}
+			if st.answer() == binThere {
+				st.BinType = types[coreNode]
 			}
 		}
 		read[coreNode] = st
@@ -249,9 +253,10 @@ func nodeStateOf(rt *processes.RuntimeState, wired bool, record map[string]binAn
 // one cell's (claimOccupancy, recordKnownNodesOnly): one read of the Edge's
 // in-memory copy (binsForDecision), no query and no round trip; a name the
 // copy holds no row for, a copy that may not be decided from, and a name
-// Core's node list does not know each cannot answer (coreRecordAt).
-func (e *Engine) processRecord(nodes []processes.Node) map[string]binAnswer {
-	rec := map[string]binAnswer{}
+// Core's node list does not know each cannot answer (coreRecordAt). With it,
+// the bin type the same rows name at each node they read a bin on.
+func (e *Engine) processRecord(nodes []processes.Node) (map[string]binAnswer, map[string]string) {
+	rec, types := map[string]binAnswer{}, map[string]string{}
 	names := make([]string, 0, len(nodes))
 	for i := range nodes {
 		names = append(names, nodes[i].CoreNodeName)
@@ -259,12 +264,15 @@ func (e *Engine) processRecord(nodes []processes.Node) map[string]binAnswer {
 	}
 	rows, err := e.binsForDecision(names...)
 	if err != nil {
-		return rec
+		return rec, types
 	}
 	for _, n := range names {
 		rec[n], _ = coreRecordAt(rows, n)
+		if rec[n] == binThere {
+			types[n] = rows[n].BinTypeCode
+		}
 	}
-	return e.recordKnownNodesOnly(rec, "the changeover's nodes")
+	return e.recordKnownNodesOnly(rec, "the changeover's nodes"), types
 }
 
 // binAt is nodeStateAt's one answer to "is there a bin on this node"

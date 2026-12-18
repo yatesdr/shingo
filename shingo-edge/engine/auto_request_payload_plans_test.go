@@ -110,6 +110,12 @@ func autoRequestPlans(t *testing.T, mode protocol.SwapMode, role protocol.ClaimR
 
 	eng := testEngine(t, db)
 	coreNeverAnswers(t, eng)
+	if mode == protocol.SwapModeSequential {
+		// The parts ride different carriers, so the parked side's empty is not
+		// one the target rides and is swapped (sequentialParkedSideReuses).
+		eng.SetPayloadBinTypes([]protocol.PayloadBinTypeInfo{
+			{PayloadCode: "PART-OLD", BinTypeCode: "ARP-CART-OLD"}, {PayloadCode: "PART-NEW", BinTypeCode: "ARP-CART-NEW"}})
+	}
 	preview := func(style int64) *FlowPreview {
 		p, err := eng.PreviewFlow(context.Background(), pid, FlowPreviewRequest{ToStyleID: style, Cells: cellsOf(t, db, style), Steps: true})
 		var none *FlowNoOrdersError

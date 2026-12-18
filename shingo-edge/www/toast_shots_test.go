@@ -4,14 +4,20 @@ package www
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"html"
+	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -260,6 +266,131 @@ const tileShotDriver = shotStream + `(function () {
 })();
 `
 
+// TestStationKeeperHoldShots photographs, at the kiosk's 1280x800, the tile of
+// a position whose auto-reorder a person's cancel holds, and the restart its
+// chip offers. The line's switch is allowed on the board, so the header
+// carries it beside CHANGEOVER.
+//
+//	station-keeper-held-1280.png     the chip, "... - TAP TO RESTART"
+//	station-keeper-restart-1280.png  the chip tapped: the restart's confirm
+//	station-keeper-line-off-1280.png the line switched off: the person's
+//	                                 hold still shows, the switch reads OFF
+//
+// The page is TestStationToastShots's, stream included. Run:
+//
+//	cd shingo-edge && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
+//	    -run '^TestStationKeeperHoldShots$' -v ./www/
+func TestStationKeeperHoldShots(t *testing.T) {
+	t.Parallel()
+	out := os.Getenv("TOAST_SHOTS_OUT")
+	if out == "" {
+		t.Skip("TOAST_SHOTS_OUT not set")
+	}
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", out, err)
+	}
+
+	db := testdb.Open(t)
+	seeded := testdb.SeedPlant(t, db, scenefixtures.A(), "Press A1")
+	var station int64
+	for _, id := range seeded.Stations {
+		if station == 0 || id < station {
+			station = id
+		}
+	}
+	nodes, err := db.ListProcessNodesByStation(station)
+	if err != nil || len(nodes) == 0 {
+		t.Fatalf("the station's positions: %v (%d)", err, len(nodes))
+	}
+	pos := nodes[0]
+	if _, err := db.DB.Exec(`UPDATE style_node_claims SET auto_reorder = 1, reorder_point = 6 WHERE core_node_name = ?`,
+		pos.CoreNodeName); err != nil {
+		t.Fatalf("the position asks by itself at 6: %v", err)
+	}
+	testutil.MustNoErr(t, processes.SetAutoReorderSwitchHMI(db.DB, pos.ProcessID, true), "the line's switch on the board")
+	_, err = db.EnsureProcessNodeRuntime(pos.ID)
+	testutil.MustNoErr(t, err, "the position's runtime row")
+	if held, err := processes.HoldKeeper(db.DB, pos.ID, processes.KeeperHoldRow{Keeper: domain.KeeperAutoReorder,
+		Held: domain.HoldPerson, At: time.Now(), By: "SYN-OPERATOR", Why: "cancelled order 21"}); err != nil || !held {
+		t.Fatalf("a person's hold at %s: held %v, %v", pos.CoreNodeName, held, err)
+	}
+	cfg := config.Defaults()
+	cfg.StationUID = "shots.keeper"
+	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, LogFunc: t.Logf})
+	eng.SetPayloadBinTypes(nil)
+	eng.Start()
+	t.Cleanup(eng.Stop)
+
+	router := shotsRouter(t, eng)
+	srv := shotsServer(t, router, func(mux *http.ServeMux) {
+		mux.HandleFunc("/__shots/keeper-driver.js", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			_, _ = w.Write([]byte(keeperShotDriver))
+		})
+		mux.HandleFunc("/operator/station/", func(w http.ResponseWriter, r *http.Request) {
+			plain := r.Clone(r.Context())
+			plain.Header.Del("Accept-Encoding")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, plain)
+			page := strings.Replace(rec.Body.String(), "</body>", `<script src="/__shots/keeper-driver.js"></script></body>`, 1)
+			for k, v := range rec.Header() {
+				if k != "Content-Length" && k != "Etag" {
+					w.Header()[k] = v
+				}
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write([]byte(page))
+		})
+	})
+
+	for _, s := range []struct{ shot, file, want string }{
+		{"held", "station-keeper-held-1280.png", "STOPPED - TAP TO RESTART"},
+		{"tap", "station-keeper-restart-1280.png", "RESTART AUTO-REORDER ON " + pos.Name + "?"},
+		{"off", "station-keeper-line-off-1280.png", "LINE AUTO-REORDER: OFF"},
+	} {
+		if s.shot == "off" {
+			testutil.MustNoErr(t, eng.FlipAutoReorder(pos.ProcessID, false, "SYN-OPERATOR", "station"), "the line off")
+		}
+		u := fmt.Sprintf("%s/operator/station/%d?shot=%s", srv.URL, station, s.shot)
+		target := filepath.Join(out, s.file)
+		_ = os.Remove(target)
+		shotChrome(t, chrome, out, u, "--screenshot="+target)
+		info, err := os.Stat(target)
+		if err != nil || info.Size() < 10_000 {
+			t.Fatalf("%s missing or blank: %v", target, err)
+		}
+		dom := shotChrome(t, chrome, out, u, "--dump-dom")
+		if !strings.Contains(dom, `data-shot-done="`+s.shot+`"`) {
+			t.Errorf("%s: the driver did not finish (no data-shot-done)", s.shot)
+		}
+		if !strings.Contains(dom, s.want) {
+			t.Errorf("%s: the glass does not say %q", s.shot, s.want)
+		}
+		t.Logf("wrote %s (%d bytes)", target, info.Size())
+	}
+}
+
+// keeperShotDriver is TestStationKeeperHoldShots's: the stand-in stream, then,
+// once the board has drawn, the held chip tapped for the "tap" shot, and the
+// page marked done.
+const keeperShotDriver = shotStream + `(function () {
+  var shot = new URLSearchParams(location.search).get('shot');
+  setTimeout(function () {
+    if (shot === 'tap') {
+      var chips = document.querySelectorAll('.os-node-alarm');
+      for (var i = 0; i < chips.length; i++) {
+        if (chips[i].textContent.indexOf('TAP TO RESTART') >= 0) { chips[i].click(); break; }
+      }
+    }
+    setTimeout(function () { document.body.setAttribute('data-shot-done', shot); }, 500);
+  }, 1500);
+})();
+`
+
 // TestOrdersCancelShots photographs the Edge's Orders page at 1280x800 with
 // two orders to synthetic lines, one on its way and one delivered: what each
 // row offers, then the first row's cancel dialog and its answer. The page and
@@ -398,8 +529,9 @@ func TestOrdersCancelShots(t *testing.T) {
 //	                                       its refusal): the tap's answer and
 //	                                       the row with Core's sentence
 //	edge-cancel-changeover-<tag>-1280.png  the page after a changeover's CANCEL
-//	                                       (the station's route), Core
-//	                                       unreachable: what its leg reads
+//	                                       (the station's route), Core's act
+//	                                       naming none of its orders
+//	                                       (nothingComing): what its leg reads
 //
 // Synthetic names only. Run:
 //
@@ -573,7 +705,9 @@ func TestCancelAskShots(t *testing.T) {
 		shoot("refused", "edge-cancel-refused-"+tag+"-1280.png")
 	}
 
-	// The changeover, started and then cancelled at the station's route.
+	// The changeover, started and then cancelled at the station's route; Core
+	// answers both asks naming nothing coming.
+	shotsCore(t, eng, nothingComing(t))
 	if _, err := eng.StartProcessChangeover(coProc, styles[1], "shots", ""); err != nil {
 		t.Fatalf("START: %v", err)
 	}
@@ -651,10 +785,12 @@ func rowActions(dom string) string {
 // shotStream is the stand-in event stream a driver puts in a page before its
 // modules run: it says connected once and then nothing. An open EventSource
 // keeps headless Chrome's virtual time from ever running out, and a closed one
-// puts the lost-connection banner up. It holds no %: the drivers it starts are
-// format strings.
+// puts the lost-connection banner up. Each stream opened is kept on
+// window.__shotStreams, for a driver to emit the events Core's updates would.
+// It holds no %: the drivers it starts are format strings.
 const shotStream = `(function () {
   function Stream(url) { this.url = url; this.l = {}; var s = this;
+    (window.__shotStreams = window.__shotStreams || []).push(s);
     setTimeout(function () { s.emit('connected', { build: '' }); }, 50); }
   Stream.prototype.addEventListener = function (t, fn) { (this.l[t] = this.l[t] || []).push(fn); };
   Stream.prototype.removeEventListener = function () {};
@@ -696,12 +832,14 @@ const ordersShotDriver = shotStream + `(function () {
 `
 
 // shotChrome runs headless Chrome at the kiosk's size on u and returns its
-// stdout (the DOM, for --dump-dom).
+// stdout (the DOM, for --dump-dom). It is incognito: a browser extension a
+// machine's policy installs can hold virtual time open, and the run then
+// never ends.
 func shotChrome(t *testing.T, chrome, dir, u string, flags ...string) string {
 	t.Helper()
 	args := append([]string{
-		"--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check",
-		"--user-data-dir=" + t.TempDir(), "--window-size=1280,800",
+		"--headless=new", "--incognito", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+		"--no-default-browser-check", "--user-data-dir=" + t.TempDir(), "--window-size=1280,800",
 		"--blink-settings=preferredColorScheme=0", "--virtual-time-budget=6000",
 	}, flags...)
 	cmd := exec.Command(chrome, append(args, u)...)
@@ -975,17 +1113,15 @@ const loaderShotDriver = shotStream + `(function () {
 //
 //	j2-<tag>-changeover-rows-1280.png    the desktop Changeover page: a
 //	                                     2-Robot Swap row whose legs are out,
-//	                                     a tool-change row, and a drop START
-//	                                     could not plan (no outbound
-//	                                     destination), in error
+//	                                     a tool-change row, and a drop
 //	j2-<tag>-toolchange-card-1280.png    the station's card of the tool-change
 //	                                     position
 //
-// <tag> is CO_SHOTS_TAG ("shot" when unset). The claims (the store's upsert),
-// the changeover (START's planner and applier) and both pages with their
-// templates and modules are the real Edge's. No Core answers, so START's legs
-// stay as the outbox holds them. Both pages get shotStream with animations and
-// transitions held still; changeoverShotDriver opens the station's card. Run:
+// <tag> is CO_SHOTS_TAG ("shot" when unset). The claims, the changeover and
+// both pages are the real Edge's; Core answers START's asks naming nothing
+// coming (nothingComing) and nothing else, so START's legs stay in the outbox.
+// No row is in error: START refuses a position it cannot plan
+// (Engine.refuseUnplannable). changeoverShotDriver opens the card. Run:
 //
 //	cd shingo-edge && TOAST_SHOTS_OUT=<dir> CO_SHOTS_TAG=before go test -tags shots -count=1 \
 //	    -run '^TestChangeoverButtonsShots$' -v ./www/
@@ -1014,6 +1150,7 @@ func TestChangeoverButtonsShots(t *testing.T) {
 	eng.SetPayloadBinTypes(nil)
 	eng.Start()
 	t.Cleanup(eng.Stop)
+	shotsCore(t, eng, nothingComing(t))
 
 	proc, err := db.CreateProcess("SYN-CO-LINE", "a line changing over", "", "", false)
 	testutil.MustNoErr(t, err, "the process")
@@ -1052,12 +1189,7 @@ func TestChangeoverButtonsShots(t *testing.T) {
 	claim(to, swap, "SYN-PART-B1", nil)
 	claim(from, tool, "SYN-PART-A2", &marked)
 	claim(to, tool, "SYN-PART-B2", nil)
-	// The drop's row lost its outbound destination after it was saved (the save
-	// refuses a blank one today): START cannot plan where its cart goes.
-	if _, err := db.DB.Exec(`UPDATE style_node_claims SET outbound_destination='' WHERE id=?`,
-		claim(from, drop, "SYN-PART-A3", nil)); err != nil {
-		t.Fatalf("the drop's blank outbound destination: %v", err)
-	}
+	claim(from, drop, "SYN-PART-A3", nil)
 	if _, err := eng.StartProcessChangeover(proc, to, "shots", ""); err != nil {
 		t.Fatalf("START: %v", err)
 	}
@@ -1150,6 +1282,7 @@ func TestCutoverRefusalShots(t *testing.T) {
 	eng.SetPayloadBinTypes(nil)
 	eng.Start()
 	t.Cleanup(eng.Stop)
+	shotsCore(t, eng, nothingComing(t))
 
 	proc, err := db.CreateProcess("SYN-CUT-LINE", "a line changing over", "", "", false)
 	testutil.MustNoErr(t, err, "the process")
@@ -1294,5 +1427,599 @@ const changeoverShotDriver = shotStream + `(function () {
     modal.openModal(node);
     setTimeout(done, 800);
   }, 2500);
+})();
+`
+
+// TestChangeoverConfirmShots photographs what a changeover's START and CANCEL
+// ask of a person, and what the station and the Changeover page show while
+// Core acts: the station at the kiosk's 1280x800, the Changeover page at a
+// desktop's 1440x900, each file named in the table below. The lines are
+// synthetic; the pages, templates, modules and engine are the real Edge's;
+// Core is shotsCore, answering each line's asks as its coPlay says. Each
+// picture is one Chrome run: coShotDriver taps, then posts the text on the
+// glass to /__shots/seen, which the table's want and never are read against.
+// Run:
+//
+//	cd shingo-edge && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
+//	    -run '^TestChangeoverConfirmShots$' -v ./www/
+func TestChangeoverConfirmShots(t *testing.T) {
+	t.Parallel()
+	out := os.Getenv("TOAST_SHOTS_OUT")
+	if out == "" {
+		t.Skip("TOAST_SHOTS_OUT not set")
+	}
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", out, err)
+	}
+	db := testdb.Open(t)
+	cfg := config.Defaults()
+	cfg.StationUID = "shots.confirm"
+	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, LogFunc: t.Logf})
+	eng.SetPayloadBinTypes(nil)
+	eng.Start()
+	t.Cleanup(eng.Stop)
+
+	// coPlay is how Core answers one line's asks: the orders its look names
+	// for START and for CANCEL, and each act's answer: "" leaves it out, "ok"
+	// does it (ending nothing, sending actOrders home), any other words refuse
+	// it with that sentence.
+	type coPlay struct {
+		look, cancelLook []protocol.ChangeoverOrder
+		act, cancelAct   string
+		actOrders        []protocol.ChangeoverOrder
+	}
+	var mu sync.Mutex
+	plays := map[string]*coPlay{}
+	play := func(process string, set func(p *coPlay)) {
+		mu.Lock()
+		defer mu.Unlock()
+		if plays[process] == nil {
+			plays[process] = &coPlay{}
+		}
+		set(plays[process])
+	}
+	shotsCore(t, eng, func(kind string, ask protocol.ChangeoverAsk) *protocol.EdgeAnswer {
+		mu.Lock()
+		var p coPlay
+		if plays[ask.Process] != nil {
+			p = *plays[ask.Process]
+		}
+		mu.Unlock()
+		got := protocol.ChangeoverOrders{Process: ask.Process, Changeover: ask.Changeover, OnlyOrigin: ask.OnlyOrigin}
+		act := p.act
+		if ask.OnlyOrigin {
+			act = p.cancelAct
+		}
+		switch {
+		case kind == protocol.AskChangeoverLook && ask.OnlyOrigin:
+			got.Orders = p.cancelLook
+		case kind == protocol.AskChangeoverLook:
+			got.Orders = p.look
+		case act == "":
+			return nil
+		case act == "ok":
+			got.Orders = p.actOrders
+		default:
+			return &protocol.EdgeAnswer{Kind: kind, Status: protocol.AnswerRefused, Sentence: act}
+		}
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Errorf("encode Core's answer: %v", err)
+			return nil
+		}
+		return &protocol.EdgeAnswer{Kind: kind, Status: protocol.AnswerOK, Body: raw}
+	})
+
+	// A line: its process, stations and positions, styles A (running) and B,
+	// a two-robot swap claim on each, and a staged order with its robot at
+	// each position that names one.
+	type coPos struct {
+		node, from, to string
+		station        int
+		robot          string
+	}
+	type coLine struct {
+		name     string
+		proc, to int64
+		stations []int64
+		nodes    map[string]int64
+		uuids    map[string]string // a robot's order
+	}
+	seq := 0
+	seedLine := func(name string, stationCount int, positions ...coPos) *coLine {
+		t.Helper()
+		l := &coLine{name: name, nodes: map[string]int64{}, uuids: map[string]string{}}
+		var err error
+		l.proc, err = db.CreateProcess(name, "a line changing over", "", "", false)
+		testutil.MustNoErr(t, err, name)
+		for i := 1; i <= stationCount; i++ {
+			st, err := db.CreateOperatorStation(stations.Input{ProcessID: l.proc, Code: fmt.Sprintf("%s-ST%d", name, i),
+				Name: fmt.Sprintf("%s Station %d", name, i), Sequence: i, Enabled: true})
+			testutil.MustNoErr(t, err, name+"'s station")
+			l.stations = append(l.stations, st)
+		}
+		from, err := db.CreateStyle(name+"-A", "running", l.proc)
+		testutil.MustNoErr(t, err, name+"'s style A")
+		l.to, err = db.CreateStyle(name+"-B", "next", l.proc)
+		testutil.MustNoErr(t, err, name+"'s style B")
+		testutil.MustNoErr(t, db.SetActiveStyle(l.proc, &from), name+" runs A")
+		for i, p := range positions {
+			id, err := db.CreateProcessNode(processes.NodeInput{ProcessID: l.proc, CoreNodeName: p.node, Code: p.node,
+				Name: p.node, Sequence: i + 1, Enabled: true, OperatorStationID: &l.stations[p.station]})
+			testutil.MustNoErr(t, err, p.node)
+			l.nodes[p.node] = id
+			for _, c := range []struct {
+				style int64
+				part  string
+			}{{from, p.from}, {l.to, p.to}} {
+				if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, domain.NodeClaimInput{StyleID: c.style,
+					CoreNodeName: p.node, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+					PayloadCode: c.part, UOPCapacity: 40, InboundSource: "SYN-SRC", InboundStaging: p.node + "-STG",
+					OutboundDestination: "SYN-OUT"}); err != nil {
+					t.Fatalf("claim %s on style %d: %v", p.node, c.style, err)
+				}
+			}
+			if p.robot == "" {
+				continue
+			}
+			seq++
+			uuid := fmt.Sprintf("5a1f0c2e-0000-4000-8000-%012d", 100+seq)
+			oid, err := db.CreateOrder(uuid, orders.TypeRetrieve, &id, false, 1, p.node, "", "SYN-MARKET",
+				protocol.Height{}, false, p.from, "", "")
+			testutil.MustNoErr(t, err, p.node+"'s order")
+			if _, err := db.DB.Exec(`UPDATE orders SET status = ?, core_version = 1, robot_id = ? WHERE id = ?`,
+				string(protocol.StatusStaged), p.robot, oid); err != nil {
+				t.Fatalf("%s's order staged with %s: %v", p.node, p.robot, err)
+			}
+			l.uuids[p.robot] = uuid
+		}
+		return l
+	}
+	home := func(l *coLine, robot, node, verdict string) protocol.ChangeoverOrder {
+		uuid := l.uuids[robot]
+		if uuid == "" {
+			uuid = "5a1f0c2e-0000-4000-8000-0000000000ff" // a leg of the changeover's own
+		}
+		return protocol.ChangeoverOrder{OrderUUID: uuid, Node: node, Robot: robot, Verdict: verdict}
+	}
+	// startedTasks is START (confirmed) on l, and its node tasks by position.
+	startedTasks := func(l *coLine) map[string]processes.NodeTask {
+		t.Helper()
+		co, err := eng.StartProcessChangeover(l.proc, l.to, "shots", "")
+		testutil.MustNoErr(t, err, l.name+"'s START")
+		tasks, err := db.ListChangeoverNodeTasks(co.ID)
+		testutil.MustNoErr(t, err, l.name+"'s tasks")
+		out := map[string]processes.NodeTask{}
+		for _, task := range tasks {
+			out[task.NodeName] = task
+		}
+		return out
+	}
+	sqlExec := func(what, q string, args ...any) {
+		t.Helper()
+		if _, err := db.DB.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+
+	l1 := seedLine("SYN-L1", 1, coPos{"SYN-L1-01", "SYN-PA1", "SYN-PB1", 0, "AMR-11"},
+		coPos{"SYN-L1-02", "SYN-PA2", "SYN-PB2", 0, "AMR-12"})
+	l2 := seedLine("SYN-L2", 3, coPos{"SYN-L2-01", "SYN-PA1", "SYN-PB1", 0, "AMR-21"},
+		coPos{"SYN-L2-02", "SYN-PA2", "SYN-PB2", 1, "AMR-22"}, coPos{"SYN-L2-03", "SYN-PA3", "SYN-PA3", 1, ""},
+		coPos{"SYN-L2-04", "SYN-PA4", "SYN-PA4", 2, ""})
+	l3 := seedLine("SYN-L3", 1, coPos{"SYN-L3-01", "SYN-PA1", "SYN-PB1", 0, "AMR-31"},
+		coPos{"SYN-L3-02", "SYN-PA2", "SYN-PB2", 0, "AMR-32"})
+	l4 := seedLine("SYN-L4", 1, coPos{"SYN-L4-01", "SYN-PA1", "SYN-PB1", 0, ""},
+		coPos{"SYN-L4-02", "SYN-PA2", "SYN-PB2", 0, ""}, coPos{"SYN-L4-03", "SYN-PA3", "SYN-PA3", 0, ""})
+	l5 := seedLine("SYN-L5", 1, coPos{"SYN-L5-01", "SYN-PA1", "SYN-PB1", 0, ""})
+	l6 := seedLine("SYN-L6", 1, coPos{"SYN-L6-01", "SYN-PA1", "SYN-PB1", 0, "AMR-61"})
+	const refusal = "the robot system did not take the cancel"
+	const waitWhy = "SYN-L6-01: style SYN-L6-B has no Outbound destination"
+	// Core's reason for a set-down bin's hold, as Core words it (holdSetDownBin).
+	heldWhy := "set down at SYN-L4-02-STG; its robot AMR-42 did not read idle within the " +
+		protocol.FormatDuration(2*time.Hour) + " window"
+
+	var seenMu sync.Mutex
+	seen := map[string]string{}
+	router := shotsRouter(t, eng)
+	withDriver := func(w http.ResponseWriter, r *http.Request) {
+		plain := r.Clone(r.Context())
+		plain.Header.Del("Accept-Encoding")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, plain)
+		page := rec.Body.String()
+		if !strings.Contains(page, "</body>") {
+			t.Errorf("%s has no </body> to put the driver before:\n%.400s", r.URL.Path, page)
+		}
+		page = strings.Replace(page, "</body>", `<script src="/__shots/start-driver.js?`+
+			html.EscapeString(r.URL.RawQuery)+`"></script></body>`, 1)
+		for k, v := range rec.Header() {
+			if k != "Content-Length" && k != "Etag" {
+				w.Header()[k] = v
+			}
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write([]byte(page))
+	}
+	srv := shotsServer(t, router, func(mux *http.ServeMux) {
+		mux.HandleFunc("/__shots/start-driver.js", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			q := r.URL.Query()
+			fmt.Fprintf(w, coShotDriver, q.Get("shot"), q.Get("cfg"), q.Get("file"))
+		})
+		mux.HandleFunc("/__shots/seen", func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("the driver's text: %v", err)
+			}
+			seenMu.Lock()
+			seen[r.URL.Query().Get("file")] = string(body)
+			seenMu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		})
+		mux.HandleFunc("/changeover", withDriver)
+		mux.HandleFunc("/operator/station/", withDriver)
+	})
+
+	shots := []struct {
+		file        string
+		line        *coLine
+		desk        bool   // the Changeover page at 1440x900, else the station at 1280x800
+		shot, hash  string // coShotDriver's steps; the station's #compose=
+		node, robot string // the card the steps open; the robot Core's update takes off its wait
+		before      func()
+		want, never []string
+	}{
+		{file: "co-station-card-before-1280.png", line: l1, shot: "card", node: "SYN-L1-01",
+			want: []string{"SYN-L1-01", "Arrived"}},
+		{file: "co-station-start-confirm-1280.png", line: l1, shot: "start", hash: "compose=confirm;style=%d",
+			before: func() {
+				play(l1.name, func(p *coPlay) {
+					p.look = []protocol.ChangeoverOrder{home(l1, "AMR-11", "SYN-L1-01", protocol.ChangeoverRedirect),
+						home(l1, "AMR-12", "SYN-L1-02", protocol.ChangeoverRedirect)}
+				})
+			},
+			want: []string{"Confirm the changeover", "2 robots in process. Both will be sent home with their bins.",
+				"CONFIRM", "CANCEL"}},
+		{file: "co-station-start-confirm-faulted-1280.png", line: l1, shot: "start", hash: "compose=confirm;style=%d",
+			before: func() {
+				play(l1.name, func(p *coPlay) {
+					p.look = []protocol.ChangeoverOrder{home(l1, "AMR-11", "SYN-L1-01", protocol.ChangeoverRedirect),
+						home(l1, "AMR-12", "SYN-L1-02", protocol.ChangeoverFaulted)}
+				})
+			},
+			want: []string{"2 robots in process. One will be sent home with its bin. Robot AMR-12 has faulted: " +
+				"its job is cancelled and recovery is tried. Get the team lead."}},
+		{file: "co-station-start-held-1280.png", line: l1, shot: "held", hash: "compose=confirm;style=%d", robot: "AMR-11",
+			before: func() {
+				play(l1.name, func(p *coPlay) {
+					p.look = []protocol.ChangeoverOrder{home(l1, "AMR-11", "SYN-L1-01", protocol.ChangeoverRedirect),
+						home(l1, "AMR-12", "SYN-L1-02", protocol.ChangeoverRedirect)}
+				})
+			},
+			want: []string{"Changeover started", "Robot AMR-11 at SYN-L1-01: fleet accepted",
+				"Robot AMR-12 at SYN-L1-02: awaiting fleet"}, never: []string{"SYN-L1-B."}},
+		{file: "co-station-window-board-1280.png", line: l1, shot: "board", want: []string{"CANCEL", "CUTOVER"},
+			never: []string{"RELEASE"}},
+		{file: "co-station-window-card-1280.png", line: l1, shot: "card", node: "SYN-L1-01", never: []string{"RELEASE"}},
+		{file: "co-station-going-home-1280.png", line: l1, shot: "board",
+			before: func() {
+				play(l1.name, func(p *coPlay) {
+					p.act = "ok"
+					p.actOrders = []protocol.ChangeoverOrder{home(l1, "AMR-11", "SYN-L1-01", protocol.ChangeoverRedirect),
+						home(l1, "AMR-12", "SYN-L1-02", protocol.ChangeoverRedirect)}
+				})
+				for i := 0; i < 200; i++ {
+					if o, err := db.GetOrderByUUID(l1.uuids["AMR-11"]); err == nil && o.SentHome {
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				t.Errorf("Core's act never sent AMR-11 home")
+			},
+			want: []string{"Going home"}},
+		{file: "co-station-cancel-ask-1280.png", line: l1, shot: "cancel",
+			want: []string{"Cancel changeover to SYN-L1-B?", "Only this changeover's robots are called off. A robot with " +
+				"a bin is sent home with it. Other robots keep their jobs.", "CANCEL CHANGEOVER", "KEEP CHANGEOVER"}},
+		{file: "co-station-cancel-confirm-1280.png", line: l1, shot: "cancel-confirm",
+			before: func() {
+				play(l1.name, func(p *coPlay) {
+					p.cancelLook = []protocol.ChangeoverOrder{home(l1, "AMR-13", "SYN-L1-01", protocol.ChangeoverRedirect)}
+				})
+			},
+			want: []string{"Confirm the cancel", "1 robot in process. It will be sent home with its bin.", "CONFIRM",
+				"KEEP CHANGEOVER"}},
+		{file: "co-station-cancel-refused-1280.png", line: l1, shot: "cancel-sent",
+			before: func() { play(l1.name, func(p *coPlay) { p.cancelAct = refusal }) },
+			want:   []string{"cannot cancel changeover — Core refused it (" + refusal + "); nothing was changed, try again"},
+			never:  []string{"press CANCEL"}},
+		{file: "co-station-cancel-pending-1280.png", line: l1, shot: "cancel-sent",
+			before: func() { play(l1.name, func(p *coPlay) { p.cancelAct = "" }) },
+			want:   []string{"Cancel sent — Core has not answered yet; the changeover is cancelled when it does"},
+			never:  []string{"CANCEL sent"}},
+
+		{file: "co-page-start-confirm-1440.png", line: l2, desk: true, shot: "desk-start",
+			before: func() {
+				play(l2.name, func(p *coPlay) {
+					p.look = []protocol.ChangeoverOrder{home(l2, "AMR-21", "SYN-L2-01", protocol.ChangeoverRedirect),
+						home(l2, "AMR-22", "SYN-L2-02", protocol.ChangeoverFaulted)}
+				})
+			},
+			want: []string{"Robot AMR-22 has faulted", "CONFIRM", "CANCEL"}},
+		{file: "co-page-held-1440.png", line: l2, desk: true, shot: "desk-held",
+			want: []string{"Changeover started", "Robot AMR-21 at SYN-L2-01: awaiting fleet",
+				"Robot AMR-22 at SYN-L2-02: awaiting fleet (faulted: get the team lead)"}},
+		{file: "co-page-waiting-1440.png", line: l2, desk: true, shot: "board",
+			want: []string{"Waiting for Core to clear the robots in process", "Retry", "Skip",
+				"SYN-L2 Station 1 0 of 1 position done", "SYN-L2 Station 2 1 of 2 positions done",
+				"SYN-L2 Station 3 1 of 1 position done"},
+			never: []string{"in_progress", "switched"}},
+		{file: "co-page-cancel-confirm-1440.png", line: l2, desk: true, shot: "desk-cancel",
+			before: func() {
+				play(l2.name, func(p *coPlay) {
+					p.cancelLook = []protocol.ChangeoverOrder{home(l2, "AMR-23", "SYN-L2-01", protocol.ChangeoverRedirect)}
+				})
+			},
+			want: []string{"1 robot in process. It will be sent home with its bin.", "CONFIRM", "KEEP CHANGEOVER"}},
+		{file: "co-page-cancel-refused-1440.png", line: l2, desk: true, shot: "desk-cancel-sent",
+			before: func() { play(l2.name, func(p *coPlay) { p.cancelAct = refusal }) },
+			want:   []string{"cannot cancel changeover — Core refused it (" + refusal + "); nothing was changed, try again"},
+			never:  []string{"press CANCEL"}},
+		{file: "co-page-held-accepted-1440.png", line: l3, desk: true, shot: "desk-held", robot: "AMR-31",
+			before: func() {
+				play(l3.name, func(p *coPlay) {
+					p.look = []protocol.ChangeoverOrder{home(l3, "AMR-31", "SYN-L3-01", protocol.ChangeoverRedirect),
+						home(l3, "AMR-32", "SYN-L3-02", protocol.ChangeoverRedirect)}
+					p.cancelLook = []protocol.ChangeoverOrder{home(l3, "AMR-33", "SYN-L3-01", protocol.ChangeoverRedirect)}
+				})
+			},
+			want: []string{"Robot AMR-31 at SYN-L3-01: fleet accepted", "Robot AMR-32 at SYN-L3-02: awaiting fleet"}},
+		{file: "co-page-cancel-pending-1440.png", line: l3, desk: true, shot: "desk-cancel-sent",
+			want:  []string{"Cancel sent — Core has not answered yet; the changeover is cancelled when it does"},
+			never: []string{"CANCEL sent"}},
+
+		{file: "co-station-footer-1280.png", line: l4, shot: "board",
+			before: func() {
+				play(l4.name, func(p *coPlay) { p.act = "ok" })
+				tasks := startedTasks(l4)
+				sqlExec("SYN-L4-01 released", `UPDATE changeover_node_tasks SET state = 'released' WHERE id = ?`,
+					tasks["SYN-L4-01"].ID)
+				leg := tasks["SYN-L4-02"].NextMaterialOrderID
+				if leg == nil {
+					t.Fatalf("SYN-L4-02 has no supply leg after Core's act: %+v", tasks["SYN-L4-02"])
+				}
+				sqlExec("SYN-L4-02's leg failed", `UPDATE orders SET status = 'failed', robot_id = 'AMR-42' WHERE id = ?`, *leg)
+				sqlExec("SYN-L4-02 in error", `UPDATE changeover_node_tasks SET state = 'error' WHERE id = ?`,
+					tasks["SYN-L4-02"].ID)
+				o, err := db.GetOrder(*leg)
+				testutil.MustNoErr(t, err, "SYN-L4-02's leg")
+				eng.HandleBinReturn(protocol.BinReturn{OrderUUID: o.UUID, BinLabel: "SYN-CART-42",
+					PayloadCode: "SYN-PB2", State: protocol.BinReturnHeld, Reason: heldWhy, At: time.Now()})
+			},
+			want: []string{"SYN-L4-A \u2192 SYN-L4-B [2/3 nodes]"}},
+		{file: "co-page-held-notice-1440.png", line: l4, desk: true, shot: "board",
+			want:  []string{"Bin SYN-CART-42 held: " + heldWhy, "SYN-L4 Station 1 2 of 3 positions done"},
+			never: []string{"held on the robot", "in_progress"}},
+		{file: "co-page-history-forced-1440.png", line: l4, desk: true, shot: "board",
+			before: func() {
+				testutil.MustNoErr(t, eng.SetProcessActiveStyle(l4.proc, &l4.to), "SYN-L4 marked running on B")
+			},
+			want: []string{"Changeover History", "forced past:"}},
+
+		{file: "co-station-awaiting-card-1280.png", line: l5, shot: "card", node: "SYN-L5-01",
+			before: func() {
+				play(l5.name, func(p *coPlay) { p.act = "ok" })
+				tasks := startedTasks(l5)
+				sqlExec("SYN-L5-01 awaiting material", `UPDATE changeover_node_tasks SET state = 'awaiting_material' WHERE id = ?`,
+					tasks["SYN-L5-01"].ID)
+			},
+			never: []string{"ABANDON", "SKIP"}},
+		{file: "co-page-awaiting-1440.png", line: l5, desk: true, shot: "board",
+			want: []string{"Waiting for material at the line..."}, never: []string{"Abandon", "Accept Half-Swap"}},
+
+		// A waiting position whose plan failed carries the planner's reason
+		// (Engine.noteWaiting, through this writer): the reason, never a skip.
+		{file: "co-station-waiting-reason-1280.png", line: l6, shot: "card", node: "SYN-L6-01",
+			before: func() {
+				play(l6.name, func(p *coPlay) {
+					p.look = []protocol.ChangeoverOrder{home(l6, "AMR-61", "SYN-L6-01", protocol.ChangeoverRedirect)}
+				})
+				task := startedTasks(l6)["SYN-L6-01"]
+				if task.State != "waiting" {
+					t.Fatalf("SYN-L6-01 is %s with Core's act unanswered, want waiting", task.State)
+				}
+				testutil.MustNoErr(t, db.SetChangeoverNodeTaskSkipNote(task.ID, waitWhy), "SYN-L6-01's reason")
+			},
+			never: []string{"Auto-skipped"}},
+		{file: "co-page-waiting-reason-1440.png", line: l6, desk: true, shot: "board",
+			want: []string{waitWhy, "Waiting for Core to clear the robots in process"}},
+	}
+	for _, s := range shots {
+		if s.before != nil {
+			s.before()
+		}
+		cfgJSON, err := json.Marshal(map[string]any{"style": s.line.to, "node": s.line.nodes[s.node],
+			"accept": s.line.uuids[s.robot]})
+		testutil.MustNoErr(t, err, "the driver's config")
+		q := url.Values{"shot": {s.shot}, "file": {s.file}, "cfg": {string(cfgJSON)}}.Encode()
+		u, size := fmt.Sprintf("%s/operator/station/%d?%s", srv.URL, s.line.stations[0], q), [2]int{1280, 800}
+		if s.desk {
+			u, size = fmt.Sprintf("%s/changeover?process=%d&%s", srv.URL, s.line.proc, q), [2]int{1440, 900}
+		}
+		if s.hash != "" {
+			u += "#" + fmt.Sprintf(s.hash, s.line.to)
+		}
+		target := filepath.Join(out, s.file)
+		_ = os.Remove(target)
+		shotChrome(t, chrome, out, u, fmt.Sprintf("--window-size=%d,%d", size[0], size[1]),
+			"--screenshot="+target)
+		raw, err := os.ReadFile(target)
+		if err != nil || len(raw) < 10_000 {
+			t.Fatalf("%s missing or blank: %v", target, err)
+		}
+		if c, err := png.DecodeConfig(bytes.NewReader(raw)); err != nil || c.Width != size[0] || c.Height != size[1] {
+			t.Errorf("%s: %dx%d (%v), want %dx%d", s.file, c.Width, c.Height, err, size[0], size[1])
+		}
+		seenMu.Lock()
+		glass, ok := seen[s.file]
+		seenMu.Unlock()
+		if !ok {
+			t.Errorf("%s: the driver never finished", s.file)
+			continue
+		}
+		for _, line := range strings.Split(glass, "\n") {
+			if strings.HasPrefix(line, "DRIVER: ") {
+				t.Errorf("%s: %s", s.file, line)
+			}
+		}
+		for _, w := range s.want {
+			if !strings.Contains(glass, w) {
+				t.Errorf("%s: the glass does not say %q", s.file, w)
+			}
+		}
+		for _, n := range s.never {
+			if strings.Contains(glass, n) {
+				t.Errorf("%s: the glass says %q", s.file, n)
+			}
+		}
+		if err := os.WriteFile(strings.TrimSuffix(target, ".png")+".txt", []byte(glass), 0o644); err != nil {
+			t.Errorf("keep the glass's text: %v", err)
+		}
+		t.Logf("wrote %s (%d bytes)", target, len(raw))
+	}
+}
+
+// coShotDriver is TestChangeoverConfirmShots's page driver (after the
+// stand-in stream), with the steps' name at %[1]q, their config (the target
+// style, the card's process node, the order Core's update takes off its wait)
+// at %[2]s and the picture's file at %[3]q. Animations and transitions are
+// held still. Once the page has drawn (1.5 s of virtual time) it runs the
+// steps through the page's own buttons, then posts the text on the glass (a
+// step that failed, or a screen past its edge or with a name broken across
+// lines, says so first) and marks the page done.
+const coShotDriver = shotStream + `(function () {
+  var still = document.createElement('style');
+  still.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }';
+  document.head.appendChild(still);
+  var shot = %[1]q, cfg = %[2]s, file = %[3]q;
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  var find = function (sel, text) {
+    return Array.prototype.find.call(document.querySelectorAll(sel), function (b) {
+      return text === undefined || b.textContent.trim() === text;
+    });
+  };
+  var until = async function (what, fn) {
+    for (var i = 0; i < 40; i++) { var v = fn(); if (v) return v; await wait(50); }
+    throw new Error('never saw ' + what);
+  };
+  var says = function (text) { return function () { return document.body.innerText.indexOf(text) >= 0; }; };
+  var tap = async function (sel, text) {
+    (await until(sel + (text ? ' ' + text : ''), function () { return find(sel, text); })).click();
+  };
+  var accept = function () {
+    if (!cfg.accept) return;
+    (window.__shotStreams || []).forEach(function (s) {
+      s.emit('order-update', { order_uuid: cfg.accept, new_status: 'in_transit' });
+    });
+  };
+  var steps = {
+    board: async function () {},
+    card: async function () {
+      (await import('/static/operator-station/operator-modal.js')).openModal(cfg.node);
+      await wait(500);
+    },
+    start: async function () {
+      await tap('[data-act="start"]');
+      await until('the confirm', function () { return find('[data-act="coconfirm"]'); });
+    },
+    held: async function () {
+      await steps.start();
+      await tap('[data-act="coconfirm"]');
+      await until('the held robots', function () { return find('#os-comp-held li'); });
+      accept();
+    },
+    cancel: async function () {
+      await tap('.os-header-btn.cancel-changeover');
+      await until('the question', says('KEEP CHANGEOVER'));
+    },
+    'cancel-confirm': async function () {
+      await steps.cancel();
+      await tap('.os-co-picker-btn', 'CANCEL CHANGEOVER');
+      await until('the confirm', says('Confirm the cancel'));
+    },
+    'cancel-sent': async function () {
+      await steps['cancel-confirm']();
+      await tap('.os-co-picker-btn', 'CONFIRM');
+      await until('the outcome', function () { return find('.notice-text'); });
+    },
+    'desk-start': async function () {
+      var sel = await until('the style picker', function () { return find('#co-to-style'); });
+      sel.value = String(cfg.style);
+      await tap('[data-action="startProcessChangeover"]');
+      await until('the confirm', function () { return find('[data-layer-ok]', 'CONFIRM'); });
+    },
+    'desk-held': async function () {
+      await steps['desk-start']();
+      await tap('[data-layer-ok]', 'CONFIRM');
+      await until('the held robots', function () { return find('ul.co-held li'); });
+      accept();
+    },
+    'desk-cancel': async function () {
+      await tap('[data-action="cancelProcessChangeover"]');
+      await tap('[data-layer-ok]');
+      await until('the confirm', function () { return find('[data-layer-ok]', 'CONFIRM'); });
+    },
+    'desk-cancel-sent': async function () {
+      await steps['desk-cancel']();
+      await tap('[data-layer-ok]', 'CONFIRM');
+      await until('the outcome', function () { return find('.notice-text'); });
+    },
+  };
+  // What a screen must not do at its size: run past the screen's right edge,
+  // put a station dialog's button below its bottom edge, show the station's
+  // CONFIRM without Core's sentence above it at 20 px (read at arm's length),
+  // or break a one-word cell (a style's or a node's name) across lines.
+  var unfit = function () {
+    var out = [], w = window.innerWidth, h = window.innerHeight;
+    document.querySelectorAll('#os-header *, #os-footer *, .os-node-btn, main *, .card *').forEach(function (n) {
+      var r = n.getBoundingClientRect();
+      if (r.width > 0 && r.right > w + 1) out.push('past the right edge: ' + JSON.stringify(n.textContent.trim().slice(0, 30)));
+    });
+    document.querySelectorAll('.os-co-picker button, .os-comp-card button').forEach(function (n) {
+      var r = n.getBoundingClientRect();
+      if (r.width > 0 && (r.bottom > h + 1 || r.right > w + 1)) {
+        out.push('a dialog button off the screen: ' + JSON.stringify(n.textContent.trim().slice(0, 30)));
+      }
+    });
+    if (find('.os-co-picker-btn, .os-comp-acts button', 'CONFIRM')) {
+      var big = Array.prototype.some.call(document.querySelectorAll('.os-confirm-sentence'), function (n) {
+        return n.textContent.trim() && parseFloat(getComputedStyle(n).fontSize) >= 20;
+      });
+      if (!big) out.push('a CONFIRM with no confirm sentence at 20 px or more');
+    }
+    document.querySelectorAll('td').forEach(function (td) {
+      var t = td.textContent.trim(), walk = document.createTreeWalker(td, NodeFilter.SHOW_TEXT), tn;
+      if (!t || /\s/.test(t)) return;
+      while ((tn = walk.nextNode())) {
+        var tops = {}, rg = document.createRange();
+        rg.selectNodeContents(tn);
+        Array.prototype.forEach.call(rg.getClientRects(), function (r) { if (r.width > 0) tops[Math.round(r.top)] = 1; });
+        if (Object.keys(tops).length > 1) out.push('broken across lines: ' + JSON.stringify(t));
+      }
+    });
+    return out.slice(0, 3).map(function (s) { return 'DRIVER: ' + s + '\n'; }).join('');
+  };
+  setTimeout(async function () {
+    var err = '';
+    try { await steps[shot](); } catch (e) { err = 'DRIVER: ' + ((e && e.message) || e) + '\n'; }
+    await wait(400);
+    err += unfit();
+    await fetch('/__shots/seen?file=' + encodeURIComponent(file), { method: 'POST', body: err + document.body.innerText });
+    document.body.setAttribute('data-shot-done', shot);
+  }, 1500);
 })();
 `

@@ -174,11 +174,14 @@ The bins an order carries are not a column of the order: they are its rows in
 #### `delivery_node`
 
 For a plain order it is the destination: one bin, one place it rests. For a complex order (anything with a
-`steps_json`) it is a display value, and two facts follow:
+`steps_json`) it is mostly a display value, with one reader that decides on it: the Edge's line REQUEST guard
+(`guardLineRequest`) refuses a request while any active order there, a complex leg included, names the line's node
+as its delivery node. Two facts follow:
 
 - **Edge and Core hold different values under one name.** `ComplexOrderRequest` carries no delivery node; Core
-  derives its own at intake from the steps (`extractEndpoints`: the last pickup-or-dropoff). Never reason from one
-  side's column about the other's.
+  derives its own at intake from the steps (`extractEndpoints`: the last pickup-or-dropoff). When Core changes an
+  order's route, its word carries the new plan and the Edge rewrites its column to the plan's last set-down
+  (`PlanRow.DeliveryNode`). Never reason from one side's column about the other's.
 - **Neither names where a leg's bin rests.** A complex leg has several dropoffs, auto-confirmed legs store `''`, and
   a leg names where the robot finished — a flipped press-index R2 sets the fresh bin on the press and ends at the
   back position, where its refill lands.
@@ -186,12 +189,13 @@ For a plain order it is the destination: one bin, one place it rests. For a comp
 So "does this order leave a bin at node N" has one rule, `protocol.OrderPlacesBinAt`: a complex order by
 `protocol.PlacesBinAt` over its steps, any other type by its delivery node. A leg's role is read the same way, off
 its steps (`legTakesLineBin` on Core for the evac shape; `ReleaseStagedOrders` on the Edge through
-`classifyLegs`). The Edge's column comment on `orders.delivery_node` ([Edge: `orders`](#schema-reference))
-says which column is authoritative for which shape.
+`classifyLegs`). The Edge's column comment on `orders.delivery_node` ([Edge: `orders`](#schema-reference)) is
+stale where it says nothing that matters reads the complex value and that the two sides' values are independent:
+this section is the current account (the comment lives in SQLite's stored DDL, so changing it rebuilds the table).
 
-Core's column is load-bearing for routing: `patchRedirectSegments` rewrites a staged order's final dropoff to it so
-a redirect reaches the robot, which holds because every leg the Edge builds ends on a dropoff
-(`TestSwapBuilders_EveryLegEndsOnADropoff`).
+Core's column is load-bearing for routing: `patchRedirectSegments` makes every release's final dropoff the order's
+`delivery_node` wherever they differ, which holds because every writer of the column writes where the plan ends and
+every leg the Edge builds ends on a dropoff (`TestSwapBuilders_EveryLegEndsOnADropoff`).
 
 ### Order carts (`order_bins`)
 
@@ -485,8 +489,8 @@ would:
 - **Claims** are retired, not deleted: changeover history names them by id (`processes.GetClaim` reads a retired
   row), and a retired claim reads as absent to every live reader. A deleted process has no restore, so a live claim
   of one would still answer "where does this bin belong".
-- **Process nodes** are retired with their runtime rows and lineside piles deleted (`processes.DeleteNode`, retiring
-  one node, keeps the runtime row of a bound cart): a changeover node task's process node is NOT NULL with
+- **Process nodes** are retired with their runtime rows, keeper rows and lineside piles deleted (`processes.DeleteNode`,
+  retiring one node, keeps the runtime row of a bound cart): a changeover node task's process node is NOT NULL with
   `ON DELETE CASCADE`, so a hard delete would destroy the per-node changeover detail, and the list paths leave a
   retired node out, so it is not adopted by name onto a live station.
 - **Stations** are tombstoned (changeover station tasks name them), and every node of the process loses its pointer

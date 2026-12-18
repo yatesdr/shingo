@@ -150,9 +150,6 @@ func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 
 	view, err := svc.BuildView(context.Background(), stationID)
 	testutil.MustNoErr(t, err, "BuildView")
-	if view.StationTask != nil {
-		t.Fatal("scenario invariant broken: this station should have no station-task row")
-	}
 
 	for i := range view.Nodes {
 		if view.Nodes[i].Node.ID != pressNodeID {
@@ -165,6 +162,37 @@ func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 		return
 	}
 	t.Fatal("press node missing from its own station view")
+}
+
+// TestBuildView_ChangeoverDoneIsTheGatesAnswer: a tile's changeover_done is
+// the task's IsTerminal for its situation, what the cutover gate reads, so the
+// station footer's count and the gate agree: released is done, a swap's
+// line_cleared is not (its new bin is still to come), swap_required is not.
+func TestBuildView_ChangeoverDoneIsTheGatesAnswer(t *testing.T) {
+	db, stationID, pressNodeID, _, changeoverID := positionScenario(t)
+	svc := NewStationService(db)
+	for _, c := range []struct {
+		state domain.NodeTaskState
+		done  bool
+	}{{domain.NodeTaskSwapRequired, false}, {domain.NodeTaskLineCleared, false}, {domain.NodeTaskReleased, true}} {
+		_, err := db.Exec(`UPDATE changeover_node_tasks SET state=? WHERE process_changeover_id=? AND process_node_id=?`,
+			c.state, changeoverID, pressNodeID)
+		testutil.MustNoErr(t, err, "set the task's state")
+		view, err := svc.BuildView(context.Background(), stationID)
+		testutil.MustNoErr(t, err, "BuildView")
+		found := false
+		for _, n := range view.Nodes {
+			if n.Node.ID == pressNodeID {
+				found = true
+				if n.ChangeoverDone != c.done {
+					t.Errorf("%s: changeover_done = %v, want %v", c.state, n.ChangeoverDone, c.done)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s: the press node is not on its own station's view", c.state)
+		}
+	}
 }
 
 // fanOutScenario is the position scenario's sibling: the stationless position

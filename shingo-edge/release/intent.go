@@ -40,6 +40,11 @@ type Intent struct {
 	// live curtain at its wait drops it and asks for a RELEASE press;
 	// an operator's remembered press goes by itself when the curtain clears.
 	System bool `json:"system,omitempty"`
+	// TaskID and TaskWas are the changeover position's task this release marks
+	// released and the state it had before the tap. A release Core does not
+	// take puts the task back (orders.Manager.clearIntentForRejection).
+	TaskID  int64  `json:"task_id,omitempty"`
+	TaskWas string `json:"task_was,omitempty"`
 }
 
 // Choices is the operator's disposition as data: what was chosen, never a

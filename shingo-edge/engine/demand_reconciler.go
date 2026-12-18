@@ -61,13 +61,9 @@ func (e *Engine) runDemandReconciler() {
 // second half correct. sweepCellLevels refreshes below_reorder_since from the
 // live count; reconcileDemandEpisodes reads that column to decide what to
 // close. Run the other way round, every close would be deciding on a flag one
-// period stale. Between idle-cancel and the levels, the floor under the
-// cancel's carrier send-back (returnCarriersLeftWaiting): a carrier a cancel
-// left on staging goes before the level sweep can order the line's next swap,
-// whose drop it would block.
+// period stale.
 func (e *Engine) reconcileDemand() {
 	e.idleCancelLines()
-	e.returnCarriersLeftWaiting()
 	e.sweepCellLevels()
 	e.reconcileDemandEpisodes()
 }
@@ -140,7 +136,7 @@ func (e *Engine) sweepProcessLevels(process *processes.Process) {
 		if kept := sweptSpotClaim(process, node, claim, claims); spotNode(kept) != "" {
 			e.keepSpot(node, kept, keeperSweep)
 		}
-		e.sweepNodeLevel(node, runtime, claim)
+		e.sweepNodeLevel(node, runtime, claim, process.AutoReorderOff())
 	}
 }
 
@@ -172,12 +168,13 @@ func nodeIDsOf(nodes []processes.Node) []int64 {
 }
 
 // sweepNodeLevel is the whole decision for one claim: record where the level
-// is, then ask if it is breached and nothing is already on its way. Every arm
+// is, then ask if it is breached and nothing is already on its way. lineOff is
+// the line's switch (Process.AutoReorderOff), read with the process. Every arm
 // fails to inaction: a check that cannot see its input asks for nothing and
 // closes nothing, and the next pass re-decides. A parked A/B side is not
 // skipped: a side drained before the flip is asked for on the same terms as
 // any node, the reorder_point opt-out honoured and a bin inbound seen.
-func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) {
+func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, lineOff *domain.AutoReorderFlip) {
 	if node == nil || runtime == nil || claim == nil {
 		return
 	}
@@ -219,11 +216,12 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 	if !breached || !claim.AutoReorder {
 		return
 	}
-	// A HOLD AT THE POSITION — a pause after a cancel, a line gone idle, a
-	// person's off — decided by the one decider the station view reads too,
-	// from the runtime row this pass already read: no statement, and the
-	// dedup read below is not made for a held position.
-	if held := domain.AutoReorderHeld(claim, runtime, e.reconcilerClock().Now()); held.Holds() {
+	// A HOLD AT THE POSITION — a retry after a failure, a line gone idle, a
+	// person's cancel — or the line switched off, decided by the one decider
+	// the station view reads too, from the keeper row the runtime read carried
+	// and the process row: no statement, and the dedup read below is not made
+	// for a held position.
+	if held := domain.AutoReorderHeld(claim, lineOff, runtime, e.reconcilerClock().Now()); held.Holds() {
 		e.debugFn("demand_sweep: node %s below its level, but its auto-reorder is held: %s", node.Name, held.Sentence)
 		return
 	}
@@ -398,10 +396,20 @@ func (e *Engine) changeoverPreconditionGone(ep *store.OpenOrigin) (string, bool,
 // makes nothing possible that the next pass would not do anyway, so a caller
 // that forgets it costs a minute and never correctness.
 func (e *Engine) sweepNodeLevelNow(nodeID int64) {
-	node, runtime, claim, err := loadActiveNode(e.db, nodeID)
+	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil {
 		e.logFn("demand_sweep: immediate level check for node %d: %v", nodeID, err)
 		return
 	}
-	e.sweepNodeLevel(node, runtime, claim)
+	runtime, err := e.db.EnsureProcessNodeRuntime(nodeID)
+	if err != nil {
+		e.logFn("demand_sweep: immediate level check for node %d: %v", nodeID, err)
+		return
+	}
+	process, err := e.db.GetProcess(node.ProcessID)
+	if err != nil {
+		e.logFn("demand_sweep: immediate level check for node %d: %v", nodeID, err)
+		return
+	}
+	e.sweepNodeLevel(node, runtime, requestedClaimForProcess(e.db, process, node), process.AutoReorderOff())
 }

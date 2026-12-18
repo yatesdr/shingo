@@ -197,7 +197,7 @@ func TestScenario_KeepStagedWrongSpare_APersonsMoveIsTheExit(t *testing.T) {
 		}
 	}
 	// Nothing on the Edge moves the wrong bin or orders onto the spot it holds.
-	mustNil(t, edge.Engine.ResumeKeepStaged(nodeID), "run the keeper")
+	mustNil(t, edge.Engine.RestartKeeper(nodeID, domain.KeeperKeepStaged), "run the keeper")
 	settle()
 	if _, refills, returns := rows(); len(refills) != 0 || len(returns) != 0 {
 		t.Fatalf("the keeper ordered refills=%d returns=%d with the wrong bin standing, want none", len(refills), len(returns))

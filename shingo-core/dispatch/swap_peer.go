@@ -17,7 +17,8 @@ const (
 	SwapTerminalCancelled = "cancelled"
 	SwapTerminalSkipped   = "skipped"
 	// SwapTerminalAbandoned is a supply cancel where the operator explicitly
-	// accepted the half-swap (protocol.CancelReasonAcceptHalfSwap). It is a
+	// accepted the half-swap (protocol.CancelReasonAcceptHalfSwap, which only
+	// an Edge from before that button was removed sends). It is a
 	// DISTINCT kind rather than a flag on Cancelled because the two arms have
 	// opposite post-conditions — Cancelled cancels the partner fail-closed,
 	// Abandoned deliberately leaves it flying — and overloading one constant
@@ -90,9 +91,9 @@ func (d *Dispatcher) HandleSwapPeerTerminal(deadOrderID int64, terminalKind stri
 		return
 	}
 
-	// The death rule, whole: a leg that goes terminal takes its sibling with it,
-	// unless the sibling has already set its bin down (resolveSwapPeer surfaces
-	// it). One action whichever leg died; the role chooses only the sentence:
+	// The death rule, whole: a leg that goes terminal takes its sibling with it
+	// while the sibling is still the process's (resolveSwapPeer). One action
+	// whichever leg died; the role chooses only the sentence:
 	//
 	//	dead evac    the resident it never lifted is still on the line, and the
 	//	             supply would drop a second bin onto it.
@@ -137,17 +138,19 @@ func deadLegWhy(dead *orders.Order) string {
 	return " (" + why + ")"
 }
 
-// resolveSwapPeer acts on the peer of a dead swap leg by where the peer's bin
-// is on its trip (store.DB.OrderTrips). A live peer whose bin has not been set
-// down is cancelled with reason. A peer that has set its bin down, live or
-// confirmed, has done its half: the half-swap is surfaced, and a live one is
-// left to its confirm
-// (TestSwapPeerTerminal_EvacDies_ASupplyThatSetItsBinDownIsSurfaced). A peer
-// that also ended is a clean double-abort (or moot). Statements: one trip
-// read, only for a live peer that is not delivered and carries a cart.
+// resolveSwapPeer acts on the peer of a dead swap leg by what the peer still
+// has to do at the process, for every swap. A live peer still the process's
+// (stillTheProcesss) is cancelled with reason. A peer whose bin is set down
+// (TripSetDown, or confirmed) has done its half: the half-swap is surfaced and
+// a live one is left to its confirm. A live peer that has departed (an evac
+// carrying the line's bin away, a leg Core sent home) finishes. A peer that
+// also ended is a clean double-abort. Statements: one trip read, and one
+// positions read for a live peer not set down.
+// PIN: TestStillTheProcesss, TestSwapPeerTerminal_EvacDies_ASupplyThatSetItsBinDownIsSurfaced
 func (d *Dispatcher) resolveSwapPeer(peer, dead *orders.Order, reason string) {
 	setDown := peer.Status == protocol.StatusConfirmed
-	if !protocol.IsTerminal(peer.Status) {
+	process := !protocol.IsTerminal(peer.Status)
+	if process {
 		trips, err := d.db.OrderTrips([]*orders.Order{peer})
 		if err != nil {
 			// Unreadable is not set down: the peer is cancelled, as every live
@@ -155,16 +158,26 @@ func (d *Dispatcher) resolveSwapPeer(peer, dead *orders.Order, reason string) {
 			log.Printf("dispatch: swap peer %d of dead leg %d: %v (cancelling it)", peer.ID, dead.ID, err)
 		}
 		setDown = err == nil && trips[peer.ID] == domain.TripSetDown
+		process = !setDown && (err != nil || d.stillTheProcesss(peer))
 	}
-	if !setDown {
-		if protocol.IsTerminal(peer.Status) {
-			return
-		}
+	switch {
+	case process:
 		// TermPeerTerminal codes this cascade ("a swap sibling died and this leg was
 		// unwound with it"); it is in ClassifyTermCode's deliberate bucket, so coding
 		// it moves nothing and keeps the cascade distinct from a person's cancel.
 		d.lifecycle.CancelOrder(peer, peer.Requester(), reason,
 			CancelCause{Code: protocol.TermPeerTerminal})
+		return
+	case setDown:
+	case protocol.IsTerminal(peer.Status):
+		return
+	default:
+		// Departed and live: it carries its bin away from the line, or goes
+		// home, and finishes. Nothing at the line waits on it.
+		log.Printf("dispatch: swap peer %d keeps going: it has departed the line (sibling %d ended %s%s)",
+			peer.ID, dead.ID, dead.Status, deadLegWhy(dead))
+		d.db.AppendAudit("order", peer.ID, "swap_partner_departed", "",
+			fmt.Sprintf("sibling %d ended %s%s after this leg had departed the line; it finishes", dead.ID, dead.Status, deadLegWhy(dead)), "system")
 		return
 	}
 	// The peer has set its bin down, so the half-swap happened with its sibling
@@ -176,6 +189,37 @@ func (d *Dispatcher) resolveSwapPeer(peer, dead *orders.Order, reason string) {
 		"the line needs an operator to check it", peer.ID, peer.Status, dead.ID, dead.Status, deadLegWhy(dead))
 	d.db.AppendAudit("order", peer.ID, "swap_half_completed", "",
 		fmt.Sprintf("sibling %d ended %s%s after this leg had set its bin down", dead.ID, dead.Status, deadLegWhy(dead)), "system")
+}
+
+// stillTheProcesss reports whether a live swap leg is still the process's: a
+// step it has still to run (its stored plan from steps_done) sets a bin on, or
+// lifts one from, its process node or a position paired with it
+// (protocol.Departed; store.DB.PairedPositions). An unreadable plan or
+// positions, or a leg with no process node, answers true: the leg is
+// cancelled, as every live partner not set down was before the rule read
+// the rest. PIN: TestStillTheProcesss
+func (d *Dispatcher) stillTheProcesss(o *orders.Order) bool {
+	steps, ok := decodeSteps(o.StepsJSON)
+	if !ok || o.ProcessNode == "" {
+		return true
+	}
+	nodes, err := d.db.PairedPositions(o.ProcessNode)
+	if err != nil {
+		log.Printf("dispatch: swap peer %d: positions paired with %s: %v (reading it as the process's)", o.ID, o.ProcessNode, err)
+		return true
+	}
+	return !protocol.Departed(restOf(steps, o.StepsDone), nodes...)
+}
+
+// restOf is a stored plan's steps still to run, from done (steps_done), as the
+// wire's steps, the shape protocol.Departed reads (stillTheProcesss).
+func restOf(steps []resolvedStep, done int) []protocol.ComplexOrderStep {
+	done = min(max(done, 0), len(steps))
+	rest := make([]protocol.ComplexOrderStep, 0, len(steps)-done)
+	for _, s := range steps[done:] {
+		rest = append(rest, protocol.ComplexOrderStep{Action: s.Action, Node: s.Node})
+	}
+	return rest
 }
 
 // swapTerminalKind maps a terminal order status to the SwapTerminal* kind

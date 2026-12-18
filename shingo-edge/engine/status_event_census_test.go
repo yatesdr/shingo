@@ -62,7 +62,7 @@ var statusEventSubscribers = map[string]string{
 	// An older Core's order only: each declines a versioned one, whose
 	// follow-ons hang on order.delivered and order.cancelled
 	// (engine/order_follow_ons.go).
-	"engine/wiring.go:wireEventHandlers EventOrderStatusChanged": "subscribe(e.createHeldPullingLeg e.returnCarrierLeftWaiting)",
+	"engine/wiring.go:wireEventHandlers EventOrderStatusChanged": "subscribe(e.createHeldPullingLeg)",
 	// the sim operator (-tags sim)
 	"engine/sim_operator.go:StartSimOperator EventOrderDelivered":     "subscribe(op.onDelivered)",
 	"engine/sim_operator.go:StartSimOperator EventOrderStatusChanged": "subscribe(op.onStatusChanged)",

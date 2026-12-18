@@ -58,7 +58,7 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 		o.DeliveryNode = target.Name
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(planJSON)), "persist plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, order.ID, string(planJSON)), "persist plan")
 	// A vendor order is the robot-committed witness IsGateStaged keeps.
 	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, "WK-BOTH-V1", "CREATED", ""), "set vendor order")
 
@@ -223,7 +223,7 @@ func TestWaitKind_UnstampedLaneWaitIsNotSilentlyRescued(t *testing.T) {
 		o.EdgeUUID = "wk-unstamped"
 		o.StationUID = "line-1"
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(planJSON)), "persist plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, order.ID, string(planJSON)), "persist plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, "WK-UNSTAMPED-V1", "CREATED", ""), "set vendor")
 	fresh, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload")

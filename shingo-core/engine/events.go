@@ -133,8 +133,8 @@ type OrderCompletedEvent struct {
 	EdgeUUID  string
 	StationID string
 	// RecoversOrderID is the emitting order's recovers_order_id: set only on a
-	// cancel-return order (the cancelled order whose bin it returns), nil on
-	// every other order. Carried so a subscriber that cares about returns can
+	// Core-minted return (the cancelled or failed order whose bin it returns),
+	// nil on every other order. Carried so a subscriber that cares about returns can
 	// tell from the payload, with no read, that this order is not one.
 	RecoversOrderID *int64
 }
@@ -157,8 +157,8 @@ type OrderFailedEvent struct {
 	ErrorCode string
 	Detail    string
 	// RecoversOrderID is the emitting order's recovers_order_id: set only on a
-	// cancel-return order (the cancelled order whose bin it returns), nil on
-	// every other order. Carried so a subscriber that cares about returns can
+	// Core-minted return (the cancelled or failed order whose bin it returns),
+	// nil on every other order. Carried so a subscriber that cares about returns can
 	// tell from the payload, with no read, that this order is not one.
 	RecoversOrderID *int64
 }
@@ -184,9 +184,14 @@ type OrderCancelledEvent struct {
 	StationID      string
 	Reason         string
 	PreviousStatus string // status before cancellation; the cancellation notice carries it to the station (order.cancelled)
+	// Code and ByPerson are why and who (dispatch.cancelledByPerson); the
+	// cancellation notice carries both to the station, whose keeper hold
+	// writer reads them.
+	Code     protocol.TermCode
+	ByPerson bool
 	// RecoversOrderID is the emitting order's recovers_order_id: set only on a
-	// cancel-return order (the cancelled order whose bin it returns), nil on
-	// every other order. Carried so a subscriber that cares about returns can
+	// Core-minted return (the cancelled or failed order whose bin it returns),
+	// nil on every other order. Carried so a subscriber that cares about returns can
 	// tell from the payload, with no read, that this order is not one.
 	RecoversOrderID *int64
 }

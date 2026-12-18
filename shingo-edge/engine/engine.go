@@ -162,6 +162,13 @@ type Engine struct {
 	// operator's CUTOVER, the monitor's fire, the admin switch and the restore
 	// complete one at a time.
 	cutoverMu lockcheck.Mutex[lockorder.Cutover]
+	// startAsks is each process with a START deciding or acting: one START
+	// ask per process at a time (holdStartAsk).
+	startAsks sync.Map
+	// actsAnswered is each changeover whose START act Core answered and no one
+	// has applied yet: noted by applyChangeoverAct, or by planWaitingPositions
+	// while a CANCEL's act is out, and taken by one applier (claimActAnswer).
+	actsAnswered sync.Map
 	// cutoverPokes carries pokeCutover's process ids to the CATID monitor,
 	// which re-decides on its next tick. Made here, before any goroutine runs;
 	// a full buffer or no monitor drops the poke.
@@ -331,10 +338,10 @@ type Engine struct {
 	// the list-then-create dedup gap. One sweep of each kind at a time.
 	sweepingUnloaders atomic.Bool
 	sweepingLoaders   atomic.Bool
-	// keepStagedNotes holds the keep-staged keeper's sentence per line (core
-	// node name -> string): paused, or why it cannot keep its spot. Recomputed
-	// on every keeper pass, so a restart loses nothing the next sweep does not
-	// say again.
+	// keepStagedNotes holds the keep-staged keeper's word per line (core node
+	// name -> domain.KeepStagedWord): held, or why it cannot keep its spot.
+	// Recomputed on every keeper pass, so a restart loses nothing the next
+	// sweep does not say again.
 	keepStagedNotes sync.Map
 	// keptSpotLines is every line the keep-staged keeper has run for since
 	// start, by spot (keptSpotLine -> struct{}): a change of the spot's row in

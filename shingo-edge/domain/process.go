@@ -67,9 +67,24 @@ type Process struct {
 	// switch (engine FlipAutoReorder from the station refuses without it). An
 	// engineer allows it in Processes; off on every process until then.
 	AutoReorderSwitchHMI bool `json:"auto_reorder_switch_hmi"`
+	// AutoReorderLastFlip is the line's newest auto-reorder flip
+	// (auto_reorder_flips), read with the row; nil when the line was never
+	// flipped. It is the line's switch (AutoReorderOff), and turning it on
+	// starts the idle rule's hour (engine/idle_cancel.go).
+	AutoReorderLastFlip *AutoReorderFlip `json:"-"`
 	// DeletedAt is set on a tombstone: a process the delete kept because
 	// history names it. Lists leave it out; a read by id sees it.
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+}
+
+// AutoReorderOff is the flip that switched the line's auto-reorder off, nil
+// when the line is on: a line never flipped is on. Both keepers read it beside
+// their rows (AutoReorderHeld, KeepStagedHeld); it writes nothing into them.
+func (p *Process) AutoReorderOff() *AutoReorderFlip {
+	if f := p.AutoReorderLastFlip; f != nil && !f.TurnedOn {
+		return f
+	}
+	return nil
 }
 
 // Changeover auto-arm modes for Process.ChangeoverAutoArm.
@@ -278,26 +293,17 @@ type RuntimeState struct {
 	// lock; a Core lifecycle message does not clear it.
 	// PIN: TestHoldStopped_WhatLiftsTheStop.
 	HoldStopped bool `json:"hold_stopped,omitempty"`
-	// ReorderHold, ReorderHoldAt and ReorderHoldNote are the position's
-	// auto-reorder hold (reorder_hold.go): its kind, when it was set (the
-	// engine's clock; zero when never), and who or what set it, in the words
-	// the board shows. Written by store/processes.HoldReorder, whose WHERE
-	// refuses a kind ranked below the one held, and by a person's line-wide flip
-	// (processes.FlipAutoReorder). Read by AutoReorderHeld for
-	// the demand sweep and the station view. Not on the wire: the view sends the
-	// decided sentence (StationNodeView.AutoReorderNote).
-	ReorderHold     ReorderHold `json:"-"`
-	ReorderHoldAt   time.Time   `json:"-"`
-	ReorderHoldNote string      `json:"-"`
-	// ReorderGoAt is the position's last go (the engine's clock; zero when
-	// never): a REQUEST, or Processes turning the claim's auto-reorder on.
-	// Written by store/processes.GoReorder, the statement that also clears a
-	// pause or an off.
-	ReorderGoAt   time.Time `json:"-"`
-	ActiveOrderID *int64    `json:"active_order_id,omitempty"`
-	StagedOrderID *int64    `json:"staged_order_id,omitempty"`
-	ActivePull    bool      `json:"active_pull"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	// AutoReorder is the position's auto-reorder keeper row (keeper_states,
+	// domain.KeeperState), read with the runtime row in the same statement:
+	// running, or held with who, when and why, and the last restart. Read by
+	// AutoReorderHeld for the demand sweep and the station view, and by the
+	// idle rule (RestartedAt). The zero value is a keeper with no row: running.
+	// Not on the wire: the view sends the decided sentence.
+	AutoReorder   KeeperState `json:"-"`
+	ActiveOrderID *int64      `json:"active_order_id,omitempty"`
+	StagedOrderID *int64      `json:"staged_order_id,omitempty"`
+	ActivePull    bool        `json:"active_pull"`
+	UpdatedAt     time.Time   `json:"updated_at"`
 }
 
 // PartRecorded reports whether the seat records its cart's part: known (a

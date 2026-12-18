@@ -4,8 +4,8 @@ import "time"
 
 // Changeover is one in-flight (or completed) style change for a
 // Process. Tracks who called it, the from/to styles, and the
-// transition state machine. StationTask + NodeTask rows hang off
-// this row via ProcessChangeoverID.
+// transition state machine. NodeTask rows hang off this row via
+// ProcessChangeoverID.
 type Changeover struct {
 	ID          int64           `json:"id"`
 	ProcessID   int64           `json:"process_id"`
@@ -52,19 +52,6 @@ type Changeover struct {
 	// process-nodes page. Advisory only, the changeover still starts: a guard
 	// the floor cannot work around tends to be disabled rather than fixed.
 	UnresolvedParticipants []string `json:"unresolved_participants,omitempty"`
-}
-
-// StationTask is the per-operator-station leg of a Changeover. The
-// station's state advances independently of other stations as the
-// operator works through their part of the changeover.
-type StationTask struct {
-	ID                  int64            `json:"id"`
-	ProcessChangeoverID int64            `json:"process_changeover_id"`
-	OperatorStationID   int64            `json:"operator_station_id"`
-	State               StationTaskState `json:"state"`
-	UpdatedAt           time.Time        `json:"updated_at"`
-	// Joined fields
-	StationName string `json:"station_name"`
 }
 
 // NodeTask is the per-process-node leg of a Changeover. Each node

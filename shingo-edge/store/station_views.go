@@ -84,7 +84,8 @@ func ComputeSwapReady(db *DB, claim *processes.NodeClaim, runtime *processes.Run
 	// The evac alone gates: a supply gate would take the button away while
 	// the supply faults, which the release already holds through. A leg whose
 	// release for its wait has gone out stays staged until Core says its robot
-	// moves (release.ReleasedFromWait), and is not ready again.
+	// moves (release.ReleasedFromWait), and is not ready again; Order.ReleaseSent
+	// should read the same of a leg Core's changeover act sends home.
 	// PIN: TestVersionedRelease_TheTapLeavesTheLegStagedWithItsReleaseSent
 	if evac.Status == "staged" && !evac.ReleaseSent {
 		return true

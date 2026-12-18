@@ -1,12 +1,14 @@
 package store
 
-// bin_returns.go — what became of the bin a CANCELLED order left on a robot's
-// deck, as Core reports it on protocol.SubjectBinReturn.
+// bin_returns.go — what became of a bin a cancelled or failed order left on a
+// robot's deck or short of its last drop, as Core reports it on
+// protocol.SubjectBinReturn.
 //
-// DISPLAY ONLY. One row per cancelled order (keyed by its uuid), read by the
-// orders board and the changeover row to print one line. Nothing decides
-// anything from it: the cancelled order is already terminal here, and this
-// table moves no order status and no lineside count.
+// DISPLAY ONLY. One row per ended order (keyed by its uuid), read by the
+// orders board and the changeover row to print one line; an order that left
+// several bins shows the latest notice. Nothing decides anything from it: the
+// order is already terminal here, and this table moves no order status and no
+// lineside count.
 
 import (
 	"database/sql"
@@ -18,7 +20,7 @@ import (
 	"shingo/protocol"
 )
 
-// BinReturn is one cancelled order's bin-return notice, latest state that
+// BinReturn is one ended order's bin-return notice, latest state that
 // stood (see BinReturnSupersedes).
 type BinReturn struct {
 	OrderUUID   string

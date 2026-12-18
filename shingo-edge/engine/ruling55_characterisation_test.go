@@ -234,11 +234,11 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 			if id := strokeAt(eng, pid, a, qty); id.Kind != plc.TickOffPlan {
 				t.Fatalf("attribution = %+v, want off-plan", id)
 			}
-			_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+			_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 			testutil.MustNoErr(t, err, "the changeover onto B, after the hold opened")
 			testutil.MustNoErr(t, eng.SetProcessActiveStyle(pid, &b), "the cutover onto B, the MIRROR-L cart still there")
 			if row.later != "" {
-				later, err := eng.changeoverService.Create(pid, &b, a, "test", "", nil, nil, nil, nil)
+				later, err := eng.changeoverService.Create(pid, &b, a, "test", "", nil, nil, nil)
 				testutil.MustNoErr(t, err, "another changeover")
 				if row.later == "cancelled" {
 					testutil.MustNoErr(t, eng.db.UpdateProcessChangeoverState(later, domain.ChangeoverCancelled), "cancelled")

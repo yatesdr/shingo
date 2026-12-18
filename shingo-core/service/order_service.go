@@ -183,9 +183,9 @@ func (s *OrderService) ListChildOrders(parentOrderID int64) ([]*orders.Order, er
 	return s.db.ListChildOrders(parentOrderID)
 }
 
-// GetOrderRecovering returns the return order that carried back the bin of
-// the cancelled order cancelledID, or (nil, nil) when none did. The order page
-// uses it to link a cancelled order forward to its return.
+// GetOrderRecovering returns the newest return order that took home a bin of
+// the cancelled or failed order cancelledID, or (nil, nil) when none did. The
+// order page uses it to link a cancelled order forward to its return.
 func (s *OrderService) GetOrderRecovering(cancelledID int64) (*orders.Order, error) {
 	return s.db.GetOrderRecovering(cancelledID)
 }

@@ -4,10 +4,12 @@
 // the press runs it only when the recipes offer more than one way; setting up
 // passes the spots screen), the bodies Go previews and what Go says, a
 // grouped recipe's picture and part list, and the New part door's body and
-// three outcomes. Real: composer-render.js and composer-model.js. Stubbed: the
+// three outcomes; START's confirm and the robots it holds. Real:
+// composer-render.js, composer-model.js and changeover-start.js. Stubbed: the
 // DOM (screens are the markup written), the picture renderer (it records its
-// options; PICW is its width), and fetch (FLOW, and PREVIEW and PARTS where a
-// test sets them, else no answer, so Go stays on "Checking…").
+// options; PICW is its width), fetch (FLOW, and PREVIEW and PARTS where a test
+// sets them, else no answer, so Go stays on "Checking…"), and the bus (SSE
+// keeps each subscriber; emit delivers an event).
 
 'use strict';
 
@@ -79,7 +81,7 @@ const win = {
 let FLOW = {};
 let PREVIEW = null;
 let MINT = null;       // flow/mint's answer, when a test sets it
-let START = null;      // changeover/start's answer, when a test sets it
+let START = null;      // changeover/start's answer, when a test sets it; an array is one answer per post
 let PARTS = null;      // the new-part door's answer ({status, body}, then FLOW after it), when a test sets it;
                        // held: the answer waits until the test calls PARTS.release(), as a late answer does
 let PIC = {};          // the options the last picture was drawn with
@@ -116,11 +118,23 @@ Object.assign(global, {
             return Promise.resolve(answer());
         }
         if (START && String(url).indexOf('/changeover/start') >= 0) {
-            return Promise.resolve({ ok: START.ok !== false, status: START.status || 200, json: async () => START.body || {} });
+            const a = Array.isArray(START) ? START.shift() : START;
+            return Promise.resolve({ ok: a.ok !== false, status: a.status || 200, json: async () => a.body || {} });
         }
         return new Promise(() => {});
     },
 });
+
+// START's confirm (changeover-start.js), its names global as composer-render's
+// blanked import of it expects, its bus the stub SSE.
+const SSE = {};
+function emit(type, data) { for (const fn of [...(SSE[type] || [])]) fn(data); }
+global.onSSE = (type, fn) => {
+    (SSE[type] = SSE[type] || new Set()).add(fn);
+    return () => SSE[type].delete(fn);
+};
+vm.runInThisContext(fs.readFileSync(path.join(SRC_DIR, '..', 'js', 'changeover-start.js'), 'utf8')
+    .replace(/^import .*$/gm, '').replace(/^export\s+/gm, ''), { filename: 'changeover-start.js' });
 
 const src = fs.readFileSync(path.join(SRC_DIR, 'composer-render.js'), 'utf8')
     .replace(/^import[\s\S]*?from\s+'[^']+';\s*$/gm, '')
@@ -292,7 +306,8 @@ test('setup off: a style tapped is the confirm, and Start is the start alone', a
         throw new Error('start ' + bodyOf('/changeover/start'));
     }
     expectIn('started', 'Changeover started', r.after);
-    expectIn('started', 'B-RUN.', r.after);
+    // The style's name stands alone: no full stop after it.
+    expectIn('started', '<p>B-RUN</p>', r.after);
 });
 test('the CATID prompt opens on the style its part maps to; one the view lacks opens the list', async () => {
     UI.close();
@@ -332,6 +347,77 @@ test('setup off: a refused start says why where Start was', async () => {
     await settle(); await settle(); await settle();
     root().querySelector = () => null;
     if (say.textContent !== 'PLN_09 has an order in flight') throw new Error('refusal: "' + say.textContent + '"');
+});
+// startAsked taps START on B-RUN with setup off, START answering 409 with
+// Core's confirm: two robots sent home, one of them faulted.
+const CONFIRM = '2 robots in process. Both will be sent home with their bins. ' +
+    'Robot AMR-2 has faulted: its job is cancelled and recovery is tried. Get the team lead.';
+async function startAsked() {
+    await open({ part_rows: ROWS, presets: [ONE] }, false);
+    PREVIEW = B_PREVIEW;
+    START = [
+        { ok: false, status: 409, body: { error: 'confirm the changeover: ' + CONFIRM, confirm: CONFIRM, orders: [
+            { order_uuid: 'u-1', node: 'PLN_09', robot: 'AMR-1', verdict: 'redirect' },
+            { order_uuid: 'u-2', node: 'PLN_09', robot: 'AMR-2', verdict: 'faulted' },
+            { order_uuid: 'u-3', node: 'PLN_06', robot: '', verdict: 'cancel' },
+        ] } },
+        { body: { id: 9 } },
+    ];
+    tap('saved', { style: '2' });
+    await settle(); await settle();
+    CALLS.length = 0;
+    tap('start');
+    await settle(); await settle(); await settle();
+}
+test('START asked to confirm: Core\'s sentence, CANCEL goes back having started nothing', async () => {
+    await startAsked();
+    for (const want of ['Confirm the changeover', CONFIRM, 'data-act="cocancel">CANCEL<', 'data-act="coconfirm">CONFIRM<']) {
+        expectIn('the confirm', want);
+    }
+    tap('cocancel');
+    await settle(); await settle();
+    if (bodyOf('/changeover/start') !== '{"to_style_id":2,"called_by":"Screen 5"}' || urls().length !== 1) {
+        throw new Error('after CANCEL: ' + urls().join() + ' ' + bodyOf('/changeover/start'));
+    }
+    expectOut('back', 'Confirm the changeover');
+    expectOut('back', 'Changeover started');
+    expectIn('back', 'data-act="saved" data-style="2"', box());
+});
+test('START\'s confirm drawn over (Escape, the style list) is answered as its CANCEL, having started nothing', async () => {
+    const real = global.startChangeover;
+    let asked = null;
+    global.startChangeover = (...args) => (asked = real(...args));
+    try { await startAsked(); } finally { global.startChangeover = real; }
+    expectIn('the confirm', 'Confirm the changeover');
+    UI.onEscape();
+    const out = await Promise.race([asked, settle().then(() => 'unanswered')]);
+    if (!out || out.cancelled !== true) throw new Error('START with its confirm drawn over: ' + JSON.stringify(out));
+    if (urls().length !== 1) throw new Error('drawn over: ' + urls().join());
+    expectOut('drawn over', 'Confirm the changeover');
+    expectIn('drawn over', 'data-act="saved" data-style="2"', box());
+});
+test('START confirmed: posted confirmed, the robots held until each is accepted or cancelled', async () => {
+    els['os-comp-held'] = makeEl('os-comp-held');
+    await startAsked();
+    tap('coconfirm');
+    await settle(); await settle(); await settle();
+    if (bodyOf('/changeover/start') !== '{"to_style_id":2,"called_by":"Screen 5","confirm":true}' || urls().length !== 2) {
+        throw new Error('after CONFIRM: ' + urls().join() + ' ' + bodyOf('/changeover/start'));
+    }
+    expectIn('held', 'Changeover started');
+    expectIn('held', 'Sending robots home with their bins.');
+    expectOut('held', 'back to the board in');
+    const held = () => els['os-comp-held'].innerHTML;
+    expectIn('held', '<li>Robot AMR-1 at PLN_09: awaiting fleet</li>', held());
+    expectIn('held', '<li>Robot AMR-2 at PLN_09: awaiting fleet (faulted: get the team lead)</li>', held());
+    expectOut('held', 'PLN_06', held());
+    emit('order-update', { order_uuid: 'u-1', new_status: 'in_transit' });
+    expectIn('accepted', '<li>Robot AMR-1 at PLN_09: fleet accepted</li>', held());
+    if (root().hidden) throw new Error('closed with AMR-2 still awaiting fleet');
+    emit('order-cancelled', { order_uuid: 'u-2' });
+    expectIn('cancelled', 'Robot AMR-2 at PLN_09: cancelled (faulted: get the team lead)', held());
+    if (!root().hidden || html() !== '') throw new Error('not back to the board once every robot is settled');
+    delete els['os-comp-held'];
 });
 test('setup off has no Set up a part; setup on has it', async () => {
     await open({ part_rows: ROWS, presets: [ONE] }, false);

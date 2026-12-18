@@ -73,7 +73,6 @@
         "dwell_minutes": 5,
         "board_shows_all_parts": false
       },
-      "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
       "release_offers": {
@@ -158,7 +157,6 @@
         "dwell_minutes": 5,
         "board_shows_all_parts": false
       },
-      "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
       "orders": null

@@ -1,18 +1,24 @@
 package engine
 
 import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/orders"
+	"shingoedge/release"
+	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
 // Leg departure: a live leg stops being its cell's business when two facts
-// hold. (a) The fleet has confirmed the last step of its steps_json whose node
-// is in the cell set (cellSetFor), stamped cell_left_at; (b) its own placement
+// hold. (a) The fleet has confirmed its last pickup or dropoff at a node of the
+// cell set (lastCellStep, cellSetFor), stamped cell_left_at; (b) its placement
 // at the line position is recorded (the runtime shows a bin). single_robot
 // leaves the cell's nodes one step after it places, so (a) alone would admit a
 // second supply while the filled position still reads empty. Departure is read
@@ -55,23 +61,45 @@ func cellSetFor(claim *processes.NodeClaim) map[string]bool {
 	return cell
 }
 
-// lastCellStep returns the index of the last step whose node is in the cell set.
-// ok=false means the leg never touches the cell — it departed trivially.
+// cellNodes is a cell set's nodes, sorted, as protocol.Departed takes them.
+func cellNodes(cell map[string]bool) []string {
+	return slices.Sorted(maps.Keys(cell))
+}
+
+// lastCellStep returns the leg's proof step: the step after which the steps
+// still to run have departed the cell (protocol.Departed over cellNodes, the
+// rule Core reads over its rest). It is the last pickup or dropoff at a cell
+// node; a wait sets nothing on and lifts nothing, so it is not a cell step.
+// ok=false means the whole leg has departed: it never touches the cell.
+// PIN: TestRestVectors_TheEdgesReadersAgree
 func lastCellStep(steps []protocol.ComplexOrderStep, cell map[string]bool) (int, bool) {
-	idx, found := -1, false
-	for i, s := range steps {
-		if s.Node != "" && cell[s.Node] {
-			idx, found = i, true
-		}
+	nodes := cellNodes(cell)
+	if protocol.Departed(steps, nodes...) {
+		return -1, false
 	}
-	return idx, found
+	idx := 0
+	for !protocol.Departed(steps[idx+1:], nodes...) {
+		idx++
+	}
+	return idx, true
+}
+
+// restDeparted reports whether a plan with done of its steps run has departed
+// the claim's cell: protocol.Departed over the rest and cellSetFor. A done
+// count outside the plan proves nothing.
+// PIN: TestRestVectors_TheEdgesReadersAgree
+func restDeparted(steps []protocol.ComplexOrderStep, done int, claim *processes.NodeClaim) bool {
+	if done < 0 || done > len(steps) {
+		return false
+	}
+	return protocol.Departed(steps[done:], cellNodes(cellSetFor(claim))...)
 }
 
 // legDepartsAt reports HOW this leg leaves the cell, and at which node.
 //
 // ok=false when the leg never touches the cell, or its last cell step is a
-// dropoff (or a wait) followed by off-cell steps, which neither proof event can
-// speak about. That fails closed: the leg stays undeparted and holds the cell
+// dropoff followed by off-cell steps, which neither proof event can speak
+// about. That fails closed: the leg stays undeparted and holds the cell
 // until terminal.
 // PIN: TestBinPickedUp_UnprovableShapeSaysSo
 func legDepartsAt(steps []protocol.ComplexOrderStep, cell map[string]bool) (kind string, node string, ok bool) {
@@ -242,6 +270,65 @@ func (e *Engine) markDeparted(order *domain.Order, departNode string) {
 	}
 	e.logFn("bin_picked_up: order %d (%s) DEPARTED the cell at %s — it is carrying a bin away and no "+
 		"longer blocks the next swap", order.ID, order.UUID, departNode)
+}
+
+// planRowOf is the engine's reading of a new plan Core sent for a complex
+// order (orders.Manager.PlanRowOf, written with Core's word): what the row
+// keeps from it, by the rules the order's create used.
+//
+//   - the steps as sent, and release.Facts over them at the order's process
+//     node, as createComplexOrder computes them (none for no steps);
+//   - the plan's last set-down as its delivery node (finalDropoff, as
+//     BuildSwapDispatch names its Order A's);
+//   - no receipt when the plan leaves no bin on the process node
+//     (confirmPolicy, the create's rule);
+//   - departed, the departure's fourth proof event (docs/order-lifecycle.md,
+//     Departed legs and cell-done), when the steps still to run
+//     set no bin on and lift none from the cell (restDeparted) and the
+//     plan leaves no bin on the process node. A plan that
+//     still leaves one there departs by the proof events
+//     (stampDepartureIfLeftCell, settleCellPlacement), which also wait for the
+//     placement's record. A redirected plan's last cell step can be the wait
+//     the robot stands at, which no proof event speaks about, so this stamp is
+//     its only departure before terminal.
+//
+// No claim at the process node is no cell to read, and nothing is stamped.
+// Reads only on a word with steps: the process node, then its claim
+// (claimAtNode).
+// PIN: TestCoreWord_NewStepsRedirectASupplyHome
+func (e *Engine) planRowOf(order *domain.Order, plan protocol.OrderSteps) (storeorders.PlanRow, error) {
+	raw, err := json.Marshal(plan.Steps)
+	if err != nil {
+		return storeorders.PlanRow{}, fmt.Errorf("encode the plan's steps: %w", err)
+	}
+	row := storeorders.PlanRow{StepsJSON: string(raw), DeliveryNode: finalDropoff(plan.Steps)}
+	var claim *processes.NodeClaim
+	processNode := ""
+	if order.ProcessNodeID != nil {
+		node, nerr := e.db.GetProcessNode(*order.ProcessNodeID)
+		if nerr != nil || node == nil {
+			return storeorders.PlanRow{}, fmt.Errorf("read its process node %d: %v", *order.ProcessNodeID, nerr)
+		}
+		processNode = node.CoreNodeName
+		if claim = e.claimAtNode(node); claim != nil {
+			processNode = claim.CoreNodeName
+		}
+	}
+	if len(plan.Steps) > 0 {
+		f := release.FactsFromSteps(plan.Steps, processNode)
+		if was, derr := release.DecodeFacts(order.ReleaseFacts); derr == nil && was.SentHome {
+			f.SentHome = true // Core's act sent it home; its new steps take it there
+		}
+		if row.ReleaseFacts, err = f.Encode(); err != nil {
+			return storeorders.PlanRow{}, err
+		}
+	}
+	if claim == nil {
+		return row, nil
+	}
+	row.NoReceipt = confirmPolicy(claim, plan.Steps)
+	row.Departed = row.NoReceipt && restDeparted(plan.Steps, plan.Done, claim)
+	return row, nil
 }
 
 // settleCellPlacement is the departure's second trigger: the placement record

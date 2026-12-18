@@ -101,10 +101,13 @@ func (e *Engine) createHeldPullingLeg(changed OrderStatusChangedEvent) {
 
 // heldLegAfterDelivery creates the held pulling side's leg when its partner's
 // changeover leg delivers: its current next-material leg, so a retried
-// partner's delivery counts and a failed one does not. The leg is planned again
+// partner's delivery counts and a failed one does not, nor one Core sent home
+// (redirectedOffItsTask). The leg is planned again
 // from the held task alone: its claims, its situation, the pulling bit as the
 // start read it, and the two styles' tooling. The task is left alone unless it
-// still has no order and is in the state the start created it in.
+// still has no order and is in the state the start created it in, and while
+// the changeover's CANCEL has its act out (cancelOut).
+// PIN: TestSequentialChangeover_APartnerDeliveredWhileItsCancelIsOutMakesNoLeg
 func (e *Engine) heldLegAfterDelivery(orderID int64, processNodeID *int64, why string) {
 	if processNodeID == nil {
 		return
@@ -114,11 +117,12 @@ func (e *Engine) heldLegAfterDelivery(orderID int64, processNodeID *int64, why s
 		return
 	}
 	co, err := e.db.GetActiveProcessChangeover(node.ProcessID)
-	if err != nil || co == nil {
+	if err != nil || co == nil || e.cancelOut(co.ID) {
 		return
 	}
 	task, err := e.db.GetChangeoverNodeTaskByNode(co.ID, node.ID)
-	if err != nil || task == nil || task.NextMaterialOrderID == nil || *task.NextMaterialOrderID != orderID {
+	if err != nil || task == nil || task.NextMaterialOrderID == nil || *task.NextMaterialOrderID != orderID ||
+		e.redirectedOffItsTask(orderID, task, node) {
 		return
 	}
 	claim := e.claimAtNode(node)

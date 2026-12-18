@@ -9,7 +9,7 @@ import (
 // ChangeoverState is the typed state for a process_changeovers row.
 // Wraps string so it serializes natively over JSON and SQL while gaining
 // compile-time distinction from raw strings and the other enum-shaped
-// state types (NodeTaskState, StationTaskState, protocol.Status).
+// state types (NodeTaskState, protocol.Status).
 type ChangeoverState string
 
 // Canonical changeover state constants. The initial state "active" is

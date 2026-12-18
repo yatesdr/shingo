@@ -27,6 +27,7 @@ import { openLayer, closeLayer, layerDepth, openSheet, showModal, confirm as lay
 // is the lost-connection banner's to say. A 401 goes on the notice whatever
 // the call asked. A read the page draws no reason for keeps the notice.
 import { send } from '/static/shared/http.js';
+import { layerUI, startChangeover } from '/static/js/changeover-start.js';
 import { toast } from '/static/shared/notice.js';
 // The pickers are the shared adapters' (docs/ui-style-guide/34-picker.md):
 // every node and part picker on this page draws from the page's one node list
@@ -435,8 +436,11 @@ async function afterRepoint() {
 // that runs the part. The tap starts it through the start verb, as the
 // changeover page does. A refusal is shown in the sheet, by name.
 async function catidStartChangeover(pid, styleID, name) {
-    const out = await send('POST', '/api/processes/' + pid + '/changeover/start',
-        { to_style_id: Number(styleID), called_by: 'engineer', notes: 'from the health strip: the PLC is on its part' }, NO_NOTICE);
+    const url = '/api/processes/' + pid + '/changeover/start';
+    const out = await startChangeover((body) => send('POST', url, body, NO_NOTICE),
+        { to_style_id: Number(styleID), called_by: 'engineer', notes: 'from the health strip: the PLC is on its part' },
+        layerUI({ confirm: layerConfirm, openSheet }));
+    if (out.cancelled) return;
     if (!out.ok) {
         pageSheet('The changeover to ' + (name || 'style ' + styleID) + ' did not start', said(out), '', 'Close', closeSheet);
         return;
@@ -6784,15 +6788,14 @@ async function loadCountingSlots() {
     S.countingSlots = res.ok ? ((res.body || {}).slots || []) : [];
 }
 
-// loadAutoReorder reads the line's auto-reorder switch: how many positions a
-// person has switched off, of how many, and the last flip. Whether the station
-// shows it is the process row's (auto_reorder_switch_hmi).
+// loadAutoReorder reads the line's auto-reorder switch: the setting and the
+// last flip. Whether the station shows it is the process row's
+// (auto_reorder_switch_hmi).
 async function loadAutoReorder() {
     const res = await send('GET', '/api/processes/' + S.processID + '/auto-reorder', undefined, NO_NOTICE);
     S.autoReorder = res.ok ? res.body : null;
-    // The draft's switch starts where the line is: on unless a person has
-    // switched a position off.
-    S.arLine = S.autoReorder ? !(S.autoReorder.switched_off > 0) : null;
+    // The draft's switch starts where the line is.
+    S.arLine = S.autoReorder ? !!S.autoReorder.on : null;
 }
 
 // loadStationCounters reads the process's station counters ([] on a failed read).
@@ -7119,9 +7122,11 @@ async function loadPLCs() {
     S._plcList = res.ok && Array.isArray(res.body) ? res.body : null;
 }
 
-// autoReorderSection is the line's auto-reorder switch. Off is a person's off
-// at every position: nothing asks on its own until someone turns it back on,
-// here or on the station where it is shown. On needs the line's counter,
+// autoReorderSection is the line's auto-reorder switch. Off stops both
+// keepers (auto-reorder and keep-staged) at every position: nothing asks on
+// its own until someone turns it back on, here or on the station where it is
+// shown. A position a person's cancel stopped stays stopped when the line is
+// turned on, until someone restarts it there. On needs the line's counter,
 // configured and reading; the server refuses it otherwise and says why. The
 // switch is in the page's draft, written by the one Save
 // (SETTINGS_SECTIONS.lineReorder); the server records who, where and when,
@@ -7134,11 +7139,8 @@ function autoReorderSection() {
     const a = S.autoReorder;
     if (!a) return head + '<p class="pd-note">This line’s switch could not be read. Reload the page to switch it.</p>' + station;
     const on = !!S.arLine;
-    const stored = !(a.switched_off > 0);
-    const partial = a.switched_off > 0 && a.switched_off < a.positions;
     const mean = on ? 'On · positions armed on their style rows ask on their own'
-        : on === stored && partial ? 'Off at ' + a.switched_off + ' of ' + a.positions + ' positions'
-            : 'Off · no position asks on its own';
+        : 'Off · no position asks on its own, and no spare is kept staged';
     const when = at => { const d = new Date(at); return isNaN(d) ? '' : d.toLocaleString(); };
     const last = a.last_flip;
     const said = last
@@ -9120,10 +9122,12 @@ function openGroupPicker(btn, onPick) {
 }
 
 // deleteGoes is what a process's delete takes with it: a Core loader's
-// process has its screens and positions, and nothing of the rest.
+// process has its screens and positions, and nothing of the rest. Each
+// position's keeper rows go with it (processes.DeleteNode), so an auto-reorder
+// or keep-staged stop a person put on one is gone too.
 function deleteGoes() {
     return coreBoards(process()) ? 'its screens and positions go with it'
-        : 'its styles, flows, routing set and screens go with it';
+        : 'its styles, flows, routing set and screens go with it, and every auto-reorder and keep-staged stop on its positions';
 }
 
 function openDeleteProcess() {

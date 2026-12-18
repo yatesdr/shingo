@@ -45,7 +45,7 @@ func releasePurposes(legs []orders.Order) []domain.ReleasePurpose {
 			continue
 		}
 		intent, _ := release.DecodeIntent(o.ReleaseIntent)
-		pt := release.PointOf(o.Status, o.StationWait, o.WaitKind, intent, facts.Purposes)
+		pt := release.PointOfLeg(o.Status, o.StationWait, o.WaitKind, intent, facts)
 		if !pt.HasWait {
 			continue
 		}
@@ -85,6 +85,10 @@ type ReleaseOfferRows struct {
 	// TaskChanges: the node's own task in that changeover changes it, so its
 	// tile draws a changeover RELEASE for each ready purpose but swap.
 	TaskChanges bool
+	// WaitsOnCore: the node's own task waits on Core's changeover act
+	// (domain.NodeTaskWaiting): from CONFIRM until Core answers, nothing at
+	// the node is offered RELEASE (engine refuseWhileCoreActs).
+	WaitsOnCore bool
 	// Steps holds, by order ID, the steps of each leg stored before
 	// per-release facts (storedBeforeSteps).
 	Steps map[int64]string
@@ -232,6 +236,13 @@ func SeatOfferFacts(claim *processes.NodeClaim, runtime *processes.RuntimeState)
 // PIN: TestReleaseOffers_EachButtonGetsItsReleasesOffer
 // PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
 func ReleaseOffers(rows ReleaseOfferRows, purposes []domain.ReleasePurpose) ([]domain.ReleasePurpose, map[string]release.Offer) {
+	if rows.WaitsOnCore {
+		out := slices.Clone(purposes)
+		for i := range out {
+			out[i].Ready, out[i].Offer = false, nil
+		}
+		return out, nil
+	}
 	seat := SeatOfferFacts(rows.Claim, rows.Runtime)
 	pair := seat
 	byPurpose := map[release.Purpose]release.OfferFacts{}
@@ -240,6 +251,9 @@ func ReleaseOffers(rows ReleaseOfferRows, purposes []domain.ReleasePurpose) ([]d
 		o := &rows.Legs[i]
 		if o.ProcessNodeID == nil || *o.ProcessNodeID != rows.NodeID || protocol.IsTerminal(o.Status) {
 			continue
+		}
+		if facts, _ := release.DecodeFacts(o.ReleaseFacts); facts.SentHome {
+			continue // Core is sending it home: nothing of it is offered
 		}
 		f, pt := legOfferFacts(rows, seat, o)
 		offers[strconv.FormatInt(o.ID, 10)] = release.OfferFor(f)
@@ -278,7 +292,7 @@ func legOfferFacts(rows ReleaseOfferRows, seat release.OfferFacts, o *orders.Ord
 	facts, _ := release.DecodeFacts(o.ReleaseFacts)
 	facts = facts.WithReleasesFromSteps(rows.Steps[o.ID])
 	intent, _ := release.DecodeIntent(o.ReleaseIntent)
-	pt := release.PointOf(o.Status, o.StationWait, o.WaitKind, intent, facts.Purposes)
+	pt := release.PointOfLeg(o.Status, o.StationWait, o.WaitKind, intent, facts)
 	f := seat
 	if rows.Changeover[o.ID] {
 		f.Changeover = true
@@ -340,6 +354,7 @@ func (s *StationService) NodeReleaseOffers(nodeID int64) ([]domain.ReleasePurpos
 		rows.Changeover = changeoverLegs(byNode)
 		t, ok := byNode[nodeID]
 		rows.TaskChanges = ok && t.Situation != string(domain.SituationUnchanged)
+		rows.WaitsOnCore = ok && t.State == domain.NodeTaskWaiting
 	}
 	if rows.Claim, err = s.OfferClaimAt(node, runtime); err != nil {
 		return nil, nil, err

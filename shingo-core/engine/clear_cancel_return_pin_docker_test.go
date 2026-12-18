@@ -19,11 +19,11 @@ import (
 
 // While a home's clear is live, the empty it lifted off the home never returns
 // to the home. A cancel-return chooses a node for a carried empty in two arms.
-// The store-group arm (storeInto, the group's slot chooser) refuses the home
+// The store-group arm (dispatch StoreInto, the group's slot chooser) refuses the home
 // because its resolver counts every live order delivering to a slot
 // (binresolver, CountActiveOrdersByDeliveryNodeExcluding), and the clear's
 // partial move is a compound child delivering there. The loader arm
-// (storeIntoLoader) never offers a pinned home to an empty: its first loop
+// (dispatch storeIntoLoader, through StoreInto) never offers a pinned home to an empty: its first loop
 // matches the payload. Each arm is held with its control, the same home with no
 // child, which is chosen.
 // PIN: TestClearCancelReturn_TheEmptyNeverReturnsToTheHomeWhileTheClearIsLive
@@ -81,16 +81,14 @@ func TestClearCancelReturn_TheEmptyNeverReturnsToTheHomeWhileTheClearIsLive(t *t
 	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
 
 	grp, home, buffer, e := clearReturnFixture(t, db, "CCR")
-	if dest, why := eng.storeInto(grp, e, nil); dest == nil || dest.ID != home.ID {
+	if dest, why := eng.dispatcher.StoreInto(grp, e, nil); dest == nil || dest.ID != home.ID {
 		t.Fatalf("control: no clear live, the group arm chose %v (%s), want the free home %s", dest, why, home.Name)
 	}
 	clearPartialChild(t, db, "CCR", home)
-	if dest, _ := eng.storeInto(grp, e, nil); dest != nil && dest.ID == home.ID {
+	if dest, _ := eng.dispatcher.StoreInto(grp, e, nil); dest != nil && dest.ID == home.ID {
 		t.Errorf("group arm: the empty returns to %s while the clear's partial is coming to it", home.Name)
 	}
-	lh, err := db.GetLoaderHomeByPositionNode(home.ID)
-	testutil.MustNoErr(t, err, "home row")
-	if dest, why := eng.storeIntoLoader(lh, e); dest == nil || dest.ID != buffer.ID {
+	if dest, why := eng.dispatcher.StoreInto(home, e, nil); dest == nil || dest.ID != buffer.ID {
 		t.Errorf("loader arm chose %v (%s), want the loader's buffer %s — never the home", dest, why, buffer.Name)
 	}
 }
@@ -131,8 +129,6 @@ func TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers(t *testing.T) {
 			testutil.MustNoErr(t, err, "A's bare marker")
 			types["A-BARE"], err = db.GetBinType(marker)
 			testutil.MustNoErr(t, err, "read the marker")
-			lh, err := db.GetLoaderHomeByPositionNode(home.ID)
-			testutil.MustNoErr(t, err, "home row")
 			ids := make([]int64, 0, len(c.list))
 			for _, code := range c.list {
 				ids = append(ids, types[code].ID)
@@ -143,7 +139,7 @@ func TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers(t *testing.T) {
 				testutil.MustNoErr(t, db.CreateBin(e), "the empty")
 				e, err = db.GetBin(e.ID)
 				testutil.MustNoErr(t, err, "reload the empty")
-				dest, why := eng.storeIntoLoader(lh, e)
+				dest, why := eng.dispatcher.StoreInto(home, e, nil)
 				if got := dest != nil && dest.ID == buffer.ID; got != c.want[code] {
 					t.Errorf("a buffer that %v, empty %s: returns to it %v (%v, %q), want %v",
 						c.list, code, got, dest, why, c.want[code])

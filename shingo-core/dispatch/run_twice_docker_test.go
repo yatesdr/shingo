@@ -68,8 +68,8 @@ func (e *cutEmitter) EmitOrderDispatched(orderID int64, vendorOrderID, sourceNod
 	e.at("dispatched", orderID)
 }
 
-func (e *cutEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, recovers *int64) {
-	e.mockEmitter.EmitOrderCancelled(orderID, edgeUUID, stationID, reason, previousStatus, recovers)
+func (e *cutEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, code protocol.TermCode, byPerson bool, recovers *int64) {
+	e.mockEmitter.EmitOrderCancelled(orderID, edgeUUID, stationID, reason, previousStatus, code, byPerson, recovers)
 	e.cancelledFrom = append(e.cancelledFrom, previousStatus)
 	e.at("cancelled", orderID)
 }

@@ -123,12 +123,12 @@
     </table>
     {{end}}
 
-    {{range .StationTasks}}
+    {{range .Stations}}
     <div style="border:1px solid var(--border);border-radius:6px;padding:0.75rem 1rem;margin-bottom:0.75rem">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.5rem">
             <div>
                 <strong>{{.StationName}}</strong>
-                <span class="badge" style="margin-left:0.5rem">{{.State}}</span>
+                <span class="badge" style="margin-left:0.5rem">{{.Badge}}</span>
             </div>
             <button class="btn btn-sm" data-action="switchStation:{{.OperatorStationID}}">Complete Station</button>
         </div>

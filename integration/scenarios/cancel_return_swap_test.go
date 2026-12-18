@@ -160,12 +160,13 @@ func TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome(t *testing.T) {
 	t.Cleanup(eng.Stop)
 
 	// Core's tables as main builds them, less what this cell leaves out: every
-	// subject but the claims (its Edge also sends a demand origin, never routed
-	// here), the plain request, the redirect and the ingest, and every hook.
+	// subject but the claims, the heartbeat and the asks (its Edge also sends a
+	// demand origin, never routed here), the plain request, the redirect and the
+	// ingest, and every hook but the ask kinds its ack names.
 	coreSide := coreharness.NewCore(t, eng,
 		coreharness.RoutesOnly(protocol.SubjectPlantClaims, protocol.TypeComplexOrderRequest, protocol.TypeOrderRelease,
-			protocol.TypeOrderCancel, protocol.TypeOrderReceipt),
-		coreharness.HooksOnly())
+			protocol.TypeOrderCancel, protocol.TypeOrderReceipt, protocol.SubjectEdgeHeartbeat, protocol.SubjectEdgeAsk),
+		coreharness.HooksOnly(coreharness.HookAskKinds))
 
 	// ── Edge: a consume line changing over from OLD to NEW, two_robot ──
 	edge := edgeharness.NewEdge(t, stationID)
@@ -207,9 +208,10 @@ func TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome(t *testing.T) {
 	// publisher's report, over the wire. This is what the return reads.
 	testutil.MustNoErr(t, edgemessaging.NewPlantClaimsPublisher(edge.DB, stationID, 0).PublishChanged(processID), "publish plant claims")
 	bus.PumpAll()
+	harness.HearCore(t, bus, edge)
 
 	// ── The changeover creates the paired swap; Core takes both legs ──
-	co, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "scenario", "cancel-return swap")
+	co, err := startedThroughCore(bus, edge, processID, toStyleID, "cancel-return swap")
 	testutil.MustNoErr(t, err, "start changeover")
 	task, err := edge.DB.GetChangeoverNodeTaskByNode(co.ID, nodeID)
 	testutil.MustNoErr(t, err, "get node task")

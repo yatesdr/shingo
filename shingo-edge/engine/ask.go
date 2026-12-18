@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 	"time"
 
@@ -60,6 +61,14 @@ type pendingAsk struct {
 	// other ask: its answer, and a repair's landing, apply to this seat alone
 	// and only over what it saw.
 	seat *seatAsk
+	// acting is the nodes a changeover act names (protocol.ChangeoverAsk.Nodes),
+	// nil for every other ask: Core is ending orders there until it answers
+	// (actOutAt).
+	acting []string
+	// cancels is the changeover a CANCEL's act is for (its ask's OnlyOrigin),
+	// 0 for every other ask: until it is answered the changeover's legs end
+	// at Core's word with the changeover still open (cancelOut).
+	cancels int64
 }
 
 // seatAsk is the seat a reseat or a seat repair asks for: the process node,
@@ -177,6 +186,15 @@ func (e *Engine) CoreAnswers(kind string) bool {
 	return e.asks.kinds[kind]
 }
 
+// coreHeard reports whether a heartbeat ack has come since this Edge started:
+// until one does, CoreAnswers names no kind for want of the ack, not because
+// Core does not answer it.
+func (e *Engine) coreHeard() bool {
+	e.asks.mu.Lock()
+	defer e.asks.mu.Unlock()
+	return e.asks.kinds != nil
+}
+
 // Ask sends one ask of kind with body and waits up to wait for its answer.
 // The answer is returned as Core gave it, already applied (rows written,
 // the kind's applier run). ErrAskPending when wait passes first: the ask is
@@ -190,6 +208,32 @@ func (e *Engine) Ask(kind string, body any, wait time.Duration) (*protocol.EdgeA
 // sent while an ask for that seat is out (errSeatAsked).
 // PIN: TestSeatRepair_OneAskPerSeat
 func (e *Engine) ask(kind string, body any, wait time.Duration, late func(*protocol.EdgeAnswer), seat *seatAsk) (*protocol.EdgeAnswer, error) {
+	out, err := e.openAsk(kind, body, late, seat)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := e.db.EnqueueOutbox(out.data, protocol.SubjectEdgeAsk); err != nil {
+		out.forget()
+		return nil, fmt.Errorf("enqueue %s ask: %w", kind, err)
+	}
+	return out.await(wait)
+}
+
+// outAsk is one ask built and held in the ask book, its row not yet written:
+// the caller writes data to the outbox (alone, or in its own transaction,
+// askChangeoverActIn), then waits (await) or, the write failing, forgets it.
+type outAsk struct {
+	e      *Engine
+	kind   string
+	id     string
+	data   []byte
+	p      *pendingAsk
+	waitOn clock.Clock
+}
+
+// openAsk builds one ask and holds it in the ask book: the pending entry is
+// in before the row, so an answer cannot beat its entry.
+func (e *Engine) openAsk(kind string, body any, late func(*protocol.EdgeAnswer), seat *seatAsk) (*outAsk, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("encode %s ask: %w", kind, err)
@@ -207,33 +251,52 @@ func (e *Engine) ask(kind string, body any, wait time.Duration, late func(*proto
 	}
 	p := &pendingAsk{kind: kind, expires: env.ExpiresAt.Add(askForgetSlack), done: make(chan *protocol.EdgeAnswer, 1),
 		late: late, seat: seat}
+	if a, ok := body.(protocol.ChangeoverAsk); ok && kind == protocol.AskChangeoverAct {
+		p.acting = a.Nodes
+		if a.OnlyOrigin {
+			p.cancels = a.Changeover
+		}
+	}
 	e.asks.mu.Lock()
+	defer e.asks.mu.Unlock()
 	if e.asks.pending == nil {
 		e.asks.pending = map[string]*pendingAsk{}
 	}
 	e.forgetExpiredLocked(clock.Now())
 	if seat != nil && e.seatAskedLocked(seat.nodeID) {
-		e.asks.mu.Unlock()
 		return nil, errSeatAsked
 	}
 	e.asks.pending[env.ID] = p
-	waitOn := e.asks.waitsOn()
-	e.asks.mu.Unlock()
-	// The pending entry is in before the row: an answer cannot beat its entry.
-	if _, err := e.db.EnqueueOutbox(data, protocol.SubjectEdgeAsk); err != nil {
-		e.asks.mu.Lock()
-		delete(e.asks.pending, env.ID)
-		e.asks.mu.Unlock()
-		return nil, fmt.Errorf("enqueue %s ask: %w", kind, err)
-	}
+	return &outAsk{e: e, kind: kind, id: env.ID, data: data, p: p, waitOn: e.asks.waitsOn()}, nil
+}
+
+// forget drops an ask whose row was not written.
+func (o *outAsk) forget() {
+	o.e.asks.mu.Lock()
+	delete(o.e.asks.pending, o.id)
+	o.e.asks.mu.Unlock()
+}
+
+// leave is no wait for the answer to an ask whose row is written: the answer
+// is applied by its kind alone (HandleEdgeAnswer), and the entry is forgotten
+// past its expiry (forgetExpiredLocked) if none comes.
+func (o *outAsk) leave() {
+	o.e.asks.mu.Lock()
+	o.p.done = nil
+	o.e.asks.mu.Unlock()
+}
+
+// await waits up to wait for the answer to an ask whose row is written:
+// ErrAskPending when wait passes first.
+func (o *outAsk) await(wait time.Duration) (*protocol.EdgeAnswer, error) {
 	select {
-	case a := <-p.done:
+	case a := <-o.p.done:
 		return a, nil
-	case <-waitOn.After(wait):
-		e.asks.mu.Lock()
-		done := p.done
-		p.done = nil
-		e.asks.mu.Unlock()
+	case <-o.waitOn.After(wait):
+		o.e.asks.mu.Lock()
+		done := o.p.done
+		o.p.done = nil
+		o.e.asks.mu.Unlock()
 		// An answer that landed between the timer and the lock is in the
 		// buffer, and from here on none can be: it is this tap's.
 		select {
@@ -300,12 +363,51 @@ func (e *Engine) HandleEdgeAnswer(env *protocol.Envelope, answer *protocol.EdgeA
 		done, late = p.done, p.late
 	}
 	e.asks.mu.Unlock()
+	if p != nil && p.cancels != 0 && !answer.OK() {
+		e.cancelRefused(p.cancels)
+	}
+	if p != nil && len(p.acting) > 0 {
+		e.keepSpotsAt(p.acting, keeperAct)
+	}
 	switch {
 	case done != nil:
 		done <- answer
 	case late != nil:
 		late(answer)
 	}
+}
+
+// actOutAt reports whether a changeover act naming one of nodes is out and not
+// past its expiry: Core is ending the orders there, and its answer comes
+// after the ends it sent (dispatch's changeoverAct, then the door's answer).
+// PIN: TestKeepStagedChangeover_ACancelsActEndingTheReturnLeavesTheSpare
+func (e *Engine) actOutAt(nodes ...string) bool {
+	return e.actOut(func(p *pendingAsk) bool {
+		return slices.ContainsFunc(nodes, func(n string) bool { return n != "" && slices.Contains(p.acting, n) })
+	})
+}
+
+// cancelOut is actOutAt's question for a CANCEL: whether the act of changeover
+// coID's CANCEL is out. Until Core answers, the changeover is open while Core
+// ends its legs, and nothing makes an order for it (a plan, a held leg, a
+// follow-on) or reads an end as one of its positions'. In memory only.
+// PIN: TestChangeoverCancel_AppliesOnCoresAnswer
+func (e *Engine) cancelOut(coID int64) bool {
+	return e.actOut(func(p *pendingAsk) bool { return p.cancels == coID })
+}
+
+// actOut reports whether a changeover act that match takes is out and not
+// past its expiry.
+func (e *Engine) actOut(match func(*pendingAsk) bool) bool {
+	now := clock.Now()
+	e.asks.mu.Lock()
+	defer e.asks.mu.Unlock()
+	for _, p := range e.asks.pending {
+		if (len(p.acting) > 0 || p.cancels != 0) && !now.After(p.expires) && match(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // seatAskedLocked reports whether an ask for the seat at nodeID is out.
@@ -419,6 +521,12 @@ func askAppliersByKind() map[string]askApplier {
 		protocol.AskReleasePoints:  nil,
 		protocol.AskHeldPartials:   nil,
 		protocol.AskLoaderRetrieve: nil,
+		// A changeover START's look: the tap that waits reads it, and it
+		// changes nothing here.
+		protocol.AskChangeoverLook: nil,
+		// The act: Core's yes plans the changeover's waiting positions
+		// (applyChangeoverAct).
+		protocol.AskChangeoverAct: applyChangeoverAct,
 		// The reseat: with no carrier at the node, the cart the ask saw left;
 		// a carrier there was bound by its landing (applyReseat).
 		protocol.AskReseat: applyReseat,

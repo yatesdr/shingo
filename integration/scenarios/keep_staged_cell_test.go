@@ -62,8 +62,9 @@ func startKeepStagedCore(t *testing.T) kscCore {
 // Edge the spot it reads on each decision. The Edge engine's tests count what
 // each decision creates; this asserts Core takes each for what it is: the short
 // swap's spot pickup lifts the spare, a return is a plain order, the
-// changeover's market swap waits behind the return, the cancel reaches what
-// has not flown, and the keeper refills the spot when the flown return lands.
+// changeover's market swap waits behind the return, and the cancel's act at
+// Core ends every order whose robot has lifted nothing, the return's too, so
+// the spare stays on the spot for the staying part and nothing is ordered.
 func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	t.Parallel()
 	core := startKeepStagedCore(t)
@@ -290,45 +291,29 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 				"for the spot, never take the spare", leg.UUID, holds(c))
 		}
 	}
-	// A robot takes the return. Edge learns an order is with the fleet at its
-	// waybill; until then a cancel withdraws a vendor order nothing is driving.
+	// A robot takes the return and has lifted nothing yet. Edge learns an
+	// order is with the fleet at its waybill.
 	sim.DriveStateWithRobot(coreOf(ret).VendorOrderID, "RUNNING", "KSC-AMR")
 	settle()
 	if s := edgeStatus(ret); protocol.ChangeoverStartActionFor(s) == protocol.ChangeoverStartCancel {
-		t.Fatalf("the return reads %q at Edge with a robot on it, want a status a cancel leaves alone", s)
+		t.Fatalf("the return reads %q at Edge with a robot on it, want it with the fleet", s)
 	}
 
-	// ── 3. The cancel: what had not flown is cancelled at Core, the flown
-	// return lands, and the keeper refills the spot for the staying part. ──
-	mustNil(t, edge.Engine.CancelProcessChangeover(processID), "cancel")
+	// ── 3. The cancel: Core's act ends every order whose robot has lifted
+	// nothing, the return's too. The spare stays on the spot, the staying
+	// part's, and neither the cancel nor the keeper orders anything. ──
+	mustNil(t, bus.Asking(func() error { return edge.Engine.CancelProcessChangeover(processID) }), "cancel")
 	settle()
-	for _, o := range co.legs {
+	for _, o := range append(co.legs, ret) {
 		if c := coreOf(o); c.Status != protocol.StatusCancelled {
 			t.Errorf("after cancel, %s %d reads %q at Core, want cancelled", o.OrderType, o.ID, c.Status)
 		}
 	}
-	if c := coreOf(ret); protocol.IsTerminal(c.Status) {
-		t.Errorf("the flown return reads %q at Core after the cancel, want it still landing", c.Status)
+	if b, err := coreDB.GetBin(spare.ID); err != nil || b.NodeID == nil || *b.NodeID != spot.ID {
+		t.Errorf("the spare is not on %s after the cancel ended its return (%v)", kscSpot, err)
 	}
-	// Core still has the spare on the spot and it is the staying part, but its
-	// return is already with the fleet: the spare is leaving. The cancel decides
-	// the spot as bare, so it sends nothing back a second time, and it orders
-	// nothing: the spot is the keeper's.
 	if after := step(); len(after.legs) != 0 || len(after.returns) != 0 || len(after.refills) != 0 {
-		t.Fatalf("the cancel made legs=%d refills=%d returns=%d, want nothing: the spare on the spot is leaving "+
-			"and the keeper refills the spot", len(after.legs), len(after.refills), len(after.returns))
-	}
-
-	// The return lands. Its end is a decision point of the keeper, which now
-	// keeps the spot for the staying part and finds it bare.
-	sim.DriveStateWithRobot(coreOf(ret).VendorOrderID, "FINISHED", "KSC-AMR")
-	settle()
-	kept := step()
-	if len(kept.legs) != 0 || len(kept.returns) != 0 || len(kept.refills) != 1 {
-		t.Fatalf("after the return landed: legs=%d refills=%d returns=%d, want the keeper's one refill",
-			len(kept.legs), len(kept.refills), len(kept.returns))
-	}
-	if r := kept.refills[0]; r.PayloadCode != kscPartA {
-		t.Errorf("the keeper's refill carries %q, want the staying part %s", r.PayloadCode, kscPartA)
+		t.Fatalf("the cancel made legs=%d refills=%d returns=%d, want nothing: the spare stays on the spot",
+			len(after.legs), len(after.refills), len(after.returns))
 	}
 }

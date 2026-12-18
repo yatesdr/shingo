@@ -41,14 +41,16 @@ Swap on the press's back), each position once. A press's back that the other sty
 entering press one position behind the leaving style, a press into a style that starts on its back, a Sequential
 pair into a press on its two nodes) is one such position: swapped once, its bin to the leaving style's destination
 and the entering style's set down. At a back both presses share across a front that moves, the bin stays only when
-it is right for the entering style (an empty of a carrier type that fits); else it is swapped. A press position only
+it is right for the entering style (an empty the entering part may ride, by the carrier rule under "Reading the
+line"); else it is swapped. A press position only
 the entering style uses is brought its bin (a plain delivery), or swapped when the one answer to "is there a bin on
 this node" (`binOnNode`, from Core's bins record) reads a bin there; where the Edge's copy of Core's record cannot
 answer, it is swapped only when the Edge's seat binds a bin there, as before: no lift first at a node the Edge cannot
 see. Tests:
 `TestDiffStyleClaims_Swap`, `_Drop`, `_Add`, `_Unchanged`; `TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions`,
 `TestPressPositions_ANewPositionReadsCoresRecord`, `TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound`,
-`TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped`; the table, whose rows rule 12 checks.
+`TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped`,
+`TestChangeoverRules_2_ASharedBackStaysOnlyWhenTheEnteringPartRidesItsBin`; the table, whose rows rule 12 checks.
 
 **3. The old bin leaves by the leaving style.** It is lifted at its position and taken to the leaving style's
 outbound destination, and its order names the leaving style's part. Test:
@@ -108,20 +110,25 @@ wait to the member the pickup after it resolves, an empty on a produce line: `wa
 `TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo`, Core's
 `TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts`.
 
-**9. An Index press shifts only into an Index press on the same positions**, on carrier types that fit, and only when
-the bins it moves forward are right for the entering style: an empty on a produce press; on a consume press a full,
-which is the leaving part's, so a consume press changing part never shifts. Then the press shifts as its own swap
+**9. An Index press shifts only into an Index press on the same positions**, and only when the bin it moves forward,
+the back's, is right for the entering style: one the entering part may ride (the carrier rule under "Reading the
+line"), and an empty on a produce press; on a consume press a full, which is the leaving part's, so a consume press
+changing part never shifts. Then the press shifts as its own swap
 does (Robot 2 moves the back forward, Robot 1 clears the front and refills the back). In every other case there is
 no shift: each press position is planned by itself (rules 1 and 2). Tests:
 `TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions`,
 `TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions`,
-`TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift`.
+`TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift`,
+`TestChangeoverRules_9_AShiftAsksWhetherTheEnteringPartRidesTheBinStanding`.
 
 **10. A Sequential A/B pair is two positions**, each with its own order and its own release; the plan does not order
 them. Kept as the code stood. The operator (or the PLC) releases each; the release of the position the line pulls
-from waits until its partner's leg has delivered (`flipTargetReady`). Tests: `TestPlanNodeAction_Sequential_IsPerNode`,
+from waits until its partner's leg has delivered (`flipTargetReady`). A produce pair's parked side, once Core's catalog
+has arrived, keeps its empty when the entering part may ride it (the carrier rule under "Reading the line"), and is
+not ordered. Tests: `TestPlanNodeAction_Sequential_IsPerNode`,
 `TestBuildSwapChangeoverSteps_Sequential_ParkedSideWaitsAtItsOwnNode`,
-`TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery`.
+`TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery`,
+`TestSequentialReuseSkip_TheParkedSideStaysWhenTheEnteringPartRidesItsEmpty`, `TestSequentialReuseSkip_NoCatalogNoSkip`.
 
 **The Sequential pair's special case: its second side is ordered only when the first side's new bin lands.** START
 orders the side the line is not pulling from (the first); the side it pulls from (the second) is planned with it but
@@ -199,6 +206,14 @@ both positions' carts down at one staging node today.
 
 A plan reads what stands on each changing node once (`ApplyNodeState`, over `nodeStateAt`), after the press positions
 are decided, so each position is judged by its own seat.
+
+**The carrier rule.** Whether a bin the plan leaves for the entering style is one its part may ride is Core's rule,
+asked on the Edge over the catalog Core sends with the node list (`ridesStanding`, beside `partPermitsCarrier`): a
+part with carriers listed rides only those, and may list several; a part with none listed rides anything. The bin is
+the one standing there, of the type Core's bins record names (`nodeStateAt`); where the record names none, it is one
+the leaving part could ride, so the entering part must ride every carrier the leaving part may. Rules 1, 2, 9 and 10's
+parked side ask it (`ridesBinAt`). Before Core's catalog arrives an Index changeover is refused and a Sequential
+parked side is swapped.
 
 **Empty is add.** A Swap whose seat says its carrier has gone becomes an Add: a swap's legs lift before they set
 down, and a lift at an empty node holds its reserve at Core with no limit. One press position's tooling Evacuate is

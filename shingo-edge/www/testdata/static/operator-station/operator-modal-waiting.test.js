@@ -116,5 +116,19 @@ eq(waitingLabel({ status: 'dispatched' }), BASE + ' — in transit', 'dispatched
 eq(waitingLabel({ status: 'reshuffling' }), BASE, 'unmapped status → bare base');
 eq(waitingLabel({}), BASE, 'blocker with no status → bare base');
 
-console.log('operator-modal waitingLabel: ' + passed + ' passed, ' + failed + ' failed');
+// The changeover task's chip (skipNoteOf): "Auto-skipped" only for a skip. A
+// waiting position's note is the planner's reason for the desktop's Retry and
+// Skip (Engine.noteWaiting), as error's and capacity_blocked's are: no chip.
+vm.runInContext(extractFn(modalSrc, 'skipNoteOf') + '\nthis.skipNoteOf = skipNoteOf;', ctx);
+const skipNoteOf = ctx.skipNoteOf;
+const why = 'SYN-POS-01: style SYN-NEXT has no Outbound destination';
+for (const state of ['waiting', 'error', 'capacity_blocked']) {
+    eq(skipNoteOf({ state: state, skip_note: why }), '', state + ' carries a reason, not a skip');
+}
+eq(skipNoteOf({ state: 'switched', skip_note: why }), why, 'a skipped leg keeps its chip');
+eq(skipNoteOf({ state: 'line_cleared', skip_note: why }), why, 'an auto-cleared drop keeps its chip');
+eq(skipNoteOf({ state: 'switched' }), '', 'no note, no chip');
+eq(skipNoteOf(null), '', 'no task, no chip');
+
+console.log('operator-modal waitingLabel and skipNoteOf: ' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed === 0 ? 0 : 1);

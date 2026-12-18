@@ -67,7 +67,7 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 	// The plan as persisted: the order's rows point into it.
 	stepsJSON, err := json.Marshal(steps)
 	testutil.MustNoErr(t, err, "marshal the plan")
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(stepsJSON)), "persist the plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, order.ID, string(stepsJSON)), "persist the plan")
 	plan := BuildComplexPlan(steps)
 	// The store drop first, as DispatchPreparedComplex does (slots before bins):
 	// it is a standalone STOR node, a slot need (slotNeedsOver asks the plain

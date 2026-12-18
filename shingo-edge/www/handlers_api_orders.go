@@ -419,7 +419,8 @@ func (h *Handlers) apiCancelOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mgr := h.engine.OrderManager()
-	if err := mgr.CancelOrderByPerson(orderID); err != nil {
+	who, _ := h.sessions.getUser(r)
+	if err := mgr.CancelOrderByPerson(orderID, who); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

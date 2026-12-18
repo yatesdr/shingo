@@ -88,6 +88,17 @@ func actLegsOf(lls []*legLoad) []release.ActLeg {
 	return out
 }
 
+// refuseWhileCoreActs refuses a RELEASE tapped at a position of an open
+// changeover still waiting on Core's act (release.WaitsOnCore): a tap that
+// still arrives (a stale screen, a tap in flight) is refused before anything
+// is written.
+func (e *Engine) refuseWhileCoreActs(nodeID int64) error {
+	if node := e.loadWaitsOnCore(nodeID); node != "" {
+		return release.WaitsOnCore(node)
+	}
+	return nil
+}
+
 // ── Door 2 ────────────────────────────────────────────────────────────────
 
 // ReleaseOrderWithLineside performs the operator's release click on one
@@ -97,6 +108,9 @@ func actLegsOf(lls []*legLoad) []release.ActLeg {
 // holds with an intent (the curtain, a lift, Core unreachable), and an order
 // Core will not release is refused with Core's own account of why.
 func (e *Engine) ReleaseOrderWithLineside(orderID int64, disp ReleaseDisposition) error {
+	if node := e.loadOrderWaitsOnCore(orderID); node != "" {
+		return release.WaitsOnCore(node)
+	}
 	act := e.newAct(release.OriginStationOrder, 0, disp.CalledBy)
 	act.declareFull = disp.DeclareFull
 	unlock := e.lockOrderNode(orderID)
@@ -118,6 +132,9 @@ func (e *Engine) ReleaseOrderWithLineside(orderID int64, disp ReleaseDisposition
 // (release.PlanPair's Route, releaseChangeoverNode).
 // PIN: TestReleaseS5Pins, TestScenario_TwoRobotSupplyDiggingAtThePress_GoesOnThatPress (integration)
 func (e *Engine) ReleaseStagedOrders(nodeID int64, disp ReleaseDisposition) error {
+	if err := e.refuseWhileCoreActs(nodeID); err != nil {
+		return err
+	}
 	act := e.newAct(release.OriginStationPair, nodeID, disp.CalledBy)
 	act.declareFull = disp.DeclareFull
 	unlock := e.lockNode(nodeID)
@@ -208,6 +225,11 @@ func (e *Engine) ReleaseChangeoverWaitFor(processID, processNodeID int64, purpos
 }
 
 func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp ReleaseDisposition, purpose release.Purpose) (ReleaseChangeoverWaitResult, error) {
+	if onlyNodeID != 0 {
+		if err := e.refuseWhileCoreActs(onlyNodeID); err != nil {
+			return ReleaseChangeoverWaitResult{}, err
+		}
+	}
 	origin, scope := release.OriginChangeoverSweep, "all-nodes"
 	if onlyNodeID != 0 {
 		origin, scope = release.OriginChangeoverNode, fmt.Sprintf("node=%d", onlyNodeID)

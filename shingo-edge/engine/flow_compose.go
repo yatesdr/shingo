@@ -548,7 +548,7 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 		}, nil
 	}
 
-	plan, err := e.planChangeoverFrom(processID, req.ToStyleID, fromClaims, toClaims, false)
+	plan, err := e.planChangeoverFrom(processID, req.ToStyleID, fromClaims, toClaims)
 	if err != nil {
 		return nil, err
 	}
@@ -907,11 +907,11 @@ func (e *Engine) saveFlowTx(tx *sql.Tx, process *processes.Process, style proces
 			return nil, nil, fmt.Errorf("%s: %w", c.cell.CoreNodeName, err)
 		}
 		result.Written++
-		// Turning a claim's auto-reorder on is a person saying go at its
-		// position (processes.GoReorderAtCoreNode), in the save's own
+		// Turning a claim's auto-reorder on is a person restarting it at its
+		// position (processes.RestartAutoReorderAtCoreNode), in the save's own
 		// transaction. Only the turn: a save that leaves it on says nothing.
 		if armsAutoReorder(c) {
-			if err := processes.GoReorderAtCoreNode(tx, processID, c.cell.CoreNodeName, clock.Now()); err != nil {
+			if err := processes.RestartAutoReorderAtCoreNode(tx, processID, c.cell.CoreNodeName, clock.Now()); err != nil {
 				return nil, nil, err
 			}
 		}

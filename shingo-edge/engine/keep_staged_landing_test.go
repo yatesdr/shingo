@@ -108,25 +108,57 @@ func TestKeepStagedLanding_IncomingRefillBeforeCutoverStays(t *testing.T) {
 }
 
 // (b) The changeover is cancelled with the incoming style's refill already
-// flying; it lands after the cancel decided the spot, and goes back to its own
-// source, carrying its part, an empty untagged.
-func TestKeepStagedLanding_FlownIncomingRefillAfterCancelGoesBack(t *testing.T) {
+// flying. One the keeper made behind the changeover's live leg carries the
+// changeover's episode (liftingOrigin): Core's act, naming the spot, ends it
+// (its recovery takes the bin home), and the Edge orders no return for it. One
+// of no episode is not the changeover's, and the act takes the changeover's
+// own alone: it lands after the cancel decided the spot, and goes back to its
+// own source, carrying its part, an empty untagged.
+func TestKeepStagedLanding_FlownIncomingRefillAtCancel(t *testing.T) {
 	t.Parallel()
+	incoming := func(t *testing.T, fx *coFixture) *domain.Order {
+		t.Helper()
+		refills, _ := liveSpot(t, fx, "SPOT")
+		for i := range refills {
+			if refills[i].PayloadCode == "PART-NEW" {
+				return &refills[i]
+			}
+		}
+		return nil
+	}
 	for _, role := range bothRoles {
-		t.Run(string(role), func(t *testing.T) {
+		t.Run(string(role)+"/of the changeover's episode, Core's act ends it", func(t *testing.T) {
+			t.Parallel()
+			fx := seedLanding(t, role, lineRows(role))
+			startKSChangeover(t, fx)
+			keeperRefillsBehindTheLegs(t, fx)
+			markSpotOrdersFlown(t, fx, "SPOT", 1)
+			flown := incoming(t, fx)
+			if flown == nil {
+				t.Fatal("fixture: no incoming-style refill flying at the cancel")
+			}
+			co, err := fx.db.GetActiveProcessChangeover(fx.processID)
+			testutil.MustNoErr(t, err, "the changeover")
+			_, err = fx.db.Exec(`UPDATE orders SET origin_id = ? WHERE id = ?`, fx.eng.changeoverOrigin(co.ID).ID, flown.ID)
+			testutil.MustNoErr(t, err, "made behind the changeover's live leg, on its episode")
+
+			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+
+			if o, err := fx.db.GetOrder(flown.ID); err != nil || o.Status != orders.StatusCancelled {
+				t.Errorf("the flown refill reads %+v (%v) after the cancel, want ended by Core's act", o, err)
+			}
+			if _, returns := liveSpot(t, fx, "SPOT"); len(returns) != 0 {
+				t.Errorf("returns after the cancel = %+v, want none: the recovery takes the bin home", returns)
+			}
+		})
+		t.Run(string(role)+"/of no episode, it lands and goes back", func(t *testing.T) {
 			t.Parallel()
 			fx := seedLanding(t, role, lineRows(role))
 			startKSChangeover(t, fx)
 			keeperRefillsBehindTheLegs(t, fx)
 			markSpotOrdersFlown(t, fx, "SPOT", 1)
 			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
-			var flown *domain.Order
-			refills, _ := liveSpot(t, fx, "SPOT")
-			for i := range refills {
-				if refills[i].PayloadCode == "PART-NEW" {
-					flown = &refills[i]
-				}
-			}
+			flown := incoming(t, fx)
 			if flown == nil {
 				t.Fatal("fixture: no incoming-style refill survived the cancel in flight")
 			}
@@ -152,11 +184,13 @@ func TestKeepStagedLanding_FlownIncomingRefillAfterCancelGoesBack(t *testing.T) 
 // moment, which Core answers with the same wrong bin still on the spot, counts
 // that return as the spare leaving instead of sending it back again. And the
 // return's own completion, which is a decision point like any order's end, finds
-// the spot bare with a refill already coming and orders nothing.
+// the spot bare with a refill already coming and orders nothing. The refill set
+// down before Core's act reached it, so the act names nothing.
 func TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing(t *testing.T) {
 	t.Parallel()
 	rows := lineRows(protocol.ClaimRoleConsume)
 	fx := seedLanding(t, protocol.ClaimRoleConsume, rows)
+	coreFor(t, fx.eng).orders = pickNothing
 	startKSChangeover(t, fx)
 	keeperRefillsBehindTheLegs(t, fx)
 	markSpotOrdersFlown(t, fx, "SPOT", 1)
@@ -191,9 +225,11 @@ func TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing(t *testing.T)
 }
 
 // F5: a cancel with the staying style's spare already leaving on a flown return
-// decides the spot as bare: no second return, and nothing ordered by the cancel.
-// The keeper's next pass, for the staying claim and with nothing kicking it,
-// orders the refill of the staying part to stand behind it.
+// decides the spot as bare: no second return, and nothing ordered by the cancel
+// itself. Core's word ending the legs (its act, coded not_needed, which holds
+// no keeper) is the keeper's next decision point, for the staying claim: it
+// orders the refill of the staying part to stand behind the spare that is
+// leaving, and the keeper's sweep orders no second.
 func TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying(t *testing.T) {
 	t.Parallel()
 	rows := map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
@@ -208,23 +244,74 @@ func TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying(t *testing.T) {
 
 	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
 
-	refills, returns := liveSpot(t, fx, "SPOT")
-	if len(returns) != 1 {
+	if legs := changeoverLegs(t, fx); len(legs) != 0 {
+		t.Fatalf("fixture: %d legs live after the cancel, want Core's act to have ended them", len(legs))
+	}
+	oldRefills := func() int {
+		refills, _ := liveSpot(t, fx, "SPOT")
+		n := 0
+		for _, r := range refills {
+			if r.PayloadCode == "PART-OLD" {
+				n++
+			}
+		}
+		return n
+	}
+	if _, returns := liveSpot(t, fx, "SPOT"); len(returns) != 1 {
 		t.Errorf("returns after the cancel = %d, want only the one already flying", len(returns))
 	}
-	if len(refills) != 0 {
-		t.Fatalf("the cancel ordered %d refill(s), want none: the keeper refills the spot", len(refills))
+	if n := oldRefills(); n != 1 {
+		t.Fatalf("PART-OLD refills at Core's word = %d, want 1 to stand behind the spare that is leaving", n)
 	}
 	fx.eng.sweepCellLevels()
-	refills, _ = liveSpot(t, fx, "SPOT")
-	old := 0
-	for _, r := range refills {
-		if r.PayloadCode == "PART-OLD" {
-			old++
-		}
+	if n := oldRefills(); n != 1 {
+		t.Fatalf("PART-OLD refills after the keeper's sweep = %d, want the one still", n)
 	}
-	if old != 1 {
-		t.Fatalf("PART-OLD refills after the keeper's pass = %d, want 1 to stand behind the spare that is leaving", old)
+}
+
+// A CANCEL whose act ends the spare's return before its robot lifted it, after
+// the changeover's legs: the spare stays on the spot, the staying part's. The
+// keeper decides at Core's answer, not at the legs' ends, when the return
+// still read live and the spare as leaving.
+func TestKeepStagedChangeover_ACancelsActEndingTheReturnLeavesTheSpare(t *testing.T) {
+	t.Parallel()
+	rows := map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
+		"SPOT": {Occupied: true, PayloadCode: "PART-OLD"}}
+	fx := seedLanding(t, protocol.ClaimRoleConsume, rows)
+	startKSChangeover(t, fx)
+	_, returns := liveSpot(t, fx, "SPOT")
+	if len(returns) != 1 {
+		t.Fatalf("fixture: the start made %d returns, want 1", len(returns))
+	}
+	ret := returns[0]
+	testutil.MustNoErr(t, fx.db.UpdateOrderStatus(ret.ID, string(protocol.StatusInTransit)), "a robot takes the return")
+	core := coreFor(t, fx.eng)
+	core.mu.Lock()
+	core.orders = func(kind string, ask protocol.ChangeoverAsk) []protocol.ChangeoverOrder {
+		picks := coreLikePicks(fx.eng, ask, nil)
+		if kind == protocol.AskChangeoverAct {
+			picks = append(picks, protocol.ChangeoverOrder{OrderUUID: ret.UUID, Node: "SPOT",
+				Verdict: protocol.ChangeoverCancel, Why: "its robot has lifted nothing"})
+		}
+		return picks
+	}
+	core.mu.Unlock()
+
+	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+
+	if legs := changeoverLegs(t, fx); len(legs) != 0 {
+		t.Fatalf("fixture: %d legs live after the cancel, want Core's act to have ended them", len(legs))
+	}
+	refills, returns := liveSpot(t, fx, "SPOT")
+	if len(returns) != 0 {
+		t.Fatalf("returns after the cancel = %d, want the one Core ended gone", len(returns))
+	}
+	if len(refills) != 0 {
+		t.Fatalf("the keeper ordered %d refill(s) behind a spare Core's act left on the spot: %+v", len(refills), refills)
+	}
+	fx.eng.sweepCellLevels()
+	if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 0 {
+		t.Fatalf("refills after the keeper's sweep = %d, want none", len(refills))
 	}
 }
 

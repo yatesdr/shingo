@@ -1227,7 +1227,7 @@ func TestSequentialReuseSkip_PlansExactlyOneOrder(t *testing.T) {
 		{protocol.ClaimRoleProduce, 1},
 		{protocol.ClaimRoleConsume, 2},
 	} {
-		diffs := ApplySequentialReuseShortcut(seqReuseDiffs(tc.role), sameCarrier, nil)
+		diffs := ApplySequentialReuseShortcut(seqReuseDiffs(tc.role), ksCatalog(sameCarrier), nil, nil)
 		plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 		if got := plan.OrderCount(); got != tc.want {
 			t.Errorf("%s same-carrier changeover plans %d orders, want %d. expected_orders is stamped "+

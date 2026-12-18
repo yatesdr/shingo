@@ -409,10 +409,10 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 	// it moved something: asIntent puts every group choice back, so the stages
 	// report a change on every pass that re-chooses the same slot. Comparing the
 	// result with what was loaded writes only a choice that actually changed.
-	changed := !reflect.DeepEqual(newSteps, stored)
-
-	if changed {
-		d.persistWidenedPlan(order, newSteps)
+	if !reflect.DeepEqual(newSteps, stored) {
+		if err := d.persistWidenedPlan(order, newSteps); err != nil {
+			return nil, dispatchStep{done: true, err: err}
+		}
 	}
 	resolvedSteps = newSteps
 
@@ -495,7 +495,9 @@ func (d *Dispatcher) reserveComplexSources(order *orders.Order, resolvedSteps []
 		d.placeByContentsAtReserve(order, plan, assigned)
 	}
 	if plan.Reanchored {
-		d.persistWidenedPlan(order, plan.ResolvedSteps)
+		if err := d.persistWidenedPlan(order, plan.ResolvedSteps); err != nil {
+			return nil, nil, dispatchStep{done: true, err: err}
+		}
 	}
 	if ownerEnded(rerr) {
 		d.dbg("complex: order %d ended before its source reserve: nothing held", order.ID)
@@ -967,40 +969,31 @@ func (d *Dispatcher) SkipOrder(order *orders.Order, code, detail string) {
 
 // persistWidenedPlan writes a rewritten step plan back to the order and
 // re-extracts its endpoints, which may shift when an NGRP step resolves to a
-// concrete child; the handler-side lookups read those columns. Every write,
-// the marshal included, logs and continues: the plan is re-derived from the
-// Group stamp next pass. A spliced plan goes with its rows: the rows move back
-// first (unspliceCarts), and a plan whose rows could not move is not written.
-func (d *Dispatcher) persistWidenedPlan(order *orders.Order, newSteps []resolvedStep) {
-	if err := unspliceCarts(d.db, d.dbg, order, newSteps); err != nil {
-		log.Printf("dispatch: complex order %d: its rows could not leave the spliced plan: %v "+
-			"(the plan is not rewritten this pass)", order.ID, err)
-		return
-	}
-	stepsJSON, mErr := json.Marshal(newSteps)
-	if mErr != nil {
-		log.Printf("dispatch: marshal widened steps for complex order %d: %v", order.ID, mErr)
-	} else if uErr := d.db.UpdateOrderStepsJSON(order.ID, string(stepsJSON)); uErr != nil {
-		log.Printf("dispatch: update steps_json for complex order %d: %v", order.ID, uErr)
-	} else {
-		order.StepsJSON = string(stepsJSON)
-	}
-
+// concrete child; the handler-side lookups read those columns. A spliced plan
+// goes with its rows (unspliceCarts). The plan, its endpoints and its rows are
+// one write (storePlan). A write that fails is logged and the pass goes on:
+// the plan is re-derived from the Group stamp next pass. A write refused
+// because the stored plan changed since the pass read it is returned: the
+// pass is working a plan that is no longer the order's, and the caller ends
+// it, so the next pass reads the plan again.
+func (d *Dispatcher) persistWidenedPlan(order *orders.Order, newSteps []resolvedStep) error {
+	w := planWrite{bins: orders.BinRows{Shift: unspliceCarts(order, newSteps)}}
 	newSource, newDelivery := extractEndpoints(newSteps)
 	if newSource != order.SourceNode {
-		if err := d.db.UpdateOrderSourceNode(order.ID, newSource); err != nil {
-			log.Printf("dispatch: update source_node for complex order %d: %v", order.ID, err)
-		} else {
-			order.SourceNode = newSource
-		}
+		w.source = &newSource
 	}
 	if newDelivery != order.DeliveryNode {
-		if err := d.db.UpdateOrderDeliveryNode(order.ID, newDelivery); err != nil {
-			log.Printf("dispatch: update delivery_node for complex order %d: %v", order.ID, err)
-		} else {
-			order.DeliveryNode = newDelivery
-		}
+		w.delivery = &newDelivery
 	}
+	err := storePlan(d.db, order, newSteps, w)
+	if errors.Is(err, orders.ErrPlanChangeRefused) {
+		log.Printf("dispatch: complex order %d: its plan changed under this pass; the pass ends: %v", order.ID, err)
+		return err
+	}
+	if err != nil {
+		log.Printf("dispatch: complex order %d: its widened plan is not written this pass: %v", order.ID, err)
+	}
+	return nil
 }
 
 // revertFungibleDropoffToGroup puts a blocked final dropoff back to the node
@@ -1029,16 +1022,19 @@ func (d *Dispatcher) revertFungibleDropoffToGroup(order *orders.Order, steps []r
 		"tick picks a slot that can take it", order.ID, steps[idx].Node, group)
 	steps[idx].Node = group
 	steps[idx].Vacate = nil // housekeeping; plan.StampHonoured would ignore it anyway
-	d.persistWidenedPlan(order, steps)
-	return true
+	// A revert refused because the plan changed under the pass wrote nothing.
+	return d.persistWidenedPlan(order, steps) == nil
 }
 
 // refuseComplexHandover is a complex order's answer to a handover that did not
-// send it, clause for clause the plain path's:
+// send it, clause for clause the plain path's, and one of its own:
 //
 //   - the order ended: nothing was held and nothing is written;
 //   - a lost ask CAS: another caller owns the order and is dispatching it, so
 //     nothing is touched;
+//   - its plan write refused (orders.ErrPlanChangeRefused, the create's own
+//     plan through the door): nothing was sent and nothing is touched. The
+//     plain path reads it as a fleet refusal (the last clause);
 //   - the bin it names has gone: skipped, as a plain move is;
 //   - a refused hand: nothing was taken; it parks under the refusing leg's cause;
 //   - the ask could not be opened (StatusWriteFailed): it waits under
@@ -1052,6 +1048,11 @@ func (d *Dispatcher) refuseComplexHandover(order *orders.Order, err error) {
 		d.dbg("complex: order %d ended before its fleet handover: nothing sent", order.ID)
 	case IsConcurrentTransition(err):
 		log.Printf("dispatch: complex order %d was dispatched by another caller first — yielding: %v", order.ID, err)
+	case errors.Is(err, orders.ErrPlanChangeRefused):
+		// The create's plan write (buildUnsealedCreate) found the order's plan,
+		// wait or status changed since the pass read it: nothing was sent, and
+		// the next pass reads the order again.
+		log.Printf("dispatch: complex order %d changed under its create — yielding: %v", order.ID, err)
 	case errors.Is(err, reservations.ErrNotTheNamedBin):
 		d.skipOrderInternal(order, string(protocol.TermNotNeeded),
 			fmt.Sprintf("complex order %d: the bin it names is no longer on its source: %v", order.ID, err))

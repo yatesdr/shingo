@@ -142,7 +142,7 @@ func TestCanAcceptOrders(t *testing.T) {
 		existing, err := db.ListProcessNodesByProcess(processID)
 		testutil.MustNoErr(t, err, "list process nodes")
 		tasks := []processes.NodeTaskInput{{ProcessID: processID, CoreNodeName: "TEST-NODE", Situation: "swap", State: "swap_required"}}
-		_, err = service.NewChangeoverService(db).Create(processID, &fromStyleID, toStyleID, "test", "test changeover", nil, tasks, nil, existing)
+		_, err = service.NewChangeoverService(db).Create(processID, &fromStyleID, toStyleID, "test", "test changeover", tasks, nil, existing)
 		testutil.MustNoErr(t, err, "create changeover")
 		eng := &Engine{db: db}
 
@@ -168,7 +168,7 @@ func TestCanAcceptOrders(t *testing.T) {
 		// loader that only supplies empties and isn't part of the swap. It must
 		// stay available (regression guard for the "node X unavailable:
 		// changeover in progress" loader bug).
-		_, err = service.NewChangeoverService(db).Create(processID, &fromStyleID, toStyleID, "test", "loader not in changeover", nil, nil, nil, nil)
+		_, err = service.NewChangeoverService(db).Create(processID, &fromStyleID, toStyleID, "test", "loader not in changeover", nil, nil, nil)
 		testutil.MustNoErr(t, err, "create changeover")
 		eng := &Engine{db: db}
 
@@ -187,7 +187,7 @@ func TestCanAcceptOrders(t *testing.T) {
 		toStyleID, err := db.CreateStyle("Style-B", "new style", processID)
 		testutil.MustNoErr(t, err, "create to style")
 
-		coID, err := service.NewChangeoverService(db).Create(processID, &fromStyleID, toStyleID, "test", "test changeover", nil, nil, nil, nil)
+		coID, err := service.NewChangeoverService(db).Create(processID, &fromStyleID, toStyleID, "test", "test changeover", nil, nil, nil)
 		testutil.MustNoErr(t, err, "create changeover")
 		// Mark changeover completed
 		db.UpdateProcessChangeoverState(coID, domain.ChangeoverCompleted)

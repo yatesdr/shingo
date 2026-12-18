@@ -67,7 +67,7 @@ func dispatchableRobot(id string) fleet.RobotStatus {
 	return fleet.RobotStatus{VehicleID: id, Connected: true, Available: true}
 }
 
-// THE BUTTON IS THE SAME CHOOSER AS THE CANCEL-RETURN WATCH (chooseDeclared).
+// THE BUTTON IS THE SAME CHOOSER AS THE CANCEL-RETURN WATCH (chooseHome).
 // A FULL bin goes to the inbound source a claim names for its payload, and the
 // order is the pinned unload-only one.
 func TestRecoverCarriedBin_AFullBinGoesToItsClaimsSourceGroup(t *testing.T) {
@@ -96,7 +96,7 @@ func TestRecoverCarriedBin_AFullBinGoesToItsClaimsSourceGroup(t *testing.T) {
 	if order.RecoversOrderID == nil || *order.RecoversOrderID != carrier.ID {
 		t.Errorf("recovers_order_id = %v, want the bin's cancelled order %d", order.RecoversOrderID, carrier.ID)
 	}
-	want := "AMR-R1 unloads at " + slot.Name + " (returned to " + grp.Name + ", where "
+	want := "AMR-R1 unloads at " + slot.Name + " (returned to " + grp.Name + ", a declared place for "
 	if !strings.Contains(detail, want) {
 		t.Errorf("detail = %q, want it to contain %q — the robot, the node and the declaration that chose it", detail, want)
 	}

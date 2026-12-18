@@ -127,12 +127,13 @@ const (
 	// registers it.
 	SubjectBinLanded = "transit.bin_landed" // Core -> Edge
 
-	// SubjectBinReturn — Core → Edge: what happened to the bin a cancelled
-	// order left on a robot's deck (returning, returned, or held for an
-	// engineer). NOTICE-ONLY: the cancelled order is already terminal at the
-	// Edge, and this changes no order status and no lineside count. Sent to
-	// the cancelled order's station; an Edge too old to register the subject
-	// logs and drops it (SubjectRouter unknown-subject path).
+	// SubjectBinReturn — Core → Edge: what happened to a bin a cancelled or
+	// failed order left on a robot's deck or short of its last drop
+	// (returning, returned, or held for an engineer). NOTICE-ONLY: the order
+	// is already terminal at the Edge, and this changes no order status and no
+	// lineside count. Sent to that order's station; an Edge too old to
+	// register the subject logs and drops it (SubjectRouter unknown-subject
+	// path).
 	SubjectBinReturn = "transit.bin_return"
 
 	// SubjectBinEpochRefresh — Core → Edge: the carrier you hold has started a

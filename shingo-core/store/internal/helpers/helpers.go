@@ -30,6 +30,15 @@ func NullableInt64(p *int64) any {
 	return nil
 }
 
+// NullableString converts *string to a value safe for SQL params (nil-safe):
+// nil is NULL, and "" is the empty string.
+func NullableString(p *string) any {
+	if p != nil {
+		return *p
+	}
+	return nil
+}
+
 // NullableText maps a Go empty string to a SQL NULL. For columns where "" and
 // NULL are meaningfully different — queue_code/queue_cause (a pre-schema row
 // reads back NULL, not the empty code) and orders.origin_id (a UUID column that

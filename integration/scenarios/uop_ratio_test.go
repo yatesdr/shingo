@@ -163,17 +163,8 @@ func TestUOP_OwnersExample_StoresPartsReadsUOP(t *testing.T) {
 	// answers: Core takes it above the pack of 800 and notes so in the bin's
 	// ledger; 803 in both books, read 100 UOP + 3.
 	m = c.ppMark()
-	counted := make(chan error, 1)
-	go func() { counted <- c.edge.Engine.RecordBinCount(assyNode, 803, "uop-operator") }()
-	for waiting := true; waiting; {
-		select {
-		case err := <-counted:
-			mustNil(t, err, "the count of 803 at the line")
-			waiting = false
-		case <-time.After(10 * time.Millisecond):
-			c.bus.PumpAll()
-		}
-	}
+	mustNil(t, c.bus.Asking(func() error { return c.edge.Engine.RecordBinCount(assyNode, 803, "uop-operator") }),
+		"the count of 803 at the line")
 	c.settle()
 	u.hop("5 counted 803", assyNode, first, ksrPartA, 803, 100, 3, m, "-")
 	if got := u.ledgerOps(m, first); got != "cycle_count,cycle_count_over_capacity" {

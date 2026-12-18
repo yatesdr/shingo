@@ -341,7 +341,7 @@ func TestChangeoverEpisode_MintsAndClosesOnce(t *testing.T) {
 	testutil.MustNoErr(t, err, "create from style")
 	toStyle, err := db.CreateStyle("TO", "", procID)
 	testutil.MustNoErr(t, err, "create to style")
-	coID, err := eng.changeoverService.Create(procID, &fromStyle, toStyle, "op", "", nil, nil, nil, nil)
+	coID, err := eng.changeoverService.Create(procID, &fromStyle, toStyle, "op", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 	co, err := db.GetActiveProcessChangeover(procID)
 	if err != nil || co == nil {

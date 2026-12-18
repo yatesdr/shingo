@@ -604,7 +604,8 @@ Departure is a **conjunction of two facts**, and the second one is the part a
 positional rule cannot see:
 
 1. **The robot has left the cell's NODES.** The fleet has confirmed the last
-   step of the leg's `steps_json` whose node is in the claim's cell set —
+   pickup or dropoff of the leg's `steps_json` at a node of the claim's cell
+   set (`protocol.Departed` over the steps after it; a wait is neither) —
    `CoreNodeName`, both paired index positions, and both staging nodes (a leg
    still holding a staging slot has not left, however far its robot has driven).
    `orders.cell_left_at` records it.
@@ -636,13 +637,21 @@ exactly one leg per cycle places at the line, which
 order-scoped witness would need `OrderUUID` on `protocol.UOPAdjustment`, a wire
 change no call site needs yet.
 
-**Three proof events**, not two:
+**Four proof events**, not two:
 
 | Fact | Event | Where |
 |---|---|---|
 | left the cell's nodes | `BinPickedUp` at the departure node | `stampDepartureIfLeftCell` |
 | left the cell's nodes | `IsTerminal` | a leg whose last cell step is its own final step never stamps; terminal covers it |
 | placement recorded | `transit.bin_landed` from Core's intermediate dropoff | `settleCellPlacement`, wired in the landing verb (`landCarrier`) |
+| both, for a plan that places nothing on the line | an `order.update` carrying new steps whose rest (`steps[done:]`) neither lifts nor sets down at a cell node | `planRowOf`, written in Core's word's one statement (`orders.ApplyCoreWord`) |
+
+The fourth is Core changing the plan (a supply redirected home): the new
+steps, their facts, the delivery node and the receipt rule replace the
+create's, and a rest that has left the cell departs the leg at once
+(`protocol.Departed`). A new plan that still sets a bin on the line departs
+by the first three, which wait for the placement's record. An order update
+with no steps changes none of it, so an older Core changes nothing.
 
 Whichever of the two facts arrives second completes the departure, so **arrival
 order does not matter**. In the ordinary case the bind lands first (the outbox

@@ -335,27 +335,25 @@ func (d *Dispatcher) bindChosenDestination(leg *orders.Order, lane, dest *nodes.
 // bindDwellTail writes the chosen destination onto the leg: the dropoff step
 // the append is about to emit, the open lift's set-down at that step (the
 // blocker was lifted with no drop yet), and the delivery_node column. They
-// are three copies of one fact, written in one transaction (BindOrderTail):
-// a write that fails leaves the leg unbound, and the next pass, which reads
-// the column (dwellDestination), chooses from the start and binds one drop.
-// The plan ends at the dwell wait, so the appended step is the first
-// actionable one after it, which is what splitSegment hands the fleet.
+// are three copies of one fact, written in one transaction (storePlan): a
+// write that fails leaves the leg unbound, and the next pass, which reads the
+// column (dwellDestination), chooses from the start and binds one drop. A leg
+// that ended, or whose plan or wait moved, since the pass read it is refused
+// and nothing is written. The plan ends at the dwell wait, so the appended
+// step is the first actionable one after it, which is what splitSegment hands
+// the fleet. No splice runs: the drop is in the slot the walk claimed.
 // PIN: TestDwell_ABindThatFailsHalfwayLeavesOneDrop
+// PIN: TestDwell_AnEndedLegsTailIsNotBound
 func bindDwellTail(db *store.DB, leg *orders.Order, dest *nodes.Node) error {
 	var steps []resolvedStep
 	if err := json.Unmarshal([]byte(leg.StepsJSON), &steps); err != nil {
 		return fmt.Errorf("dwelling leg %d: parse plan before binding its tail: %w", leg.ID, err)
 	}
 	steps = append(steps, resolvedStep{Action: protocol.ActionDropoff, Node: dest.Name})
-	patched, err := json.Marshal(steps)
-	if err != nil {
-		return fmt.Errorf("dwelling leg %d: marshal plan with its tail: %w", leg.ID, err)
-	}
-	if err := db.BindOrderTail(leg.ID, string(patched), len(steps)-1, dest.Name); err != nil {
+	drop := len(steps) - 1
+	if err := storePlan(db, leg, steps, planWrite{delivery: &dest.Name, bins: orders.BinRows{OpenDropAt: &drop}}); err != nil {
 		return fmt.Errorf("dwelling leg %d: bind its tail at %s: %w", leg.ID, dest.Name, err)
 	}
-	leg.StepsJSON = string(patched)
-	leg.DeliveryNode = dest.Name
 	log.Printf("dig dwell: leg %d bound at release to %s", leg.ID, dest.Name)
 	return nil
 }

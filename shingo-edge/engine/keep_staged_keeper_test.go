@@ -32,14 +32,48 @@ func keeperClaimByID(t *testing.T, db *store.DB, nodeID int64) *processes.NodeCl
 	return requestedClaimAtNode(db, node)
 }
 
-// a refill to the spot that has already ended with status.
-func endedRefill(t *testing.T, eng *Engine, db *store.DB, nodeID int64, status protocol.Status) {
+// refillEnd is how endedRefill ends a refill, through the order manager, as
+// its end comes at the plant.
+type refillEnd string
+
+const (
+	endByPerson      refillEnd = "cancelled by a person" // the Orders page's cancel
+	endFailedReply   refillEnd = "failed by Core's reply"
+	endSkippedReply  refillEnd = "skipped by Core's reply"
+	endCancelledWord refillEnd = "cancelled by Core's word" // an order.update Core sent unasked
+	endFailedWord    refillEnd = "failed by Core's word"
+)
+
+// endedRefill is a refill to the spot ended by how. Each end writes its hold on
+// the keep-staged keeper (orders keeper_hold.go) before the end runs it.
+func endedRefill(t *testing.T, eng *Engine, db *store.DB, nodeID int64, how refillEnd) {
 	t.Helper()
 	o, err := eng.orderMgr.CreateRetrieveOrder(orders.RetrieveSpec{Process: &nodeID, Quantity: 1,
 		Delivery: ksSpot, Source: ksMarket, Payload: ksPart, AutoConfirm: true,
 		Origin: orders.Attached("floor-prior")})
 	testutil.MustNoErr(t, err, "prior refill")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(o.ID, string(status)), "end the refill")
+	want := protocol.StatusCancelled
+	switch how {
+	case endByPerson:
+		err = eng.orderMgr.CancelOrderByPerson(o.ID, "Pat")
+	case endFailedReply:
+		want, err = protocol.StatusFailed, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyError, "", "", "no route")
+	case endSkippedReply:
+		want, err = protocol.StatusSkipped, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplySkipped, "", "", "no source bin")
+	case endCancelledWord, endFailedWord:
+		if how == endFailedWord {
+			want = protocol.StatusFailed
+		}
+		testutil.MustNoErr(t, eng.orderMgr.ApplyCoreWord(o.UUID, orders.CoreWord{Status: protocol.StatusInTransit, Version: 1}),
+			"Core's word: in transit")
+		err = eng.orderMgr.ApplyCoreWord(o.UUID, orders.CoreWord{Status: want, Version: 2, Detail: "fleet stop"})
+	default:
+		t.Fatalf("endedRefill: no door ends a refill %s", how)
+	}
+	testutil.MustNoErr(t, err, "end the refill")
+	if got, err := db.GetOrder(o.ID); err != nil || got.Status != want {
+		t.Fatalf("the refill reads %+v (%v), want it %s", got, err, want)
+	}
 }
 
 func keeperCell(t *testing.T) (*Engine, *store.DB, int64) {
@@ -49,16 +83,20 @@ func keeperCell(t *testing.T) (*Engine, *store.DB, int64) {
 	return eng, db, nodeID
 }
 
-// A refill that ended failed, skipped or cancelled is not re-created: a
-// structural failure would repeat on a timer, and a cancel is someone saying
-// stop (at SPR, five cancels drew five identical re-creations). REQUEST
-// re-arms it.
+// A refill that ended failed, skipped or cancelled is not re-created at once:
+// a failure, a skip or Core's own cancel holds the keeper for its retry
+// (domain.KeeperRetry), and a person's cancel until a person restarts it (at
+// SPR, five cancels drew five identical re-creations). REQUEST restarts it.
+// The engine is wired as at a plant, so the end runs the keeper at once
+// (kickKeepSpot): the hold is written before it.
 func TestKeepStagedKeeper_EndedRefillIsNotRecreated(t *testing.T) {
 	t.Parallel()
-	for _, ended := range []protocol.Status{protocol.StatusFailed, protocol.StatusSkipped, protocol.StatusCancelled} {
+	for _, ended := range []refillEnd{endFailedReply, endSkippedReply, endByPerson, endCancelledWord, endFailedWord} {
 		t.Run(string(ended), func(t *testing.T) {
 			t.Parallel()
 			eng, db, nodeID := keeperCell(t)
+			eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
+			eng.wireEventHandlers()
 			holdingSwap(t, db, nodeID)
 			endedRefill(t, eng, db, nodeID, ended)
 			for i := 0; i < 5; i++ {

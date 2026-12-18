@@ -101,7 +101,7 @@ func TestSuggest_NeverFromTheActiveStyle(t *testing.T) {
 	if _, has := it.Data["suggestion"]; has {
 		t.Fatalf("a value seen with no changeover was suggested: %+v", it)
 	}
-	co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "changeover")
 	testutil.MustNoErr(t, db.SetChangeoverStartCATID(co, "1001"), "start")
 	testutil.MustNoErr(t, eng.CompleteProcessProductionCutover(pid), "cut over")

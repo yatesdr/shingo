@@ -31,8 +31,8 @@ type LifecycleService struct {
 }
 
 // deliveredSeed is what an order.delivered leaves for the delivered emit.
-// binDestNode is set only for a multi-tote delivery: the Core dot-name of
-// the node the carried bin landed at. fromNotice says the notice itself is
+// binDestNode is the Core dot-name of the node the carried bin landed at
+// (protocol.OrderDelivered.BinDestNode). fromNotice says the notice itself is
 // behind the event (EventEmitter.EmitOrderDelivered).
 type deliveredSeed struct {
 	binDestNode string

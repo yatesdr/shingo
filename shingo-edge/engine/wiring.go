@@ -7,7 +7,8 @@ import (
 
 // wireEventHandlers subscribes the engine's own reactions to its bus, each a
 // thin closure over a handler in a sibling file, and sets the order manager's
-// message callbacks (onStagedMessage, onDeliveredMessage, onCancelledMessage).
+// message callbacks (onStagedMessage, onDeliveredMessage) and its reading of
+// a new plan Core sends (planRowOf).
 // Registration order is delivery order. In a plant build these are every
 // subscription the engine package makes (a sim build adds the sim operator's
 // two, StartSimOperator), not every one on the bus: www subscribes its own
@@ -18,7 +19,8 @@ func (e *Engine) wireEventHandlers() {
 	if e.orderMgr != nil {
 		e.orderMgr.OnStagedMessage = e.onStagedMessage
 		e.orderMgr.OnDeliveredMessage = e.onDeliveredMessage
-		e.orderMgr.OnCancelledMessage = e.onCancelledMessage
+		e.orderMgr.PlanRowOf = e.planRowOf
+		e.orderMgr.KeeperOf = e.keeperOf
 	}
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, CounterDeltaEvent]) {
 		if !evt.Payload.Counted {
@@ -61,12 +63,11 @@ func (e *Engine) wireEventHandlers() {
 	}, EventOrderFailed)
 
 	// The status event carries no durable work for an order whose status is
-	// Core's versioned word: its carrier return and its held pulling leg hang on
-	// Core's order.cancelled and order.delivered (onCancelledMessage,
-	// onDeliveredMessage). These two are the same follow-ons for an older Core's
-	// order, which hears no versioned word, and each declines a versioned one.
+	// Core's versioned word: its held pulling leg hangs on Core's
+	// order.delivered (onDeliveredMessage). This is the same follow-on for an
+	// older Core's order, which hears no versioned word, and it declines a
+	// versioned one.
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, OrderStatusChangedEvent]) {
-		e.returnCarrierLeftWaiting(evt.Payload)
 		e.createHeldPullingLeg(evt.Payload)
 	}, EventOrderStatusChanged)
 

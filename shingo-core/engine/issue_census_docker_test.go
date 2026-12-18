@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -118,6 +119,17 @@ var engineIssueDrivers = map[string]testdb.IssueDriver{
 		testutil.MustNoErr(t, err, "the carried bin")
 		eng.tryReturnCarriedBin(bin, "AMR-IC", loadedDispatchable("AMR-IC"), carrier)
 		return db, censusOrderByUUID(t, db, uuid)
+	},
+	"the set-down bin's return": func(t *testing.T, stranger bool) (*store.DB, int64) {
+		r := newSetDownRig(t)
+		testdb.InstallIssueCensus(t, r.db)
+		_, err := r.db.TerminalizeOrder(r.order.ID, protocol.StatusCancelled, "cancelled by operator")
+		testutil.MustNoErr(t, err, "end the order")
+		if stranger {
+			testdb.StrangerHolds(t, r.db, r.bin)
+		}
+		r.eng.sweepStrandedBins()
+		return r.db, censusOrderByUUID(t, r.db, setDownReturnRef(r.bin, r.order.ID))
 	},
 	"home clear": func(t *testing.T, _ bool) (*store.DB, int64) {
 		r, parent := censusClear(t, "ICH", true, nil)

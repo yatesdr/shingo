@@ -90,7 +90,7 @@ func newC2bSwapDroppingAt(t *testing.T, drop func(db *store.DB, laneD int64, slo
 		o.DeliveryNode = press2.Name
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(swap.ID, string(planJSON)), "persist the plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, swap.ID, string(planJSON)), "persist the plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(swap.ID, "C2BF-V1", "WAITING", "AMR-1"), "set the vendor order")
 	// Its carts, as a swap holds them: the full bin it takes from the press to
 	// lane D, and the empty it fetches from lane M back to the press.

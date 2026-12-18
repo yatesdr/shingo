@@ -81,23 +81,6 @@ func (db *DB) InsertCompletedChangeover(processID int64, fromStyleID *int64, toS
 	return processes.InsertCompletedChangeover(db.DB, processID, fromStyleID, toStyleID, calledBy, triggeredBy, notes)
 }
 
-// ListChangeoverStationTasks returns every changeover_station_task
-// for one changeover.
-func (db *DB) ListChangeoverStationTasks(changeoverID int64) ([]processes.StationTask, error) {
-	return processes.ListChangeoverStationTasks(db.DB, changeoverID)
-}
-
-// UpdateChangeoverStationTaskState writes the state on a station task.
-func (db *DB) UpdateChangeoverStationTaskState(id int64, state domain.StationTaskState) error {
-	return processes.UpdateChangeoverStationTaskState(db.DB, id, state)
-}
-
-// GetChangeoverStationTaskByStation returns the station task for one
-// (changeover, station) pair.
-func (db *DB) GetChangeoverStationTaskByStation(changeoverID, stationID int64) (*processes.StationTask, error) {
-	return processes.GetChangeoverStationTaskByStation(db.DB, changeoverID, stationID)
-}
-
 // ListChangeoverNodeTasks returns every changeover_node_task for a
 // changeover.
 func (db *DB) ListChangeoverNodeTasks(changeoverID int64) ([]processes.NodeTask, error) {
@@ -130,9 +113,16 @@ func (db *DB) GetChangeoverNodeTaskByEvacOrderID(orderID int64) (*processes.Node
 	return processes.GetChangeoverNodeTaskByEvacOrderID(db.DB, orderID)
 }
 
-// UpdateChangeoverNodeTaskState writes the state on a node task.
+// UpdateChangeoverNodeTaskState writes the state on a node task, guarded by
+// the transition table (processes.UpdateChangeoverNodeTaskState).
 func (db *DB) UpdateChangeoverNodeTaskState(id int64, state domain.NodeTaskState) error {
 	return processes.UpdateChangeoverNodeTaskState(db.DB, id, state)
+}
+
+// PutBackReleasedNodeTask writes was on a node task still at released by
+// orderID's release. See processes.PutBackReleasedNodeTask.
+func (db *DB) PutBackReleasedNodeTask(id, orderID int64, was domain.NodeTaskState) error {
+	return processes.PutBackReleasedNodeTask(db.DB, id, orderID, was)
 }
 
 // SetChangeoverNodeTaskSkipNote writes the operator-facing skip message

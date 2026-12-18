@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/plc"
 	"shingoedge/release"
@@ -890,8 +891,9 @@ func (e *Engine) loadChangeover(act *releaseAct, processID, onlyNodeID int64, di
 	for i, task := range tasks {
 		t := release.Task{
 			NodeID: task.ProcessNodeID, NodeName: task.NodeName, Situation: task.Situation,
-			InScope: task.Situation != "unchanged" && (onlyNodeID == 0 || task.ProcessNodeID == onlyNodeID),
-			Evac:    task.OldMaterialReleaseOrderID, Supply: task.NextMaterialOrderID,
+			InScope: task.Situation != "unchanged" && task.State != domain.NodeTaskWaiting &&
+				(onlyNodeID == 0 || task.ProcessNodeID == onlyNodeID),
+			Evac: task.OldMaterialReleaseOrderID, Supply: task.NextMaterialOrderID,
 		}
 		if t.InScope {
 			if onlyNodeID == 0 {
@@ -1104,4 +1106,29 @@ func (e *Engine) loadMaterial(act *releaseAct, ml *materialLoad, need release.Ne
 		s.InFlight = prior.OrderType == orders.TypeMove && prior.SourceNode == ml.claim.CoreNodeName && !orders.IsTerminal(prior.Status)
 	}
 	s.Loaded |= need
+}
+
+// loadWaitsOnCore is the core node name of process node nodeID when it is a
+// position of an open changeover still waiting on Core's act (changingTask's
+// task in NodeTaskWaiting), "" otherwise or when the node cannot be read (the
+// door's own reads say what is wrong with it).
+func (e *Engine) loadWaitsOnCore(nodeID int64) string {
+	node, err := e.db.GetProcessNode(nodeID)
+	if err != nil || node == nil {
+		return ""
+	}
+	if task, _ := e.changingTask(node); task == nil || task.State != domain.NodeTaskWaiting {
+		return ""
+	}
+	return node.CoreNodeName
+}
+
+// loadOrderWaitsOnCore is loadWaitsOnCore for the process node of order
+// orderID, "" when it has none or cannot be read.
+func (e *Engine) loadOrderWaitsOnCore(orderID int64) string {
+	o, err := e.db.GetOrder(orderID)
+	if err != nil || o == nil || o.ProcessNodeID == nil {
+		return ""
+	}
+	return e.loadWaitsOnCore(*o.ProcessNodeID)
 }

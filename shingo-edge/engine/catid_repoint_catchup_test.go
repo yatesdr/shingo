@@ -163,7 +163,7 @@ func TestRepoint_RefusedMidChangeoverSeedsNothing(t *testing.T) {
 	alt, err := eng.db.CreateStyle("ALT", "", pid)
 	testutil.MustNoErr(t, err, "style ALT")
 	p := mustProcess(t, eng.db, pid)
-	_, err = eng.changeoverService.Create(pid, p.ActiveStyleID, alt, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(pid, p.ActiveStyleID, alt, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "a changeover")
 	if err := click(t, eng, pid, 17); !errors.Is(err, ErrChangeoverActive) {
 		t.Fatalf("the click mid-changeover: %v, want %v", err, ErrChangeoverActive)

@@ -25,6 +25,10 @@ func TestWorksTheCell_APrimeToAPositionBehindTheFrontDoesNot(t *testing.T) {
 	row := func(typ protocol.OrderType, src, dst string) domain.Order {
 		return domain.Order{ID: 1, OrderType: typ, SourceNode: src, DeliveryNode: dst, Status: protocol.StatusSubmitted}
 	}
+	departed := func(o domain.Order) domain.Order {
+		o.Departed = true
+		return o
+	}
 	for _, c := range []struct {
 		name  string
 		o     domain.Order
@@ -37,6 +41,10 @@ func TestWorksTheCell_APrimeToAPositionBehindTheFrontDoesNot(t *testing.T) {
 		{"a move off the line to the back", row(protocol.OrderTypeMove, "CP-FRONT", "CP-BACK"), true},
 		{"a clear off the back", row(protocol.OrderTypeMove, "CP-BACK", "CP-MKT"), true},
 		{"a multi-step leg ending on the back", row(protocol.OrderTypeComplex, "", "CP-BACK"), true},
+		// A live multi-step leg works the cell wherever it is bound, until it
+		// is stamped departed: neither its delivery_node nor its steps are read.
+		{"a multi-step leg bound off the cell", row(protocol.OrderTypeComplex, "", "CP-MKT"), true},
+		{"a multi-step leg bound off the cell, departed", departed(row(protocol.OrderTypeComplex, "", "CP-MKT")), false},
 	} {
 		if got := worksTheCell(&c.o, press); got != c.works {
 			t.Errorf("%s: works the cell = %v, want %v", c.name, got, c.works)

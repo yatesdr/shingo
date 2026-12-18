@@ -671,20 +671,6 @@ func (op *simOperator) collectMarketSlots() []string {
 // once the bin is done (binNotDone).
 func (op *simOperator) runRelease(orderID int64) { op.release(orderID, true) }
 
-// pressReleaseNow presses an order's RELEASE after the reaction delay whatever
-// the bin holds: the changeover START's refusal asked for it ("Release the
-// wait"). Deduped with the swap-ready release.
-func (op *simOperator) pressReleaseNow(orderID int64) {
-	op.mu.Lock()
-	if op.releasing[orderID] {
-		op.mu.Unlock()
-		return
-	}
-	op.releasing[orderID] = true
-	op.mu.Unlock()
-	go op.release(orderID, false)
-}
-
 func (op *simOperator) release(orderID int64, whenDone bool) {
 	defer func() {
 		op.mu.Lock()

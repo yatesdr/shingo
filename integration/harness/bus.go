@@ -157,6 +157,24 @@ func (b *Bus) pumpBoth() int {
 	return pumpAll(b.edgeOut, b.edgePub, b.coreOut, b.corePub, 100)
 }
 
+// Asking runs door, an Edge door that waits on Core's answer to an ask, while
+// the Bus carries the messages both ways, as a plant's two outbox drainers do
+// beside the door, and returns door's error once it returns. What door left
+// in either outbox is the caller's to settle.
+func (b *Bus) Asking(door func() error) error {
+	b.t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- door() }()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Millisecond):
+			b.PumpAll()
+		}
+	}
+}
+
 // RewriteCoreToEdge hands every later Core → Edge message to f, and the
 // Edge's ingestor the bytes f returns. A scenario reads what Core sent there,
 // or stands in for an older Core by taking out what that Core does not send.

@@ -577,19 +577,14 @@ func (a *Allocator) reserveComplexSlots(order *orders.Order, resolvedSteps []res
 	}
 
 	// Persist the fungible reverts so the next tick re-resolves them. The
-	// carts' rows move back first (unspliceCarts), since resolvedSteps lacks the
-	// waits a refused create spliced in; a revert whose rows could not move is
-	// not written, and the order holds this pass.
+	// carts' rows move back with the plan (unspliceCarts), since resolvedSteps
+	// lacks the waits a refused create spliced in. A revert that is not written
+	// (refused: the stored plan changed since the pass read it) is given up:
+	// the order holds this pass and the next one reads the plan again.
 	if reverted {
-		if uErr := unspliceCarts(a.db, a.dbg, order, resolvedSteps); uErr != nil {
-			log.Printf("dispatch: complex order %d: its rows could not leave the spliced plan: %v "+
-				"(the slot revert is not written this pass)", order.ID, uErr)
-		} else if j, mErr := json.Marshal(resolvedSteps); mErr == nil {
-			if uErr := a.db.UpdateOrderStepsJSON(order.ID, string(j)); uErr != nil {
-				log.Printf("dispatch: update steps_json after slot revert for order %d: %v", order.ID, uErr)
-			} else {
-				order.StepsJSON = string(j)
-			}
+		w := planWrite{bins: orders.BinRows{Shift: unspliceCarts(order, resolvedSteps)}}
+		if uErr := storePlan(a.db, order, resolvedSteps, w); uErr != nil {
+			log.Printf("dispatch: complex order %d: the slot revert is not written this pass: %v", order.ID, uErr)
 		}
 	}
 

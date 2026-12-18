@@ -155,10 +155,11 @@ type Order struct {
 	// safe. Its writer is orders.SetCompoundOpen, which no production path calls
 	// yet; openness is written, never inherited.
 	OpenForChildren bool `json:"open_for_children,omitempty"`
-	// RecoversOrderID is set on a Core-minted return order: the cancelled
-	// order whose bin was still on the robot's deck when it was cancelled, and
-	// which this order carries back. nil on every other order. Written once at
-	// creation; the reverse lookup is store.GetOrderRecovering.
+	// RecoversOrderID is set on a Core-minted return order: the cancelled or
+	// failed order whose bin this order takes home, one still on the robot's
+	// deck when that order ended or one it set down short of its last drop.
+	// nil on every other order. Written once at creation; the reverse lookup
+	// is store.GetOrderRecovering, the newest return of several.
 	RecoversOrderID *int64 `json:"recovers_order_id,omitempty"`
 	// NamedBinID is the one bin the order is for: a station's move names it as
 	// the station read it on the source node (protocol.OrderRequest.BinID), and

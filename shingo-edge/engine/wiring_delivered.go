@@ -145,17 +145,18 @@ func (e *Engine) handleNodeOrderDelivered(delivered OrderDeliveredEvent) {
 
 // deliveredAtNode reports whether the order's carried bin came to rest at
 // node, which decides whether the check is about this seat. Its caller passes
-// an event with a process node and a bin id: a multi-tote order is judged by
-// its BinDestNode, a complex order by its steps' final dropoff, any other by
-// its DeliveryNode. A complex order's DeliveryNode is not its bin's rest: the
-// order has many dropoffs, and a press-index R1 leg's process node is the
-// press while its bin is staged at the paired index node.
+// an event with a process node and a bin id: an order whose notice named
+// where its bin rests is judged by its BinDestNode; else (an older Core) a
+// complex order by its steps' final dropoff, any other by its DeliveryNode.
+// A complex order's DeliveryNode is not its bin's rest: the order has many
+// dropoffs, and a press-index R1 leg's process node is the line while its
+// bin is staged at the paired index node.
 // Scar: edge-engine-wiring-delivered-complex-dest
 func (e *Engine) deliveredAtNode(order *storeorders.Order, node *processes.Node, delivered OrderDeliveredEvent) bool {
 	switch {
 	case delivered.BinDestNode != "":
-		// Multi-tote: Core selected the one bin destined for the consuming
-		// node and shipped its landing node here.
+		// Core named where the bin it shipped rests: for a multi-tote order
+		// the one bin destined for the consuming node.
 		return delivered.BinDestNode == node.CoreNodeName
 	case order.OrderType == protocol.OrderTypeComplex:
 		stepsJSON, sErr := e.db.GetOrderStepsJSON(order.ID)

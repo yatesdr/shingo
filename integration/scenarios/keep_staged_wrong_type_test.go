@@ -195,7 +195,7 @@ func TestScenario_KeepStagedWrongTypeEmpty_CoreMoveIsTheExit(t *testing.T) {
 	sim.DriveSimpleLifecycle(move.VendorOrderID)
 	settle()
 	// The keeper refills the cleared spot: the board's RESUME runs it at once.
-	mustNil(t, edge.Engine.ResumeKeepStaged(nodeID), "RESUME")
+	mustNil(t, edge.Engine.RestartKeeper(nodeID, domain.KeeperKeepStaged), "RESUME")
 	settle()
 	all, err = edge.DB.ListOrdersByProcess(processID)
 	mustNil(t, err, "edge rows")

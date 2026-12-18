@@ -57,6 +57,15 @@ func (e *Engine) ensureSequentialBackfill(orderID int64) {
 	if claim == nil || claim.SwapMode != protocol.SwapModeSequential {
 		return
 	}
+	// A changing position (changingTask) gets no Order B: B would bring the
+	// outgoing claim's carrier, and the changeover's own legs bring the
+	// incoming one.
+	// PIN: TestSequentialBackfill_AChangingPositionGetsNone
+	if task, _ := e.changingTask(node); task != nil {
+		log.Printf("sequential backfill: no Order B for node %s — it is changing in changeover %d",
+			node.Name, task.ProcessChangeoverID)
+		return
+	}
 	planA, ok := e.orderSteps(order)
 	if !ok || !releasedAtLine(order, planA, claim.CoreNodeName) {
 		return // A has not been released at the line yet

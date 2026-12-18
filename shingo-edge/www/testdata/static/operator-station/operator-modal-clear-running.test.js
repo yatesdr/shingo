@@ -77,6 +77,7 @@ vm.runInContext(extractFn(modalSrc, 'orderStatusChip'), ctx);
 vm.runInContext(extractFn(windowSrc, 'windowRole'), ctx);
 vm.runInContext(extractFn(windowSrc, 'isOwnEmptyOut'), ctx);
 vm.runInContext(extractFn(modalSrc, 'loaderOffersClear'), ctx);
+vm.runInContext(extractFn(modalSrc, 'skipNoteOf'), ctx);
 vm.runInContext(extractFn(modalSrc, 'renderModal') + '\nthis.renderModal = renderModal;', ctx);
 
 // status is the header's status line, as rendered.

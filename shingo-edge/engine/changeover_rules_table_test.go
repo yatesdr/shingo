@@ -714,11 +714,17 @@ func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, 
 		}
 	}
 	testutil.MustNoErr(t, tx.Commit(), "commit the seed")
+	eng.SetPayloadBinTypes(rulesCatalog(binTypes))
+}
+
+// rulesCatalog is Core's catalog from part, carrier pairs: a part is listed
+// once for each carrier it rides.
+func rulesCatalog(pairs [][2]string) []protocol.PayloadBinTypeInfo {
 	var pbt []protocol.PayloadBinTypeInfo
-	for _, p := range binTypes {
+	for _, p := range pairs {
 		pbt = append(pbt, protocol.PayloadBinTypeInfo{PayloadCode: p[0], BinTypeCode: p[1]})
 	}
-	eng.SetPayloadBinTypes(pbt)
+	return pbt
 }
 
 // rulesInsertClaim writes one claim row as the table gives it, bypassing the
@@ -1423,6 +1429,32 @@ func rulesActionAt(t *testing.T, plan changeover.Plan, node string) changeover.N
 	return changeover.NodeAction{}
 }
 
+// rulesActionNodes is the nodes the plan acts at, in name order.
+func rulesActionNodes(plan changeover.Plan) string {
+	var out []string
+	for _, a := range plan.Actions {
+		out = append(out, a.CoreNodeName)
+	}
+	sort.Strings(out)
+	return strings.Join(out, " ")
+}
+
+// rulesStanding makes Core's bins record on the table's Edge read a bin on
+// each node named, of the bin type given (blank: the record names none), as a
+// plant's copy answers; the planner reads the type through nodeStateAt.
+func rulesStanding(t *testing.T, eng *Engine, types map[string]string) {
+	t.Helper()
+	rows := make([]protocol.NodeBinsRow, 0, len(types))
+	for n, bt := range types {
+		rows = append(rows, protocol.NodeBinsRow{Node: n, Occupied: true, BinTypeCode: bt})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Node < rows[j].Node })
+	eng.SetCoreNodes(nil, false)
+	eng.binWatchSource = eng.stationService.WatchedBinNodes
+	eng.stationService.InvalidateBinNodes() // this seed's claims, not the last one's
+	testutil.MustNoErr(t, pushBins(eng, rows...), "Core's bins record")
+}
+
 // rulesExpectLegs fails unless the action plans and its legs render as want
 // (rulesSpec, supply then evac).
 func rulesExpectLegs(t *testing.T, a changeover.NodeAction, rule, supply, evac string) {
@@ -1819,6 +1851,79 @@ func TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped(t *testing.T) {
 		}
 		if d := wholePlanFindings(plan, placesFor(c.leave, c.enter, domain.CoreNodeKinds{}).withLine(c.leave, c.enter, nil)); len(d) > 0 {
 			t.Errorf("rule 2, %s: rule 12 finds %v in %s", c.name, d, rulesRender(plan, nil))
+		}
+	}
+}
+
+// TestChangeoverRules_9_AShiftAsksWhetherTheEnteringPartRidesTheBinStanding:
+// an Index Swap into an Index Swap on the same two positions, a produce press
+// with an empty on each. The press shifts only when the entering part may ride
+// the empty the shift moves forward, the back's, by Core's rule over Core's
+// catalog (ridesStanding): of the type Core's record names there, or, where it
+// names none, of every carrier the leaving part rides. A part with no carrier
+// rows rides anything. Else each position is swapped by itself.
+func TestChangeoverRules_9_AShiftAsksWhetherTheEnteringPartRidesTheBinStanding(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	idx := rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}
+	leave := rulesClaimsOn(1, idx, protocol.ClaimRoleProduce, "LINE", "PART-L", false)
+	enter := rulesClaimsOn(2, idx, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
+	const shifts, split = "LINE", "LINE LINE_B"
+	twoForTheEntering := [][2]string{{"PART-L", "TOTE"}, {"PART-E", "RACK"}, {"PART-E", "TOTE"}}
+	twoForTheLeaving := [][2]string{{"PART-L", "RACK"}, {"PART-L", "TOTE"}, {"PART-E", "RACK"}}
+	for _, c := range []struct {
+		name        string
+		catalog     [][2]string
+		front, back string // the types Core's record names on the positions; blank names none
+		want        string
+	}{
+		{"the entering part rides two carriers, the back's its second", twoForTheEntering, "TOTE", "TOTE", shifts},
+		{"the leaving part rides two, the back's one the entering part does not", twoForTheLeaving, "TOTE", "TOTE", split},
+		{"the leaving part rides two, the back's one the entering part rides too", twoForTheLeaving, "TOTE", "RACK", shifts},
+		{"one carrier each, the same, a bin of another at the back", [][2]string{{"PART-L", "TOTE"}, {"PART-E", "TOTE"}},
+			"TOTE", "RACK", split},
+		{"the leaving part has no carrier rows, the entering part may not ride the back's",
+			[][2]string{{"PART-E", "RACK"}}, "RACK", "TOTE", split},
+		{"no type named: the entering part rides every carrier the leaving part does", twoForTheEntering, "", "", shifts},
+		{"no type named: the leaving part rides one the entering part does not", twoForTheLeaving, "", "", split},
+		{"no type named, and neither part has carrier rows", nil, "", "", shifts},
+	} {
+		rulesTableSeed(t, eng, leave, enter, c.catalog)
+		rulesStanding(t, eng, map[string]string{"LINE": c.front, "LINE_B": c.back})
+		plan, err := eng.PreviewChangeoverPlan(1, 2)
+		testutil.MustNoErr(t, err, c.name)
+		if got := rulesActionNodes(plan); got != c.want {
+			t.Errorf("rule 9, %s: actions at %q, want %q: %s", c.name, got, c.want, rulesRender(plan, nil))
+		}
+	}
+}
+
+// TestChangeoverRules_2_ASharedBackStaysOnlyWhenTheEnteringPartRidesItsBin: an
+// Index Swap into an Index Swap whose front moves on (LINE to LINE_C) and
+// whose back (LINE_B) both use, a produce press. The back's empty, which Core's
+// record names TOTE (the leaving part's carrier), stays when the entering part
+// may ride it by Core's rule (ridesStanding); else it is swapped.
+func TestChangeoverRules_2_ASharedBackStaysOnlyWhenTheEnteringPartRidesItsBin(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	idx := rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}
+	leave := rulesClaimsOn(1, idx, protocol.ClaimRoleProduce, "LINE", "PART-L", false)
+	enter := rulesClaimsOn(2, idx, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
+	enter[0].CoreNodeName = "LINE_C"
+	for _, c := range []struct {
+		name   string
+		enters [][2]string
+		want   string
+	}{
+		{"the entering part rides TOTE among two", [][2]string{{"PART-E", "RACK"}, {"PART-E", "TOTE"}}, "LINE LINE_C"},
+		{"the entering part rides RACK alone", [][2]string{{"PART-E", "RACK"}}, "LINE LINE_B LINE_C"},
+	} {
+		rulesTableSeed(t, eng, leave, enter, append([][2]string{{"PART-L", "TOTE"}}, c.enters...))
+		rulesStanding(t, eng, map[string]string{"LINE": "TOTE", "LINE_B": "TOTE"})
+		plan, err := eng.PreviewChangeoverPlan(1, 2)
+		testutil.MustNoErr(t, err, c.name)
+		if got := rulesActionNodes(plan); got != c.want {
+			t.Errorf("rule 2, %s: actions at %q, want %q: %s", c.name, got, c.want, rulesRender(plan, nil))
 		}
 	}
 }

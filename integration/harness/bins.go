@@ -53,6 +53,26 @@ func StartBinsFeed(t *testing.T, bus *Bus, core *coremessaging.CoreDataService, 
 	return f
 }
 
+// HearCore sends the Edge's heartbeat and carries Core's ack back, as a
+// plant's Edge hears Core after its first heartbeat, so the Edge asks every
+// kind the ack names (Engine.CoreAnswers). Core must route edge.heartbeat and
+// edge.ask and name its kinds (testharness.HookAskKinds); a Bus on the bins
+// feed has heard Core already (StartBinsFeed). It fails the test when the ack
+// left a kind of protocol.AskKinds unnamed.
+func HearCore(t *testing.T, bus *Bus, edge *edgeharness.Edge) {
+	t.Helper()
+	if err := edge.Heartbeat(); err != nil {
+		t.Fatalf("harness: the Edge's heartbeat: %v", err)
+	}
+	bus.PumpAll()
+	for _, kind := range protocol.AskKinds() {
+		if !edge.Engine.CoreAnswers(kind) {
+			t.Fatalf("harness: Core's heartbeat ack does not name the %s ask: Core must route %s and %s and name "+
+				"its kinds (testharness.HookAskKinds)", kind, protocol.SubjectEdgeHeartbeat, protocol.SubjectEdgeAsk)
+		}
+	}
+}
+
 func (f *BinsFeed) heartbeat() {
 	f.t.Helper()
 	if err := f.edge.Heartbeat(); err != nil {

@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"shingo/protocol/testutil"
@@ -67,45 +68,73 @@ func seamScenarios() []seamScenario {
 }
 
 // TestPlanChangeoverFrom_AgreesWithPlanChangeover holds the seam:
-// planChangeover(p, s, m) and planChangeoverFrom(p, s, fromDB, toDB, m) build
-// reflect.DeepEqual plans for every seeded shape in both materialize modes.
-//
-// materialize=true writes the marked press's paired position on the FIRST
-// call, so that arm runs the DB door first: the second door then finds the row
-// where the first left it, and both read the same node list — which is exactly
-// what a Start after a Start sees.
+// planChangeover(p, s) and planChangeoverFrom(p, s, fromDB, toDB) build
+// reflect.DeepEqual plans for every seeded shape.
 func TestPlanChangeoverFrom_AgreesWithPlanChangeover(t *testing.T) {
 	t.Parallel()
 	for _, sc := range seamScenarios() {
-		for _, materialize := range []bool{false, true} {
-			name := sc.name + "/materialize=false"
-			if materialize {
-				name = sc.name + "/materialize=true"
+		t.Run(sc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			eng := testEngine(t, db)
+			processID, toStyleID := sc.seed(t, db, eng)
+
+			viaDB, err := eng.planChangeover(processID, toStyleID)
+			testutil.MustNoErr(t, err, "planChangeover")
+			process, err := db.GetProcess(processID)
+			testutil.MustNoErr(t, err, "get process")
+			var fromClaims []processes.NodeClaim
+			if process.ActiveStyleID != nil {
+				fromClaims, err = db.ListStyleNodeClaims(*process.ActiveStyleID)
+				testutil.MustNoErr(t, err, "list from claims")
 			}
-			t.Run(name, func(t *testing.T) {
+			toClaims, err := db.ListStyleNodeClaims(toStyleID)
+			testutil.MustNoErr(t, err, "list to claims")
+			viaArgs, err := eng.planChangeoverFrom(processID, toStyleID, fromClaims, toClaims)
+			testutil.MustNoErr(t, err, "planChangeoverFrom")
+			if !reflect.DeepEqual(viaDB, viaArgs) {
+				t.Errorf("the two doors planned differently.\n via planChangeover:     %+v\n via planChangeoverFrom: %+v", viaDB, viaArgs)
+			}
+		})
+	}
+}
+
+// TestSeatPlan_ChangesThePlanOnlyByTheRowsItMade: START plans writing nothing,
+// decides, then makes the rows its positions need (seatPlan) and carries on
+// with that plan. For every seeded shape it is reflect.DeepEqual to the plan
+// made once the rows exist, which is what a START after a START plans: seating
+// changes the nodes the plan names, nothing else. The marked press's shape
+// makes a row; a run where no shape made one compared nothing.
+func TestSeatPlan_ChangesThePlanOnlyByTheRowsItMade(t *testing.T) {
+	t.Parallel()
+	var made atomic.Int64
+	t.Run("shapes", func(t *testing.T) {
+		for _, sc := range seamScenarios() {
+			t.Run(sc.name, func(t *testing.T) {
 				t.Parallel()
 				db := testEngineDB(t)
 				eng := testEngine(t, db)
 				processID, toStyleID := sc.seed(t, db, eng)
 
-				viaDB, err := eng.planChangeover(processID, toStyleID, materialize)
-				testutil.MustNoErr(t, err, "planChangeover")
-				process, err := db.GetProcess(processID)
-				testutil.MustNoErr(t, err, "get process")
-				var fromClaims []processes.NodeClaim
-				if process.ActiveStyleID != nil {
-					fromClaims, err = db.ListStyleNodeClaims(*process.ActiveStyleID)
-					testutil.MustNoErr(t, err, "list from claims")
-				}
-				toClaims, err := db.ListStyleNodeClaims(toStyleID)
-				testutil.MustNoErr(t, err, "list to claims")
-				viaArgs, err := eng.planChangeoverFrom(processID, toStyleID, fromClaims, toClaims, materialize)
-				testutil.MustNoErr(t, err, "planChangeoverFrom")
-				if !reflect.DeepEqual(viaDB, viaArgs) {
-					t.Errorf("the two doors planned differently.\n via planChangeover:     %+v\n via planChangeoverFrom: %+v", viaDB, viaArgs)
+				seated, err := eng.planChangeover(processID, toStyleID)
+				testutil.MustNoErr(t, err, "plan")
+				before, err := db.ListProcessNodesByProcess(processID)
+				testutil.MustNoErr(t, err, "rows before")
+				testutil.MustNoErr(t, eng.seatPlan(seated, &startDecision{}), "seatPlan")
+				after, err := db.ListProcessNodesByProcess(processID)
+				testutil.MustNoErr(t, err, "rows after")
+				made.Add(int64(len(after) - len(before)))
+
+				again, err := eng.planChangeover(processID, toStyleID)
+				testutil.MustNoErr(t, err, "plan once the rows exist")
+				if !reflect.DeepEqual(seated, again) {
+					t.Errorf("the seated plan differs from the plan made over its rows.\n seated: %+v\n again:  %+v", seated, again)
 				}
 			})
 		}
+	})
+	if made.Load() == 0 {
+		t.Fatal("no shape made a row: seatPlan wrote nothing, so the comparison held nothing it could break")
 	}
 }
 
@@ -119,11 +148,11 @@ func TestPlanChangeoverFrom_RefusesTheRunningStyleWithTheSameWords(t *testing.T)
 	processID, _, fromStyleID, _, _, _ := seedChangeoverScenario(t, db)
 
 	viaDB := eng.mustFailPlan(t, func() error {
-		_, err := eng.planChangeover(processID, fromStyleID, false)
+		_, err := eng.planChangeover(processID, fromStyleID)
 		return err
 	})
 	viaArgs := eng.mustFailPlan(t, func() error {
-		_, err := eng.planChangeoverFrom(processID, fromStyleID, nil, nil, false)
+		_, err := eng.planChangeoverFrom(processID, fromStyleID, nil, nil)
 		return err
 	})
 	if viaDB.Error() != viaArgs.Error() {

@@ -16,7 +16,7 @@ import (
 // planChangeover runs them, and answers each node's situation.
 func plannedPress(from, to []processes.NodeClaim, binTypes map[string]string,
 	state func(string) NodeState) map[string]ChangeoverSituation {
-	diffs := PlanPressPositions(DiffStyleClaims(from, to), binTypes, state)
+	diffs := PlanPressPositions(DiffStyleClaims(from, to), ksCatalog(binTypes), state)
 	diffs = ApplyNodeState(diffs, state)
 	out := map[string]ChangeoverSituation{}
 	for _, d := range diffs {

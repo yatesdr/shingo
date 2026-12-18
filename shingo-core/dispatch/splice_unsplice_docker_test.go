@@ -114,7 +114,7 @@ func TestBinTypeForOrder_ARowPastThePlanIsAnErrorNotACrash(t *testing.T) {
 	j, err := json.Marshal(replanned)
 	testutil.MustNoErr(t, err, "marshal the re-chosen plan")
 	// The plan written alone, as a writer that does not move the rows writes it.
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(j)), "write the plan without its rows")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, order.ID, string(j)), "write the plan without its rows")
 
 	defer func() {
 		if r := recover(); r != nil {

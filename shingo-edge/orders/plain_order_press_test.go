@@ -70,9 +70,6 @@ func TestPlainOrdersNameThePressTheyServe(t *testing.T) {
 		{"move with a count", func() (*orders.Order, error) {
 			return mgr.CreateMoveOrderWithUOP(&nid, 1, ppPress, "PP-FG", "PP-PART", nil, false, NoDemand())
 		}},
-		{"move carrying", func() (*orders.Order, error) {
-			return mgr.CreateMoveOrderCarrying(&nid, ppPress, "PP-SUPER", "", NoDemand())
-		}},
 		{"move carrying to the line", func() (*orders.Order, error) {
 			return mgr.CreateMoveOrderCarryingTo(&nid, "PP-SPOT", ppPress, "PP-PART", false, NoDemand())
 		}},

@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -18,12 +17,12 @@ import (
 
 // changeover_start_lift_only_test.go: an order that only lifts the bin of a
 // changing node (a sequential pair's removal, wait(N) pickup(N) dropoff(OUT)),
-// at changeover START. What START does with it is read from its steps and
-// where it stands in them: with its lift still ahead and not yet released
-// towards it, it is cancelled, whatever its status; released and not yet
-// lifted, the bin is leaving and START is refused for that moment; once lifted,
-// it is left alone. (A gate asking only whether an order places a bin let it
-// pass, and whichever of the two lifted second waited for good.)
+// at changeover START. Core's act decides it by its steps
+// (dispatch.ChangeoverOrders): with its lift still ahead it is the process's
+// and is cancelled, released or not, and START goes on; once lifted it has
+// departed and is left alone. (A gate asking only whether an order places a
+// bin let it pass, and whichever of the two lifted second waited for good.)
+// These run with testEngine's Core (coreLikePicks).
 
 // seedLiftOnlyAt creates a lift-only order at coreNode, the sequential
 // removal's shape, and drives it to status.
@@ -68,8 +67,9 @@ func releaseFromItsWait(t *testing.T, db *store.DB, orderID int64) {
 }
 
 // TestChangeoverStart_CancelsALiftOnlyOrderBeforeItsRelease: up to its release,
-// the lift-only order is cancelled at START, at every status, and the
-// changeover starts. The bin stays on the node for the changeover's own swap.
+// the lift-only order is cancelled by Core's act at START, at every status,
+// and the changeover starts. The bin stays on the node for the changeover's
+// own swap.
 func TestChangeoverStart_CancelsALiftOnlyOrderBeforeItsRelease(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -115,13 +115,13 @@ func TestChangeoverStart_CancelsALiftOnlyOrderBeforeItsRelease(t *testing.T) {
 	}
 }
 
-// TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay: released and not
-// yet lifted, the bin is leaving: START is refused with the carrier sentence,
-// and the order is left as it was. Whether the bin is still there is the one
-// answer (Core's record), not the seat: a produce RELEASE records the carrier
-// departed before the robot lifts it, and with Core still reading the bin
-// there START is refused as when the seat holds it.
-func TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay(t *testing.T) {
+// TestChangeoverStart_CancelsAReleasedLiftNotYetLifted: released and not yet
+// lifted, the order is still the process's (SHAPE answer 49: an evac that has
+// not lifted is cancelled): Core's act ends it, START goes on, and the bin
+// stays for the changeover's own swap, whether the seat holds it or a produce
+// RELEASE recorded it departed while Core still reads it there. It inverts
+// TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay (START refused).
+func TestChangeoverStart_CancelsAReleasedLiftNotYetLifted(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
@@ -139,7 +139,7 @@ func TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			refusesWhileAReleasedLiftIsOnItsWay(t, tc.seat)
+			cancelsAReleasedLiftNotYetLifted(t, tc.seat)
 		})
 	}
 }
@@ -152,7 +152,7 @@ func coreReadsCoNode(t *testing.T, eng *Engine, occupied bool) {
 	testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "CO-NODE", Occupied: occupied}), "Core's record of CO-NODE")
 }
 
-func refusesWhileAReleasedLiftIsOnItsWay(t *testing.T, seat func(t *testing.T, eng *Engine, db *store.DB, nodeID int64)) {
+func cancelsAReleasedLiftNotYetLifted(t *testing.T, seat func(t *testing.T, eng *Engine, db *store.DB, nodeID int64)) {
 	t.Helper()
 	db := testEngineDB(t)
 	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
@@ -162,34 +162,32 @@ func refusesWhileAReleasedLiftIsOnItsWay(t *testing.T, seat func(t *testing.T, e
 	releaseFromItsWait(t, db, id)
 	seat(t, eng, db, nodeID)
 
-	_, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
-	if err == nil {
-		t.Fatal("START accepted while a released order is on its way to lift CO-NODE's bin — the " +
-			"changeover would plan its own pickup of a bin that is leaving")
+	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err != nil {
+		t.Fatalf("START refused while a released order is on its way to lift CO-NODE's bin: %v", err)
 	}
-	if !strings.Contains(err.Error(), "a carrier is on its way") {
-		t.Errorf("refusal = %q, want the existing \"a carrier is on its way\" sentence", err.Error())
-	}
-	if got := reloadStatus(t, db, id); got != orders.StatusInTransit {
-		t.Errorf("released order = %s after the refusal, want in_transit, untouched", got)
+	if got := reloadStatus(t, db, id); got != orders.StatusCancelled {
+		t.Errorf("released order not yet lifted = %s after START, want cancelled by Core's act", got)
 	}
 	co, err := db.GetActiveProcessChangeover(processID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("active changeover: %v", err)
 	}
-	if co != nil {
-		t.Errorf("a refused START left changeover %d active", co.ID)
+	if co == nil {
+		t.Error("no changeover open after START")
 	}
 }
 
 // TestChangeoverStart_LeavesALiftOnlyOrderAloneAfterItsLift: the bin has left
 // the node (Core's record reads it empty), so the order neither blocks nor is
-// cancelled.
+// cancelled by the Edge; Core leaves a lifted order to finish
+// (TestChangeoverOrders_EachOrderByWhatItsRobotHasDone), so here it picks
+// nothing.
 func TestChangeoverStart_LeavesALiftOnlyOrderAloneAfterItsLift(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
 	eng := testEngine(t, db)
+	coreFor(t, eng).orders = pickNothing
 
 	id := seedLiftOnlyAt(t, db, nodeID, "CO-NODE", "uuid-lift-lifted", orders.StatusPending)
 	releaseFromItsWait(t, db, id)

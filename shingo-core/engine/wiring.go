@@ -162,8 +162,10 @@ func (e *Engine) wireEventHandlers() {
 
 		// Where did the bin go. The claim was released without touching
 		// node_id, so a bin the robot had picked up is now at _TRANSIT with
-		// nobody holding it. See stranded_transit.go.
+		// nobody holding it. See stranded_transit.go. A bin it set down short
+		// of its last drop goes home (set_down_return.go).
 		e.inferStrandedTransitBin(ev.OrderID)
+		e.returnSetDownBins(ev.OrderID)
 	}, EventOrderFailed)
 
 	// ── Order skipped ────────────────────────────────────────────────────
@@ -238,6 +240,8 @@ func (e *Engine) wireEventHandlers() {
 					OrderUUID:      ev.EdgeUUID,
 					Reason:         ev.Reason,
 					PreviousStatus: ev.PreviousStatus,
+					Code:           ev.Code,
+					ByPerson:       ev.ByPerson,
 				}); err != nil {
 				e.logFn("engine: cancel notification to edge: %v", err)
 			} else {
@@ -245,11 +249,11 @@ func (e *Engine) wireEventHandlers() {
 			}
 		}
 
-		// No return is attempted here: a bin still on the deck after a cancel
-		// goes back through the carried-bin watch (cancel_return.go), because a
-		// cancel can be emitted under the fulfillment scanner's lock and the
-		// return's door takes a lock that ranks outside it. A failed order's bin
-		// is not returned.
+		// No return is attempted here: a cancel can be emitted under the
+		// fulfillment scanner's lock and a return's door takes a lock that ranks
+		// outside it. A bin on the deck goes back through the carried-bin watch
+		// (cancel_return.go), one set down short from the after-queue
+		// (returnSetDownBins); the failure handler does both too.
 
 		// If a two-robot swap leg was cancelled (operator terminate, fleet fault,
 		// or this handler cancelling the sibling), unwind its peer so a half-swap
@@ -258,7 +262,8 @@ func (e *Engine) wireEventHandlers() {
 		if e.dispatcher != nil {
 			kind := dispatch.SwapTerminalCancelled
 			// An operator-accepted half-swap must NOT cancel the committed
-			// partner — the marker rides the cancel reason end to end.
+			// partner — the marker rides the cancel reason end to end. Only an
+			// Edge from before Accept Half-Swap was removed sends it.
 			if ev.Reason == protocol.CancelReasonAcceptHalfSwap {
 				kind = dispatch.SwapTerminalAbandoned
 			}
@@ -284,6 +289,7 @@ func (e *Engine) wireEventHandlers() {
 		// The commonest way a bin is stranded: a robot is carrying it and the
 		// order is cancelled out from under it.
 		e.inferStrandedTransitBin(ev.OrderID)
+		e.returnSetDownBins(ev.OrderID)
 	}, EventOrderCancelled)
 
 	// ── Audit-only subscriptions ────────────────────────────────────

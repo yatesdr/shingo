@@ -1,10 +1,10 @@
 // handler_bin_return.go — Edge handler for SubjectBinReturn.
 //
-// Core sends it when a bin that a CANCELLED order left on a robot's deck is
-// being returned to storage, has been returned, or is held for an engineer.
-// NOTICE ONLY: the cancelled order is already terminal here, so nothing about
-// its lifecycle moves, and no lineside count changes. The notice is stored in
-// bin_returns, keyed by the cancelled order's uuid, and the orders board and
+// Core sends it when a bin that a cancelled or failed order left on a robot's
+// deck, or set down short of its last drop, is being taken home, has been, or
+// is held for an engineer. NOTICE ONLY: the order is already terminal here, so
+// nothing about its lifecycle moves, and no lineside count changes. The notice
+// is stored in bin_returns, keyed by the order's uuid, and the orders board and
 // the changeover row print one line from it.
 
 package engine

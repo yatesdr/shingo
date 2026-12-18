@@ -103,7 +103,7 @@ func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 	// The front marked; the BACK position deliberately unmarked.
 	s := seedStagedPress(t, []string{"PLN-ST-A"}, "ST-STAGE")
 
-	changeover, err := s.edge.Engine.StartProcessChangeover(s.processID, s.toStyleID, "test", "staged scenario")
+	changeover, err := startedThroughCore(answeringCore(t, s.edge), s.edge, s.processID, s.toStyleID, "staged scenario")
 	testutil.MustNoErr(t, err, "start staged changeover")
 
 	tasks, err := s.edge.DB.ListChangeoverNodeTasks(changeover.ID)
@@ -179,7 +179,7 @@ func TestScenario_StagedToolingChangeover_NothingPickedWaitsAtTheSource(t *testi
 	t.Parallel()
 	s := seedStagedPress(t, []string{"PLN-ST-A"}, "")
 
-	changeover, err := s.edge.Engine.StartProcessChangeover(s.processID, s.toStyleID, "test", "no staging")
+	changeover, err := startedThroughCore(answeringCore(t, s.edge), s.edge, s.processID, s.toStyleID, "no staging")
 	if err != nil {
 		t.Fatalf("start with no staging picked: %v (nothing picked means the source, not a refusal)", err)
 	}

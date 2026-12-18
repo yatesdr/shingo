@@ -121,7 +121,7 @@ func toolingTestPlanSeated(t *testing.T, from, to []processes.NodeClaim, binType
 	state func(string) NodeState, nodeNames ...string) changeover.Plan {
 	t.Helper()
 	diffs := DiffStyleClaims(from, to)
-	diffs = PlanPressPositions(diffs, binTypes, state)
+	diffs = PlanPressPositions(diffs, ksCatalog(binTypes), state)
 	diffs = ApplyNodeState(diffs, state)
 
 	nodes := make([]processes.Node, 0, len(nodeNames))

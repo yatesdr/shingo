@@ -101,7 +101,7 @@ func TestChangeoverRestart_DoesNotSwapANodeAlreadyHoldingTheNewPart(t *testing.T
 	holdPartAt(t, eng, nodeID, "CO-NODE", "PART-NEW")
 	stale := seedLiftOnlyAt(t, db, nodeID, "CO-NODE", "uuid-stale-old-style", orders.StatusQueued)
 
-	plan, err := eng.planChangeover(processID, toStyleID, false)
+	plan, err := eng.planChangeover(processID, toStyleID)
 	testutil.MustNoErr(t, err, "plan")
 	d := findDiff(plan.diffs, "CO-NODE")
 	if d == nil || d.Situation != SituationUnchanged || !d.AlreadyDone {
@@ -143,7 +143,7 @@ func TestChangeoverPlan_AimsTheOldCarrierAtTheOutgoingClaimsOutbound(t *testing.
 	eng := testEngine(t, db)
 	holdPartAt(t, eng, nodeID, "CO-NODE", "PART-X")
 
-	plan, err := eng.planChangeover(processID, toStyleID, false)
+	plan, err := eng.planChangeover(processID, toStyleID)
 	testutil.MustNoErr(t, err, "plan")
 	d := findDiff(plan.diffs, "CO-NODE")
 	if d == nil || d.FromClaim == nil {

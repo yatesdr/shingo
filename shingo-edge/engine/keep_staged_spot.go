@@ -64,12 +64,12 @@ type spotRead struct {
 	// return of the spare names it, so the return lifts that bin or nothing.
 	binID int64
 	// catalog is the part-to-carrier list Core sent with the node list, in
-	// force when the spot was read; nil before the first one arrives. An empty
-	// is judged against it (spareIsRight).
+	// force when the spot was read; nil before the first one arrives. A spare's
+	// carrier is judged against it (spareIsRight).
 	catalog []protocol.PayloadBinTypeInfo
 	// partial is the bin holding parts, fewer than its part's capacity: a
-	// partial of the claim's own part is a produce spare (spareIsRight). The
-	// row's Partial, which carries no count.
+	// partial of the claim's own part, on a carrier it may ride, is a produce
+	// spare (spareIsRight). The row's Partial, which carries no count.
 	partial bool
 	// inbound is the orders Core counts as on their way to the spot in the
 	// same read (the row's Inbound, by Edge order UUID): an order the line's
@@ -79,8 +79,9 @@ type spotRead struct {
 }
 
 // readOfBinsRow is a spot's read from its row in the bins table, with the
-// catalog an empty is judged against. known is the row's state: a name Core
-// has no node for (unknown) is not a bare spot, and a group is no spot at all.
+// catalog a spare's carrier is judged against. known is the row's state: a
+// name Core has no node for (unknown) is not a bare spot, and a group is no
+// spot at all.
 func readOfBinsRow(r protocol.NodeBinsRow, catalog []protocol.PayloadBinTypeInfo) spotRead {
 	known := r.State == protocol.BinsStateEmpty || r.State == protocol.BinsStateOccupied
 	var inbound map[string]bool
@@ -105,10 +106,9 @@ type spotFacts struct {
 	// drops is true when a live leg of the line will still drop onto the spot:
 	// a swap planned before the spot was kept, staging its own carrier there.
 	drops bool
-	// paused is the sentence for a keeper that stopped, blank when it has not:
-	// the line's last keep-staged order ended cancelled, failed or skipped, and
-	// nothing has re-armed it since (spotPause).
-	paused string
+	// held is what holds the keeper's ask (domain.KeepStagedHeld): its row at
+	// the position, or the line's switch. A hold stops refills, never a return.
+	held domain.KeeperHeld
 }
 
 // decideSpot is the decision for a keep-staged spot, called by the keeper
@@ -127,8 +127,8 @@ func decideSpot(c *processes.NodeClaim, f spotFacts) (spotPlan, string) {
 	if spot == "" || !f.read.known {
 		return spotPlan{}, ""
 	}
-	if f.paused != "" {
-		return spotPlan{}, f.paused
+	if f.held.Holds() {
+		return spotPlan{}, f.held.Sentence
 	}
 	if f.drops {
 		return spotPlan{}, "Keep-staged waits: an order of this line is still bringing a bin to " + spot + "."
@@ -152,8 +152,8 @@ type spotPlan struct {
 // (decideSpot), under the cell's prime lock:
 //
 //   - present: a bin stands on the spot (spotRead.occupied, known);
-//   - right:   that bin suits this claim (spareIsRight): a full by its part,
-//     an empty by its carrier, asked as Core asks it at the pickup;
+//   - right:   that bin suits this claim (spareIsRight): what it carries and
+//     its carrier, asked as Core asks it at the pickup;
 //   - coming:  this line's non-terminal plain orders bound for the spot, for the
 //     claim's part and role (spotComing).
 //
@@ -176,28 +176,26 @@ func reconcileSpot(c *processes.NodeClaim, present, right bool, coming int) spot
 }
 
 // spareIsRight reports whether the bin on the spot suits the claim: a carrier
-// that is there and carries what the claim's spare carries (spareCarries). A
-// full is judged by its part. An empty is judged by its carrier as well: one
-// the claim's part may ride, by Core's own rule over the catalog Core sent
-// (partPermitsCarrier), so the Edge sends back exactly the empties Core's
-// pickup would refuse. The one judgement for every decision point: the
-// request, the level keeper's sweep, a changeover's start and its cancel.
-// Nothing about who left the bin there, or when, is asked.
+// that is there, carries what the claim's spare carries (spareCarries), and is
+// one the claim's part may ride, by Core's own rule over the catalog Core sent
+// (partPermitsCarrier). A full, a partial and an empty are judged alike, so the
+// Edge counts no spare Core's pickup would refuse. The one judgement for every
+// decision point: the request, the level keeper's sweep, a changeover's start
+// and its cancel. Nothing about who left the bin there, or when, is asked.
+// PIN: TestKeepStagedCarrier_AFullOrPartialOnAWrongCarrierIsNotASpare, TestKeepStagedCarrier_AWrongCarrierAtEveryDecision, TestProducePartialsPin_KeeperReadsAPartialOnTheSpot
 func spareIsRight(c *processes.NodeClaim, read spotRead) bool {
 	if !read.occupied || read.bare {
 		return false
 	}
+	carries := read.payload == spareCarries(c)
 	// A produce spare is a carrier to fill, and a partial of the claim's own
 	// part is one: finishing it is what a partial home calls it back for. Core
 	// brings one when the part has a home, and it is the spare once it stands
 	// here. A partial of any other part is not.
 	if carriesEmpty(c) && read.payload != "" {
-		return read.payload == c.PayloadCode && read.partial
+		carries = read.payload == c.PayloadCode && read.partial
 	}
-	if read.payload != spareCarries(c) {
-		return false
-	}
-	return !carriesEmpty(c) || partPermitsCarrier(read.catalog, c.PayloadCode, read.binType)
+	return carries && partPermitsCarrier(read.catalog, c.PayloadCode, read.binType)
 }
 
 // isSpotRefill reports whether a line's order is a keep-staged refill: a plain
@@ -342,21 +340,6 @@ func requestClaim(claim *processes.NodeClaim, s spotAtRequest) (*processes.NodeC
 		return claim, true
 	}
 	return withoutSpot(claim), false
-}
-
-// rearmKeepStaged is a REQUEST re-arming its line's keeper: pressing REQUEST is
-// a person saying go, as the board's RESUME is, so it writes the same resume
-// stamp (spotPause). Written once the request has passed every refusal, so a
-// refused REQUEST re-arms nothing. A failed write is logged and does not fail
-// the request: the swap is what the operator asked for, and the next REQUEST or
-// a RESUME stamps again.
-func (e *Engine) rearmKeepStaged(node *processes.Node, claim *processes.NodeClaim) {
-	if spotNode(claim) == "" {
-		return
-	}
-	if err := processes.ResumeKeepStaged(e.db.DB, node.ID); err != nil {
-		e.logFn("keep-staged: node %s: re-arm the keeper on REQUEST: %v", node.Name, err)
-	}
 }
 
 // withoutSpot is a copy of a claim that keeps no spare: the claim a REQUEST

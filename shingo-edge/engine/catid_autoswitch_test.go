@@ -442,7 +442,7 @@ func TestWrongPartItem_OffersTheChangeover(t *testing.T) {
 		}},
 		{name: "a changeover open", v: "1002", count: true, setup: func(t *testing.T, eng *Engine, _ *store.DB, pid, a, _ int64, _ *catidState) {
 			c := pinnedStyle(t, eng, pid, "STYLE-C", "1003")
-			_, err := eng.changeoverService.Create(pid, &a, c, "test", "", nil, nil, nil, nil)
+			_, err := eng.changeoverService.Create(pid, &a, c, "test", "", nil, nil, nil)
 			testutil.MustNoErr(t, err, "open A -> C")
 		}},
 	} {

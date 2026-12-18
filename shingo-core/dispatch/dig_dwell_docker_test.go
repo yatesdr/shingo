@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -465,6 +466,66 @@ func TestDwell_ABindThatFailsHalfwayLeavesOneDrop(t *testing.T) {
 	}
 	if len(red) != 0 {
 		t.Fatalf("a dwelling leg whose bind failed halfway: %v", red)
+	}
+}
+
+// TestDwell_AnEndedLegsTailIsNotBound: the tail bind is written only on the
+// leg its pass read. A leg that ended since the read (a cancel landed first),
+// or whose plan another writer rewrote since, gets no tail: the bind is
+// refused, and the plan, the delivery node and the open lift's set-down stand
+// as the other writer left them.
+func TestDwell_AnEndedLegsTailIsNotBound(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, prefix string
+		race         func(t *testing.T, db *store.DB, leg *orders.Order)
+	}{
+		{"a cancel landed first", "DWEND", func(t *testing.T, db *store.DB, leg *orders.Order) {
+			_, err := db.DB.Exec(`UPDATE orders SET status=$2 WHERE id=$1`, leg.ID, protocol.StatusCancelled)
+			testutil.MustNoErr(t, err, "the cancel")
+		}},
+		{"its plan was rewritten", "DWNEW", func(t *testing.T, db *store.DB, leg *orders.Order) {
+			_, err := db.DB.Exec(`UPDATE orders SET steps_json=$2 WHERE id=$1`, leg.ID,
+				strings.Replace(leg.StepsJSON, `"action":"wait"`, `"action":"wait","anchor":"newer"`, 1))
+			testutil.MustNoErr(t, err, "the newer plan")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+			_, dug, _, _, dugSlots, sibSlots, bp := setupDwellGroup(t, db, tc.prefix, 2, false)
+			createTestBinAtNode(t, db, bp.Code, dugSlots[0].ID, tc.prefix+"-BLK")
+			createTestBinAtNode(t, db, bp.Code, dugSlots[1].ID, tc.prefix+"-TGT")
+			demand := testdb.CreateOrder(t, db, func(o *orders.Order) {
+				o.EdgeUUID, o.OrderType, o.PayloadCode = strings.ToLower(tc.prefix), OrderTypeRetrieve, bp.Code
+				o.DeliveryNode, o.Status = lineNode(t, db, tc.prefix+"-LINE").Name, protocol.StatusPending
+			})
+			legs := planDigFor(t, db, d, bp, dug, dugSlots[1], demand)
+			liftBin(t, db, d, legs[0], dugSlots[0], transitNode(t, db, tc.prefix+"-TRANSIT"))
+			read, err := db.GetOrder(legs[0].ID)
+			testutil.MustNoErr(t, err, "the pass's read of the leg")
+			tc.race(t, db, read)
+			raced, err := db.GetOrder(read.ID)
+			testutil.MustNoErr(t, err, "the leg as the other writer left it")
+
+			bErr := bindDwellTail(db, read, sibSlots[0])
+
+			after, err := db.GetOrder(read.ID)
+			testutil.MustNoErr(t, err, "reload")
+			rows, err := db.ListOrderBins(read.ID)
+			testutil.MustNoErr(t, err, "the leg's rows")
+			var drops []int
+			for _, r := range rows {
+				drops = append(drops, r.DropStep)
+			}
+			if bErr == nil || after.StepsJSON != raced.StepsJSON || after.DeliveryNode != raced.DeliveryNode ||
+				slices.ContainsFunc(drops, func(d int) bool { return d >= 0 }) {
+				t.Errorf("the bind on a stale read: err %v; plan %s → %s; delivery %q → %q; drop steps %v (want "+
+					"refused, nothing written, the open lift still open)", bErr, raced.StepsJSON, after.StepsJSON,
+					raced.DeliveryNode, after.DeliveryNode, drops)
+			}
+		})
 	}
 }
 

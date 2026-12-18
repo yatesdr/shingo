@@ -782,6 +782,25 @@ async function tap(node) { await node.click(); await flush(); }
     n = posts().length;
     await press(closeOf(up()[0]));
     eq([up().map(words), sentSince(n)], [['refused two', 'refused three'], []], 'its × takes it down and sends nothing');
+
+    // An exit whose kind the boot gave a taker (takeExitAs: the station's
+    // CANCEL, which may ask Core's confirm) goes to it in place of the plain
+    // post; the request is re-sent only once the taker says it is done.
+    const took = [];
+    let done = false;
+    ctx.takeExitAs('cancel_changeover', async (url) => { took.push(url); return done; });
+    for (const [answer, resent] of [[false, []], [true, [REQ + ' {"quantity":1}']]]) {
+        resetDOM();
+        done = answer;
+        failNext = 1;
+        refusals = [refusedWithExit()];
+        await ctx.postAction(REQ, { quantity: 1 }, loadView);
+        n = posts().length;
+        await press(buttonOf(up()[0]));
+        eq([took.pop(), sentSince(n)], [EXIT, resent], 'the exit through its taker, done ' + answer + ': nothing posted ' +
+            'for the exit itself, the request re-sent only when done');
+    }
+    ctx.takeExitAs('cancel_changeover', undefined);
 }
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }

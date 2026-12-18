@@ -61,9 +61,9 @@ func (q *afterQueue) later(fn func()) {
 
 // run serves the queue until stop closes. The work in hand then finishes
 // (Engine.Stop joins it) and work still queued is dropped; the engine is going
-// down. Four kinds are handed here (every later call: wiring.go,
-// wiring_lane_gate.go and ThresholdMonitor.evaluateAfter); what the next
-// engine does about each:
+// down. Five kinds are handed here (every later call: wiring.go,
+// wiring_lane_gate.go, ThresholdMonitor.evaluateAfter and
+// Engine.returnSetDownBins); what the next engine does about each:
 //   - a resumed parent's acquire (resumeAcquire): the parent is left
 //     `pending`, which the restart's own write has told its station; the boot
 //     scan (startBootScan) asks it, and the write where it lands tells the
@@ -72,7 +72,9 @@ func (q *afterQueue) later(fn func()) {
 //     committed by then): the monitor's startup sweep evaluates every binding;
 //   - a swap request's contradiction note: lost; it is a log line and a chip;
 //   - a home clear's re-run (RerunClearsFor): the lane liveness floor's 60 s
-//     tick runs it again (dispatch sweepVacateWaiters).
+//     tick runs it again (dispatch sweepVacateWaiters);
+//   - an ended order's set-down bins' return: the stranded sweep's slow pass
+//     makes it (sweepStrandedBins, through returnSetDownBinsOf).
 func (q *afterQueue) run(stop <-chan struct{}) {
 	q.started.Store(true)
 	defer close(q.ended)

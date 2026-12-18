@@ -94,12 +94,12 @@ func TestChangeover_PrematureComplete_OrdersInFlight_IsBlocked(t *testing.T) {
 }
 
 // TestChangeover_OrphanCancelStampsTask pins the orphan-cancellation handler:
-// when a linked order is cancelled outside cancelProcessChangeoverInternal (the
-// operator's per-order cancel button), the handler stamps the task ABANDONED, a
-// terminal state. The terminality assertion is the pin; the state name alone
-// would not catch it. NodeTaskCancelled is not terminal (IsTerminal assumes
-// only cancelProcessChangeoverInternal sets it), and this handler fires while
-// the changeover is still active.
+// when a linked order is cancelled outside a changeover CANCEL (the operator's
+// per-order cancel button), the handler stamps the task ABANDONED, a terminal
+// state. The terminality assertion is the pin; the state name alone would not
+// catch it. NodeTaskCancelled is not terminal (IsTerminal assumes only
+// CANCEL's writes, cancelChangeoverWrites, set it), and this handler fires
+// while the changeover is still active.
 //
 // Scar: at Hopkinsville two evac orders were cancelled from the per-order button
 // to free robots parked for an hour; the tasks were stamped cancelled, which is

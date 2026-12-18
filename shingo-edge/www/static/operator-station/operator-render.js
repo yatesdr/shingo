@@ -1,4 +1,4 @@
-import { el, fillColor, postAction, STATION_TOASTS, fetchWithTimeout, formatETA } from './operator-util.js';
+import { el, fillColor, postAction, postAnswer, STATION_TOASTS, fetchWithTimeout, formatETA } from './operator-util.js';
 import { formatClock } from '/static/shared/clock.js';
 import { toast } from '/static/shared/notice.js';
 import { countBracketed, typedNote } from '/static/shared/count-words.js';
@@ -11,7 +11,7 @@ import { windowWords, tileCount, ratioFor } from './operator-board-model.js';
 import { renderBoard, resetBoard } from './operator-board.js';
 import { mountFlowPanel, openFlowPanel, syncFlowPanel } from './operator-flow.js';
 import { ensureComposer } from './composer-boot.js';
-import { confirmResumeKeepStaged } from './operator-supply-refusal.js';
+import { confirmRestartKeeper } from './operator-supply-refusal.js';
 import { openKeypad } from './operator-keypad.js';
 
 const grid = document.getElementById('os-grid');
@@ -102,11 +102,11 @@ export function renderHeader() {
     } else if (header === 'changeover') {
         if (view.active_changeover) {
             headerActions.appendChild(headerBtn('CUTOVER', 'cutover', confirmCutover));
-            // CANCEL during an active changeover aborts every in-flight evac
-            // and supply order on the process's node tasks, marks the
-            // changeover row cancelled and puts the process back to
-            // active_production on the from-style; Core resolves orders already
-            // mid-route. It is destructive, so it confirms first.
+            // CANCEL during an active changeover asks Core to act on the
+            // changeover's own orders still coming to its positions, another
+            // flow's left to run (Engine.CancelChangeover); the changeover is
+            // cancelled when Core answers. It confirms first, twice when a
+            // robot would be sent home with its bin.
             headerActions.appendChild(headerBtn('CANCEL', 'cancel-changeover', confirmCancelChangeover));
         } else {
             headerActions.appendChild(headerBtn('CHANGEOVER', 'changeover', openComposerPicker));
@@ -169,6 +169,11 @@ export function openComposerPicker(targetStyleID) {
 }
 
 
+// CANCEL_SAYS is the line under CANCEL's first confirm.
+// PIN: TestJSUnits/operator-loader-station.test.js
+const CANCEL_SAYS = "Only this changeover's robots are called off. A robot with a bin is sent home with it. " +
+    'Other robots keep their jobs.';
+
 async function confirmCancelChangeover() {
     const view = getView();
     const pid = view.process.id;
@@ -177,14 +182,14 @@ async function confirmCancelChangeover() {
     const panel = el('div', { className: 'os-co-picker' });
     panel.appendChild(el('div', { className: 'os-co-picker-title',
         textContent: 'Cancel changeover to ' + (co.to_style_name || 'target') + '?' }));
-    panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'In-flight robots will be recalled. Loaded bins are routed to safe storage.' }));
+    // What CANCEL does: Core's act takes only this changeover's own orders
+    // (ChangeoverAsk.OnlyOrigin), and sends home a robot that has a bin.
+    panel.appendChild(el('div', { className: 'os-co-picker-subtitle', textContent: CANCEL_SAYS }));
 
     const confirm = el('button', { className: 'os-co-picker-btn danger', textContent: 'CANCEL CHANGEOVER' });
     confirm.addEventListener('click', async () => {
         overlay.remove();
-        const ok = await postAction('/api/processes/' + pid + '/changeover/cancel', {}, loadViewRef);
-        if (ok) toast('Changeover cancelled', 'success', STATION_TOASTS);
+        await cancelChangeoverAt('/api/processes/' + pid + '/changeover/cancel');
     });
     panel.appendChild(confirm);
 
@@ -195,6 +200,54 @@ async function confirmCancelChangeover() {
     overlay.appendChild(panel);
     overlay.addEventListener('click', evt => { if (evt.target === overlay) overlay.remove(); });
     showOverlay(overlay);
+}
+
+// cancelChangeoverAt is the station's CANCEL at url, from the header or a
+// refused request's exit (operator.js takeExitAs): Core's confirm when a robot
+// will be sent home with its bin (changeover-start.js cancelChangeover), then
+// what came of it, said (cancelOutcome); it resolves true once the changeover
+// is cancelled. changeover-start.js loads on the first CANCEL, as for the
+// composer, not on the board's cold boot.
+export function cancelChangeoverAt(url) {
+    return (async () => {
+        const { cancelChangeover, cancelOutcome, KEEP } = await import('/static/js/changeover-start.js');
+        const out = cancelOutcome(await cancelChangeover((body) => postAnswer(url, body), {},
+            (sentence) => confirmCancelSentence(sentence, KEEP)));
+        if (out.kind === 'kept') return false;
+        toast(out.say, { done: 'success', pending: 'info' }[out.kind] || 'error', STATION_TOASTS);
+        if (out.kind !== 'refused' && loadViewRef) await loadViewRef();
+        return out.kind === 'done';
+    })();
+}
+
+// confirmCancelSentence asks the operator Core's sentence for a CANCEL that
+// sends a robot home with its bin: CONFIRM resolves true, keep (KEEP
+// CHANGEOVER), a tap outside or another overlay put in its place
+// (showOverlay) false, so the CANCEL that asked is always answered.
+// PIN: TestJSUnits/operator-loader-station.test.js
+function confirmCancelSentence(sentence, keep) {
+    return new Promise((resolve) => {
+        const overlay = el('div', { className: 'os-co-picker-overlay' });
+        const panel = el('div', { className: 'os-co-picker os-co-picker--confirm' });
+        panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Confirm the cancel' }));
+        panel.appendChild(el('div', { className: 'os-co-picker-subtitle os-confirm-sentence', textContent: sentence }));
+        const kept = () => answer(false);
+        const answer = (yes) => {
+            if (keptIfReplaced === kept) keptIfReplaced = null;
+            overlay.remove();
+            resolve(yes);
+        };
+        const yes = el('button', { className: 'os-co-picker-btn danger', textContent: 'CONFIRM' });
+        yes.addEventListener('click', () => answer(true));
+        panel.appendChild(yes);
+        const no = el('button', { className: 'os-co-picker-btn cancel', textContent: keep });
+        no.addEventListener('click', kept);
+        panel.appendChild(no);
+        overlay.appendChild(panel);
+        overlay.addEventListener('click', evt => { if (evt.target === overlay) kept(); });
+        showOverlay(overlay);
+        keptIfReplaced = kept;
+    });
 }
 
 async function confirmCutover() {
@@ -223,15 +276,24 @@ async function confirmCutover() {
     showOverlay(overlay);
 }
 
+// keptIfReplaced answers the open overlay that awaits one, the CANCEL
+// confirm's (confirmCancelSentence), as its keep: showOverlay calls it when it
+// puts another overlay in that one's place. Null when none awaits.
+let keptIfReplaced = null;
+
 // showOverlay puts a confirm or picker on screen in place of any other one
 // open, so a second activation of a still-focused card does not stack a second
-// confirm for the same request. The supply refusal's question is not a confirm
-// and stays. PIN: TestJSUnits/operator-safe-taps.test.js
+// confirm for the same request; one it replaces that awaits an answer is
+// answered as kept (keptIfReplaced). The supply refusal's question is not a
+// confirm and stays. PIN: TestJSUnits/operator-safe-taps.test.js
 function showOverlay(overlay) {
+    const kept = keptIfReplaced;
+    keptIfReplaced = null;
     document.querySelectorAll('.os-co-picker-overlay').forEach(function(o) {
         if (!o.classList.contains('os-refusal-overlay')) o.remove();
     });
     document.body.appendChild(overlay);
+    if (kept) kept();
 }
 
 function headerBtn(label, cls, onClick) {
@@ -922,25 +984,26 @@ function createNodeButton(entry) {
         btn.appendChild(chip);
     }
 
-    // Keep-staged keeper: paused (REQUEST resumes it) or unable to keep its
-    // spot. Amber, because it asks someone to do something; the sentence is the
-    // server's (keep_staged_note), in the tile's panel. Top-left, so it does not
-    // sit on the bottom-left chips.
-    if (entry.keep_staged_note) {
-        const paused = entry.keep_staged_note.indexOf('paused') !== -1;
+    // Keep-staged keeper: held (its keeper row or the line's switch) or unable
+    // to keep its spot, in the server's words (keep_staged_chip,
+    // domain.KeepStagedChip). Amber, because it asks someone to do something;
+    // the sentence is the server's (keep_staged_note), in the tile's panel.
+    // Top-left, so it does not sit on the bottom-left chips.
+    if (entry.keep_staged_chip) {
+        const restart = !!entry.keep_staged_restart;
         const ks = el('span', {
             className: 'os-node-alarm',
-            textContent: paused ? 'KEEP-STAGED PAUSED - TAP TO RESUME' : 'SPOT BLOCKED',
+            textContent: entry.keep_staged_chip + (restart ? ' - TAP TO RESTART' : ''),
         });
         ks.style.cssText = 'position:absolute;top:4px;left:4px;font-size:11px;' +
             'font-weight:700;padding:2px 6px;border-radius:4px;color:#1a1204;background:#ffd98a';
-        // A paused keeper resumes from its own chip: the tap is the chip's, not
-        // the tile's, so it does not open the node.
-        if (paused) {
+        // A held keeper restarts from its own chip (keep_staged_restart): the
+        // tap is the chip's, not the tile's, so it does not open the node.
+        if (restart) {
             ks.style.cursor = 'pointer';
             ks.addEventListener('click', function (evt) {
                 evt.stopPropagation();
-                confirmResumeKeepStaged(entry.node.id, entry.node.name, loadViewRef);
+                confirmRestartKeeper(entry.node.id, entry.node.name, 'keep_staged', loadViewRef);
             });
         }
         btn.appendChild(ks);
@@ -948,13 +1011,25 @@ function createNodeButton(entry) {
 
     // The position's automatic ask is held: its reorder point and the cause in
     // the server's words (auto_reorder_chip, domain.ReorderHoldChip), "REORDER
-    // AT 110: LINE IDLE". None for a person's off where the header carries the
-    // line's switch. Amber, below the tile's name and the keeper's chip; the
-    // sentence (auto_reorder_note) is in the panel, and REQUEST asks as ever.
+    // AT 110: LINE IDLE". None for the line's switch where the header carries
+    // it. Amber, below the tile's name and the keeper's chip; the sentence
+    // (auto_reorder_note) is in the panel. A hold a person may end restarts
+    // from the chip (auto_reorder_restart), as the keep-staged chip does.
     if (entry.auto_reorder_chip) {
-        const ar = el('span', { className: 'os-node-alarm', textContent: entry.auto_reorder_chip });
+        const restart = !!entry.auto_reorder_restart;
+        const ar = el('span', {
+            className: 'os-node-alarm',
+            textContent: entry.auto_reorder_chip + (restart ? ' - TAP TO RESTART' : ''),
+        });
         ar.style.cssText = 'position:absolute;left:4px;top:32px;font-size:11px;' +
             'font-weight:700;padding:2px 6px;border-radius:4px;color:#1a1204;background:#ffd98a';
+        if (restart) {
+            ar.style.cursor = 'pointer';
+            ar.addEventListener('click', function (evt) {
+                evt.stopPropagation();
+                confirmRestartKeeper(entry.node.id, entry.node.name, 'auto_reorder', loadViewRef);
+            });
+        }
         btn.appendChild(ar);
     }
 
@@ -1080,6 +1155,8 @@ function createNodeButton(entry) {
 //     says whether it took it
 //   - staged, released here and sent   → "Released · sent" (the robot
 //     leaves when Core says so)
+//   - staged, sent home by Core's      → "Going home"
+//     changeover act (sent_home)
 //   - staged                           → "Arrived" (robot at the spot)
 //   - in_transit + bin already at node → skip (the order has reverted
 //     to in_transit on the back half of a two-robot swap — partner
@@ -1105,6 +1182,9 @@ function appendETAPills(btn, inboundOrders, binState) {
             pills.push({ text: 'Not cancelled', overdue: true, title: o.cancel_refused });
         } else if (o.status === 'dispatched') {
             pills.push({ text: o.robot_id || 'Dispatched', overdue: false });
+        } else if (o.status === 'staged' && o.sent_home) {
+            // Core's changeover act sends the robot home with its bin.
+            pills.push({ text: 'Going home', overdue: false });
         } else if (o.status === 'staged' && o.release_unsettled) {
             // Released here; the robot system has not said whether it took it.
             pills.push({ text: 'Released, waiting on the robot system', overdue: false });
@@ -1167,7 +1247,7 @@ function nodeColorClass(entry) {
 }
 
 function statusIcon(entry) {
-    if (entry.changeover_task && entry.changeover_task.state !== 'switched' && entry.changeover_task.state !== 'verified') {
+    if (entry.changeover_task && entry.changeover_task.state !== 'switched') {
         return '[CO]';
     }
     if (isReplenishing(entry)) return '[REP]';
@@ -1203,7 +1283,9 @@ export function renderFooter() {
     }
 
         const coNodes = nodes.filter(n => n.changeover_task);
-        const done = coNodes.filter(n => n.changeover_task.state === 'switched' || n.changeover_task.state === 'verified').length;
+        // Done is the server's answer (changeover_done: the task's IsTerminal,
+        // what the cutover gate reads), not a state list of the footer's own.
+        const done = coNodes.filter(n => n.changeover_done).length;
         footerStatus.textContent = co.from_style_name + ' \u2192 ' + co.to_style_name +
             ' [' + done + '/' + coNodes.length + ' nodes]';
     } else {

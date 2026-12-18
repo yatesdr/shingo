@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -88,13 +89,14 @@ func (e *Engine) canCompleteChangeover(changeoverID int64) (bool, []domain.Block
 }
 
 // orderGatesCutover reports whether an order places a bin at any node the
-// changeover reconfigures; an order whose shape cannot be read, or that has no
-// steps (a single-leg order), gates. That is exact here because the gate sees
-// only the changeover's own orders: every single-leg order a changeover creates
-// delivers to a node being reconfigured (the RetrieveOrderSpec sites in
-// changeover_planner.go), and every evacuation leg is multi-leg
-// (complexSpecWithPayload). A single-leg evacuation spec would break that; then
-// this should become orderPlacesBinAtAny.
+// changeover reconfigures (protocol.Arriving over its whole plan); an order
+// whose shape cannot be read, or that has no steps (a single-leg order),
+// gates. That is exact here because the gate sees only the changeover's own
+// orders: every single-leg order a changeover creates delivers to a node being
+// reconfigured (the RetrieveOrderSpec sites in changeover_planner.go), and
+// every evacuation leg is multi-leg (complexSpecWithPayload). A single-leg
+// evacuation spec would break that; then this should become
+// orderPlacesBinAtAny.
 func (e *Engine) orderGatesCutover(orderID int64, participantNames []string) bool {
 	stepsJSON, err := e.db.GetOrderStepsJSON(orderID)
 	if err != nil || stepsJSON == "" {
@@ -104,12 +106,7 @@ func (e *Engine) orderGatesCutover(orderID int64, participantNames []string) boo
 	if err != nil {
 		return true // an unreadable itinerary blocks
 	}
-	for _, name := range participantNames {
-		if protocol.PlacesBinAt(steps, name) {
-			return true
-		}
-	}
-	return false
+	return protocol.Arriving(steps, participantNames...)
 }
 
 // ChangeoverGateStatus is the read-only projection of the cutover gate for
@@ -194,8 +191,10 @@ const (
 	// use it. It has no bypass.
 	CutoverGated CutoverMode = iota
 	// CutoverForced evaluates the gate for the record only: the blockers it
-	// overrides go on the row's notes and back to the caller, the triggered_by
-	// gains "-forced", and every node task and order is left as it stands. A leg
+	// overrides go on the row's notes and back to the caller, and the
+	// triggered_by gains "-forced". Past a red gate it asks Core's act before
+	// the flip (actBeforeForcedFlip), which leaves the changeover's own orders
+	// alone; the Edge leaves every node task and order as it stands. A leg
 	// still moving lands as an ordinary delivery once no changeover is active.
 	// Its callers are counted by TestForceDoor_ThreeCallers.
 	CutoverForced
@@ -288,6 +287,7 @@ func (e *Engine) completeCutoverLocked(processID, changeoverID int64, by string,
 		triggeredBy = by + triggeredForced
 		notes = "forced past: " + reasons
 		e.logFn("cutover: process %d changeover %d completed past its gate (%s): %s", processID, changeover.ID, by, reasons)
+		e.actBeforeForcedFlip(changeover)
 	}
 	toStyleID := changeover.ToStyleID
 	e.noteLanding(processID, changeover.FromStyleID)
@@ -300,10 +300,42 @@ func (e *Engine) completeCutoverLocked(processID, changeoverID int64, by string,
 	return blockers, e.finalizeChangeoverRow(processID, changeover.ID, triggeredBy, notes)
 }
 
+// actBeforeForcedFlip is a forced cutover's Core act (SHAPE section 7), queued
+// ahead of the flip and not waited on, as a forced cutover is not a question:
+// START's ask for the changeover (changeoverAskOfOpen), whose own orders Core
+// leaves alone, so an order still bringing the outgoing part to its nodes is
+// turned back while what the changeover put in motion carries on. Core not
+// answering the kind, or the ask not queued, is logged and the flip goes on.
+// PIN: TestForcedCutover_AsksCoresActBeforeTheFlip
+func (e *Engine) actBeforeForcedFlip(co *processes.Changeover) {
+	if !e.CoreAnswers(protocol.AskChangeoverAct) {
+		e.logFn("cutover: changeover %d forced with no act asked: %v", co.ID, doesNotAnswer(protocol.AskChangeoverAct))
+		return
+	}
+	ask, err := e.changeoverAskOfOpen(co)
+	var act *outAsk
+	if err == nil {
+		act, err = e.openAsk(protocol.AskChangeoverAct, ask, nil, nil)
+	}
+	if err == nil {
+		if _, err = e.db.EnqueueOutbox(act.data, protocol.SubjectEdgeAsk); err != nil {
+			act.forget()
+		}
+	}
+	if err != nil {
+		e.logFn("cutover: changeover %d forced with no act asked: %v", co.ID, err)
+		return
+	}
+	act.leave()
+	e.logFn("cutover: changeover %d forced: Core asked to act on the orders still coming to %s", co.ID,
+		strings.Join(ask.Nodes, ", "))
+}
+
 // finalizeChangeoverRow runs the door's post-gate, post-flip steps: clear the
 // target style, write the completed row (latched: a row another writer ended
-// is processes.ErrChangeoverEnded), close the changeover's demand episode and
-// open the post-cutover verify watch.
+// is processes.ErrChangeoverEnded), restart the keepers at the positions it
+// changed (processes.RestartChangedPositions; a failure is logged), close the
+// demand episode and open the post-cutover verify watch.
 //
 // Step order is load-bearing: restoreChangeoverState reads (active_style,
 // changeover.state) jointly during crash recovery and the invariant it relies
@@ -315,6 +347,9 @@ func (e *Engine) finalizeChangeoverRow(processID, changeoverID int64, triggeredB
 	}
 	if err := e.db.UpdateProcessChangeoverStateWithTrigger(changeoverID, domain.ChangeoverCompleted, triggeredBy, notes); err != nil {
 		return err
+	}
+	if err := processes.RestartChangedPositions(e.db.DB, changeoverID, clock.Now()); err != nil {
+		e.logFn("cutover: process %d: %v", processID, err)
 	}
 	e.closeChangeoverEpisode(changeoverID, protocol.CloseReasonChangeoverComplete, protocol.ClosedByNotification)
 	// Open the post-cutover part-id verification watch: within a short window, if

@@ -179,40 +179,6 @@ func TestRobot3_TheStepsDecideNotTheSetting(t *testing.T) {
 	}
 }
 
-// TestRobot3_ACancelledChangeoverAbortsTheCarrierNotYetFlown: a changeover's
-// cancel aborts a carrier coming to the back that no robot has taken, and
-// leaves one already moving and an order to the line.
-func TestRobot3_ACancelledChangeoverAbortsTheCarrierNotYetFlown(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
-	setRefill(t, db, protocol.RefillByOwnRobot)
-	claim := requestedClaimAtNode(db, node)
-	eng := testEngine(t, db)
-	waiting, err := eng.carrierToPosition(nodeID, claim, "INDEX-B", 1, ordermgr.Attached("EP-CO"))
-	testutil.MustNoErr(t, err, "a carrier not yet flown")
-	moving, err := eng.carrierToPosition(nodeID, claim, "INDEX-B", 1, ordermgr.Attached("EP-CO"))
-	testutil.MustNoErr(t, err, "a carrier moving")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(moving.ID, string(protocol.StatusInTransit)), "moving")
-	line, err := eng.orderMgr.CreateRetrieveOrder(ordermgr.RetrieveSpec{Process: &nodeID, Delivery: "PRESS",
-		Source: "MARKET-EMPTIES", Empty: true, Quantity: 1, Origin: ordermgr.Attached("EP-CO")})
-	testutil.MustNoErr(t, err, "an order to the line")
-
-	eng.abortCarriersComingBehindFronts([]processes.NodeTask{{ProcessNodeID: nodeID, FromClaimID: &claim.ID}})
-
-	for _, c := range []struct {
-		name    string
-		id      int64
-		aborted bool
-	}{{"the carrier not yet flown", waiting.ID, true}, {"the moving carrier", moving.ID, false}, {"the order to the line", line.ID, false}} {
-		o, err := db.GetOrder(c.id)
-		testutil.MustNoErr(t, err, c.name)
-		if got := ordermgr.IsTerminal(o.Status); got != c.aborted {
-			t.Errorf("%s: status %s, aborted = %v, want %v", c.name, o.Status, got, c.aborted)
-		}
-	}
-}
-
 // wireProcessNode is the process_node an order.request in the outbox carries.
 func wireProcessNode(t *testing.T, db *store.DB, uuid string) string {
 	t.Helper()

@@ -44,8 +44,8 @@ func routeFixtures() map[string]routeFixture {
 		"POST /api/process-nodes/{id}/release-staged": {want: 400, req: on(func(w *walk) (string, any) {
 			return pn(w) + "/release-staged", map[string]any{}
 		})},
-		"POST /api/process-nodes/{id}/keep-staged/resume": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/keep-staged/resume", map[string]any{}
+		"POST /api/process-nodes/{id}/keepers/{keeper}/restart": {want: 400, req: on(func(w *walk) (string, any) {
+			return pn(w) + "/keepers/keep_staged/restart", map[string]any{}
 		})},
 		// SEND BACK decides its line again under the press's lock from its own
 		// reads, and the walk has no current bins copy: refused, nothing
@@ -154,9 +154,6 @@ func routeFixtures() map[string]routeFixture {
 		})},
 		"POST /api/processes/{id}/changeover/switch-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/switch-node/" + id(w.pressNode), map[string]any{}
-		})},
-		"POST /api/processes/{id}/changeover/abandon-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
-			return pr(w) + "/changeover/abandon-node/" + id(w.pressNode), map[string]any{}
 		})},
 		"POST /api/processes/{id}/changeover/release": {want: 400, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/release", map[string]any{}

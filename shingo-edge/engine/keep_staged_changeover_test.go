@@ -2,7 +2,9 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -260,6 +262,43 @@ func TestKeepStagedChangeover_DroppedAndAddedLines(t *testing.T) {
 	// bare spot is the keeper's to fill.
 	if len(added.returns) != 0 || len(added.refills) != 0 {
 		t.Fatalf("added line's spot: returns=%d refills=%v, want none from the start", len(added.returns), added.refills)
+	}
+}
+
+// A CUTOVER RESTARTS ONLY THE POSITIONS IT CHANGED. A changeover is intent to
+// change those positions' claims: at its cutover both keepers restart there
+// (processes.RestartChangedPositions), a person's hold included. START
+// restarts nothing, and a position it leaves as it was keeps its holds.
+func TestKeepStagedChangeover_ACutoverRestartsOnlyThePositionsItChanged(t *testing.T) {
+	t.Parallel()
+	consume, two := protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot
+	fx := seedKeepStagedChangeover(t,
+		[]coClaim{{"L1", "SPOT-1", "SRC-1", "PART-OLD", consume, two, true, false},
+			{"L2", "SPOT-2", "SRC-2", "PART-A", consume, two, true, false}},
+		[]coClaim{{"L1", "SPOT-1", "SRC-1", "PART-NEW", consume, two, true, false},
+			{"L2", "SPOT-2", "SRC-2", "PART-A", consume, two, true, false}},
+		map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
+			"L2": {Occupied: true, PayloadCode: "PART-A"}, "SPOT-1": {}, "SPOT-2": {Occupied: true, PayloadCode: "PART-A"}})
+	for _, line := range []string{"L1", "L2"} {
+		for _, k := range []domain.Keeper{domain.KeeperAutoReorder, domain.KeeperKeepStaged} {
+			holdAt(t, fx.eng, fx.nodeIDs[line], k, domain.HoldPerson, time.Now().Add(-time.Minute), "Pat")
+		}
+	}
+	held := func(step, line string, want domain.KeeperHold) {
+		t.Helper()
+		ks, ar := keptSpotHeld(t, fx.db, fx.nodeIDs[line])
+		if ks.Held != want || ar.Held != want {
+			t.Errorf("%s: %s holds keep-staged %q and auto-reorder %q, want %q", step, line, ks.Held, ar.Held, want)
+		}
+	}
+	coID := startKSChangeover(t, fx)
+	held("after START", "L1", domain.HoldPerson)
+	held("after START", "L2", domain.HoldPerson)
+	cutOver(t, fx, coID)
+	held("after the cutover", "L1", domain.HoldNone)
+	held("after the cutover", "L2", domain.HoldPerson)
+	if _, ar := keptSpotHeld(t, fx.db, fx.nodeIDs["L1"]); ar.RestartedAt.IsZero() {
+		t.Error("the cutover's restart of L1's auto-reorder is not stamped; the idle rule's hour starts there")
 	}
 }
 
@@ -533,7 +572,7 @@ func TestKeepStagedRequest_ARequestLetInAfterAStartIsRefused(t *testing.T) {
 		done <- err
 	}()
 	waitParkedOnCellLock(t, <-gid, done)
-	_, err = fx.eng.changeoverService.Create(fx.processID, proc.ActiveStyleID, fx.toStyleID, "test", "", nil, nil, nil, nil)
+	_, err = fx.eng.changeoverService.Create(fx.processID, proc.ActiveStyleID, fx.toStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "arm the changeover")
 	mu.Unlock()
 
@@ -604,42 +643,151 @@ func waitParkedOnCellLock(t *testing.T, gid string, done <-chan error) {
 	}
 }
 
-// NOTHING IS COMING TO A SPOT WHEN START DECIDES IT, and the gate is what holds
-// that, not any reconcile. A keeper refill already with the fleet refuses
-// START (blockNodeSet): let through, the incoming leg would be a market swap
-// staging on a spot that refill is about to land on, and the keeper waits for
-// a leg that drops there, so the two would hold each other for good.
-func TestKeepStagedChangeover_AFlyingRefillRefusesStart(t *testing.T) {
+// A KEEPER REFILL ALREADY OUT IS CORE'S AT START. START names the spot to Core
+// with the changing nodes, and Core's act ends a refill still coming to it
+// (here testEngine's Core); nothing in flight refuses START. The legs are
+// planned once the act is answered, so the leg does not stage on a spot the
+// refill is about to land on. It replaces
+// TestKeepStagedChangeover_AFlyingRefillRefusesStart (the Edge refused) and
+// replaces TestKeepStagedChangeover_AQueuedRefillIsCancelledAtStart (the Edge
+// cancelled).
+func TestKeepStagedChangeover_ARefillOutIsCoresAtStart(t *testing.T) {
 	t.Parallel()
-	fx := seedKeepStagedChangeover(t,
-		[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, false}},
-		[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, false}},
-		map[string]protocol.NodeBinInfo{"L1": {Occupied: true}, "SPOT": {}})
-	queueKeeperRefill(t, fx)
-	markSpotOrdersFlown(t, fx, "SPOT", 1)
+	for _, flown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("flown=%v", flown), func(t *testing.T) {
+			t.Parallel()
+			fx := seedKeepStagedChangeover(t,
+				[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, false}},
+				[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, false}},
+				map[string]protocol.NodeBinInfo{"L1": {Occupied: true}, "SPOT": {}})
+			queueKeeperRefill(t, fx, "L1")
+			if flown {
+				markSpotOrdersFlown(t, fx, "SPOT", 1)
+			}
+			if before := readSpotTraffic(t, fx, "SPOT").refills; len(before) == 0 {
+				t.Fatal("fixture: no refill out to the spot")
+			}
 
-	co, err := fx.eng.StartProcessChangeover(fx.processID, fx.toStyleID, "test", "keep-staged")
-	if err == nil || co != nil {
-		t.Fatalf("START with a keeper refill flying to the spot = %+v, %v; want a refusal", co, err)
-	}
-	if !strings.Contains(err.Error(), "SPOT") {
-		t.Errorf("the refusal %q does not name the spot", err)
+			startKSChangeover(t, fx)
+
+			if got := readSpotTraffic(t, fx, "SPOT").refills; len(got) != 0 {
+				t.Errorf("live refills after START = %v, want none: Core's act ended the one out", got)
+			}
+			acts := coreFor(t, fx.eng).taken()
+			if len(acts) != 1 || !slices.Contains(acts[0].ask.Nodes, "SPOT") || !slices.Contains(acts[0].ask.Nodes, "L1") {
+				t.Errorf("Core was asked %+v, want the act naming L1 and SPOT", acts)
+			}
+		})
 	}
 }
 
-// The other half: a keeper refill not yet with the fleet is cancelled at START
-// (cancelNodeSet), so the start decides the spot with nothing coming to it.
-func TestKeepStagedChangeover_AQueuedRefillIsCancelledAtStart(t *testing.T) {
+// ONLY A CHANGING LINE'S SPOT IS CORE'S AT START. START names to Core the
+// spots of the lines it changes, not every spot either style keeps: a refill
+// out to the changing line's spot is ended by Core's act, and one out to the
+// spot of a line both styles run for the same part is left running, the
+// keeper's traffic there untouched (SHAPE section 7: "the changing positions
+// and changing spots together").
+func TestKeepStagedChangeover_OnlyAChangingLinesSpotIsCoresAtStart(t *testing.T) {
 	t.Parallel()
+	produce, twoRobot := protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot
 	fx := seedKeepStagedChangeover(t,
-		[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, false}},
-		[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, false}},
-		map[string]protocol.NodeBinInfo{"L1": {Occupied: true}, "SPOT": {}})
-	queueKeeperRefill(t, fx)
+		[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", produce, twoRobot, true, false},
+			{"L2", "SPOT-2", "SRC-SAME", "PART-SAME", produce, twoRobot, true, false}},
+		[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", produce, twoRobot, true, false},
+			{"L2", "SPOT-2", "SRC-SAME", "PART-SAME", produce, twoRobot, true, false}},
+		map[string]protocol.NodeBinInfo{"L1": {Occupied: true}, "SPOT": {}, "L2": {Occupied: true}, "SPOT-2": {}})
+	queueKeeperRefill(t, fx, "L1")
+	queueKeeperRefill(t, fx, "L2")
+	if a, b := readSpotTraffic(t, fx, "SPOT").refills, readSpotTraffic(t, fx, "SPOT-2").refills; a["L1"] != 1 || b["L2"] != 1 {
+		t.Fatalf("fixture: refills out = %v and %v, want one to each spot", a, b)
+	}
 
 	startKSChangeover(t, fx)
 
-	if got := readSpotTraffic(t, fx, "SPOT"); len(got.refills) != 0 {
-		t.Fatalf("live refills after START = %v, want the queued one cancelled and none made", got.refills)
+	if got := readSpotTraffic(t, fx, "SPOT").refills; len(got) != 0 {
+		t.Errorf("live refills to the changing line's spot after START = %v, want none: Core's act ended it", got)
+	}
+	if got := readSpotTraffic(t, fx, "SPOT-2").refills; got["L2"] != 1 {
+		t.Errorf("live refills to the unchanged line's spot after START = %v, want L2's one still running", got)
+	}
+	acts := coreFor(t, fx.eng).taken()
+	if len(acts) != 1 || !slices.Contains(acts[0].ask.Nodes, "SPOT") || slices.Contains(acts[0].ask.Nodes, "SPOT-2") ||
+		slices.Contains(acts[0].ask.Nodes, "L2") {
+		t.Errorf("Core was asked %+v, want the act naming SPOT and neither L2 nor SPOT-2", acts)
+	}
+}
+
+// A CANCEL DECIDES AGAIN ONLY THE SPOTS ITS CHANGEOVER CHANGES. START sends
+// back a wrong spare standing on the spot of a line both styles run for the
+// same part (spotChange.sendsBack), and its act leaves that spot alone, so a
+// CANCEL before the return reaches the fleet leaves it running: one return
+// for the bin, not a second ordered by the CANCEL's own decision.
+func TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpotToItsReturn(t *testing.T) {
+	t.Parallel()
+	produce, twoRobot := protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot
+	fx := seedKeepStagedChangeover(t,
+		[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", produce, twoRobot, true, false},
+			{"L2", "SPOT-2", "SRC-SAME", "PART-SAME", produce, twoRobot, true, false}},
+		[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", produce, twoRobot, true, false},
+			{"L2", "SPOT-2", "SRC-SAME", "PART-SAME", produce, twoRobot, true, false}},
+		map[string]protocol.NodeBinInfo{"L1": {Occupied: true}, "SPOT": {}, "L2": {Occupied: true},
+			"SPOT-2": {Occupied: true, PayloadCode: "PART-X"}})
+	startKSChangeover(t, fx)
+	if got := readSpotTraffic(t, fx, "SPOT-2").returns; len(got) != 1 || got[0].Status != orders.StatusSubmitted {
+		t.Fatalf("fixture: returns off SPOT-2 after START = %+v, want START's one, not yet with the fleet", got)
+	}
+
+	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+
+	if got := readSpotTraffic(t, fx, "SPOT-2").returns; len(got) != 1 {
+		t.Errorf("returns off SPOT-2 after CANCEL = %d, want START's one alone: the CANCEL leaves the spot to it", len(got))
+	}
+	for _, a := range coreFor(t, fx.eng).taken() {
+		if slices.Contains(a.ask.Nodes, "SPOT-2") {
+			t.Errorf("Core was asked %s naming SPOT-2 (%v), want the unchanged line's spot left out", a.kind, a.ask.Nodes)
+		}
+	}
+}
+
+// A CANCEL'S ACT ENDS ONLY THE CHANGEOVER'S OWN ORDERS. After START, a bin the
+// spot's line does not want lands there and the keeper sends it back
+// (returnUnwantedLanding: a return of no episode, not yet with the fleet). The
+// CANCEL's act is OnlyOrigin, so Core leaves that return running, and the
+// CANCEL's own spot decision reads the bin as leaving: one return for it, not
+// a second.
+func TestKeepStagedChangeover_ACancelLeavesTheKeepersUnsentReturnToRun(t *testing.T) {
+	t.Parallel()
+	produce, twoRobot := protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot
+	rows := map[string]protocol.NodeBinInfo{"L1": {Occupied: true}, "SPOT": {}}
+	fx := seedKeepStagedChangeover(t,
+		[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", produce, twoRobot, true, false}},
+		[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", produce, twoRobot, true, false}},
+		rows)
+	coID := startKSChangeover(t, fx)
+	if got := readSpotTraffic(t, fx, "SPOT").returns; len(got) != 0 {
+		t.Fatalf("fixture: returns off SPOT after START = %+v, want none: the spot was empty", got)
+	}
+	if fx.eng.changeoverOrigin(coID).ID == "" {
+		t.Fatal("fixture: the changeover has no episode, so its CANCEL's act would take every unattributed order")
+	}
+	rows["SPOT"] = protocol.NodeBinInfo{Occupied: true, PayloadCode: "PART-X"}
+	fx.holdRows(t, rows)
+	node, err := fx.db.GetProcessNode(fx.nodeIDs["L1"])
+	testutil.MustNoErr(t, err, "node")
+	fx.eng.returnSpare(node, "SPOT", "SRC-OLD", "PART-X", 0, orders.NoDemand())
+	keepers := readSpotTraffic(t, fx, "SPOT").returns
+	if len(keepers) != 1 || keepers[0].Status != orders.StatusSubmitted {
+		t.Fatalf("fixture: the keeper's return = %+v, want one, not yet with the fleet", keepers)
+	}
+
+	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+
+	got := readSpotTraffic(t, fx, "SPOT").returns
+	if len(got) != 1 || got[0].ID != keepers[0].ID {
+		var names []string
+		for _, o := range got {
+			names = append(names, fmt.Sprintf("order %d to %s (origin %q)", o.ID, o.DeliveryNode, o.OriginID))
+		}
+		t.Errorf("returns off SPOT after CANCEL = %v, want the keeper's alone (order %d)", names, keepers[0].ID)
 	}
 }

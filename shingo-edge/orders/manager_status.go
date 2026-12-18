@@ -93,17 +93,19 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		// (those ride the OrderDelivered envelope).
 		return m.handleDelivered(order, statusDetail, nil, deliveredSeed{})
 	case ReplyError:
-		wasLive := !IsTerminal(order.Status)
-		if err := m.TransitionOrder(order.ID, StatusFailed, statusDetail); err != nil {
-			return err
+		// Each end's hold is written before the end, whose completion runs
+		// the keeper (engine kickKeepSpot), so the keeper reads it.
+		if !IsTerminal(order.Status) {
+			m.holdFailedAt(order, statusDetail)
 		}
-		if wasLive {
-			m.holdReorderAt(order, domain.ReorderHoldPaused, fmt.Sprintf("order %d failed (%s)", order.ID, statusDetail))
-		}
-		return nil
+		return m.TransitionOrder(order.ID, StatusFailed, statusDetail)
 	case ReplySkipped:
-		// "The work was never needed", not a failure: the status only. The
-		// node task's advance and note are HandleSkipped's.
+		// "The work was never needed", not a failure: the status and a
+		// keep-staged refill's retry. The node task's advance and note are
+		// HandleSkipped's.
+		if !IsTerminal(order.Status) {
+			m.holdSkippedAt(order, statusDetail)
+		}
 		return m.TransitionOrder(order.ID, StatusSkipped, statusDetail)
 	case ReplyStaged:
 		return m.mirrorTransition(order.ID, StatusStaged, statusDetail)
@@ -113,18 +115,19 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		// ends the station's own here before Core echoes it. One toast per
 		// dead swap: a partner whose sibling already ended is not toasted.
 		// PIN: TestHandleDispatchReply_Cancelled, TestHandleDispatchReply_CancelledEchoOfOwnAbort, TestHandleDispatchReply_OneToastPerDeadSwap
+		// The hold is per cancel, the toast per swap; the rank keeps the
+		// partner's retry from undoing the dead leg's idle hold
+		// (coreCancelHold).
 		wasLive := !IsTerminal(order.Status)
+		if wasLive {
+			held, why := coreCancelHold(order.ID, statusDetail)
+			m.holdKeeperAt(order, held, domain.KeeperByCore, why)
+		}
 		if err := m.mirrorTransition(order.ID, StatusCancelled, statusDetail); err != nil {
 			return err
 		}
 		if wasLive && !m.siblingAlreadyEnded(order) {
 			m.emitter.EmitOrderCancelledByCore(order.ID, order.UUID, order.OrderType, statusDetail)
-		}
-		// The hold is per cancel, the toast per swap; the rank keeps the
-		// partner's pause from undoing the dead leg's off (holdOnCoreCancel).
-		if wasLive {
-			kind, note := holdOnCoreCancel(order.ID, statusDetail)
-			m.holdReorderAt(order, kind, note)
 		}
 		return nil
 	default:
@@ -133,22 +136,27 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 }
 
 // HandleCancelledNotice is the wire's order.cancelled. For an order whose
-// status is Core's versioned word it writes no status (Core's tell did, and its
-// toast and hold), and its follow-on runs from what Core says the order was
-// when it cancelled (OnCancelledMessage). For an older Core's order it is the
-// cancelled reply, as it always was.
+// status is Core's versioned word it writes no status of its own: Core's tell
+// wrote the status, its toast and its hold, and a bin the order left short of
+// its last drop is Core's to take home. For an older Core's order it is the
+// cancelled reply, as it always was. Either way Core's word on who cancelled
+// then settles the hold the end wrote (settleCancelHold). Core queues the
+// notice after the versioned tell, so the tell's hold should be there to
+// settle; a notice that lands first finds none, and the retry stands.
 func (m *Manager) HandleCancelledNotice(p *protocol.OrderCancelled) error {
 	order, err := m.db.GetOrderByUUID(p.OrderUUID)
 	if err != nil {
 		return fmt.Errorf("order %s not found: %w", p.OrderUUID, err)
 	}
 	if versioned(order) {
-		if m.OnCancelledMessage != nil {
-			m.OnCancelledMessage(order.ID, protocol.Status(p.PreviousStatus))
-		}
+		m.settleCancelHold(order.ID, p)
 		return nil
 	}
-	return m.HandleDispatchReply(p.OrderUUID, ReplyCancelled, "", "", p.Reason)
+	if err := m.HandleDispatchReply(p.OrderUUID, ReplyCancelled, "", "", p.Reason); err != nil {
+		return err
+	}
+	m.settleCancelHold(order.ID, p)
+	return nil
 }
 
 // HandleWaybill is the wire's order.waybill: the vendor order, the robot Core

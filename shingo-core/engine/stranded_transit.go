@@ -700,14 +700,13 @@ func (e *Engine) placeCarriedBinIfSettled(bin *bins.Bin, robotID string, robot f
 
 // sweepStrandedBins is the reconciliation half: it asks the world, not an
 // event. Every bin riding a deck has its jack re-checked (sweepCarriedBinsAll),
-// and every unclaimed _TRANSIT bin whose order ended within the window has the
-// A/B/C decision re-run against that order's robot. Across a restart it
-// recovers only a deck still loaded: a bin found on a carrier node with the
-// deck already empty was unloaded while Core was down, perhaps by hand, so
-// the robot's position describes the robot (freezeDrop). It does not backfill:
-// the inference reads current telemetry, which stops describing an old bin,
-// and an empty node there would take a phantom. Carrier bins are exempt from
-// the window: a deck that reports empty has set its bin down.
+// every unclaimed _TRANSIT bin whose order ended within the window has the
+// A/B/C decision re-run against that order's robot, and every bin such an
+// order set down short gets its return if it has none (sweepSetDownBins).
+// Across a restart it recovers only a deck still loaded: a deck found empty
+// was unloaded while Core was down, perhaps by hand (freezeDrop). It does not
+// backfill: current telemetry stops describing an old bin, and an empty node
+// there would take a phantom. Carrier bins are exempt from the window.
 // PIN: TestStrandedSweep_DeclinesABinOlderThanTheWindow
 // PIN: TestStrandedSweep_CarrierBinIsRecheckedDespiteAStaleOrder
 func (e *Engine) sweepStrandedBins() {
@@ -750,6 +749,24 @@ func (e *Engine) sweepStrandedBins() {
 		e.logFn("engine: stranded sweep: %d bin(s) left as anomalies — older than %s, "+
 			"robot telemetry no longer describes where they went", declined, window)
 	}
+	e.sweepSetDownBins(window)
+}
+
+// sweepSetDownBins is the slow pass of the set-down bins' return
+// (set_down_return.go): every order that ended within the window with a bin
+// set down short has its return made, where the end's own pass made none (a
+// restart in between, or a failed order's robot not yet idle). It reads one
+// window further back for the failed orders whose robot never read idle in
+// theirs, whose bins it holds (giveUpSetDownReturn).
+// PIN: TestSetDownReturn_TheSweepMakesOnlyAMissingReturn
+func (e *Engine) sweepSetDownBins(window time.Duration) {
+	since := clock.Now().UTC().Add(-window)
+	list, err := e.db.EndedWithARelaySince(since.Add(-window))
+	if err != nil {
+		e.logFn("engine: stranded sweep: %v", err)
+		return
+	}
+	e.returnSetDownBinsOf(list, since)
 }
 
 // strandedSweepWindow is the config age limit, with the shipped default when

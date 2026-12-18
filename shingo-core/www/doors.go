@@ -121,6 +121,8 @@ func (d *Doors) AskDoors() []AskDoor {
 		{protocol.AskSeatRepair, d.AskSeatRepair, false},
 		{protocol.AskLoaderRetrieve, d.AskLoaderRetrieve, false},
 		{protocol.AskPartCreate, d.AskPartCreate, true},
+		{protocol.AskChangeoverLook, d.AskChangeoverLook, false},
+		{protocol.AskChangeoverAct, d.AskChangeoverAct, true},
 	}
 }
 
@@ -283,6 +285,35 @@ func (d *Doors) AskPartCreate(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.PartCreateRequest) asks.Result {
 		return d.partCreate(station, req)
 	})
+}
+
+// AskChangeoverLook answers protocol.AskChangeoverLook: what Core would do
+// with each of the asking station's orders still bringing a bin to the
+// changeover's nodes (dispatch.Dispatcher.ChangeoverOrders). Writes nothing.
+func (d *Doors) AskChangeoverLook(station string, raw json.RawMessage) asks.Result {
+	return askDoor(raw, errText, func(req protocol.ChangeoverAsk) asks.Result {
+		return d.changeoverOrders(station, req, false)
+	})
+}
+
+// AskChangeoverAct answers protocol.AskChangeoverAct: Core does it, on what is
+// true when the ask arrives, and answers what it did with each order.
+func (d *Doors) AskChangeoverAct(station string, raw json.RawMessage) asks.Result {
+	return askDoor(raw, errText, func(req protocol.ChangeoverAsk) asks.Result {
+		return d.changeoverOrders(station, req, true)
+	})
+}
+
+// changeoverOrders is both changeover doors' body: the answer names the ask's
+// process, changeover and OnlyOrigin, so the Edge finds its changeover by them
+// and applies a CANCEL's answer as a CANCEL.
+func (d *Doors) changeoverOrders(station string, req protocol.ChangeoverAsk, act bool) asks.Result {
+	picked, err := d.engine.Dispatcher().ChangeoverOrders(station, req, act)
+	if err != nil {
+		return refused(http.StatusInternalServerError, "Core could not read the process's orders: "+err.Error())
+	}
+	return accepted(protocol.ChangeoverOrders{Process: req.Process, Changeover: req.Changeover,
+		OnlyOrigin: req.OnlyOrigin, Orders: picked})
 }
 
 // loaderRetrieveKinds maps the ask's stated direction and origin onto

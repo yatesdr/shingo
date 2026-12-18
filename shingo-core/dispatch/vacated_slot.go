@@ -273,16 +273,9 @@ func (d *Dispatcher) persistStepStamp(order *orders.Order, i int, node string, s
 	if anchor != "" {
 		steps[i].Anchor = anchor
 	}
-	j, err := json.Marshal(steps)
-	if err != nil {
-		log.Printf("dispatch: vacated stamp order %d: marshal: %v", order.ID, err)
-		return
-	}
-	if err := d.db.UpdateOrderStepsJSON(order.ID, string(j)); err != nil {
+	if err := storePlan(d.db, order, steps, planWrite{}); err != nil {
 		log.Printf("dispatch: vacated stamp order %d: %v", order.ID, err)
-		return
 	}
-	order.StepsJSON = string(j)
 }
 
 // admitVacated records a grant on the in-memory plan and the persisted one,

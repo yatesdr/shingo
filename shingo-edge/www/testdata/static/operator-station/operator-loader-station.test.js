@@ -27,6 +27,12 @@ const SRC_DIR = path.join(__dirname, '..', '..', '..', 'static', 'operator-stati
 const STATION_LOAD_REFUSAL = 'Type the count first: a LOAD needs 1 or more';
 
 let passed = 0, failed = 0;
+// A tap whose promise never settles drains the event loop, and node exits 0
+// with nothing said: that is a failure, not a pass.
+let finished = false;
+process.on('exit', function (code) {
+    if (!finished && code === 0) { console.error('FAIL: the test did not reach its end'); process.exitCode = 1; }
+});
 function eq(got, want, label) {
     const g = JSON.stringify(got), w = JSON.stringify(want);
     if (g === w) { passed++; return; }
@@ -252,6 +258,9 @@ const mods = {};
 function loadModule(name) {
     let src = fs.readFileSync(path.join(SRC_DIR, name), 'utf8');
     src = src.replace(/^import\s[\s\S]*?from\s+['"][^'"]+['"];?[ \t]*$/gm, '');
+    // vm has no module loader: a module the station imports on first use is
+    // one loaded here, its exports already this vm's globals.
+    src = src.replace(/\bimport\((['"])\/static\/js\/changeover-start\.js\1\)/g, 'Promise.resolve(globalThis)');
     const exported = [];
     src = src.replace(/^export\s+(async\s+function|function|const|let)\s+(\w+)/gm, function (_, kw, n) {
         exported.push(n);
@@ -269,7 +278,7 @@ function loadModule(name) {
 }
 ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
     'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js', 'operator-modal.js',
-    'operator-render.js',
+    '../js/changeover-start.js', 'operator-render.js',
 ].forEach(loadModule);
 
 const R = mods['operator-render.js'];
@@ -937,9 +946,65 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(toastsAfter(seen), [['error', 'no changeover is open on this process: nothing to cut over']],
         'CUTOVER refused: the error toast with its sentence, not Cutover complete');
     render();
+    seen = toastsUp();
     await tap(headerButton('CANCEL'));
+    eq([overlayTexts(), overlayButtons()], [['Cancel changeover to STYLE-2?', "Only this changeover's robots are " +
+        'called off. A robot with a bin is sent home with it. Other robots keep their jobs.'],
+    ['CANCEL CHANGEOVER', 'KEEP CHANGEOVER']], "CANCEL's confirm says what it does: only its own robots, a bin goes home");
     await tapOverlay('CANCEL CHANGEOVER');
     eq(posts(), [{ method: 'POST', url: '/api/processes/1/changeover/cancel', body: {} }], 'CANCEL posts changeover/cancel');
+    eq(toastsAfter(seen), [['success', 'Changeover cancelled']], 'CANCEL answered: Changeover cancelled');
+    // Core's look sends a robot home with its bin: its sentence, CONFIRM or
+    // KEEP CHANGEOVER (changeover-start.js cancelChangeover); KEEP posts
+    // nothing more and says nothing.
+    const SENT_HOME = '1 robot in process. It will be sent home with its bin.';
+    const asks = () => ({ status: 409, body: { error: 'confirm the cancel', confirm: SENT_HOME, orders: [] } });
+    // The tap that asks Core's confirm waits on it: pressed, not awaited.
+    const pressOverlay = async (label) => {
+        overlay().descendants().find(n => n.tagName === 'BUTTON' && n.textContent === label).click();
+        await flush();
+    };
+    render();
+    seen = toastsUp();
+    scripted = [asks()];
+    await tap(headerButton('CANCEL'));
+    await pressOverlay('CANCEL CHANGEOVER');
+    eq([overlayTexts(), overlayButtons()], [['Confirm the cancel', SENT_HOME], ['CONFIRM', 'KEEP CHANGEOVER']],
+        "Core's confirm: its sentence, CONFIRM and KEEP CHANGEOVER");
+    await tapOverlay('KEEP CHANGEOVER');
+    eq([posts().length, toastsAfter(seen)], [1, []], 'KEEP CHANGEOVER: nothing more posted, nothing said');
+    // Another overlay put in the confirm's place (CUTOVER's here) answers it
+    // as KEEP CHANGEOVER: the CANCEL that asked (an exit toast's, or the
+    // header's) is answered, kept, nothing more posted, nothing said.
+    render();
+    seen = toastsUp();
+    scripted = [asks()];
+    const asked = ctx.cancelChangeoverAt('/api/processes/1/changeover/cancel');
+    await flush();
+    eq(overlayTexts(), ['Confirm the cancel', SENT_HOME], "Core's confirm is up");
+    await tap(headerButton('CUTOVER'));
+    eq([overlayButtons(), await Promise.race([asked, flush().then(() => 'unanswered')])],
+        [['CONFIRM CUTOVER', 'CANCEL'], false], "Core's confirm replaced by CUTOVER's: the CANCEL answered, kept");
+    eq([posts().length, toastsAfter(seen)], [1, []], 'replaced: nothing more posted, nothing said');
+    // CONFIRM posts confirmed; Core not answered in the tap's wait is the
+    // door's notice (202 pending), neither done nor an error.
+    const PENDING = 'Cancel sent — Core has not answered yet; the changeover is cancelled when it does';
+    render();
+    seen = toastsUp();
+    scripted = [asks(), { status: 202, body: { status: 'pending', pending: true, notice: PENDING } }];
+    await tap(headerButton('CANCEL'));
+    await pressOverlay('CANCEL CHANGEOVER');
+    await tapOverlay('CONFIRM');
+    eq(posts().map(p => p.body), [{}, { confirm: true }], 'CONFIRM: posted again, confirmed');
+    eq(toastsAfter(seen), [['info', PENDING]], 'Core not answered yet: its notice');
+    // Refused: nothing changed, the door's sentence.
+    const REFUSED = 'cannot cancel changeover — Core refused it (Core is busy); nothing was changed, try again';
+    render();
+    seen = toastsUp();
+    scripted = [{ status: 400, body: { error: REFUSED } }];
+    await tap(headerButton('CANCEL'));
+    await tapOverlay('CANCEL CHANGEOVER');
+    eq(toastsAfter(seen), [['error', REFUSED]], 'CANCEL refused: the error toast with its sentence');
 }
 {
     // A loader home beside a press (the node grid, not the board) follows the
@@ -1723,18 +1788,18 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const modalHTML = () => document.getElementById('node-modal-content').innerHTML;
     const OFF_NOTE = 'Auto-reorder is off: the line counted no part for 1 hour and the robots waiting here were sent back. ' +
         'It comes back on when the line counts a part after a stop, or on REQUEST.';
-    const PERSON_NOTE = 'Auto-reorder was switched off here by LINE-OPS at 13:24.';
+    const LINE_NOTE = 'Auto-reorder is off: the line\'s auto-reorder was switched off by LINE-OPS at 13:24.';
     const PARTIAL_BIN = { occupied: true, payload_code: 'PART-A', stocked: true, bin_label: 'BIN-A', bin_type_code: 'TOTE-1',
         uop_capacity: 20 };
     const HELD_BIN = Object.assign({}, PARTIAL_BIN, { bin_label: 'BIN-H', held_since: '2026-10-29T10:00:00Z',
         held_for: 'P400', held_uop: 8 });
 
-    // The idle rule's off at one position, a person's off at the other, the
-    // line's switch on the header reading off. The server sends the person's
-    // off no chip there: the header says it.
+    // The idle rule's hold at one position, the other held only by the line's
+    // switch, the header reading off. The server sends the line's switch no
+    // chip there: the header says it.
     const idle = pressTile(21, 'WLN_21', { bin_state: PARTIAL_BIN, auto_reorder_chip: 'REORDER AT 6: LINE IDLE',
         auto_reorder_note: OFF_NOTE });
-    const person = pressTile(22, 'WLN_22', { auto_reorder_note: PERSON_NOTE });
+    const person = pressTile(22, 'WLN_22', { auto_reorder_note: LINE_NOTE });
     const home = loaderTile(23, 'SMN_H1', { bin: HELD_BIN });
     setView([idle, person, home], { auto_reorder_switch: { on: false } });
     render();
@@ -1743,7 +1808,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(chips('WLN_21'), [['REORDER AT 6: LINE IDLE', '']],
         'an idle off: the chip is the server\'s, its point and cause, no hover (changed: AUTO-REORDER OFF, the sentence on hover)');
     eq(chips('WLN_22'), [],
-        'a person\'s off under a header that says off: no chip (changed: AUTO-REORDER SWITCHED OFF, the sentence on hover)');
+        'the line switched off under a header that says off: no chip (changed: AUTO-REORDER SWITCHED OFF, the sentence on hover)');
     eq(partials('WLN_21'), [], 'a partial at its line: no tile line (changed: PARTIAL — 10 of PART-A, finishing)');
     eq(partials('SMN_H1'), [], 'a held partial at a home: no tile line (changed: PARTIAL — 8 of PART-A, held for P400, since …)');
     resetDOM();
@@ -1751,19 +1816,19 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(modalHTML().includes(ctx.esc(OFF_NOTE)), true, 'an idle off: the tap\'s panel says the sentence (changed: it did not)');
     resetDOM();
     ctx.openModal(22);
-    eq(modalHTML().includes(ctx.esc(PERSON_NOTE)), true, 'a person\'s off: the panel says who and when, the chip gone');
+    eq(modalHTML().includes(ctx.esc(LINE_NOTE)), true, 'the line switched off: the panel says who and when, the chip gone');
     render();
     await tap(headerButton('LINE AUTO-REORDER: OFF'));
     eq(overlayTexts()[0], 'Turn line auto-reorder on for LDR?',
         'the switch\'s confirm names the line\'s (changed: Turn auto-reorder on for …)');
     await tapOverlay('CANCEL');
 
-    // The switch not on the board: the person's off is the board's only word
-    // for it, so the server sends its chip.
-    setView([pressTile(22, 'WLN_22', { auto_reorder_chip: 'REORDER AT 6: SWITCHED OFF', auto_reorder_note: PERSON_NOTE })]);
+    // The switch not on the board: the tile's chip is the board's only word
+    // that the line is switched off, so the server sends it.
+    setView([pressTile(22, 'WLN_22', { auto_reorder_chip: 'REORDER AT 6: SWITCHED OFF', auto_reorder_note: LINE_NOTE })]);
     render();
     eq([headerButtons(), chips('WLN_22')], [['CHANGEOVER', 'REFRESH'], [['REORDER AT 6: SWITCHED OFF', '']]],
-        'a person\'s off with no switch on the header: the chip says it');
+        'the line switched off with no switch on the header: the chip says it');
 
     setView([idle, person], { auto_reorder_switch: { on: true } });
     render();
@@ -1774,7 +1839,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const KEEPER = 'Keep-staged cannot keep SLN_1: its spot is blocked.';
     const WAITS = 'The line is on WLN_24; its parts wait for WLN_24\'s bin lands.';
     const CONTAINED = 'This payload is quality-contained — its finished-goods deliveries divert to the hold spot until released.';
-    const busy = pressTile(24, 'WLN_24', { supply_refused_for_me: REFUSAL, keep_staged_note: KEEPER, count_waits: WAITS,
+    const busy = pressTile(24, 'WLN_24', { supply_refused_for_me: REFUSAL, keep_staged_note: KEEPER,
+        keep_staged_chip: 'SPOT BLOCKED', count_waits: WAITS,
         containment_flagged: true, send_back: { state: 'disabled', outside: 'OUT-1', outbound: 'DOCK' } });
     setView([busy]);
     render();
@@ -1791,6 +1857,27 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     resetDOM();
     ctx.openModal(24);
     eq(modalHTML().includes('os-action-why'), false, 'an enabled SEND BACK: no reason line');
+
+    // A held keep-staged keeper a person may restart: its chip says so, and
+    // its tap asks to restart it (keep_staged_restart). A blocked spot's chip
+    // (above) offers nothing.
+    setView([pressTile(25, 'WLN_25', { keep_staged_note: 'Keep-staged was stopped here by Pat.',
+        keep_staged_chip: 'KEEP-STAGED: STOPPED', keep_staged_restart: true })]);
+    render();
+    eq(chips('WLN_25'), [['KEEP-STAGED: STOPPED - TAP TO RESTART', '']], 'a held keeper: the chip offers the restart');
+    await tap(slotTile('WLN_25').children.find(k => k.classList.contains('os-node-alarm')));
+    eq(overlayTexts()[0], 'RESTART KEEP-STAGED ON WLN_25?', 'the chip\'s tap asks to restart the keeper');
+    await tapOverlay('CANCEL');
+
+    // A held auto-reorder a person may restart: the same, from its own chip
+    // (auto_reorder_restart). The line's switch's chip (above) offers nothing.
+    setView([pressTile(26, 'WLN_26', { auto_reorder_note: 'Auto-reorder is off: stopped here by Pat.',
+        auto_reorder_chip: 'REORDER AT 6: STOPPED', auto_reorder_restart: true })]);
+    render();
+    eq(chips('WLN_26'), [['REORDER AT 6: STOPPED - TAP TO RESTART', '']], 'a held auto-reorder: the chip offers the restart');
+    await tap(slotTile('WLN_26').children.find(k => k.classList.contains('os-node-alarm')));
+    eq(overlayTexts()[0], 'RESTART AUTO-REORDER ON WLN_26?', 'the chip\'s tap asks to restart auto-reorder');
+    await tapOverlay('CANCEL');
 }
 
 // ── 22. The node grid's rows hold every tile (the HOP 4X2 fifth tile) ─────
@@ -1898,5 +1985,6 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }
 console.log('operator loader station: ' + passed + ' passed');
+finished = true;
 process.exit(0);
 })().catch(function (err) { console.error(err && err.stack || err); process.exit(1); });

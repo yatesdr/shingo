@@ -166,10 +166,10 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 // changeover changes (the claims behind changingNodeSet; an Unchanged press's
 // SEND BACK is not read), SEND BACK's orders on the outside's process node
 // (plan.nodes holds it). Any in a Block status refuses START, and nothing is
-// cancelled: a faulted one with changeoverBlockerFor's faulted sentence, any
-// other with "<outside>: SEND BACK in progress — start the changeover when it
-// finishes". Otherwise the unmoved ones are returned, for the start's cancel
-// to abort with its own.
+// cancelled: a faulted one naming the fault (maintenance's, not this
+// screen's), any other with "<outside>: SEND BACK in progress — start the
+// changeover when it finishes". Otherwise the unmoved ones are returned, for
+// the start's cancel to abort with its own.
 func sendBackAtStart(plan *changeoverPlan, live []domain.Order) ([]int64, error) {
 	changing := map[string]bool{}
 	for _, n := range changingNodeSet(plan) {
@@ -204,7 +204,8 @@ func sendBackAtStart(plan *changeoverPlan, live []domain.Order) ([]int64, error)
 			switch protocol.ChangeoverStartActionFor(o.Status) {
 			case protocol.ChangeoverStartBlock:
 				if o.Status == protocol.StatusFaulted {
-					return nil, fmt.Errorf("cannot start changeover — %s", changeoverBlockerFor(c.PairedCoreNode, o.ID, o.Status, false))
+					return nil, fmt.Errorf("cannot start changeover — %s: order %d faulted mid-move and still holds its bin. "+
+						"Needs maintenance or a team lead — it is not clearable from this screen", c.PairedCoreNode, o.ID)
 				}
 				return nil, fmt.Errorf("cannot start changeover — %s: SEND BACK in progress — start the changeover when it finishes",
 					c.PairedCoreNode)

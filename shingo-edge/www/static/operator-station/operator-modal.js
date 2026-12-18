@@ -4,7 +4,7 @@ import { esc } from '/static/shared/esc.js';
 import { UOP_WORD, countReading, countSaid } from '/static/shared/count-words.js';
 import { fillColor, postAction, formatETA, withQueueCause, distinctQueueCauses, stationID } from './operator-util.js';
 import {
-    confirmRefuseSupply, confirmUndoSupplyRefusal, confirmSkipChangeoverStep, REFUSE_LABEL, UNDO_LABEL,
+    confirmRefuseSupply, confirmUndoSupplyRefusal, REFUSE_LABEL, UNDO_LABEL,
 } from './operator-supply-refusal.js';
 import {
     getView, getSelectedNodeID, setSelectedNodeID,
@@ -248,13 +248,9 @@ export function renderModal(entry) {
             'This payload is quality-contained — its finished-goods deliveries divert to the hold spot until released.');
     }
 
-    // Skip-note chip: a linked changeover complex order ended "skipped" (Core's
-    // no_source_bin: its source was emptied outside Shingo), and the changeover
-    // went past the leg; the chip says so, to recover by hand if the floor does
-    // not match. A task in error carries START's reason (failNodeTask) for the
-    // desktop's Retry and Skip: not a skip, so no chip here.
-    const skipNote = entry.changeover_task && entry.changeover_task.state !== 'error' &&
-        entry.changeover_task.skip_note;
+    // Skip-note chip: what skipNoteOf finds a skip, to recover by hand if the
+    // floor does not match.
+    const skipNote = skipNoteOf(entry.changeover_task);
     if (skipNote) {
         html += '<div class="os-skip-note-chip" style="' +
             'margin:8px 0;padding:10px 14px;border-radius:6px;' +
@@ -551,16 +547,6 @@ export function renderModal(entry) {
             html += '<div style="padding:12px 16px;border-radius:8px;background:#1a1a1a;border:1px solid #444;color:#aab;font-size:14px;line-height:1.5">' +
                 'Quality containment position. No bin here — contained bins arrive by the quality divert or a Recall.</div>';
         }
-    }
-
-    // ABANDON - SKIP THIS STEP: the per-node exit from a changeover stuck on
-    // material that is not coming. The server decides when (can_skip,
-    // domain.AbandonRefusal, the rule the abandon refuses on), so it is not
-    // offered with a delivery on its way or a robot moving at the node. Its own
-    // verb with a confirm, not the toast exit, which re-sends the REQUEST.
-    if (task && entry.can_skip) {
-        html += '<div class="modal-divider"></div>';
-        html += actionBtn('ABANDON - SKIP THIS STEP', 'empty-tools', true, 'skip-step:' + entry.node.id);
     }
 
     html += '</div>'; // close actions
@@ -959,6 +945,16 @@ function sendBackCard(sb, nodeID) {
 // panelNote is one of the tile's sentences in its panel, in a chip's colours.
 const AMBER = 'background:#2a2410;color:#ffd98a;border:1px solid #6a5322';
 const RED = 'background:#3a1f1a;color:#ffb3a8;border:1px solid #6a3028';
+// skipNoteOf is a changeover task's skip_note when it records a skip: a
+// linked complex order ended "skipped" (Core's no_source_bin) and the
+// changeover went past the leg. A task the desktop offers Retry and Skip for
+// (error, waiting, capacity_blocked; node-actions.html) carries the reason for
+// them instead: not a skip, so ''. PIN: TestJSUnits/operator-modal-waiting.test.js
+function skipNoteOf(task) {
+    if (!task || ['error', 'waiting', 'capacity_blocked'].indexOf(task.state) >= 0) return '';
+    return task.skip_note || '';
+}
+
 function panelNote(cls, colours, text) {
     return '<div class="' + cls + '" style="margin:8px 0;padding:10px 14px;border-radius:6px;' +
         colours + ';font-size:13px;line-height:1.4">' + esc(text) + '</div>';
@@ -1087,14 +1083,6 @@ const ACTION_HANDLERS = {
         if (!entry) return;
         const from = opening;
         confirmRefuseSupply(entry.node.id, code, () => { closeModalFrom(from); if (loadViewRef) loadViewRef(); });
-    },
-
-    'skip-step': () => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
-        if (!entry || !entry.changeover_task) return;
-        confirmSkipChangeoverStep(getView().process.id, entry.node.id, entry.node.name,
-            entry.changeover_task.situation, () => { closeModal(); if (loadViewRef) loadViewRef(); });
     },
 
     'supply-undo': (code) => {

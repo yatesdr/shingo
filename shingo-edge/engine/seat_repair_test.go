@@ -297,6 +297,7 @@ func TestRepairLanding_TheCartOurOrderDeliveredKeepsThePile(t *testing.T) {
 			t.Parallel()
 			eng := testEngine(t, testEngineDB(t))
 			eng.wireEventHandlers()
+			beforeAnyAck(eng)
 			if !tc.restart {
 				eng.setAskKinds([]string{protocol.AskSeatRepair})
 			}
@@ -984,6 +985,7 @@ func TestSeatRepair_ADeliveredNotBoundBeforeTheFirstAckAsksOnIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			eng := testEngine(t, testEngineDB(t))
+			beforeAnyAck(eng)
 			eng.wireEventHandlers()
 			_, nodeID, _, _ := emptySeat(t, eng, "SRK", "PART-SRK", 100)
 			deliver(t, eng, nodeID, "uuid-srk", "SRK-NODE", cart)
@@ -1885,7 +1887,7 @@ func TestSeatRepair_EveryDoorThatMakesASeatAsksForIt(t *testing.T) {
 			to, err := eng.db.CreateStyle("SDO-TO", "", p)
 			testutil.MustNoErr(t, err, "to style")
 			old := noSeatRow(t, eng, p, "SDO-OLD")
-			_, err = eng.changeoverService.Create(p, &from, to, "test", "", nil, []processes.NodeTaskInput{
+			_, err = eng.changeoverService.Create(p, &from, to, "test", "", []processes.NodeTaskInput{
 				{ProcessID: p, CoreNodeName: "SDO-OLD", Situation: "add", State: "waiting"},
 				{ProcessID: p, CoreNodeName: "SDO-MINT", Situation: "add", State: "waiting"},
 			}, nil, []processes.Node{old})
@@ -1896,6 +1898,7 @@ func TestSeatRepair_EveryDoorThatMakesASeatAsksForIt(t *testing.T) {
 			processID, _, toStyleID := seedMarkedPressScenario(t, eng.db)
 			eng.wireEventHandlers()
 			coreNeverAnswers(t, eng)
+			answerChangeovers(eng)
 			_, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
 			testutil.MustNoErr(t, err, "start changeover")
 			return []string{"PRESS-A", "PRESS-B"}, 0
@@ -1968,6 +1971,7 @@ func TestSeatRepair_ASeatMadeBeforeTheFirstAckAsksOnIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			eng := testEngine(t, testEngineDB(t))
+			beforeAnyAck(eng)
 			processID, err := eng.db.CreateProcess("SMB-PROC", "", "", "", false)
 			testutil.MustNoErr(t, err, "process")
 			styleID, err := eng.db.CreateStyle("SMB-STYLE", "", processID)
@@ -2135,6 +2139,7 @@ func TestSeatRepair_SeatsPastTheCapStayOwedToTheNextAck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			eng := testEngine(t, testEngineDB(t))
+			beforeAnyAck(eng)
 			if !tc.boot {
 				eng.setAskKinds([]string{protocol.AskSeatRepair})
 			}

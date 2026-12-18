@@ -83,6 +83,7 @@ func TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical(t *testing.T
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 	eng.setAskKinds([]string{protocol.AskReseat})
+	answerChangeovers(eng)
 
 	_, _ = startChangeover(t, eng, db, processID, toStyleID)
 
@@ -126,6 +127,7 @@ func TestRegression_PlainAbortReconcilesActiveBinFromPhysical(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 	eng.setAskKinds([]string{protocol.AskReseat})
+	answerChangeovers(eng)
 
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
@@ -185,6 +187,7 @@ func TestRegression_TerminalOrderReleasesRuntimeOrderSlot(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 	eng.setAskKinds([]string{protocol.AskReseat})
+	answerChangeovers(eng)
 
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
@@ -231,6 +234,7 @@ func TestRegression_ConfirmedCompletionDoesNotReconcile(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 	eng.setAskKinds([]string{protocol.AskReseat})
+	answerChangeovers(eng)
 
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
@@ -296,6 +300,7 @@ func TestCancelReconcile_RecordsTheReboundCarriersIdentity(t *testing.T) {
 	}
 
 	eng.setAskKinds([]string{protocol.AskReseat})
+	answerChangeovers(eng)
 	eng.reconcileActiveBinAfterCancel(nodeID)
 	answerReseats(t, eng, func(n string) *protocol.BinLanded {
 		return &protocol.BinLanded{BinID: 555, CoreNodeName: n, Count: 40, Epoch: 3, PlacedSeq: 1 << 40,
@@ -353,6 +358,7 @@ func TestReseatAnswer_ALateNoneClearsOnlyWhatTheAskSaw(t *testing.T) {
 			db := testEngineDB(t)
 			eng := testEngine(t, db)
 			eng.setAskKinds([]string{protocol.AskReseat})
+			answerChangeovers(eng)
 			_, nodeID, _, _ := emptySeat(t, eng, "RSN", "PART-RSN", 100)
 			tc.run(t, eng, nodeID, "RSN-NODE")
 

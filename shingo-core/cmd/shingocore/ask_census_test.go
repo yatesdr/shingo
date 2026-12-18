@@ -51,6 +51,11 @@ func TestCensus_AskKinds(t *testing.T) {
 		// Born on the ask. Writes a part: a repeat, an expired one included,
 		// gets its first answer.
 		{protocol.AskPartCreate, "", d.AskPartCreate, true},
+		// Born on the ask: a changeover START's look, which writes nothing.
+		{protocol.AskChangeoverLook, "", d.AskChangeoverLook, false},
+		// Born on the ask. Cancels and redirects orders: a repeat gets its
+		// first answer.
+		{protocol.AskChangeoverAct, "", d.AskChangeoverAct, true},
 	}
 
 	s, err := buildAskServer(nil, nil, d)

@@ -314,8 +314,8 @@ func (r *dloRig) edgeEnding(id int64) []string {
 // the fleet's words and leaves the delivered supply alone: it stays delivered,
 // waiting for CONFIRM, the half-swap audited (swap_half_completed); the fleet
 // and the station hear nothing of it, the tile still draws its CONFIRM, the new
-// bin stays on the line as the seat's, unclaimed and unsourceable, and the
-// station's one toast and the pause note are the evac's cancel.
+// bin stays the seat's, unclaimed and unsourceable; the evac's cancel is the
+// one toast and, the evac having lifted (departed), holds no keeper.
 //
 // Scar: the supply was cancelled with a sentence saying it had yet to drop: its
 // finished job stopped, the station told, the Edge's row ended, no CONFIRM
@@ -436,12 +436,18 @@ func TestDeliveredOrder_SwapPeer(t *testing.T) {
 	post := r.tile()
 	postSeat, postCount := post.seat()
 	t.Logf("after: tile %s", post)
-	evacNote := fmt.Sprintf("Core cancelled order %d", ev.ID)
 	if len(post.Orders) != 1 || !post.lists(supply.ID, protocol.StatusDelivered) || post.Orders[0].AutoConfirm ||
-		postSeat != *newBin || postCount != preCount || !strings.Contains(post.AutoReorderNote, evacNote) {
+		postSeat != *newBin || postCount != preCount || post.AutoReorderNote != "" {
 		t.Errorf("the tile after: %s; want the supply alone, delivered and needing a receipt (the board draws its "+
-			"CONFIRM), the seat still bin %d at %d (it was bin %d at %d), and the pause note the evac's (%q)",
-			post, *newBin, preCount, preSeat, preCount, evacNote)
+			"CONFIRM), the seat still bin %d at %d (it was bin %d at %d), and no stop on auto-reorder",
+			post, *newBin, preCount, preSeat, preCount)
+	}
+	var held int
+	mustNil(t, c.edge.DB.DB.QueryRow(`SELECT COUNT(*) FROM keeper_states WHERE process_node_id = ? AND held <> ''`,
+		c.nodeID).Scan(&held), "read the position's keeper rows")
+	if held != 0 {
+		t.Errorf("the position holds %d keeper(s) after the evac's cancel, want none: a lifted evac has departed it",
+			held)
 	}
 
 	// What names the half-swap: Core's audit on the supply. The Edge's one
@@ -460,12 +466,12 @@ func TestDeliveredOrder_SwapPeer(t *testing.T) {
 // TestDeliveredOrder_WireCancel: a bare line's one plain delivery, minted with
 // auto_confirm false and set down by the fleet, then two cancels. The Orders
 // page's (www apiCancelOrder) is refused with orders.ErrDelivered: nothing sent
-// or paused, the tile still drawing its CONFIRM. A raw order.cancel, as the
-// Kafka Direct page or an older Edge sends one, reaches the wire door, recorded
-// as it stands: Core cancels the delivered order with the cancel's reason, asks
-// the fleet to stop the finished job and tells the station three times; the bin
-// stays on the line as the seat's, unclaimed and unsourceable; and the Edge
-// ends its row with Core's cancel, toasts it and pauses the position.
+// or held, the tile still drawing its CONFIRM. A raw order.cancel (the Kafka
+// Direct page, an older Edge) reaches the wire door, recorded as it stands:
+// Core cancels the delivered order with the cancel's reason, asks the fleet to
+// stop the finished job and tells the station three times; the bin stays on
+// the line as the seat's, unclaimed and unsourceable; the Edge ends its row
+// with Core's cancel, toasts it, and holds auto-reorder as a person's.
 //
 // Scar: the page drew its Abort on a delivered row, which ended the Edge's row
 // before Core heard: one row with the abort's reason, nothing announced, and
@@ -513,9 +519,9 @@ func TestDeliveredOrder_WireCancel(t *testing.T) {
 			c.vendorState(co.VendorOrderID), preSeat, *cart)
 	}
 
-	// The Orders page's cancel: refused. Nothing is sent and nothing paused.
+	// The Orders page's cancel: refused. Nothing is sent and nothing held.
 	m := r.mark()
-	err := c.edge.Engine.OrderManager().CancelOrderByPerson(d.ID)
+	err := c.edge.Engine.OrderManager().CancelOrderByPerson(d.ID, "SYN-OPERATOR")
 	t.Logf("record: the Orders page's cancel answered %v", err)
 	if !errors.Is(err, edgeorders.ErrDelivered) {
 		t.Errorf("the Orders page's cancel of the delivered order answered %v, want orders.ErrDelivered", err)
@@ -549,7 +555,7 @@ func TestDeliveredOrder_WireCancel(t *testing.T) {
 	}
 	if !refused.lists(d.ID, protocol.StatusDelivered) || strings.Contains(refused.AutoReorderNote, "cancelled order") {
 		t.Errorf("the tile after the refused cancel: %s; want the order still drawn delivered (its CONFIRM) and no "+
-			"pause", refused)
+			"hold", refused)
 	}
 
 	// A raw order.cancel, as Kafka Direct sends one: the wire door.
@@ -629,10 +635,12 @@ func TestDeliveredOrder_WireCancel(t *testing.T) {
 	post := r.tile()
 	postSeat, postCount := post.seat()
 	t.Logf("after: tile %s", post)
+	const personNote = "by a person at "
+	cancelNote := fmt.Sprintf("cancelled order %d (%s)", d.ID, dloRawReason)
 	if len(post.Orders) != 0 || postSeat != preSeat || postCount != preCount || preSeat != b.ID ||
-		!strings.Contains(post.AutoReorderNote, "Core cancelled order") {
+		!strings.Contains(post.AutoReorderNote, personNote) || !strings.Contains(post.AutoReorderNote, cancelNote) {
 		t.Errorf("the tile after: %s; want no order drawn, the seat still bin %d at %d (it was bin %d at %d), and "+
-			"the position paused by Core's cancel", post, b.ID, preCount, preSeat, preCount)
+			"the position's auto-reorder held as a person's (%q)", post, b.ID, preCount, preSeat, preCount, cancelNote)
 	}
 }
 

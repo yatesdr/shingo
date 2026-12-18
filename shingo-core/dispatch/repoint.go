@@ -6,13 +6,14 @@ import (
 	"log"
 
 	"shingo/protocol"
+	"shingocore/store"
 	"shingocore/store/orders"
 )
 
-// repoint is the one door that moves a step of a stored plan to another node:
-// its callers decide (a carrier by what it holds, containment, a loader's
-// return, the lane gate's reachable slot, a dug bin's pickup) and it writes,
-// so the plan and what hangs off it move together:
+// repoint is the plan-change door, the one place that changes where a live
+// order's plan goes (a step moved, or the rest of the route replaced). Its
+// callers decide and it edits and writes, so the plan and what hangs off it
+// move together:
 //
 //	the plan itself     steps_json, and before the splice the very slice the
 //	                    pass goes on to send, so the create carries the choice
@@ -25,11 +26,20 @@ import (
 //	                    moves with it (moveStepAndItsWait)
 //	the columns         delivery_node when the step is the trip's last drop,
 //	                    source_node when it named the pickup moved
-//	the carts           order_bins' step positions, moved with the plan
+//	the carts           order_bins' step positions, moved with the plan, or
+//	                    walked again over a rest that replaced steps
+//	the station         told the plan it sees, when that changed (storePlan)
 //
-// A drop moved after the splice without its waits is refused by the lane gate
-// on every pass ("mis-spliced plan"), or enters a marked lane ungated. A route
-// the splice refuses writes nothing. PIN: TestCensus_RepointIsTheOneStepNodeWriter
+// Each write is storePlan's: one transaction guarded on the order as read. A
+// drop moved after the splice without its waits is refused by the lane gate on
+// every pass ("mis-spliced plan") or enters a marked lane ungated; a route the
+// splice refuses writes nothing.
+// PIN: TestCensus_RepointIsTheOneStepNodeWriter
+// PIN: TestCensus_ThePlanIsWrittenThroughTheDoor
+
+// planEdit is one change repoint makes to a plan: one step moved (stepMove),
+// or the rest of the route replaced (planRest).
+type planEdit interface{ planEdit() }
 
 // stepMove is one step's new place: step at goes to node and carries group
 // as its group stamp ("" when Core chose the place for the carrier, not from
@@ -43,17 +53,46 @@ type stepMove struct {
 	group  string
 }
 
-// repoint moves one step of the order's plan and stores the plan.
-//
-// after nil: the plan has not been spliced (the order is acquiring). steps is
+// planRest replaces the rest of the route: every step from the first the
+// fleet has not been sent (the splice's after.at) is dropped and steps put in
+// their place, so it drops steps, appends them, or both. claims names the bin
+// each new pickup lifts, by its index in steps. A pickup it names no bin for
+// lifts the bin this order set down at its node earlier in the plan (a relay),
+// and a bin the robot holds at the wait is carried into the new rest
+// (domain.Lifts). Core's waits in steps are planned again by the splice.
+type planRest struct {
+	steps  []resolvedStep
+	claims map[int]int64
+}
+
+func (stepMove) planEdit() {}
+func (planRest) planEdit() {}
+
+// repoint makes edit to the order's plan and stores it (storePlan). after nil:
+// the plan has not been spliced (the order is acquiring). after set: the fleet
+// has every step before after.at, and spliceCoreWaitsFrom plans Core's waits
+// from there with the robot in lane after.inside; the stored plan is returned.
+// A write the door refuses (orders.ErrPlanChangeRefused: the order moved to
+// another wait, its plan changed or it ended since the caller read it) writes
+// nothing and is returned, wrapped; order is left as read.
+func (d *Dispatcher) repoint(order *orders.Order, steps []resolvedStep, edit planEdit, after *spliceFrom) ([]resolvedStep, error) {
+	switch e := edit.(type) {
+	case stepMove:
+		return d.repointStep(order, steps, e, after)
+	case planRest:
+		return d.repointRest(order, steps, e, after)
+	}
+	return nil, fmt.Errorf("repoint order %d: %T is not a plan edit", order.ID, edit)
+}
+
+// repointStep moves one step (repoint, stepMove). Before the splice, steps is
 // edited in place so the create sends the moved step, and the stored plan's
 // step at the same index moves with it (with the station wait under it for a
 // pickup); only that step is written, since the stored plan may hold the
-// pass's other choices in another form. after set: the fleet has every step
-// before after.at; Core's waits from there are stripped, the step moved, and
-// spliceCoreWaitsFrom plans the rest of the route with the robot in lane
-// after.inside. steps is unchanged and the stored plan is returned.
-func (d *Dispatcher) repoint(order *orders.Order, steps []resolvedStep, mv stepMove, after *spliceFrom) ([]resolvedStep, error) {
+// pass's other choices in another form. After it, Core's waits from after.at
+// are stripped, the step moved and the waits planned again; steps is
+// unchanged.
+func (d *Dispatcher) repointStep(order *orders.Order, steps []resolvedStep, mv stepMove, after *spliceFrom) ([]resolvedStep, error) {
 	if mv.at < 0 || mv.at >= len(steps) || steps[mv.at].Action != mv.action {
 		return nil, fmt.Errorf("repoint order %d: step %d is not the %s the caller names (%d steps)",
 			order.ID, mv.at, mv.action, len(steps))
@@ -62,16 +101,19 @@ func (d *Dispatcher) repoint(order *orders.Order, steps []resolvedStep, mv stepM
 	if after == nil {
 		if order.StepsJSON == "" {
 			// No stored plan (a row written before its plan): the column alone.
+			if err := storePlanText(d.db, order, "", followMove(order, steps, mv, was, nil)); err != nil {
+				return nil, fmt.Errorf("repoint order %d: %w", order.ID, err)
+			}
 			moveStepAndItsWait(steps, mv.at, 0, mv)
-			return steps, d.storePlan(order, steps, mv, was, nil, false)
+			return steps, nil
 		}
 		stored, ok := decodeSteps(order.StepsJSON)
 		if !ok || mv.at >= len(stored) || stored[mv.at].Action != mv.action {
 			return nil, fmt.Errorf("repoint order %d: its stored plan has no %s at step %d", order.ID, mv.action, mv.at)
 		}
 		moveStepAndItsWait(stored, mv.at, 0, mv)
-		if err := d.storePlan(order, stored, mv, was, nil, true); err != nil {
-			return nil, err
+		if err := storePlan(d.db, order, stored, followMove(order, stored, mv, was, nil)); err != nil {
+			return nil, fmt.Errorf("repoint order %d: %w", order.ID, err)
 		}
 		moveStepAndItsWait(steps, mv.at, 0, mv)
 		return steps, nil
@@ -98,14 +140,94 @@ func (d *Dispatcher) repoint(order *orders.Order, steps []resolvedStep, mv stepM
 		return nil, fmt.Errorf("repoint order %d: step %d to %s: the rest of the route cannot be planned: %w",
 			order.ID, mv.at, mv.node, err)
 	}
-	if err := d.storePlan(order, out, mv, was, planShift(steps, out), true); err != nil {
-		return nil, err
+	shift := planShift(steps, out)
+	if err := storePlan(d.db, order, out, followMove(order, out, mv, was, shift)); err != nil {
+		return nil, fmt.Errorf("repoint order %d: %w", order.ID, err)
+	}
+	if len(shift) > 0 {
+		if vErr := cartsPlanMismatch(out, order.Carts); vErr != nil {
+			log.Printf("INVARIANT: order %d's carts do not describe the plan it will run after a re-plan: %v", order.ID, vErr)
+		}
 	}
 	if waitsDiffer(steps[after.at:], out[after.at:]) {
 		log.Printf("dispatch: order %d: %s moved from %s to %s; the rest of the route is planned again: %s → %s",
 			order.ID, mv.action, was, mv.node, describeWaits(steps[after.at:]), describeWaits(out[after.at:]))
 	}
 	return out, nil
+}
+
+// repointRest replaces the rest of the order's route from after.at
+// (repoint, planRest), which only a spliced plan has: the steps before it,
+// which the fleet has, stay as they are with their waits; the new rest's waits
+// are planned by the splice. delivery_node becomes the new plan's last drop.
+// The carts are walked again over the new plan (domain.Lifts): each lift
+// picked before after.at keeps its bin, a new pickup lifts the bin claims
+// names for it, and each set-down is where the new plan puts it.
+func (d *Dispatcher) repointRest(order *orders.Order, steps []resolvedStep, r planRest, after *spliceFrom) ([]resolvedStep, error) {
+	if after == nil || after.at < 0 || after.at > len(steps) {
+		return nil, fmt.Errorf("repoint order %d: a rest is replaced only from a step the fleet has not been sent", order.ID)
+	}
+	plan := append(make([]resolvedStep, 0, after.at+len(r.steps)), steps[:after.at]...)
+	inPlan := map[int]int{} // index in r.steps → index in plan
+	for i, s := range r.steps {
+		if isInsertedWait(s) {
+			continue
+		}
+		inPlan[i] = len(plan)
+		plan = append(plan, s)
+	}
+	out, _, _, err := d.spliceCoreWaitsFrom(d.db, plan, order.ID, *after)
+	if err == nil {
+		err = d.assertEachWaitGatesItsEntryFrom(out, max(after.at-1, 0))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("repoint order %d: the new rest from step %d cannot be planned: %w", order.ID, after.at, err)
+	}
+	inOut := splicedPositions(out, after.at)
+	claimed := map[int]int64{}
+	for _, c := range order.Carts {
+		if c.PickStep != nil && *c.PickStep < after.at {
+			claimed[*c.PickStep] = c.BinID
+		}
+	}
+	for i, bin := range r.claims {
+		if p, ok := inPlan[i]; ok && r.steps[i].Action == protocol.ActionPickup {
+			claimed[inOut[p]] = bin
+		}
+	}
+	j, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("repoint order %d: marshal its plan: %w", order.ID, err)
+	}
+	planned := *order
+	planned.StepsJSON = string(j)
+	w := planWrite{bins: orders.BinRows{Replace: true, Rows: orders.CartRows(&planned, claimed)}}
+	if last := lastDropIndex(out); last >= 0 {
+		w.delivery = &out[last].Node
+	}
+	if err := storePlanText(d.db, order, string(j), w); err != nil {
+		return nil, fmt.Errorf("repoint order %d: %w", order.ID, err)
+	}
+	log.Printf("dispatch: order %d: the rest of its route from step %d is replaced: %d step(s), %s, delivered at %s",
+		order.ID, after.at, len(out)-after.at, describeWaits(out[after.at:]), order.DeliveryNode)
+	return out, nil
+}
+
+// splicedPositions maps each step of the plan the splice was given to its
+// index in the plan it returned (out): the steps before from are where they
+// were, and from there the splice only inserted its waits, which the plan it
+// was given carried none of.
+func splicedPositions(out []resolvedStep, from int) map[int]int {
+	pos := make(map[int]int, len(out))
+	i := 0
+	for j, s := range out {
+		if j >= from && isInsertedWait(s) {
+			continue
+		}
+		pos[i] = j
+		i++
+	}
+	return pos
 }
 
 // moveStep is the edit itself. A moved drop is not the drop a vacate stamp
@@ -128,44 +250,71 @@ func moveStepAndItsWait(steps []resolvedStep, k, from int, mv stepMove) {
 	moveStep(&steps[k], mv)
 }
 
-// storePlan writes the plan (writePlan), then the columns that follow the
-// moved step, then the carts (shift: their positions old to new; nil when none
-// moved). The plan first: every append is cut from steps_json, so a crash after
-// it leaves a column a later pass can read the plan to correct, not a column
-// the plan does not mention.
-func (d *Dispatcher) storePlan(order *orders.Order, steps []resolvedStep, mv stepMove, was string, shift map[int]int, writePlan bool) error {
-	if writePlan {
-		j, err := json.Marshal(steps)
-		if err != nil {
-			return fmt.Errorf("repoint order %d: marshal its plan: %w", order.ID, err)
-		}
-		if err := d.db.UpdateOrderStepsJSON(order.ID, string(j)); err != nil {
-			return fmt.Errorf("repoint order %d: store its plan: %w", order.ID, err)
-		}
-		order.StepsJSON = string(j)
-	}
+// followMove is what a moved step carries beside the plan stored (steps):
+// delivery_node when the step is the trip's last drop (an interior drop moves
+// in the plan alone), source_node when it named the pickup moved, and the
+// carts' positions, shift old to new (nil when none moved).
+func followMove(order *orders.Order, steps []resolvedStep, mv stepMove, was string, shift map[int]int) planWrite {
+	var w planWrite
 	switch {
 	case mv.action == protocol.ActionDropoff && lastDropIndex(steps) == indexOfMoved(steps, mv, shift):
-		// delivery_node is the trip's end: an interior drop moves in the plan
-		// alone.
-		if err := d.db.UpdateOrderDeliveryNode(order.ID, mv.node); err != nil {
-			return fmt.Errorf("repoint order %d: delivery node %s: %w", order.ID, mv.node, err)
-		}
-		order.DeliveryNode = mv.node
+		w.delivery = &mv.node
 	case mv.action == protocol.ActionPickup && order.SourceNode == was:
-		if err := d.db.UpdateOrderSourceNode(order.ID, mv.node); err != nil {
-			return fmt.Errorf("repoint order %d: source node %s: %w", order.ID, mv.node, err)
+		w.source = &mv.node
+	}
+	w.bins.Shift = cartShift(order, shift)
+	return w
+}
+
+// planWrite is what a plan write carries beside the plan: the columns that
+// follow it (nil keeps a column) and what the order's bin rows do.
+type planWrite struct {
+	delivery, source *string
+	bins             orders.BinRows
+}
+
+// storePlan is the one write of a live order's stored plan, the door's
+// (store.DB.ChangePlan): steps become the plan, with w, in one transaction,
+// compare-and-set on the order as its caller read it (order.WaitIndex,
+// order.StepsJSON, a live status), and the station is told the plan it sees
+// when that changed. On success order follows the write. Refused
+// (orders.ErrPlanChangeRefused), nothing was written and order is as read:
+// each caller re-reads and retries, or gives the write up, and says which.
+func storePlan(db *store.DB, order *orders.Order, steps []resolvedStep, w planWrite) error {
+	j, err := json.Marshal(steps)
+	if err != nil {
+		return fmt.Errorf("marshal order %d's plan: %w", order.ID, err)
+	}
+	return storePlanText(db, order, string(j), w)
+}
+
+// storePlanText is storePlan for a plan in its stored form; "" for an order
+// written before its plan, whose columns alone are written.
+func storePlanText(db *store.DB, order *orders.Order, stepsJSON string, w planWrite) error {
+	if err := db.ChangePlan(orders.PlanChange{ID: order.ID, WaitIndex: order.WaitIndex, StepsWas: order.StepsJSON,
+		StepsNow: stepsJSON, DeliveryNode: w.delivery, SourceNode: w.source, Bins: w.bins}); err != nil {
+		return fmt.Errorf("store order %d's plan: %w", order.ID, err)
+	}
+	order.StepsJSON = stepsJSON
+	if w.delivery != nil {
+		order.DeliveryNode = *w.delivery
+	}
+	if w.source != nil {
+		order.SourceNode = *w.source
+	}
+	switch {
+	case w.bins.Replace:
+		order.Carts = cartsOf(w.bins.Rows)
+	case w.bins.OpenDropAt != nil:
+		for i := range order.Carts {
+			c := &order.Carts[i]
+			if c.PickStep != nil && c.DropStep == nil && *c.PickStep < *w.bins.OpenDropAt {
+				at := *w.bins.OpenDropAt
+				c.DropStep = &at
+			}
 		}
-		order.SourceNode = mv.node
-	}
-	if len(shift) == 0 {
-		return nil
-	}
-	if _, err := moveCarts(d.db, order, shift); err != nil {
-		return fmt.Errorf("repoint order %d: move its carts with the plan: %w", order.ID, err)
-	}
-	if vErr := cartsPlanMismatch(steps, order.Carts); vErr != nil {
-		log.Printf("INVARIANT: order %d's carts do not describe the plan it will run after a re-plan: %v", order.ID, vErr)
+	default:
+		shiftCarts(order, w.bins.Shift)
 	}
 	return nil
 }

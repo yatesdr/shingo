@@ -28,9 +28,9 @@ GET /api/processes/1/counting-slots  12 B
 GET /api/processes/1/catid-health  12 B
 GET /api/plcs  37 B
 GET /api/processes/1/presets  4719 B
-GET /api/processes/1/auto-reorder  33 B
+GET /api/processes/1/auto-reorder  11 B
 POST /api/processes/1/flow/preview?steps=1  53 B
--- 15 requests, 79933 B of answers
+-- 15 requests, 79911 B of answers
 
 == Settings, opened, with one station counter
 GET /api/processes/1/composer  59986 B
@@ -46,6 +46,6 @@ GET /api/processes/1/counting-slots  12 B
 GET /api/processes/1/catid-health  12 B
 GET /api/plcs  37 B
 GET /api/processes/1/presets  4719 B
-GET /api/processes/1/auto-reorder  33 B
+GET /api/processes/1/auto-reorder  11 B
 POST /api/processes/1/flow/preview?steps=1  53 B
--- 15 requests, 80063 B of answers
+-- 15 requests, 80041 B of answers

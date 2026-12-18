@@ -156,7 +156,7 @@ func TestCounterEdit_RefusedWhileChangeoverOpen(t *testing.T) {
 	eng, db, pid, style, _ := counterRig(t)
 	target, err := db.CreateStyle("NEXT", "", pid)
 	testutil.MustNoErr(t, err, "create style")
-	_, err = eng.changeoverService.Create(pid, &style, target, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(pid, &style, target, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover")
 
 	err = eng.EditProcessCounter(pid, domain.ProcessCounterEdit{PLCName: "plc", TagName: "MES_Other.Prod_Counter_01", Enabled: true})

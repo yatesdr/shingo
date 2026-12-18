@@ -14,7 +14,6 @@ import (
 	"shingoedge/domain"
 	"shingoedge/engine/changeover"
 	"shingoedge/orders"
-	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
@@ -221,26 +220,24 @@ func pinLegSteps(t *testing.T, fx *coFixture) [][]protocol.ComplexOrderStep {
 	return out
 }
 
-func pinPaused(t *testing.T, fx *coFixture, styleID int64) bool {
+// pinPaused is whether the keep-staged keeper at L1 is held, as its pass reads
+// it (processes.KeepStagedState, domain.KeepStagedHeld).
+func pinPaused(t *testing.T, fx *coFixture) bool {
 	t.Helper()
-	claim, err := fx.db.GetStyleNodeClaimByNode(styleID, "L1")
-	testutil.MustNoErr(t, err, "claim")
-	rows, err := storeorders.ListKeptSpotRows(fx.db.DB, fx.nodeIDs["L1"], pinSpot, "L1")
-	testutil.MustNoErr(t, err, "rows")
-	resumed, err := processes.KeepStagedResumedAt(fx.db.DB, fx.nodeIDs["L1"])
-	testutil.MustNoErr(t, err, "resume stamp")
-	return spotPause(rows, claim, resumed) != ""
+	st, lineOff, err := processes.KeepStagedState(fx.db.DB, fx.nodeIDs["L1"])
+	testutil.MustNoErr(t, err, "the keep-staged row")
+	return domain.KeepStagedHeld(st, lineOff, fx.eng.reconcilerClock().Now()).Holds()
 }
 
-// queueKeeperRefill is the keeper's own refill, queued at the spot for the
+// queueKeeperRefill is the keeper's own refill, queued at line's spot for the
 // outgoing claim when START is pressed.
-func queueKeeperRefill(t *testing.T, fx *coFixture) {
+func queueKeeperRefill(t *testing.T, fx *coFixture, line string) {
 	t.Helper()
 	p, err := fx.db.GetProcess(fx.processID)
 	testutil.MustNoErr(t, err, "process")
-	claim, err := fx.db.GetStyleNodeClaimByNode(*p.ActiveStyleID, "L1")
+	claim, err := fx.db.GetStyleNodeClaimByNode(*p.ActiveStyleID, line)
 	testutil.MustNoErr(t, err, "outgoing claim")
-	node, err := fx.db.GetProcessNode(fx.nodeIDs["L1"])
+	node, err := fx.db.GetProcessNode(fx.nodeIDs[line])
 	testutil.MustNoErr(t, err, "node")
 	fx.eng.refillSpot(node, claim, 1, orders.NoDemand())
 }
@@ -291,7 +288,7 @@ func (c pinCase) observe(t *testing.T) string {
 	// Start, then cutover.
 	fx := c.seed(t)
 	if c.queuedRef {
-		queueKeeperRefill(t, fx)
+		queueKeeperRefill(t, fx, "L1")
 	}
 	co, err := fx.eng.StartProcessChangeover(fx.processID, fx.toStyleID, "test", "pin")
 	if err != nil {
@@ -308,14 +305,14 @@ func (c pinCase) observe(t *testing.T) string {
 	if open != nil && open.ExpectedOrders != nil {
 		exp = *open.ExpectedOrders
 	}
-	pausedStart := pinPaused(t, fx, fx.toStyleID)
+	pausedStart := pinPaused(t, fx)
 	cutOver(t, fx, co.ID)
-	pausedCut := pinPaused(t, fx, fx.toStyleID)
+	pausedCut := pinPaused(t, fx)
 
 	// Start, then cancel at once.
 	cx := c.seed(t)
 	if c.queuedRef {
-		queueKeeperRefill(t, cx)
+		queueKeeperRefill(t, cx, "L1")
 	}
 	_, err = cx.eng.StartProcessChangeover(cx.processID, cx.toStyleID, "test", "pin")
 	testutil.MustNoErr(t, err, "start for the cancel")

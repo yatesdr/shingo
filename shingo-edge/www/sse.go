@@ -668,6 +668,12 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 			if p, ok := evt.Payload.(engine.CATIDVerifyClearedEvent); ok {
 				sseEvt = SSEEvent{Type: "changeover-verify-cleared", Data: p}
 			}
+		case engine.EventChangeoverChanged:
+			// The engine changed a changeover with no door to say so (Core's
+			// late answer to a CANCEL): the door's own update, by one path.
+			if p, ok := evt.Payload.(engine.ChangeoverChangedEvent); ok {
+				sseEvt = SSEEvent{Type: "changeover-update", Data: changeoverAction(p.Action, p.ProcessID)}
+			}
 		case engine.EventContainmentUpdated:
 			// The held copy of Core's containment feed changed digest. The
 			// containment page reloads on it. A state change, so it rides the

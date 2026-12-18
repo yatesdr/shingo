@@ -52,6 +52,10 @@ type CoreWord struct {
 	// reports live at the very version this Edge last applied sends its cancel
 	// again: the live tell that would be newer may never come.
 	Reconcile bool
+	// Steps is the order's new plan when Core changed it (protocol.
+	// OrderUpdate.Steps), written with the word (planRow). nil on every other
+	// word, and from an older Core: the row keeps its plan.
+	Steps *protocol.OrderSteps
 }
 
 // versionClashDetail opens the history row written when Core reports a
@@ -89,6 +93,7 @@ func (m *Manager) ApplyCoreUpdate(p *protocol.OrderUpdate) error {
 		FaultDeadline:     p.FaultDeadline,
 		FaultNoticeAfterS: p.FaultNoticeAfterS,
 		FaultRef:          encodeSnapshotFaultRef(p.FaultRef),
+		Steps:             p.Steps,
 	})
 }
 
@@ -127,6 +132,7 @@ func (m *Manager) applyCoreWord(order *orders.Order, w CoreWord) error {
 		row.FaultSince, row.FaultDeadline = w.FaultSince, w.FaultDeadline
 		row.FaultNoticeAfterS, row.FaultRef = w.FaultNoticeAfterS, w.FaultRef
 	}
+	row.Plan = m.planRow(order, w.Steps)
 	wrote, err := m.db.ApplyCoreWord(order.ID, row)
 	if err != nil {
 		return fmt.Errorf("apply core word to order %d: %w", order.ID, err)
@@ -134,15 +140,58 @@ func (m *Manager) applyCoreWord(order *orders.Order, w CoreWord) error {
 	if !wrote {
 		return nil // a newer word landed first
 	}
+	if row.Plan != nil {
+		m.DebugLog.Log("core word plan: id=%d uuid=%s steps=%d done=%d delivery=%q no_receipt=%v departed=%v",
+			order.ID, order.UUID, len(w.Steps.Steps), w.Steps.Done, row.Plan.DeliveryNode, row.Plan.NoReceipt, row.Plan.Departed)
+		order = withPlan(order, row.Plan)
+	}
 	if w.Status == order.Status {
-		// The status stands; the robot, the wait, the clock or the ETA moved.
-		// No scoped event announces those, so the boards drawing the order
-		// refetch.
+		// The status stands; the robot, the wait, the clock, the ETA or the
+		// plan moved. No scoped event announces those, so the boards drawing
+		// the order refetch.
 		m.emitter.EmitOrderTouched(order.ID, order.UUID, order.ProcessNodeID)
 		return nil
 	}
 	m.coreMoved(order, w)
 	return nil
+}
+
+// planRow is what the row keeps from the new plan a word carries (CoreWord.
+// Steps), read by the engine (PlanRowOf). nil keeps the row's plan: a word
+// with no steps, an order that is not complex (a plain order's delivery node
+// is its own, and Core's plan-change door changes complex plans only), and an
+// Edge whose engine has not wired the reading.
+func (m *Manager) planRow(order *orders.Order, plan *protocol.OrderSteps) *orders.PlanRow {
+	if plan == nil {
+		return nil
+	}
+	if order.OrderType != TypeComplex || m.PlanRowOf == nil {
+		m.DebugLog.Log("core word plan not applied: id=%d uuid=%s type=%s reader=%v",
+			order.ID, order.UUID, order.OrderType, m.PlanRowOf != nil)
+		return nil
+	}
+	row, err := m.PlanRowOf(order, *plan)
+	if err != nil {
+		// The word's status still lands; the row keeps the plan it had, which
+		// every reader of it already reads.
+		log.Printf("orders: order %d: Core's new plan is not applied: %v", order.ID, err)
+		return nil
+	}
+	return &row
+}
+
+// withPlan is order with the facts a plan wrote that the same word's
+// follow-ons read: the destination and whether the order confirms itself
+// (deliveredFollowOns), and whether it has departed its position (a departed
+// order's end holds no keeper there: holdKeeperAt).
+func withPlan(order *orders.Order, plan *orders.PlanRow) *orders.Order {
+	o := *order
+	if plan.DeliveryNode != "" {
+		o.DeliveryNode = plan.DeliveryNode
+	}
+	o.AutoConfirm = o.AutoConfirm || plan.NoReceipt
+	o.Departed = o.Departed || plan.Departed
+	return &o
 }
 
 // coreMoved is a status Core told, applied: its history row, then the events in
@@ -181,6 +230,7 @@ func (m *Manager) coreMoved(order *orders.Order, w CoreWord) {
 	if asked := askedCancel(order); asked != nil && w.Status == StatusCancelled {
 		cancelBy = asked.By
 	}
+	m.endHold(order, w.Status, detail)
 	m.emitter.EmitOrderCompleted(order.ID, order.UUID, order.OrderType, nil, order.ProcessNodeID, cancelBy)
 	if w.Status == StatusFailed {
 		m.emitter.EmitOrderFailed(order.ID, order.UUID, order.OrderType, w.ErrorCode, detail)
@@ -200,31 +250,40 @@ func askedCancel(order *orders.Order) *domain.CancelIntent {
 	return in
 }
 
-// coreEnded is what Core ending a live order says to the operator, live tell
-// or reconcile alike: a cancel this station did not ask for is announced (once
-// per dead swap), and the position's auto-reorder holds for a cancel or a
-// failure. A cancel this station asked (on the row, unanswered) is not
-// announced and its hold is the asker's: a person's (domain.CancelByPerson)
-// pauses the position here, once Core has done it, so a refused cancel leaves
-// no pause; the Edge's own doors hold nothing here. A cancel ended at the tap
-// never reaches here (coreWordOnEnded).
+// endHold is the hold Core ending a live order leaves, live tell or reconcile
+// alike: the keeper the order was for holds at its position for a cancel, a
+// failure or a skip (keeper_hold.go). A cancel this station asked (on the row,
+// unanswered) holds as the asker's: a person's (domain.CancelByPerson) holds
+// here, once Core has done it, so a refused cancel leaves no hold; the Edge's
+// own doors hold nothing here. Written before the completion is announced,
+// which runs the keeper (engine kickKeepSpot), so the keeper reads it. A
+// cancel ended at the tap never reaches here (coreWordOnEnded).
 // PIN: TestCoreWord_TheStationsOwnCancelIsNotCoresToast
-func (m *Manager) coreEnded(order *orders.Order, status protocol.Status, detail string) {
+func (m *Manager) endHold(order *orders.Order, status protocol.Status, detail string) {
 	switch status {
 	case StatusCancelled:
 		if asked := askedCancel(order); asked != nil {
 			if asked.By == domain.CancelByPerson {
-				m.holdReorderAt(order, domain.ReorderHoldPaused, personCancelledNote(order.ID))
+				m.holdPersonAt(order, asked.Who)
 			}
 			return
 		}
-		if !m.siblingAlreadyEnded(order) {
-			m.emitter.EmitOrderCancelledByCore(order.ID, order.UUID, order.OrderType, detail)
-		}
-		kind, note := holdOnCoreCancel(order.ID, detail)
-		m.holdReorderAt(order, kind, note)
+		held, why := coreCancelHold(order.ID, detail)
+		m.holdKeeperAt(order, held, domain.KeeperByCore, why)
 	case StatusFailed:
-		m.holdReorderAt(order, domain.ReorderHoldPaused, fmt.Sprintf("order %d failed (%s)", order.ID, detail))
+		m.holdFailedAt(order, detail)
+	case StatusSkipped:
+		m.holdSkippedAt(order, detail)
+	}
+}
+
+// coreEnded is what Core ending a live order says to the operator: a cancel
+// this station did not ask for is announced, once per dead swap. A cancel it
+// asked (on the row, unanswered) is the station's cancel ended, not announced.
+// PIN: TestCoreWord_TheStationsOwnCancelIsNotCoresToast
+func (m *Manager) coreEnded(order *orders.Order, status protocol.Status, detail string) {
+	if status == StatusCancelled && askedCancel(order) == nil && !m.siblingAlreadyEnded(order) {
+		m.emitter.EmitOrderCancelledByCore(order.ID, order.UUID, order.OrderType, detail)
 	}
 }
 
@@ -353,7 +412,7 @@ const CoreHoldsNoSuchOrderDetail = "Core holds no such order"
 // id): Core holds no such order, so no word of Core's will end the row, and
 // the Edge ends it as asked, cancelled, with CoreHoldsNoSuchOrderDetail. Core
 // has no row, so the two sides cannot read the order two ways. A person's
-// cancel pauses its position, as Core's end of it would (coreEnded). It
+// cancel holds at its position, as Core's end of it would (endHold). It
 // reports whether the answer was the cancel's; any other not_found is left to
 // the error's other arms.
 // PIN: TestCoreWord_ANotFoundToTheCancelEndsTheRow
@@ -370,12 +429,12 @@ func (m *Manager) EndCancelCoreDoesNotHold(corID, uuid string) bool {
 		return false
 	}
 	m.lifecycle.debug = m.DebugLog
+	if asked.By == domain.CancelByPerson {
+		m.holdPersonAt(order, asked.Who) // before the end runs the keeper (endHold)
+	}
 	if err := m.lifecycle.ForceTransition(order.ID, StatusCancelled, CoreHoldsNoSuchOrderDetail); err != nil {
 		log.Printf("orders: end order %d Core holds no row for: %v", order.ID, err)
 		return true
-	}
-	if asked.By == domain.CancelByPerson {
-		m.holdReorderAt(order, domain.ReorderHoldPaused, personCancelledNote(order.ID))
 	}
 	m.cancelAnswered(order.ID)
 	return true

@@ -196,9 +196,9 @@ func TestKanbanPin_FanOutFromClaimOfAnExtensionPosition(t *testing.T) {
 // ── what a cancel aborts ─────────────────────────────────────────────────────
 
 // TestKanbanPin_CancelAbortsThePerPositionLegs: every order linked to a node task
-// is aborted on cancel, at any status short of terminal, whatever the keep-staged
-// spots hold (this fixture has none). The abort is inside the park read,
-// taskLeftOnStaging, not at abortSpotOrdersNotFlown.
+// is ended on cancel, at any status short of terminal, whatever the keep-staged
+// spots hold (this fixture has none): Core's act on the cancel's ask, which
+// names the task's position (CancelChangeover).
 func TestKanbanPin_CancelAbortsThePerPositionLegs(t *testing.T) {
 	t.Parallel()
 	for _, status := range []protocol.Status{orders.StatusPending, orders.StatusQueued, orders.StatusInTransit} {
@@ -223,9 +223,10 @@ func TestKanbanPin_CancelAbortsThePerPositionLegs(t *testing.T) {
 	}
 }
 
-// TestKanbanPin_CancelLeavesAnotherFlowsOrderLive: an order of another flow at a
-// changing node, not linked to a task, outlives the cancel. Only the next START's
-// cancelPreDispatchAtParticipants takes it.
+// TestKanbanPin_CancelLeavesAnotherFlowsOrderLive: an order of another flow
+// at a changing node, not linked to a task and not yet with the fleet, lives
+// through the cancel: Core's act takes the changeover's own orders alone
+// (CancelChangeover's OnlyOrigin), and another flow's is left to run.
 func TestKanbanPin_CancelLeavesAnotherFlowsOrderLive(t *testing.T) {
 	t.Parallel()
 	p := seedKPPress(t)
@@ -233,7 +234,7 @@ func TestKanbanPin_CancelLeavesAnotherFlowsOrderLive(t *testing.T) {
 	other := seedOrderAt(t, p.db, p.front, kpFront, "kp-other-flow", "KP-OLD", orders.StatusQueued)
 	testutil.MustNoErr(t, p.eng.CancelProcessChangeover(p.processID), "cancel")
 	if got := reloadStatus(t, p.db, other); got != orders.StatusQueued {
-		t.Errorf("the other flow's order = %s after cancel, want queued", got)
+		t.Errorf("the other flow's order = %s after cancel, want queued: the act takes the changeover's own alone", got)
 	}
 }
 
@@ -511,9 +512,9 @@ func kpOneBinType(p *kpPress) {
 }
 
 // TestKanbanPin_CancelReachesEveryLegOfEverySwapMode: whatever a START creates
-// in each swap mode, no leg of it is live after the cancel. The keep-staged
-// spot's own return is abortSpotOrdersNotFlown's and is pinned at
-// TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying.
+// in each swap mode, no leg of it is live after the cancel and Core's act. The
+// keep-staged spot's own return is pinned at
+// TestCancelDoorPin_KeepStagedSpotAsksNoCancel.
 func TestKanbanPin_CancelReachesEveryLegOfEverySwapMode(t *testing.T) {
 	t.Parallel()
 	seeded := func(mode protocol.SwapMode) func(t *testing.T) (*store.DB, *Engine, int64, int64) {

@@ -1,20 +1,19 @@
 package engine
 
 import (
-	"slices"
 	"testing"
 	"time"
 
 	"shingo/protocol"
-	"shingocore/domain"
 	"shingocore/store/orders"
 )
 
 // The six producers of `cancelled`, each as the terminal row it actually
-// writes (dispatch/lifecycle.go CancelOrder and its callers), through the one
-// predicate that decides them. Every one returns: cancelled is cancelled, and
-// the trigger's physical gates are the safety. A new producer is a new row
-// here.
+// writes (dispatch/lifecycle.go CancelOrder and its callers), and a failure,
+// through the one predicate that decides them. Every one returns: the
+// trigger's physical gates are the safety. A cargo mismatch's failure and a
+// return's own end do not: Core cannot tell what that robot holds, and a
+// return gets one try. A new producer is a new row here.
 func TestReturnEligible_TheProducers(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
@@ -45,28 +44,31 @@ func TestReturnEligible_TheProducers(t *testing.T) {
 			t.Errorf("%s: eligible=%v (%s), want %v", c.producer, got, why, c.want)
 		}
 	}
-	for _, st := range []protocol.Status{protocol.StatusFailed, protocol.StatusSkipped, protocol.StatusConfirmed} {
-		o := &orders.Order{ID: 8, Status: st}
-		if ok, _ := returnEligible(o, &orders.History{Status: st, CreatedAt: now}, window, now); ok {
-			t.Errorf("a %s order's bin was eligible — only a cancelled order's bin is returned", st)
+	// The window's refusal is a held notice's reason on the station's screens:
+	// durations as a person reads them (protocol.FormatDuration), not Go's.
+	old := row(protocol.TermOperatorCancelled, "cancelled by operator", 3*time.Hour+20*time.Second)
+	if _, why := returnEligible(cancelled, old, window, now); why != "order 7 ended 3h 00m ago, outside the 2h 00m window" {
+		t.Errorf("the window's refusal reads %q", why)
+	}
+	failed := &orders.Order{ID: 9, Status: protocol.StatusFailed}
+	for _, f := range []struct {
+		code string
+		want bool
+	}{{string(protocol.TermGraceTimeout), true}, {"fleet_failed", true}, {codeCargoLedgerMismatch, false}} {
+		h := &orders.History{Status: protocol.StatusFailed, Code: f.code, CreatedAt: now.Add(-time.Minute)}
+		if got, why := returnEligible(failed, h, window, now); got != f.want {
+			t.Errorf("a failure coded %q: eligible=%v (%s), want %v", f.code, got, why, f.want)
 		}
 	}
-}
-
-// TestOwnProcessNodes_TheOrdersPressIsTheWholeAnswer: the press a cancelled
-// order names is the whole answer to whose claims are its own, and an order
-// that names none has none. The cart's own drop and pick nodes were the guess
-// for it; they no longer are.
-func TestOwnProcessNodes_TheOrdersPressIsTheWholeAnswer(t *testing.T) {
-	t.Parallel()
-	pick, drop := 0, 1
-	o := &orders.Order{SourceNode: "KAN-1", DeliveryNode: "POS"}
-	o.Carts = []domain.Cart{{BinID: 5, PickStep: &pick, DropStep: &drop}}
-	if got := ownProcessNodes(o); got != nil {
-		t.Errorf("naming no press: %v, want none (the cart's nodes are no guess)", got)
+	recovers := int64(7)
+	ret := &orders.Order{ID: 10, Status: protocol.StatusCancelled, RecoversOrderID: &recovers}
+	if ok, _ := returnEligible(ret, row(protocol.TermOperatorCancelled, "cancelled by operator", time.Minute), window, now); ok {
+		t.Error("a cancelled return's bin was eligible — a return gets one try, then a person")
 	}
-	o.ProcessNode = "PRESS"
-	if got := ownProcessNodes(o); !slices.Equal(got, []string{"PRESS"}) {
-		t.Errorf("naming its press: %v, want the press alone", got)
+	for _, st := range []protocol.Status{protocol.StatusSkipped, protocol.StatusConfirmed} {
+		o := &orders.Order{ID: 8, Status: st}
+		if ok, _ := returnEligible(o, &orders.History{Status: st, CreatedAt: now}, window, now); ok {
+			t.Errorf("a %s order's bin was eligible — only a cancelled or failed order's bin is returned", st)
+		}
 	}
 }

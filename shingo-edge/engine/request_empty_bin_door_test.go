@@ -58,23 +58,6 @@ func TestRequestEmptyBin_KeepStagedSpotIsRefilled(t *testing.T) {
 	}
 }
 
-// A bin a cancelled changeover left on single-robot outbound staging is moved on
-// before the swap is built, as at the produce request.
-func TestRequestEmptyBin_MovesABinLeftOnOutboundStaging(t *testing.T) {
-	t.Parallel()
-	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleProduce, protocol.SwapModeSingleRobot, false, nil)
-	srv, _ := countingNodeBinsStub(t, eng, map[string]protocol.NodeBinInfo{
-		ksLine: {Occupied: true, PayloadCode: ksPart}, ksOut: {Occupied: true, PayloadCode: "PART-PARKED"}})
-	bridgeCore(t, eng, srv.URL)
-
-	_, err := eng.RequestEmptyBin(nodeID, ksPart)
-	testutil.MustNoErr(t, err, "empty-bin request")
-
-	if moves := movesOff(t, eng, nodeID, ksOut); len(moves) != 1 || moves[0].DeliveryNode != ksDest {
-		t.Fatalf("moves off outbound staging = %+v, want one to %s", moves, ksDest)
-	}
-}
-
 // An armed changeover refuses outgoing-style relief at both buttons.
 func TestRequestEmptyBin_BlockedForOutgoingStyleDuringChangeover(t *testing.T) {
 	t.Parallel()
@@ -84,7 +67,7 @@ func TestRequestEmptyBin_BlockedForOutgoingStyleDuringChangeover(t *testing.T) {
 	otherStyleID, err := db.CreateStyle("CO-TARGET", "target", processID)
 	testutil.MustNoErr(t, err, "create target style")
 	fromStyle := styleID
-	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 
 	_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A")

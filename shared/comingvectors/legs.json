@@ -1,0 +1,1767 @@
+[
+  {
+    "name": "press_position/consume/position/changeover/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "press_position/produce/position/changeover/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "quality hold/off a curtained position",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "CONT"
+      }
+    ],
+    "places": {
+      "CONT": true,
+      "LINE": false
+    }
+  },
+  {
+    "name": "release/off the line",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "places": {
+      "LINE": false,
+      "OUT": true
+    }
+  },
+  {
+    "name": "release/staged off the line",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "places": {
+      "LINE": false,
+      "OUT": true
+    }
+  },
+  {
+    "name": "sequential/consume/backfill B, standalone",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "sequential/consume/kept spot/backfill B, standalone",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "sequential/consume/kept spot/changeover/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "LINE": true,
+      "OUT": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "sequential/produce/backfill B, standalone",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "sequential/produce/kept spot/backfill B, standalone",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "sequential/produce/kept spot/changeover/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "LINE": true,
+      "OUT": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "single_robot/consume/kept spot/changeover/B",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "places": {
+      "IN-STG": false,
+      "LINE": true,
+      "OUT": true,
+      "OUT-STG": false,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "single_robot/consume/kept spot/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "places": {
+      "IN-STG": false,
+      "LINE": true,
+      "OUT": true,
+      "OUT-STG": false,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "single_robot/consume/no staging/changeover/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "single_robot/consume/no staging/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "single_robot/produce/kept spot/changeover/B",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "places": {
+      "IN-STG": false,
+      "LINE": true,
+      "OUT": true,
+      "OUT-STG": false,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "single_robot/produce/kept spot/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "places": {
+      "IN-STG": false,
+      "LINE": true,
+      "OUT": true,
+      "OUT-STG": false,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "single_robot/produce/no staging/changeover/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "single_robot/produce/no staging/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "tool_change/carry-over round trip",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "wait",
+        "node": "OUT-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "LINE": true,
+      "OUT-STG": false
+    }
+  },
+  {
+    "name": "tool_change/carry-over round trip, curtained",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "wait",
+        "node": "OUT-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "LINE": true,
+      "OUT-STG": false
+    }
+  },
+  {
+    "name": "tool_change/consume/add, held at its source",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "IN",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "IN"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "tool_change/consume/add, held at staging",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN"
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "IN-STG": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "tool_change/consume/add, held on its kept spot",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "wait",
+        "node": "SPOT",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "tool_change/consume/trip, carrying the leaving spare out first",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG",
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "IN-STG": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "tool_change/consume/trip, held at its source",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "wait",
+        "node": "IN",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "tool_change/consume/trip, held at staging",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "IN-STG": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "tool_change/produce/add, held at its source",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "IN",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "tool_change/produce/add, held at staging",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "IN-STG": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "tool_change/produce/add, held on its kept spot",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "wait",
+        "node": "SPOT",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "tool_change/produce/trip, held at its source",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "wait",
+        "node": "IN",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "tool_change/produce/trip, held at staging",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "IN-STG": false,
+      "LINE": true,
+      "OUT": true
+    }
+  },
+  {
+    "name": "tool_change/single_robot/consume/changeover evac, held at its source",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "IN-STG": false,
+      "LINE": true,
+      "OUT": true,
+      "OUT-STG": false
+    }
+  },
+  {
+    "name": "tool_change/single_robot/consume/changeover evac, held at staging",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OUT-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "IN-STG": false,
+      "LINE": true,
+      "OUT": true,
+      "OUT-STG": false
+    }
+  },
+  {
+    "name": "tool_change/two_robot/consume/changeover supply, held at its source",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "IN-STG": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "tool_change/two_robot/consume/changeover supply, held at staging",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "IN-STG": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "two_robot/consume/kept spot/changeover/supply",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN-STG": false,
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot/consume/kept spot/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN-STG": false,
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot/consume/no staging/changeover/supply",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "IN",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "two_robot/consume/no staging/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "IN",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "IN"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "two_robot/produce/kept spot/changeover/supply",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN-STG": false,
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot/produce/kept spot/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "IN-STG",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "IN-STG",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "IN-STG"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN-STG": false,
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot/produce/no staging/changeover/supply",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "IN",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "two_robot/produce/no staging/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "IN",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "IN",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ],
+    "places": {
+      "IN": false,
+      "LINE": true
+    }
+  },
+  {
+    "name": "two_robot_press_index/consume/flipped/kept spot/changeover/supply",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "B"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "places": {
+      "B": true,
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot_press_index/consume/flipped/kept spot/steady/B",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "B"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "places": {
+      "B": true,
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot_press_index/consume/kept spot/changeover/evac",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "places": {
+      "B": true,
+      "LINE": false,
+      "OUT": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot_press_index/consume/kept spot/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "places": {
+      "B": true,
+      "LINE": false,
+      "OUT": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot_press_index/produce/flipped/kept spot/changeover/supply",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "B",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "places": {
+      "B": true,
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot_press_index/produce/flipped/kept spot/steady/B",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "B",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "B",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "places": {
+      "B": true,
+      "LINE": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot_press_index/produce/kept spot/changeover/evac",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "NEXT"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "places": {
+      "B": true,
+      "LINE": false,
+      "OUT": true,
+      "SPOT": false
+    }
+  },
+  {
+    "name": "two_robot_press_index/produce/kept spot/steady/A",
+    "order_type": "complex",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "SPOT",
+        "empty": true,
+        "payload_code": "PART"
+      },
+      {
+        "action": "dropoff",
+        "node": "B"
+      }
+    ],
+    "places": {
+      "B": true,
+      "LINE": false,
+      "OUT": true,
+      "SPOT": false
+    }
+  }
+]

@@ -13,9 +13,10 @@ import (
 // TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime: a press that changes
 // over has a queued swap's chain on its process node (W6: a clear of the
 // on-deck's carrier to the outbound, and a prime to the on-deck), and an index
-// leg that lifts at the same on-deck. START cancels the clear and the prime
-// with its other cancels, and leaves the index leg alone: it is the swap's, not
-// the chain's. On a press that also keeps a spot the line is in START's lock
+// leg that lifts at the same on-deck. START names the on-deck to Core, whose
+// act cancels all three: each is still the process's there, and Core judges by
+// steps, not by whose chain an order is (the old START left the index leg as
+// the swap's). On a press that also keeps a spot the line is in START's lock
 // set twice over (a spot line and a changing press) and is locked once
 // (lockCells): primeNodeLock is not re-entrant, so a second lock would hang the
 // start here.
@@ -49,7 +50,7 @@ func TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime(t *testing.T) {
 				name      string
 				id        int64
 				cancelled bool
-			}{{"the clear", clear.ID, true}, {"the prime", prime.ID, true}, {"the index leg", index.ID, false}} {
+			}{{"the clear", clear.ID, true}, {"the prime", prime.ID, true}, {"the index leg", index.ID, true}} {
 				o, err := fx.db.GetOrder(c.id)
 				testutil.MustNoErr(t, err, c.name)
 				if got := o.Status == protocol.StatusCancelled; got != c.cancelled {
@@ -86,7 +87,7 @@ func TestPressRequest_ARequestLetInAfterAStartIsRefused(t *testing.T) {
 		done <- err
 	}()
 	waitParkedOnCellLock(t, <-gid, done)
-	_, err = fx.eng.changeoverService.Create(fx.processID, proc.ActiveStyleID, fx.toStyleID, "test", "", nil, nil, nil, nil)
+	_, err = fx.eng.changeoverService.Create(fx.processID, proc.ActiveStyleID, fx.toStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "arm the changeover")
 	mu.Unlock()
 

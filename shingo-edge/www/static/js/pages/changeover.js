@@ -1,8 +1,10 @@
 import { api, navigateToProcess, refreshOnEvents } from '/static/js/shingoedge.js';
 import { onSSE } from '/static/shared/bus.js';
 import { delegateActions, escapeHtml } from '/static/shared/dom.js';
-import { confirm } from '/static/shared/layer.js';
+import { confirm, openSheet } from '/static/shared/layer.js';
 import { toast } from '/static/shared/notice.js';
+import { http } from '/static/shared/http.js';
+import { cancelChangeover, cancelOutcome, KEEP, layerUI, startChangeover } from '/static/js/changeover-start.js';
 
 var processID = parseInt(document.getElementById('page-data').dataset.processId || '0', 10);
 
@@ -73,28 +75,35 @@ async function startProcessChangeover() {
         toast('Select a target style', 'warning');
         return;
     }
-    try {
-        var co = await api.post('/api/processes/' + processID + '/changeover/start', {
-            to_style_id: toStyleID,
-            called_by: '',
-            notes: ''
-        });
-        renderUnresolvedParticipants(co && co.unresolved_participants);
-        htmx.trigger(document.body, 'refreshChangeover');
-    } catch (e) {
-        toast('Error: ' + e.message, 'error');
+    // Core's look may ask the operator to confirm first (changeover-start.js).
+    var url = '/api/processes/' + processID + '/changeover/start';
+    var out = await startChangeover(function(body) { return http.post(url, body, { notice: false }); },
+        { to_style_id: toStyleID, called_by: '', notes: '' }, layerUI({ confirm, openSheet }));
+    if (out.cancelled) return;
+    if (!out.ok) {
+        toast('Error: ' + out.error, 'error');
+        return;
     }
+    renderUnresolvedParticipants(out.body && out.body.unresolved_participants);
+    htmx.trigger(document.body, 'refreshChangeover');
 }
 
+// cancelProcessChangeover is CANCEL: Core's look may ask the operator to
+// confirm first, and the changeover is cancelled on Core's answer, which may
+// come after the tap (changeover-start.js cancelOutcome).
 async function cancelProcessChangeover() {
     if (!await confirm('Cancel the active process changeover?')) return;
-    try {
-        await api.post('/api/processes/' + processID + '/changeover/cancel', {});
-        renderUnresolvedParticipants(null);
-        htmx.trigger(document.body, 'refreshChangeover');
-    } catch (e) {
-        toast('Error: ' + e.message, 'error');
+    var url = '/api/processes/' + processID + '/changeover/cancel';
+    var out = cancelOutcome(await cancelChangeover(function(body) { return http.post(url, body, { notice: false }); },
+        {}, function(sentence) { return confirm(sentence, { ok: 'CONFIRM', cancel: KEEP, danger: false }); }));
+    if (out.kind === 'kept') return;
+    if (out.kind === 'refused') {
+        toast('Error: ' + out.say, 'error');
+        return;
     }
+    if (out.kind === 'pending') toast(out.say, 'info');
+    else renderUnresolvedParticipants(null);
+    htmx.trigger(document.body, 'refreshChangeover');
 }
 
 async function completeCutover() {

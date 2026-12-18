@@ -142,3 +142,34 @@ func TestF1b_MultiToteDelivered_ShipsConsumingBin(t *testing.T) {
 		t.Errorf("delivered.BinDestNode = %q, want the consuming node %q", delivered.BinDestNode, lineNodeName)
 	}
 }
+
+// TestF1b_OneCartDelivered_SaysWhereItRests: an order of one cart ships it
+// with where it rests (deliveredCart). An evac's cart rests at the outbound,
+// not the line, and the notice says so: the station does not read it as the
+// carrier left at the line.
+func TestF1b_OneCartDelivered_SaysWhereItRests(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sim := simulator.New()
+	eng := newTestEngine(t, db, sim)
+	_, lineNode, _, _, outboundDest, bp := setupProductionNodes(t, db)
+	evac := createTestBinAtNode(t, db, bp.Code, lineNode.ID, "BIN-F1B-ONE")
+	eng.Dispatcher().HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+		OrderUUID: "f1b-one-cart", PayloadCode: bp.Code, Quantity: 1, ProcessNode: lineNode.Name,
+		Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: lineNode.Name},
+			{Action: "dropoff", Node: outboundDest.Name}},
+	})
+	order := testdb.RequireOrder(t, db, "f1b-one-cart")
+	sim.DriveState(order.VendorOrderID, "RUNNING")
+	sim.DriveState(order.VendorOrderID, "FINISHED")
+	testdb.RequireOrderStatus(t, db, "f1b-one-cart", "delivered")
+
+	delivered := findDeliveredEnvelope(t, db)
+	if delivered.BinID == nil || *delivered.BinID != evac.ID {
+		t.Fatalf("delivered.BinID = %v, want the evac's bin %d", delivered.BinID, evac.ID)
+	}
+	if delivered.BinDestNode != outboundDest.Name {
+		t.Errorf("delivered.BinDestNode = %q, want %q, where the bin rests (not the line %q)",
+			delivered.BinDestNode, outboundDest.Name, lineNode.Name)
+	}
+}

@@ -168,14 +168,14 @@ func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 	}
 }
 
-// TestEveryStagingDropoffIsDeclared: every dropoff this station authors at a
-// staging node declares that the node holds one bin (ExclusiveSlot on
-// protocol.ComplexOrderStep), and no line dropoff does. Core gates its
-// destination checks on node role, a staging node reads as a station with no
-// parent, and the staging designation lives in this side's cell config, so the
-// station is the one party that knows. Undeclared, two orders take one staging
-// node; declared on a line node, a supply leg waits on the node its sibling
-// evac is clearing, a deadlock.
+// TestEveryStagingDropoffIsDeclared: every dropoff the legs below author at a
+// staging node declares the node holds one bin (ExclusiveSlot), and no line
+// dropoff does. Core gates its destination checks on node role, a staging node
+// reads as a station with no parent, and the staging designation lives in this
+// side's cell config, so the station is the one party that knows. Undeclared,
+// two orders take one staging node; declared on a line node, a supply leg
+// waits on the node its sibling evac is clearing, a deadlock. Not walked: a
+// tool change's carry-over trip (setCarryoverRoundTrip), undeclared.
 //
 // MUTATION: a plain literal from stagingDropoff fails eight legs.
 func TestEveryStagingDropoffIsDeclared(t *testing.T) {

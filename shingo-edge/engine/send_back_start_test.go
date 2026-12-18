@@ -66,7 +66,7 @@ func TestChangeoverStart_SendBackMovingRefusesAndCancelsNothing(t *testing.T) {
 }
 
 // TestChangeoverStart_SendBackFaultedNamesTheFault: a faulted SEND BACK order
-// refuses with changeoverBlockerFor's faulted sentence.
+// refuses naming the fault.
 func TestChangeoverStart_SendBackFaultedNamesTheFault(t *testing.T) {
 	t.Parallel()
 	fx, move, _ := seedSendBackAtStart(t, "PART-NEW")

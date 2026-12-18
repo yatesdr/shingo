@@ -161,7 +161,7 @@ At Hopkinsville the delivered handler judged a press-index R1 leg by its
 process node, the press, while the leg's bin was staged at the paired index
 node, and bound an empty tote to the press. A complex order's destination is
 its steps' final dropoff (deliveredAtNode), not its DeliveryNode.
-Owes a test: a complex order whose DeliveryNode is the seat and whose final dropoff is elsewhere raises no delivered-not-bound alarm at the seat.
+PIN: TestDeliveredCheck_AComplexLegIsJudgedByItsStoredStepsLastDropoff
 
 ### edge-engine-outbound-stale-claim
 A loader's outbound edited in Core, or a loader retired and recreated, left

@@ -82,7 +82,7 @@ func TestPinAssumed_TwoStylesOnePinnedTakesTheOthersPart(t *testing.T) {
 		eng, db, pid, a, b, _ := healthRig(t, "1002")
 		testutil.MustNoErr(t, db.SetStyleExpectedCATID(b, ""), "unpin B")
 		testutil.MustNoErr(t, db.RecordPLCCATIDObservation(pid, "plc", "1002"), "observe 1002")
-		co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+		co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 		testutil.MustNoErr(t, err, "changeover")
 		testutil.MustNoErr(t, db.SetChangeoverStartCATID(co, "1001"), "start")
 		testutil.MustNoErr(t, eng.CompleteProcessProductionCutover(pid), "cut over")

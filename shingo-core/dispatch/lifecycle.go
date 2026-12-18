@@ -77,6 +77,16 @@ func IsConcurrentTransition(err error) bool {
 	return errors.As(err, &ct)
 }
 
+// MovedUnderThePass reports a dispatch refused because the order moved since
+// the pass read it: another caller won its ask (ConcurrentTransition), or its
+// create's plan write was refused (orders.ErrPlanChangeRefused: cancelled or
+// re-planned). Nothing was held and nothing was sent, so the caller yields and
+// the next pass reads the order again; it is not the fleet refusing.
+// PIN: TestMovedUnderThePass, TestScanner_APlanChangedUnderTheCreateYields
+func MovedUnderThePass(err error) bool {
+	return IsConcurrentTransition(err) || errors.Is(err, orders.ErrPlanChangeRefused)
+}
+
 // Event is the audit/context payload for a transition. Not a routing
 // key — the (from, to) pair routes; this carries data actions and audit
 // need. PreviousStatus is set by transition() before firing actions.
@@ -250,13 +260,19 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 		if err == nil && !won {
 			return ConcurrentTransition{OrderID: ord.ID, Expected: from, To: to}
 		}
-		// A cancel stops the job its ending finds on the row: a handover's yes
-		// that landed after the caller read the order names a job only this
-		// write sees, stopped before the cancelled event fires.
+		// A won cancel stops the job its ending finds on the row (a handover's
+		// yes that landed after the caller read the order names a job only this
+		// write sees), else the caller's copy's, before the cancelled event
+		// fires. A refused stop is left to the terminate chase.
 		// PIN: TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob
 		// PIN: TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob
-		if err == nil && to == StatusCancelled && job != "" && job != ord.VendorOrderID {
-			s.stopFleetJob(job)
+		if err == nil && to == StatusCancelled {
+			if job == "" {
+				job = ord.VendorOrderID
+			}
+			if job != "" {
+				s.stopFleetJob(job)
+			}
 		}
 	} else {
 		detail := ev.Reason
@@ -434,24 +450,19 @@ type CancelCause struct {
 	Actor string
 }
 
-// CancelOrder transitions any non-terminal status to Cancelled: it cancels the
-// vendor order its caller's copy names, then writes the status atomically
-// (with bin claim release). A job the row names and the copy does not is
-// stopped by the ending itself (transition). Caller supplies the loaded order,
-// the station ID for the emitter, a reason, and who and why (CancelCause).
+// CancelOrder transitions any non-terminal status to Cancelled: it writes the
+// status atomically (with bin claim release), then the ending stops the fleet
+// job (transition). Written first, so the fleet's stop echo finds the order
+// cancelled with its who and why and does not end it again as a fleet stop.
+// Caller supplies the loaded order, the station ID for the emitter, a reason,
+// and who and why (CancelCause).
+// PIN: TestCancelOrder_TheFleetsStopEchoKeepsWhoCancelled
 func (s *LifecycleService) CancelOrder(ord *orders.Order, stationID, reason string, cause CancelCause) {
 	if protocol.IsTerminal(ord.Status) {
 		// Idempotent: already terminal, nothing to do. Mirrors the
 		// behaviour of the previous implementation (which silently
 		// no-op'd via the inline terminal check).
 		return
-	}
-
-	// Cancel the vendor leg first so we don't leave a robot moving for an
-	// already-cancelled order. Fleet errors are logged but don't block
-	// the local cancellation.
-	if ord.VendorOrderID != "" {
-		s.stopFleetJob(ord.VendorOrderID)
 	}
 
 	actor := cause.Actor
@@ -715,8 +726,24 @@ func fireCompleted(s *LifecycleService, ord *orders.Order, ev Event) error {
 }
 
 func fireCancelled(s *LifecycleService, ord *orders.Order, ev Event) error {
-	s.emitter.EmitOrderCancelled(ord.ID, ord.EdgeUUID, ev.StationID, ev.Reason, string(ev.PreviousStatus), ord.RecoversOrderID)
+	code := protocol.TermCode(ev.ErrorCode)
+	s.emitter.EmitOrderCancelled(ord.ID, ord.EdgeUUID, ev.StationID, ev.Reason, string(ev.PreviousStatus),
+		code, cancelledByPerson(ord, code), ord.RecoversOrderID)
 	return nil
+}
+
+// cancelledByPerson reports whether a cancel was a person's, as the station is
+// told it: coded operator_cancelled (an operator's cancel through the station's
+// door, an admin's on Core: HandleOrderCancel, engine's CancelOrder) on an order
+// returning no other order's bin (recovers_order_id). A person superseding a
+// parked recovery with a new Recover cancels it with the same code: one that
+// returns an ended order's bin is not a person's; one that returns none reads
+// as one, and should reach no station, its row naming none (station-unaware,
+// engine's orderCarriedBinDown). Every other code is Core's or the system's: a
+// swap partner's unwind, a teardown, the idle rule's send-back.
+// PIN: TestCancelledByPerson
+func cancelledByPerson(ord *orders.Order, code protocol.TermCode) bool {
+	return code == protocol.TermOperatorCancelled && ord.RecoversOrderID == nil
 }
 
 // fireResumed hands a parent that left `reshuffling` for `pending` to engine

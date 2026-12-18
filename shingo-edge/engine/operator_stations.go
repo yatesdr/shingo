@@ -82,12 +82,11 @@ type cellRead struct {
 	// has none.
 	deck map[string]protocol.NodeBinsRow
 	spot spotRead
-	park protocol.NodeBinsRow
 }
 
 // claimOccupancy reads, from the bins table, occupancy for the head node plus
 // the claim's dependent positions, the rows standing at those positions, and
-// the claim's spot and park. A name the table cannot answer for reads occupied
+// the claim's spot. A name the table cannot answer for reads occupied
 // — the safe default that suppresses both the downgrade and any paired-prime
 // emission, so a table that is not current cannot dispatch phantom deliveries.
 func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
@@ -108,16 +107,10 @@ func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
 	if spot != "" {
 		asked = append(append([]string(nil), names...), spot)
 	}
-	// A SINGLE-ROBOT CLAIM ASKS ABOUT ITS OUTBOUND STAGING TOO, in the same read,
-	// for a bin a cancelled changeover's leg left parked there (parkAsked). Its
-	// row stays out of the map as well.
-	if parkAsked(claim) {
-		asked = append(append([]string(nil), asked...), claim.OutboundStaging)
-	}
 	// A name the table does not answer as empty or occupied reads occupied, the
 	// suppressing answer: a stale "empty" would downgrade a swap to a move that
 	// waits behind the bin it was meant to remove. A table BinsActable refuses
-	// reads every name occupied, the spot unread and no park. The log names why:
+	// reads every name occupied and the spot unread. The log names why:
 	// not_actable, unwatched (no row) or unknown (a name Core does not have).
 	rows, err := e.binsForDecision(asked...)
 	if err != nil {
@@ -147,9 +140,6 @@ func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
 			}
 			cell.deck[pos] = r
 		}
-	}
-	if parkAsked(claim) && claim.OutboundStaging != claim.CoreNodeName {
-		cell.park = rows[claim.OutboundStaging]
 	}
 	if r, ok := rows[spot]; ok && spot != "" {
 		cell.spot = readOfBinsRow(r, e.PayloadBinTypes())
@@ -265,9 +255,7 @@ func (e *Engine) requestNodeFromClaim(g *guardReads, node *processes.Node, runti
 	// swap in flight, so nothing re-arms it.
 	// PIN: TestDrySource_APairQueuesAndDoesNotReArm
 
-	e.clearStrandedPark(node, claim, cell.park)
-	e.rearmKeepStaged(node, claim)
-	e.goAtRequest(node, trigger)
+	e.restartAtRequest(node, claim, trigger)
 
 	// The demand episode opens after the plan exists and before any order does,
 	// so its expected orders are the plan's own count; every order from here on,

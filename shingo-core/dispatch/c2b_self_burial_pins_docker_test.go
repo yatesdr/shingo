@@ -217,7 +217,7 @@ func TestC2bPin_ASwapNeverDropsInFrontOfItsOwnPickup(t *testing.T) {
 		o.DeliveryNode = press2.Name
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(swap.ID, string(planJSON)), "persist the plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, swap.ID, string(planJSON)), "persist the plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(swap.ID, "C2BSB2-V1", "WAITING", "AMR-1"), "set the vendor order")
 
 	atStation, err := db.GetOrder(swap.ID)
@@ -437,7 +437,7 @@ func midTripSwapAtMark(t *testing.T, db *store.DB, d *Dispatcher, prefix string,
 		o.DeliveryNode = press2.Name
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(swap.ID, string(planJSON)), "persist the plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, swap.ID, string(planJSON)), "persist the plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(swap.ID, prefix+"-V1", "WAITING", "AMR-1"), "set the vendor order")
 	atStation, err := db.GetOrder(swap.ID)
 	testutil.MustNoErr(t, err, "reload the swap")

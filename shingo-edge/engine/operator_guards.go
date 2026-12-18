@@ -55,6 +55,9 @@ func (e *Engine) guardLineRequest(node *processes.Node, runtime *processes.Runti
 		return nil, fmt.Errorf("node %s: cannot tell whether a bin is already on its way (%w) — the next request will re-ask",
 			node.Name, err)
 	}
+	// A complex leg counts by its delivery_node too: the Edge's builders set it,
+	// and Core's word rewrites it to the plan's last set-down when Core changes
+	// the route. The stored DDL's comment calling it display-only is stale.
 	for i := range rows {
 		o := &rows[i]
 		if o.DeliveryNode != claim.CoreNodeName || o.Departed || o.Status == orders.StatusDelivered {

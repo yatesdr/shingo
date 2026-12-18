@@ -111,9 +111,9 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 	if action.EvacOrder != nil {
 		id, err := e.createPlannedOrder(nodeID, action.EvacOrder, evacSib, evacUUID, origin)
 		if err != nil {
-			// The supply already exists, and the task is the only thing that names
-			// a leg to the cancel (taskLeftOnStaging). Linked, a cancel aborts it
-			// and Retry is refused while it is live (ReplanChangeoverNode). PIN:
+			// The supply already exists, and the task names the leg to Retry,
+			// which is refused while it is live (ReplanChangeoverNode); a
+			// cancel's act on Core ends it at the task's position. PIN:
 			// TestKanbanPin_ALegCreatedBeforeTheApplyFailedDiesWithTheCancel.
 			if supplyID != nil {
 				if err := e.db.LinkChangeoverNodeOrders(nodeTask.ID, supplyID, nil); err != nil {

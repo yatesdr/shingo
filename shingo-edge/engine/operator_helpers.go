@@ -154,24 +154,6 @@ func (e *Engine) changeoverToClaim(toStyleID int64, node *processes.Node, task *
 	return e.positionClaimForTask(task.ToClaimID, node.CoreNodeName)
 }
 
-// loadChangeoverNodeTask loads the changeover station task and node task for a given changeover and node.
-// Pure function - takes db parameter instead of Engine receiver.
-func loadChangeoverNodeTask(db *store.DB, changeoverID int64, node *processes.Node) (*processes.StationTask, *processes.NodeTask, error) {
-	var changeoverTask *processes.StationTask
-	if node.OperatorStationID != nil {
-		task, err := db.GetChangeoverStationTaskByStation(changeoverID, *node.OperatorStationID)
-		if err != nil {
-			return nil, nil, err
-		}
-		changeoverTask = task
-	}
-	nodeTask, err := db.GetChangeoverNodeTaskByNode(changeoverID, node.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return changeoverTask, nodeTask, nil
-}
-
 // persistedClaimID is the claim's stored row id, for the runtime's
 // active_claim_id, or nil for a claim with no row: one synthesized from a Core
 // loader (Loader.SynthClaim, ID 0). A 0 foreign key is never written.

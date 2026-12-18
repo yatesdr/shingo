@@ -52,9 +52,8 @@ func (s *RecoveryService) RecoverCarriedBin(binID int64, actor string) (*orders.
 }
 
 // RecoverCarriedBin is the bins page's Return button: the person's trigger of
-// the chooser the cancel-return watch uses (chooseDeclared). The bin goes where
-// a claim declares it is used from, or stays on the deck and the person is
-// told why; an engineer who wants it at a specific node has the bin move. It
+// the chooser the cancel-return watch uses (chooseHome). The bin goes home, or
+// stays on the deck and the person is told why; an engineer who wants it at a specific node has the bin move. It
 // differs from the watch only in having no cancelled-order precondition and
 // no once-per-episode memo, the person as actor, and the button's audit verb;
 // the return links to the bin's last order when that order is over
@@ -69,7 +68,7 @@ func (e *Engine) RecoverCarriedBin(binID int64, actor string) (*orders.Order, st
 		actor:                   actor,
 		by:                      dispatch.Person(actor),
 		action:                  "carried_bin_recovery_ordered",
-		choose:                  e.chooseDeclared,
+		choose:                  e.chooseHome,
 		recoversTerminalCarrier: true,
 	})
 }
@@ -86,7 +85,7 @@ func (e *Engine) RecoverCarriedBin(binID int64, actor string) (*orders.Order, st
 //	          errand (the zero value) for the cancel-return policy.
 //	action    the recovery_actions verb, which says WHICH policy chose the
 //	          destination.
-//	recovers  the cancelled order this one returns the bin of
+//	recovers  the cancelled or failed order this one returns the bin of
 //	          (orders.recovers_order_id), when the caller already knows it.
 //	recoversTerminalCarrier  link to the carrier the door reads when that
 //	          order is over — the button's case, which is handed only a bin.
@@ -510,9 +509,10 @@ func recoveryEdgeUUID(binID int64, robotID string) string {
 // whose position the bin lands on, or "" when it lands in storage or on a node
 // Core cannot tie to one Edge.
 //
-// The chooser (chooseDeclared) puts the bin where a claim declares the line's
-// bins come from or its empties go: a storage group's slot, which tells nobody,
-// or a loader's position, which asks stationClaiming.
+// The chooser (chooseHome) puts the bin in a storage group's slot, which tells
+// nobody, or on a node outside storage (a loader's position, a core node it
+// was fetched from, a position it was set aside from), which asks
+// stationClaiming.
 func (e *Engine) recoveryStation(dest *nodes.Node) string {
 	if dest == nil || dest.NodeTypeCode == protocol.NodeClassSTOR {
 		return ""

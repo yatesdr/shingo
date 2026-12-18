@@ -297,8 +297,8 @@ func pmPressFlipShapesNothing(t *testing.T, node *processes.Node, role protocol.
 		a, b := claim(flipped), claim(flipped)
 		b.PayloadCode, b.InboundSource = ksrPartB, ksrMktB
 		diffs := edgeengine.DiffStyleClaims([]processes.NodeClaim{*a}, []processes.NodeClaim{*b})
-		diffs = edgeengine.PlanPressPositions(diffs, map[string]string{ksrPartA: "KSR-TYPE-A", ksrPartB: "KSR-TYPE-B"},
-			vacant)
+		diffs = edgeengine.PlanPressPositions(diffs, []protocol.PayloadBinTypeInfo{
+			{PayloadCode: ksrPartA, BinTypeCode: "KSR-TYPE-A"}, {PayloadCode: ksrPartB, BinTypeCode: "KSR-TYPE-B"}}, vacant)
 		diffs = edgeengine.ApplyNodeState(diffs, vacant)
 		// The flip itself is the one field the two plans are let differ by.
 		for i := range diffs {

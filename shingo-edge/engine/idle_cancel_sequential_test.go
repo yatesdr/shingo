@@ -37,8 +37,9 @@ func TestIdleCancel_ASequentialRemovalAtAnIdleLineGoesBackAlone(t *testing.T) {
 	a := h.leg("removal")
 	_, err = h.db.DB.Exec(`UPDATE orders SET staged_at=? WHERE id=?`, twoHours, a)
 	testutil.MustNoErr(t, err, "A parked two hours ago")
-	// The REQUEST that made A is a go; it too was two hours ago.
-	testutil.MustNoErr(t, processes.GoReorder(h.db.DB, h.nodeID, time.Now().Add(-2*time.Hour)), "the REQUEST's go, two hours ago")
+	// The REQUEST that made A is a restart; it too was two hours ago.
+	testutil.MustNoErr(t, processes.RestartKeepers(h.db.DB, h.nodeID, time.Now().Add(-2*time.Hour), domain.KeeperAutoReorder),
+		"the REQUEST's restart, two hours ago")
 	if b := backfills(h); len(b) != 0 {
 		t.Fatalf("A parked, not released: backfills %v, want none", b)
 	}
@@ -50,8 +51,8 @@ func TestIdleCancel_ASequentialRemovalAtAnIdleLineGoesBackAlone(t *testing.T) {
 	}
 	rt, err := h.db.GetProcessNodeRuntime(h.nodeID)
 	testutil.MustNoErr(t, err, "runtime")
-	if rt.ReorderHold != domain.ReorderHoldOff {
-		t.Errorf("the position holds %q, want off", rt.ReorderHold)
+	if rt.AutoReorder.Held != domain.HoldIdle {
+		t.Errorf("the position holds %q, want idle", rt.AutoReorder.Held)
 	}
 	h.eng.recoverSequentialBackfills()
 	if b := backfills(h); len(b) != 0 {

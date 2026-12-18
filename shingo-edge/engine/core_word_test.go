@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,8 +25,13 @@ import (
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/engine/changeover"
+	"shingoedge/messaging"
 	"shingoedge/orders"
+	"shingoedge/release"
+	"shingoedge/store"
 	storeorders "shingoedge/store/orders"
+	"shingoedge/store/processes"
 )
 
 // wordRig is the mirror rig with four more recordings: "touched" in the
@@ -388,10 +394,12 @@ func TestCoreWord_DeliveredFollowOnsRunOnceWhicheverHalfLandsFirst(t *testing.T)
 // TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge: Core ending
 // a live order is announced where it ends the row, the same for a live tell
 // and a reconcile: a cancel toasts the station with Core's reason and holds the
-// position's reorder (off when Core gave up waiting), a failure holds it
-// paused, both complete the order and take its release intent. The dedicated
-// envelope that follows adds nothing. A swap's partner, cancelled after its
-// sibling, is held but not toasted again.
+// position's auto-reorder for a retry (idle when Core gave up waiting), a
+// failure holds it for a retry, both complete the order and take its release
+// intent. The dedicated envelope that follows adds nothing. A swap's partner,
+// cancelled after its sibling, is not toasted again, and its unwind (Core's
+// word: peer_terminal) does not end the retry its dead sibling wrote. A leg
+// Core's changeover act sent home holds nothing when it later ends.
 func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T) {
 	t.Parallel()
 	const fleet = "fleet order stopped: RDS error 60009"
@@ -403,7 +411,7 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 		wantStatus protocol.Status
 		wantEvents []string
 		wantToasts []string
-		wantHold   domain.ReorderHold
+		wantHold   domain.KeeperHold
 		wantDetail string
 	}{
 		{
@@ -417,7 +425,7 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 			wantStatus: protocol.StatusCancelled,
 			wantEvents: []string{"status in_transit->cancelled", "completed", "cancelled by Core"},
 			wantToasts: []string{fleet},
-			wantHold:   domain.ReorderHoldPaused,
+			wantHold:   domain.HoldRetry,
 			wantDetail: fleet,
 		},
 		{
@@ -432,7 +440,7 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 			wantStatus: protocol.StatusCancelled,
 			wantEvents: []string{"status in_transit->cancelled", "completed", "cancelled by Core"},
 			wantToasts: []string{fleet},
-			wantHold:   domain.ReorderHoldPaused,
+			wantHold:   domain.HoldRetry,
 			wantDetail: fleet,
 		},
 		{
@@ -446,7 +454,7 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 			wantStatus: protocol.StatusCancelled,
 			wantEvents: []string{"status in_transit->cancelled", "completed", "cancelled by Core"},
 			wantToasts: []string{abandoned},
-			wantHold:   domain.ReorderHoldOff,
+			wantHold:   domain.HoldIdle,
 			wantDetail: abandoned,
 		},
 		{
@@ -459,7 +467,7 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 			},
 			wantStatus: protocol.StatusFailed,
 			wantEvents: []string{"status in_transit->failed", "completed", "failed"},
-			wantHold:   domain.ReorderHoldPaused,
+			wantHold:   domain.HoldRetry,
 			wantDetail: fleet,
 		},
 		{
@@ -476,7 +484,7 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 			},
 			wantStatus: protocol.StatusFailed,
 			wantEvents: []string{"status in_transit->failed", "completed", "failed no_bin"},
-			wantHold:   domain.ReorderHoldPaused,
+			wantHold:   domain.HoldRetry,
 			wantDetail: "complex order 9 has no source pickup",
 		},
 	} {
@@ -527,13 +535,47 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 		r.update(protocol.OrderUpdate{OrderUUID: "partner-leg", Status: string(protocol.StatusCancelled), Version: 4, Detail: cascade})
 		r.expect("the partner", "status in_transit->cancelled", "completed")
 
+		r.h.HandleOrderCancelled(wire, &protocol.OrderCancelled{OrderUUID: "dead-leg", Reason: fleet})
+		r.h.HandleOrderCancelled(wire, &protocol.OrderCancelled{OrderUUID: "partner-leg", Reason: cascade,
+			Code: protocol.TermPeerTerminal})
+
 		if !slices.Equal(r.toasts, []string{fleet}) {
 			t.Errorf("toasts %q, want the dead leg's one", r.toasts)
 		}
-		if got := r.hold(); got != domain.ReorderHoldPaused {
-			t.Errorf("the position holds %q, want paused", got)
+		if got := r.hold(); got != domain.HoldRetry {
+			t.Errorf("the position holds %q, want the dead leg's retry", got)
 		}
 	})
+
+	// A leg Core's changeover act sent home serves its position no longer:
+	// its later end, a person's cancel on Core or a failure, holds nothing.
+	for _, end := range []struct {
+		name string
+		do   func(r *wordRig)
+	}{
+		{"a person's cancel", func(r *wordRig) {
+			r.update(protocol.OrderUpdate{OrderUUID: "home-leg", Status: string(protocol.StatusCancelled), Version: 5,
+				Detail: "cancelled on Core's orders page"})
+			r.h.HandleOrderCancelled(wire, &protocol.OrderCancelled{OrderUUID: "home-leg",
+				Reason: "cancelled on Core's orders page", Code: protocol.TermOperatorCancelled, ByPerson: true})
+		}},
+		{"a failure", func(r *wordRig) {
+			r.update(protocol.OrderUpdate{OrderUUID: "home-leg", Status: string(protocol.StatusFailed), Version: 5,
+				ErrorCode: string(protocol.TermGraceTimeout), Detail: fleet})
+		}},
+	} {
+		t.Run("a leg sent home, then "+end.name, func(t *testing.T) {
+			t.Parallel()
+			r := newWordRig(t)
+			r.leg("home-leg", protocol.StatusDispatched)
+			r.live("home-leg", protocol.StatusInTransit, 4)
+			testutil.MustNoErr(t, r.db.MarkOrderSentHome("home-leg"), "Core's act sends the leg home")
+			end.do(r)
+			if got := r.hold(); got != domain.HoldNone {
+				t.Errorf("after the sent-home leg's end the position holds %q, want nothing", got)
+			}
+		})
+	}
 }
 
 // TestCoreWord_AnOperatorsCancelCoreStillHoldsLiveIsSentAgain: the operator's
@@ -598,7 +640,7 @@ func TestCoreWord_AnOperatorsCancelCoreStillHoldsLiveIsSentAgain(t *testing.T) {
 	if len(r.toasts) != 0 {
 		t.Errorf("toasts %q on the operator's own cancel, want none", r.toasts)
 	}
-	if got := r.hold(); got != domain.ReorderHoldNone {
+	if got := r.hold(); got != domain.HoldNone {
 		t.Errorf("the position holds %q, want none: the door holds nothing for a cancel no person asked", got)
 	}
 	expectRows(t, "history", r.history(id), []string{
@@ -690,6 +732,66 @@ func TestCoreWord_ARobotSwapMovesTheRobotOnly(t *testing.T) {
 	expectRows(t, "history", r.history(id), []string{"dispatched->in_transit: core: in_transit (version 3)"})
 }
 
+// TestCoreWord_TheWordWritesNoneOfTheLegsPlan: Core's versioned word writes
+// its status, robot, ETA, wait, fault clock and version in one statement
+// (store/orders ApplyCoreWord), and none of the columns the leg's plan was
+// stored in at its creation: its steps, its release facts, its
+// delivery_node, whether it confirms itself, its source, and its
+// departure stamps. A word moves a complex leg through every status it
+// carries and the plan reads as it was written.
+func TestCoreWord_TheWordWritesNoneOfTheLegsPlan(t *testing.T) {
+	t.Parallel()
+	r := newWordRig(t)
+	const uuid = "plan-leg"
+	steps := []protocol.ComplexOrderStep{
+		{Action: protocol.ActionPickup, Node: "SRC"},
+		{Action: protocol.ActionDropoff, Node: "TEST-NODE"},
+		{Action: protocol.ActionWait, Node: "TEST-NODE"},
+		{Action: protocol.ActionPickup, Node: "TEST-NODE"},
+		{Action: protocol.ActionDropoff, Node: "DEST"},
+	}
+	id, err := r.db.CreateOrder(uuid, orders.TypeComplex, &r.nodeID, false, 1, "TEST-NODE", "", "SRC",
+		protocol.Height{}, true, "PART-M", "", "")
+	testutil.MustNoErr(t, err, "create the leg")
+	facts, err := release.FactsFromSteps(steps, "TEST-NODE").Encode()
+	testutil.MustNoErr(t, err, "facts")
+	raw, err := json.Marshal(steps)
+	testutil.MustNoErr(t, err, "steps")
+	testutil.MustNoErr(t, r.db.UpdateOrderStepsAndFacts(id, string(raw), facts), "store the plan")
+	testutil.MustNoErr(t, r.db.UpdateOrderStatus(id, string(protocol.StatusDispatched)), "dispatched")
+
+	plan := func() string {
+		t.Helper()
+		var stepsJSON, factsJSON, delivery, source string
+		var auto bool
+		var departed, left *string
+		testutil.MustNoErr(t, r.db.DB.QueryRow(`SELECT steps_json, release_facts, delivery_node, source_node,
+			auto_confirm, departed_at, cell_left_at FROM orders WHERE id = ?`, id).Scan(
+			&stepsJSON, &factsJSON, &delivery, &source, &auto, &departed, &left), "read the plan columns")
+		return fmt.Sprintf("steps=%s facts=%s delivery=%q source=%q auto=%v departed=%s left=%s",
+			stepsJSON, factsJSON, delivery, source, auto, textOf(departed), textOf(left))
+	}
+	written := plan()
+	if !strings.Contains(written, `delivery="TEST-NODE"`) || !strings.Contains(written, "auto=true") {
+		t.Fatalf("fixture: the plan reads %s", written)
+	}
+	for _, w := range []protocol.OrderUpdate{
+		{Status: string(protocol.StatusInTransit), Version: 3, RobotID: "AMB-1", ETA: "12:05"},
+		{Status: string(protocol.StatusStaged), Version: 4, QueueReason: "at its wait", QueueCode: "wait"},
+		{Status: string(protocol.StatusInTransit), Version: 5, RobotID: "AMB-2"},
+		{Status: string(protocol.StatusInTransit), Version: 4, RobotID: "AMB-9"},
+	} {
+		w.OrderUUID = uuid
+		r.update(w)
+		if got := plan(); got != written {
+			t.Errorf("after %s at version %d the plan reads\n  %s\nwant it as written\n  %s", w.Status, w.Version, got, written)
+		}
+	}
+	if o := r.at("the last word", id, protocol.StatusInTransit, 5); o.RobotID != "AMB-2" {
+		t.Errorf("the words did not land: robot %q, want AMB-2", o.RobotID)
+	}
+}
+
 // TestCoreWord_WithAVersionTheDedicatedEnvelopesWriteNoStatus: on a row whose
 // status is Core's versioned word, the ack, order.staged, order.error,
 // order.cancelled and order.skipped write no status and fire nothing (the
@@ -731,7 +833,7 @@ func TestCoreWord_WithAVersionTheDedicatedEnvelopesWriteNoStatus(t *testing.T) {
 			if len(r.toasts) != 0 {
 				t.Errorf("toasts %q, want none", r.toasts)
 			}
-			if got := r.hold(); got != domain.ReorderHoldNone {
+			if got := r.hold(); got != domain.HoldNone {
 				t.Errorf("the position holds %q, want none", got)
 			}
 			expectRows(t, "history", r.history(id), []string{
@@ -937,29 +1039,48 @@ func (r *wordRig) askCancelByHand(id int64, by, env string) {
 // TestCoreWord_TheStationsOwnCancelIsNotCoresToast: Core's word that cancels a
 // row carrying the cancel this station asked (unanswered) is the station's
 // cancel ended, not Core's: no "Core cancelled" toast, and the hold is the
-// asker's (orders coreEnded). A person's (the Orders page) pauses the position
-// there; the Edge's own doors hold nothing. The completion event names who
-// asked, for the keep-staged kick. A cancel Core refused, then cancelled on its
-// own, is Core's again; and a row with no cancel asked is today's.
+// asker's (orders coreEnded): a person's (the Orders page) as a person's, the
+// Edge's own doors none. The completion event names who asked, for the
+// keep-staged kick. A cancel Core refused, then cancelled on its own, is
+// Core's again, and a row with no cancel asked is Core's retry. Core's notice
+// (order.cancelled) says who: a station's cancel moves nothing; an admin's on
+// Core moves the retry to a person's hold; a swap partner's cancel and a
+// recovery's own end it.
 func TestCoreWord_TheStationsOwnCancelIsNotCoresToast(t *testing.T) {
 	t.Parallel()
+	station := protocol.OrderCancelled{Code: protocol.TermOperatorCancelled, ByPerson: true}
 	for _, tc := range []struct {
 		name, by   string
+		detail     string // Core's sentence; "" is "fleet stop"
 		refused    bool
 		asked      bool
+		notice     protocol.OrderCancelled // Core's order.cancelled after the tell
 		wantToasts int
-		wantHold   domain.ReorderHold
-		wantNote   string
+		wantHold   domain.KeeperHold
+		wantWho    string
+		wantWhy    string
 		wantBy     string
 	}{
-		{name: "a person's cancel", asked: true, by: domain.CancelByPerson, wantHold: domain.ReorderHoldPaused,
-			wantNote: "a person cancelled order %d", wantBy: domain.CancelByPerson},
-		{name: "a deciding flow's cancel", asked: true, by: domain.CancelByDecided, wantBy: domain.CancelByDecided},
-		{name: "another door's cancel", asked: true},
+		{name: "a person's cancel", asked: true, by: domain.CancelByPerson, notice: station, wantHold: domain.HoldPerson,
+			wantWho: "a person", wantWhy: "cancelled order %d", wantBy: domain.CancelByPerson},
+		{name: "a deciding flow's cancel", asked: true, by: domain.CancelByDecided, notice: station, wantBy: domain.CancelByDecided},
+		{name: "another door's cancel", asked: true, notice: station},
 		{name: "a cancel Core refused, then Core's own", asked: true, refused: true, wantToasts: 1,
-			wantHold: domain.ReorderHoldPaused, wantNote: "Core cancelled order %d (fleet stop)"},
-		{name: "no cancel asked", wantToasts: 1, wantHold: domain.ReorderHoldPaused,
-			wantNote: "Core cancelled order %d (fleet stop)"},
+			wantHold: domain.HoldRetry, wantWho: domain.KeeperByCore, wantWhy: "Core cancelled order %d (fleet stop)"},
+		{name: "no cancel asked", wantToasts: 1, wantHold: domain.HoldRetry, wantWho: domain.KeeperByCore,
+			wantWhy: "Core cancelled order %d (fleet stop)"},
+		// An admin's cancel on Core's orders page is told in Core's words for
+		// it ("cancelled by " and the actor), and Core's notice says a person
+		// cancelled it: a person's hold, as one at the station, why in Core's
+		// words.
+		{name: "no cancel asked, an admin's on Core", detail: "cancelled by admin-1", notice: station, wantToasts: 1,
+			wantHold: domain.HoldPerson, wantWho: "a person", wantWhy: "cancelled order %d (cancelled by admin-1)"},
+		{name: "no cancel asked, a swap partner's", notice: protocol.OrderCancelled{Code: protocol.TermPeerTerminal},
+			wantToasts: 1},
+		{name: "no cancel asked, a recovery's own", notice: protocol.OrderCancelled{Code: protocol.TermOperatorCancelled},
+			wantToasts: 1},
+		{name: "no cancel asked, a changeover's act", notice: protocol.OrderCancelled{Code: protocol.TermNotNeeded},
+			wantToasts: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -980,8 +1101,15 @@ func TestCoreWord_TheStationsOwnCancelIsNotCoresToast(t *testing.T) {
 				testutil.MustNoErr(t, err, "refuse the cancel")
 			}
 
+			detail := tc.detail
+			if detail == "" {
+				detail = "fleet stop"
+			}
 			r.update(protocol.OrderUpdate{OrderUUID: "asked-leg", Status: string(protocol.StatusCancelled), Version: 3,
-				Detail: "fleet stop"})
+				Detail: detail})
+			notice := tc.notice
+			notice.OrderUUID, notice.Reason = "asked-leg", detail
+			r.h.HandleOrderCancelled(wire, &notice)
 
 			o := r.at("Core's cancelled", id, protocol.StatusCancelled, 3)
 			if o.CancelIntent != "" {
@@ -992,17 +1120,53 @@ func TestCoreWord_TheStationsOwnCancelIsNotCoresToast(t *testing.T) {
 			}
 			rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
 			testutil.MustNoErr(t, err, "the runtime row")
-			note := ""
-			if tc.wantNote != "" {
-				note = fmt.Sprintf(tc.wantNote, id)
+			why := ""
+			if tc.wantWhy != "" {
+				why = fmt.Sprintf(tc.wantWhy, id)
 			}
-			if rt.ReorderHold != tc.wantHold || rt.ReorderHoldNote != note {
-				t.Errorf("the position holds %q %q, want %q %q", rt.ReorderHold, rt.ReorderHoldNote, tc.wantHold, note)
+			if k := rt.AutoReorder; k.Held != tc.wantHold || k.By != tc.wantWho || k.Why != why {
+				t.Errorf("the position holds %q by %q (%q), want %q by %q (%q)", k.Held, k.By, k.Why, tc.wantHold,
+					tc.wantWho, why)
 			}
 			if !slices.Equal(by, []string{tc.wantBy}) {
 				t.Errorf("the completion named who asked %q, want [%q]", by, tc.wantBy)
 			}
 		})
+	}
+}
+
+// TestCoreWord_APartnersCancelLeavesAPersonsHold: a person cancels one leg of
+// a swap and Core cancels its partner as its own. The person's hold ranks
+// above the partner's retry, which does not land, and Core's notice for the
+// partner (peer_terminal) holds nothing: the position keeps the person's hold,
+// its who, why and stamp.
+func TestCoreWord_APartnersCancelLeavesAPersonsHold(t *testing.T) {
+	t.Parallel()
+	r := newWordRig(t)
+	asked := r.leg("asked-leg", protocol.StatusInTransit)
+	r.live("asked-leg", protocol.StatusInTransit, 2)
+	r.leg("partner-leg", protocol.StatusInTransit)
+	r.live("partner-leg", protocol.StatusInTransit, 2)
+	r.askCancelByHand(asked, domain.CancelByPerson, "env-1")
+
+	r.update(protocol.OrderUpdate{OrderUUID: "asked-leg", Status: string(protocol.StatusCancelled), Version: 3,
+		Detail: "cancelled by the station"})
+	rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
+	testutil.MustNoErr(t, err, "the runtime row")
+	want := rt.AutoReorder
+	if want.Held != domain.HoldPerson || want.Why != fmt.Sprintf("cancelled order %d", asked) {
+		t.Fatalf("after the person's cancel the position holds %+v, want a person's for order %d", want, asked)
+	}
+
+	const why = "coordinated swap evac cancelled; cancelling supply so it cannot drop onto an un-cleared line"
+	r.update(protocol.OrderUpdate{OrderUUID: "partner-leg", Status: string(protocol.StatusCancelled), Version: 3,
+		Detail: why})
+	r.h.HandleOrderCancelled(wire, &protocol.OrderCancelled{OrderUUID: "partner-leg", Reason: why,
+		Code: protocol.TermPeerTerminal})
+	rt, err = r.db.GetProcessNodeRuntime(r.nodeID)
+	testutil.MustNoErr(t, err, "the runtime row")
+	if got := rt.AutoReorder; got.Held != want.Held || got.By != want.By || got.Why != want.Why || !got.At.Equal(want.At) {
+		t.Errorf("after the partner's cancel the position holds %+v, want the person's %+v", got, want)
 	}
 }
 
@@ -1033,8 +1197,8 @@ func TestCoreWord_ANotFoundToTheCancelEndsTheRow(t *testing.T) {
 	}
 	rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
 	testutil.MustNoErr(t, err, "the runtime row")
-	if rt.ReorderHold != domain.ReorderHoldPaused || rt.ReorderHoldNote != fmt.Sprintf("a person cancelled order %d", id) {
-		t.Errorf("the position holds %q %q, want the person's pause", rt.ReorderHold, rt.ReorderHoldNote)
+	if k := rt.AutoReorder; k.Held != domain.HoldPerson || k.Why != fmt.Sprintf("cancelled order %d", id) {
+		t.Errorf("the position holds %+v, want the person's hold", k)
 	}
 }
 
@@ -1090,8 +1254,9 @@ func TestCoreWord_ARefusalWritesOnlyTheSentence(t *testing.T) {
 			}
 			rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
 			testutil.MustNoErr(t, err, "the runtime row")
-			if rt.ReorderHold != "" {
-				t.Errorf("the position holds %q after a refused cancel, want nothing: no pause names a cancel that did not happen", rt.ReorderHold)
+			if rt.AutoReorder.Held != "" {
+				t.Errorf("the position holds %q after a refused cancel, want nothing: no hold names a cancel that did not happen",
+					rt.AutoReorder.Held)
 			}
 		})
 	}
@@ -1167,5 +1332,260 @@ func TestCoreWord_AReconcileSendsAnUnansweredCancelAgain(t *testing.T) {
 				t.Errorf("the cancel after the copy is %+v, want its envelope the copy's %s and its clock the tap's", in, envs[0].ID)
 			}
 		})
+	}
+}
+
+// planRig is a 2-Robot Swap cell (seedSwapClaim: PRESS, its stagings
+// IN-STAGING and OUT-STAGING, its source MARKET-EMPTIES) under Core's word,
+// with the engine's reading of a new plan wired as wireEventHandlers wires it,
+// and the delivered check on the bus as wiring.go subscribes it.
+type planRig struct {
+	t      *testing.T
+	db     *store.DB
+	eng    *Engine
+	h      *messaging.EdgeHandler
+	nodeID int64
+	node   *processes.Node
+	claim  *processes.NodeClaim
+	alarms *[]DeliveredNotBoundEvent
+}
+
+func newPlanRig(t *testing.T) *planRig {
+	t.Helper()
+	db := testEngineDB(t)
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobot)
+	eng := testEngine(t, db)
+	eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
+	eng.orderMgr.PlanRowOf = eng.planRowOf
+	eng.Events.SubscribeTypes(func(evt Event) {
+		if p, ok := evt.Payload.(OrderDeliveredEvent); ok {
+			eng.handleNodeOrderDelivered(p)
+		}
+	}, EventOrderDelivered)
+	seedGuardRuntime(t, db, nodeID, claim)
+	return &planRig{t: t, db: db, eng: eng, h: newEdgeHandlerFor(eng), nodeID: nodeID, node: node, claim: claim,
+		alarms: captureDeliveredNotBound(eng)}
+}
+
+// supply makes the cell's supply leg with steps through the order's create,
+// as a swap makes it (its delivery node its last set-down, a receipt asked
+// for), puts it in the cell's slot and staged at its station wait under
+// Core's word at version 1.
+func (r *planRig) supply(uuid string, steps []protocol.ComplexOrderStep) *storeorders.Order {
+	r.t.Helper()
+	o, err := r.eng.orderMgr.CreateComplexOrderPaired(&r.nodeID, 1, finalDropoff(steps), r.claim.CoreNodeName,
+		steps, false, "WIDGET-A", "", uuid, orders.NoDemand())
+	testutil.MustNoErr(r.t, err, "create the supply")
+	testutil.MustNoErr(r.t, r.db.UpdateProcessNodeRuntimeOrders(r.nodeID, &o.ID, nil), "the cell's slot")
+	r.h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusStaged), Version: 1})
+	return r.row(o.ID)
+}
+
+func (r *planRig) row(id int64) *storeorders.Order {
+	r.t.Helper()
+	o, err := r.db.GetOrder(id)
+	testutil.MustNoErr(r.t, err, "read the order")
+	return o
+}
+
+// requestRefusal is REQUEST's refusal at the cell (guardLineRequest), nil
+// when it admits.
+func (r *planRig) requestRefusal() error {
+	r.t.Helper()
+	rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
+	testutil.MustNoErr(r.t, err, "runtime")
+	_, gerr := r.eng.guardLineRequest(r.node, rt, r.claim)
+	return gerr
+}
+
+// TestCoreWord_NewStepsRedirectASupplyHome: Core redirects a staged supply
+// home (its plan-change door) and tells the station the new steps on the
+// order update. The station's one write for that word stores the steps and
+// what it derives from them: the release facts, the delivery node (home), no
+// receipt (the plan leaves no bin on the line), and departed when the steps
+// still to run set no bin on the cell and lift none from it. From then nothing
+// reads a bin coming to the line, the delivered check is silent at home, and
+// the order confirms itself. Two rests, the two a station's wait can have:
+//   - the bin rides on the robot (a held inbound): take it home. Departed at
+//     once, so the line reads free to REQUEST and the level sweep at the word;
+//   - the bin is set down at staging: lift it there and take it home. Not
+//     departed until the lift at staging is proved (BinPickedUp), which the
+//     departure proof reads off the new steps; then free.
+func TestCoreWord_NewStepsRedirectASupplyHome(t *testing.T) {
+	t.Parallel()
+	const home = "MARKET-EMPTIES"
+	for _, tc := range []struct {
+		name     string
+		steps    func(claim *processes.NodeClaim) []protocol.ComplexOrderStep
+		done     int
+		departed bool
+	}{
+		{
+			name: "carried: take it home",
+			steps: func(claim *processes.NodeClaim) []protocol.ComplexOrderStep {
+				a := changeover.NodeAction{CoreNodeName: claim.CoreNodeName, SupplyOrder: &changeover.OrderSpec{
+					Retrieve: &changeover.RetrieveOrderSpec{SourceNode: home, DeliveryNode: claim.CoreNodeName,
+						PayloadCode: claim.PayloadCode}}}
+				holdInbound(&a, claim.InboundStaging)
+				return a.SupplyOrder.Complex.Steps
+			},
+			done:     1,
+			departed: true,
+		},
+		{
+			name: "set down at staging: lift it and take it home",
+			steps: func(claim *processes.NodeClaim) []protocol.ComplexOrderStep {
+				supply, _ := BuildTwoRobotSwapSteps(claim)
+				return supply
+			},
+			done: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newPlanRig(t)
+			const uuid = "redirected-supply"
+			old := tc.steps(r.claim)
+			if wait := old[tc.done]; wait.Action != protocol.ActionWait || wait.Node != r.claim.InboundStaging {
+				t.Fatalf("fixture drift: step %d of %v is not the station wait at %s", tc.done, old, r.claim.InboundStaging)
+			}
+			o := r.supply(uuid, old)
+
+			// Before the word: the supply is bringing a bin to the line.
+			if o.DeliveryNode != r.claim.CoreNodeName || o.AutoConfirm || o.Departed {
+				t.Fatalf("fixture drift: the supply reads delivery %q auto_confirm %v departed %v, want %s, false, false",
+					o.DeliveryNode, o.AutoConfirm, o.Departed, r.claim.CoreNodeName)
+			}
+			if r.requestRefusal() == nil {
+				t.Fatal("fixture drift: REQUEST admits while the supply is staged with a bin for the line")
+			}
+			if !r.eng.deliveredAtNode(o, r.node, OrderDeliveredEvent{}) {
+				t.Fatal("fixture drift: the old plan's bin comes to rest on the line")
+			}
+
+			// Core's plan-change door: the steps done stay, the rest takes the
+			// bin home.
+			plan := slices.Clone(old[:tc.done+1])
+			if old[tc.done-1].Action == protocol.ActionDropoff {
+				plan = append(plan, protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: r.claim.InboundStaging})
+			}
+			plan = append(plan, protocol.ComplexOrderStep{Action: protocol.ActionDropoff, Node: home})
+			r.h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusStaged),
+				Version: 2, Steps: &protocol.OrderSteps{Steps: plan, Done: tc.done}})
+
+			o = r.row(o.ID)
+			raw, err := json.Marshal(plan)
+			testutil.MustNoErr(t, err, "encode the plan")
+			got, err := r.db.GetOrderStepsJSON(o.ID)
+			testutil.MustNoErr(t, err, "the stored steps")
+			if got != string(raw) {
+				t.Errorf("steps_json = %s, want the plan Core sent %s", got, raw)
+			}
+			facts, err := release.DecodeFacts(o.ReleaseFacts)
+			testutil.MustNoErr(t, err, "decode the release facts")
+			if !slices.Equal(facts.Places, []string{home}) || facts.Role != release.RoleNeither {
+				t.Errorf("release facts place at %v as %q, want at %s only, neither at the line", facts.Places, facts.Role, home)
+			}
+			if o.DeliveryNode != home {
+				t.Errorf("delivery_node = %q, want home %s", o.DeliveryNode, home)
+			}
+			if !o.AutoConfirm {
+				t.Error("auto_confirm is off: the line would be asked to CONFIRM a bin that went home")
+			}
+			if o.Departed != tc.departed {
+				t.Errorf("departed = %v, want %v", o.Departed, tc.departed)
+			}
+			if o.Status != protocol.StatusStaged || o.CoreVersion != 2 {
+				t.Errorf("the row reads %s at version %d, want staged at 2", o.Status, o.CoreVersion)
+			}
+			placing, err := r.db.LiveOrderPlacing(r.claim.CoreNodeName)
+			testutil.MustNoErr(t, err, "placing at the line")
+			if placing[r.claim.CoreNodeName] != storeorders.PlacingNone {
+				t.Errorf("a bin still reads coming to the line (%v)", placing[r.claim.CoreNodeName])
+			}
+
+			if !tc.departed {
+				assertGuards(t, r.eng, r.db, r.nodeID, r.node, r.claim, false,
+					"the robot has still to lift its bin at staging, a node of the cell")
+				r.eng.HandleBinPickedUp(uuid, 0, r.claim.InboundStaging)
+				if !r.row(o.ID).Departed {
+					t.Fatal("the lift at staging did not depart the redirected supply: the departure proof did not read the new steps")
+				}
+			}
+			assertGuards(t, r.eng, r.db, r.nodeID, r.node, r.claim, true,
+				"the redirected supply has departed: the line has nothing coming")
+			if err := r.requestRefusal(); err != nil {
+				t.Errorf("REQUEST refuses after the redirect: %v", err)
+			}
+
+			// Delivered at home: no word at the line, and nobody signs for it.
+			bin := int64(51)
+			r.h.HandleOrderDelivered(wire, &protocol.OrderDelivered{OrderUUID: uuid, BinID: &bin,
+				DeliveredAt: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)})
+			r.h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusDelivered), Version: 3})
+			if len(*r.alarms) != 0 {
+				t.Errorf("the delivery home raised %d delivered-not-bound alarms at the line: %+v", len(*r.alarms), *r.alarms)
+			}
+			if got := r.row(o.ID).Status; got != protocol.StatusConfirmed {
+				t.Errorf("the order reads %s after its delivery home, want confirmed by itself", got)
+			}
+		})
+	}
+}
+
+// TestCoreWord_AWordWithoutStepsLeavesThePlan: every word that carries no
+// steps (every word an older Core sends, and every word of a Core that did not
+// change the plan) leaves the plan and what the row derives from it as the
+// order's create wrote them: steps, release facts, delivery node, receipt and
+// departure. So does a word carrying steps that is not newer, and one for an
+// order that is not complex.
+func TestCoreWord_AWordWithoutStepsLeavesThePlan(t *testing.T) {
+	t.Parallel()
+	r := newPlanRig(t)
+	supply, _ := BuildTwoRobotSwapSteps(r.claim)
+	o, err := r.eng.orderMgr.CreateComplexOrderPaired(&r.nodeID, 1, finalDropoff(supply), r.claim.CoreNodeName,
+		supply, false, "WIDGET-A", "", "plain-word", orders.NoDemand())
+	testutil.MustNoErr(t, err, "create the supply")
+	created := r.row(o.ID)
+	createdSteps, err := r.db.GetOrderStepsJSON(o.ID)
+	testutil.MustNoErr(t, err, "the created steps")
+	home := []protocol.ComplexOrderStep{{Action: protocol.ActionDropoff, Node: "MARKET-EMPTIES"}}
+
+	same := func(step string) {
+		t.Helper()
+		now := r.row(o.ID)
+		steps, err := r.db.GetOrderStepsJSON(o.ID)
+		testutil.MustNoErr(t, err, "the steps")
+		if steps != createdSteps || now.ReleaseFacts != created.ReleaseFacts || now.DeliveryNode != created.DeliveryNode ||
+			now.AutoConfirm != created.AutoConfirm || now.Departed != created.Departed {
+			t.Errorf("%s: the plan moved: steps %s facts %s delivery %q auto %v departed %v; created %s %s %q %v %v",
+				step, steps, now.ReleaseFacts, now.DeliveryNode, now.AutoConfirm, now.Departed,
+				createdSteps, created.ReleaseFacts, created.DeliveryNode, created.AutoConfirm, created.Departed)
+		}
+	}
+	r.h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: "plain-word", Status: string(protocol.StatusStaged), Version: 1})
+	same("a newer word with no steps")
+	r.h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: "plain-word", Status: string(protocol.StatusInTransit), Version: 2})
+	same("a newer word with no steps that moves the status")
+	r.h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: "plain-word", Status: string(protocol.StatusInTransit),
+		Version: 2, Steps: &protocol.OrderSteps{Steps: home}})
+	same("a word with steps at a version already applied")
+	if got := r.row(o.ID); got.Status != protocol.StatusInTransit || got.CoreVersion != 2 {
+		t.Errorf("the row reads %s at %d, want in_transit at 2", got.Status, got.CoreVersion)
+	}
+
+	// A plain order keeps its own delivery node whatever steps a word carries.
+	id, err := r.db.CreateOrder("plain-retrieve", orders.TypeRetrieve, &r.nodeID, false, 1, r.claim.CoreNodeName, "",
+		"MARKET-EMPTIES", protocol.Height{}, false, "WIDGET-A", "", "")
+	testutil.MustNoErr(t, err, "create the retrieve")
+	r.h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: "plain-retrieve", Status: string(protocol.StatusInTransit),
+		Version: 1, Steps: &protocol.OrderSteps{Steps: home}})
+	plain := r.row(id)
+	steps, err := r.db.GetOrderStepsJSON(id)
+	testutil.MustNoErr(t, err, "the retrieve's steps")
+	if plain.DeliveryNode != r.claim.CoreNodeName || steps != "" || plain.AutoConfirm || plain.Departed ||
+		plain.Status != protocol.StatusInTransit {
+		t.Errorf("a plain retrieve took a plan: delivery %q steps %q auto %v departed %v status %s",
+			plain.DeliveryNode, steps, plain.AutoConfirm, plain.Departed, plain.Status)
 	}
 }

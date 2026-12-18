@@ -127,6 +127,22 @@ eq(r.badge, 'Changing over', 'changing: footer badge');
 eq(r.header, 'Press 4 - Changing over PIA15 → PIA16', 'changing: header line leads with the badge words');
 eq(r.chip, 'PIA15 → PIA16', 'changing: style chip shows from and to');
 
+// ── The footer's count: done is the server's changeover_done ──
+// A released and an unchanged position are done though neither reads
+// switched; a position still ordering is not.
+r = render(Object.assign({}, base, {
+    process: { name: 'Press 4', active_style_id: 7, target_style_id: 9 },
+    current_style: { name: 'PIA15' },
+    target_style: { name: 'PIA16' },
+    active_changeover: { from_style_name: 'PIA15', to_style_name: 'PIA16' },
+    nodes: [
+        { node: { id: 1 }, changeover_task: { state: 'released', situation: 'swap' }, changeover_done: true },
+        { node: { id: 2 }, changeover_task: { state: 'unchanged', situation: 'unchanged' }, changeover_done: true },
+        { node: { id: 3 }, changeover_task: { state: 'staging_requested', situation: 'swap' } },
+    ],
+}));
+eq(r.status, 'PIA15 \u2192 PIA16 [2/3 nodes]', 'changing: the footer counts the positions the server says are done');
+
 // ── No part running: no current style ──
 r = render(Object.assign({}, base, {
     process: { name: 'Press 4' },
@@ -161,6 +177,8 @@ function pills(o) {
 eq(JSON.stringify(pills({ status: 'staged' })), '["Arrived"]', 'a staged leg not released: Arrived');
 eq(JSON.stringify(pills({ status: 'staged', release_sent: true })), '["Released · sent"]',
     'a staged leg released here: Released · sent');
+eq(JSON.stringify(pills({ status: 'staged', release_sent: true, sent_home: true })), '["Going home"]',
+    'a staged leg Core\'s changeover act sends home: Going home, not Arrived nor Released');
 eq(JSON.stringify(pills({ status: 'staged', release_sent: true, release_unsettled: true })),
     '["Released, waiting on the robot system"]',
     'a release Core holds until the robot system says whether it took it: waiting on the robot system');

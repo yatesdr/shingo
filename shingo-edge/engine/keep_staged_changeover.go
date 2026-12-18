@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -76,10 +77,10 @@ func changeoverSpots(outgoing, incoming []processes.NodeClaim, nodes []processes
 // sendsBack is the changeover's decision for one spot, from Core's read with a
 // spare already leaving taken off it (readsLessLeaving): the bin standing there
 // goes back when no incoming claim keeps the spot, or it does not suit the
-// incoming claim (spareIsRight): a full by its part, an empty by whether the
-// incoming part may ride its carrier. The bin is judged by what it is, not by
-// who left it there or when: an empty one style left serves the other when both
-// parts ride its carrier, and at a cancel the empty standing is judged the same
+// incoming claim (spareIsRight): by what it carries and whether the incoming
+// part may ride its carrier. The bin is judged by what it is, not by who left
+// it there or when: an empty one style left serves the other when both parts
+// ride its carrier, and at a cancel the empty standing is judged the same
 // whichever style it came from. Nothing is decided on an unknown read; a start
 // refuses one (unknownSpots).
 func (ch spotChange) sendsBack(read spotRead) bool {
@@ -87,6 +88,18 @@ func (ch spotChange) sendsBack(read spotRead) bool {
 		return false
 	}
 	return ch.keeper == nil || !spareIsRight(ch.keeper, read)
+}
+
+// changes reports whether the changeover changes the spot: kept in one style
+// only, kept for another line, or kept for a line the changeover changes
+// (changing, changingNodeSet). A changeover's asks name such a spot to Core
+// (askNodeSet) and its CANCEL decides it again (cancelledChangeoverSpots); a
+// spot one line keeps for the same part in both styles is its keeper's alone.
+func (ch spotChange) changes(changing []string) bool {
+	if ch.keeper == nil || ch.leaver == nil || ch.keeper.CoreNodeName != ch.leaver.CoreNodeName {
+		return true
+	}
+	return slices.Contains(changing, ch.keeper.CoreNodeName)
 }
 
 // returnTo is where an unwanted spare goes: back to whatever supplied it, the
@@ -113,9 +126,10 @@ func spotReturns(changes []spotChange, reads map[string]spotRead) []spotChange {
 
 // readsLessLeaving takes a spare that already has a live return off its spot's
 // read (lessLeaving), from the live rows the decision point has read, leaving
-// out the orders it has just aborted. A return is a plain move off the spot to
-// anywhere but a line that keeps or kept it.
-func readsLessLeaving(reads map[string]spotRead, live []domain.Order, changes []spotChange, aborted map[int64]bool) map[string]spotRead {
+// out the orders ended, which take nothing off it: START's SEND BACK cancels,
+// or the returns cancelSpotReturns reads as ended by a CANCEL's act. A return
+// is a plain move off the spot to anywhere but a line that keeps or kept it.
+func readsLessLeaving(reads map[string]spotRead, live []domain.Order, changes []spotChange, ended map[int64]bool) map[string]spotRead {
 	out := make(map[string]spotRead, len(reads))
 	for spot, r := range reads {
 		out[spot] = r
@@ -130,7 +144,7 @@ func readsLessLeaving(reads map[string]spotRead, live []domain.Order, changes []
 		leaving := 0
 		for i := range live {
 			o := &live[i]
-			if aborted[o.ID] || ordermgr.IsTerminal(o.Status) {
+			if ended[o.ID] || ordermgr.IsTerminal(o.Status) {
 				continue
 			}
 			if o.OrderType == protocol.OrderTypeMove && o.SourceNode == ch.spot && !lines[o.DeliveryNode] {
@@ -176,21 +190,6 @@ func unknownSpots(changes []spotChange, reads map[string]spotRead) []string {
 		}
 	}
 	return out
-}
-
-// rearmKeptLines is a START re-arming the keeper on every line the incoming
-// style keeps a spot for, after the start's aborts: pressing START is a person
-// saying go, as REQUEST and the board's RESUME are (rearmKeepStaged). Without
-// it, a start that aborted a queued keeper refill leaves the keeper paused: the
-// legs are written in the abort's own second, and spotPause re-arms only on an
-// order strictly newer than the abort.
-// PIN: TestKeepStagedOneOwner_AStartThatAbortsARefillLeavesTheKeeperArmed
-func (e *Engine) rearmKeptLines(claims []processes.NodeClaim, nodes []processes.Node) {
-	for i := range claims {
-		if node := findNodeByCoreName(nodes, claims[i].CoreNodeName); node != nil {
-			e.rearmKeepStaged(node, &claims[i])
-		}
-	}
 }
 
 // errUnknownSpots is the refusal a changeover's start and preview give when Core
@@ -268,23 +267,6 @@ func spotLines(changes []spotChange) []string {
 	return out
 }
 
-// keepStagedSpotNames is every keep-staged spot either style names: the nodes
-// the changeover start gate covers and the cancel aborts toward.
-func keepStagedSpotNames(claimSets ...[]processes.NodeClaim) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, claims := range claimSets {
-		for i := range claims {
-			if spot := spotNode(&claims[i]); spot != "" && !seen[spot] {
-				seen[spot] = true
-				out = append(out, spot)
-			}
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 // readSpots reads every spot from the bins table. A spot the table cannot
 // answer for, or Core does not have, reads unknown.
 func (e *Engine) readSpots(changes []spotChange) map[string]spotRead {
@@ -345,73 +327,131 @@ func (e *Engine) applyChangeoverSpots(returns []spotChange, reads map[string]spo
 	}
 }
 
-// cancelledChangeoverSpots is changeoverSpots for a changeover being cancelled:
-// the incoming style's claims are the ones leaving, the outgoing style's the
-// ones keeping.
-func (e *Engine) cancelledChangeoverSpots(processID int64, co *processes.Changeover) []spotChange {
-	var staying, leaving []processes.NodeClaim
-	if co.FromStyleID != nil {
-		claims, err := e.db.ListStyleNodeClaims(*co.FromStyleID)
-		if err != nil {
-			e.logFn("keep-staged: changeover %d cancel: read the outgoing style's claims: %v — spots left as they are", co.ID, err)
-			return nil
+// cancelledChangeoverSpots is changeoverSpots for a changeover being cancelled,
+// the spots it changes alone (spotChange.changes), the ones its CANCEL's act
+// names (changeoverAskOfOpen): the incoming style's claims are the ones
+// leaving, the outgoing style's the ones keeping.
+// PIN: TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpotToItsReturn
+func (e *Engine) cancelledChangeoverSpots(co *processes.Changeover) []spotChange {
+	in, err := e.replanInputsOf(co)
+	if err != nil {
+		e.logFn("keep-staged: changeover %d cancel: read its styles: %v — spots left as they are", co.ID, err)
+		return nil
+	}
+	changing := changingNodeSet(&changeoverPlan{diffs: in.diffs})
+	var out []spotChange
+	for _, ch := range changeoverSpots(in.toClaims, in.fromClaims, in.nodes) {
+		if ch.changes(changing) {
+			out = append(out, ch)
 		}
-		staying = claims
 	}
-	claims, err := e.db.ListStyleNodeClaims(co.ToStyleID)
-	if err != nil {
-		e.logFn("keep-staged: changeover %d cancel: read the incoming style's claims: %v — spots left as they are", co.ID, err)
-		return nil
-	}
-	leaving = claims
-	nodes, err := e.db.ListProcessNodesByProcess(processID)
-	if err != nil {
-		e.logFn("keep-staged: changeover %d cancel: read the process's nodes: %v — spots left as they are", co.ID, err)
-		return nil
-	}
-	return changeoverSpots(leaving, staying, nodes)
+	return out
 }
 
-// abortSpotOrdersNotFlown cancels every plain order to or from a spot that is
-// not yet with the fleet: refills bound for it (the keeper's, for the incoming
-// style, which would land that style's spare) and returns leaving it (the
-// start's, which would carry away a spare the staying style may want). An
-// order already flown lands: a refill goes back when it does
-// (returnUnwantedLanding), and a return counts as the spare leaving. It returns
-// the live rows it read and the ids it asked Core to cancel (by a deciding
-// flow), for readsLessLeaving: an order asked is gone from the spot's decision
-// though its row keeps Core's status until Core's word ends it.
-func (e *Engine) abortSpotOrdersNotFlown(spots []spotChange) ([]domain.Order, map[int64]bool) {
+// cancelSpotReturns is a changeover CANCEL's spot decision (spotReturns) on
+// the spots read now, with the styles reversed: a spare already leaving taken
+// off its read (readsLessLeaving), where a return is one Core's act ends when
+// it is the changeover's own, of origin (the act is OnlyOrigin), and not yet
+// with the fleet (protocol.ChangeoverStartActionFor); and no spot a leg of
+// tasks set a bin down on that its rest still lifts (legSetAsideOn, decision
+// 21): Core's act takes that bin with its order, and a return of the Edge's
+// would be a second decider of it. A spot it cannot read is decided nothing.
+// PIN: TestChangeoverCancel_ASpotALegSetABinDownOnIsCores, TestKeepStagedChangeover_ACancelLeavesTheKeepersUnsentReturnToRun
+func (e *Engine) cancelSpotReturns(spots []spotChange, tasks []processes.NodeTask, origin string) ([]spotChange, map[string]spotRead) {
+	reads, _ := e.readSpotsAnd(spots, nil)
 	if len(spots) == 0 {
-		return nil, nil
-	}
-	isSpot := make(map[string]bool, len(spots))
-	for _, ch := range spots {
-		isSpot[ch.spot] = true
+		return nil, reads
 	}
 	live, err := e.db.ListActiveOrders()
 	if err != nil {
-		e.logFn("keep-staged: list orders to cancel at the spots: %v", err)
-		return nil, nil
+		e.logFn("keep-staged: changeover cancel: read the live orders: %v — no spot orders this time", err)
+		return nil, reads
 	}
-	aborted := map[int64]bool{}
-	for _, o := range live {
-		if !isRetrieve(o.OrderType) && o.OrderType != protocol.OrderTypeMove {
-			continue
+	ended := map[int64]bool{}
+	legs := map[int64]bool{}
+	for _, t := range tasks {
+		for _, id := range []*int64{t.NextMaterialOrderID, t.OldMaterialReleaseOrderID} {
+			if id != nil {
+				legs[*id] = true
+			}
 		}
-		if !isSpot[o.DeliveryNode] && !isSpot[o.SourceNode] {
-			continue
-		}
-		if protocol.ChangeoverStartActionFor(o.Status) != protocol.ChangeoverStartCancel {
-			continue
-		}
-		if err := e.orderMgr.AskCancel(o.ID, ordermgr.CancelAsk{Reason: "changeover cancelled: the keep-staged spot goes back to the outgoing style", By: domain.CancelByDecided}); err != nil {
-			e.logFn("keep-staged: cancel spot order %d: %v", o.ID, err)
-			continue
-		}
-		aborted[o.ID] = true
 	}
-	return live, aborted
+	setAside := map[string]bool{}
+	for i := range live {
+		o := &live[i]
+		if o.OriginID == origin && protocol.ChangeoverStartActionFor(o.Status) == protocol.ChangeoverStartCancel {
+			ended[o.ID] = true
+		}
+		if !legs[o.ID] {
+			continue
+		}
+		steps, err := e.storedStepsOf(o.ID)
+		if err != nil {
+			continue
+		}
+		for _, ch := range spots {
+			if legSetAsideOn(steps, o, ch.spot) {
+				setAside[ch.spot] = true
+				e.logFn("keep-staged: changeover cancel: spot %s: order %d set its bin down there — Core's act takes it",
+					ch.spot, o.ID)
+			}
+		}
+	}
+	reads = readsLessLeaving(reads, live, spots, ended)
+	var mine []spotChange
+	for _, ch := range spots {
+		if !setAside[ch.spot] {
+			mine = append(mine, ch)
+		}
+	}
+	return spotReturns(mine, reads), reads
+}
+
+// legSetAsideOn reports whether leg o, whose steps are steps, may stand
+// between setting a bin down on spot and lifting it there again (a staging's
+// relay, relayPickup): with the fleet, the set-down not after the station wait
+// it stands at or heads to, and the lift not before the one it last left. The
+// Edge knows where a leg stands only by its waits (o.Status, o.StationWait): a
+// leg driving between two may be either side of a step there, and reads as
+// standing between, so Core takes the bin rather than two deciders.
+// PIN: TestLegSetAsideOn_WhereTheLegStands
+func legSetAsideOn(steps []protocol.ComplexOrderStep, o *domain.Order, spot string) bool {
+	if protocol.ChangeoverStartActionFor(o.Status) != protocol.ChangeoverStartBlock {
+		return false // nothing set down yet, or delivered, or ended
+	}
+	var waits []int
+	for i, s := range steps {
+		if s.Action == protocol.ActionWait && protocol.IsStationWaitKind(s.WaitKind) {
+			waits = append(waits, i)
+		}
+	}
+	at := func(k int) int {
+		if k < len(waits) {
+			return waits[k]
+		}
+		return len(steps)
+	}
+	lo, hi := 0, at(0)
+	if k := o.StationWait; k != nil {
+		lo, hi = at(*k)+1, at(*k+1) // past wait k, heading to the next
+		if o.Status == protocol.StatusStaged && o.WaitKind == protocol.WaitKindStation {
+			lo, hi = at(*k), at(*k)
+		}
+	}
+	for i, s := range steps {
+		if s.Node != spot || s.Action != protocol.ActionDropoff || i >= hi {
+			continue
+		}
+		for j := i + 1; j < len(steps); j++ {
+			if steps[j].Node == spot && steps[j].Action == protocol.ActionPickup {
+				if j >= lo {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
 }
 
 // spotsCleared is the save that clears a keep-staged flag, moves a spot or

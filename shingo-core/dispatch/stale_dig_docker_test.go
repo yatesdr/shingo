@@ -598,7 +598,7 @@ func TestStaleDig_TheOwnDigResumeReAsksTheDropBeforeItAppends(t *testing.T) {
 		o.DeliveryNode = slots[1].Name
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(store.ID, string(planJSON)), "persist the plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, store.ID, string(planJSON)), "persist the plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(store.ID, "SD-RS-V1", "WAITING", "AMR-1"), "set the vendor order")
 
 	// Another order claims the bin behind the store's slot while it waits.
