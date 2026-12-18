@@ -177,6 +177,14 @@ type Order struct {
 	// nodes one step after placing a bin on the line and before that placement
 	// is recorded. Not on the wire: its reader is Engine.settleCellPlacement.
 	CellLeftAt *time.Time `json:"-"`
+	// StepsJSON is the leg's step plan as stored (orders.steps_json, the
+	// protocol.ComplexOrderStep list this Edge authored): read for the board's
+	// destination and source lines, whose dropoff and pickup steps name where
+	// a leg goes when its endpoint columns do not (a swap's two legs carry
+	// both blank on the wire; Core fills its own orders'). Not serialised: the
+	// station's JSON carries the computed destination, delivers_here,
+	// delivers_empty and source instead.
+	StepsJSON string `json:"-"`
 	// Departed is DepartedAt != nil, rendered for the HMI so the station card
 	// can filter without parsing a timestamp. Set by the scan helpers beside
 	// DepartedAt so the two cannot disagree.

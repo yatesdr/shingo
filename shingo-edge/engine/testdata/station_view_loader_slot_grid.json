@@ -94,7 +94,11 @@
           "lane_held": false,
           "departed": false,
           "created_at": "<ts>",
-          "fault_line": ""
+          "fault_line": "",
+          "destination": "ULN_A1",
+          "delivers_here": true,
+          "delivers_empty": false,
+          "source": ""
         }
       ]
     },

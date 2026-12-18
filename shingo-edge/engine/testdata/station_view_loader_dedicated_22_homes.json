@@ -187,7 +187,11 @@
           "lane_held": false,
           "departed": false,
           "created_at": "<ts>",
-          "fault_line": ""
+          "fault_line": "",
+          "destination": "SMN_F2",
+          "delivers_here": false,
+          "delivers_empty": false,
+          "source": "SMN_H03"
         }
       ]
     },

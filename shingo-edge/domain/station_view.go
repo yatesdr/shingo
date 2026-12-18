@@ -702,9 +702,33 @@ type stationOrder struct {
 	// the order (Order.CancelRefused), which the tile's pill carries. Absent
 	// while "".
 	CancelRefused string `json:"cancel_refused,omitempty"`
+	// Destination is the leg's final destination as the operator reads it:
+	// delivery_node when Core named one, else read off the leg's own steps —
+	// the first dropoff that is not this tile (an outbound leg's market drop),
+	// or the last one when the leg ends here. A dropoff resolved from a node
+	// group reads as the group with the concrete node in parens —
+	// "SYN_MARKET (SMN_003)" — the group alone when only it is named. Empty
+	// when neither the endpoints nor the steps say: the modal shows a dash,
+	// never "the source", a word that tells an operator nothing.
+	Destination string `json:"destination"`
+	// DeliversHere says the leg ends at this tile: a dropoff here in the
+	// steps, or delivery_node naming it. The board's inbound/outbound split
+	// reads it, because a swap's two legs carry delivery_node blank on the
+	// wire and would all read outbound without it.
+	DeliversHere bool `json:"delivers_here"`
+	// DeliversEmpty says the carrier this leg brings here was picked up as an
+	// EMPTY (the pickup feeding its here-dropoff carried the empty flag): the
+	// modal's inbound half reads "EMPTY CARRIER", not "NEW MATERIAL", off it.
+	DeliversEmpty bool `json:"delivers_empty"`
+	// Source is the leg's source as the operator reads it: source_node when
+	// Core named one, else the steps' first pickup — "STUD from SYN_MARKET"
+	// in the in-transit banner, where the endpoint column is often blank on
+	// an Edge-authored leg. Empty when neither says; the banner drops the
+	// from-clause rather than say "the source".
+	Source string `json:"source"`
 }
 
-func stationOrders(orders []Order) []stationOrder {
+func stationOrders(orders []Order, tileCore string, outbound string) []stationOrder {
 	if orders == nil {
 		return nil
 	}
@@ -718,8 +742,97 @@ func stationOrders(orders []Order) []stationOrder {
 			Departed: o.Departed, CreatedAt: o.CreatedAt, FaultLine: stationFaultLine(o, now),
 			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, CancelSent: o.CancelSent, CancelRefused: o.CancelRefused,
 		}
+		out[i].Destination, out[i].Source, out[i].DeliversHere, out[i].DeliversEmpty =
+			legDestinations(o, tileCore, outbound)
 	}
 	return out
+}
+
+// legDestinations reads a leg's endpoints and its own steps into the four
+// facts the board's order descriptions render: where the leg ends up
+// (destination), where it came from (source), whether it ends at this tile
+// (deliversHere — the board's inbound/outbound split), and whether what it
+// brings here was fetched as an empty carrier (deliversEmpty).
+//
+// The endpoint columns are Core's display word and are often blank on an
+// Edge-authored leg — a swap's evac carries neither — so the leg's own steps
+// are the honest read: its dropoffs name the places it sets down, in order,
+// and its first pickup names where the cart came from. A dropoff resolved
+// from a node group shows the group with the concrete node in parens, the
+// group alone when only it is named; the drop slot inside a market is Core's
+// to choose, never this Edge's to guess.
+func legDestinations(o Order, tileCore string, outbound string) (dest, src string, here, emptyIn bool) {
+	dest, src = o.DeliveryNode, o.SourceNode
+	here = o.DeliveryNode != "" && o.DeliveryNode == tileCore
+	firstOut, last := "", ""
+	prevPickupEmpty := false
+	for _, s := range legSteps(o.StepsJSON) {
+		if s.Action == "pickup" {
+			prevPickupEmpty = s.Empty
+			if src == "" && s.Node != "" {
+				src = dropLabel(s.Node, "")
+			}
+			continue
+		}
+		if s.Action != "dropoff" || s.Node == "" {
+			continue
+		}
+		last = dropLabel(s.Node, s.Group)
+		if s.Node == tileCore {
+			here, emptyIn = true, prevPickupEmpty
+		} else if firstOut == "" {
+			firstOut = dropLabel(s.Node, s.Group)
+		}
+	}
+	if dest == "" {
+		if here {
+			dest = last
+		} else if firstOut != "" {
+			dest = firstOut
+		} else {
+			dest = outbound
+		}
+	}
+	return dest, src, here, emptyIn
+}
+
+// legStep is one step of a leg's plan, the fields the destination and source
+// read looks at. Declared locally rather than read as
+// protocol.ComplexOrderStep so a Core-carried step shape — its resolved
+// dropoffs name the group and the concrete node both — parses whole instead
+// of losing the group to a struct without the field.
+type legStep struct {
+	Action string `json:"action"`
+	Node   string `json:"node"`
+	Group  string `json:"group"`
+	Empty  bool   `json:"empty"`
+}
+
+// legSteps parses a leg's steps_json (the step list this Edge authors and
+// Core carries back). A body that does not parse yields nil: an order with
+// no readable steps is displayed from its endpoints alone, never guessed at.
+func legSteps(stepsJSON string) []legStep {
+	if stepsJSON == "" {
+		return nil
+	}
+	var steps []legStep
+	if err := json.Unmarshal([]byte(stepsJSON), &steps); err != nil {
+		return nil
+	}
+	return steps
+}
+
+// dropLabel is one place a leg's step names, as the operator reads it: the
+// node group with the concrete node in parens — "SYN_MARKET (SMN_003)" —
+// when both are named and differ, either name alone otherwise.
+func dropLabel(node, group string) string {
+	if group != "" && node != "" && node != group {
+		return group + " (" + node + ")"
+	}
+	if node != "" {
+		return node
+	}
+	return group
 }
 
 // stationFaultLine is the sentence a faulted order shows on the station, or "".
@@ -774,13 +887,23 @@ func (v StationNodeView) MarshalJSON() ([]byte, error) {
 		bin.DisplayUOP = p.BinDisplayUOP
 		p.BinState = nil
 	}
-	orders := stationOrders(p.Orders)
+	orders := stationOrders(p.Orders, p.Node.CoreNodeName, claimOutbound(p.ActiveClaim))
 	p.Orders = nil
 	return json.Marshal(struct {
 		plain
 		Orders   []stationOrder   `json:"orders"`
 		BinState *stationBinState `json:"bin_state,omitempty"`
 	}{p, orders, bin})
+}
+
+// claimOutbound is a tile claim's outbound destination, the fallback a leg's
+// destination line reads when neither the endpoints nor the steps name a
+// place: the config's word for where this cell's produce goes. Nil-safe.
+func claimOutbound(c *NodeClaim) string {
+	if c == nil {
+		return ""
+	}
+	return c.OutboundDestination
 }
 
 // ReleasePurpose is one decision a node owes: "ready", "tooling_done" or

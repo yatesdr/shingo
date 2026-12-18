@@ -235,13 +235,16 @@ func fullOrder() domain.Order {
 // the ones the glass reads (operator-modal.js, operator-window-state.js,
 // operator-render.js, operator-board-model.js, operator-state.js,
 // operator-util.js, operator-robot-panel.js, operator-robot-map.js): robot_id
-// is the robot panel's (whether an order has a robot at all). The rest of
-// domain.Order stays on the Go tile for the engine and the Production page's
-// template.
+// is the robot panel's (whether an order has a robot at all). destination,
+// delivers_here, delivers_empty and source are the view's read of the leg's
+// endpoints and its own steps, the words the modal's order descriptions and
+// the in-transit banner render. The rest of domain.Order stays on the Go tile
+// for the engine and the Production page's template.
 var stationOrderKeys = []string{
-	"auto_confirm", "cancel_refused", "cancel_sent", "created_at", "delivery_node", "departed", "eta", "fault_line", "id",
+	"auto_confirm", "cancel_refused", "cancel_sent", "created_at",
+	"delivers_empty", "delivers_here", "delivery_node", "departed", "destination", "eta", "fault_line", "id",
 	"lane_held", "order_type",
-	"payload_code", "queue_code", "queue_reason", "release_sent", "robot_id", "sibling_order_id", "source_node", "status",
+	"payload_code", "queue_code", "queue_reason", "release_sent", "robot_id", "sibling_order_id", "source", "source_node", "status",
 }
 
 // TestStationView_OrderRowsCarryTheKeysTheGlassReads: a tile's order on the
