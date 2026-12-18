@@ -97,7 +97,7 @@ eq(waitingLabel({ status: 'faulted' }), BASE + ' — faulted, recovering',
     'faulted is surfaced, not hidden');
 
 // Pre-fleet family — "acknowledged" must not read as a robot on the move.
-eq(waitingLabel({ status: 'acknowledged' }), BASE + ' — acknowledged, not yet dispatched',
+eq(waitingLabel({ status: 'acknowledged' }), BASE + ' — accepted, waiting for a robot to be dispatched',
     'acknowledged is distinguished from in transit');
 eq(waitingLabel({ status: 'queued' }), BASE + ' — queued', 'queued without a reason');
 

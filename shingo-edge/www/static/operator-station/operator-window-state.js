@@ -181,7 +181,7 @@ export function cardModel(entry, code) {
     else if (canClearThisPayload) statusText = 'SWAP';
     else if (f.canSwapEmpty) statusText = 'SWAP';
     else if (payloadInTransit) statusText = 'IN TRANSIT';
-    else if (payloadAcknowledged) statusText = 'ACKNOWLEDGED';
+    else if (payloadAcknowledged) statusText = 'ORDER ACCEPTED';
     else if (loadNow) statusText = 'LOAD';
     else if (hasPayloadDemand) { statusText = 'QUEUED'; waitingOnRobot = true; }
     else if (f.canLoadEmpty) statusText = 'LOAD';
@@ -194,7 +194,7 @@ export function cardModel(entry, code) {
     else if (f.canSwapEmpty) detail = 'Empty bin parked — tap to swap';
     else if (f.binEmpty && (payloadInTransit || hasPayloadDemand)) detail = 'Empty bin at node — tap to load';
     else if (payloadInTransit) detail = 'Robot en route';
-    else if (payloadAcknowledged) detail = 'Order accepted — awaiting dispatch';
+    else if (payloadAcknowledged) detail = 'Waiting for a robot to be dispatched';
     else if (hasPayloadDemand) detail = 'Waiting for robot';
     else if (f.canLoadEmpty) detail = 'Empty bin parked — tap to load';
     else detail = 'No threshold signal';

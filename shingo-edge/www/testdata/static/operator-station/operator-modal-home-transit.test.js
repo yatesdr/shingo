@@ -1,4 +1,4 @@
-// operator-modal-home-transit.test.js, a case of TestJSUnits: the per-payload
+﻿// operator-modal-home-transit.test.js, a case of TestJSUnits: the per-payload
 // label renderModal (operator-modal.js) prints in a loader's demand queue
 // while a consume node's own empty-out (U2) leaves. The U2 names no part
 // (the engine's createUnloaderEmptyOut), so the modal counts it by
@@ -71,8 +71,11 @@ vm.runInContext(modelSrc, ctx);
 vm.runInContext('var PRESS_MAX_MS = 2000; var pressInFlight = false; var pressStartedAt = 0; var pendingEntry = null;', ctx);
 vm.runInContext(extractFn(modalSrc, 'pressIsStale'), ctx);
 vm.runInContext(extractFn(modalSrc, 'actionBtn'), ctx);
-vm.runInContext("var TO_MARKET_LABEL = 'TO MARKET'; function withQueueCause(s) { return s; }", ctx);
+vm.runInContext("var TO_MARKET_LABEL = 'TO MARKET'; function withQueueCause(s) { return s; }; var STATUS_COLORS = {}; function orderStatusLabel(o) { return (o.order_type || '') + ': ' + (o.status || '') + (o.queue_reason ? ' - ' + o.queue_reason : ''); }", ctx);
 vm.runInContext(extractFn(modalSrc, 'orderStatusChip'), ctx);
+vm.runInContext(extractFn(modalSrc, 'orderIsHere'), ctx);
+vm.runInContext(extractFn(modalSrc, 'orderHalf'), ctx);
+vm.runInContext(extractFn(modalSrc, 'orderDestination'), ctx);
 vm.runInContext(extractFn(windowSrc, 'windowRole'), ctx);
 vm.runInContext(extractFn(windowSrc, 'isOwnEmptyOut'), ctx);
 vm.runInContext(extractFn(modalSrc, 'loaderOffersClear'), ctx);
@@ -138,3 +141,4 @@ function render(role, coreNode, allowed, orders) {
 
 console.log('operator-modal home transit: ' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed === 0 ? 0 : 1);
+

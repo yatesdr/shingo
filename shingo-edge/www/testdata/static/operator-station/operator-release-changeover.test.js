@@ -82,7 +82,7 @@ check(!co.includes('release-submit-parts'), 'a changeover release with parts lef
 check(!co.includes('release-pick:'), 'a changeover release shows no part chips to pull', co);
 check(co.includes('RELEASE PARTIAL') && co.includes('data-action="release-partial-edit">33 UoP'),
     'a changeover release sends the cart back with its count', co);
-check(co.includes('BIN EMPTY (UNDER COUNT)'), 'a changeover release can still declare the bin empty', co);
+check(co.includes('BIN IS EMPTY — THE COUNT IS WRONG'), 'a changeover release can still declare the bin empty', co);
 check(co.includes('CANCEL'), 'a changeover release can be cancelled', co);
 
 const coEmpty = releasePromptStep1HTML(state(true, 0));

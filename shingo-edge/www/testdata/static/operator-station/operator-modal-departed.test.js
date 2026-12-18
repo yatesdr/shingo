@@ -65,9 +65,13 @@ const ctx = {
     Array,
     isActive: (s) => !terminal.includes(s),
     // Stubs for the collaborators cellCardAction reaches for. esc and
-    // withQueueCause are the real shapes, minimal.
+    // withQueueCause are the real shapes, minimal. orderStatusLabel and
+    // STATUS_COLORS are the status line's label and colour tables
+    // (operator-util.js) — stubbed to the shapes orderStatusChip needs.
     esc: (s) => String(s),
     withQueueCause: (base) => base,
+    orderStatusLabel: (o) => (o.order_type || '') + ': ' + (o.status || '') + (o.queue_reason ? ' — ' + o.queue_reason : ''),
+    STATUS_COLORS: {},
     formatETA: () => ({ empty: true, text: '' }),
 };
 vm.createContext(ctx);

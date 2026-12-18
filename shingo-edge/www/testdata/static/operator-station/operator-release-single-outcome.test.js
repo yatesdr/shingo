@@ -98,7 +98,7 @@ eq(c && c.disposition, 'capture_lineside', 'RELEASE EMPTY posts capture_lineside
 // ── keeps the modal: a real choice lives in it ───────────────────────────
 //
 // remaining_uop > 0 is the operator choosing between RELEASE PARTIAL (bin
-// goes back with its count intact) and BIN EMPTY (UNDER COUNT) (the gap is
+// goes back with its count intact) and BIN IS EMPTY — THE COUNT IS WRONG (the gap is
 // recorded as missing inventory). Those disagree about whether stock
 // vanished; picking one for the operator would fabricate a forensics signal.
 eq(singleOutcomeReleaseBody(consume(40), []), null,

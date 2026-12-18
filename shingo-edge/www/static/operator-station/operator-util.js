@@ -238,6 +238,18 @@ export function withQueueCause(label, order) {
     return cause ? label + ' — ' + cause : label;
 }
 
+// queueCauseWords is Core's queue-cause sentence as the operator reads it:
+// the leading "Step N:" plan position stripped. A step number is dispatch
+// machinery the operator never acts on — the step context rides in the
+// status line's order id — and without it the cause is one clean phrase
+// ("Waiting for a slot at SYN_MARKET"). A sentence with no step prefix
+// returns whole. PIN: TestJSUnits/order-status-label.test.js
+export function queueCauseWords(cause) {
+    if (!cause) return '';
+    const m = /^Step \d+:\s*(.+)$/.exec(cause);
+    return m ? m[1] : cause;
+}
+
 // distinctQueueCauses returns the cause sentences across a set of parked
 // orders, in first-seen order, with duplicates dropped. A swap pair parked for
 // the same reason has one reason, not two identical lines.
@@ -281,4 +293,116 @@ export function formatETA(etaStr) {
     }
     const mins = Math.round(remainingSec / 60);
     return { text: 'ETA: ~' + mins + ' min', overdue: false };
+}
+
+// ── the status line's leg sentence ──────────────────────────────────────────
+
+// typeWords says an order's type the way the operator reads it (the raw
+// values are engine-speak: complex, move, retrieve, retrieve_empty).
+// PIN: TestJSUnits/order-status-label.test.js
+const ORDER_TYPE_WORDS = {
+    complex: 'Complex',
+    move: 'Move',
+    retrieve: 'Retrieve',
+    retrieve_empty: 'Retrieve empty',
+};
+
+// statusWords says an order's status in plain words, one per live status
+// (order-status.js isActive = not terminal). faulted rides the badge ink and
+// delivered the green of [READY]; the rest read the tile's own dot hue, so
+// the modal's sentence sits in the colour the board already taught.
+// PIN: TestJSUnits/order-status-label.test.js
+const ORDER_STATUS_WORDS = {
+    pending: 'Pending',
+    acknowledged: 'Accepted',
+    queued: 'Queued',
+    dispatched: 'Dispatched',
+    in_transit: 'In transit',
+    staged: 'Staged',
+    reshuffling: 'Reshuffling',
+    faulted: 'Faulted',
+    delivered: 'Delivered',
+};
+
+// STATUS_COLORS is the colour of one order's sentence, the tile's status dot
+// for each status (shared/tokens.css's unified order-status palette P13) —
+// the words and their pill on the board already teach these hues. Faulted
+// reads the badge ink (deep orange, needs a human), not its pale dot.
+// PIN: TestJSUnits/order-status-label.test.js
+export const STATUS_COLORS = {
+    pending: 'var(--status-pending-dot)',
+    acknowledged: 'var(--status-queued-dot)',
+    queued: 'var(--status-queued-dot)',
+    dispatched: 'var(--status-dispatched-dot)',
+    in_transit: 'var(--status-in-transit-dot)',
+    staged: 'var(--status-staged-dot)',
+    reshuffling: 'var(--status-reshuffling-dot)',
+    faulted: 'var(--status-faulted-ink)',
+    delivered: 'var(--status-delivered-dot)',
+};
+
+// orderStatusLabel is one order's sentence for the modal's status line:
+//   Complex: Queued — Step 2: Order 13619 Waiting for a slot at SMN_018
+// The type and status lead, the operator's own order id rides inside Core's
+// cause sentence, and the place the cause names reads the view's destination
+// word — the node group with its concrete node in parens when the leg's
+// steps carry both — so a parked leg names where it waits, not a bare group.
+// A faulted order carries its fault line instead of a cause. An order with
+// neither says the type and status alone.
+// PIN: TestJSUnits/order-status-label.test.js
+export function orderStatusLabel(order) {
+    if (!order) return '';
+    const type = ORDER_TYPE_WORDS[order.order_type] || order.order_type;
+    const status = ORDER_STATUS_WORDS[order.status] || order.status;
+    let label = type + ': ' + status;
+    if (order.queue_reason) {
+        label += ' — ' + causeWithId(order.queue_reason, order.id);
+        label = withDestination(label, order);
+    } else if (order.fault_line) {
+        label += ' — ' + order.fault_line;
+    }
+    return label;
+}
+
+// causeWithId splices the operator's order id into Core's cause sentence,
+// after its step prefix when it has one:
+//   "Step 2: Waiting for a slot at SYN_MARKET"
+//     → Step 2: Order 13619 Waiting for a slot at SYN_MARKET
+//   "Waiting for material: ASSY in SYN_MARKET"
+//     → Order 13619 Waiting for material: ASSY in SYN_MARKET
+// PIN: TestJSUnits/order-status-label.test.js
+function causeWithId(cause, id) {
+    const m = /^(Step \d+:\s*)(.+)$/.exec(cause);
+    if (m) return m[1] + 'Order ' + id + ' ' + m[2];
+    return 'Order ' + id + ' ' + cause;
+}
+
+// withDestination rewrites the place an order's label waits at — the "at
+// <name>" tail of Core's slot-wait sentence — to the view's destination word
+// when that is more specific: the group with its concrete node in parens,
+// "SYN_MARKET (SMN_003)". A material sentence ("Waiting for material: ASSY in
+// SYN_MARKET") names where the material WAITS, the source, and stays as Core
+// said it; only a slot wait names the leg's own place. The candidates are the
+// order's delivery_node and, off the destination word, its group and node
+// names. A label with no destination to add, or where the names agree,
+// returns unchanged. PIN: TestJSUnits/order-status-label.test.js
+function escapeRegExp(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+function withDestination(label, order) {
+    const dest = order.destination;
+    if (!dest || dest === order.delivery_node) return label;
+    const m = /^(.+) \((.+)\)$/.exec(dest);
+    const names = [order.delivery_node];
+    if (m) { names.push(m[1], m[2]); } else { names.push(dest); }
+    for (const name of names) {
+        if (!name) continue;
+        // "at <name>" and the name must end there: the character after it
+        // must not continue a word, so "SMN_018" does not match "SMN_0181".
+        const hit = new RegExp('at ' + escapeRegExp(name) + '(?![A-Za-z0-9_])').exec(label);
+        if (!hit) continue;
+        const at = hit.index;
+        return label.slice(0, at + 3) + dest + label.slice(at + 3 + name.length);
+    }
+    return label;
 }

@@ -327,14 +327,16 @@ function releasePromptStep1HTML(state) {
     html += '<button type="button" class="os-action-btn release-empty"' +
         ' data-action="release-submit">' +
         submitLabel + '</button>';
-    // Underpack release: the bin physically empty before its count reaches
-    // zero, offered while the system still thinks the bin has UoP (else RELEASE
-    // EMPTY is the path). It confirms first, because the missing inventory is
-    // recorded as a forensics signal, and the confirm says what it records.
+    // Underpack release: the bin physically empty while the screen still
+    // shows parts (else RELEASE EMPTY is the path). The label names the
+    // conflict the operator is looking at — the screen says parts, the bin
+    // says empty — not the bookkeeping word for it. It confirms first,
+    // because the missing inventory is recorded as a forensics signal, and
+    // the confirm says what it records.
     if (remainingUOP > 0) {
         html += '<button type="button" class="os-action-btn release-empty"' +
             ' data-action="release-underpack-confirm">' +
-            'BIN EMPTY (UNDER COUNT)</button>';
+            'BIN IS EMPTY — THE COUNT IS WRONG</button>';
     }
     html += '<button type="button" class="os-action-btn close" data-action="release-cancel">CANCEL</button>';
     html += '</div>';
@@ -355,8 +357,8 @@ function renderReleasePromptUnderpackConfirm() {
 
     let html = '';
     html += '<div class="modal-header">';
-    html += '<div class="modal-node-name">Declare bin empty?</div>';
-    html += '<div class="modal-payload">Confirm: bin is physically empty, system shows UoP remaining.</div>';
+    html += '<div class="modal-node-name">The bin is empty?</div>';
+    html += '<div class="modal-payload">The screen says parts are in it — this declares the bin physically empty.</div>';
     html += '</div>';
 
     html += '<div class="os-release-prompt">';
@@ -364,8 +366,8 @@ function renderReleasePromptUnderpackConfirm() {
     const ratio = ratioFor(null, state.entry, '');
     const shows = countReading(remainingUOP, ratio);
     // Above a ratio of 1, the UoP and the parts it records (count-words.js).
-    html += 'System shows <strong>' + esc(countBracketed(remainingUOP, ratio, remainingUOP + ' UoP', '')) + '</strong> remaining.<br>';
-    html += 'This will record <strong>' + esc(shows.split ? shows.small : remainingUOP + ' units') + '</strong> as missing inventory.';
+    html += 'The screen shows <strong>' + esc(countBracketed(remainingUOP, ratio, remainingUOP + ' UoP', '')) + '</strong>.<br>';
+    html += 'Releasing now records <strong>' + esc(shows.split ? shows.small : remainingUOP + ' parts') + '</strong> as missing inventory.';
     html += '</div>';
     html += '</div>';
 
@@ -450,7 +452,7 @@ async function handleReleasePromptAction(evt) {
         return;
     }
 
-    // Underpack confirmation step. Operator clicked "BIN EMPTY (UNDER
+    // Underpack confirmation step. Operator clicked "BIN IS EMPTY
     // COUNT)" on step 1; show the missing-inventory amount and require
     // an explicit second tap before shipping. Cancel returns to step 1.
     if (action === 'release-underpack-confirm') {

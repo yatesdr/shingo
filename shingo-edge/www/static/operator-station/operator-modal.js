@@ -2,7 +2,7 @@
 // this modal puts payload codes and node names inside attributes.
 import { esc } from '/static/shared/esc.js';
 import { UOP_WORD, countReading, countSaid } from '/static/shared/count-words.js';
-import { fillColor, postAction, formatETA, withQueueCause, distinctQueueCauses, stationID } from './operator-util.js';
+import { fillColor, postAction, formatETA, distinctQueueCauses, stationID, orderStatusLabel, STATUS_COLORS, queueCauseWords } from './operator-util.js';
 import {
     confirmRefuseSupply, confirmUndoSupplyRefusal, confirmSkipChangeoverStep, REFUSE_LABEL, UNDO_LABEL,
 } from './operator-supply-refusal.js';
@@ -172,20 +172,11 @@ export function renderModal(entry) {
             });
             html += '</div></div>';
         }
-
-        // Stranded chips — what active piles had left at a cutover. A count
-        // anomaly, not parts on the bench: they never drain or count.
-        const strandedBuckets = entry.lineside_stranded || [];
-        if (strandedBuckets.length > 0) {
-            html += '<div class="os-lineside-stranded-row">';
-            html += '<div class="os-lineside-label stranded">Count anomaly at cutover</div>';
-            html += '<div class="os-lineside-chips">';
-            strandedBuckets.forEach(function(b) {
-                html += '<span class="os-lineside-chip stranded">' +
-                    esc(b.payload_code) + ': ' + esc(countSaid(b.qty || 0, ratioFor((getView() || {}).load_templates, entry, b.payload_code), String(b.qty || 0))) + '</span>';
-            });
-            html += '</div></div>';
-        }
+        // Stranded piles (what active piles had left at a cutover — a count
+        // anomaly that never drains or counts) are deliberately NOT rendered
+        // here: display-only information with no action, and the managed view
+        // (the rows and their Clear) lives on the Production page's Lineside
+        // Buckets table. A touch panel's every element should be actionable.
     }
 
     // A live order on the tile counts as well as the runtime pointer: a loader
@@ -200,7 +191,7 @@ export function renderModal(entry) {
         const statusText = activeOrders.length > 0
             ? activeOrders.map(orderStatusChip).join(', ')
             : 'Order in progress';
-        html += '<div class="modal-status">[REP] ' + statusText + '</div>';
+        html += '<div class="modal-status">' + statusText + '</div>';
     } else {
         html += '<div class="modal-status">No active orders</div>';
     }
@@ -326,15 +317,20 @@ export function renderModal(entry) {
             } else if (inTransit) {
                 html += '<div style="background:#2a2a1a;border:1px solid #5a5a2a;border-radius:6px;padding:10px;margin-bottom:10px;display:flex;align-items:center;gap:8px">';
                 html += '<span style="font-size:14px;font-weight:700;color:#ff6">[IN TRANSIT]</span>';
+                // The from-place is the view's source word (the steps' first
+                // pickup, the market group) with the endpoint column behind
+                // it; when neither names one the clause drops rather than say
+                // "the source", which tells an operator nothing.
+                var transitFrom = inTransit.source || inTransit.source_node;
                 html += '<span style="color:#ff6;font-weight:600">' + esc((inTransit.payload_code || 'the bin')
-                    + ' from ' + (inTransit.source_node || 'the source')
+                    + (transitFrom ? ' from ' + transitFrom : '')
                     + ' — ' + (inTransit.robot_id || 'robot pending')
                     + (inTransit.eta ? ', ' + formatETA(inTransit.eta).text : '')) + '</span>';
                 html += '</div>';
             } else if (acknowledged) {
                 html += '<div style="background:#1a2a4a;border:1px solid #3a5a8a;border-radius:6px;padding:10px;margin-bottom:10px;display:flex;align-items:center;gap:8px">';
-                html += '<span style="font-size:14px;font-weight:700;color:#8af">[ACKNOWLEDGED]</span>';
-                html += '<span style="color:#8af;font-weight:600">Order accepted - awaiting dispatch</span>';
+                html += '<span style="font-size:14px;font-weight:700;color:#8af">[ORDER ACCEPTED]</span>';
+                html += '<span style="color:#8af;font-weight:600">Waiting for a robot to be dispatched</span>';
                 html += '</div>';
             }
             if (queued.length > 0) {
@@ -354,19 +350,25 @@ export function renderModal(entry) {
             // the outbound half second (the order carrying the window's bin
             // away), each with the Order / AMR / Final destination rows and
             // the carrying line naming the bin's state on its way out.
+            // The split is the view's delivers_here with the endpoint
+            // comparison behind it: a swap's two legs carry delivery_node
+            // blank on the wire and would all read outbound without it. An
+            // inbound leg that fetched an empty carrier says so, not "new
+            // material"; a destination the wire does not name reads the
+            // view's word (the steps' dropoff, the group with its node) and
+            // a dash when nothing knows, never "the source".
             var liveOrders = activeOrders.filter(function(o) { return o.id; });
             if (liveOrders.length > 0) {
-                var inbound = liveOrders.filter(function(o) { return o.delivery_node === entry.node.name; });
-                var outbound = liveOrders.filter(function(o) { return o.delivery_node !== entry.node.name; });
+                var inbound = liveOrders.filter(function(o) { return orderIsHere(o, entry.node.name); });
+                var outbound = liveOrders.filter(function(o) { return !orderIsHere(o, entry.node.name); });
                 html += '<div class="os-order-desc">';
                 inbound.concat(outbound).forEach(function(o) {
-                    var half = o.delivery_node === entry.node.name
-                        ? 'INBOUND — NEW MATERIAL' : 'OUTBOUND — YOUR CURRENT BIN';
-                    html += '<div class="os-od-half">' + esc(half) + '</div>';
+                    var here = orderIsHere(o, entry.node.name);
+                    html += '<div class="os-od-half">' + esc(orderHalf(o, here)) + '</div>';
                     html += '<div class="os-od-line"><span class="os-od-key">Order</span><span class="os-od-val">' + esc(String(o.id)) + '</span></div>';
                     html += '<div class="os-od-line"><span class="os-od-key">AMR</span><span class="os-od-val">' + esc(o.robot_id || 'not yet assigned') + '</span></div>';
-                    html += '<div class="os-od-line"><span class="os-od-key">Final destination</span><span class="os-od-val">' + esc(o.delivery_node || 'the source') + '</span></div>';
-                    if (o.delivery_node !== entry.node.name) {
+                    html += '<div class="os-od-line"><span class="os-od-key">Final destination</span><span class="os-od-val">' + esc(orderDestination(o)) + '</span></div>';
+                    if (!here) {
                         var rem = (entry.runtime && entry.runtime.remaining_uop_cached != null) ? entry.runtime.remaining_uop_cached : null;
                         var carrying = rem != null && rem > 0
                             ? 'your current bin — ' + rem + ' parts · goes back as a partial'
@@ -490,7 +492,7 @@ export function renderModal(entry) {
                 } else if (payloadInTransit) {
                     html += 'IN TRANSIT';
                 } else if (payloadAcknowledged) {
-                    html += 'ACKNOWLEDGED';
+                    html += 'ORDER ACCEPTED';
                 } else if (payloadQueued) {
                     html += 'QUEUED';
                 } else if (isActive) {
@@ -555,18 +557,20 @@ export function renderModal(entry) {
             // here), the outbound halves second (the orders carrying the
             // window's bin to its outbound destination). A queued order's AMR
             // reads "not yet assigned" - Core names the robot at dispatch.
-            const liveOrders = activeOrders.filter(function(o) { return o.id; });
+            // The split and the destination are the view's words (delivers_here,
+            // destination off the leg's steps), the endpoint comparison behind
+            // them: a swap's legs carry delivery_node blank and would all read
+            // outbound, and a market drop reads its group, not "the source".
+            const liveOrders = (entry.orders || []).filter(function(o) { return o.id && isActive(o.status); });
             if (liveOrders.length > 0) {
-                var inbound = liveOrders.filter(function(o) { return o.delivery_node === entry.node.name; });
-                var outbound = liveOrders.filter(function(o) { return o.delivery_node !== entry.node.name; });
+                var inbound = liveOrders.filter(function(o) { return orderIsHere(o, entry.node.name); });
+                var outbound = liveOrders.filter(function(o) { return !orderIsHere(o, entry.node.name); });
                 html += '<div class="os-order-desc">';
                 inbound.concat(outbound).forEach(function(o) {
-                    var half = o.delivery_node === entry.node.name
-                        ? 'INBOUND \u2014 NEW MATERIAL' : 'OUTBOUND \u2014 YOUR CURRENT BIN';
-                    html += '<div class="os-od-half">' + esc(half) + '</div>';
+                    html += '<div class="os-od-half">' + esc(orderHalf(o, orderIsHere(o, entry.node.name))) + '</div>';
                     html += '<div class="os-od-line"><span class="os-od-key">Order</span><span class="os-od-val">' + esc(String(o.id)) + '</span></div>';
                     html += '<div class="os-od-line"><span class="os-od-key">AMR</span><span class="os-od-val">' + esc(o.robot_id || 'not yet assigned') + '</span></div>';
-                    html += '<div class="os-od-line"><span class="os-od-key">Final destination</span><span class="os-od-val">' + esc(o.delivery_node || 'the source') + '</span></div>';
+                    html += '<div class="os-od-line"><span class="os-od-key">Final destination</span><span class="os-od-val">' + esc(orderDestination(o)) + '</span></div>';
                 });
                 html += '</div>';
             }
@@ -759,11 +763,14 @@ function cellCardAction(entry, claim, remaining) {
     if (inFlight) {
         // Disabled while any non-staged, non-delivered order is live here, so
         // a second press of a queued swap re-submits nothing (Core dedups as
-        // well). The label says what holds it, Core's queue_reason (pushed by
-        // OrderUpdate onto the Edge row) when there is one, so a queued order
-        // does not pretend a robot is moving.
+        // well). The label is Core's queue_reason (pushed by OrderUpdate onto
+        // the Edge row) as the operator reads it — the "Step N:" plan
+        // position stripped (queueCauseWords), no "IN QUEUE:" prefix, since
+        // the sentence already says the order waits — so a queued order does
+        // not pretend a robot is moving. No sentence says WAITING alone.
         if (inFlight.status === 'queued') {
-            return { label: inFlight.queue_reason ? 'IN QUEUE: ' + inFlight.queue_reason : 'IN QUEUE',
+            const words = queueCauseWords(inFlight.queue_reason);
+            return { label: words || 'WAITING',
                 cls: 'close', enabled: false, action: '' };
         }
         if (inFlight.status === 'staged' && inFlight.release_sent) {
@@ -775,7 +782,7 @@ function cellCardAction(entry, claim, remaining) {
             // acknowledged is Core's intake ack, pre-dispatch — not a
             // moving robot. Show its own label instead of pretending a
             // robot is in transit.
-            return { label: 'ACKNOWLEDGED', cls: 'close', enabled: false, action: '' };
+            return { label: 'ORDER ACCEPTED', cls: 'close', enabled: false, action: '' };
         }
         // A FAULTED robot is not in transit. Core's own sentence — "Replanning",
         // or "Fault · <RDS reason> (<code>)" once it has lasted — so the press
@@ -890,7 +897,7 @@ function blockerPhrase(blocker) {
         case 'queued':
             return 'queued';
         case 'acknowledged':
-            return 'acknowledged, not yet dispatched';
+            return 'accepted, waiting for a robot to be dispatched';
         // dispatched reads as in transit.
         case 'dispatched':
         case 'in_transit': {
@@ -969,20 +976,54 @@ const TO_MARKET_LABEL = 'TO MARKET';
 
 // RELEASED_SENT_LABEL is a leg released at this station whose robot has not yet
 // moved: the release went out, and Core keeps the leg staged until the robot
-// leaves. One short phrase, the tile pill's too.
-const RELEASED_SENT_LABEL = 'RELEASED · SENT';
+// leaves. The label says what happens next — the robot is on its way out —
+// which is the operator's actual question after the tap. One short phrase,
+// the tile pill's too.
+const RELEASED_SENT_LABEL = 'RELEASED — ROBOT LEAVING';
 
 // orderStatusChip renders one order for the modal's status line as escaped
 // HTML (its caller does not escape it: a departed chip carries a span). A live
-// order keeps its status word with the cause appended, since "retrieve:
-// queued" alone cannot tell a capacity gate from a missing bin and Core's
-// sentence does; a departed leg, leaving, is the one greyed word for it.
+// order reads orderStatusLabel — the type and status in plain words, the
+// order's own id inside Core's cause sentence, the place it waits in the
+// group-with-node form — in its status's colour, the tile's dot hue, so the
+// sentence sits in the colour the board already taught; a departed leg,
+// leaving, is the one greyed word for it.
 function orderStatusChip(o) {
     if (o.departed) {
         return '<span class="os-order-departed" style="color:#777">' +
             esc(TO_MARKET_LABEL) + '</span>';
     }
-    return esc(withQueueCause(o.order_type + ': ' + o.status, o));
+    const colour = STATUS_COLORS[o.status];
+    const style = colour ? ' style="color:' + esc(colour) + '"' : '';
+    return '<span' + style + '>' + esc(orderStatusLabel(o)) + '</span>';
+}
+
+// orderIsHere is the board's inbound/outbound split of one live order: the
+// view's delivers_here — computed off the leg's own steps, since a swap's two
+// legs carry delivery_node blank on the wire and would all read outbound
+// without it — with the endpoint comparison behind it for rows that predate
+// the field. PIN: TestJSUnits/operator-modal-destination.test.js
+function orderIsHere(o, nodeName) {
+    return !!(o.delivers_here || o.delivery_node === nodeName);
+}
+
+// orderHalf is one live order's description header: INBOUND — NEW MATERIAL
+// when the leg ends here, INBOUND — EMPTY CARRIER when what it brings was
+// fetched as an empty (a changeover's empty-return leg), OUTBOUND — YOUR
+// CURRENT BIN when it takes this position's bin away. here is orderIsHere's
+// word. PIN: TestJSUnits/operator-modal-destination.test.js
+function orderHalf(o, here) {
+    if (!here) return 'OUTBOUND — YOUR CURRENT BIN';
+    return o.delivers_empty ? 'INBOUND — EMPTY CARRIER' : 'INBOUND — NEW MATERIAL';
+}
+
+// orderDestination is one live order's Final destination word: the view's
+// destination — the leg's own steps when the wire names no place, the market
+// group with its concrete node in parens — with the endpoint column behind
+// it, and a dash when nothing knows. Never "the source", which tells an
+// operator nothing. PIN: TestJSUnits/operator-modal-destination.test.js
+function orderDestination(o) {
+    return o.destination || o.delivery_node || '—';
 }
 
 // sendBackCard renders a tote press's SEND BACK line, as the server decided it

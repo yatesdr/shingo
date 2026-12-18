@@ -1,4 +1,4 @@
-// operator-modal-clear-running.test.js, a case of TestJSUnits: the node
+﻿// operator-modal-clear-running.test.js, a case of TestJSUnits: the node
 // modal's header status line (renderModal, operator-modal.js) while a loader
 // home's clear runs. Core authors the clear: the Edge writes no runtime order
 // pointer (engine/operator_home_clear.go), and the board draws the clear's
@@ -72,8 +72,11 @@ vm.runInContext(modelSrc, ctx);
 vm.runInContext('var PRESS_MAX_MS = 2000; var pressInFlight = false; var pressStartedAt = 0; var pendingEntry = null; var posting = new Set();', ctx);
 vm.runInContext(extractFn(modalSrc, 'pressIsStale'), ctx);
 vm.runInContext(extractFn(modalSrc, 'actionBtn'), ctx);
-vm.runInContext("var TO_MARKET_LABEL = 'TO MARKET'; function withQueueCause(s) { return s; }", ctx);
+vm.runInContext("var TO_MARKET_LABEL = 'TO MARKET'; function withQueueCause(s) { return s; }; var STATUS_COLORS = {}; function orderStatusLabel(o) { return (o.order_type || '') + ': ' + (o.status || '') + (o.queue_reason ? ' - ' + o.queue_reason : ''); }", ctx);
 vm.runInContext(extractFn(modalSrc, 'orderStatusChip'), ctx);
+vm.runInContext(extractFn(modalSrc, 'orderIsHere'), ctx);
+vm.runInContext(extractFn(modalSrc, 'orderHalf'), ctx);
+vm.runInContext(extractFn(modalSrc, 'orderDestination'), ctx);
 vm.runInContext(extractFn(windowSrc, 'windowRole'), ctx);
 vm.runInContext(extractFn(windowSrc, 'isOwnEmptyOut'), ctx);
 vm.runInContext(extractFn(modalSrc, 'loaderOffersClear'), ctx);
@@ -88,7 +91,7 @@ function status(orders) {
         runtime: {},
         orders: orders,
     });
-    const m = content.innerHTML.match(/<div class="modal-status">([^<]*)/);
+    const m = content.innerHTML.match(/<div class="modal-status">(?:<span[^>]*>)?([^<]*)/);
     return m ? m[1] : '(no status line)';
 }
 
@@ -97,7 +100,7 @@ const clearMove = { id: 41, status: 'in_transit', order_type: 'move', payload_co
 
 (function () {
     const got = status([clearMove]);
-    eq(got.indexOf('[REP] ') === 0, true, 'a clear running at the home: the header says an order is running (got ' + got + ')');
+    eq(got.indexOf('move: in_transit') === 0, true, 'a clear running at the home: the header says an order is running (got ' + got + ')');
     eq(got.indexOf('No active orders') < 0, true, 'a clear running at the home: not "No active orders"');
 })();
 
@@ -112,3 +115,5 @@ const clearMove = { id: 41, status: 'in_transit', order_type: 'move', payload_co
 
 console.log('operator-modal clear running: ' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed === 0 ? 0 : 1);
+
+

@@ -673,10 +673,11 @@ body {
     margin-bottom: 4px;
 }
 
-/* ===== Lineside Bar + Stranded Chips (phase 4) ===== */
+/* ===== Lineside Bar (phase 4) =====
+   The stranded chips are gone from the station: display-only information
+   with no action, managed on the Production page's Lineside Buckets table. */
 
-.os-lineside-active-row,
-.os-lineside-stranded-row {
+.os-lineside-active-row {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -692,7 +693,6 @@ body {
     color: var(--os-text-muted);
     min-width: 72px;
 }
-.os-lineside-label.stranded { color: var(--os-amber); }
 
 .os-lineside-chips {
     display: flex;
@@ -717,13 +717,6 @@ body {
     border-color: var(--os-blue);
     color: #cfe;
 }
-.os-lineside-chip.stranded {
-    background: rgba(160, 110, 20, 0.22);
-    border-color: var(--os-amber);
-    color: #fc8;
-    cursor: pointer;
-}
-.os-lineside-chip.stranded:hover { background: rgba(160, 110, 20, 0.38); }
 
 /* ===== Release Prompt (phase 4) ===== */
 
