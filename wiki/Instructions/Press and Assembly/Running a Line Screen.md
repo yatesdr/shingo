@@ -2,6 +2,8 @@
 
 ## Reading a tile
 
+![The tile colors and their words](media/reading-a-tile.png)
+
 - **The big number** is how many parts are in the window right now. The smaller number after the slash is how many parts are in the bin when it is full.
 - **The active running part number is located at the bottom of the button.**
 - **A loading window** shows words instead of a number:

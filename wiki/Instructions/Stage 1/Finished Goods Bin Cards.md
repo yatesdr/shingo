@@ -4,6 +4,8 @@ A finished-goods card is the window where full carts wait to leave. Nothing come
 
 ## What the words mean
 
+![The finished-goods cards and their words](media/finished-goods-cards.png)
+
 | Word | Meaning |
 |---|---|
 | ARRIVED | A full cart is parked there, ready for you to unload. The card blinks until you do. |

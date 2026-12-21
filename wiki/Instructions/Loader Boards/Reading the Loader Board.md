@@ -4,6 +4,8 @@ A loader board is the loading operator's screen: every tile is a window you fill
 
 ## The top line
 
+![The banner and its chips](media/the-banner.png)
+
 The banner at the top says **RUNNING**, with one chip for each line the board feeds. Each chip shows the line's name and the cart type it wants.
 
 - A chip that says **waiting** - that line is out of carts and needs one soon. Bring that kind first.
