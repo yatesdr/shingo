@@ -1,12 +1,27 @@
 # Reading the Loader Board
 
-> THIS PAGE IS A PLACEHOLDER — its words still need writing. The floor should not see it until it is finished.
+A loader board is the loading operator's screen: every tile is a window you fill, and the top line shows which lines are running and what kind of cart they need.
 
-A loader board is the supply operator's overview: every tile is a fill window, and the board's own top line carries the banner. Green is a full window parked, amber is one on its way, gray is a window waiting for an empty.
+## The top line
 
-## What belongs here
+The banner at the top says **RUNNING**, with one chip for each line the board feeds. Each chip shows the line's name and the cart type it wants.
 
-- The board's top line and what it asks for
-- Window colors: full, inbound, empty
-- What to bring and when
-- Clearing a window on the board
+- A chip that says **waiting** - that line is out of carts and needs one soon. Bring that kind first.
+- A chip that says **incoming** - a cart is already on its way to that line.
+- During a changeover the label says **CHANGE OVER IN PROGRESS**, and the new lines' chips show up next to the running ones.
+
+## The windows
+
+- **Green** - a full cart is parked there, ready to go.
+- **Yellow** - a cart is on its way.
+- **Gray** - the window is empty. This is where you load.
+- The number on a tile is how many parts are in the cart.
+
+## What to bring and when
+
+Bring the cart type the waiting chip asks for. Load it at an empty (gray) window. When it is loaded, the window turns green and the system takes it from there.
+
+## Other buttons
+
+- **Request empty** - ask for an empty cart when none is parked.
+- **CLEAR BIN** (on a window's card) - empty a cart that should not be there.

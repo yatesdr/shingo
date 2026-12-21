@@ -1,41 +1,43 @@
 # Running a Line Screen
 
-A line screen is the press or assembly line's own view: every tile is a window the line draws from, the big number is what stands there, and the STYLE chip in the header starts a changeover.
-
 ## Reading a tile
 
-- **The big number** is the count, in UoP — what the window holds right now.
-- **The line under it** names the part the window carries.
-- **The color** is the state: green is healthy, amber is part-way or changing, red wants your attention. A red tile that pulses is an empty window the line is waiting on.
+- **The big number** is how many parts are in the window right now. The smaller number after the slash is how many parts are in the bin when it is full.
+- **The active running part number is located at the bottom of the button.**
+- **A loading window** shows words instead of a number:
+  - **AWAITING BIN** - a robot is bringing an empty cart to this window so you can load it. The robot may be coming from anywhere in the plant - it is not bringing parts to your line, just the empty cart.
+  - **AWAITING FULL** - a robot is bringing a full cart to this window so you can unload it. Same idea: the cart comes from a storage spot, not straight from another line.
+  - **LOADED** - the cart is ready.
+  - **EMPTY** - the window is empty.
+- **The color** tells you how things are going:
+  - **Green** - all good.
+  - **Yellow** - the window is about half full, or the line is busy with a delivery.
+  - **Red** - running low, check on it.
+  - **Blinking red** - the window is empty and the line is waiting. This needs attention.
+- **The small pill at the top** shows when a robot is driving to or from the tile: it says Arriving, or how many minutes until it gets there.
+
+## The small chips on a tile
+
+A tile can show little chips next to its number:
+
+- **REORDER AT n: LINE IDLE** (or PAUSED, SWITCHED OFF, CHECK COUNT) - this position stopped ordering parts on its own. The number is the level it usually orders at. Ask a supervisor to turn it back on, or tap REQUEST on the tile to order once by hand.
+- **NO BIN: STROKES LOGGED** - the line started counting parts at this spot before the cart got there. The count is not lost - it goes onto the cart when it arrives.
+- **Robot on its way for the empty - partial follows** - a robot is coming to pick up an empty cart. Do nothing. It handles itself.
 
 ## Starting a changeover
 
-1. Tap the **STYLE** chip in the header. The changeover picker opens.
-2. Pick the style the line is moving to.
-3. Work the steps top to bottom — each step's button says what it does.
+1. Tap the **CHANGEOVER** button at the top of the screen.
+2. Pick the part the line is switching to.
+3. Follow the steps on the screen, top to bottom. Each button tells you what it does.
 
-A cart parked mid-change holds its place until the change finishes: leave it alone, the changeover puts it back where it belongs. Full details: **Changeover**.
+The **STYLE** chip next to it just shows what the line is doing right now. Tapping it does not start anything.
 
-## Clearing a window
+While a changeover runs, some carts sit and wait. Leave them alone. When the changeover is done, everything goes back where it belongs. More details: **Changeover**.
 
-1. Tap the card. The CLEAR panel opens.
-2. Choose the carrier type if the card asks for one.
-3. Tap CLEAR. The window empties and the state line changes.
+## A cart with parts still in it
 
-> A cart that says CLEARED · ROBOT COMING is already on its way — you do not need to do anything to it.
+If a window has a cart with some parts still in it, tap the window. The screen will say UNLOAD, not CLEAR. Tap UNLOAD and the cart goes home with its parts counted.
 
-## The alarm chips
+## When a part is not on the screen
 
-A tile can wear chips above its count:
-
-- **REORDER AT n** — the window's part is below its reorder point; replenishment already knows.
-- **NO BIN: STROKES LOGGED** — the line counted strokes with no carrier there; the count is running on the line, not on a cart.
-- **A held partial's line name** — the window holds an unfinished cart for that line; UNLOAD clears it, not CLEAR.
-
-## When a job isn't set up
-
-If the part you need is not on the screen, you can create the job right at the line — see **Operator HMI Screen Creator**.
-
-## When the AMR needs a person
-
-Open **Robots** → the Maintenance tab and call it over — the words: **Calling a Robot Over**.
+If you need a part that is not on the screen, you can add it yourself right at the line. See **Operator HMI Screen Creator**.
