@@ -8,6 +8,8 @@ A changeover moves the line from one part to another. On this screen it is a con
 2. Pick the style the line is moving to.
 3. Click **Start** to start the Changeover.
 
+![The changeover picker](media/changeover-picker.png)
+
 ## The colors you will see during a changeover
 
 | Color | Meaning |
@@ -15,6 +17,8 @@ A changeover moves the line from one part to another. On this screen it is a con
 | **Purple** | A cart is moving to or from the line right now |
 | **Orange** | That window is part of the changeover in progress |
 | **Blue, pulsing** | Release ready — the window can be released now |
+
+![The changeover colors](media/changeover-colors.png)
 
 The colors are one cue per tile: a priority state (orange, blue) replaces the window's fill color while it lasts, and the purple clears as soon as the cart arrives or leaves.
 
