@@ -243,8 +243,9 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 		// wiki/Instructions folder, read-only, rendered — public like the
 		// station displays it serves. The index is the section menu's JSON;
 		// a page is the rendered fragment the pop-up shows.
-		r.Get("/instructions", h.handleInstructionsIndex)
-		r.Get("/instructions/*", h.handleInstructionsPage)
+        r.Get("/instructions", h.handleInstructionsIndex)
+        r.Get("/instructions/*", h.handleInstructionsPage)
+        r.Get("/instructions-media/*", h.handleInstructionsMedia)
 
 		// ── Login/logout ────────────────────────────────────────
 		r.Get("/login", h.handleLoginPage)

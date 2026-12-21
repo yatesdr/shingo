@@ -274,3 +274,64 @@ func instructionsLinkize(text string) string {
 		text = text[i+j+2:]
 	}
 }
+
+// instructionsMediaType is the content type a media file serves as, by its
+// extension. The reader's pages embed photographs and screenshots
+// (![caption](media/tap.png)); an extension the table does not know serves
+// as application/octet-stream, which a browser downloads rather than
+// renders — the honest answer for a file the pages never meant to carry.
+var instructionsMediaType = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".svg":  "image/svg+xml",
+}
+
+// handleInstructionsMedia serves one media file the pages embed: the same
+// folder the reader renders, the same traversal guard, read-only. A .md
+// refused here — the renderer stays the pages' only door, so a typo in a
+// media path cannot hand out a page's source with headers that make a
+// browser download it. GET /instructions-media/*
+func (h *Handlers) handleInstructionsMedia(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "*")
+	if dec, err := url.PathUnescape(name); err == nil {
+		name = dec
+	}
+	clean := filepath.Clean(filepath.FromSlash(name))
+	root, err := filepath.Abs(instructionsRoot)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	full := filepath.Join(root, clean)
+	if !strings.HasPrefix(full, root+string(filepath.Separator)) {
+		http.Error(w, "not an instructions page", http.StatusNotFound)
+		return
+	}
+	if strings.EqualFold(filepath.Ext(full), ".md") {
+		http.Error(w, "not an instructions page", http.StatusNotFound)
+		return
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		http.Error(w, "not an instructions page", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		http.Error(w, "not an instructions page", http.StatusNotFound)
+		return
+	}
+	ct, ok := instructionsMediaType[strings.ToLower(filepath.Ext(full))]
+	if !ok {
+		// ServeContent sniffs what it is not told; a type the table does not
+		// name downloads rather than renders, the honest answer for a file
+		// the pages never meant to carry.
+		ct = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ct)
+	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
+}

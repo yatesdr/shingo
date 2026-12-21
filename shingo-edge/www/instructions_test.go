@@ -27,7 +27,7 @@ import (
 	"shingoedge/domain"
 )
 
-// chiRouterForInstructions is the two routes over a bare Handlers: the
+// chiRouterForInstructions is the three routes over a bare Handlers: the
 // instructions handlers read a folder and touch nothing else on Handlers.
 func chiRouterForInstructions(t *testing.T) http.Handler {
 	t.Helper()
@@ -35,6 +35,7 @@ func chiRouterForInstructions(t *testing.T) http.Handler {
 	h := &Handlers{}
 	r.Get("/instructions", h.handleInstructionsIndex)
 	r.Get("/instructions/*", h.handleInstructionsPage)
+	r.Get("/instructions-media/*", h.handleInstructionsMedia)
 	return r
 }
 
@@ -54,6 +55,14 @@ func instructionsFixture(t *testing.T) http.Handler {
 	}
 	write("Presses & Lines/Lineside Bin Cards.md", "# Lineside Bin Cards\n\nTap the card, then CLEAR.\n\nSee [[Stage 2/The Bin Hold]].\n")
 	write("Stage 2/The Bin Hold.md", "# The Bin Hold\n\nThe tile wears HOLDING.\n")
+	// A page's embedded media: a PNG the reader's img tags load, and a file
+	// that must NOT serve through the media door — a page's source is the
+	// renderer's to hand out, never a download.
+	if err := os.MkdirAll(filepath.Join(root, "Presses & Lines", "media"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write("Presses & Lines/media/tap.png", "PNG-BYTES")
+	write("Presses & Lines/Lineside Bin Cards.md.bak", "not a page")
 
 	old := instructionsRoot
 	instructionsRoot = root
@@ -218,5 +227,53 @@ func TestInstructions_DuplicateNamesAgree(t *testing.T) {
 					name, copies[0].path, copies[i].path)
 			}
 		}
+	}
+}
+
+// TestInstructions_MediaServesAndRefuses is the media door's pin: a page's
+// embedded image serves with its image content type, a path cannot leave
+// the folder, and a page's source never serves as a download.
+func TestInstructions_MediaServesAndRefuses(t *testing.T) {
+	srv := instructionsFixture(t)
+
+	// The image serves, as an image.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		"/instructions-media/Presses%20&%20Lines/media/tap.png", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET the png = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
+		t.Errorf("content type = %q, want image/png", ct)
+	}
+	if rec.Body.String() != "PNG-BYTES" {
+		t.Errorf("body = %q, want the file's bytes", rec.Body.String())
+	}
+
+	// A page's source is the renderer's, never a download.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		"/instructions-media/Presses%20&%20Lines/Lineside%20Bin%20Cards.md", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("GET a .md through the media door = %d, want 404", rec.Code)
+	}
+
+	// Any other file the table does not name serves as octet-stream.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		"/instructions-media/Presses%20&%20Lines/Lineside%20Bin%20Cards.md.bak", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET the .bak = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/octet-stream" {
+		t.Errorf("content type = %q, want application/octet-stream", ct)
+	}
+
+	// The path cannot leave the folder.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		"/instructions-media/../instructions_test.go", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("GET out of the folder = %d, want 404", rec.Code)
 	}
 }
