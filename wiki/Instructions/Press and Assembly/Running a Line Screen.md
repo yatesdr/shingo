@@ -2,8 +2,6 @@
 
 ## Reading a tile
 
-![The tile colors and their words](media/reading-a-tile.png)
-
 - **The big number** is how many parts are in the window right now. The smaller number after the slash is how many parts are in the bin when it is full.
 - **The active running part number is located at the bottom of the button.**
 - **A loading window** shows words instead of a number:
@@ -11,11 +9,15 @@
   - **AWAITING FULL** - a robot is bringing a full cart to this window so you can unload it. Same idea: the cart comes from a storage spot, not straight from another line.
   - **LOADED** - the cart is ready.
   - **EMPTY** - the window is empty.
+![A loading window's words](media/tile-words.png)
+
 - **The color** tells you how things are going:
   - **Green** - all good.
   - **Yellow** - the window is about half full, or the line is busy with a delivery.
   - **Red** - running low, check on it.
   - **Blinking red** - the window is empty and the line is waiting. This needs attention.
+![The four colors](media/tile-colors.png)
+
 - **The small pill at the top** shows when a robot is driving to or from the tile: it says Arriving, or how many minutes until it gets there.
 
 ## The small chips on a tile
@@ -25,6 +27,8 @@ A tile can show little chips next to its number:
 - **REORDER AT n: LINE IDLE** (or PAUSED, SWITCHED OFF, CHECK COUNT) - this position stopped ordering parts on its own. The number is the level it usually orders at. Ask a supervisor to turn it back on, or tap REQUEST on the tile to order once by hand.
 - **NO BIN: STROKES LOGGED** - the line started counting parts at this spot before the cart got there. The count is not lost - it goes onto the cart when it arrives.
 - **Robot on its way for the empty - partial follows** - a robot is coming to pick up an empty cart. Do nothing. It handles itself.
+
+![The small chips](media/tile-chips.png)
 
 ## Starting a changeover
 
