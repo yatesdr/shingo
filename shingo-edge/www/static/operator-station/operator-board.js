@@ -143,7 +143,7 @@ function lessCard(key, acts) {
 // ── the bands ────────────────────────────────────────────────────────────────
 
 // buildBanner draws the stage-2 running banner (stageTwoBanner): one chip per
-// line and the bin type its running payload uses, a waiting line's tag amber
+// line and the bin types its running payload may ride, a waiting line's tag amber
 // at its chip's edge. A changeover in flight rides as incoming chips beside
 // the running ones, and the label names it. Display-only: nothing here taps.
 function buildBanner(rows) {

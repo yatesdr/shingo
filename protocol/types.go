@@ -366,7 +366,8 @@ const (
 // OrderType is the typed kind of a fulfillment order, shared by the Edge's
 // orders.Order.OrderType and Core's dispatch layer; on the wire it is a plain
 // string. Core plans Retrieve, RetrieveEmpty and Move (the plain family) and
-// Complex; an empty wanted at a height is a RetrieveEmpty stating it
+// Complex; a TakeHome is issued as a Move; an empty wanted at a height is a
+// RetrieveEmpty stating it
 // (OrderRequest.Want), not a type of its own. OrderTypeStore and
 // OrderTypeIngest name values no production code mints or branches on
 // ("store" is the bin resolver's put mode, now binresolver.ResolveMode;
@@ -381,6 +382,14 @@ const (
 	OrderTypeMove          OrderType = "move"           // generic move; no manifest semantics
 	OrderTypeComplex       OrderType = "complex"        // multi-step order composed of sub-steps
 	OrderTypeIngest        OrderType = "ingest"         // edge-legacy: no longer minted (manifest-only ingest write); kept for historical order rows
+	// OrderTypeTakeHome is a station asking Core to take one bin home: the bin
+	// it names (OrderRequest.BinID) standing on its source, to where Core's
+	// chooser sends it (shingo-core dispatch.Dispatcher.TakeHome), so the
+	// station names no destination. Core issues it as a Move. A keep-staged
+	// spot's keeper sends it for a bin that is not the spot's spare. An older
+	// Core refuses it as a type it does not serve (TermUnknownType), so Core
+	// deploys first.
+	OrderTypeTakeHome OrderType = "take_home"
 	// OrderTypeReshuffleRestore is the retired restore-blockers housekeeping
 	// type: nothing creates one (blockers lie where a dig leaves them), and the
 	// constant stays so historical rows and Core's retirement sweep

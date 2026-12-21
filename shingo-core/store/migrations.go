@@ -237,6 +237,7 @@ func migrationList() []migration {
 		{215, "a node's depth rules: a physical node with a parent has a depth (CHECK nodes_parented_has_depth), and no two slots of one lane share one (constraint trigger nodes_lane_depth_unique, deferred to commit); up refuses a database that breaks either, naming the nodes", v215Up, v215Verify, v215Down},
 		{216, "idx_station_log_verdicts_catch_up: the verdicts judged at row 2 (m6_row = 2), the rows the doubt list's catch-ups start from (stationlog.CatchUpBins); down drops it", v216Up, v216Verify, v216Down},
 		{217, "idx_station_log_verdicts_cart_stay: a cart's verdicts by the stamp of their stay, then station and log row, so a cart's count reads the verdicts after its latest declaration and not every one it had (stationlog.FoldCarts); down drops it", v217Up, v217Verify, v217Down},
+		{218, "orders.recovers_order_id's comment: a cancelled or failed order's deck or set-down return, or the bins page's Return of an ended order's bin; down puts v185's text back", v218Up, nil, v218Down},
 	}
 }
 

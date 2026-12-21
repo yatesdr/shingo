@@ -445,8 +445,8 @@ func TestChangeoverFlow_CancelMidRelease(t *testing.T) {
 // two legs both failed is in error, and Retry makes the mode's two legs again,
 // as START made them (the same steps), linked to the task as siblings: not a
 // stage order. While they are live, Retry is refused and names the live order.
-// With no changeover open it is refused in plain words, not the
-// store's "sql: no rows in result set".
+// With no changeover open, or one being cancelled, it is refused in plain
+// words, not the store's "sql: no rows in result set".
 func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -515,6 +515,12 @@ func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), live.UUID) {
 			t.Errorf("Retry with order %s live = %v, want a refusal naming it", live.UUID, err)
 		}
+	}
+
+	_, err = db.Exec(`UPDATE process_changeovers SET state = ? WHERE id = ?`, domain.ChangeoverCancelling, changeover.ID)
+	testutil.MustNoErr(t, err, "the changeover, being cancelled")
+	if err, want := retry(), "the changeover is being cancelled, so there is nothing to Retry"; err == nil || err.Error() != want {
+		t.Errorf("Retry while the changeover is being cancelled = %v, want %q", err, want)
 	}
 }
 

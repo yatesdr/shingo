@@ -104,9 +104,9 @@ const (
 	carriedInAt = "02 waiting at IN-STG for the station"
 )
 
-// redirectRun drives census case name on a fresh database and an engine over
-// f to the cut named cut (numbered as the census numbers it), and runs at
-// there.
+// redirectRun drives census case name on a database of its own (censusDB) and
+// an engine over f to the cut named cut (numbered as the census numbers it),
+// and runs at there.
 func redirectRun(t *testing.T, f *redirectFleet, name, cut string, at func(cr *censusRun) bool) *censusRun {
 	t.Helper()
 	var c comingvectors.Case
@@ -122,7 +122,7 @@ func redirectRun(t *testing.T, f *redirectFleet, name, cut string, at func(cr *c
 	if _, err := fmt.Sscanf(cut, "%d", &cutAt); err != nil {
 		t.Fatalf("fixture: cut %q has no number", cut)
 	}
-	db := testDB(t)
+	db := censusDB(t, c)
 	cr := newCensusRun(t, newPinRig(t, db, f.SimulatorBackend, newTestEngine(t, db, f)), c, cutAt-1)
 	cr.at = func(got string) bool {
 		if got != cut {

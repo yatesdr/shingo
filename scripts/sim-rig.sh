@@ -14,7 +14,7 @@
 #   kill-before-handle KIND [FILTER...]
 #                                the Edge exits (3) after reading the next word of KIND, before
 #                                handling it, once
-#                                FILTER: node=NAME bin=ID order=UUID count=N
+#                                FILTER: node=NAME bin=ID order=UUID ask=KIND count=N
 #   kill-mid-poll N              the Edge exits (3) between statement N and N+1 (its COMMIT included)
 #                                of the next counted poll that reaches it, the poll uncommitted, once
 #   rigs                         the Edge's rigs, each with the words it has acted on
@@ -195,11 +195,11 @@ spec() {
     v="${f#*=}"
     case "$f" in
       delay=*) j="$j,\"delay\":\"$v\"" ;;
-      node=*|order=*) [ -n "$v" ] || die "$f: empty"; j="$j,\"${f%%=*}\":\"$v\"" ;;
+      node=*|order=*|ask=*) [ -n "$v" ] || die "$f: empty"; j="$j,\"${f%%=*}\":\"$v\"" ;;
       bin=*|count=*)
         case "$v" in ''|*[!0-9]*) die "$f: want a number" ;; esac
         j="$j,\"${f%%=*}\":$v" ;;
-      *) die "filter $f: want node=, bin=, order= or count=" ;;
+      *) die "filter $f: want node=, bin=, order=, ask= or count=" ;;
     esac
   done
   echo "$j}"

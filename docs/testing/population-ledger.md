@@ -8203,3 +8203,57 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### DEAD — `TestNodeTaskState_AwaitingMaterialIsNeverTerminal`
+- test: `TestNodeTaskState_AwaitingMaterialIsNeverTerminal` · pkg `shingoedge/domain` · run `-run '^TestNodeTaskState_AwaitingMaterialIsNeverTerminal$'` · `shingo-edge/domain/changeover_node_state_test.go:12` @ `43eba5336` · tags `none`
+- code: DEAD (pinned that `awaiting_material` holds the cutover gate; the state is deleted, its only writer, the version-0 arm's `stampAwaitingMaterial`, having no sender: a changeover starts only with a Core that answers its act (`refuseWithoutCoresAct`), whose words are versioned; Edge v79 moves any task left in it to `staging_requested`)
+- assertion map: "awaiting_material is never terminal" → none (no state); the gate holding a `staging_requested` task, where v79 puts them → `domain.NodeTaskState.IsTerminal` and `TestV79_AnAwaitingTaskMovesToStagingRequested`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestAwaitingMaterial_EntryFromQueueReasonPush`
+- test: `TestAwaitingMaterial_EntryFromQueueReasonPush` · pkg `shingoedge/engine` · run `-run '^TestAwaitingMaterial_EntryFromQueueReasonPush$'` · `shingo-edge/engine/changeover_abandon_test.go:42` @ `43eba5336` · tags `none`
+- code: DEAD (pinned `stampAwaitingMaterial`, entered only from a version-0 order.update's waiting_for_material code; no Core that can start this build's changeover sends one, and the stamp, the state and the Changeover page's arm are deleted)
+- assertion map: every assertion → none (no writer left); the order's queue reason the version-0 arm still writes → `TestHandleOrderUpdate_KeepsQueueReasonWhileStillWaiting`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_AWrongBinIsLeftStanding`
+- test: `TestKeepStagedKeeper_AWrongBinIsLeftStanding` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_AWrongBinIsLeftStanding$'` · `shingo-edge/engine/keep_staged_decide_test.go:371` @ `bab90ba6e` · tags `none`
+- code: STALE
+- assertion map: the behaviour it pinned is reversed, so each assertion is replaced, not kept. "No refill and no return with a wrong bin on the spot" → `TestKeepStagedKeeper_AWrongBinIsTakenHome`: one take-home naming the bin and no destination, no refill while it stands, one refill once the spot reads bare. "The board names the spot for a person to move" → `TestKeepStagedKeeper_AWrongBinStays` (a person's stop, a bin Core does not name, a take-home Core refused) and the rows of `TestDecideSpot_TheRule`.
+- mutation: `decideSpot` answers a wrong bin with "Move it by hand" and no take-home, as at the base → `TestKeepStagedKeeper_AWrongBinIsTakenHome` fails both subtests (`returns=0`)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `decideSpot`'s PIN line names `TestKeepStagedKeeper_AWrongBinIsTakenHome`
+- verified at: the commit that adds this row
+
+### STALE — `TestLegSetAsideOn_WhereTheLegStands`
+- test: `TestLegSetAsideOn_WhereTheLegStands` · pkg `shingoedge/engine` · run `-run '^TestLegSetAsideOn_WhereTheLegStands$'` · `shingo-edge/engine/changeover_cancel_act_test.go:852` @ `9afa1c513` · tags `none`
+- code: STALE
+- assertion map: it pinned `legSetAsideOn`, the CANCEL's own test of whether a leg stood between setting a bin down on the spot and lifting it again, which is deleted with the CANCEL's own spot decision. The behaviour it served, no take-home of a bin a leg set down there and still lifts, is now the keeper's guard for any leg still dropping onto the spot (`legDropsOnSpot`), pinned by `TestChangeoverCancel_ASpotALegSetABinDownOnIsCores` (no take-home while the flown leg is live; one once Core's act ended a leg not yet with the fleet). The guard is coarser: it waits for the leg to end, not only for it to pass the spot.
+- mutation: `legDropsOnSpot` ignores a leg's drop onto the spot → `TestChangeoverCancel_ASpotALegSetABinDownOnIsCores/set_down_and_waiting` fails (one take-home of the bin the flown leg set down, want none)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `keepCancelledSpots` names `TestChangeoverCancel_ASpotALegSetABinDownOnIsCores`
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing`
+- test: `TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing$'` · `shingo-edge/engine/keep_staged_keeper_test.go:117` @ `ba3c7162c` · tags `none`
+- code: STALE
+- assertion map: the behaviour it pinned is reversed for a leg Core holds queued. "Nothing ordered while the line's queued swap stages on the spot behind a wrong bin" → `TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap`: the take-home is made while the swap is queued, no refill while the swap is queued, on its way, set down or collecting its carrier, one refill once it ends. The wait it pinned stays for a leg past Core's queue and for a holding leg → `TestKeepStagedKeeper_ALegOnItsWayOrHoldingOnTheSpotHoldsTheTakeHome`, the drops rows of `TestDecideSpot_TheRule`, and `TestLegAtSpot`.
+- mutation: `keepSpotLocked` returns early on a queued leg as on a dispatched one (`f.drops || f.queued`), as at the base → `TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap` fails (`refills=0 returns=0`)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: its SPR ALN_011 scar moves to `TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap`
+- verified at: the commit that adds this row
+
+### STALE — `TestScenario_KeepStagedWrongSpare_APersonsMoveIsTheExit`
+- test: `TestScenario_KeepStagedWrongSpare_APersonsMoveIsTheExit` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_KeepStagedWrongSpare_APersonsMoveIsTheExit$'` · `integration/scenarios/keep_staged_wrong_spare_test.go:34` @ `ba3c7162c` · tags `docker`
+- code: STALE
+- assertion map: its exit is reversed: a person's move at Core is no longer the way out, the keeper's take-home is. "Core sends nothing with a wrong bin on the swap's staging spot" → `wrongBinUnderTheQueuedSwap`, run by both new scenarios (both legs queued at Core with no vendor order, one held dropoff-occupied). "Nothing on the Edge moves the wrong bin" → reversed: `TestScenario_KeepStagedWrongSpare_TakenHomePastTheLinesQueuedSwap` (the take-home holds the bin at Core and carries it to its market); still true under a person's stop → `TestScenario_KeepStagedWrongSpare_APersonsStopHoldsItUntilTheRestart` (no take-home over the held interval, the bin on the spot, the legs queued at both, the tile's sentence). "The held swap goes once the spot clears, its carrier from the market" → `wrongBinGoesHomeThenTheSwap` (`finishSwap`: the legs with the fleet, staged, released, confirmed). Under this change it still passed, on timing alone: the take-home came from the keeper pass the bins copy ran after its check, not the one its `RestartKeeper` ran (the run's log: "the bins copy — the keeper decides it again", then "bin 2 on KSW-SPOT is not its spare — Core takes it home").
+- mutation: the old guard order (a queued leg waited for as one on its way) → `TestScenario_KeepStagedWrongSpare_TakenHomePastTheLinesQueuedSwap` fails (timed out waiting for the keeper's take-home), as at its red commit
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

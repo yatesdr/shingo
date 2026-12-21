@@ -41,7 +41,6 @@ caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/changeov
 caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/floor_new_part_test.go 1
 caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/keep_staged_cell_test.go 1
 caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/keep_staged_recovery_test.go 3
-caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/keep_staged_wrong_spare_test.go 1
 caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/keep_staged_wrong_type_test.go 1
 caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/line_inbound_test.go 2
 caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/press_index_pair_liveness_test.go 1

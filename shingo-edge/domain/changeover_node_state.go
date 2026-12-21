@@ -33,16 +33,6 @@ const (
 	NodeTaskCancelled NodeTaskState = "cancelled"
 	NodeTaskError     NodeTaskState = "error"
 
-	// NodeTaskAwaitingMaterial marks a swap/evacuate task whose SUPPLY order
-	// is parked on Core with queue code waiting_for_material — the material
-	// pool at the order's own node (its anchor) is dry, so Core queued the
-	// order instead of failing it terminal. Written by the orders manager when
-	// a version-0 order.update's queue reason lands (an older Core's word);
-	// exits through the normal staged-delivery writer when material arrives,
-	// or the changeover's CANCEL. NON-terminal with NO carve-out: an awaiting
-	// task blocks changeover completion until one of those happens.
-	NodeTaskAwaitingMaterial NodeTaskState = "awaiting_material"
-
 	// NodeTaskAbandoned marks a task one of whose orders was cancelled outside
 	// a changeover CANCEL (Engine.handleOrphanedTaskOrderCompleted). TERMINAL:
 	// the changeover completes without this node's new material, same semantic
@@ -59,26 +49,28 @@ const (
 	// CheckDropoffCapacity on the corresponding Core-side queued order.
 	NodeTaskCapacityBlocked NodeTaskState = "capacity_blocked"
 
-	// NodeTaskWaiting marks a position a changeover changes that waits for
-	// Core's act on the orders still bringing a bin there: inserted at CONFIRM,
-	// planned when the act's answer comes (Engine.planWaitingPositions), by the
-	// planner Retry runs. NOT terminal, so the cutover waits for it.
+	// NodeTaskWaiting marks a position a changeover changes that waits while
+	// an order of the style leaving still works its cell: inserted at CONFIRM,
+	// and planned by the planner Retry runs once none does
+	// (Engine.planClearPositions, from the changeover's one point). NOT
+	// terminal, so the cutover waits for it.
 	NodeTaskWaiting NodeTaskState = "waiting"
 )
 
 // nodeTaskMoves is the transition table: from each state, the states a write
 // may move a task to; writing a task's own state again is always allowed.
 // Nothing leaves cancelled (a late completion must not revive a CANCEL's task).
-// Nothing is written into unchanged or waiting (both are only inserted). A waiting task leaves as a planned
-// one would, or for swap_required when the plan has nothing for it. A finished
-// task leaves only for Switch or CANCEL; a released one also for its other
-// leg's end (error, abandoned) and, by that door only, for the RELEASE
-// put-back (CanPutBackTo). The guarded write is
-// processes.UpdateChangeoverNodeTaskState.
+// No write moves a task into unchanged or waiting: both are inserted, and
+// waiting is also the RELEASE put-back's (CanPutBackTo). A waiting task is
+// claimed to swap_required by the one caller that plans it
+// (processes.ClaimWaitingNodeTask), or leaves as a planned one would. A
+// finished task leaves only for Switch or CANCEL; a released one also for its
+// other leg's end (error, abandoned) and, by that door only, for the RELEASE
+// put-back. The guarded write is processes.UpdateChangeoverNodeTaskState.
 // PIN: TestNodeTaskMoves_TheTable, TestUpdateChangeoverNodeTaskState_RefusesAMoveTheTableDoesNotHold
 var nodeTaskMoves = func() map[NodeTaskState][]NodeTaskState {
 	working := []NodeTaskState{NodeTaskStagingRequested, NodeTaskEmptyRequested, NodeTaskLineCleared,
-		NodeTaskReleased, NodeTaskSwitched, NodeTaskError, NodeTaskAwaitingMaterial, NodeTaskAbandoned,
+		NodeTaskReleased, NodeTaskSwitched, NodeTaskError, NodeTaskAbandoned,
 		NodeTaskCapacityBlocked, NodeTaskCancelled}
 	return map[NodeTaskState][]NodeTaskState{
 		NodeTaskSwapRequired:     working,
@@ -87,7 +79,6 @@ var nodeTaskMoves = func() map[NodeTaskState][]NodeTaskState {
 		NodeTaskEmptyRequested:   working,
 		NodeTaskLineCleared:      working,
 		NodeTaskError:            working,
-		NodeTaskAwaitingMaterial: working,
 		NodeTaskCapacityBlocked:  working,
 		NodeTaskReleased:         {NodeTaskSwitched, NodeTaskError, NodeTaskAbandoned, NodeTaskCancelled},
 		NodeTaskSwitched:         {NodeTaskCancelled},

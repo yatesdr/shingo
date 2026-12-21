@@ -2041,3 +2041,34 @@ func TestV217_UpAndDown(t *testing.T) {
 		}
 	}
 }
+
+// TestV218_UpAndDown: at this build orders.recovers_order_id's comment is
+// v218's, naming the set-down return and the bins page's Return beside the
+// deck; down puts v185's text back, and up brings v218's back, twice without
+// error.
+func TestV218_UpAndDown(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	comment := func() string {
+		return rowsOf(t, db.DB, `SELECT COALESCE(col_description('public.orders'::regclass,
+			(SELECT attnum FROM pg_attribute WHERE attrelid = 'public.orders'::regclass AND attname = 'recovers_order_id')), '')`)[0]
+	}
+	const corrected, v185 = "or set down short of its last drop, or, on the bins page's Return", "left on a robot's deck by a cancel"
+	if got := comment(); !strings.Contains(got, corrected) || strings.Contains(got, v185) {
+		t.Fatalf("at this build orders.recovers_order_id's comment is %q, want v218's (%q)", got, corrected)
+	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 218), "down through 218")
+	if got := comment(); !strings.Contains(got, v185) {
+		t.Errorf("after down v218 orders.recovers_order_id's comment is %q, want v185's (%q)", got, v185)
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if got := comment(); !strings.Contains(got, corrected) {
+			t.Errorf("boot %d: after up orders.recovers_order_id's comment is %q, want v218's (%q)", boot, got, corrected)
+		}
+	}
+}

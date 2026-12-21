@@ -7,7 +7,7 @@ type Emitter interface {
 	EmitOrderReceived(orderID int64, edgeUUID, stationID string, orderType protocol.OrderType, payloadCode, deliveryNode string)
 	EmitOrderDispatched(orderID int64, vendorOrderID, sourceNode, destNode string)
 	// recovers is the order's recovers_order_id (nil for every order that is not
-	// a cancel-return), passed through onto the event payload for the three
+	// a Core-minted return), passed through onto the event payload for the three
 	// terminal emits below.
 	EmitOrderFailed(orderID int64, edgeUUID, stationID, errorCode, detail string, recovers *int64)
 	EmitOrderSkipped(orderID int64, edgeUUID, stationID, errorCode, detail string)

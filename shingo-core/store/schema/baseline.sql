@@ -1,4 +1,4 @@
--- Core's schema at v217 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v218 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -1132,7 +1132,7 @@ COMMENT ON COLUMN public.orders.orphan_aged_at IS 'When an order was judged an o
 
 COMMENT ON COLUMN public.orders.destination_resolved_at IS 'When the store-slot selector chose this order''s destination, at intake. Written only by admission (admit), only when resolveSyntheticDestination rewrote a group into a concrete slot; NULL means the destination was not chosen at intake (named concretely by the sender, or the group was full and planMove resolves it at dispatch). It exists for one reader, the burial shadow''s tripwire (service/burial_shadow.go), which has to tell a placement that skipped the guard from a guard consulted before the world moved, and so has to know when the guard looked: intake resolves before the order row exists, and the fleet commit can follow minutes later when the order queues behind capacity. Nullable, and the fallback is the old behaviour: an order without a stamp is judged against fleet commit.';
 
-COMMENT ON COLUMN public.orders.recovers_order_id IS 'The cancelled order whose bin this order returns (v140). Set only on a Core-minted return for a bin left on a robot''s deck by a cancel; NULL on every other order.';
+COMMENT ON COLUMN public.orders.recovers_order_id IS 'The order whose bin this Core-minted return takes home (v140): a cancelled or failed order whose bin was left on a robot''s deck or set down short of its last drop, or, on the bins page''s Return, the bin''s last order once that order is over. Written once, at issue; NULL on every other order.';
 
 COMMENT ON COLUMN public.orders.named_bin_id IS 'The one bin a move is for, named by the station that sent it (a keep-staged spare''s return; v141). The bin hold and claim statements take that bin and no other, and only while it stands on the source node. NULL on every other order. No foreign key: a bin row deleted under a waiting move must read as the bin has left, not turn the move into one that names nothing.';
 
@@ -2266,6 +2266,7 @@ INSERT INTO public.schema_migrations VALUES (214, now());
 INSERT INTO public.schema_migrations VALUES (215, now());
 INSERT INTO public.schema_migrations VALUES (216, now());
 INSERT INTO public.schema_migrations VALUES (217, now());
+INSERT INTO public.schema_migrations VALUES (218, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 

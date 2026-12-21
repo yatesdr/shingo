@@ -216,7 +216,7 @@ func TestStyleDeleteImpact_Keys(t *testing.T) {
 	testutil.MustNoErr(t, json.Unmarshal(raw, &keys), "unmarshal")
 	got := slices.Sorted(maps.Keys(keys))
 	want := []string{
-		"changeover_node_tasks", "changeover_participants", "changeover_station_tasks",
+		"changeover_node_tasks", "changeover_participants",
 		"changeovers_from_detached", "changeovers_to", "claims", "counter_snapshots", "hourly_counts",
 		"name", "parts_counted", "reporting_points", "retired", "style_id", "total_deleted",
 	}

@@ -106,8 +106,8 @@ func (e *Engine) createHeldPullingLeg(changed OrderStatusChangedEvent) {
 // from the held task alone: its claims, its situation, the pulling bit as the
 // start read it, and the two styles' tooling. The task is left alone unless it
 // still has no order and is in the state the start created it in, and while
-// the changeover's CANCEL has its act out (cancelOut).
-// PIN: TestSequentialChangeover_APartnerDeliveredWhileItsCancelIsOutMakesNoLeg
+// the changeover is cancelling.
+// PIN: TestSequentialChangeover_APartnerDeliveredWhileItsChangeoverIsCancellingMakesNoLeg
 func (e *Engine) heldLegAfterDelivery(orderID int64, processNodeID *int64, why string) {
 	if processNodeID == nil {
 		return
@@ -117,7 +117,7 @@ func (e *Engine) heldLegAfterDelivery(orderID int64, processNodeID *int64, why s
 		return
 	}
 	co, err := e.db.GetActiveProcessChangeover(node.ProcessID)
-	if err != nil || co == nil || e.cancelOut(co.ID) {
+	if err != nil || co == nil || co.State == domain.ChangeoverCancelling {
 		return
 	}
 	task, err := e.db.GetChangeoverNodeTaskByNode(co.ID, node.ID)

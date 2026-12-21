@@ -81,16 +81,20 @@ func (m *Manager) holdPersonAt(order *orders.Order, who string) {
 	m.holdKeeperAt(order, domain.HoldPerson, who, fmt.Sprintf("cancelled order %d", order.ID))
 }
 
-// holdFailedAt is a failure of the order: a retry.
+// holdFailedAt is a failure of the order: a retry. A take-home Core refused
+// holds nothing (refusedTakeHome).
 func (m *Manager) holdFailedAt(order *orders.Order, detail string) {
+	if refusedTakeHome(order) {
+		return
+	}
 	m.holdKeeperAt(order, domain.HoldRetry, domain.KeeperByCore, fmt.Sprintf("order %d failed (%s)", order.ID, detail))
 }
 
 // holdSkippedAt is Core skipping the order: a retry for a keep-staged refill
 // or return, so the keeper does not re-ask a minute later; nothing for
-// auto-reorder, whose next ask is the level's.
+// auto-reorder, whose next ask is the level's, nor for a refused take-home.
 func (m *Manager) holdSkippedAt(order *orders.Order, detail string) {
-	if m.keeperOf(order) != domain.KeeperKeepStaged {
+	if m.keeperOf(order) != domain.KeeperKeepStaged || refusedTakeHome(order) {
 		return
 	}
 	m.holdKeeperAt(order, domain.HoldRetry, domain.KeeperByCore, fmt.Sprintf("order %d was skipped (%s)", order.ID, detail))
@@ -138,4 +142,14 @@ func (m *Manager) settleCancelHold(orderID int64, p *protocol.OrderCancelled) {
 // holds nothing.
 func (m *Manager) CancelOrderByPerson(orderID int64, who string) error {
 	return m.AskCancel(orderID, CancelAsk{By: domain.CancelByPerson, Who: who})
+}
+
+// refusedTakeHome reports whether the order is a take-home Core ended before
+// choosing a home (CreateTakeHomeOrder): a move naming its bin whose delivery
+// Core's word never filled. It holds no keeper. The keeper reads the refusal
+// off this row and does not ask again for that bin (engine decideSpot), and a
+// retry hold would also stop the spot's refill for ten minutes after the bin
+// is moved, by hand or by the order Core named as holding it.
+func refusedTakeHome(o *orders.Order) bool {
+	return o.OrderType == protocol.OrderTypeMove && o.DeliveryNode == "" && o.BinID != nil
 }

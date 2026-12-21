@@ -133,7 +133,7 @@ type OrderCompletedEvent struct {
 	EdgeUUID  string
 	StationID string
 	// RecoversOrderID is the emitting order's recovers_order_id: set only on a
-	// Core-minted return (the cancelled or failed order whose bin it returns),
+	// Core-minted return (the ended order whose bin it returns),
 	// nil on every other order. Carried so a subscriber that cares about returns can
 	// tell from the payload, with no read, that this order is not one.
 	RecoversOrderID *int64
@@ -157,7 +157,7 @@ type OrderFailedEvent struct {
 	ErrorCode string
 	Detail    string
 	// RecoversOrderID is the emitting order's recovers_order_id: set only on a
-	// Core-minted return (the cancelled or failed order whose bin it returns),
+	// Core-minted return (the ended order whose bin it returns),
 	// nil on every other order. Carried so a subscriber that cares about returns can
 	// tell from the payload, with no read, that this order is not one.
 	RecoversOrderID *int64
@@ -190,7 +190,7 @@ type OrderCancelledEvent struct {
 	Code     protocol.TermCode
 	ByPerson bool
 	// RecoversOrderID is the emitting order's recovers_order_id: set only on a
-	// Core-minted return (the cancelled or failed order whose bin it returns),
+	// Core-minted return (the ended order whose bin it returns),
 	// nil on every other order. Carried so a subscriber that cares about returns can
 	// tell from the payload, with no read, that this order is not one.
 	RecoversOrderID *int64

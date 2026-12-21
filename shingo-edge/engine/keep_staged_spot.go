@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"slices"
+	"strconv"
 
 	"shingo/protocol"
 	"shingoedge/domain"
@@ -12,14 +13,15 @@ import (
 
 // What a keep-staged spot needs, decided in one place. A keep-staged claim
 // keeps one spare on its spot: a REQUEST's swap fetches from there when a right
-// spare stands on it (refillPickup), else from the inbound source (requestClaim).
+// spare stands on it (refillPickup), else from the inbound source (requestClaim),
+// and orders nothing while the bins table cannot answer for it (readSpotAtRequest).
 // What stands there is Core's answer and what is coming is the Edge's own order
 // rows; nothing about the spot is stored. Every arrival is a plain retrieve the
-// keeper decides (decideSpot), and a REQUEST makes none. A running line moves no
-// bin off its spot: a spare goes back when what the spot is kept for changes (a
-// changeover's start and cancel, spotChange.sendsBack; the save that clears the
-// flag, spotsCleared; a refill a cancel left flying, returnUnwantedLanding).
-// PIN: TestKeepStagedRequest_AsksOnlyForTheLine, TestArch_RefillSpotHasOneCaller
+// keeper decides (decideSpot), and a REQUEST makes none. A bin that is not the
+// spare is taken home where Core chooses (takeSpotBinHome), and the refill
+// comes once it is lifted and no leg of the line is still to set a carrier
+// down there.
+// PIN: TestKeepStagedRequest_AsksOnlyForTheLine, TestArch_RefillSpotHasOneCaller, TestKeepStagedKeeper_AWrongBinIsTakenHome
 
 // spotNode is the claim's keep-staged node (its spot), blank when it keeps no
 // spare. Nil-safe, for the callers that hold an optional claim.
@@ -51,8 +53,10 @@ func spareCarries(c *processes.NodeClaim) string {
 // bins table (readOfBinsRow).
 type spotRead struct {
 	// known is false when the table did not answer for the spot, or answers a
-	// node Core does not have. Nothing is decided on an unknown: ordering on one is
-	// how a spot gets two spares.
+	// node Core does not have. The keeper decides nothing on an unknown: ordering
+	// on one is how a spot gets two spares. A REQUEST orders nothing while the
+	// table cannot answer (readSpotAtRequest), and builds as a line without a
+	// spot on Core's answer that it has no such node.
 	known    bool
 	occupied bool
 	// payload is what the bin standing there carries; blank for an empty.
@@ -63,6 +67,9 @@ type spotRead struct {
 	// binID is Core's id for the bin standing there; 0 when none was named. A
 	// return of the spare names it, so the return lifts that bin or nothing.
 	binID int64
+	// binLabel is Core's label for the bin standing there, blank for none; the
+	// board names the bin by it, else by binID (binName).
+	binLabel string
 	// catalog is the part-to-carrier list Core sent with the node list, in
 	// force when the spot was read; nil before the first one arrives. A spare's
 	// carrier is judged against it (spareIsRight).
@@ -92,59 +99,128 @@ func readOfBinsRow(r protocol.NodeBinsRow, catalog []protocol.PayloadBinTypeInfo
 		}
 	}
 	return spotRead{known: known, occupied: r.Occupied, payload: r.PayloadCode, bare: r.Bare,
-		binType: r.BinTypeCode, binID: r.BinID, catalog: catalog, partial: r.Partial, inbound: inbound}
+		binType: r.BinTypeCode, binID: r.BinID, binLabel: r.BinLabel, catalog: catalog, partial: r.Partial,
+		inbound: inbound}
+}
+
+// binName is the bin standing on the spot as the board names it: Core's label,
+// else Core's id.
+func (r spotRead) binName() string {
+	if r.binLabel != "" {
+		return r.binLabel
+	}
+	return strconv.FormatInt(r.binID, 10)
 }
 
 // spotFacts is everything the keeper decides a spot from, read before deciding
 // so the decision itself is pure (decideSpot).
 type spotFacts struct {
-	// read is Core's answer for the spot, with a spare that already has a live
-	// return taken off it (lessLeaving).
+	// read is Core's answer for the spot.
 	read spotRead
+	// leaving is true when a live order of the line takes a bin off the spot
+	// to anywhere but the line (spotLeaving): the bin standing there is going.
+	leaving bool
+	// refused is the newest take-home of the bin standing there, when it ended
+	// without taking the bin (refusedHome); nil for none.
+	refused *domain.Order
 	// coming is the line's live refills to the spot (spotComing).
 	coming int
-	// drops is true when a live leg of the line will still drop onto the spot:
-	// a swap planned before the spot was kept, staging its own carrier there.
+	// drops is true when a live leg of the line holds a carrier on the spot, or
+	// will still set one down there and is past Core's queue or lifts there
+	// first (spotLegs): a robot may be on its way, or holding the bin standing
+	// there.
 	drops bool
+	// queued is true when a live leg of the line that Core holds queued will
+	// set its carrier down on the spot before it lifts anything there: a swap
+	// staging on the spot, held while a bin stands on it (spotLegs). It holds
+	// back the refill, not the take-home.
+	queued bool
 	// held is what holds the keeper's ask (domain.KeepStagedHeld): its row at
-	// the position, or the line's switch. A hold stops refills, never a return.
+	// the position, or the line's switch. Every hold stops refills; only a
+	// person's stop (domain.HoldPerson) also stops a take-home.
 	held domain.KeeperHeld
 }
 
-// decideSpot is the decision for a keep-staged spot, called by the keeper
-// (keepSpotLocked) at each decision point: the level sweep (idle lines
-// included), a lift at the spot, the end of any order of the line, and the
-// spot's row changing in the bins copy. The rule is one right spare standing or
-// on its way, at most one refill in flight, onto a bare spot. A wrong bin is
-// left where it stands and the board names it for a person to move: a refill
-// cannot be set down on it, and the Edge did not put it there. Nothing is
-// ordered ahead of a lift: a spare a swap is about to take counts as standing,
-// and the refill behind it comes at the lift (keepSpotOnPickup). It returns the
-// orders to make and the board's sentence for the spot, blank for none.
-// PIN: TestDecideSpot_TheRule, TestKeepStagedKeeper_AWrongBinIsLeftStanding, TestKeepStagedKeeper_NothingAheadOfALift
-func decideSpot(c *processes.NodeClaim, f spotFacts) (spotPlan, string) {
-	spot := spotNode(c)
+// decideSpot is the decision for a keep-staged spot at each of the keeper's
+// decision points (keepSpotLocked); c is the claim keeping it, nil for none any
+// more. It returns the orders to make and the board's sentence, blank for none.
+// The rule: one right spare standing or on its way, at most one refill in
+// flight, onto a bare spot, nothing ahead of a lift (keepSpotOnPickup); any
+// other bin Core names goes home where Core chooses (takeSpotBinHome), even
+// past a leg of the line Core holds queued to set down there (spotFacts.queued),
+// which Core sends once the bin is lifted and the refill waits for. A leg on its
+// way there or holding a bin there, or a person's stop, holds the take-home; a
+// bin Core does not name or did not take stays for a person to move.
+// PIN: TestDecideSpot_TheRule, TestKeepStagedKeeper_AWrongBinIsTakenHome, TestKeepStagedKeeper_NothingAheadOfALift, TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap, TestKeepStagedKeeper_ALegOnItsWayOrHoldingOnTheSpotHoldsTheTakeHome, TestKeepStagedKeeper_APersonsStopNamesTheBinTheLinesSwapWaitsFor
+func decideSpot(spot string, c *processes.NodeClaim, f spotFacts) (spotPlan, string) {
 	if spot == "" || !f.read.known {
 		return spotPlan{}, ""
+	}
+	right := c != nil && spareIsRight(c, f.read)
+	var home spotPlan
+	var stays string
+	if f.read.occupied && !right {
+		home, stays = spotBinHome(spot, f)
+	}
+	if f.held.Hold == domain.HoldPerson {
+		if home.home != 0 && f.queued && !f.drops {
+			// The stop keeps the bin standing, and the line's swap waits for it.
+			return spotPlan{}, fmt.Sprintf("Keep-staged is stopped and bin %s blocks %s. Move it, or restart keep-staged.",
+				f.read.binName(), spot)
+		}
+		return spotPlan{}, f.held.Sentence
+	}
+	if f.drops {
+		return spotPlan{}, spotWaitsSentence(spot)
+	}
+	if f.read.occupied && !right {
+		return home, stays
+	}
+	if c == nil {
+		return spotPlan{}, ""
+	}
+	if f.queued {
+		return spotPlan{}, spotWaitsSentence(spot)
 	}
 	if f.held.Holds() {
 		return spotPlan{}, f.held.Sentence
 	}
-	if f.drops {
-		return spotPlan{}, "Keep-staged waits: an order of this line is still bringing a bin to " + spot + "."
-	}
-	right := spareIsRight(c, f.read)
-	if f.read.occupied && !right {
-		return spotPlan{}, fmt.Sprintf("Keep-staged waits: the bin on %s is not a spare for %s. Move it by hand.",
-			spot, c.PayloadCode)
+	if f.read.occupied && f.leaving {
+		return spotPlan{}, ""
 	}
 	return reconcileSpot(c, f.read.occupied, right, f.coming), ""
+}
+
+// spotBinHome is the take-home of the bin on the spot that is not its spare:
+// the plan naming it, or, when it stays, the board's sentence saying why
+// (blank while an order of the line takes it off).
+func spotBinHome(spot string, f spotFacts) (spotPlan, string) {
+	switch {
+	case f.leaving:
+		return spotPlan{}, ""
+	case f.read.binID == 0:
+		return spotPlan{}, fmt.Sprintf("Keep-staged waits: Core does not name the bin on %s. Move it by hand.", spot)
+	case f.refused != nil:
+		return spotPlan{}, fmt.Sprintf("Keep-staged waits: Core did not take the bin on %s home (order %d %s). "+
+			"Move it by hand.", spot, f.refused.ID, f.refused.Status)
+	}
+	return spotPlan{home: f.read.binID, homeCarries: f.read.payload}, ""
+}
+
+// spotWaitsSentence is the board's sentence while a leg of the line is still
+// to set a carrier down on the spot.
+func spotWaitsSentence(spot string) string {
+	return "Keep-staged waits: an order of this line is still bringing a bin to " + spot + "."
 }
 
 // spotPlan is the orders the keeper makes for the spot.
 type spotPlan struct {
 	// refills is how many plain retrieves to the spot to create.
 	refills int
+	// home is Core's id for the bin to take home off the spot, 0 for none, and
+	// homeCarries what it carries (blank for an empty).
+	home        int64
+	homeCarries string
 }
 
 // reconcileSpot is the arithmetic of what the spot needs: one spare, standing or
@@ -277,6 +353,32 @@ func spotLeaving(rows []domain.Order, spot, line string) int {
 	return n
 }
 
+// refusedHome is the newest of rows' moves off spot to anywhere but line for
+// bin binID, when it ended without taking the bin: failed or skipped (Core
+// refused the take-home, or could not carry it out). The bin then stays for a
+// person to move, and the keeper does not ask again while it stands there. A
+// cancelled one is no refusal: a person's cancel stops the keeper
+// (domain.HoldPerson), and a changeover act's end leaves the bin to decide
+// again. The keeper's rows hold the newest such move in any status
+// (ListKeptSpotRows).
+func refusedHome(rows []domain.Order, spot, line string, binID int64) *domain.Order {
+	var newest *domain.Order
+	for i := range rows {
+		o := &rows[i]
+		if binID == 0 || o.BinID == nil || *o.BinID != binID || o.OrderType != protocol.OrderTypeMove ||
+			o.SourceNode != spot || o.DeliveryNode == line {
+			continue
+		}
+		if newest == nil || o.ID > newest.ID {
+			newest = o
+		}
+	}
+	if newest != nil && (newest.Status == protocol.StatusFailed || newest.Status == protocol.StatusSkipped) {
+		return newest
+	}
+	return nil
+}
+
 // lessLeaving is the read with a spare that is already going taken off it: a
 // spot whose bin has a live return is decided as bare. Counted as standing, the
 // spare would be kept and nothing ordered behind it, and the return would leave
@@ -306,10 +408,21 @@ func (s spotAtRequest) takesSpare(c *processes.NodeClaim) bool {
 // readSpotAtRequest reads the line's rows for a keep-staged claim whose spot Core
 // answered for; nothing for any other claim. It fails closed: a request that
 // cannot tell what is leaving or coming takes neither the spare nor a market
-// carrier, and the next request re-asks.
-func (e *Engine) readSpotAtRequest(node *processes.Node, claim *processes.NodeClaim, read spotRead) (spotAtRequest, error) {
+// carrier, and the next request re-asks. A spot the table cannot answer for
+// (cell.spotWhy) is refused as spotUnread before any read: read bare, the
+// market swap would stage on it past a refill already on its way, and each
+// would hold the other.
+// PIN: TestKeepStagedUnread_TheSweepBuildsNoSwapOnASpotItCannotRead
+func (e *Engine) readSpotAtRequest(node *processes.Node, claim *processes.NodeClaim, cell cellRead) (spotAtRequest, error) {
+	read := cell.spot
 	s := spotAtRequest{read: read}
-	if spotNode(claim) == "" || !read.known {
+	if spotNode(claim) == "" {
+		return s, nil
+	}
+	if cell.spotWhy != "" {
+		return s, &spotUnread{node: node.Name, spot: spotNode(claim), why: cell.spotWhy}
+	}
+	if !read.known {
 		return s, nil
 	}
 	rows, err := e.db.ListActiveOrdersByProcessNode(node.ID)
@@ -320,6 +433,17 @@ func (e *Engine) readSpotAtRequest(node *processes.Node, claim *processes.NodeCl
 	s.leaving = spotLeaving(rows, spotNode(claim), claim.CoreNodeName) > 0
 	s.coming = spotComing(rows, claim, read.inbound)
 	return s, nil
+}
+
+// spotUnread is a REQUEST refused because the bins table cannot answer for its
+// line's kept spot (why: Actable's reason, or NotActableUnwatched). The sweep
+// logs it and asks again on its next pass; a person's press is held until a
+// keeper pass reads the spot (answerLocked, fireHeldLocked).
+type spotUnread struct{ node, spot, why string }
+
+func (err *spotUnread) Error() string {
+	return fmt.Sprintf("node %s: keep-staged spot %s cannot be read (%s) — nothing is ordered until Core says what stands there",
+		err.node, err.spot, err.why)
 }
 
 // requestClaim is the claim a REQUEST builds its plan from, for both roles, and
@@ -357,9 +481,10 @@ func withoutSpot(c *processes.NodeClaim) *processes.NodeClaim {
 // leg that drops on the spot, so they would hold each other. Taking the coming
 // spare orders nothing new; Core holds the pickup until it lands. A swap that
 // does not stage on the spot fetches from the market. A bin standing on the
-// spot is no refusal: Core holds a market swap staging there (waiting for
-// slot, dropoff occupied), as on any line whose staging node is occupied.
-// PIN: TestKeepStagedRequest_ASpareOnItsWayIsWaitedFor
+// spot is no refusal: Core holds a market swap staging there queued (dropoff
+// occupied) until the bin is lifted, and a bin that is not the spare the
+// keeper takes home past it (decideSpot).
+// PIN: TestKeepStagedRequest_ASpareOnItsWayIsWaitedFor, TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap
 func takesComingSpare(claim *processes.NodeClaim, s spotAtRequest, d *SwapDispatch) bool {
 	if d == nil || spotNode(claim) == "" || !s.read.known || s.coming == 0 {
 		return false
@@ -389,6 +514,40 @@ func spotSteps(steps []protocol.ComplexOrderStep, spot string) (drops, lifts boo
 	return drops, lifts
 }
 
+// legAtSpot is what one live leg says about the spot, by its steps and its
+// status: drops when it holds a carrier there (holdsOnSpot), or sets one down
+// there and either is past Core's queue or lifts there first (a robot may be
+// on its way, or the plan may hold the bin standing there); queued when it
+// sets its carrier down there before lifting anything there and Core holds it
+// queued (protocol.IsWaiting), which leaves the standing bin to the keeper:
+// Core keeps the leg's drop there blocked while the bin stands, and plans no
+// lift of it.
+// PIN: TestLegAtSpot, TestScenario_KeepStagedWrongSpare_TakenHomePastTheLinesQueuedSwap (integration, Core's take-home)
+func legAtSpot(status protocol.Status, steps []protocol.ComplexOrderStep, spot string) (drops, queued bool) {
+	if holdsOnSpot(steps, spot) {
+		return true, false
+	}
+	setsDown, liftsFirst := false, false
+	for _, s := range steps {
+		if s.Node != spot {
+			continue
+		}
+		switch s.Action {
+		case protocol.ActionDropoff:
+			setsDown = true
+		case protocol.ActionPickup:
+			liftsFirst = liftsFirst || !setsDown
+		}
+	}
+	switch {
+	case !setsDown:
+		return false, false
+	case liftsFirst || !protocol.IsWaiting(status):
+		return true, false
+	}
+	return false, true
+}
+
 // holdsOnSpot reports whether a leg lifts a carrier at the spot and then waits
 // there with it: a tool change taking the kept spare as its incoming bin holds
 // it on the spot until Tooling done (toolChangeTrip.bringAndHold where it
@@ -415,32 +574,41 @@ func holdsOnSpot(steps []protocol.ComplexOrderStep, spot string) bool {
 	return false
 }
 
-// applySpotPlan creates the keeper's refills. Each is attributed to the line
-// (process_node_id), written into no runtime slot and linked to no changeover
-// task, and auto-confirms, because nobody receives a carrier onto a staging
-// node. The keeper's plan returns no bin: a spotPlan holds refills alone.
+// applySpotPlan makes the keeper's orders for spot: the take-home of a bin
+// that is not its spare (takeSpotBinHome), and the refills of claim c (nil
+// for a spot no claim keeps, which is refilled by nothing). Each refill is
+// attributed to the line (process_node_id), written into no runtime slot and
+// linked to no changeover task, and auto-confirms, because nobody receives a
+// carrier onto a staging node.
 //
 // A failure here is logged, and the next decision point — the sweep's keeper,
 // a lift at the spot, the next order of the line to end, or the spot's row
 // changing in the bins copy — re-reads the spot and asks again.
-func (e *Engine) applySpotPlan(node *processes.Node, c *processes.NodeClaim, plan spotPlan, origin ordermgr.Origin) {
+func (e *Engine) applySpotPlan(node *processes.Node, spot string, c *processes.NodeClaim, plan spotPlan, origin ordermgr.Origin) {
+	if plan.home != 0 {
+		e.takeSpotBinHome(node, spot, plan.homeCarries, plan.home, origin)
+	}
+	if c == nil {
+		return
+	}
 	e.refillSpot(node, c, plan.refills, origin)
 	if plan.refills > 0 {
 		e.logFn("keep-staged: node %s spot %s: refills=%d", node.Name, spotNode(c), plan.refills)
 	}
 }
 
-// returnSpare sends the bin standing on a spot back to a claim's inbound source
-// by a plain move that says what it carries (blank for an empty) and names the
-// bin: binID, as the read that decided the return saw it. Core lifts that bin
-// or nothing, so a return still waiting when something else lifts the spare
-// does not carry away the refill that lands after it. 0 names no bin, and Core
-// takes whatever stands there. Attributed to node, the line whose spare it was.
-func (e *Engine) returnSpare(node *processes.Node, spot, source, carried string, binID int64, origin ordermgr.Origin) {
+// takeSpotBinHome asks Core to take the bin binID, standing on spot, home where
+// Core chooses (orders.Manager.CreateTakeHomeOrder), saying what it carries
+// (blank for an empty). Core takes that bin or none, and refuses one another
+// order holds or one with no home; the refusal ends the row, which the keeper
+// reads (refusedHome). Attributed to node, the line whose spot it was.
+func (e *Engine) takeSpotBinHome(node *processes.Node, spot, carried string, binID int64, origin ordermgr.Origin) {
 	nodeID := node.ID
-	if _, err := e.orderMgr.CreateMoveOrderForBin(&nodeID, spot, source, carried, binID, origin); err != nil {
-		e.logFn("keep-staged: node %s: return the spare on %s to %s: %v", node.Name, spot, source, err)
+	if _, err := e.orderMgr.CreateTakeHomeOrder(&nodeID, spot, carried, binID, origin); err != nil {
+		e.logFn("keep-staged: node %s: take bin %d on %s home: %v", node.Name, binID, spot, err)
+		return
 	}
+	e.logFn("keep-staged: node %s: bin %d on %s is not its spare — Core takes it home", node.Name, binID, spot)
 }
 
 // refillSpot sends n plain retrieves from the claim's inbound source to its

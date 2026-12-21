@@ -77,17 +77,18 @@ func parseID(r *http.Request, param string) (int64, error) {
 }
 
 // askPendingNotice is what a station shows when its tap went to Core as an ask
-// and Core had not answered within the tap's wait (engine.AskWait). It should
-// not say "failed": the request is out and the answer, when it comes, redraws
-// the tile. The station holds that action's button while the answer is out.
+// and Core had not answered within the tap's wait (engine.AskWait), and when a
+// REQUEST is held until Core says what stands on its kept spot. It should not
+// say "failed": the request is out and the answer, when it comes, redraws the
+// tile. The station holds that action's button while the answer is out.
 //
 // OWNER-WORDS
 const askPendingNotice = "sent — waiting for Core"
 
-// writeAskPending answers an operator action whose ask is still out (err is
-// engine.ErrAskPending): 202 with pending true and the notice, which the
-// station shows as a notice and not an error (operator-util.js postAction).
-// false, writing nothing, for any other error.
+// writeAskPending answers an operator action whose ask is still out, or a
+// REQUEST held (err is engine.ErrAskPending): 202 with pending true and the
+// notice, which the station shows as a notice and not an error
+// (operator-util.js postAction). false, writing nothing, for any other error.
 func writeAskPending(w http.ResponseWriter, r *http.Request, err error) bool {
 	if !errors.Is(err, engine.ErrAskPending) {
 		return false

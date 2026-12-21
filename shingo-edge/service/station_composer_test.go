@@ -76,7 +76,7 @@ func TestComposerPresets_AStoredPresetRendersACard(t *testing.T) {
 	}
 
 	svc := NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })
@@ -165,7 +165,7 @@ func TestComposerPresets_AShapeNobodyRunsSaysSo(t *testing.T) {
 	}
 
 	svc := NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	data, err := svc.ComposerForProcess(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if len(data.Presets) != 1 {
@@ -186,7 +186,7 @@ func TestComposerDataCarriesWhatThePickerDraws(t *testing.T) {
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 	svc := NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })

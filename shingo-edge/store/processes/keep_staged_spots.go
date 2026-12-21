@@ -18,9 +18,6 @@ type KeptSpot struct {
 	StyleID int64
 	Line    string
 	Spot    string
-	// Source is the claim's inbound source: where its spare came from, and so
-	// where a spare left behind by a cleared or moved spot goes back to.
-	Source string
 }
 
 // CheckKeepStagedSpots is the dedicated-spot rule over the finished table, run

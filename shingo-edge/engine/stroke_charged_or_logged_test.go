@@ -9,6 +9,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/plc"
 	"shingoedge/store/processes"
 )
@@ -189,5 +190,51 @@ func TestPinNoCart_TheRowsStayOpenAcrossACompletionAndALanding(t *testing.T) {
 	}
 	if got := runtimeOf(t, eng, node).RemainingUOPCached; got != 40 {
 		t.Errorf("the MIRROR-R cart = %d, want 40: it lands at its full count", got)
+	}
+}
+
+// TestPinNoCart_TheOtherPartRuleIsTheStrokes: the seat's other-part rule
+// (RuntimeState.RecordsOtherPart), which auto-reorder reads, is the count
+// rule's: at a seat with a cart bound, recorded or not, as the claim's part,
+// an alternate, another part or empty, it records another part exactly when a
+// consume stroke of the claim's part would not draw that cart (cartOfThePart).
+func TestPinNoCart_TheOtherPartRuleIsTheStrokes(t *testing.T) {
+	t.Parallel()
+	bin := int64(7)
+	claim := &processes.NodeClaim{Role: protocol.ClaimRoleConsume, PayloadCode: "PART-A",
+		AllowedPayloadCodes: []string{"PART-A", "PART-ALT"}}
+	for _, part := range []string{"PART-A", "PART-ALT", "PART-B", ""} {
+		for _, source := range []string{"known", string(domain.CarrierAssumed), "unrecorded"} {
+			rt := &processes.RuntimeState{ActiveBinID: &bin, RemainingUOPCached: 40,
+				LinesidePayloadCode: domain.LinesidePayloadCode(part)}
+			switch source {
+			case "known":
+				rt.LinesidePayloadKnown = true
+			case string(domain.CarrierAssumed):
+				rt.LinesideSource = source
+			}
+			if other, drawn := rt.RecordsOtherPart(claim), cartOfThePart(rt, claim); other == drawn {
+				t.Errorf("a cart %s as %q: records another part %v, drawn by a consume stroke %v, want exactly one",
+					source, part, other, drawn)
+			}
+		}
+	}
+}
+
+// TestConsumeStroke_AnotherPartsCartKeepsItsRecord: a consume stroke at a
+// position whose bin the seat records as another part draws nothing from it,
+// at 0 or with parts in it: the seat's record and count stand.
+func TestConsumeStroke_AnotherPartsCartKeepsItsRecord(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{0, 10} {
+		e, db, f := otherPartsPosition(t, protocol.ClaimRoleConsume, "PART-OLD", count)
+		e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
+		rt, _ := seatAndClaim(t, db, f)
+		if rt.RemainingUOPCached != count || string(rt.LinesidePayloadCode) != "PART-OLD" || !rt.LinesidePayloadKnown ||
+			rt.LinesideSource != string(domain.CarrierFromLanding) {
+			t.Errorf("at %d, after one stroke the seat counts %d of %q (known %t, from %q), want %d of PART-OLD, "+
+				"known, from the landing", count, rt.RemainingUOPCached, rt.LinesidePayloadCode, rt.LinesidePayloadKnown,
+				rt.LinesideSource, count)
+		}
 	}
 }

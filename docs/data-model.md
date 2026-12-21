@@ -182,16 +182,16 @@ as its delivery node. Two facts follow:
   derives its own at intake from the steps (`extractEndpoints`: the last pickup-or-dropoff). When Core changes an
   order's route, its word carries the new plan and the Edge rewrites its column to the plan's last set-down
   (`PlanRow.DeliveryNode`). Never reason from one side's column about the other's.
-- **Neither names where a leg's bin rests.** A complex leg has several dropoffs, auto-confirmed legs store `''`, and
-  a leg names where the robot finished — a flipped press-index R2 sets the fresh bin on the press and ends at the
+- **Neither names where a leg's bin rests.** A complex leg has several dropoffs, a steady swap's auto-confirmed legs
+  store `''`, and a leg names where the robot finished — a flipped press-index R2 sets the fresh bin on the press and ends at the
   back position, where its refill lands.
 
 So "does this order leave a bin at node N" has one rule, `protocol.OrderPlacesBinAt`: a complex order by
 `protocol.PlacesBinAt` over its steps, any other type by its delivery node. A leg's role is read the same way, off
 its steps (`legTakesLineBin` on Core for the evac shape; `ReleaseStagedOrders` on the Edge through
-`classifyLegs`). The Edge's column comment on `orders.delivery_node` ([Edge: `orders`](#schema-reference)) is
-stale where it says nothing that matters reads the complex value and that the two sides' values are independent:
-this section is the current account (the comment lives in SQLite's stored DDL, so changing it rebuilds the table).
+`classifyLegs`). The Edge's column comment on `orders.delivery_node` ([Edge: `orders`](#schema-reference)) says
+the same since Edge v77, which rebuilt the table to change it (SQLite keeps the comment in the stored DDL); an Edge
+file older than the baseline carries no comment there.
 
 Core's column is load-bearing for routing: `patchRedirectSegments` makes every release's final dropoff the order's
 `delivery_node` wherever they differ, which holds because every writer of the column writes where the plan ends and
@@ -318,6 +318,7 @@ is the act between `pending` and `dispatched`, not a stored status.
 | `move` | `OrderTypeMove` | generic move; no manifest semantics |
 | `complex` | `OrderTypeComplex` | multi-step order composed of sub-steps |
 | `ingest` | `OrderTypeIngest` | edge-legacy: no longer minted (manifest-only ingest write); kept for historical order rows |
+| `take_home` | `OrderTypeTakeHome` | OrderTypeTakeHome is a station asking Core to take one bin home: the bin it names (OrderRequest.BinID) standing on its source, to where Core's chooser sends it (shingo-core dispatch.Dispatcher.TakeHome), so the station names no destination. Core issues it as a Move. A keep-staged spot's keeper sends it for a bin that is not the spot's spare. An older Core refuses it as a type it does not serve (TermUnknownType), so Core deploys first. |
 | `reshuffle_restore` | `OrderTypeReshuffleRestore` | OrderTypeReshuffleRestore is the retired restore-blockers housekeeping type: nothing creates one (blockers lie where a dig leaves them), and the constant stays so historical rows and Core's retirement sweep (store/orders.go) match a name rather than a raw string. |
 
 <!-- /generated -->

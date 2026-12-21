@@ -157,10 +157,10 @@ const (
 	EventChangeoverVerifyCleared
 
 	// EventChangeoverChanged fires when the engine changes a changeover with
-	// no door to tell the stations (ChangeoverChangedEvent): Core's answer to
-	// a CANCEL's act cancelled it (applyCancelAnswer), in the tap's wait or
-	// after it. The stations are told as a door tells them (SSE
-	// "changeover-update").
+	// no door to tell the stations (ChangeoverChangedEvent): a CANCEL marked it
+	// cancelling, a cancel finished (finishCancelIfClear), in the tap or after
+	// it, or Core's refusal of a CANCEL put it back to active (cancelRefused).
+	// The stations are told as a door tells them (SSE "changeover-update").
 	EventChangeoverChanged
 )
 

@@ -214,6 +214,10 @@ const (
 // complete is not the one open (it ended, or another opened). Nothing moved.
 var errNotTheOpenChangeover = errors.New("the changeover is not the open one")
 
+// errChangeoverCancelling is the door's refusal of a changeover a CANCEL has
+// marked (domain.ChangeoverCancelling), in the words the floor reads.
+var errChangeoverCancelling = errors.New("cannot cutover: the changeover is being cancelled")
+
 // CompleteProcessProductionCutover is the operator's CUTOVER: the door, gated,
 // on the changeover open now. With none open, or one that ended before the
 // door took it, it is a logged no-op.
@@ -261,6 +265,13 @@ func (e *Engine) completeCutoverLocked(processID, changeoverID int64, by string,
 		e.logFn("cutover: process %d changeover %d is not the open one (%d) — nothing to do (%s)",
 			processID, changeoverID, changeover.ID, by)
 		return nil, errNotTheOpenChangeover
+	}
+	// A changeover being cancelled is not cut over, gated or forced, and
+	// nothing is written: its cancel finishes it (finishCancelIfClear).
+	// PIN: TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow
+	if changeover.State == domain.ChangeoverCancelling {
+		e.logFn("cutover: process %d changeover %d is being cancelled — nothing to do (%s)", processID, changeoverID, by)
+		return nil, errChangeoverCancelling
 	}
 	// Auto-confirm any linked order the fleet already delivered, so the gate
 	// below isn't blocked on an operator clerical step for material that is

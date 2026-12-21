@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"strings"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 	"sync/atomic"
 	"time"
@@ -200,13 +201,34 @@ func (c *Client) Subscribe(topic string, handler func(payload []byte)) error {
 		return fmt.Errorf("kafka not connected")
 	}
 	c.kafkaR = kafkago.NewReader(kafkago.ReaderConfig{
-		Brokers: m.Kafka.Brokers,
-		Topic:   topic,
-		GroupID: m.Kafka.GroupID,
+		Brokers:     m.Kafka.Brokers,
+		Topic:       topic,
+		GroupID:     m.Kafka.GroupID,
+		Logger:      kafkago.LoggerFunc(c.groupLog),
+		ErrorLogger: kafkago.LoggerFunc(c.groupErrorLog),
 	})
 	c.DebugLog.Log("subscribed to topic=%s group=%s", topic, m.Kafka.GroupID)
 	go c.readLoop(topic, handler)
 	return nil
+}
+
+// groupLog is kafka-go's Logger on the group reader: the join with its member
+// and generation, the assignment, the heartbeat's start and stop, the leave,
+// to the debug ring. kafka-go's line for each offset committed is dropped:
+// the reader commits every message it reads, and that line would fill the
+// ring.
+func (c *Client) groupLog(format string, args ...any) {
+	if strings.HasPrefix(format, "committed offsets") {
+		return
+	}
+	c.DebugLog.Log("group: %s", strings.TrimSuffix(fmt.Sprintf(format, args...), "\n"))
+}
+
+// groupErrorLog is kafka-go's ErrorLogger on the group reader, to the
+// journal: a join, sync or offset fetch that failed, and the error that ended
+// a generation (a rebalance, a heartbeat refused).
+func (c *Client) groupErrorLog(format string, args ...any) {
+	log.Printf("kafka group: %s", strings.TrimSuffix(fmt.Sprintf(format, args...), "\n"))
 }
 
 // readLoop reads messages from Kafka, reconnecting on errors with
@@ -251,9 +273,11 @@ func (c *Client) readLoop(topic string, handler func(payload []byte)) {
 				c.kafkaR.Close()
 			}
 			c.kafkaR = kafkago.NewReader(kafkago.ReaderConfig{
-				Brokers: m.Kafka.Brokers,
-				Topic:   topic,
-				GroupID: m.Kafka.GroupID,
+				Brokers:     m.Kafka.Brokers,
+				Topic:       topic,
+				GroupID:     m.Kafka.GroupID,
+				Logger:      kafkago.LoggerFunc(c.groupLog),
+				ErrorLogger: kafkago.LoggerFunc(c.groupErrorLog),
 			})
 			c.mu.Unlock()
 			c.DebugLog.Log("reader reconnected for topic=%s", topic)
@@ -334,12 +358,20 @@ func (c *Client) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.kafkaW != nil {
+		start := time.Now()
+		log.Printf("shutdown: kafka writer close: begin")
 		c.kafkaW.Close()
 		c.kafkaW = nil
+		log.Printf("shutdown: kafka writer close: done in %s", time.Since(start).Round(time.Millisecond))
 	}
 	if c.kafkaR != nil {
+		// A group reader's close should leave the consumer group: kafka-go
+		// sends the broker a leave when the reader's group is closed.
+		start := time.Now()
+		log.Printf("shutdown: kafka reader close: begin")
 		c.kafkaR.Close()
 		c.kafkaR = nil
+		log.Printf("shutdown: kafka reader close: done in %s", time.Since(start).Round(time.Millisecond))
 	}
 	c.closeEphemeralLocked()
 }

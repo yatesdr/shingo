@@ -3,6 +3,7 @@
 package scenarios
 
 import (
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
 	edgemessaging "shingoedge/messaging"
+	edgestore "shingoedge/store"
 	"shingoedge/store/processes"
 	edgeharness "shingoedge/testharness"
 )
@@ -477,11 +479,12 @@ func crsCheckNotices(t *testing.T, edge *edgeharness.Edge, want map[string]crsNo
 	got, err := edge.DB.BinReturnsForOrders(uuids)
 	testutil.MustNoErr(t, err, "read edge bin_returns")
 	for u, w := range want {
-		g, ok := got[u]
-		if !ok {
-			t.Errorf("edge has no bin_return for cancelled order %s, want %s", u, w.state)
+		i := slices.IndexFunc(got[u], func(r edgestore.BinReturn) bool { return r.BinLabel == w.label })
+		if i < 0 {
+			t.Errorf("edge has no bin_return for cancelled order %s's bin %s (has %+v), want %s", u, w.label, got[u], w.state)
 			continue
 		}
+		g := got[u][i]
 		if g.State != w.state || g.Destination != w.destination || g.BinLabel != w.label {
 			t.Errorf("edge bin_return for %s = {%s → %s, bin %s}, want {%s → %s, bin %s}",
 				u, g.State, g.Destination, g.BinLabel, w.state, w.destination, w.label)

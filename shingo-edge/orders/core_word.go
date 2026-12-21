@@ -140,6 +140,7 @@ func (m *Manager) applyCoreWord(order *orders.Order, w CoreWord) error {
 	if !wrote {
 		return nil // a newer word landed first
 	}
+	departed := row.Plan != nil && row.Plan.Departed && !order.Departed
 	if row.Plan != nil {
 		m.DebugLog.Log("core word plan: id=%d uuid=%s steps=%d done=%d delivery=%q no_receipt=%v departed=%v",
 			order.ID, order.UUID, len(w.Steps.Steps), w.Steps.Done, row.Plan.DeliveryNode, row.Plan.NoReceipt, row.Plan.Departed)
@@ -150,9 +151,15 @@ func (m *Manager) applyCoreWord(order *orders.Order, w CoreWord) error {
 		// plan moved. No scoped event announces those, so the boards drawing
 		// the order refetch.
 		m.emitter.EmitOrderTouched(order.ID, order.UUID, order.ProcessNodeID)
-		return nil
+	} else {
+		m.coreMoved(order, w)
 	}
-	m.coreMoved(order, w)
+	// A live order the new plan takes out of its cell (an end announces
+	// itself: its completion).
+	// PIN: TestCoreWord_ANewPlanThatDepartsItsCellIsAnnouncedOnce
+	if departed && !IsTerminal(w.Status) && m.OnDeparted != nil {
+		m.OnDeparted(order)
+	}
 	return nil
 }
 

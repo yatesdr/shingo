@@ -195,8 +195,8 @@ func TestApplyPartCreate_NoWaiter(t *testing.T) {
 		len(entry.Manifest) != 1 || entry.Manifest[0].PartNumber != req.PartNumber || entry.Manifest[0].PartsPerCycle != 1 {
 		t.Errorf("catalog row = %+v, want Core's row as answered", entry)
 	}
-	if got := e.BinTypeForPayload(req.PartNumber); got != req.BinTypeCode {
-		t.Errorf("carrier rule for the part = %q, want %q", got, req.BinTypeCode)
+	if got, _ := e.partCarriers(req.PartNumber); len(got) != 1 || got[0] != req.BinTypeCode {
+		t.Errorf("carriers of the part = %v, want [%s]", got, req.BinTypeCode)
 	}
 
 	gone := req

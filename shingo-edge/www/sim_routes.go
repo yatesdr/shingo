@@ -480,7 +480,7 @@ func (h *Handlers) apiSimRigArm(w http.ResponseWriter, r *http.Request) {
 		Delay string `json:"delay"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "want {action, kind, node, bin, order, count, delay, statement}: "+err.Error(), http.StatusBadRequest)
+		http.Error(w, "want {action, kind, node, bin, order, ask, count, delay, statement}: "+err.Error(), http.StatusBadRequest)
 		return
 	}
 	spec := body.Spec

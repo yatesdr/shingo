@@ -164,12 +164,13 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 // Core what it would do with the orders still bringing a bin to the
 // changeover's nodes and, when a robot would be sent home with a bin, returns
 // a *ChangeoverConfirm, still having written nothing. Then it writes the row
-// and Core's act together (confirmChangeover), waits up to AskWait for the
-// act's answer and, answered while it held the process, plans the waiting
-// positions with the plan it built; an answer after that plans them on
-// arrival (applyChangeoverAct). Nothing in flight refuses it; a Core that will
-// not answer the act does (refuseWithoutCoresAct).
+// and Core's act together (confirmChangeover) and plans at once, by its own
+// plan, each changing position nothing old works (planClearPositions); the
+// rest are planned as their old orders finish (changeoverPoint). It waits up to AskWait for the act's answer for the
+// response only. Nothing in flight refuses it; a Core that will not answer the
+// act does (refuseWithoutCoresAct).
 // PIN: TestChangeoverStart_NothingInFlightRefusesIt, TestChangeoverStart_ARefusedStartHasWrittenNothing
+// PIN: TestChangeoverStart_APositionIsPlannedOnceNothingOldWorksTheCell
 func (e *Engine) StartChangeover(processID, toStyleID int64, calledBy, notes string, confirmed bool) (*processes.Changeover, error) {
 	letGo, err := e.holdStartAsk(processID, "start")
 	if err != nil {
@@ -200,15 +201,11 @@ func (e *Engine) StartChangeover(processID, toStyleID int64, calledBy, notes str
 	if err != nil {
 		return nil, err
 	}
-	a, err := act.await(AskWait)
-	if err != nil || !a.OK() {
-		e.logFn("changeover %d: Core's act not done yet (%v %v); its positions wait for it", co.ID, err, a)
+	e.planClearPositions(co, &orderPlan)
+	if a, err := act.await(AskWait); err != nil || !a.OK() {
+		e.logFn("changeover %d: Core's act not done yet (%v %v)", co.ID, err, a)
 	}
 	letGo()
-	if planning, answered := e.claimActAnswer(processID, co.ID); answered {
-		e.planWaitingPositions(co, &orderPlan)
-		planning()
-	}
 	final, err := e.db.GetProcessChangeoverByID(co.ID)
 	if err == nil && final == nil {
 		err = fmt.Errorf("changeover %d is gone after its legs were ordered", co.ID)
@@ -232,15 +229,13 @@ func (e *Engine) StartChangeover(processID, toStyleID int64, calledBy, notes str
 // do, how to try again, and what an update of Core comes before. START's and
 // CANCEL's name no button, as theirs read differently from surface to surface
 // (the station's Start and CANCEL, the Changeover page's Start Changeover and
-// Cancel Changeover). Retry's names its button: it shows on the Changeover
-// page alone, beside it. The sim reads "try again" as a refusal a person
+// Cancel Changeover). The sim reads "try again" as a refusal a person
 // retries (simOperator.pressStart).
 type actDoor struct{ cannot, again, before string }
 
 var (
 	startDoor  = actDoor{"start changeover", "try again", "a changeover can start"}
 	cancelDoor = actDoor{"cancel changeover", "try again", "a changeover can be cancelled"}
-	retryDoor  = actDoor{"retry", "press Retry again", "this changeover can go on"}
 )
 
 // refuseWithoutCoresAct is door's refusal when Core will not answer the
@@ -248,7 +243,7 @@ var (
 // ack since this Edge started (the next one names Core's kinds), or Core's
 // ack names no changeover act, so Core is older than this Edge and is
 // updated first.
-// PIN: TestChangeoverStart_ARefusedStartHasWrittenNothing, TestChangeoverStart_PositionsWaitForCoresAct
+// PIN: TestChangeoverStart_ARefusedStartHasWrittenNothing, TestChangeoverCancel_ThroughCoresAct
 func (e *Engine) refuseWithoutCoresAct(door actDoor) error {
 	switch {
 	case e.CoreAnswers(protocol.AskChangeoverAct):
@@ -262,11 +257,12 @@ func (e *Engine) refuseWithoutCoresAct(door actDoor) error {
 }
 
 // startDecision is what START decides from, each known before any write: the
-// keep-staged spots and what stands on each, the live orders, and SEND BACK's
-// unmoved orders.
+// keep-staged spots, what stands on each and whether a person stopped one, the
+// live orders, and SEND BACK's unmoved orders.
 type startDecision struct {
 	spots    []spotChange
 	reads    map[string]spotRead
+	stops    map[string]domain.KeeperHeld // a person's stop at a spot's lines (spotStops)
 	live     []domain.Order
 	sendBack []int64
 }
@@ -281,9 +277,10 @@ func (e *Engine) decideStart(plan *changeoverPlan) (*startDecision, error) {
 	if unknown := unknownSpots(d.spots, d.reads); len(unknown) > 0 {
 		return nil, errUnknownSpots(unknown)
 	}
+	d.stops = e.spotStops(d.spots)
 	if err := e.refuseUnplannable(plan, BuildChangeoverPlan(legDiffs(plan.diffs, d.reads), plan.nodes,
 		e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes),
-		plan.tooling.withSpots(d.reads, spotReturns(d.spots, d.reads)), plan.places)); err != nil {
+		plan.tooling.withSpots(d.reads, spotReturns(d.spots, d.reads, d.stops)), plan.places)); err != nil {
 		return nil, err
 	}
 	live, err := e.db.ListActiveOrders()
@@ -303,9 +300,10 @@ func (e *Engine) decideStart(plan *changeoverPlan) (*startDecision, error) {
 // decides between, and only then written: the seats its positions need
 // (seatPlan); the row, its changing positions waiting, with Core's act in one
 // transaction (insertStartedChangeover); the post-cutover flag cleared; SEND
-// BACK's own cancel; the episode; the keep-staged spots' returns. The act is
-// returned for the caller to await outside the locks: its answer plans the
-// positions under them (planWaitingPositions).
+// BACK's own cancel; the episode; the keep-staged spots' returns. The act and
+// the plan are returned for the caller: the act to await outside the locks,
+// the plan for the positions nothing old works, planned under them again
+// (planClearPositions).
 // PIN: TestChangeoverConfirm_ARefusalAtItsDecideHasWrittenNothing
 func (e *Engine) confirmChangeover(processID, toStyleID int64, calledBy, notes string) (*processes.Changeover, *outAsk, changeover.Plan, error) {
 	// Plan to insert under the door's mutex: the plan reads the active style and
@@ -333,13 +331,13 @@ func (e *Engine) confirmChangeover(processID, toStyleID int64, calledBy, notes s
 	for _, id := range d.sendBack {
 		gone[id] = true
 	}
-	// The keep-staged spots, decided once each from the read above: a wrong or
-	// unwanted spare goes back (spotReturns), an entering leg takes the spare
-	// only where requestClaim would (legDiffs), the keeper fills behind its
-	// lift, and a tool change's own leg carries the spares it takes or holds
-	// on: no return for those (spotsAndReturns).
+	// The keep-staged spots, decided once each from the read above: a bin that
+	// is not the incoming spare is taken home (spotReturns), an entering leg
+	// takes the spare only where requestClaim would (legDiffs), the keeper
+	// fills behind its lift, and a tool change's own leg carries the spares it
+	// takes or holds on: no take-home for those (spotsAndReturns).
 	reads := readsLessLeaving(d.reads, d.live, d.spots, gone)
-	tooling, returns := plan.tooling.spotsAndReturns(reads, spotReturns(d.spots, reads))
+	tooling, returns := plan.tooling.spotsAndReturns(reads, spotReturns(d.spots, reads, d.stops))
 	orderPlan := BuildChangeoverPlan(legDiffs(plan.diffs, reads), plan.nodes, e.cfg.AutoConfirm(),
 		e.activePullSnapshot(plan.nodes), tooling, plan.places)
 	// A new changeover resolves any pending post-cutover verification flag on
@@ -371,7 +369,7 @@ func (e *Engine) confirmChangeover(processID, toStyleID int64, calledBy, notes s
 	// order count, legs and returns, is expected_orders) and before any order;
 	// a keeper refill behind a leg's lift joins the leg's episode uncounted.
 	e.openChangeoverEpisode(co, orderPlan.OrderCount()+len(returns), plan.toClaims)
-	e.applyChangeoverSpots(returns, reads, e.changeoverOrigin(co.ID))
+	e.applyChangeoverSpots(returns, e.changeoverOrigin(co.ID))
 	return co, act, orderPlan, nil
 }
 

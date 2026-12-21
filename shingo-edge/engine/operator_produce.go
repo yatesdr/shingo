@@ -69,7 +69,9 @@ type produceAsk struct {
 
 // produceRequest is the one door onto a produce line's plan. The guards that
 // are about sending a robot to the line run for both buttons; the guards that
-// are about the parts run only for the request that finalizes (produceAsk).
+// are about the parts run only for the request that finalizes (produceAsk). A
+// person's press on a kept spot the bins table cannot answer for is held and
+// answered ErrAskPending (answerLocked).
 func (e *Engine) produceRequest(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, ask produceAsk) (*NodeOrderResult, error) {
 	// The guards read the changeover, the process, the claims and the task once
 	// for the call (guardReads).
@@ -96,6 +98,23 @@ func (e *Engine) produceRequest(node *processes.Node, runtime *processes.Runtime
 	mu.Lock()
 	defer mu.Unlock()
 
+	res, err := e.produceLocked(g, node, runtime, claim, ask)
+	return res, e.answerLocked(node, claim, ask.trigger, err, e.heldAgain(node.ID, claim,
+		func(g *guardReads, node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) error {
+			if ask.finalizes {
+				if err := e.guardCatidMismatchIn(g, node, claim); err != nil {
+					return err
+				}
+			}
+			_, err := e.produceLocked(g, node, runtime, claim, produceAsk{trigger: ask.trigger, finalizes: ask.finalizes, pick: ask.pick})
+			return err
+		}))
+}
+
+// produceLocked is produceRequest under the cell's lock, from the re-asked
+// changeover gate to the orders; a held REQUEST fires through it too
+// (heldAgain).
+func (e *Engine) produceLocked(g *guardReads, node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, ask produceAsk) (*NodeOrderResult, error) {
 	// Asked again under the lock, for every claim, for the reason
 	// RequestNodeMaterial gives: a changeover start holds the lock of a
 	// keep-staged line and of a press it changes (startLocksLine), so this
@@ -116,7 +135,7 @@ func (e *Engine) produceRequest(node *processes.Node, runtime *processes.Runtime
 	// The outgoing carrier is aimed at this claim's outbound, whatever stands
 	// on the cell: Core holds the bin and sends a carrier of another part to its
 	// own claim's outbound (dispatch's by-contents choice).
-	atSpot, err := e.readSpotAtRequest(node, claim, cell.spot)
+	atSpot, err := e.readSpotAtRequest(node, claim, cell)
 	if err != nil {
 		return nil, err
 	}
@@ -368,16 +387,18 @@ func (e *Engine) openEpisodeForProduce(
 	node *processes.Node, runtime *processes.RuntimeState,
 	claim *processes.NodeClaim, plan *ProducePlan, trigger string,
 ) ordermgr.Origin {
-	remaining := 0
-	if runtime != nil {
-		remaining = runtime.RemainingUOPCached
-	}
+	// The claim's part on hand, the count the level sweep asks on
+	// (RuntimeState.ClaimPartOnHand): none where the bin holds another part's
+	// parts.
+	remaining := runtime.ClaimPartOnHand(claim)
 	// DISCRETIONARY on this side means an operator called a swap on a bin the
 	// system does not consider full. Same rule as the consume side: flag it,
 	// conclude nothing. The count may be wrong, the capacity may be wrong, or
 	// the operator may be clearing the line for a reason the system cannot see.
 	discretionary := trigger == protocol.EpisodeTriggerOperator &&
-		claim.UOPCapacity > 0 && remaining < claim.UOPCapacity
+		claim.UOPCapacity > 0 && remaining < claim.UOPCapacity &&
+		// A bin of another part's parts the system swaps at once.
+		!runtime.HoldsAnotherPartsParts(claim)
 
 	// No direction argument — see openCellEpisode. This path's claim is a produce
 	// one, and RequestEmptyBin's claim is the SAME produce claim: both now open

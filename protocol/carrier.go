@@ -1,8 +1,21 @@
 package protocol
 
+import "slices"
+
 // carrier.go — what stands on a cart, as both modules read it from the same
 // two numbers: the totes on the cart (bins.totes_on_cart) and its type's totes
-// per layer (bin_types.totes_per_layer).
+// per layer (bin_types.totes_per_layer); and whether a part may ride it.
+
+// MayRide is the carrier rule, "may this part ride this bin": carriers is the
+// bin types the part's catalog rows list (payload_bin_types), carrier the
+// bin's type. No list (nil: the part has no rows) rides anything; an empty
+// list rides nothing; else the carrier must be listed. Core asks it over
+// bin-type ids (domain.BinTypeRule.Permits), the Edge over the codes of Core's
+// catalog (partPermitsCarrier); a code names one type, so the two agree.
+// PIN: TestCarrierVectors_CoresFenceAgrees, TestCarrierVectors_TheEdgesRuleAgrees
+func MayRide[K comparable](carriers []K, carrier K) bool {
+	return carriers == nil || slices.Contains(carriers, carrier)
+}
 
 // ToteLayers is a cart's height in layers: its totes on the cart, when that is
 // an exact multiple of its type's totes per layer. ok is false for a count not

@@ -539,6 +539,30 @@ func TestAdminSwitch_ActiveStyleIsANoOp(t *testing.T) {
 	}
 }
 
+// TestAdminSwitch_ACancellingChangeoverIsRefused: with the changeover being
+// cancelled, "Mark as running" on either style is refused and changes
+// nothing: the cancel, once its own robots are clear, ends the changeover.
+func TestAdminSwitch_ACancellingChangeoverIsRefused(t *testing.T) {
+	t.Parallel()
+	eng, db, processID, fromID, toID, coID, _ := openRedChangeover(t)
+	_, err := db.Exec(`UPDATE process_changeovers SET state = ? WHERE id = ?`, domain.ChangeoverCancelling, coID)
+	testutil.MustNoErr(t, err, "the changeover, being cancelled")
+
+	for _, style := range []int64{fromID, toID} {
+		err := eng.SetProcessActiveStyle(processID, &style)
+		var refused *SwitchRefused
+		if !errors.As(err, &refused) || !strings.Contains(refused.Sentence, "is being cancelled") {
+			t.Errorf("switch to style %d = %v, want refused while the changeover is being cancelled", style, err)
+		}
+	}
+	if co := changeoverRow(t, db, coID); co.State != domain.ChangeoverCancelling {
+		t.Errorf("the changeover reads %s after the refused switches, want cancelling", co.State)
+	}
+	if p := mustProcess(t, db, processID); p.ActiveStyleID == nil || *p.ActiveStyleID != fromID {
+		t.Errorf("active style = %v, want %d", p.ActiveStyleID, fromID)
+	}
+}
+
 // TestAdminSwitch_NoChangeoverWritesARecord: with no changeover open the
 // switch flips as it always did and leaves a completed row behind.
 func TestAdminSwitch_NoChangeoverWritesARecord(t *testing.T) {

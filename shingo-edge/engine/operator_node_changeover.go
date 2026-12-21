@@ -22,8 +22,9 @@ type changeoverNodeCtx struct {
 }
 
 // loadChangeoverNode loads the open changeover of processID, the node (which
-// must be one of the process's) and its task. With no changeover open it says
-// so in Retry's words: Retry (ReplanChangeoverNode) is its one caller.
+// must be one of the process's) and its task. With no changeover open, or one
+// being cancelled, it says so in Retry's words: Retry (ReplanChangeoverNode) is
+// its one caller.
 func (e *Engine) loadChangeoverNode(processID, nodeID int64) (*changeoverNodeCtx, error) {
 	changeover, err := e.db.GetActiveProcessChangeover(processID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -31,6 +32,9 @@ func (e *Engine) loadChangeoverNode(processID, nodeID int64) (*changeoverNodeCtx
 	}
 	if err != nil {
 		return nil, err
+	}
+	if changeover.State == domain.ChangeoverCancelling {
+		return nil, errors.New("the changeover is being cancelled, so there is nothing to Retry")
 	}
 	node, _, _, err := loadActiveNode(e.db, nodeID)
 	if err != nil {
@@ -83,11 +87,6 @@ func (e *Engine) ReplanChangeoverNode(processID, nodeID int64) error {
 			return fmt.Errorf("node %s has order %s live (%s): let it finish or cancel it, then Retry",
 				ctx.node.Name, o.UUID, o.Status)
 		}
-	}
-	// A waiting position waits on Core's act: Retry asks for it again, and
-	// its answer plans the changeover's waiting positions.
-	if ctx.nodeTask.State == domain.NodeTaskWaiting {
-		return e.askChangeoverActFor(ctx.changeover)
 	}
 	if s := ctx.nodeTask.State; s != domain.NodeTaskError && s != domain.NodeTaskSwapRequired &&
 		s != domain.NodeTaskCapacityBlocked {
@@ -178,14 +177,15 @@ func (in *replanInputs) lockedLines() []string {
 // keep-staged spots read as PreviewChangeoverPlan reads them, built by
 // BuildChangeoverPlan with the pull bits as they stand and the tool change's
 // facts of the two styles. Retry takes one node's action from it, and the
-// act's answer the waiting positions' (planWaitingPositions).
+// changeover's one point its clear waiting positions' (planClearPositions).
+// Its refusal names no button: a waiting position's note shows it too.
 func (e *Engine) replanOf(in *replanInputs) (changeover.Plan, error) {
 	diffs := in.diffs
 	tooling := planToolingChangeover(in.fromClaims, in.toClaims)
 	if spots := changeoverSpots(in.fromClaims, in.toClaims, in.nodes); len(spots) > 0 {
 		reads := e.readSpots(spots)
 		if unknown := unknownSpots(spots, reads); len(unknown) > 0 {
-			return changeover.Plan{}, fmt.Errorf("Core did not say what stands on keep-staged spot %s; press Retry again",
+			return changeover.Plan{}, fmt.Errorf("Core did not say what stands on keep-staged spot %s; try again",
 				strings.Join(unknown, ", "))
 		}
 		live, err := e.db.ListActiveOrders()
@@ -197,7 +197,7 @@ func (e *Engine) replanOf(in *replanInputs) (changeover.Plan, error) {
 		// The node's leg as START would plan it (withSpots). A retry orders no
 		// spot return of its own, so a leaving spare it would carry out first
 		// is carried by its leg as at START.
-		tooling = tooling.withSpots(less, spotReturns(spots, less))
+		tooling = tooling.withSpots(less, spotReturns(spots, less, e.spotStops(spots)))
 	}
 	return BuildChangeoverPlan(diffs, in.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(in.nodes),
 		tooling, e.changeoverPlaces(in.fromClaims, in.toClaims)), nil
@@ -208,7 +208,10 @@ func (e *Engine) replanOf(in *replanInputs) (changeover.Plan, error) {
 // open, marks the node's task switched, rolls up its station and pokes the
 // cutover. A drop's task, which has no target claim, is marked line_cleared
 // instead. A fanned-out press position resolves its claim through the parent
-// its task was planned from (changeoverToClaim).
+// its task was planned from (changeoverToClaim). With the changeover being
+// cancelled it is refused, writing nothing: the position stays on the running
+// style, which the cancel keeps.
+// PIN: TestSwitchNodeToTarget_RefusedWhileTheChangeoverIsBeingCancelled
 func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	process, err := e.db.GetProcess(processID)
 	if err != nil {
@@ -230,6 +233,9 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	// (terminal for a drop, IsNodeTaskStateTerminal) without touching the
 	// runtime, and the station rollup runs so an all-drop station completes.
 	changeover, coErr := e.db.GetActiveProcessChangeover(processID)
+	if coErr == nil && changeover.State == domain.ChangeoverCancelling {
+		return errors.New("the changeover is being cancelled, so the position stays on the running style")
+	}
 	var nodeTask *processes.NodeTask
 	if coErr == nil {
 		task, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)

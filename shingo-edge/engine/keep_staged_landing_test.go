@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"testing"
 
 	"shingo/protocol"
@@ -9,13 +10,14 @@ import (
 	"shingoedge/orders"
 )
 
-// A REFILL THAT LANDS ON A SPOT NOBODY KEEPS IT FOR GOES STRAIGHT BACK.
+// A REFILL THAT LANDS ON A SPOT NOBODY KEEPS IT FOR GOES HOME.
 //
 // A refill already with the fleet cannot be cancelled. A changeover cancelled
 // while the incoming style's refill flies leaves that bin landing on a spot the
-// staying style keeps, after the cancel has decided the spot (sim F3). On a
-// produce spot nothing else can see it. The completion kick judges the landing
-// against the claim the spot is kept for at that moment.
+// staying style keeps, after the cancel has decided the spot (sim F3). The
+// landing and the bins copy showing the bin are the keeper's decision points,
+// for the claim the spot is kept for at that moment: a bin that is not its
+// spare is taken home, judged by what it is.
 
 // withCascade gives the fixture the production order emitter, so a status
 // change runs the completion cascade (and its kick) as it does in the plant.
@@ -112,8 +114,10 @@ func TestKeepStagedLanding_IncomingRefillBeforeCutoverStays(t *testing.T) {
 // changeover's episode (liftingOrigin): Core's act, naming the spot, ends it
 // (its recovery takes the bin home), and the Edge orders no return for it. One
 // of no episode is not the changeover's, and the act takes the changeover's
-// own alone: it lands after the cancel decided the spot, and goes back to its
-// own source, carrying its part, an empty untagged.
+// own alone: it lands after the cancel decided the spot, and once the bins
+// copy shows it the keeper takes it home, naming it, carrying its part, an
+// empty untagged; a produce empty here rides a carrier the staying part does
+// not.
 func TestKeepStagedLanding_FlownIncomingRefillAtCancel(t *testing.T) {
 	t.Parallel()
 	incoming := func(t *testing.T, fx *coFixture) *domain.Order {
@@ -151,23 +155,32 @@ func TestKeepStagedLanding_FlownIncomingRefillAtCancel(t *testing.T) {
 				t.Errorf("returns after the cancel = %+v, want none: the recovery takes the bin home", returns)
 			}
 		})
-		t.Run(string(role)+"/of no episode, it lands and goes back", func(t *testing.T) {
+		t.Run(string(role)+"/of no episode, it lands and goes home", func(t *testing.T) {
 			t.Parallel()
-			fx := seedLanding(t, role, lineRows(role))
+			rows := lineRows(role)
+			fx := seedLanding(t, role, rows)
+			landed := protocol.NodeBinInfo{Occupied: true, PayloadCode: "PART-NEW"}
+			if role == protocol.ClaimRoleProduce {
+				fx.eng.SetPayloadBinTypes(ksCatalog(map[string]string{"PART-OLD": "TYPE-A", "PART-NEW": "TYPE-B"}))
+				landed = protocol.NodeBinInfo{Occupied: true, BinTypeCode: "TYPE-B"}
+			}
 			startKSChangeover(t, fx)
 			keeperRefillsBehindTheLegs(t, fx)
 			markSpotOrdersFlown(t, fx, "SPOT", 1)
 			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+			coreFor(t, fx.eng).answer(t, fx.eng) // Core's answer to the CANCEL's act
 			flown := incoming(t, fx)
 			if flown == nil {
 				t.Fatal("fixture: no incoming-style refill survived the cancel in flight")
 			}
 
 			land(t, fx, flown.ID)
+			rows["SPOT"] = landed
+			fx.holdRows(t, rows)
 
 			_, returns := liveSpot(t, fx, "SPOT")
-			if len(returns) != 1 || returns[0].DeliveryNode != "SRC-NEW" {
-				t.Fatalf("returns after the landing = %+v, want one to the refill's source SRC-NEW", returns)
+			if len(returns) != 1 || !takenHome(returns[0]) {
+				t.Fatalf("returns after the landing = %+v, want one take-home naming the landed bin", returns)
 			}
 			want := "PART-NEW"
 			if role == protocol.ClaimRoleProduce {
@@ -195,6 +208,7 @@ func TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing(t *testing.T)
 	keeperRefillsBehindTheLegs(t, fx)
 	markSpotOrdersFlown(t, fx, "SPOT", 1)
 	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+	coreFor(t, fx.eng).answer(t, fx.eng) // Core's answer to the CANCEL's act
 	refills, _ := liveSpot(t, fx, "SPOT")
 	for _, r := range refills {
 		if r.PayloadCode == "PART-NEW" {
@@ -224,25 +238,29 @@ func TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing(t *testing.T)
 	}
 }
 
-// F5: a cancel with the staying style's spare already leaving on a flown return
-// decides the spot as bare: no second return, and nothing ordered by the cancel
-// itself. Core's word ending the legs (its act, coded not_needed, which holds
-// no keeper) is the keeper's next decision point, for the staying claim: it
-// orders the refill of the staying part to stand behind the spare that is
-// leaving, and the keeper's sweep orders no second.
-func TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying(t *testing.T) {
+// F5: a cancel with the staying style's spare already leaving on START's flown
+// return waits for it: the return is the changeover's own and works the cell
+// until it lands (a plain order's departure is not stamped before terminal).
+// Core's act ends the legs; meanwhile the keeper at the changing spot orders
+// nothing. The return's landing finishes the cancel, whose writes are the
+// keeper's decision point for the staying claim (keepCancelledSpots): one
+// refill of the staying part onto the bare spot, and the keeper's sweep
+// orders no second.
+func TestKeepStagedChangeover_CancelWaitsForItsReturnAlreadyFlying(t *testing.T) {
 	t.Parallel()
 	rows := map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
 		"SPOT": {Occupied: true, PayloadCode: "PART-OLD"}}
 	fx := seedLanding(t, protocol.ClaimRoleConsume, rows)
-	startKSChangeover(t, fx)
+	coID := startKSChangeover(t, fx)
 	_, returns := liveSpot(t, fx, "SPOT")
 	if len(returns) != 1 {
 		t.Fatalf("fixture: the start made %d returns, want 1", len(returns))
 	}
 	testutil.MustNoErr(t, fx.db.UpdateOrderStatus(returns[0].ID, string(protocol.StatusInTransit)), "the return flies")
 
-	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+	if err := fx.eng.CancelProcessChangeover(fx.processID); !errors.Is(err, ErrCancelAwaitsCore) {
+		t.Fatalf("cancel with its return flying = %v, want ErrCancelAwaitsCore", err)
+	}
 
 	if legs := changeoverLegs(t, fx); len(legs) != 0 {
 		t.Fatalf("fixture: %d legs live after the cancel, want Core's act to have ended them", len(legs))
@@ -257,11 +275,21 @@ func TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying(t *testing.T) {
 		}
 		return n
 	}
-	if _, returns := liveSpot(t, fx, "SPOT"); len(returns) != 1 {
-		t.Errorf("returns after the cancel = %d, want only the one already flying", len(returns))
+	if refills, returns := liveSpot(t, fx, "SPOT"); len(returns) != 1 || len(refills) != 0 {
+		t.Errorf("while the cancel waits: %d returns and %d refills live, want the one flying and none", len(returns),
+			len(refills))
+	}
+	rows["SPOT"] = protocol.NodeBinInfo{}
+	fx.holdRows(t, rows)
+	land(t, fx, returns[0].ID)
+	if co, err := fx.db.GetProcessChangeoverByID(coID); err != nil || co.State != domain.ChangeoverCancelled {
+		t.Fatalf("the changeover reads %+v (%v) once its return landed, want cancelled", co, err)
+	}
+	if _, returns := liveSpot(t, fx, "SPOT"); len(returns) != 0 {
+		t.Errorf("returns after the cancel = %d, want none: the cancel orders no second", len(returns))
 	}
 	if n := oldRefills(); n != 1 {
-		t.Fatalf("PART-OLD refills at Core's word = %d, want 1 to stand behind the spare that is leaving", n)
+		t.Fatalf("PART-OLD refills at the return's landing = %d, want 1", n)
 	}
 	fx.eng.sweepCellLevels()
 	if n := oldRefills(); n != 1 {

@@ -170,12 +170,26 @@ func (m *Manager) CreateMoveOrderForBinServing(press string, processNodeID *int6
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{id: binID}, press, origin)
 }
 
+// CreateTakeHomeOrder asks Core to take the bin binID, standing on
+// sourceNode, home where Core chooses (protocol.OrderTypeTakeHome): the
+// station names no destination. The row is a move off sourceNode with a blank
+// delivery until Core's word names the one it chose; carried as
+// CreateMoveOrderForBin's. Auto-confirmed: nobody receives a bin going home.
+func (m *Manager) CreateTakeHomeOrder(processNodeID *int64, sourceNode, carried string, binID int64, origin Origin) (*orders.Order, error) {
+	if binID == 0 {
+		return nil, fmt.Errorf("take home from %s: no bin named — Core takes home only a bin it names", sourceNode)
+	}
+	return m.createMoveOrder(processNodeID, 1, sourceNode, "", carried, nil, true, true, namedBin{id: binID, home: true}, "", origin)
+}
+
 // namedBin is the bin a move names and the hold it asks for: id 0 names none
 // (protocol.OrderRequest.BinID); holdBy "" asks for no hold
-// (protocol.OrderRequest.QualityHoldBy).
+// (protocol.OrderRequest.QualityHoldBy); home asks Core to choose where it
+// goes (CreateTakeHomeOrder).
 type namedBin struct {
 	id     int64
 	holdBy string
+	home   bool
 }
 
 // CreateMoveOrderWithPayloadCodeForBin is CreateMoveOrderWithPayloadCode for
@@ -241,6 +255,9 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 		OriginClass:   origin.Class,
 		BinID:         bin.id,
 		QualityHoldBy: bin.holdBy,
+	}
+	if bin.home {
+		req.OrderType = protocol.OrderTypeTakeHome
 	}
 	orderID, err := m.createAndQueueIn(protocol.TypeOrderRequest, counted.under(), func(tx *sql.Tx) (int64, *protocol.Envelope, error) {
 		id, err := orders.Create(tx, orderUUID, TypeMove,

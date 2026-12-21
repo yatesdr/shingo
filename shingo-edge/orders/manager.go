@@ -48,6 +48,11 @@ type Manager struct {
 	// word (core_word.go, planRow). nil until the engine wires it, and a
 	// word's plan is then not applied.
 	PlanRowOf func(order *orders.Order, plan protocol.OrderSteps) (orders.PlanRow, error)
+	// OnDeparted is what a live order's new plan does when it newly departs
+	// the order's cell (PlanRow.Departed), run once the word is written
+	// (applyCoreWord): the engine's changeover point (engine.onCoreDeparted).
+	// nil until the engine wires it.
+	OnDeparted func(order *orders.Order)
 	// KeeperOf is the engine's answer to which keeper an order of a position
 	// was for (engine.keeperOf): keep-staged for its spot's refill or return,
 	// auto-reorder for any other. What the order's end holds is that keeper's

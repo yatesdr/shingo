@@ -146,10 +146,14 @@ type StationService struct {
 	// unloaderAsk resolves an unloader window's pending U1 note (the engine's
 	// UnloaderAskNote); nil leaves AskPending empty.
 	unloaderAsk func(coreNodeName string) string
-	// binTypes resolves a payload code to its bin type, for a served row's
-	// carrier. Optional: unset leaves every carrier blank, which the board reads
-	// as unknown rather than guessing one.
-	binTypes func(payloadCode string) string
+	// actOut answers whether a changeover act naming a node is out (the
+	// engine's actOutAt); nil reads none out, so no RELEASE window.
+	actOut func(coreNodeName string) bool
+	// partCarriers resolves a part to the carriers Core's catalog lists for it
+	// (the carrier rule's list, nil for none) and whether the catalog has
+	// arrived, for a served row's carriers and rides. Optional: unset leaves
+	// both empty, which the board reads as unknown rather than guessing.
+	partCarriers func(part string) ([]string, bool)
 	// carrierCatalog is Core's payload-to-bin-type catalog, for an unloader
 	// tile's carriers. Optional: unset leaves carriers empty.
 	carrierCatalog func() []protocol.PayloadBinTypeInfo
@@ -277,9 +281,10 @@ func (s *StationService) tellSeatsMade(ids []int64) {
 	}
 }
 
-// SetBinTypeResolver injects the payload-to-bin-type lookup a served row's
-// carrier reads. Optional; unset leaves every carrier blank.
-func (s *StationService) SetBinTypeResolver(r func(payloadCode string) string) { s.binTypes = r }
+// SetPartCarriers injects the lookup of a part's carriers in Core's catalog
+// that a served row's carriers and rides read. Optional; unset leaves them
+// empty.
+func (s *StationService) SetPartCarriers(r func(part string) ([]string, bool)) { s.partCarriers = r }
 
 // SetCarrierCatalog injects Core's payload-to-bin-type catalog, which an
 // unloader tile's carriers are read from. Optional; unset leaves them empty.
@@ -696,13 +701,13 @@ func (s *StationService) loaderPick(key string) CoreLoaderPick {
 	return pick
 }
 
-// binTypeForPayload is the nil-safe read: "" is unknown, never a guess, and a
-// served row with an unknown carrier says so (ServedRow.Carrier).
-func (s *StationService) binTypeForPayload(payloadCode string) string {
-	if s.binTypes == nil {
-		return ""
+// carriersOf is the nil-safe read of a part's carriers: known is false with
+// no lookup or no catalog, and then nothing is said of the part's bins.
+func (s *StationService) carriersOf(part string) (carriers []string, known bool) {
+	if s.partCarriers == nil {
+		return nil, false
 	}
-	return s.binTypes(payloadCode)
+	return s.partCarriers(part)
 }
 
 // SetKeepStagedResolver injects the keep-staged keeper's word per line (the
@@ -717,6 +722,21 @@ func (s *StationService) SetKeepStagedResolver(r func(coreNodeName string) domai
 // Optional; unset leaves AskPending empty.
 func (s *StationService) SetUnloaderAskResolver(r func(coreNodeName string) string) {
 	s.unloaderAsk = r
+}
+
+// SetChangeoverActResolver injects whether a changeover act naming a node is
+// out (the engine's actOutAt), for the RELEASE window (waitsOnCore).
+func (s *StationService) SetChangeoverActResolver(r func(coreNodeName string) bool) {
+	s.actOut = r
+}
+
+// waitsOnCore is the RELEASE window at a position: its task in the open
+// changeover still waits (domain.NodeTaskWaiting) and a changeover act naming
+// it is out, so Core is deciding what to do with the robots coming there. A
+// refused or answered act closes it, though the position may still wait.
+// PIN: TestChangeoverStart_NoReleaseWhileCoreActs, TestChangeoverStart_ARefusedActOffersTheStagedRobotsReleaseAgain
+func (s *StationService) waitsOnCore(task *processes.NodeTask, coreNode string) bool {
+	return task != nil && task.State == domain.NodeTaskWaiting && s.actOut != nil && s.actOut(coreNode)
 }
 
 // ── Cross-aggregate orchestrations ──────────────────────────────────
@@ -1114,7 +1134,7 @@ func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store
 	view.Family = s.familiesForBoard(view.Nodes)
 	// After the served pass: it stamps a stage 2's partial and full parts.
 	view.LoadTemplates = s.loadTemplatesForBoard(view.Nodes)
-	s.stampBinRatios(view.Nodes)
+	s.stampBinParts(view.Nodes)
 
 	return view, nil
 }
@@ -1177,7 +1197,7 @@ func (s *StationService) loadTemplatesForBoard(tiles []store.StationNodeView) ma
 // (protocol.UOPRatio over its template lines), held between catalog writes
 // (heldLoadTemplates: no statement between them), and 0 when the copy has no
 // row for it, where the caller keeps the ratio it has. Readers: the engine's
-// seat draw (Engine.seatRatio) and the view's bin ratios (stampBinRatios).
+// seat draw (Engine.seatRatio) and the view's bin ratios (stampBinParts).
 func (s *StationService) PartRatio(code string) int {
 	t, ok := s.heldLoadTemplates()[code]
 	if !ok {
@@ -1196,12 +1216,17 @@ func (s *StationService) PartRatioOn(q catalogQuerier, code string) int {
 	return protocol.UOPRatio(t.Items)
 }
 
-// stampBinRatios sets a tile's BinRatio where the bin bound at it is not the
-// claim's part and its ratio differs from the claim's (RuntimeState.SeatPart,
-// PartRatio), so the board shows that bin at its own part's ratio. Every other
-// tile carries none, so a view whose bins are their claims' parts is what it
-// was. The catalog copy is read only for such a tile.
-func (s *StationService) stampBinRatios(tiles []store.StationNodeView) {
+// stampBinParts sets, where the bin bound at a tile (RuntimeState.SeatPart) is
+// a part the claim does not take (NodeClaim.Takes, the rule auto-reorder reads
+// through RuntimeState.RecordsOtherPart), its BinPart, so the board names what
+// the bin holds and the part the position needs (a loader tile's board reads
+// its bin_state); and, where the bin's part is not the claim's primary, an
+// allowed alternate included, its BinRatio when that part's ratio differs from
+// the claim's (PartRatio), so the board shows the bin at its own part's ratio.
+// Every other tile carries neither, so a view whose bins are their claims'
+// parts is what it was. The catalog copy is read only for such a tile.
+// PIN: TestStampBinRatios
+func (s *StationService) stampBinParts(tiles []store.StationNodeView) {
 	for i := range tiles {
 		c, rt := tiles[i].ActiveClaim, tiles[i].Runtime
 		if c == nil || rt == nil {
@@ -1210,6 +1235,9 @@ func (s *StationService) stampBinRatios(tiles []store.StationNodeView) {
 		part := rt.SeatPart(c.PayloadCode)
 		if part == "" || part == c.PayloadCode {
 			continue
+		}
+		if tiles[i].Loader == nil && !c.Takes(part) {
+			tiles[i].BinPart = part
 		}
 		if r := s.PartRatio(part); r > 0 && r != max(c.PiecesPerCycle, 1) {
 			tiles[i].BinRatio = r
@@ -1964,7 +1992,7 @@ func (s *StationService) buildNodeTile(
 		NodeID: node.ID, CoreNode: node.CoreNodeName, Claim: OfferClaim(claims), Runtime: runtime,
 		Legs: nodeView.Orders, Changeover: b.changeoverLegs, Steps: b.storedBefore,
 		TaskChanges: task != nil && task.Situation != string(domain.SituationUnchanged),
-		WaitsOnCore: task != nil && task.State == domain.NodeTaskWaiting,
+		WaitsOnCore: s.waitsOnCore(task, node.CoreNodeName),
 	}, releasePurposes(nodeView.Orders))
 	s.keepStagedTile(&nodeView, node.CoreNodeName, process.AutoReorderSwitchHMI)
 	if s.unloaderAsk != nil {

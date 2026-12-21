@@ -173,7 +173,10 @@ type Pair struct {
 type Changeover struct {
 	ReadErr error // the changeover or its tasks could not be read
 	Sweep   bool  // every node, not one
-	Tasks   []Task
+	// Cancelling is a changeover a CANCEL has marked: PlanChangeover
+	// refuses it (ErrChangeoverCancelling).
+	Cancelling bool
+	Tasks      []Task
 }
 
 // Task is one node task of the changeover.

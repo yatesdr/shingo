@@ -229,7 +229,7 @@ func (e *Engine) stampDepartureIfLeftCell(order *domain.Order, location string) 
 		}
 		return
 	}
-	e.markDeparted(order, departNode)
+	e.markDeparted(order, node.ProcessID, departNode)
 }
 
 // cellPlacementOutstanding reports whether this leg owes the cell a placement
@@ -256,8 +256,11 @@ func (e *Engine) cellPlacementOutstanding(node *processes.Node, claim *processes
 }
 
 // markDeparted writes the departure stamp and logs it once: both triggers
-// (stampDepartureIfLeftCell, settleCellPlacement) complete a departure here.
-func (e *Engine) markDeparted(order *domain.Order, departNode string) {
+// (stampDepartureIfLeftCell, settleCellPlacement) complete a departure here. A
+// leg that has newly departed may clear a changing position of process
+// processID: its open changeover's one point decides (changeoverPoint).
+// PIN: TestChangeoverStart_APositionIsPlannedOnceNothingOldWorksTheCell
+func (e *Engine) markDeparted(order *domain.Order, processID int64, departNode string) {
 	changed, merr := e.db.MarkOrderDeparted(order.ID, time.Now().UTC())
 	if merr != nil {
 		e.logFn("bin_picked_up: order %d — stamp departure at %s: %v", order.ID, departNode, merr)
@@ -270,6 +273,7 @@ func (e *Engine) markDeparted(order *domain.Order, departNode string) {
 	}
 	e.logFn("bin_picked_up: order %d (%s) DEPARTED the cell at %s — it is carrying a bin away and no "+
 		"longer blocks the next swap", order.ID, order.UUID, departNode)
+	e.changeoverPoint(processID)
 }
 
 // planRowOf is the engine's reading of a new plan Core sent for a complex
@@ -294,7 +298,8 @@ func (e *Engine) markDeparted(order *domain.Order, departNode string) {
 //
 // No claim at the process node is no cell to read, and nothing is stamped.
 // Reads only on a word with steps: the process node, then its claim
-// (claimAtNode).
+// (claimAtNode). A row this newly departs is the manager's to announce
+// (orders.Manager.OnDeparted, onCoreDeparted).
 // PIN: TestCoreWord_NewStepsRedirectASupplyHome
 func (e *Engine) planRowOf(order *domain.Order, plan protocol.OrderSteps) (storeorders.PlanRow, error) {
 	raw, err := json.Marshal(plan.Steps)
@@ -373,6 +378,23 @@ func (e *Engine) settleCellPlacement(nodeID int64) {
 		if !ok {
 			continue
 		}
-		e.markDeparted(order, departNode)
+		e.markDeparted(order, node.ProcessID, departNode)
 	}
+}
+
+// onCoreDeparted is a live order Core's new steps newly took out of its cell
+// (orders.Manager.OnDeparted, after the word's write): it may clear a changing
+// position, so its process's open changeover's one point decides
+// (changeoverPoint). Two statements, the order's process node and the open
+// changeover, then the point's own.
+// PIN: TestChangeoverStart_APositionIsPlannedOnceNothingOldWorksTheCell
+func (e *Engine) onCoreDeparted(order *domain.Order) {
+	if order == nil || order.ProcessNodeID == nil {
+		return
+	}
+	node, err := e.db.GetProcessNode(*order.ProcessNodeID)
+	if err != nil || node == nil {
+		return
+	}
+	e.changeoverPoint(node.ProcessID)
 }

@@ -304,11 +304,12 @@ func (e *Engine) evaluateCellLevel(claim *processes.NodeClaim, remainingUOP int)
 // direction: a produce node fills toward its level, so the state that needs
 // attention is a high reading, and recovery is the count dropping after the
 // full bin leaves. The level is DemandLevel: the claim's reorder point when it
-// asks early, else capacity. It shares below_reorder_since with the consume
-// side: a claim has one role, so the column means "since this claim's level
-// was breached".
-// PIN: TestProduceEarlyAsk_BreachesAtTheReorderPointNotAtCapacity
-func (e *Engine) evaluateProduceLevel(claim *processes.NodeClaim, remainingUOP int) (breached bool, shouldClose bool) {
+// asks early, else capacity. A bin holding another part's parts
+// (holdsOtherParts) breaches it whatever it counts, and is never relieved. It
+// shares below_reorder_since with the consume side: a claim has one role, so
+// the column means "since this claim's level was breached".
+// PIN: TestProduceEarlyAsk_BreachesAtTheReorderPointNotAtCapacity, TestLevelSweep_AProductionPositionHoldingAnotherPartsParts
+func (e *Engine) evaluateProduceLevel(claim *processes.NodeClaim, remainingUOP int, holdsOtherParts bool) (breached bool, shouldClose bool) {
 	// Nil-safe through DemandLevel, exactly as evaluateCellLevel is: a nil
 	// claim answers 0 and leaves through the no-level door.
 	level := claim.DemandLevel()
@@ -318,7 +319,7 @@ func (e *Engine) evaluateProduceLevel(claim *processes.NodeClaim, remainingUOP i
 	margin := e.cfg.HysteresisMargin(level)
 
 	switch {
-	case remainingUOP >= level:
+	case holdsOtherParts || remainingUOP >= level:
 		if claim.BelowReorderSince == nil {
 			now := time.Now().UTC()
 			if err := e.db.SetClaimBelowReorderSince(claim.ID, &now); err != nil {

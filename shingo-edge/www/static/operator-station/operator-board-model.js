@@ -31,6 +31,20 @@ export function ratioFor(templates, entry, code) {
     return t ? uopRatio(t.items) : 1;
 }
 
+// tilePart is the part a node tile and its panel name: where the view says the
+// bin bound here is a part the claim does not take (bin_part,
+// StationNodeView.Part), that part with the claim's beside it as the part the
+// position needs; else the claim's; '' with neither. A position is never shown
+// holding the part its claim wants when its bin holds one the claim does not
+// take; an allowed alternate's bin is named as the claim's part.
+export function tilePart(entry) {
+    const claim = entry && entry.active_claim;
+    const needs = (claim && claim.payload_code) || '';
+    const holds = entry && entry.bin_part;
+    if (holds) return needs ? holds + ' (needs ' + needs + ')' : holds;
+    return needs;
+}
+
 // tileCount is what a node tile shows of its count and its pack, press and
 // assembly alike: UoP big, the parts small beside it. Above
 // a ratio of 1 (the claim's part's, NodeClaim.PiecesPerCycle) the count and the
@@ -89,11 +103,12 @@ export function stageTwoOn(tile) {
 }
 
 // stageTwoBanner is the running banner's rows: the lines a stage-2 feeds, one
-// chip per line and the bin type its running payload uses. The server filters
-// them (view.stage_two_banner: the served produce rows whose claim's inbound
-// source names this stage 2's windows — no other line, however close, rides);
-// this gate keeps the banner off every board that is not a stage-2's, and
-// returns null when there is no row to show: no banner, not an empty bar.
+// chip per line and the bin types its running payload may ride, in words
+// ("KD-1 or TOTE-1"). The server filters them (view.stage_two_banner: the
+// served produce claims whose inbound source names this stage 2's windows —
+// no other line, however close, rides); this gate keeps the banner off every
+// board that is not a stage-2's, and returns null when there is no row to
+// show: no banner, not an empty bar.
 export function stageTwoBanner(view, tiles) {
     if (!tiles || !tiles.some(function (t) { return takesBare(t); })) return null;
     const rows = view.stage_two_banner;
@@ -227,19 +242,21 @@ function readyAt(view, part) {
     });
 }
 
-// emptyReady reports whether the board's empties hold one of the bin type
-// (view.empties, absent until the board reads its outbound group).
-function emptyReady(view, binType) {
+// emptyReady reports whether the board's empties hold one of the bin types
+// (view.empties, absent until the board reads its outbound group): a served
+// row's rides, the types its part may ride by Core's rule, answered on the
+// server.
+function emptyReady(view, binTypes) {
     const empties = view.empties;
     if (!empties || !Array.isArray(empties.rows)) return false;
-    return empties.rows.some(function (r) { return r.bin_type === binType && r.have > 0; });
+    return empties.rows.some(function (r) { return (binTypes || []).indexOf(r.bin_type) !== -1 && r.have > 0; });
 }
 
 // coverage grades each served row, most urgent first:
 //
 //   a running row: left = have_uop; ready (covered) when a tile of this board
 //   holds a stocked bin of the part, or for a produce row on an unloader board
-//   when the empties hold one of its bin type. A count below 0 (overpack, the
+//   when the empties hold one of a type it rides. A count below 0 (overpack, the
 //   cell still runs) or null (a cell the Edge cannot see) is never out: it is
 //   'waiting' while the cell has asked for it and nothing here is ready (a
 //   queued order is not hidden by a count the Edge cannot read), else
@@ -262,7 +279,7 @@ export function coverage(view) {
             if (!row.waiting) return;
             state = known && left === 0 ? 'out' : 'waiting';
         } else {
-            const ready = row.role === 'produce' ? emptyReady(view, row.carrier) : readyAt(view, row.part);
+            const ready = row.role === 'produce' ? emptyReady(view, row.rides) : readyAt(view, row.part);
             if (!known) state = row.waiting && !ready ? 'waiting' : 'unknown';
             else if (ready) state = 'covered';
             else if (left === 0) state = 'out';
@@ -285,7 +302,8 @@ export function coverage(view) {
 // clearHighlight is the choice an unloader's CLEAR panel lights for the cart at
 // a window, {bin_type, layers?}: the window's assignment from Core
 // (tile.assignment, from the group line of the Edge's copy; absent from a Core
-// that sends none); else a waiting row's bin type; else like for like, the
+// that sends none); else for a waiting row, the cart's own type where its part
+// rides it (row.rides), else its part's first carrier; else like for like, the
 // cart's own type, and for a tote cart the height it stands at (heightOf).
 // Nothing when nothing grounds a choice, and nothing when Core says no group is
 // short of this cart (assignment.none_short): like for like would light a place
@@ -300,10 +318,13 @@ export function clearHighlight(tile, serves) {
     }
     const role = servedRole(tile);
     const waiting = (serves || []).find(function (row) {
-        return row.waiting && row.role === role && !!row.carrier;
+        return row.waiting && row.role === role && !!row.carriers && row.carriers.length > 0;
     });
-    if (waiting) return { bin_type: waiting.carrier };
     const bin = tile && tile.bin_state;
+    if (waiting) {
+        const own = bin && bin.occupied ? bin.bin_type_code || '' : '';
+        return { bin_type: own && (waiting.rides || []).indexOf(own) !== -1 ? own : waiting.carriers[0] };
+    }
     if (bin && bin.occupied && bin.bin_type_code) {
         const h = heightOf(bin);
         return h && h.extra === 0 ? { bin_type: bin.bin_type_code, layers: h.layers } : { bin_type: bin.bin_type_code };
@@ -704,14 +725,14 @@ function emptiesHave(e, binType) {
 }
 
 // pressesRow is the unloader's status row: one tile per running produce row,
-// "N of M" or "full", its bin type the headline, its part; not ready ("no
-// empty ready") when the empties hold none of its type. Closest to full first,
-// a count the Edge cannot see last; past six tiles the ready ones fold. Then
-// the Empties tile, in words: a line per bin type a served press uses, each
-// once (a type the group holds that no served press uses gets none), "N ready"
-// or "none" ("N of M" where the group wants M), and under it, small, a line
-// per height the group wants of it ("TOTE-1 · 3 high  1 of 2"); the group's
-// open spots once (every row carries the group's count); its name.
+// "N of M" or "full", its bin types the headline ("KD-1 or TOTE-1"), its part;
+// not ready ("no empty ready") when the empties hold none of a type it rides
+// (row.rides). Closest to full first, a count the Edge cannot see last; past
+// six tiles the ready ones fold. Then the Empties tile, in words: a line per
+// type of the empties' rows a served press rides, each once, "N ready" or
+// "none" ("N of M" where the group wants M), and under it, small, a line per
+// height the group wants of it ("TOTE-1 · 3 high  1 of 2"); the group's open
+// spots once (every row carries the group's count); its name.
 export function pressesRow(view, tiles) {
     const e = emptiesOf(view, tiles);
     const rows = (view.serves || []).filter(function (r) { return r.role === 'produce' && !r.incoming; });
@@ -724,9 +745,9 @@ export function pressesRow(view, tiles) {
                 fmtCount(r.have_uop) + ' of ' + fmtCount(r.capacity_uop));
         } else if (known) words = 'full';
         return {
-            cell: r.cell, node: shortNode(r.node), bin: r.carrier, part: r.part,
+            cell: r.cell, node: shortNode(r.node), bin: (r.carriers || []).join(' or '), rides: r.rides || [], part: r.part,
             have: known ? r.have_uop : null, capacity: r.capacity_uop, words: words,
-            full: full, ready: !!e && emptiesHave(e, r.carrier) > 0, red: false,
+            full: full, ready: !!e && (r.rides || []).some(function (t) { return emptiesHave(e, t) > 0; }), red: false,
             room: known ? r.capacity_uop - r.have_uop : Infinity, i: i,
         };
     });
@@ -738,7 +759,9 @@ export function pressesRow(view, tiles) {
     let empties = null;
     if (e) {
         const types = [];
-        rows.forEach(function (r) { if (r.carrier && types.indexOf(r.carrier) === -1) types.push(r.carrier); });
+        rows.forEach(function (r) {
+            (r.rides || []).forEach(function (t) { if (typeRow(e, t) && types.indexOf(t) === -1) types.push(t); });
+        });
         let open = 0;
         e.rows.forEach(function (r) { open = Math.max(open, r.spots || 0); });
         empties = {
@@ -1142,24 +1165,24 @@ function windowCards(consumers, ctx) {
 }
 
 // lightStoppedPresses gives each stopped press one red: a full press with no
-// empty of its bin ready lights the first cart, carts holding an empty first
-// and then fulls, each in the plant's order, whose send-back bin is the one
-// it needs ("NOW · Change to <bin>" or "NOW · Send back <bin>"). The press's
-// tile is red with it; every other cart keeps its own colour (an arrived full
-// stays green, a red one keeps pulsing).
+// empty ready of a type it rides lights the first cart, carts holding an empty
+// first and then fulls, each in the plant's order, whose send-back bin is one
+// it rides (press.rides): "NOW · Change to <bin>" or "NOW · Send back <bin>".
+// The press's tile is red with it; every other cart keeps its own colour (an
+// arrived full stays green, a red one keeps pulsing).
 function lightStoppedPresses(presses, windows) {
     const walk = windows.slice().sort(function (a, b) {
         if (a.full !== b.full) return a.full ? 1 : -1;
         return a.order - b.order;
     });
     presses.forEach(function (p) {
-        if (!p.full || p.ready || !p.bin) return;
-        const cart = walk.find(function (c) { return c.tone !== 'red' && c.back === p.bin; });
+        if (!p.full || p.ready) return;
+        const cart = walk.find(function (c) { return c.tone !== 'red' && !!c.back && p.rides.indexOf(c.back) !== -1; });
         if (!cart) return;
         cart.tone = 'red';
         cart.word = 'NOW';
-        cart.change = !!cart.own && cart.own !== p.bin;
-        cart.reason = (cart.change ? 'Change to ' : 'Send back ') + p.bin;
+        cart.change = !!cart.own && cart.own !== cart.back;
+        cart.reason = (cart.change ? 'Change to ' : 'Send back ') + cart.back;
         cart.rank = [0];
         p.red = true;
     });

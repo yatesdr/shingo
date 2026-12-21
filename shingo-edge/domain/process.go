@@ -329,6 +329,64 @@ func (r *RuntimeState) SeatPart(claimPart string) string {
 	return string(r.LinesidePayloadCode)
 }
 
+// RecordsOtherPart reports whether the seat's bound carrier records a part
+// claim c does not take (NodeClaim.Takes): known, a known-empty carrier
+// included, or assumed at its bind, so a cart bound under the departing part
+// is none of the incoming claim's, before the flip and after it alike. A
+// carrier that records no part is taken as the claim's part. It is the
+// consume seat's other-part rule, which the count rule's consume arm
+// (protocol.Stroke) decides the same of a bound cart: a consume stroke does
+// not draw such a cart, and auto-reorder reads none of the claim's part on
+// hand there (ClaimPartOnHand).
+// PIN: TestPinNoCart_TheOtherPartRuleIsTheStrokes
+func (r *RuntimeState) RecordsOtherPart(c *NodeClaim) bool {
+	return r != nil && r.ActiveBinID != nil && r.PartRecorded() && !c.Takes(string(r.LinesidePayloadCode))
+}
+
+// HoldsAnotherPartsParts reports whether the seat's bound carrier holds parts
+// of a part claim c does not take: the seat records it by name as such a part
+// (RecordsOtherPart) and counts above 0. An empty carrier holds none: one
+// recorded as empty is filled with c's part, and one recorded as another part
+// (EmptyOfAnotherPart) is recorded as c's by the produce stroke that fills it.
+// It is the production position's other-part rule: auto-reorder asks at once
+// for such a position, as for a full one.
+// PIN: TestHoldsAnotherPartsParts, TestLevelSweep_AProductionPositionHoldingAnotherPartsParts
+func (r *RuntimeState) HoldsAnotherPartsParts(c *NodeClaim) bool {
+	return r.RecordsOtherPart(c) && r.LinesidePayloadCode != "" && r.RemainingUOPCached > 0
+}
+
+// EmptyOfAnotherPart reports whether the seat's bound carrier is an empty of a
+// part claim c does not take: recorded by name as such a part
+// (RecordsOtherPart) and counting 0 or below. A produce stroke that puts parts
+// into it records it as c's part (CarrierFromStroke), with the charge, so a
+// carrier of another part holds that part's parts only if it came with them
+// (HoldsAnotherPartsParts, which splits the count with it at 0).
+// PIN: TestHoldsAnotherPartsParts, TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClaimsPart
+func (r *RuntimeState) EmptyOfAnotherPart(c *NodeClaim) bool {
+	return r.RecordsOtherPart(c) && r.LinesidePayloadCode != "" && r.RemainingUOPCached <= 0
+}
+
+// ClaimPartOnHand is how much of claim c's part the seat holds: the count
+// auto-reorder decides on (its level and count check) and an ask's episode
+// opens at. The seat's count, or 0 where the carrier is another part's: at a
+// consume claim, a seat that records another part (RecordsOtherPart); at a
+// produce claim, a carrier that holds another part's parts
+// (HoldsAnotherPartsParts), as an empty carrier being filled holds the
+// claim's. A nil seat holds none.
+// PIN: TestClaimPartOnHand
+func (r *RuntimeState) ClaimPartOnHand(c *NodeClaim) int {
+	if r == nil {
+		return 0
+	}
+	if c != nil && c.Role == protocol.ClaimRoleConsume && r.RecordsOtherPart(c) {
+		return 0
+	}
+	if c != nil && c.Role == protocol.ClaimRoleProduce && r.HoldsAnotherPartsParts(c) {
+		return 0
+	}
+	return r.RemainingUOPCached
+}
+
 // NodeClaim is a per-Style binding to a process Node — declares the
 // payload, capacity, reorder behaviour, two-robot swap mode, and
 // staging conventions. The active NodeClaim drives material orders
@@ -759,6 +817,12 @@ func (c *NodeClaim) AllowedPayloads() []string {
 		return []string{c.PayloadCode}
 	}
 	return nil
+}
+
+// Takes reports whether a carrier of part is the claim's part: its primary or
+// an allowed alternate (AllowedPayloads). A nil claim takes none.
+func (c *NodeClaim) Takes(part string) bool {
+	return c != nil && (part == c.PayloadCode || slices.Contains(c.AllowedPayloads(), part))
 }
 
 // IsLoaderNode reports whether this claim describes a forklift-managed

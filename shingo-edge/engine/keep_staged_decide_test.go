@@ -8,6 +8,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -23,36 +24,121 @@ func decideClaim() *processes.NodeClaim {
 
 func TestDecideSpot_TheRule(t *testing.T) {
 	t.Parallel()
-	right := spotRead{known: true, occupied: true, payload: "PART"}
-	wrong := spotRead{known: true, occupied: true, payload: "OTHER"}
+	right := spotRead{known: true, occupied: true, payload: "PART", binID: 6}
+	wrong := spotRead{known: true, occupied: true, payload: "OTHER", binID: 7, binLabel: "BIN-7"}
+	unlabelled := spotRead{known: true, occupied: true, payload: "OTHER", binID: 9}
 	bare := spotRead{known: true}
+	person := domain.KeeperHeld{Hold: domain.HoldPerson, Sentence: "Keep-staged was stopped here by Pat"}
+	retry := domain.KeeperHeld{Hold: domain.HoldRetry, Sentence: "Keep-staged waits ten minutes"}
+	failed := &domain.Order{ID: 41, Status: protocol.StatusFailed}
 	cases := []struct {
 		name        string
+		unkept      bool // no claim keeps the spot any more
 		f           spotFacts
 		wantRefills int
+		wantHome    int64
 		wantNote    string
 	}{
-		{"idle, spare standing: nothing", spotFacts{read: right}, 0, ""},
-		{"idle, bare: one", spotFacts{read: bare}, 1, ""},
-		{"bare, one coming: nothing more, never two in flight", spotFacts{read: bare, coming: 1}, 0, ""},
-		{"wrong spare: it stays, nothing comes, and the board says to move it", spotFacts{read: wrong}, 0, "Move it by hand"},
-		{"an empty on a consume spot is wrong: the same", spotFacts{read: spotRead{known: true, occupied: true}}, 0, "Move it by hand"},
-		{"a leg still drops onto the spot: nothing", spotFacts{read: wrong, drops: true}, 0, "still bringing a bin"},
-		{"held: nothing, and the board says so", spotFacts{read: bare, held: domain.KeeperHeld{Hold: domain.HoldPerson,
-			Sentence: "Keep-staged was stopped here by Pat"}}, 0, "stopped here"},
-		{"unknown spot: nothing", spotFacts{}, 0, ""},
+		{"idle, spare standing: nothing", false, spotFacts{read: right}, 0, 0, ""},
+		{"idle, bare: one", false, spotFacts{read: bare}, 1, 0, ""},
+		{"bare, one coming: nothing more, never two in flight", false, spotFacts{read: bare, coming: 1}, 0, 0, ""},
+		{"wrong spare: taken home, and nothing comes while it stands", false, spotFacts{read: wrong}, 0, 7, ""},
+		{"an empty on a consume spot is wrong: the same", false,
+			spotFacts{read: spotRead{known: true, occupied: true, binID: 8}}, 0, 8, ""},
+		{"wrong spare already going: nothing more", false, spotFacts{read: wrong, leaving: true}, 0, 0, ""},
+		{"right spare going: nothing ahead of its lift", false, spotFacts{read: right, leaving: true}, 0, 0, ""},
+		{"wrong spare Core does not name: it stays, and the board says to move it", false,
+			spotFacts{read: spotRead{known: true, occupied: true, payload: "OTHER"}}, 0, 0, "Move it by hand"},
+		{"wrong spare Core did not take: it stays, and the board says to move it", false,
+			spotFacts{read: wrong, refused: failed}, 0, 0, "order 41 failed"},
+		{"a leg on its way to the spot or holding a bin there: a wrong spare stays", false,
+			spotFacts{read: wrong, drops: true}, 0, 0, "still bringing a bin"},
+		{"the line's swap queued to set down there: a wrong spare still goes home", false,
+			spotFacts{read: wrong, queued: true}, 0, 7, ""},
+		{"the line's swap queued to set down there: nothing comes onto the bare spot", false,
+			spotFacts{read: bare, queued: true}, 0, 0, "still bringing a bin"},
+		{"a leg on its way beside a queued one: a wrong spare stays", false,
+			spotFacts{read: wrong, drops: true, queued: true}, 0, 0, "still bringing a bin"},
+		{"stopped by a person: a wrong spare stays", false, spotFacts{read: wrong, held: person}, 0, 0, "stopped here"},
+		{"stopped by a person: nothing comes", false, spotFacts{read: bare, held: person}, 0, 0, "stopped here"},
+		{"stopped by a person, the line's swap queued behind a wrong spare: it stays, and the board names it", false,
+			spotFacts{read: wrong, held: person, queued: true}, 0, 0,
+			"Keep-staged is stopped and bin BIN-7 blocks SPOT. Move it, or restart keep-staged."},
+		{"stopped by a person, the swap queued behind a bin with no label: named by Core's id", false,
+			spotFacts{read: unlabelled, held: person, queued: true}, 0, 0,
+			"Keep-staged is stopped and bin 9 blocks SPOT. Move it, or restart keep-staged."},
+		{"stopped by a person, a leg on its way too: the stop's own sentence", false,
+			spotFacts{read: wrong, held: person, queued: true, drops: true}, 0, 0, "stopped here"},
+		{"stopped by a person, the swap queued at a bare spot: the stop's own sentence", false,
+			spotFacts{read: bare, held: person, queued: true}, 0, 0, "stopped here"},
+		{"stopped by a person, the swap queued behind a bin Core did not take: the stop's own sentence", false,
+			spotFacts{read: wrong, held: person, queued: true, refused: failed}, 0, 0, "stopped here"},
+		{"stopped by a person, the swap queued behind a bin already going: the stop's own sentence", false,
+			spotFacts{read: wrong, held: person, queued: true, leaving: true}, 0, 0, "stopped here"},
+		{"held for a retry: a wrong spare still goes home", false, spotFacts{read: wrong, held: retry}, 0, 7, ""},
+		{"held for a retry: nothing comes", false, spotFacts{read: bare, held: retry}, 0, 0, "ten minutes"},
+		{"kept by no claim: what stands there goes home", true, spotFacts{read: right}, 0, 6, ""},
+		{"kept by no claim, bare: nothing", true, spotFacts{read: bare}, 0, 0, ""},
+		{"kept by no claim, stopped by a person: it stays", true, spotFacts{read: wrong, held: person}, 0, 0, "stopped here"},
+		{"kept by no claim, the line's swap queued there: what stands there goes home", true,
+			spotFacts{read: right, queued: true}, 0, 6, ""},
+		{"unknown spot: nothing", false, spotFacts{}, 0, 0, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			plan, note := decideSpot(decideClaim(), c.f)
-			if plan.refills != c.wantRefills {
-				t.Errorf("plan = %+v, want refills=%d", plan, c.wantRefills)
+			claim := decideClaim()
+			if c.unkept {
+				claim = nil
+			}
+			plan, note := decideSpot("SPOT", claim, c.f)
+			if plan.refills != c.wantRefills || plan.home != c.wantHome {
+				t.Errorf("plan = %+v, want refills=%d home=%d", plan, c.wantRefills, c.wantHome)
 			}
 			if (c.wantNote == "") != (note == "") || !strings.Contains(note, c.wantNote) {
 				t.Errorf("note = %q, want one containing %q", note, c.wantNote)
 			}
 		})
+	}
+}
+
+// TestLegAtSpot: what one live leg's steps and status say about the spot.
+// Only a leg Core holds queued whose first act there is a set-down leaves the
+// standing bin to the keeper (queued); one past Core's queue is waited for
+// (drops), and so is one holding a bin there or lifting there before it sets
+// down, in any status: its plan may name the bin standing there.
+func TestLegAtSpot(t *testing.T) {
+	t.Parallel()
+	step := func(a, n string) protocol.ComplexOrderStep { return protocol.ComplexOrderStep{Action: a, Node: n} }
+	stages := []protocol.ComplexOrderStep{step(protocol.ActionPickup, "MKT"), step(protocol.ActionDropoff, "SPOT"),
+		step(protocol.ActionPickup, "SPOT"), step(protocol.ActionDropoff, "LINE")}
+	liftsFirst := []protocol.ComplexOrderStep{step(protocol.ActionPickup, "SPOT"), step(protocol.ActionDropoff, "LINE"),
+		step(protocol.ActionPickup, "LINE"), step(protocol.ActionDropoff, "SPOT")}
+	holds := []protocol.ComplexOrderStep{step(protocol.ActionPickup, "SPOT"), step(protocol.ActionWait, "SPOT"),
+		step(protocol.ActionDropoff, "LINE")}
+	lifts := []protocol.ComplexOrderStep{step(protocol.ActionPickup, "SPOT"), step(protocol.ActionDropoff, "LINE")}
+	elsewhere := []protocol.ComplexOrderStep{step(protocol.ActionPickup, "MKT"), step(protocol.ActionDropoff, "LINE")}
+	for _, c := range []struct {
+		name               string
+		steps              []protocol.ComplexOrderStep
+		status             protocol.Status
+		wantDrops, wantQue bool
+	}{
+		{"staging there, queued at Core", stages, protocol.StatusQueued, false, true},
+		{"staging there, not yet queued", stages, protocol.StatusAcknowledged, true, false},
+		{"staging there, on its way", stages, protocol.StatusDispatched, true, false},
+		{"staging there, set down", stages, protocol.StatusStaged, true, false},
+		{"staging there, collected again", stages, protocol.StatusInTransit, true, false},
+		{"lifting there before setting down, queued", liftsFirst, protocol.StatusQueued, true, false},
+		{"holding a bin there, queued", holds, protocol.StatusQueued, true, false},
+		{"holding a bin there, staged", holds, protocol.StatusStaged, true, false},
+		{"only lifting there, queued", lifts, protocol.StatusQueued, false, false},
+		{"only lifting there, on its way", lifts, protocol.StatusDispatched, false, false},
+		{"not at the spot", elsewhere, protocol.StatusQueued, false, false},
+	} {
+		if d, q := legAtSpot(c.status, c.steps, "SPOT"); d != c.wantDrops || q != c.wantQue {
+			t.Errorf("%s: drops=%v queued=%v, want drops=%v queued=%v", c.name, d, q, c.wantDrops, c.wantQue)
+		}
 	}
 }
 
@@ -69,7 +155,7 @@ func TestDecideSpot_CountsOnlyThisPart(t *testing.T) {
 	if got := spotComing(rows, c, nil); got != 0 {
 		t.Fatalf("coming = %d with only another part's refill on its way, want 0", got)
 	}
-	plan, _ := decideSpot(c, spotFacts{read: spotRead{known: true}, coming: spotComing(rows, c, nil)})
+	plan, _ := decideSpot("SPOT", c, spotFacts{read: spotRead{known: true}, coming: spotComing(rows, c, nil)})
 	if plan.refills != 1 {
 		t.Fatalf("refills = %d, want 1: another part's refill does not fill this spot", plan.refills)
 	}
@@ -365,10 +451,12 @@ func TestKeepStagedKeeper_NothingAheadOfALift(t *testing.T) {
 	}
 }
 
-// A WRONG BIN IS LEFT WHERE IT STANDS, on every pass: the keeper neither sends
-// it anywhere nor orders a refill that could not be set down, and the board
-// names it for a person to move.
-func TestKeepStagedKeeper_AWrongBinIsLeftStanding(t *testing.T) {
+// A BIN THAT IS NOT THE SPARE IS TAKEN HOME, then the spot is refilled at the
+// lift. The keeper asks Core to take it home by name, naming no destination
+// (protocol.OrderTypeTakeHome), once: the next passes read it leaving. While
+// it stands nothing comes, since a refill could not be set down on it; once
+// the spot reads bare the keeper orders the spare.
+func TestKeepStagedKeeper_AWrongBinIsTakenHome(t *testing.T) {
 	t.Parallel()
 	for name, wrong := range map[string]protocol.NodeBinInfo{
 		"another part": {Occupied: true, PayloadCode: "PART-OTHER"},
@@ -376,19 +464,118 @@ func TestKeepStagedKeeper_AWrongBinIsLeftStanding(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			line := protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}
 			eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-				map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksSpot: wrong})
+				map[string]protocol.NodeBinInfo{ksLine: line, ksSpot: wrong})
 			for i := 0; i < 3; i++ {
 				eng.sweepCellLevels()
 			}
-			if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
-				t.Fatalf("refills=%d returns=%d with a wrong bin on the spot, want none", got.refills, got.returns)
+			if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 1 {
+				t.Fatalf("refills=%d returns=%d with a wrong bin on the spot, want its one take-home and nothing coming",
+					got.refills, got.returns)
 			}
-			if note := eng.KeepStagedNote(ksLine).Note; !strings.Contains(note, ksSpot) || !strings.Contains(note, "Move it by hand") {
-				t.Errorf("board note = %q, want it to name %s for a person to move", note, ksSpot)
+			sent := sentTakeHomes(t, db)[ksSpot]
+			if len(sent) != 1 || sent[0].BinID == 0 || sent[0].DeliveryNode != "" {
+				t.Fatalf("take-homes sent = %+v, want one naming the bin and no destination", sent)
+			}
+			if note := eng.KeepStagedNote(ksLine).Note; note != "" {
+				t.Errorf("board note = %q, want none: nobody need move the bin", note)
+			}
+			holdCoreRows(t, eng, map[string]protocol.NodeBinInfo{ksLine: line}, ksSpot) // the take-home lifted it
+			eng.sweepCellLevels()
+			if got := readSpotOrders(t, db, nodeID); got.refills != 1 {
+				t.Fatalf("refills = %d once the spot reads bare, want 1", got.refills)
 			}
 		})
 	}
+}
+
+// A BIN THAT IS NOT THE SPARE STAYS when a person stopped keep-staged at the
+// spot, when Core does not name it, and when Core refused to take it home
+// (no home with room, another order holds it): the board asks a person to move
+// it, and the keeper does not ask again. A refusal holds no keeper, so the
+// spot is refilled as soon as it reads bare. Any other hold takes it home and
+// stops only the refill.
+// MUTATION: let holdFailedAt hold a refused take-home: Core_refused_it fails, a retry held and no refill once the bin is moved by hand.
+func TestKeepStagedKeeper_AWrongBinStays(t *testing.T) {
+	t.Parallel()
+	line := protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}
+	wrong := protocol.NodeBinInfo{Occupied: true, PayloadCode: "PART-OTHER"}
+	cell := func(t *testing.T) (*Engine, *store.DB, int64) {
+		t.Helper()
+		eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
+			map[string]protocol.NodeBinInfo{ksLine: line, ksSpot: wrong})
+		return eng, db, nodeID
+	}
+	homes := func(t *testing.T, db *store.DB) int {
+		t.Helper()
+		return len(sentTakeHomes(t, db)[ksSpot])
+	}
+	t.Run("a person stopped keep-staged there", func(t *testing.T) {
+		t.Parallel()
+		eng, db, nodeID := cell(t)
+		holdAt(t, eng, nodeID, domain.KeeperKeepStaged, domain.HoldPerson, time.Now(), "Pat")
+		eng.sweepCellLevels()
+		if n := homes(t, db); n != 0 {
+			t.Fatalf("take-homes = %d with keep-staged stopped by a person, want none", n)
+		}
+		if note := eng.KeepStagedNote(ksLine).Note; !strings.Contains(note, "Pat") {
+			t.Errorf("board note = %q, want the person's stop", note)
+		}
+	})
+	t.Run("a retry hold takes it home and orders nothing", func(t *testing.T) {
+		t.Parallel()
+		eng, db, nodeID := cell(t)
+		holdAt(t, eng, nodeID, domain.KeeperKeepStaged, domain.HoldRetry, time.Now(), domain.KeeperByCore)
+		eng.sweepCellLevels()
+		holdCoreRows(t, eng, map[string]protocol.NodeBinInfo{ksLine: line}, ksSpot)
+		eng.sweepCellLevels()
+		if got := readSpotOrders(t, db, nodeID); got.returns != 1 || got.refills != 0 {
+			t.Fatalf("refills=%d returns=%d under a retry hold, want the take-home and no refill", got.refills, got.returns)
+		}
+	})
+	t.Run("Core does not name it", func(t *testing.T) {
+		t.Parallel()
+		eng, db, _ := cell(t)
+		holdCoreRows(t, eng, map[string]protocol.NodeBinInfo{ksLine: line, ksSpot: wrong}, ksSpot)
+		eng.sweepCellLevels()
+		if n := homes(t, db); n != 0 {
+			t.Fatalf("take-homes = %d of a bin Core does not name, want none", n)
+		}
+		if note := eng.KeepStagedNote(ksLine).Note; !strings.Contains(note, ksSpot) || !strings.Contains(note, "Move it by hand") {
+			t.Errorf("board note = %q, want it to name %s for a person to move", note, ksSpot)
+		}
+	})
+	t.Run("Core refused it", func(t *testing.T) {
+		t.Parallel()
+		eng, db, nodeID := cell(t)
+		eng.sweepCellLevels()
+		rows, err := db.ListActiveOrdersByProcessNode(nodeID)
+		testutil.MustNoErr(t, err, "rows")
+		if len(rows) != 1 {
+			t.Fatalf("fixture: %d live orders after the first pass, want the take-home", len(rows))
+		}
+		testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(rows[0].UUID, orders.ReplyError, "", "",
+			"bin W has no home with room"), "Core's refusal")
+		for i := 0; i < 3; i++ {
+			eng.sweepCellLevels()
+		}
+		if n := homes(t, db); n != 1 {
+			t.Fatalf("take-homes = %d after Core refused the first, want it asked once", n)
+		}
+		if note := eng.KeepStagedNote(ksLine).Note; !strings.Contains(note, "did not take") ||
+			!strings.Contains(note, "Move it by hand") {
+			t.Errorf("board note = %q, want Core's refusal and a person to move the bin", note)
+		}
+		if ks, _ := keptSpotHeld(t, db, nodeID); ks.Held != domain.HoldNone {
+			t.Errorf("keep-staged holds %q after the refusal, want none: the refill waits for nothing", ks.Held)
+		}
+		holdCoreRows(t, eng, map[string]protocol.NodeBinInfo{ksLine: line}, ksSpot) // moved by hand
+		eng.sweepCellLevels()
+		if got := readSpotOrders(t, db, nodeID); got.refills != 1 {
+			t.Fatalf("refills = %d once the bin was moved by hand, want 1 at once", got.refills)
+		}
+	})
 }
 
 // A lift at the spot runs the keeper at once: the refill behind the spare is

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -102,6 +103,129 @@ func TestUpdateChangeoverNodeTaskState_RefusesAMoveTheTableDoesNotHold(t *testin
 	testutil.MustNoErr(t, db.PutBackReleasedNodeTask(released, 0, domain.NodeTaskStagingRequested), "put back")
 	if got := stateOf(released); got != domain.NodeTaskStagingRequested {
 		t.Errorf("a put-back to staging_requested reads %s", got)
+	}
+}
+
+// TestClaimWaitingNodeTask_OnceAndOnlyWhileItsChangeoverIsActive: the claim
+// of a waiting position moves it to swap_required once, for one caller: a
+// second claim writes nothing, nor does a claim of a task that is not waiting,
+// or of a waiting task whose changeover is no longer active (a CANCEL marked
+// it first).
+func TestClaimWaitingNodeTask_OnceAndOnlyWhileItsChangeoverIsActive(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	pid, err := db.CreateProcess("CO-CLAIM", "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	sid, err := db.CreateStyle("CO-CLAIM-S", "", pid)
+	testutil.MustNoErr(t, err, "create style")
+	task := func(node, coState string, state domain.NodeTaskState) int64 {
+		res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state) VALUES (?, ?, ?)`,
+			pid, sid, coState)
+		testutil.MustNoErr(t, err, "insert changeover")
+		coID, err := res.LastInsertId()
+		testutil.MustNoErr(t, err, "changeover id")
+		nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: node, Name: node})
+		testutil.MustNoErr(t, err, "create node")
+		res, err = db.Exec(`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id, situation, state)
+			VALUES (?, ?, 'swap', ?)`, coID, nodeID, state)
+		testutil.MustNoErr(t, err, "insert node task")
+		id, err := res.LastInsertId()
+		testutil.MustNoErr(t, err, "node task id")
+		return id
+	}
+	claim := func(id int64) bool {
+		t.Helper()
+		ok, err := db.ClaimWaitingNodeTask(id)
+		testutil.MustNoErr(t, err, "claim")
+		return ok
+	}
+	stateOf := func(id int64) domain.NodeTaskState {
+		var s domain.NodeTaskState
+		testutil.MustNoErr(t, db.QueryRow(`SELECT state FROM changeover_node_tasks WHERE id=?`, id).Scan(&s), "read state")
+		return s
+	}
+
+	waiting := task("CLM_01", "active", domain.NodeTaskWaiting)
+	if !claim(waiting) || stateOf(waiting) != domain.NodeTaskSwapRequired {
+		t.Errorf("the first claim of a waiting task left it %s, want claimed to swap_required", stateOf(waiting))
+	}
+	if claim(waiting) {
+		t.Error("a second claim of the same task wrote it again, want one claimer")
+	}
+	if planned := task("CLM_02", "active", domain.NodeTaskStagingRequested); claim(planned) ||
+		stateOf(planned) != domain.NodeTaskStagingRequested {
+		t.Errorf("a claim of a planned task moved it to %s, want it left staging_requested", stateOf(planned))
+	}
+	if cancelling := task("CLM_03", "cancelling", domain.NodeTaskWaiting); claim(cancelling) ||
+		stateOf(cancelling) != domain.NodeTaskWaiting {
+		t.Errorf("a claim under a changeover being cancelled moved its task to %s, want it left waiting",
+			stateOf(cancelling))
+	}
+}
+
+// TestChangeoverCancelling_MarkedFromActiveAndReopenedFromCancellingOnly pins
+// the two guarded writes of a CANCEL's state: the mark moves an active
+// changeover to cancelling once, and the reopen a cancelling one back to
+// active once; neither writes a changeover in another state, so a refusal
+// never reopens a cancel already finished. A cancelling changeover is still
+// the process's open one.
+func TestChangeoverCancelling_MarkedFromActiveAndReopenedFromCancellingOnly(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	pid, err := db.CreateProcess("CO-CANCELLING", "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	sid, err := db.CreateStyle("CO-CANCELLING-S", "", pid)
+	testutil.MustNoErr(t, err, "create style")
+	open := func(state string) int64 {
+		res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state) VALUES (?, ?, ?)`,
+			pid, sid, state)
+		testutil.MustNoErr(t, err, "insert changeover")
+		id, err := res.LastInsertId()
+		testutil.MustNoErr(t, err, "changeover id")
+		return id
+	}
+	mark := func(id int64) bool {
+		t.Helper()
+		var marked bool
+		testutil.MustNoErr(t, db.InTx(func(tx *sql.Tx) error {
+			var err error
+			marked, err = MarkChangeoverCancellingIn(tx, id)
+			return err
+		}), "mark")
+		return marked
+	}
+	reopen := func(id int64) bool {
+		t.Helper()
+		ok, err := db.ReopenCancellingChangeover(id)
+		testutil.MustNoErr(t, err, "reopen")
+		return ok
+	}
+	stateOf := func(id int64) domain.ChangeoverState {
+		var s domain.ChangeoverState
+		testutil.MustNoErr(t, db.QueryRow(`SELECT state FROM process_changeovers WHERE id=?`, id).Scan(&s), "read state")
+		return s
+	}
+
+	co := open("active")
+	if !mark(co) || stateOf(co) != domain.ChangeoverCancelling {
+		t.Errorf("the mark of an active changeover left it %s, want cancelling", stateOf(co))
+	}
+	if mark(co) {
+		t.Error("a second mark wrote the changeover again, want one")
+	}
+	if got, err := db.GetActiveProcessChangeover(pid); err != nil || got.ID != co {
+		t.Errorf("the process's open changeover is %+v (%v), want the cancelling one, %d", got, err, co)
+	}
+	if !reopen(co) || stateOf(co) != domain.ChangeoverActive {
+		t.Errorf("the reopen of a cancelling changeover left it %s, want active", stateOf(co))
+	}
+	if reopen(co) {
+		t.Error("a reopen of an active changeover wrote it, want nothing")
+	}
+	_, err = db.Exec(`UPDATE process_changeovers SET state='cancelled', completed_at=CURRENT_TIMESTAMP WHERE id=?`, co)
+	testutil.MustNoErr(t, err, "end the changeover")
+	if mark(co) || reopen(co) || stateOf(co) != domain.ChangeoverCancelled {
+		t.Errorf("a cancelled changeover reads %s after a mark and a reopen, want cancelled still", stateOf(co))
 	}
 }
 

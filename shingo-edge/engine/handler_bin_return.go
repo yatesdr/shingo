@@ -4,8 +4,8 @@
 // deck, or set down short of its last drop, is being taken home, has been, or
 // is held for an engineer. NOTICE ONLY: the order is already terminal here, so
 // nothing about its lifecycle moves, and no lineside count changes. The notice
-// is stored in bin_returns, keyed by the order's uuid, and the orders board and
-// the changeover row print one line from it.
+// is stored in bin_returns, keyed by the order's uuid and the bin's label, and
+// the orders board and the changeover row print a line per bin from it.
 
 package engine
 

@@ -59,9 +59,13 @@ type StationNodeView struct {
 	Node    Node          `json:"node"`
 	Runtime *RuntimeState `json:"runtime,omitempty"`
 	// BinRatio is the UOP ratio of the bin bound here when it is another part
-	// than the claim's and reads at another ratio (StationService.stampBinRatios);
+	// than the claim's and reads at another ratio (StationService.stampBinParts);
 	// absent otherwise, where the claim's pieces_per_cycle is the bin's.
 	BinRatio int `json:"bin_ratio,omitempty"`
+	// BinPart is the part of the bin bound here when it is another part than
+	// the claim's (RuntimeState.SeatPart, StationService.stampBinParts), what
+	// the tile names in place of the claim's part (Part); absent otherwise.
+	BinPart string `json:"bin_part,omitempty"`
 	// ActiveClaim is the claim the node answers to. On a loader tile it is the
 	// loader's synthesised claim, kept on the Go tile for the engine and the
 	// Production page's template; the station's JSON leaves it off a loader
@@ -585,8 +589,14 @@ type ServedRow struct {
 	// Role is the claim's role: consume (the cell uses the part) or produce
 	// (the cell makes it).
 	Role string `json:"role"`
-	// Carrier is the part's bin type from Core's catalog; blank when unknown.
-	Carrier string `json:"carrier"`
+	// Carriers are the bin types the Edge's copy of Core's catalog lists for
+	// the part, in its order, for words; none when it lists none.
+	Carriers []string `json:"carriers,omitempty"`
+	// Rides are the bin types on the board (its tiles' bins, its empties'
+	// rows) and the part's own carriers that the part may ride by Core's rule
+	// (protocol.MayRide), stamped with the bins (StationService.StampBins);
+	// none while the bins or Core's catalog are not known.
+	Rides []string `json:"rides,omitempty"`
 	// HaveUOP is the cell's count of the part at the node: the node's bin
 	// when the bin holds this part, plus the active piles of this part. Nil
 	// when the node's runtime could not be read; below 0 is overpack.
@@ -608,10 +618,11 @@ type ServedRow struct {
 	Waiting bool `json:"waiting"`
 }
 
-// StageTwoBannerRow is one chip of the stage-2 running banner: the line and
-// the bin type its running payload uses, and whether the line waits (a queued
-// order parked at Core). Built in the served pass from the rows whose claim's
-// inbound source names the stage-2's windows or a group holding one. A chip of
+// StageTwoBannerRow is one chip of the stage-2 running banner: the line and,
+// in words, the bin types its running payload may ride ("KD-1 or TOTE-1"),
+// and whether the line waits (a queued order parked at Core). Built in the
+// served pass from the claims whose inbound source names the stage-2's
+// windows or a group holding one. A chip of
 // the incoming style (a changeover in flight) rides Incoming: the board shows
 // it beside the running chips, and the banner's label reads the changeover.
 type StageTwoBannerRow struct {
@@ -828,4 +839,19 @@ func (v StationNodeView) UOPRatio() int {
 		return max(v.ActiveClaim.PiecesPerCycle, 1)
 	}
 	return 1
+}
+
+// Part is the part a tile names as standing here: the bin bound here's when it
+// is a part the claim does not take (BinPart), else the claim's; "" with
+// neither. The Production page's table reads it, the claim's part beside it as
+// the part needed where BinPart is set, as the station's board does from the
+// same fields (operator-board-model.js tilePart).
+func (v StationNodeView) Part() string {
+	if v.BinPart != "" {
+		return v.BinPart
+	}
+	if v.ActiveClaim != nil {
+		return v.ActiveClaim.PayloadCode
+	}
+	return ""
 }

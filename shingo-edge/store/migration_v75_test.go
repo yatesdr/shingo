@@ -178,6 +178,9 @@ func TestV75_TheDownStepPutsTheHoldsBack(t *testing.T) {
 	want := held(db)
 	db.Close()
 
+	for v := latestVersion(); v > 75; v-- { // the versions above v75, newest first
+		testutil.MustNoErr(t, MigrateDown(path, v), "migrate down to v75")
+	}
 	testutil.MustNoErr(t, MigrateDown(path, 75), "migrate down 75")
 	raw := rawDB(t, path)
 	if n := v73Count(t, path, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'keeper_states'`); n != 0 {

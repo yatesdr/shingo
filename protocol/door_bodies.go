@@ -409,16 +409,16 @@ type ChangeoverAsk struct {
 	Nodes      []string `json:"nodes"`
 }
 
-// ChangeoverOrders is the answer to both, echoing the ask: an answer the Edge
-// applies with no tap waiting finds its changeover by Changeover, and which act
-// it answers, a START's or a CANCEL's, by OnlyOrigin (a late one for an ended
-// changeover does nothing); Process names the process in the Edge's log line.
-// Then each order Core picked, the station's orders still the process's at one
-// of Nodes (a step still to run sets a bin there or lifts one), with what Core
-// would do with it (the look, which writes nothing) or did (the act). An order
-// that has lifted and whose rest only takes bins out finishes, and is not in
-// it; nor is one Core has already sent home.
-// PIN: TestChangeoverCancel_AppliesOnCoresAnswer
+// ChangeoverOrders is the answer to both, echoing the ask's Changeover and
+// OnlyOrigin, which the Edge does not read: it applies an act's answer by its
+// orders alone, marking the ones sent home, and neither plans nor cancels on
+// it. Process names the process in the Edge's log line. Then each order Core
+// picked, the station's orders still the process's at one of Nodes (a step
+// still to run sets a bin there or lifts one), with what Core would do with it
+// (the look, which writes nothing) or did (the act). An order that has lifted
+// and whose rest only takes bins out finishes, and is not in it; nor is one
+// Core has already sent home.
+// PIN: TestChangeoverCancel_ThroughCoresAct
 type ChangeoverOrders struct {
 	Process    string            `json:"process"`
 	Changeover int64             `json:"changeover,omitempty"`

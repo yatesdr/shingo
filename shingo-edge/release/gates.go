@@ -37,6 +37,12 @@ const g9Name = "this release pulls no parts"
 // PIN: TestPlanGolden
 var ErrPullsNoParts = errors.New(g9Name + ": release without PULL PARTS")
 
+// ErrChangeoverCancelling is a changeover's RELEASE refused while it is being
+// cancelled: its own legs are Core's to end or send home, and none brings its
+// part to the line (PlanChangeover).
+// PIN: TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow
+var ErrChangeoverCancelling = errors.New("the changeover is being cancelled, so nothing of it is released")
+
 // Gate is one row of the table.
 type Gate struct {
 	ID   string

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +20,7 @@ import (
 	"shingocore/dispatch/plan"
 	"shingocore/domain"
 	"shingocore/fleet"
+	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -95,14 +96,6 @@ var censusNotDriven = map[string]string{
 	"plain/store to the outbound":                       "nothing mints a store order (protocol.OrderTypeStore); Core's intake makes no row of one",
 }
 
-// censusWorkers is how many drives run at once: each holds a database and an
-// engine. The drives run on the census's own workers, not as parallel
-// subtests, so the census takes one of the package's parallel slots. A drive
-// waits on Postgres far more than it uses a CPU (six drives kept the server at
-// three and a half cores and the test at under one), so the workers are half
-// the CPUs, never fewer than six.
-var censusWorkers = max(6, runtime.GOMAXPROCS(0)/2)
-
 // TestCancelCensus_WhereEachBinEnds cancels every order the Edge's builders
 // write (shared/comingvectors' vectors.json and legs.json, kept whole by the
 // Edge's TestComingVectors_EveryLegBuilderIsACase) at every cut a robot can
@@ -138,59 +131,73 @@ func TestCancelCensus_WhereEachBinEnds(t *testing.T) {
 			arms[m]++
 		}
 	}
-	// First each case walked to its end, which names its cuts; then each cut.
-	var walks []func()
+	// Each drive is a parallel subtest on a database, an engine and a fleet of
+	// its own, sharing nothing mutable. First each case walked to its end,
+	// which names its cuts; then each cut; then the redirect at each station
+	// wait where the cut's cancel found a bin had moved.
 	walked := map[string][]string{}
-	for _, c := range cases {
-		if _, ok := censusNotDriven[c.Name]; ok {
-			continue
-		}
-		walks = append(walks, func() {
-			t.Run("walk/"+c.Name, func(t *testing.T) {
+	t.Run("walk", func(t *testing.T) {
+		for _, c := range cases {
+			if _, ok := censusNotDriven[c.Name]; ok {
+				continue
+			}
+			t.Run(c.Name, func(t *testing.T) {
+				t.Parallel()
 				cr := driveCensus(t, c, -1, false)
 				judge(t, cr, cr.walked)
 				mu.Lock()
 				walked[c.Name] = cr.cuts
 				mu.Unlock()
 			})
-		})
+		}
+	})
+	type stationCut struct {
+		c   comingvectors.Case
+		i   int
+		cut string
 	}
-	censusPool(walks)
-	var cuts []func()
-	for _, c := range cases {
-		for i, cut := range walked[c.Name] {
-			cuts = append(cuts, func() {
-				moved := false
-				t.Run("cut/"+c.Name+"/"+cut, func(t *testing.T) {
+	var stations []stationCut
+	moved := map[string]bool{}
+	t.Run("cut", func(t *testing.T) {
+		for _, c := range cases {
+			for i, cut := range walked[c.Name] {
+				at := stationCut{c, i, cut}
+				if strings.HasSuffix(cut, " for the station") {
+					stations = append(stations, at)
+				}
+				t.Run(c.Name+"/"+cut, func(t *testing.T) {
+					t.Parallel()
 					cr := driveCensus(t, c, i, false)
 					if len(cr.cuts) != i+1 || cr.cuts[i] != cut {
 						t.Fatalf("the drive is not deterministic: walked, cut %d is %q; driven to it, the cuts were %q",
 							i, cut, cr.cuts)
 					}
 					judge(t, cr, cr.cancelled)
-					moved = cr.moved
-				})
-				if !strings.HasSuffix(cut, " for the station") {
-					return
-				}
-				if !moved {
 					mu.Lock()
-					arms["a redirect where no bin had moved: the cancel"]++
+					moved[c.Name+"/"+cut] = cr.moved
 					mu.Unlock()
-					return
-				}
-				t.Run("redirect/"+c.Name+"/"+cut, func(t *testing.T) {
-					cr := driveCensus(t, c, i, true)
-					if len(cr.cuts) <= i || cr.cuts[i] != cut {
-						t.Fatalf("the drive is not deterministic: walked, cut %d is %q; driven to it, the cuts were %q",
-							i, cut, cr.cuts)
-					}
-					judge(t, cr, cr.redirectedHome)
 				})
+			}
+		}
+	})
+	t.Run("redirect", func(t *testing.T) {
+		for _, at := range stations {
+			name := at.c.Name + "/" + at.cut
+			if !moved[name] {
+				arms["a redirect where no bin had moved: the cancel"]++
+				continue
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				cr := driveCensus(t, at.c, at.i, true)
+				if len(cr.cuts) <= at.i || cr.cuts[at.i] != at.cut {
+					t.Fatalf("the drive is not deterministic: walked, cut %d is %q; driven to it, the cuts were %q",
+						at.i, at.cut, cr.cuts)
+				}
+				judge(t, cr, cr.redirectedHome)
 			})
 		}
-	}
-	censusPool(cuts)
+	})
 	// Each arm of the checks met by at least one bin, or the census no longer
 	// has the input to check it.
 	for _, arm := range censusArms {
@@ -224,27 +231,6 @@ func censusCases(t *testing.T) []comingvectors.Case {
 	var legs []comingvectors.Case
 	testutil.MustNoErr(t, json.Unmarshal(raw, &legs), "decode legs.json")
 	return append(cases, legs...)
-}
-
-// censusPool runs jobs on censusWorkers goroutines and returns when all are
-// done. Each job is a t.Run, which may be called from several goroutines.
-func censusPool(jobs []func()) {
-	next := make(chan func())
-	var wg sync.WaitGroup
-	for range censusWorkers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for job := range next {
-				job()
-			}
-		}()
-	}
-	for _, job := range jobs {
-		next <- job
-	}
-	close(next)
-	wg.Wait()
 }
 
 // censusPlace is the place a node is: a store group's slot is its group.
@@ -429,18 +415,67 @@ func (cr *censusRun) noOrderOfItsOwn(recoveries bool) []string {
 	return bad
 }
 
-// driveCensus drives c on a fresh database and engine, cancelling at cut
-// cutAt (-1: walk it to its end), or redirecting there.
+// driveCensus drives c on a database (censusDB) and an engine of its own,
+// cancelling at cut cutAt (-1: walk it to its end), or redirecting there.
 func driveCensus(t *testing.T, c comingvectors.Case, cutAt int, redirect bool) *censusRun {
 	t.Helper()
-	cr := newCensusRun(t, newPinSim(t, testDB(t)), c, cutAt)
+	cr := newCensusRun(t, newPinSim(t, censusDB(t, c)), c, cutAt)
 	cr.redirect = redirect
 	cr.drive()
 	return cr
 }
 
-// newCensusRun stands c's fixtures and sends its order on the rig, to be
-// driven to cut cutAt.
+// censusDB is a database of t's own holding c's nodes (censusNodes), cloned
+// from a template every drive whose case stands the same nodes shares. The
+// bins, the claims and the orders are each drive's own: a drive writes them,
+// and Core's sweeps and the drive's record read every row it holds.
+func censusDB(t *testing.T, c comingvectors.Case) *store.DB {
+	t.Helper()
+	names := censusNodeNames(censusSteps(t, c))
+	db, _ := testdb.OpenSeeded(t, testdb.Seed{Key: "cancel census nodes: " + strings.Join(names, " "),
+		Write: func(db *store.DB) error {
+			censusNodes(t, db, names)
+			return nil
+		}})
+	return db
+}
+
+// censusNodeNames is every node a case stands: the process's six, then each
+// other node its steps name, in step order.
+func censusNodeNames(steps []protocol.ComplexOrderStep) []string {
+	names := []string{"LINE", "B", "IN", "IN-STG", "OUT-STG", "OUT"}
+	for _, s := range steps {
+		if s.Node != "" && !slices.Contains(names, s.Node) {
+			names = append(names, s.Node)
+		}
+	}
+	return names
+}
+
+// censusNodes writes the bin type, the parts and the nodes named, in order. IN
+// and OUT are store groups of two slots; every other node is a single
+// position.
+func censusNodes(t *testing.T, db *store.DB, names []string) {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO bin_types (code, description) VALUES ('DEFAULT', 'Default test bin type')
+		ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("ensure default bin type: %v", err)
+	}
+	for _, code := range []string{"PART", "NEXT"} {
+		testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: code, Description: "census part", UOPCapacity: 10}), "payload "+code)
+	}
+	for _, name := range names {
+		switch name {
+		case "IN", "OUT":
+			censusGroup(t, db, name)
+		default:
+			pinNode(t, db, name)
+		}
+	}
+}
+
+// newCensusRun stands c's bins and claims on the rig, whose database holds c's
+// nodes (censusDB), and sends its order, to be driven to cut cutAt.
 func newCensusRun(t *testing.T, rig *pinRig, c comingvectors.Case, cutAt int) *censusRun {
 	t.Helper()
 	cr := &censusRun{pinRig: rig, c: c, uuid: "cc-order", cutAt: cutAt}
@@ -468,46 +503,17 @@ func censusRole(c comingvectors.Case) protocol.ClaimRole {
 	return protocol.ClaimRoleConsume
 }
 
-// fixtures stands the case's nodes, its bins and the process's claims. IN and
-// OUT are store groups of two slots; every other node is a single position. A
-// pickup finds a bin where it lifts (an empty where the step asks for one, else
-// a full of the step's part, PART when it names none), except at a single
-// position the order set a bin down on first. The claims name IN the inbound
-// source of PART and NEXT and OUT the outbound destination, so the cancel
-// return has a declared place.
+// fixtures stands the case's bins and the process's claims on the nodes its
+// database holds (censusDB). A pickup finds a bin where it lifts (an empty
+// where the step asks for one, else a full of the step's part, PART when it
+// names none), except at a single position the order set a bin down on first.
+// The claims name IN the inbound source of PART and NEXT and OUT the outbound
+// destination, so the cancel return has a declared place. They come after the
+// bins: their replace places each bin it finds on a node the process newly
+// claims (plantclaims.ReplaceProcessFromStation).
 func (cr *censusRun) fixtures(steps []protocol.ComplexOrderStep) {
 	t, db := cr.t, cr.db
 	t.Helper()
-	if _, err := db.Exec(`INSERT INTO bin_types (code, description) VALUES ('DEFAULT', 'Default test bin type')
-		ON CONFLICT (code) DO NOTHING`); err != nil {
-		t.Fatalf("ensure default bin type: %v", err)
-	}
-	for _, code := range []string{"PART", "NEXT"} {
-		testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: code, Description: "census part", UOPCapacity: 10}), "payload "+code)
-	}
-	made := map[string]*nodes.Node{}
-	node := func(name string) *nodes.Node {
-		if n, ok := made[name]; ok {
-			return n
-		}
-		var n *nodes.Node
-		switch name {
-		case "IN", "OUT":
-			n = censusGroup(t, db, name)
-		default:
-			n = pinNode(t, db, name)
-		}
-		made[name] = n
-		return n
-	}
-	for _, name := range []string{"LINE", "B", "IN", "IN-STG", "OUT-STG", "OUT"} {
-		node(name)
-	}
-	for _, s := range steps {
-		if s.Node != "" {
-			node(s.Node)
-		}
-	}
 	// A bin wherever the order lifts one it did not set down first; in a group
 	// (IN, OUT) whatever it set down there, which takes the other slot.
 	setDown := map[string]bool{}
@@ -522,14 +528,14 @@ func (cr *censusRun) fixtures(steps []protocol.ComplexOrderStep) {
 				continue
 			}
 			stood[s.Node] = true
-			cr.standBin(node(s.Node), s.Empty, s.PayloadCode)
+			cr.standBin(cr.node(s.Node), s.Empty, s.PayloadCode)
 		}
 	}
 	cr.plainFixtures()
 	// A station's quality-hold move holds its bin from the order's issue
 	// (dispatch.Need.QualityHoldBy); the legs file says so only by the name.
 	if strings.HasPrefix(cr.c.Name, "quality hold/") {
-		_, err := db.Exec(`UPDATE bins SET quality_hold = true WHERE node_id = $1`, node("LINE").ID)
+		_, err := db.Exec(`UPDATE bins SET quality_hold = true WHERE node_id = $1`, cr.node("LINE").ID)
 		testutil.MustNoErr(t, err, "hold the line's bin")
 	}
 	role := censusRole(cr.c)
@@ -547,23 +553,26 @@ func (cr *censusRun) fixtures(steps []protocol.ComplexOrderStep) {
 // plainFixtures stands the bin a plain order lifts: a retrieve's at IN, a
 // move's on the on-deck B, a store's on the line.
 func (cr *censusRun) plainFixtures() {
-	nodeNamed := func(name string) *nodes.Node {
-		n, err := cr.db.GetNodeByName(name)
-		testutil.MustNoErr(cr.t, err, "node "+name)
-		return n
-	}
 	switch protocol.OrderType(cr.c.OrderType) {
 	case protocol.OrderTypeRetrieve:
 		if len(cr.c.Steps) == 0 {
-			cr.standBin(nodeNamed("IN"), false, "")
+			cr.standBin(cr.node("IN"), false, "")
 		}
 	case protocol.OrderTypeRetrieveEmpty:
-		cr.standBin(nodeNamed("IN"), true, "")
+		cr.standBin(cr.node("IN"), true, "")
 	case protocol.OrderTypeMove:
-		cr.standBin(nodeNamed("B"), false, "")
+		cr.standBin(cr.node("B"), false, "")
 	case protocol.OrderTypeStore:
-		cr.standBin(nodeNamed("LINE"), false, "")
+		cr.standBin(cr.node("LINE"), false, "")
 	}
+}
+
+// node is the drive's node named name.
+func (cr *censusRun) node(name string) *nodes.Node {
+	cr.t.Helper()
+	n, err := cr.db.GetNodeByName(name)
+	testutil.MustNoErr(cr.t, err, "node "+name)
+	return n
 }
 
 // censusLabels names a bin by where it stands at the start.
@@ -599,8 +608,8 @@ func (cr *censusRun) standBin(n *nodes.Node, empty bool, payload string) {
 	cr.cart(label, confirmedCart(t, db, payload, at.ID, bt.ID, "CC-"+label, 5))
 }
 
-// censusGroup is a store group of two flat slots, name-S1 and name-S2.
-func censusGroup(t *testing.T, db *store.DB, name string) *nodes.Node {
+// censusGroup writes a store group of two flat slots, name-S1 and name-S2.
+func censusGroup(t *testing.T, db *store.DB, name string) {
 	t.Helper()
 	ngrp, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
 	testutil.MustNoErr(t, err, "NGRP type")
@@ -611,9 +620,6 @@ func censusGroup(t *testing.T, db *store.DB, name string) *nodes.Node {
 		slot := &nodes.Node{Name: name + s, NodeTypeID: &stor.ID, ParentID: &grp.ID, Enabled: true}
 		testutil.MustNoErr(t, db.CreateNode(slot), "slot "+name+s)
 	}
-	got, err := db.GetNodeByName(name)
-	testutil.MustNoErr(t, err, "read group "+name)
-	return got
 }
 
 // create sends the case's order as the Edge does.

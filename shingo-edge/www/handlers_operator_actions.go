@@ -64,6 +64,10 @@ func (h *Handlers) apiRequestNodeMaterial(w http.ResponseWriter, r *http.Request
 	}
 	result, err := h.orchestration.RequestNodeMaterial(id, 1)
 	if err != nil {
+		// A press held for Core's read of a kept spot is "sent", not refused.
+		if writeAskPending(w, r, err) {
+			return
+		}
 		writeMaterialRequestError(w, id, "material", err)
 		return
 	}
@@ -194,6 +198,10 @@ func (h *Handlers) apiRequestProduceSwap(w http.ResponseWriter, r *http.Request)
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	result, err := h.orchestration.RequestProduceSwap(id, body.BinID)
 	if err != nil {
+		// A press held for Core's read of a kept spot is "sent", not refused.
+		if writeAskPending(w, r, err) {
+			return
+		}
 		writeMaterialRequestError(w, id, "produce", err)
 		return
 	}

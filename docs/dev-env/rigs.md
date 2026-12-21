@@ -20,7 +20,9 @@ hook is the router itself: `TestProductionBuild_NoRigIsCompiledIn`, `TestProduct
 A rig names a **kind**: the envelope's type (`order.delivered`) or a data word's subject (`transit.bin_landed`,
 `transit.bin_picked_up`, `inventory.uop_adjustment`). It may narrow it: `node=` reads the body's `core_node_name`,
 `location`, `node` or `delivery_node` (a landing names `core_node_name`, a pickup `location`, an `order.delivered`
-`delivery_node`; `TestRig_NarrowsADeliveryOnItsDeliveryNode`), `bin=` its `bin_id`, `order=` its `order_uuid`;
+`delivery_node`; `TestRig_NarrowsADeliveryOnItsDeliveryNode`), `bin=` its `bin_id`, `order=` its `order_uuid`,
+`ask=` an `edge.answer`'s body `kind`, the ask it answers (`changeover.act`; an Edge hears several answers a second;
+`TestRig_NarrowsAnAnswerOnItsAsk`);
 `count=` is how many matching words it acts on (default 1). Rigs live in the Edge's memory: a restart disarms them all.
 
 A dropped landing whose `order.delivered` still arrives should be healed at once: the delivery's check finds the
@@ -31,7 +33,7 @@ two heartbeat acks have confirmed the difference (`seatRepairConfirms`).
 
 | Rig | Switch | What it forces | The line it leaves | Pin |
 |---|---|---|---|---|
-| Drop one Core-to-Edge word | `sim-rig.sh drop KIND [node= bin= order= count=]` | The word is read and never handled | `sim rig: drop #N fired (i of n): kind=… id=… node=… bin=… was not handled` | `TestRig_DropActsOnTheNextMatchingWordOnce` |
+| Drop one Core-to-Edge word | `sim-rig.sh drop KIND [node= bin= order= ask= count=]` | The word is read and never handled | `sim rig: drop #N fired (i of n): kind=… id=… node=… bin=… was not handled` | `TestRig_DropActsOnTheNextMatchingWordOnce` |
 | Apply a word N seconds late | `sim-rig.sh delay KIND DUR [...]` (`DUR` a Go duration on the sim clock) | The word is handled `DUR` late; the Edge reads one word at a time, so every word behind it waits too and Core's order holds | `sim rig: delay #N fired … held DUR on the sim clock`, then `sim rig: delay #N applied …` | `TestRig_DelayHandsTheWordOnLateAndInOrder` |
 | Kill the Edge between reading a word and handling it | `sim-rig.sh kill-before-handle KIND [...]` | The process exits 3 before the handler, with no deferred call, flush or commit; the offset is committed, so the restarted Edge does not hear the word again | `sim rig: kill #N fired: … read and not handled; the Edge exits 3`; the container's exit code is 3 and it stays down (`docker compose -p shingo-dev -f docker-compose.dev.yml start edge`) | `TestRig_KillExitsBeforeTheHandler` |
 

@@ -186,7 +186,9 @@ type ksrOpts struct {
 	// A's spare, which the consume claims judge wrong and B's part may ride.
 	strayEmptyB bool
 	// mirror: the Edge's claims reach Core's mirror over the wire, as in the
-	// plant (the buried cases need it too).
+	// plant. The buried cases and a cell that keeps a spot always have it:
+	// Core reads there the home of a bin taken off the spot
+	// (dispatch.Dispatcher.TakeHome).
 	mirror bool
 	// flipped: every press-index claim of both styles has the index robot
 	// fetch the replacement (refill_by Robot 2): R1 only takes the press's
@@ -546,9 +548,11 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 		protocol.SubjectEdgeRegister,
 		protocol.SubjectEdgeAsk,
 	}
-	if o.buriedB || o.mirror || o.counted {
+	o.mirror = o.mirror || o.buriedB || !o.plain
+	if o.mirror || o.counted {
 		// The Edge's claims reach Core's mirror as in the plant: the publisher's
-		// report over the wire. The cancel-return policy reads that mirror.
+		// report over the wire. The cancel-return policy and the take-home read
+		// that mirror.
 		routes = append(routes, protocol.SubjectPlantClaims)
 	}
 	if o.counted {
@@ -572,7 +576,7 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 	if o.nodeList {
 		c.askNodeList()
 	}
-	if o.buriedB || o.mirror {
+	if o.mirror {
 		mustNil(t, edgemessaging.NewPlantClaimsPublisher(edge.DB, "edge.test", 0).PublishChanged(c.processID),
 			"publish plant claims")
 	}
@@ -1011,6 +1015,19 @@ func (c *ksrCell) operatorRequest() {
 	}
 }
 
+// sweep fires the demand reconciler's ticker once: one pass of the production
+// level sweep, which runs the keep-staged keeper before the level. It returns
+// once the loop has taken the tick (so the pass before it has ended); the pass
+// runs on the reconciler's goroutine.
+func (c *ksrCell) sweep() {
+	c.t.Helper()
+	select {
+	case c.kick.c <- time.Now():
+	case <-time.After(5 * time.Second):
+		c.t.Fatal("the demand reconciler did not take the tick")
+	}
+}
+
 // levelKeeper sets the line's count at its level and fires the demand
 // reconciler's ticker once: one pass of the production level sweep. The pass
 // runs on the reconciler's goroutine; this waits for the legs it asks for.
@@ -1018,11 +1035,7 @@ func (c *ksrCell) levelKeeper() {
 	c.t.Helper()
 	mustNil(c.t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, c.breached()), "count at the level")
 	before := c.lastID()
-	select {
-	case c.kick.c <- time.Now():
-	case <-time.After(5 * time.Second):
-		c.t.Fatal("the demand reconciler did not take the tick")
-	}
+	c.sweep()
 	// The produce request's Core reads have taken several seconds on a loaded
 	// docker host; give the pass room.
 	for i := 0; i < 600; i++ {
@@ -1050,10 +1063,7 @@ func (c *ksrCell) levelKeeper() {
 		"(node accepting=%v: %s; count now %d; claim level %d, auto_reorder %v)", ok, why, rt.RemainingUOPCached, level, auto)
 }
 
-// swap runs one swap the trigger asks for to the end: its legs go to the
-// fleet, the robots reach their waits, the operator releases, the robots
-// finish (the evac first, so the line is clear for the supply), the operator
-// confirms. The fleet carries the plain orders it has meanwhile. Returns the
+// swap runs one swap the trigger asks for to the end (finishSwap). Returns the
 // legs and whether they went to the fleet on the first pass (the fast swap).
 func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast bool) {
 	c.t.Helper()
@@ -1073,15 +1083,27 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 		c.dump(label)
 		c.t.Fatalf("%s: %d swap legs, want %d", label, len(legs), want)
 	}
-	// Evac (bound away from the line) first.
-	if len(legs) == 2 && legs[0].DeliveryNode == ksrLine {
-		legs[0], legs[1] = legs[1], legs[0]
-	}
 	fast = true
 	for _, l := range legs {
 		if c.coreOf(l).VendorOrderID == "" {
 			fast = false
 		}
+	}
+	c.finishSwap(label, legs, nil)
+	return legs, fast
+}
+
+// finishSwap runs a swap whose legs are made to the end: its legs go to the
+// fleet, the robots reach their waits, the operator releases, the robots
+// finish (the evac first, so the line is clear for the supply), the operator
+// confirms. The fleet carries the plain orders it has meanwhile. at, when
+// set, is called once the legs are with the fleet and once they have staged,
+// to read the world between.
+func (c *ksrCell) finishSwap(label string, legs []domain.Order, at func(stage string)) {
+	c.t.Helper()
+	// Evac (bound away from the line) first.
+	if len(legs) == 2 && legs[0].DeliveryNode == ksrLine {
+		legs[0], legs[1] = legs[1], legs[0]
 	}
 	c.driveUntil(label+": the swap's legs with the fleet", func() bool {
 		c.fleetStep()
@@ -1092,9 +1114,12 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 		}
 		return true
 	})
+	if at != nil {
+		at("with the fleet")
+	}
 	if c.mode == protocol.SwapModeSequential {
 		c.seqCycle(label, legs[0])
-		return legs, fast
+		return
 	}
 	for _, l := range legs {
 		c.drive(c.coreOf(l), "RUNNING", "WAITING")
@@ -1107,6 +1132,9 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 		}
 		return true
 	})
+	if at != nil {
+		at("staged")
+	}
 	disp := edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"}
 	if c.disp != nil {
 		disp = *c.disp
@@ -1137,7 +1165,6 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 			c.t.Errorf("%s: leg %d ended %s at Core, want confirmed", label, l.ID, s)
 		}
 	}
-	return legs, fast
 }
 
 // seqCycle runs a sequential line's swap to the end: the removal waits at the
@@ -1776,18 +1803,30 @@ func ksrDigMomentOf(c *ksrCell, co ksrCO, laneHeld bool) {
 }
 
 // ksrSentHomeArrive runs to the end each robot the cancel's act at Core sent
-// home from its wait (dispatch.RedirectedHome): its new rest is appended to
-// the job it waits in, which the fleet then runs, as the robot would.
+// home from its wait and not yet home (sentHomeStep).
 func ksrSentHomeArrive(c *ksrCell) {
 	c.t.Helper()
 	c.quiet()
+	c.sentHomeStep()
+}
+
+// sentHomeStep runs to the end each robot the cancel's act at Core sent home
+// from its wait (dispatch.RedirectedHome) and the fleet has not finished: its
+// new rest is appended to the job it waits in, which the fleet then runs, as
+// the robot would. Returns how many it ran.
+func (c *ksrCell) sentHomeStep() int {
+	c.t.Helper()
+	ran := 0
 	active, err := c.core.eng.DB().ListActiveOrders()
 	mustNil(c.t, err, "core active orders")
 	for _, o := range active {
-		if o.OrderType == protocol.OrderTypeComplex && o.VendorOrderID != "" && dispatch.RedirectedHome(o) {
+		if o.OrderType == protocol.OrderTypeComplex && o.VendorOrderID != "" && dispatch.RedirectedHome(o) &&
+			c.vendorState(o.VendorOrderID) != "FINISHED" {
 			c.drive(o, "RUNNING", "FINISHED")
+			ran++
 		}
 	}
+	return ran
 }
 
 // ── the end state ───────────────────────────────────────────────────────────
@@ -2111,19 +2150,26 @@ func (c *ksrCell) assertNoTerminalReservations(when string) {
 }
 
 // cancel is the operator's CANCEL, confirmed, while the Bus carries the act
-// to Core and its answer back: the changeover is cancelled on that answer.
-// An answer later than the tap's wait (a loaded gate) is the door's pending
-// notice, not a refusal: the late answer cancels (applyChangeoverAct), so the
-// cell waits for it.
+// to Core and its answer back: the changeover is cancelled once none of its
+// own robots is in process at its positions, in the tap when Core's act
+// cleared them. One not cleared then (a robot of its own carrying a bin it
+// lifted, one Core sent home from its wait, or Core's answer later than the
+// tap's wait on a loaded gate) is the door's pending notice, not a refusal:
+// the fleet carries its plain orders and the robots sent home on, as it would
+// with nobody touching anything, until the cancel finishes.
 func (c *ksrCell) cancel() error {
 	err := c.bus.Asking(func() error { return c.edge.Engine.CancelProcessChangeover(c.processID) })
 	if !errors.Is(err, edgeengine.ErrCancelAwaitsCore) {
 		return err
 	}
-	c.t.Logf("cancel: Core answered after the tap's wait; waiting for the late answer")
-	c.eventually("Core's late answer cancels the changeover", func() bool {
-		_, err := c.edge.DB.GetActiveProcessChangeover(c.processID)
-		return errors.Is(err, sql.ErrNoRows) // none open
+	c.t.Logf("cancel: not finished in the tap; the fleet carries its own robots clear")
+	c.driveUntil("the cancel finishes once its own robots are clear", func() bool {
+		if _, err := c.edge.DB.GetActiveProcessChangeover(c.processID); errors.Is(err, sql.ErrNoRows) {
+			return true // none open
+		}
+		c.fleetStep()
+		c.sentHomeStep()
+		return false
 	})
 	return nil
 }

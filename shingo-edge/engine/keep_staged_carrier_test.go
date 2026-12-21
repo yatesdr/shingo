@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -35,10 +34,9 @@ func ksCatalog(rides map[string]string) []protocol.PayloadBinTypeInfo {
 
 // An empty of a carrier the part does not ride is wrong at every decision point.
 // A changeover's start and cancel, which change what the spot is kept for, send
-// it back; the keeper refills the spot behind it. A running line leaves it
-// standing: the keeper
-// orders nothing, and a request builds its market swap, which Core holds while
-// the wrong empty occupies the staging spot.
+// it back; the keeper refills the spot behind it. On a running line the keeper
+// takes it home and orders the spare at its lift, and a request builds its
+// market swap, which Core holds while the wrong empty occupies the staging spot.
 func TestKeepStagedCarrier_AWrongCarrierAtEveryDecision(t *testing.T) {
 	t.Parallel()
 	wrong := protocol.NodeBinInfo{Occupied: true, BinTypeCode: ksTypeB}
@@ -66,8 +64,8 @@ func TestKeepStagedCarrier_AWrongCarrierAtEveryDecision(t *testing.T) {
 		eng.SetPayloadBinTypes(ksCatalog(map[string]string{ksPart: ksTypeA}))
 		holdingSwap(t, db, nodeID)
 		eng.sweepCellLevels()
-		if got := readSpotOrders(t, db, nodeID); got.returns != 0 || got.refills != 0 {
-			t.Fatalf("returns=%d refills=%d, want none: a running line leaves the wrong empty standing",
+		if got := readSpotOrders(t, db, nodeID); got.returns != 1 || got.refills != 0 {
+			t.Fatalf("returns=%d refills=%d, want the wrong empty taken home and nothing ahead of its lift",
 				got.returns, got.refills)
 		}
 	})
@@ -111,10 +109,10 @@ func TestKeepStagedCarrier_AWrongCarrierAtEveryDecision(t *testing.T) {
 		bridgeCore(t, fx.eng, ksNodeBinsStub(t, rows).URL)
 		fx.holdRows(t, rows)
 		testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
-		// It goes back where the leaving style's spares come from (returnTo).
+		// It is taken home, where Core chooses.
 		got := readSpotTraffic(t, fx, "SPOT")
-		if len(got.returns) != 1 || got.returns[0].DeliveryNode != "SRC-NEW" || len(got.refills) != 0 {
-			t.Fatalf("returns=%+v refills=%v, want the wrong empty back to SRC-NEW and no refill from the cancel",
+		if len(got.returns) != 1 || !takenHome(got.returns[0]) || len(got.refills) != 0 {
+			t.Fatalf("returns=%+v refills=%v, want the wrong empty taken home and no refill from the cancel",
 				got.returns, got.refills)
 		}
 	})
@@ -123,8 +121,8 @@ func TestKeepStagedCarrier_AWrongCarrierAtEveryDecision(t *testing.T) {
 // A full or a partial of the part on a carrier the part does not ride is wrong
 // too: Core's pickup refuses it (BinUnavailableReasonFor asks the carrier of
 // every bin), so the Edge does not count it a spare. A request builds the
-// market swap, the keeper leaves the full standing and names it for a person
-// to move, and a changeover to that part sends it back rather than lifting it.
+// market swap, the keeper takes the full home, and a changeover to that part
+// sends it back rather than lifting it.
 func TestKeepStagedCarrier_AFullOrPartialOnAWrongCarrierIsNotASpare(t *testing.T) {
 	t.Parallel()
 	wrong := protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart, BinTypeCode: ksTypeB}
@@ -160,11 +158,9 @@ func TestKeepStagedCarrier_AFullOrPartialOnAWrongCarrierIsNotASpare(t *testing.T
 		eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, rows)
 		eng.SetPayloadBinTypes(ksCatalog(map[string]string{ksPart: ksTypeA}))
 		eng.sweepCellLevels()
-		if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
-			t.Fatalf("refills=%d returns=%d with the full on a wrong carrier, want none", got.refills, got.returns)
-		}
-		if note := eng.KeepStagedNote(ksLine).Note; !strings.Contains(note, "not a spare") {
-			t.Errorf("board note = %q, want it to name the full on %s as not a spare", note, ksSpot)
+		if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 1 {
+			t.Fatalf("refills=%d returns=%d with the full on a wrong carrier, want it taken home and nothing coming",
+				got.refills, got.returns)
 		}
 	})
 
@@ -237,19 +233,29 @@ func TestKeepStagedCarrier_ACancelDecidesTheSameAtAnyClock(t *testing.T) {
 			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
 
 			got := readSpotTraffic(t, fx, "SPOT")
-			if len(got.returns) != 1 || got.returns[0].DeliveryNode != "SRC-NEW" {
-				t.Fatalf("returns = %+v, want the incoming style's empty back to SRC-NEW", got.returns)
+			if len(got.returns) != 1 || !takenHome(got.returns[0]) {
+				t.Fatalf("returns = %+v, want the incoming style's empty taken home", got.returns)
 			}
-			// The cancel orders nothing for the staying style; the keeper does.
-			fx.eng.sweepCellLevels()
-			old := 0
-			for _, o := range mustActive(t, fx) {
-				if o.OrderType == orders.TypeRetrieve && o.DeliveryNode == "SPOT" && o.PayloadCode == "PART-OLD" {
-					old++
+			// The cancel orders nothing for the staying style; the keeper does, at
+			// the empty's lift.
+			oldRefills := func() int {
+				n := 0
+				for _, o := range mustActive(t, fx) {
+					if o.OrderType == orders.TypeRetrieve && o.DeliveryNode == "SPOT" && o.PayloadCode == "PART-OLD" {
+						n++
+					}
 				}
+				return n
 			}
-			if old != 1 {
-				t.Fatalf("PART-OLD refills after the cancel and the keeper's pass = %d, want 1", old)
+			fx.eng.sweepCellLevels()
+			if n := oldRefills(); n != 0 {
+				t.Fatalf("PART-OLD refills with the incoming empty still standing = %d, want none ahead of its lift", n)
+			}
+			rows["SPOT"] = protocol.NodeBinInfo{}
+			fx.holdRows(t, rows)
+			fx.eng.sweepCellLevels()
+			if n := oldRefills(); n != 1 {
+				t.Fatalf("PART-OLD refills once the spot reads bare = %d, want 1", n)
 			}
 		})
 	}

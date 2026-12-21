@@ -266,7 +266,7 @@ func (e *Engine) orderTheEdgeHolds(o *orders.Order) *orders.Order {
 // EVERY OTHER ORDER COSTS NOTHING. The terminal events carry the emitting
 // order's recovers_order_id (set in dispatch.transition's fire actions, where
 // the order is in hand), so an order that returns no bin — every order but a
-// cancel-return — is turned away here on the payload, with no read.
+// Core-minted return — is turned away here on the payload, with no read.
 func (e *Engine) returnOrderEnded(orderID int64, recovers *int64, state, reason string) {
 	if recovers == nil {
 		return

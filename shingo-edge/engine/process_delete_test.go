@@ -264,7 +264,7 @@ func fkRowsByClass(t *testing.T, db *store.DB) map[string]int {
 // parent that is gone. Its routing and payload rows go, its nodes lose their
 // station pointers, and the process and its stations are tombstoned rather
 // than deleted, so the history the delete keeps on purpose (its changeovers,
-// their station tasks, its counts) and its own retired styles and nodes still
+// their node tasks, its counts) and its own retired styles and nodes still
 // name rows that exist. The process leaves the list, and its name is free.
 func TestDeleteProcess_ThroughTheEngineLeavesNoOrphan(t *testing.T) {
 	t.Parallel()
@@ -286,7 +286,6 @@ func TestDeleteProcess_ThroughTheEngineLeavesNoOrphan(t *testing.T) {
 		{`INSERT INTO process_payloads (process_id, payload_code) VALUES (?, 'SYN-DEL-PART')`, []any{pid}},
 		{`INSERT INTO process_changeovers (id, process_id, to_style_id, state) VALUES (9001, ?, ?, 'completed')`, []any{pid, sid}},
 		{`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id) VALUES (9001, ?)`, []any{nid}},
-		{`INSERT INTO changeover_station_tasks (process_changeover_id, operator_station_id) VALUES (9001, ?)`, []any{st}},
 		{`INSERT INTO hourly_counts (process_id, style_id, bucket_start, delta) VALUES (?, ?, 1787734800, 7)`, []any{pid, sid}},
 	} {
 		if _, err := db.Exec(s.q, s.args...); err != nil {

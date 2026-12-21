@@ -669,8 +669,8 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 				sseEvt = SSEEvent{Type: "changeover-verify-cleared", Data: p}
 			}
 		case engine.EventChangeoverChanged:
-			// The engine changed a changeover with no door to say so (Core's
-			// late answer to a CANCEL): the door's own update, by one path.
+			// The engine changed a changeover with no door to say so (a cancel
+			// finished, or refused by Core): the door's own update, by one path.
 			if p, ok := evt.Payload.(engine.ChangeoverChangedEvent); ok {
 				sseEvt = SSEEvent{Type: "changeover-update", Data: changeoverAction(p.Action, p.ProcessID)}
 			}

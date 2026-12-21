@@ -117,17 +117,9 @@ func (m *Manager) AnnounceOrder(uuid string) {
 // SetOrderQueueReason persists Core's blocking reason and its code for a
 // waiting order. Its caller is the version-0 arm of the messaging layer's
 // order.update; a boot snapshot and a versioned word write the reason through
-// the store, not here. A waiting_for_material code on a changeover supply
-// order also stamps its node task awaiting_material (stampAwaitingMaterial),
-// so only a version-0 order.update stamps it.
+// the store, not here. It moves no changeover task.
 func (m *Manager) SetOrderQueueReason(uuid, reason, code string) error {
-	if err := m.db.SetOrderQueueReason(uuid, reason, code); err != nil {
-		return err
-	}
-	if code == string(protocol.QueueWaitingForMaterial) {
-		m.stampAwaitingMaterial(uuid)
-	}
-	return nil
+	return m.db.SetOrderQueueReason(uuid, reason, code)
 }
 
 // SetOrderFaultClock persists (or clears) Core's fault window for an order,
@@ -136,39 +128,6 @@ func (m *Manager) SetOrderQueueReason(uuid, reason, code string) error {
 // board reads it to draw the fault sentence and tick its clock.
 func (m *Manager) SetOrderFaultClock(uuid string, since, deadline *time.Time, noticeAfterS int, ref string) error {
 	return m.db.SetOrderFaultClock(uuid, since, deadline, noticeAfterS, ref)
-}
-
-// stampAwaitingMaterial moves a changeover supply leg's node task to
-// awaiting_material when Core parks the supply order for lack of material.
-// Best-effort: a miss costs only visibility, so it returns no error. Guards:
-// the supply leg only (an evac never parks for material), the changeover live,
-// the task not terminal for its situation. The task does not revert when the
-// order un-parks: the staged delivery advances it, or the changeover's CANCEL
-// ends it.
-func (m *Manager) stampAwaitingMaterial(uuid string) {
-	order, err := m.db.GetOrderByUUID(uuid)
-	if err != nil || order == nil {
-		return
-	}
-	task, coState, terr := m.db.FindChangeoverNodeTaskByOrderID(order.ID)
-	if terr != nil || task == nil {
-		return
-	}
-	if task.NextMaterialOrderID == nil || *task.NextMaterialOrderID != order.ID {
-		return
-	}
-	if coState.IsTerminal() {
-		return
-	}
-	if task.State == domain.NodeTaskAwaitingMaterial || task.State.IsTerminal(task.Situation) {
-		return
-	}
-	if err := m.db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskAwaitingMaterial); err != nil {
-		log.Printf("orders: stamp node task %d awaiting_material: %v", task.ID, err)
-		return
-	}
-	m.DebugLog.Log("changeover: node task %d (%s) -> awaiting_material (supply order %d parked by core)",
-		task.ID, task.NodeName, order.ID)
 }
 
 // SetOrderRobotID persists the robot a version-0 order.update names, called

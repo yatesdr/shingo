@@ -155,7 +155,8 @@ cd "$(dirname "$0")/.."
 # refusals, START's refusal on an older Core).
 # 1270 → 1261: nine went with the tests stage 6 removed or trimmed, chiefly
 # Abandon's and the changeover station task's.
-FROZEN=1261
+# 1261 → 1258: three went with the awaiting_material entry test (Edge v79).
+FROZEN=1258
 
 if ! command -v golangci-lint >/dev/null 2>&1; then
   echo "FAIL test-error-discard ratchet — golangci-lint not on PATH"

@@ -350,7 +350,7 @@ function pressView() {
                 payload_code: 'PART-A', delivery_node: 'PLN_1', created_at: '2026-10-17T11:00:00Z' }] : [],
             bin_state: { occupied: true, payload_code: 'PART-A', stocked: true, bin_label: 'BIN-' + id },
         })),
-        serves: [{ cell: 'PRESS-2', part: 'PART-A', role: 'consume', carrier: 'TOTE-1', have_uop: 4, capacity_uop: 10,
+        serves: [{ cell: 'PRESS-2', part: 'PART-A', role: 'consume', carriers: ['TOTE-1'], rides: ['TOTE-1'], have_uop: 4, capacity_uop: 10,
             incoming: false, node: 'PLN_30', process_id: 2, process_node_id: 30, reorder_uop: 0, waiting: false }],
         bins: { known: true },
     };

@@ -4,11 +4,11 @@ package store
 // robot's deck or short of its last drop, as Core reports it on
 // protocol.SubjectBinReturn.
 //
-// DISPLAY ONLY. One row per ended order (keyed by its uuid), read by the
-// orders board and the changeover row to print one line; an order that left
-// several bins shows the latest notice. Nothing decides anything from it: the
-// order is already terminal here, and this table moves no order status and no
-// lineside count.
+// DISPLAY ONLY. One row per bin an ended order left, keyed by the order's
+// uuid and the bin's label (Edge v76), read by the orders board and the
+// changeover row to print a line per bin. Nothing decides anything from it:
+// the order is already terminal here, and this table moves no order status
+// and no lineside count.
 
 import (
 	"database/sql"
@@ -20,7 +20,7 @@ import (
 	"shingo/protocol"
 )
 
-// BinReturn is one ended order's bin-return notice, latest state that
+// BinReturn is one bin's notice of an ended order, the latest state that
 // stood (see BinReturnSupersedes).
 type BinReturn struct {
 	OrderUUID   string
@@ -65,8 +65,11 @@ func BinReturnSupersedes(stored, incoming string) bool {
 	return in > 0 && in >= binReturnRank(stored)
 }
 
-// UpsertBinReturn stores r unless the row already standing for its order
-// outranks it (BinReturnSupersedes). Reports whether r was written.
+// UpsertBinReturn stores r unless the row already standing for its order's
+// bin (the order's uuid and the bin's label) outranks it
+// (BinReturnSupersedes): another bin's notice of the same order is its own
+// row. Reports whether r was written.
+// PIN: TestUpsertBinReturn_EachBinOfAnOrderKeepsItsOwnState
 func (db *DB) UpsertBinReturn(r BinReturn) (bool, error) {
 	if r.OrderUUID == "" {
 		return false, errors.New("bin return: empty order uuid")
@@ -80,7 +83,8 @@ func (db *DB) UpsertBinReturn(r BinReturn) (bool, error) {
 	wrote := false
 	err := db.InTx(func(tx *sql.Tx) error {
 		var stored string
-		err := tx.QueryRow(`SELECT state FROM bin_returns WHERE order_uuid = ?`, r.OrderUUID).Scan(&stored)
+		err := tx.QueryRow(`SELECT state FROM bin_returns WHERE order_uuid = ? AND bin_label = ?`,
+			r.OrderUUID, r.BinLabel).Scan(&stored)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -90,8 +94,8 @@ func (db *DB) UpsertBinReturn(r BinReturn) (bool, error) {
 		_, err = tx.Exec(`INSERT INTO bin_returns
 			(order_uuid, bin_label, payload_code, state, destination, reason, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (order_uuid) DO UPDATE SET
-				bin_label = excluded.bin_label, payload_code = excluded.payload_code,
+			ON CONFLICT (order_uuid, bin_label) DO UPDATE SET
+				payload_code = excluded.payload_code,
 				state = excluded.state, destination = excluded.destination,
 				reason = excluded.reason, updated_at = excluded.updated_at`,
 			r.OrderUUID, r.BinLabel, r.PayloadCode, r.State, r.Destination, r.Reason,
@@ -105,9 +109,9 @@ func (db *DB) UpsertBinReturn(r BinReturn) (bool, error) {
 	return wrote, nil
 }
 
-// BinReturnsForOrders returns the stored notice for each of uuids that has
-// one, keyed by order uuid. One read.
-func (db *DB) BinReturnsForOrders(uuids []string) (map[string]BinReturn, error) {
+// BinReturnsForOrders returns the stored notices of each of uuids that has
+// any, keyed by order uuid, one per bin in bin-label order. One read.
+func (db *DB) BinReturnsForOrders(uuids []string) (map[string][]BinReturn, error) {
 	if len(uuids) == 0 {
 		return nil, nil
 	}
@@ -116,12 +120,13 @@ func (db *DB) BinReturnsForOrders(uuids []string) (map[string]BinReturn, error) 
 		args[i] = u
 	}
 	rows, err := db.Query(`SELECT order_uuid, bin_label, payload_code, state, destination, reason, updated_at
-		FROM bin_returns WHERE order_uuid IN (?`+strings.Repeat(",?", len(uuids)-1)+`)`, args...)
+		FROM bin_returns WHERE order_uuid IN (?`+strings.Repeat(",?", len(uuids)-1)+`)
+		ORDER BY order_uuid, bin_label`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read bin returns: %w", err)
 	}
 	defer rows.Close()
-	out := make(map[string]BinReturn)
+	out := make(map[string][]BinReturn)
 	for rows.Next() {
 		var (
 			r  BinReturn
@@ -134,7 +139,7 @@ func (db *DB) BinReturnsForOrders(uuids []string) (map[string]BinReturn, error) 
 		if t, perr := time.Parse(time.RFC3339Nano, at); perr == nil {
 			r.UpdatedAt = t
 		}
-		out[r.OrderUUID] = r
+		out[r.OrderUUID] = append(out[r.OrderUUID], r)
 	}
 	return out, rows.Err()
 }

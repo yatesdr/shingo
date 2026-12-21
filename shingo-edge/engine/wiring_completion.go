@@ -35,6 +35,9 @@ type orderCompletionCtx struct {
 	runtime   *processes.RuntimeState
 	toStyleID int64
 	nodeTask  *processes.NodeTask // nil when no active changeover
+	// changeover is the process's open changeover, nil when none: the one
+	// point decides it once the cascade has run (changeoverPointFor).
+	changeover *processes.Changeover
 
 	// e is the engine reference used by lazy field accessors below to
 	// perform their DB lookups on first access.
@@ -128,6 +131,7 @@ func (e *Engine) loadOrderCompletionCtx(completed OrderCompletedEvent) *orderCom
 	ctx := &orderCompletionCtx{order: order, node: node, runtime: runtime, e: e}
 
 	if changeover, err := e.db.GetActiveProcessChangeover(node.ProcessID); err == nil {
+		ctx.changeover = changeover
 		ctx.toStyleID = changeover.ToStyleID
 		if t, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, node.ID); err == nil &&
 			!e.redirectedOffItsTask(order.ID, t, node) {
@@ -162,6 +166,24 @@ func (e *Engine) redirectedOffItsTask(orderID int64, task *processes.NodeTask, n
 	return true
 }
 
+// decideChangeoverAfter is the open changeover's one point after an order's
+// end (changeoverPointFor). A cancelling changeover it may finish: the ctx then
+// forgets it, and the claims it read, so the keeper's kick that runs after it
+// keeps the spot for the style that stays. One read, only while cancelling.
+// PIN: TestKeepStagedChangeover_CancelWaitsForItsReturnAlreadyFlying
+func (e *Engine) decideChangeoverAfter(ctx *orderCompletionCtx) {
+	e.changeoverPointFor(ctx.changeover)
+	if ctx.changeover.State != domain.ChangeoverCancelling {
+		return
+	}
+	if co, err := e.db.GetActiveProcessChangeover(ctx.node.ProcessID); err == nil && co.ID == ctx.changeover.ID {
+		return
+	}
+	ctx.changeover, ctx.toStyleID, ctx.nodeTask = nil, 0, nil
+	ctx.claim, ctx.claimResolved = nil, false
+	ctx.toClaim, ctx.toClaimErr, ctx.toClaimResolved = nil, nil, false
+}
+
 func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
 	ctx := e.loadOrderCompletionCtx(completed)
 	if ctx == nil {
@@ -175,6 +197,13 @@ func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
 	// PIN: TestCancelDoorPin_KeepStagedSpotAsksNoCancel
 	if completed.CancelBy != domain.CancelByDecided {
 		defer e.kickKeepSpot(ctx)
+	}
+	// Any end, any terminal status, can clear a changing position: the open
+	// changeover's one point decides once the cascade has run, ahead of the
+	// keeper. No changeover open: no statement (the ctx read it).
+	// PIN: TestChangeoverStart_APositionIsPlannedOnceNothingOldWorksTheCell
+	if ctx.changeover != nil {
+		defer e.decideChangeoverAfter(ctx)
 	}
 
 	// EmitOrderCompleted fires for any terminal status, and the success-path
@@ -610,13 +639,12 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 		log.Printf("orphan: skip task %d stamp — changeover %d already %s", task.ID, task.ProcessChangeoverID, changeoverState)
 		return
 	}
-	// A task whose changeover's CANCEL has its act out (cancelOut, or after a
-	// restart Core's end: endedByCancelsAct) is CANCEL's: Core's act ends its
-	// legs, then its answer cancels the task (cancelChangeoverWrites); a
-	// cancelled task was CANCEL's. Not an operator cancelling one order, and
-	// nothing for the completion.
-	// PIN: TestChangeoverCancel_AppliesOnCoresAnswer
-	if task.State == domain.NodeTaskCancelled || e.cancelOut(task.ProcessChangeoverID) || e.endedByCancelsAct(order) {
+	// A task whose changeover is cancelling is CANCEL's, read off the row
+	// across a restart: Core's act ends its legs, then the cancel's writes
+	// cancel the task (finishCancelIfClear); a cancelled task was CANCEL's.
+	// Not an operator cancelling one order, and nothing for the completion.
+	// PIN: TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear
+	if task.State == domain.NodeTaskCancelled || changeoverState == domain.ChangeoverCancelling {
 		return
 	}
 	// An operator-cancelled order lands the task abandoned, not cancelled: the
@@ -648,22 +676,6 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 		return
 	}
 	e.pokeCutover(node.ProcessID)
-}
-
-// endedByCancelsAct reports whether Core ended order, a leg of an open
-// changeover's task, by that changeover's act, or by the pair rule after its
-// swap partner (SiblingOrderID) ended so: read off the ends Core sent
-// (orderEndReason), so it holds across a restart. START's and Retry's acts
-// leave the changeover's own legs (protocol.ChangeoverAsk.Origin), so on such
-// a leg the act is its CANCEL's.
-// PIN: TestChangeoverCancel_AppliesOnCoresAnswer
-func (e *Engine) endedByCancelsAct(order *storeorders.Order) bool {
-	if strings.HasPrefix(e.orderEndReason(order.ID, orders.StatusCancelled), protocol.CancelReasonChangeoverPrefix) {
-		return true
-	}
-	return order.SiblingOrderID != nil &&
-		strings.HasPrefix(e.orderEndReason(*order.SiblingOrderID, orders.StatusCancelled),
-			protocol.CancelReasonChangeoverPrefix)
 }
 
 // orderEndReasonMax bounds the reason a chip line carries.

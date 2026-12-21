@@ -88,10 +88,10 @@ func actLegsOf(lls []*legLoad) []release.ActLeg {
 	return out
 }
 
-// refuseWhileCoreActs refuses a RELEASE tapped at a position of an open
-// changeover still waiting on Core's act (release.WaitsOnCore): a tap that
-// still arrives (a stale screen, a tap in flight) is refused before anything
-// is written.
+// refuseWhileCoreActs refuses a RELEASE tapped at a waiting position of an
+// open changeover while a changeover act naming it is out (loadWaitsOnCore,
+// release.WaitsOnCore): a tap that still arrives (a stale screen, a tap in
+// flight) is refused before anything is written.
 func (e *Engine) refuseWhileCoreActs(nodeID int64) error {
 	if node := e.loadWaitsOnCore(nodeID); node != "" {
 		return release.WaitsOnCore(node)

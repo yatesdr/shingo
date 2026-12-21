@@ -263,9 +263,18 @@ For each node, every arm fails to inaction: a read it cannot make asks for nothi
 2. The evaluator records the level whatever `auto_reorder` says (`evaluateCellLevel` / `evaluateProduceLevel` stamp
    and clear `style_node_claims.below_reorder_since`), so a plant that has not armed ordering still has the record
    of a cell running short.
-3. The ask is derived from the count (`remaining_uop_cached`), never from `below_reorder_since`, which records
-   where the level was when something last looked. Within the hysteresis band the flag can still be set while the
-   count is above the level; that orders nothing.
+3. The ask is derived from the count of the claim's part on hand (`RuntimeState.ClaimPartOnHand`): the seat's
+   `remaining_uop_cached`, or none at a consume position whose bin the seat records as a part the claim does not
+   take (`RecordsOtherPart`, the consume stroke's own rule), so such a position is asked for as an empty one is and
+   its ask, REQUEST's own swap, lifts that bin. At a production position whose bin the seat records by name as a
+   part the claim does not take and which counts above 0 (`HoldsAnotherPartsParts`), the claim's part on hand is
+   none and the level is breached at once, as for a full bin: REQUEST's production swap sends that bin home by what
+   it holds and brings an empty, and the breach is not relieved while it stands. An empty carrier recorded as empty
+   is filled as the claim's; one recorded as another part (`EmptyOfAnotherPart`) is recorded as the claim's part by
+   the stroke that first fills it, and filled to the level. Never from `below_reorder_since`, which records where
+   the level was when something last looked. Within the hysteresis band the flag can still be set while the count is
+   above the level; that orders nothing. The count check that holds a count past a pack, or a production count past two
+   (`AutoReorderHeld`), reads the same count.
 4. If breached and `auto_reorder` is on, the dedup is the node: any live order of the node that works the cell
    (`ListActiveOrdersByProcessNode`, filtered by `worksTheCell` so a departed leg or a keep-staged refill does not
    count) means nothing is asked.

@@ -4,6 +4,7 @@ package engine
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -1229,4 +1230,276 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTakeHome_WhereEachBinOnAKeptSpotGoes is where each way a bin can stand
+// on a keep-staged spot goes when it is taken home (dispatch.Dispatcher.
+// TakeHome), in both roles, beside where today's return sends it: the inbound
+// source of the claim the spot was kept for, since what comes from inbound
+// returns to inbound. A row whose home is not that names why, so a change of
+// destination is a diff of this table. The plant: TH-LINE
+// claims TH-A, sourced from TH-SRC-GRP; consume sends its empties to TH-OUT,
+// produce finishes to TH-FG and keeps partials at TH-PH; TH-B is TH-LB's part,
+// from TH-BSRC.
+func TestTakeHome_WhereEachBinOnAKeptSpotGoes(t *testing.T) {
+	t.Parallel()
+	consume, produce := protocol.ClaimRoleConsume, protocol.ClaimRoleProduce
+	const setAside = `[{"action":"pickup","node":"TH-LINE"},{"action":"dropoff","node":"TH-SPOT"},` +
+		`{"action":"pickup","node":"TH-SPOT"},{"action":"dropoff","node":"TH-LINE"}]`
+	cases := []struct {
+		role  protocol.ClaimRole
+		name  string
+		part  string // what the bin holds, "" for an empty
+		uop   int
+		from  string // where the order that set it on the spot lifted it; "" for no order on record
+		steps string // that order's plan, when it is not a plain move from to the spot
+		moved bool   // the claim's inbound source became TH-SRC2-GRP after the bin landed
+		today string // where today's return sends it
+		want  string // where it goes home now: a group, or a node
+		why   string // why want is not today; "" when they agree
+	}{
+		{role: consume, name: "a full spare its refill delivered", part: "TH-A", uop: 10, from: "TH-SRC-S1",
+			today: "TH-SRC-GRP", want: "TH-SRC-GRP"},
+		{role: consume, name: "a partial spare its refill delivered", part: "TH-A", uop: 4, from: "TH-SRC-S1",
+			today: "TH-SRC-GRP", want: "TH-SRC-GRP"},
+		{role: consume, name: "an empty an order brought from the empties' drop", from: "TH-OUT-S1",
+			today: "TH-SRC-GRP", want: "TH-OUT-GRP",
+			why: "back where its order fetched it, not into the market of full parts"},
+		{role: consume, name: "another part's full its refill delivered", part: "TH-B", uop: 10, from: "TH-BSRC-S1",
+			today: "TH-BSRC-GRP", want: "TH-BSRC-GRP"},
+		{role: consume, name: "a full no order on record set down", part: "TH-A", uop: 10,
+			today: "TH-SRC-GRP", want: "TH-SRC-GRP"},
+		{role: consume, name: "an empty no order on record set down",
+			today: "TH-SRC-GRP", want: "TH-OUT-GRP",
+			why: "by what it is: an empty goes where the claim declares its empties go"},
+		{role: consume, name: "a part-used full an order lifted off the line", part: "TH-A", uop: 4, from: "TH-LINE",
+			today: "TH-SRC-GRP", want: "TH-SRC-GRP"},
+		{role: consume, name: "the line's bin a tool change set aside, cut short", part: "TH-A", uop: 4,
+			from: "TH-LINE", steps: setAside, today: "TH-SRC-GRP", want: "TH-LINE",
+			why: "a set-aside bin goes back on the line it was lifted off"},
+		{role: consume, name: "a full spare delivered before the claim's source moved", part: "TH-A", uop: 10,
+			from: "TH-SRC-S1", moved: true, today: "TH-SRC2-GRP", want: "TH-SRC-GRP",
+			why: "back where its refill fetched it, not the claim's source as it reads now"},
+
+		{role: produce, name: "an empty spare its refill delivered", from: "TH-SRC-S1",
+			today: "TH-SRC-GRP", want: "TH-SRC-GRP"},
+		{role: produce, name: "a partial spare its partial home delivered", part: "TH-A", uop: 4, from: "TH-PH-S1",
+			today: "TH-SRC-GRP", want: "TH-PH-GRP",
+			why: "a bin with parts goes back to its partial home, not into the empties' source"},
+		{role: produce, name: "a full of its part an order brought from finished goods", part: "TH-A", uop: 10,
+			from: "TH-FG-S1", today: "TH-SRC-GRP", want: "TH-FG-GRP",
+			why: "a bin with parts goes back where its order fetched it, not into the empties' source"},
+		{role: produce, name: "another part's full an order delivered", part: "TH-B", uop: 10, from: "TH-BSRC-S1",
+			today: "TH-SRC-GRP", want: "TH-BSRC-GRP",
+			why: "a bin with parts goes back where its order fetched it, not into the empties' source"},
+		{role: produce, name: "an empty no order on record set down",
+			today: "TH-SRC-GRP", want: "TH-SRC-GRP"},
+		{role: produce, name: "a full no order on record set down", part: "TH-A", uop: 10,
+			today: "TH-SRC-GRP", want: "TH-FG-GRP",
+			why: "by what it is: a finished full goes to the claim's outbound"},
+		{role: produce, name: "a partial an order lifted off the line", part: "TH-A", uop: 4, from: "TH-LINE",
+			today: "TH-SRC-GRP", want: "TH-PH-GRP",
+			why: "a partial off a produce line goes to its partial home"},
+		{role: produce, name: "the line's bin a tool change set aside, cut short", part: "TH-A", uop: 4,
+			from: "TH-LINE", steps: setAside, today: "TH-SRC-GRP", want: "TH-LINE",
+			why: "a set-aside bin goes back on the line it was lifted off"},
+		{role: produce, name: "an empty spare delivered before the claim's source moved", from: "TH-SRC-S1",
+			moved: true, today: "TH-SRC2-GRP", want: "TH-SRC-GRP",
+			why: "back where its refill fetched it, not the claim's source as it reads now"},
+	}
+	for _, c := range cases {
+		t.Run(string(c.role)+"/"+c.name, func(t *testing.T) {
+			t.Parallel()
+			if (c.want == c.today) != (c.why == "") {
+				t.Fatalf("today %q, want %q, why %q: a row that changes the destination says why, and only such a row",
+					c.today, c.want, c.why)
+			}
+			eng, db := takeHomePlant(t, c.role, c.moved)
+			bin := takeHomeBin(t, db, c.part, c.uop)
+			if c.from != "" {
+				status := protocol.StatusConfirmed
+				if c.steps != "" {
+					status = protocol.StatusCancelled
+				}
+				o := &orders.Order{EdgeUUID: "th-" + bin.Label, StationUID: "edge.test", OrderType: protocol.OrderTypeMove,
+					Status: status, Quantity: 1, SourceNode: c.from, DeliveryNode: "TH-SPOT", ProcessNode: "TH-LINE",
+					PayloadCode: c.part, StepsJSON: c.steps}
+				o.HoldFromBirth(bin.ID)
+				testutil.MustNoErr(t, db.CreateOrder(o), "the order that set the bin on the spot")
+			}
+			bin, err := db.GetBin(bin.ID)
+			testutil.MustNoErr(t, err, "reload the bin")
+
+			dest, note, by, err := eng.dispatcher.TakeHome(bin)
+			if (by == nil) != (c.from == "") {
+				t.Errorf("TakeHome handed BinHome order %v, want the order that set the bin on the spot (none: %v)",
+					by, c.from == "")
+			}
+			got := ""
+			if err == nil {
+				got = dest.Name
+				if dest.ParentID != nil {
+					if p, perr := db.GetNode(*dest.ParentID); perr == nil && p.NodeTypeCode == protocol.NodeClassNGRP {
+						got = p.Name
+					}
+				}
+			}
+			if got != c.want {
+				t.Errorf("taken home to %q (%s; refusal: %v), want %q", got, note, err, c.want)
+			}
+		})
+	}
+}
+
+// A STATION'S TAKE-HOME IS A MOVE TO WHERE TAKEHOME SENDS THE BIN. The Edge
+// names the bin and the spot it stands on and no destination
+// (protocol.OrderTypeTakeHome); Core writes a move to the bin's home, or
+// refuses in words the board shows: a bin not on the spot, one another order
+// holds (that order moves it), one with no home.
+// MUTATION: drop the take-home branch of Dispatcher.HandleOrderRequest: every
+// row is refused as a type no planner serves.
+func TestTakeHome_TheStationsAskIsAMoveToItsHome(t *testing.T) {
+	t.Parallel()
+	held := func(t *testing.T, db *store.DB, bin *bins.Bin) {
+		o := &orders.Order{EdgeUUID: "th-holder", StationUID: "edge.test", OrderType: protocol.OrderTypeMove,
+			Status: protocol.StatusQueued, Quantity: 1, SourceNode: "TH-SPOT", DeliveryNode: "TH-LINE"}
+		o.HoldFromBirth(bin.ID)
+		testutil.MustNoErr(t, db.CreateOrder(o), "an order holding the bin")
+		testdb.ClaimBinForTest(t, db, bin.ID, o.ID)
+		testdb.SeedDispatched(t, db, o.ID, "th-job")
+	}
+	homeless := func(t *testing.T, db *store.DB, bin *bins.Bin) {
+		testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "TH-Z", Description: "TH-Z", UOPCapacity: 10}),
+			"a part no claim names")
+		_, err := db.DB.Exec(`UPDATE bins SET payload_code='TH-Z' WHERE id=$1`, bin.ID)
+		testutil.MustNoErr(t, err, "the bin holds it")
+	}
+	cases := []struct {
+		name   string
+		source string // the node the station says the bin stands on
+		setup  func(t *testing.T, db *store.DB, bin *bins.Bin)
+		want   string // the move's destination group; "" for a refusal
+		code   protocol.TermCode
+		detail string
+	}{
+		{name: "a full spare goes back where its part comes from", source: "TH-SPOT", want: "TH-SRC-GRP"},
+		{name: "a bin not on the spot", source: "TH-LINE", code: protocol.TermNoSourceBin, detail: "not at that source"},
+		{name: "a bin another order holds", source: "TH-SPOT", setup: held, code: protocol.TermNoSourceBin,
+			detail: "held for another order"},
+		{name: "a bin with no home", source: "TH-SPOT", setup: homeless, code: protocol.TermNoStorage,
+			detail: "no home with room"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng, db := takeHomePlant(t, protocol.ClaimRoleConsume, false)
+			bin := takeHomeBin(t, db, "TH-A", 10)
+			if c.setup != nil {
+				c.setup(t, db, bin)
+			}
+			const uuid = "th-take-home"
+			eng.dispatcher.HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{OrderUUID: uuid,
+				OrderType: protocol.OrderTypeTakeHome, SourceNode: c.source, BinID: bin.ID, ProcessNode: "TH-LINE"})
+			order, oerr := db.GetOrderByUUID(uuid)
+			refusal := takeHomeRefusal(t, db, uuid)
+			if c.want == "" {
+				if oerr == nil {
+					t.Fatalf("order %d written for a refused take-home", order.ID)
+				}
+				if refusal == nil || refusal.ErrorCode != string(c.code) || !strings.Contains(refusal.Detail, c.detail) {
+					t.Fatalf("refusal = %+v, want code %s with %q", refusal, c.code, c.detail)
+				}
+				return
+			}
+			testutil.MustNoErr(t, oerr, "the take-home's order")
+			if refusal != nil {
+				t.Fatalf("refused (%+v), want a move", refusal)
+			}
+			dest, err := db.GetNodeByDotName(order.DeliveryNode)
+			testutil.MustNoErr(t, err, "its destination")
+			got := dest.Name
+			if dest.ParentID != nil {
+				if p, perr := db.GetNode(*dest.ParentID); perr == nil {
+					got = p.Name
+				}
+			}
+			if order.OrderType != protocol.OrderTypeMove || order.SourceNode != "TH-SPOT" || got != c.want {
+				t.Errorf("order = %s %s -> %s (in %s), want a move off TH-SPOT into %s", order.OrderType,
+					order.SourceNode, order.DeliveryNode, got, c.want)
+			}
+			if cart, err := order.OnlyBin(); err != nil || cart == nil || *cart != bin.ID {
+				t.Errorf("the move carries bin %v (%v), want %d", cart, err, bin.ID)
+			}
+		})
+	}
+}
+
+// takeHomeRefusal is the order.error Core queued for uuid, nil for none.
+func takeHomeRefusal(t *testing.T, db *store.DB, uuid string) *protocol.OrderError {
+	t.Helper()
+	rows, err := db.Query(`SELECT payload FROM outbox WHERE msg_type=$1`, string(protocol.TypeOrderError))
+	testutil.MustNoErr(t, err, "read outbox")
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		testutil.MustNoErr(t, rows.Scan(&raw), "scan outbox")
+		var env protocol.Envelope
+		testutil.MustNoErr(t, json.Unmarshal(raw, &env), "envelope")
+		var e protocol.OrderError
+		testutil.MustNoErr(t, json.Unmarshal(env.Payload, &e), "order.error")
+		if e.OrderUUID == uuid {
+			return &e
+		}
+	}
+	testutil.MustNoErr(t, rows.Err(), "iterate outbox")
+	return nil
+}
+
+// takeHomePlant is the plant TestTakeHome_WhereEachBinOnAKeptSpotGoes names,
+// TH-LINE's claim in role, its source moved to TH-SRC2-GRP when moved, and an
+// engine on it.
+func takeHomePlant(t *testing.T, role protocol.ClaimRole, moved bool) (*Engine, *store.DB) {
+	t.Helper()
+	db := testdb.Open(t)
+	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+	for _, p := range []string{"TH-A", "TH-B"} {
+		testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: p, Description: p, UOPCapacity: 10}), "payload "+p)
+	}
+	for _, g := range []string{"TH-SRC", "TH-SRC2", "TH-OUT", "TH-FG", "TH-PH", "TH-BSRC"} {
+		storeGroupWithSlot(t, db, g)
+	}
+	for _, n := range []string{"TH-LINE", "TH-SPOT", "TH-LB"} {
+		testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: n, Enabled: true}), "node "+n)
+	}
+	line := plantclaims.ClaimRow{ProcessID: "PROC-TH", StyleID: "STY", CoreNodeName: "TH-LINE", Role: role,
+		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "TH-A", InboundSource: "TH-SRC-GRP",
+		OutboundDestination: "TH-OUT-GRP"}
+	if role == protocol.ClaimRoleProduce {
+		line.OutboundDestination, line.PartialDestination = "TH-FG-GRP", "TH-PH-GRP"
+	}
+	if moved {
+		line.InboundSource = "TH-SRC2-GRP"
+	}
+	for _, cl := range []plantclaims.ClaimRow{line, {ProcessID: "PROC-THB", StyleID: "STY", CoreNodeName: "TH-LB",
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "TH-B",
+		InboundSource: "TH-BSRC-GRP"}} {
+		testutil.MustNoErr(t, db.ReplacePlantClaims(cl.ProcessID,
+			[]plantclaims.StyleRow{{ProcessID: cl.ProcessID, StyleID: "STY", ConfigGen: 1, IsActive: true}},
+			[]plantclaims.ClaimRow{cl}, 0), "claim at "+cl.CoreNodeName)
+	}
+	return eng, db
+}
+
+// takeHomeBin is bin TH-BIN on TH-SPOT holding uop of part ("" for an empty).
+func takeHomeBin(t *testing.T, db *store.DB, part string, uop int) *bins.Bin {
+	t.Helper()
+	spot, err := db.GetNodeByDotName("TH-SPOT")
+	testutil.MustNoErr(t, err, "the spot")
+	bt := &bins.BinType{Code: "TH-CRT", Description: "cart"}
+	testutil.MustNoErr(t, db.CreateBinType(bt), "bin type")
+	bin := &bins.Bin{BinTypeID: bt.ID, Label: "TH-BIN", NodeID: &spot.ID, Status: "available"}
+	testutil.MustNoErr(t, db.CreateBin(bin), "the bin on the spot")
+	_, err = db.DB.Exec(`UPDATE bins SET payload_code=$1, uop_remaining=$2 WHERE id=$3`, part, uop, bin.ID)
+	testutil.MustNoErr(t, err, "what the bin holds")
+	return bin
 }

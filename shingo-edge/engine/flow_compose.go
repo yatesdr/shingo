@@ -682,8 +682,7 @@ func keptSpots(stored []processes.NodeClaim) []processes.KeptSpot {
 	var out []processes.KeptSpot
 	for _, c := range stored {
 		if c.KeepStagedNode != "" {
-			out = append(out, processes.KeptSpot{StyleID: c.StyleID, Line: c.CoreNodeName, Spot: c.KeepStagedNode,
-				Source: c.InboundSource})
+			out = append(out, processes.KeptSpot{StyleID: c.StyleID, Line: c.CoreNodeName, Spot: c.KeepStagedNode})
 		}
 	}
 	return out
@@ -855,7 +854,7 @@ func (e *Engine) SaveFlow(processID int64, req FlowSaveRequest) (*FlowSaveResult
 		return nil, err
 	}
 	// A spot this save moved or cleared may still hold a spare nothing keeps
-	// now; it goes back, after the commit (spotsCleared).
+	// now; it is decided after the commit (spotsCleared).
 	e.spotsCleared(cleared)
 	// The claims' places are seats, made after the commit and outside its
 	// exclusive hold (deriveSeats).

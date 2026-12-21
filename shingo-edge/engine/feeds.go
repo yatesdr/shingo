@@ -539,9 +539,9 @@ func (e *Engine) CoreSpeaksFeeds() bool {
 
 // OnCoreAck takes Core's answer to a heartbeat: whether Core speaks feeds,
 // for each feed whose digest equals the one held, the confirmation (the bins
-// copy's counted on each seat repair difference: confirmSeatWatches; a bins
-// digest other than the held one is owed to the next snapshot:
-// ackSeatWatches), Core's
+// copy's counted on each seat repair difference: confirmSeatWatches, and the
+// wake of a REQUEST held for a kept spot's read: keepHeldAtAck; a bins digest
+// other than the held one is owed to the next snapshot: ackSeatWatches), Core's
 // answer for each family this Edge owns (answerOwned: its plant claims, its
 // bins watch list, its cell catalog), the ask kinds, the ephemeral topic Core
 // names and the station's name; then it tells the ack observer
@@ -589,6 +589,7 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	}
 	if binsConfirmed {
 		e.confirmSeatWatches()
+		e.keepHeldAtAck()
 	} else if binsMovedOn {
 		e.ackSeatWatches()
 	}

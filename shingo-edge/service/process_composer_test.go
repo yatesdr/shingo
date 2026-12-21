@@ -19,7 +19,7 @@ func TestComposerForProcess_IsTheWholePress(t *testing.T) {
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 	svc := NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })
@@ -81,7 +81,7 @@ func TestComposerForProcess_CarriesAdvancedAndTheStationDoesNot(t *testing.T) {
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 	svc := NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 
 	got, err := svc.ComposerForProcess(seeded.ProcessID)
@@ -138,7 +138,7 @@ func TestComposerForProcess_CarriesTheMapAndTheStationDoesNot(t *testing.T) {
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 	svc := NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })
@@ -213,7 +213,7 @@ func TestComposerReads_FirstRunHasNoRoutingSetAndNoPresets(t *testing.T) {
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 	svc := NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	// No scene resolver, no routing set, no presets: what a commissioning
 	// engineer has not done yet.

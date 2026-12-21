@@ -542,11 +542,11 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	}
 
 	var existingID int64
-	var priorSpot, priorSource, priorMarks, priorCarryover string
+	var priorSpot, priorMarks, priorCarryover string
 	var priorMode protocol.SwapMode
-	err := db.QueryRow(`SELECT id, keep_staged_node, inbound_source, swap_mode, COALESCE(changeover_evac_nodes, ''),
+	err := db.QueryRow(`SELECT id, keep_staged_node, swap_mode, COALESCE(changeover_evac_nodes, ''),
 		COALESCE(changeover_carryover_disposition, '') FROM style_node_claims WHERE style_id=? AND core_node_name=?`,
-		in.StyleID, in.CoreNodeName).Scan(&existingID, &priorSpot, &priorSource, &priorMode, &priorMarks, &priorCarryover)
+		in.StyleID, in.CoreNodeName).Scan(&existingID, &priorSpot, &priorMode, &priorMarks, &priorCarryover)
 	if nerr := noStaging(kinds, &in, err == nil, priorSpot, priorMarks); nerr != nil {
 		return 0, nil, nerr
 	}
@@ -571,7 +571,7 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 		}
 		var prior *KeptSpot
 		if priorSpot != "" {
-			prior = &KeptSpot{StyleID: in.StyleID, Line: in.CoreNodeName, Spot: priorSpot, Source: priorSource}
+			prior = &KeptSpot{StyleID: in.StyleID, Line: in.CoreNodeName, Spot: priorSpot}
 		}
 		return existingID, prior, updateClaim(db, existingID, in)
 	}
@@ -877,7 +877,7 @@ func deleteClaim(db DBTX, id int64) (*KeptSpot, error) {
 		WHERE from_claim_id = ?1 OR to_claim_id = ?1`, id).Scan(&refs); err != nil {
 		return nil, fmt.Errorf("claim %d: count history references: %w", id, err)
 	}
-	const returning = ` RETURNING style_id, core_node_name, keep_staged_node, inbound_source`
+	const returning = ` RETURNING style_id, core_node_name, keep_staged_node`
 	stmt := `DELETE FROM style_node_claims WHERE id=?` + returning
 	if refs > 0 {
 		stmt = `UPDATE style_node_claims
@@ -885,7 +885,7 @@ func deleteClaim(db DBTX, id int64) (*KeptSpot, error) {
 			WHERE id = ? AND retired_at IS NULL` + returning
 	}
 	var prior KeptSpot
-	err := db.QueryRow(stmt, id).Scan(&prior.StyleID, &prior.Line, &prior.Spot, &prior.Source)
+	err := db.QueryRow(stmt, id).Scan(&prior.StyleID, &prior.Line, &prior.Spot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil // no live row by that id: nothing removed, as before
 	}

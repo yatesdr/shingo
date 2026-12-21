@@ -19,8 +19,9 @@ type changeoverNodeView struct {
 	FromRole       protocol.ClaimRole `json:"from_role"`
 	ToRole         protocol.ClaimRole `json:"to_role"`
 	LastOrderError string             `json:"last_order_error,omitempty"`
-	// BinReturn is the one line for a linked order that was cancelled with a
-	// bin on a robot's deck: Core's notice of where that bin went. Display only.
+	// BinReturn is, for the first linked order Core sent a bin-return notice
+	// for, where each bin it left went: a line per bin, joined with " · ".
+	// Display only.
 	BinReturn string `json:"bin_return,omitempty"`
 }
 
@@ -219,8 +220,8 @@ func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) change
 			}
 			lines := h.engine.OrderService().BinReturnLines(linked)
 			for _, o := range linked {
-				if line, ok := lines[o.ID]; ok {
-					view.BinReturn = line
+				if ls := lines[o.ID]; len(ls) > 0 {
+					view.BinReturn = strings.Join(ls, " · ")
 					break
 				}
 			}

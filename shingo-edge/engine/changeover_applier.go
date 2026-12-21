@@ -113,7 +113,7 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 		if err != nil {
 			// The supply already exists, and the task names the leg to Retry,
 			// which is refused while it is live (ReplanChangeoverNode); a
-			// cancel's act on Core ends it at the task's position. PIN:
+			// CANCEL's act on Core ends it at the task's position. PIN:
 			// TestKanbanPin_ALegCreatedBeforeTheApplyFailedDiesWithTheCancel.
 			if supplyID != nil {
 				if err := e.db.LinkChangeoverNodeOrders(nodeTask.ID, supplyID, nil); err != nil {

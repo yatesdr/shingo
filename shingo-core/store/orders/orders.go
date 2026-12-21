@@ -1795,7 +1795,7 @@ func UpdatePayloadCode(db *sql.DB, orderID int64, payloadCode string) error {
 // handover, store.ClaimCompoundLegBinTx). A reservation is a plan and does not
 // count: two orders parked on paper for one node are kept apart by the gate
 // re-running before every dispatch, not by this count. Its readers are the
-// gate's sites.
+// gate's sites and a person's doors' list (ListSettingDownAt).
 // PIN: TestInFlightForDropoff_CountsHoldersNotStatuses
 // PIN: TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes
 // PIN: TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes
@@ -1828,15 +1828,15 @@ func CountInFlightByDeliveryNodeExcluding(db *sql.DB, deliveryNode string, exclu
 	return count, err
 }
 
-// DropoffInbound is one order the dropoff gate counts as on its way to a node:
-// the order (its id), the UUID of the order its station made, and the delivery
-// node as the order names it. EdgeUUID is the station's order, not the claim's
-// holder: the order a notice about it names (helpers.SpeaksAsUUIDSQL,
-// domain.Order.SpeaksAsParent), a dig leg's parent's, since a leg's UUID is one
-// Core minted (dispatch legNeed) and no Edge has a row for it; every other
-// order's own, a home clear's leg included. The Edge counts a keep-staged
-// refill as coming while the spot's bins row lists it inbound (shingo-edge
-// engine spotComing).
+// DropoffInbound is one order counted as on its way to a node, by the dropoff
+// gate or a person's door (ListSettingDownAt): its id, the UUID of the order its
+// station made, and its delivery node as it names it (for a door, maybe a later
+// one). EdgeUUID is the station's order, not the claim's holder: the order a
+// notice about it names (helpers.SpeaksAsUUIDSQL, domain.Order.SpeaksAsParent),
+// a dig leg's parent's, since a leg's UUID is one Core minted (dispatch legNeed)
+// and no Edge has a row for it; every other order's own, a home clear's leg
+// included. The Edge counts a keep-staged refill as coming while the spot's bins
+// row lists it inbound (shingo-edge engine spotComing).
 // PIN: TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder
 type DropoffInbound struct {
 	OrderID      int64
@@ -1859,12 +1859,36 @@ func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string)
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = n
 	}
-	rows, err := db.Query(fmt.Sprintf(`SELECT orders.id, `+helpers.SpeaksAsUUIDSQL("orders", "parent")+`,
+	return listDropoffInbound(db, fmt.Sprintf(`orders.delivery_node IN (%s) AND %s`,
+		strings.Join(placeholders, ","), InFlightForDropoffSQL()), args...)
+}
+
+// ListSettingDownAt is every order a person's doors count as on its way to the
+// node named node (service.BinService's refuseOccupied), as rows in order id
+// order: one holding a claimed bin (InFlightForDropoffSQL) that delivers there,
+// the dropoff gate's set, or a live one with a dropoff there among the steps
+// of its plan still to run (past steps_done), whatever its last drop: a
+// two-robot supply's staging. The gate leaves that second kind to the slot
+// reserve, which keeps one robot from another and not a person. One statement.
+// PIN: TestRefuseOccupied_AnOrderStillToSetABinDownThereIsRefusedAtEveryDoor (service)
+func ListSettingDownAt(db helpers.RowsQuerier, node string) ([]DropoffInbound, error) {
+	return listDropoffInbound(db, fmt.Sprintf(`(orders.delivery_node = $1
+		        OR (orders.status IN (%s) AND EXISTS (SELECT 1 FROM jsonb_array_elements(
+		              CASE WHEN left(COALESCE(orders.steps_json, ''), 1) = '[' THEN orders.steps_json::jsonb ELSE '[]'::jsonb END
+		            ) WITH ORDINALITY AS rest(step, pos)
+		             WHERE rest.pos > orders.steps_done AND rest.step->>'action' = '%s' AND rest.step->>'node' = $1)))
+		   AND %s`, protocol.NonTerminalStatusSQLList(), protocol.ActionDropoff, InFlightForDropoffSQL()), node)
+}
+
+// listDropoffInbound is the orders where (a condition on orders) selects, as
+// DropoffInbound rows in order id order: one statement.
+func listDropoffInbound(db helpers.RowsQuerier, where string, args ...any) ([]DropoffInbound, error) {
+	rows, err := db.Query(`SELECT orders.id, `+helpers.SpeaksAsUUIDSQL("orders", "parent")+`,
 		       orders.delivery_node
 		  FROM orders
 		  LEFT JOIN orders parent ON parent.id = orders.parent_order_id
-		 WHERE orders.delivery_node IN (%s) AND %s
-		 ORDER BY orders.id`, strings.Join(placeholders, ","), InFlightForDropoffSQL()), args...)
+		 WHERE `+where+`
+		 ORDER BY orders.id`, args...)
 	if err != nil {
 		return nil, err
 	}

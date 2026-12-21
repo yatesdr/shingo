@@ -12,12 +12,26 @@ import (
 // A SPARE'S RETURN NAMES THE BIN IT IS FOR.
 //
 // A changeover's start or cancel decided the return from a read that saw the bin
-// standing on the spot, and the return is for that bin. It travels on the move as the bin's Core id, so a
-// return still waiting when something else lifts the spare lifts nothing,
-// instead of the refill that lands after it. Every other move names no bin.
+// standing on the spot, and the return is for that bin. It travels on the
+// take-home as the bin's Core id, so a return still waiting when something
+// else lifts the spare lifts nothing, instead of the refill that lands after
+// it. The line's delivery from the spot names no bin.
 
 // sentMoves is every move request in the outbox, by its source node.
 func sentMoves(t *testing.T, db *store.DB) map[string][]protocol.OrderRequest {
+	t.Helper()
+	return sentRequests(t, db, protocol.OrderTypeMove)
+}
+
+// sentTakeHomes is every take-home request in the outbox, by its source node.
+func sentTakeHomes(t *testing.T, db *store.DB) map[string][]protocol.OrderRequest {
+	t.Helper()
+	return sentRequests(t, db, protocol.OrderTypeTakeHome)
+}
+
+// sentRequests is every order request of type typ in the outbox, by its
+// source node.
+func sentRequests(t *testing.T, db *store.DB, typ protocol.OrderType) map[string][]protocol.OrderRequest {
 	t.Helper()
 	out := map[string][]protocol.OrderRequest{}
 	for _, m := range findOutboxByType(t, db, protocol.TypeOrderRequest) {
@@ -25,7 +39,7 @@ func sentMoves(t *testing.T, db *store.DB) map[string][]protocol.OrderRequest {
 		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "envelope")
 		var req protocol.OrderRequest
 		testutil.MustNoErr(t, env.DecodePayload(&req), "order request")
-		if req.OrderType == protocol.OrderTypeMove {
+		if req.OrderType == typ {
 			out[req.SourceNode] = append(out[req.SourceNode], req)
 		}
 	}
@@ -43,8 +57,8 @@ func TestKeepStagedReturn_NamesTheBinItWasFor(t *testing.T) {
 			map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
 				"SPOT": {Occupied: true, PayloadCode: "PART-OLD", BinID: 88}})
 		startKSChangeover(t, fx)
-		if got := sentMoves(t, fx.db)["SPOT"]; len(got) != 1 || got[0].BinID != 88 {
-			t.Fatalf("moves off the spot = %+v, want one return naming bin 88", got)
+		if got := sentTakeHomes(t, fx.db)["SPOT"]; len(got) != 1 || got[0].BinID != 88 || got[0].DeliveryNode != "" {
+			t.Fatalf("take-homes off the spot = %+v, want one naming bin 88 and no destination", got)
 		}
 	})
 

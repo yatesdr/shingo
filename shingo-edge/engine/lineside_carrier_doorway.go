@@ -72,6 +72,22 @@ func (e *Engine) recordLinesideCarrierIn(ex processes.DBTX, nodeID int64, carrie
 	return processes.SetRuntimeLinesidePayload(ex, nodeID, string(payload), known, string(src))
 }
 
+// chargeNaming is write, a charge to the seat's bound cart, then the cart
+// recorded as part, known, from the stroke (CarrierFromStroke), on write's
+// handle (recordLinesideCarrierIn): a produce stroke filling an empty of
+// another part (RuntimeState.EmptyOfAnotherPart). A refused or failed write
+// records nothing.
+// PIN: TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClaimsPart, TestFlipCarry_AnEmptyBinOfAnotherPartTakesTheCarriedPart
+func (e *Engine) chargeNaming(nodeID int64, part string, write func(processes.DBTX) (bool, error)) func(processes.DBTX) (bool, error) {
+	return func(ex processes.DBTX) (bool, error) {
+		if ok, err := write(ex); err != nil || !ok {
+			return ok, err
+		}
+		return true, e.recordLinesideCarrierIn(ex, nodeID, domain.KnownCarrier(domain.LinesidePayloadCode(part)),
+			domain.CarrierFromStroke)
+	}
+}
+
 // recordBoundCarrier is the doorway at a bind: what the bind knows (carrier,
 // from src), or, when it could not say, the part the position's active claim
 // names, recorded as assumed (CarrierAssumed), so the seat reads the part its

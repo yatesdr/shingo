@@ -75,16 +75,16 @@ func (s *NodeService) stationNameMap() map[string]string {
 
 // CoreSourceLabels are the labels for Core's own order sources, which have no
 // registry row: a manual order from Core's orders page, the direct-dispatch and
-// test-order pages. A return order Core mints for a bin left on a deck has no
-// station at all and is labelled CoreRecoveryLabel where it is shown.
+// test-order pages. A return order Core mints for a bin an ended order left has
+// no station at all and is labelled CoreRecoveryLabel where it is shown.
 var CoreSourceLabels = map[string]string{
 	"core-operator": "Core · Manual",
 	"core-direct":   "Core · Direct",
 	"core-test":     "Core · Test",
 }
 
-// CoreRecoveryLabel is the label for an order Core minted to return a bin left
-// on a robot's deck (orders.recovers_order_id).
+// CoreRecoveryLabel is the label for an order Core minted to return a bin an
+// ended order left (orders.recovers_order_id).
 const CoreRecoveryLabel = "Core · Recovery"
 
 // StationName resolves one station identity to the operator's label: an

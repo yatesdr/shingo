@@ -385,8 +385,9 @@ func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg 
 	eng.SetCatalogSyncFunc(hb.RequestCatalogSyncOnce)
 
 	hb.Start()
-	// Note: hb.Stop() is not deferred here — it lives for the process lifetime
-	// and is cleaned up by the Kafka client close.
+	// Note: hb.Stop() is not deferred here. The heartbeater lives for the
+	// process: its loop runs until the exit, and once the Kafka client is
+	// closed its sends fail (the client has no writer).
 
 	// The debug page's edge.heartbeat is this heartbeater's body: Core's ack to
 	// it reaches this Edge as the answer to its own digests (engine
@@ -409,12 +410,15 @@ func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg 
 	eng.MarkSubscribersWired()
 }
 
-func awaitShutdown(srv *http.Server, stopWeb func()) {
+// awaitShutdown waits for SIGINT or SIGTERM, stops the web side and returns
+// when the signal came, for the stop's last line.
+func awaitShutdown(srv *http.Server, stopWeb func()) (signalledAt time.Time) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
+	sig := <-sigCh
+	signalledAt = time.Now()
 
-	log.Println("Shutting down...")
+	log.Printf("Shutting down... (%v)", sig)
 
 	// Force exit on second signal
 	go func() {
@@ -424,13 +428,30 @@ func awaitShutdown(srv *http.Server, stopWeb func()) {
 	}()
 
 	// Stop SSE event hub first so long-lived connections close
+	done := stopStage("web stop (the SSE hub)")
 	stopWeb()
+	done()
 
 	// Graceful HTTP shutdown with 10s deadline
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	done = stopStage("HTTP shutdown (10 s limit)")
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("http server shutdown: %v", err)
+	}
+	done()
+	return signalledAt
+}
+
+// stopStage logs one stage of the stop, by name, as it starts, and returns the
+// call that logs it done with how long it took: every stage between the signal
+// and the exit leaves a pair, so a stop that does not finish names the stage
+// it was in.
+func stopStage(name string) (done func()) {
+	log.Printf("shutdown: %s: begin", name)
+	start := time.Now()
+	return func() {
+		log.Printf("shutdown: %s: done in %s", name, time.Since(start).Round(time.Millisecond))
 	}
 }
 
@@ -460,6 +481,15 @@ func main() {
 	// root, awaitShutdown, signal handling); another goroutine's panic is the
 	// Go runtime's, the systemd supervisor's and journald's. The systemd unit
 	// sets SHINGO_PANIC_LOG.
+
+	// The stop's last line, once every deferred stop below has run: set when
+	// the signal is taken, so a boot that ends otherwise does not print it.
+	var signalledAt time.Time
+	defer func() {
+		if !signalledAt.IsZero() {
+			log.Printf("shutdown: exiting, %s after the signal", time.Since(signalledAt).Round(time.Millisecond))
+		}
+	}()
 
 	// ── Flags & restore ─────────────────────────────────────────────────
 	flags := parseFlags()
@@ -505,7 +535,7 @@ func main() {
 
 	// ── Database ────────────────────────────────────────────────────────
 	db := mustOpenDatabase(cfg.DatabasePath)
-	defer db.Close()
+	defer func() { done := stopStage("database close"); db.Close(); done() }()
 
 	// ── Engine ──────────────────────────────────────────────────────────
 	eng := engine.New(engine.Config{
@@ -538,7 +568,9 @@ func main() {
 	// the owned map: on a counter save, and when the ack's digest differs.
 	eng.SetCellCatalogFunc(func() ([]protocol.CellCatalogEntry, error) { return cellCatalog(db) })
 	eng.Start()
-	defer eng.Stop()
+	// A second Stop returns when the first has: main stops the engine after
+	// awaitShutdown, so this one finds it stopped.
+	defer func() { done := stopStage("engine stop (deferred)"); eng.Stop(); done() }()
 
 	// Sim-only startup (poller, readiness gate, sim operator). engine.Start
 	// left the WarLink poller stopped (the dev config sets warlink.enabled
@@ -553,7 +585,7 @@ func main() {
 	backupSvc := backup.NewService(db, cfg, flags.configPath, "dev", log.Printf)
 	simBackupStorage(backupSvc, cfg) // sim_enabled.go: backups to a directory; sim_disabled.go: nothing
 	backupSvc.Start()
-	defer backupSvc.Stop()
+	defer func() { done := stopStage("backup service stop"); backupSvc.Stop(); done() }()
 
 	// ── Messaging (Kafka) ───────────────────────────────────────────────
 	// Unconditional: the group is always the uid's, and this is the one
@@ -570,7 +602,7 @@ func main() {
 		msgClient.SigningKey = []byte(cfg.Messaging.SigningKey)
 		log.Printf("shingoedge: envelope signing enabled")
 	}
-	defer msgClient.Close()
+	defer func() { done := stopStage("kafka client close"); msgClient.Close(); done() }()
 
 	// Inject the Kafka IsConnected closure so /status can report
 	// kafka_connected without a hard engine→messaging dep.
@@ -596,7 +628,7 @@ func main() {
 	storemessaging.SetEnqueueNotifier(drainer.Notify)
 	defer storemessaging.SetEnqueueNotifier(nil)
 	drainer.Start()
-	defer drainer.Stop()
+	defer func() { done := stopStage("outbox drainer stop"); drainer.Stop(); done() }()
 
 	// ── Station log shipper ────────────────────────────────────────────
 	// The station log (store/stationlog) to Core, rung by every row written,
@@ -608,7 +640,7 @@ func main() {
 	}, stationID)
 	logShipper.DebugLog = types.DebugLogFunc(dbg.Func("station_log"))
 	logShipper.Start()
-	defer logShipper.Stop()
+	defer func() { done := stopStage("station log shipper stop"); logShipper.Stop(); done() }()
 	eng.SetStationLogShipper(logShipper)
 	eng.SetProductionTickLagFunc(logShipper.Lag)
 
@@ -621,7 +653,7 @@ func main() {
 	uopMutator.SetDebugLog(uop.DebugLogFunc(dbg.Func("inventory_delta")))
 	eng.SetInventoryDeltaSink(uopMutator)
 	uopMutator.Start()
-	defer uopMutator.Stop()
+	defer func() { done := stopStage("UOP mutator stop"); uopMutator.Stop(); done() }()
 	// Boot: re-send every pile row's level, unconditionally. Core applies
 	// each under its seq guard, so a Core that already has them changes
 	// nothing and one that lost them (or never had them) is re-seeded.
@@ -747,19 +779,21 @@ func main() {
 		}
 	})
 	plantClaims.Start()
-	defer plantClaims.Stop()
+	defer func() { done := stopStage("plant-claims publisher stop"); plantClaims.Stop(); done() }()
 
 	addr := fmt.Sprintf("%s:%d", cfg.Web.Host, cfg.Web.Port)
 	srv := startHTTPServer(addr, router)
 
-	awaitShutdown(srv, stopWeb)
+	signalledAt = awaitShutdown(srv, stopWeb)
 
 	// Stop the engine before the deferred stops run (defers run last in,
 	// first out, so the deferred eng.Stop would follow uopMutator.Stop, whose
 	// final flush would race the poll). Stop joins the poll goroutine, so no
 	// read is counted after it returns.
 	// PIN: TestStop_NoTickAfterReturn
+	done := stopStage("engine stop")
 	eng.Stop()
+	done()
 }
 
 // ── Interactive restore flow (--restore flag) ───────────────────────

@@ -208,8 +208,9 @@ A plan reads what stands on each changing node once (`ApplyNodeState`, over `nod
 are decided, so each position is judged by its own seat.
 
 **The carrier rule.** Whether a bin the plan leaves for the entering style is one its part may ride is Core's rule,
-asked on the Edge over the catalog Core sends with the node list (`ridesStanding`, beside `partPermitsCarrier`): a
-part with carriers listed rides only those, and may list several; a part with none listed rides anything. The bin is
+`protocol.MayRide`, asked on the Edge over the catalog Core sends with the node list (`ridesStanding`, beside
+`partPermitsCarrier`): a part with carriers listed rides only those, and may list several; a part with none listed
+rides anything. Core's fence and the Edge run the same cases (`shared/carriervectors`). The bin is
 the one standing there, of the type Core's bins record names (`nodeStateAt`); where the record names none, it is one
 the leaving part could ride, so the entering part must ride every carrier the leaving part may. Rules 1, 2, 9 and 10's
 parked side ask it (`ridesBinAt`). Before Core's catalog arrives an Index changeover is refused and a Sequential

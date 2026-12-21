@@ -121,9 +121,10 @@ func writeChangeoverConfirm(w http.ResponseWriter, err error) bool {
 // apiCancelProcessChangeover is the changeover's CANCEL (engine.CancelChangeover).
 // Unconfirmed, a CANCEL that would send a robot home with a bin is answered
 // 409 with START's confirm body, having written nothing; confirm is the
-// operator's word on it. Core not answering within the tap's wait is 202
-// pending with the engine's notice (ErrCancelAwaitsCore), as an ask's tap is
-// (writeAskPending): the changeover is cancelled when Core answers.
+// operator's word on it. A cancel not finished in the tap, the changeover's
+// own robots still in process, is 202 pending with the engine's notice
+// (ErrCancelAwaitsCore), as an ask's tap is (writeAskPending): the changeover
+// is cancelled once they are clear.
 // PIN: TestOperatorStations_CancelChangeover_UnconfirmedAnswersTheConfirm
 func (h *Handlers) apiCancelProcessChangeover(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
@@ -151,8 +152,8 @@ func (h *Handlers) apiCancelProcessChangeover(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// The stations are told by the engine as it applies Core's answer
-	// (EventChangeoverChanged), in the tap's wait or after it.
+	// The stations are told by the engine as it finishes the cancel
+	// (EventChangeoverChanged), in the tap or after it.
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshChangeover")
 }
 

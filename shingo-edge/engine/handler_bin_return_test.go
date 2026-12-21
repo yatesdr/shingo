@@ -30,10 +30,10 @@ func TestHandleBinReturn_NoticeOnly(t *testing.T) {
 
 	got, err := db.BinReturnsForOrders([]string{"uuid-br-1", "uuid-elsewhere"})
 	testutil.MustNoErr(t, err, "read")
-	if r := got["uuid-br-1"]; r.State != protocol.BinReturnReturned || r.Destination != "SMN_003" {
-		t.Errorf("stored = %+v, want returned to SMN_003", r)
+	if r := got["uuid-br-1"]; len(r) != 1 || r[0].State != protocol.BinReturnReturned || r[0].Destination != "SMN_003" {
+		t.Errorf("stored = %+v, want one notice, returned to SMN_003", r)
 	}
-	if r := got["uuid-elsewhere"]; r.State != protocol.BinReturnHeld {
+	if r := got["uuid-elsewhere"]; len(r) != 1 || r[0].State != protocol.BinReturnHeld {
 		t.Errorf("unknown-order notice not stored: %+v", r)
 	}
 

@@ -23,7 +23,7 @@ import (
 // Each spot is decided once across the whole plan (changeoverSpots): a spare
 // is kept when the incoming claim keeps that spot and the spare suits it (a
 // full one by the part Core reads on it; an empty, for produce, by the claims'
-// role and part), and sent back to whatever supplied it otherwise. The
+// role and part), and taken home otherwise, where Core chooses (takenHome). The
 // changeover orders no refill: the keeper fills the spot behind the leg's lift
 // (keptFor). These count what lands in the order table.
 
@@ -41,8 +41,9 @@ type coFixture struct {
 	processID int64
 	toStyleID int64
 	nodeIDs   map[string]int64
-	// places is every node the claims name, for the bins table (holdRows).
-	places []string
+	// places is every node the claims name, for the bins table (holdRows),
+	// and spots the keep-staged ones, whose bins it names (namedSpotBins).
+	places, spots []string
 }
 
 // seedKeepStagedChangeover builds a process with an active style A and a style
@@ -111,6 +112,9 @@ func seedKeepStagedChangeover(t *testing.T, from, to []coClaim, rows map[string]
 	// empty row for every place the claims name that rows leaves out.
 	for _, c := range append(append([]coClaim(nil), from...), to...) {
 		fx.places = append(fx.places, c.line, c.spot, c.source, "KSCO-DEST", "KSCO-OUT-"+c.line, "KSCO-PAIR-"+c.line)
+		if c.keepStaged {
+			fx.spots = append(fx.spots, c.spot)
+		}
 	}
 	fx.holdRows(t, rows)
 	return fx
@@ -137,7 +141,14 @@ func (fx *coFixture) holdRows(t *testing.T, rows map[string]protocol.NodeBinInfo
 			places = append(places, p)
 		}
 	}
-	holdCoreRows(t, fx.eng, answered, places...)
+	holdCoreRows(t, fx.eng, namedSpotBins(answered, fx.spots...), places...)
+}
+
+// takenHome reports whether a return off a spot is a take-home: it names its
+// bin and no destination, which Core chooses (Core's pin of where:
+// TestTakeHome_WhereEachBinOnAKeptSpotGoes).
+func takenHome(o domain.Order) bool {
+	return o.DeliveryNode == "" && o.BinID != nil
 }
 
 // spotTraffic is every plain order to or from a spot: refills by the line they
@@ -178,8 +189,7 @@ func startKSChangeover(t *testing.T, fx *coFixture) int64 {
 }
 
 // S5: the line keeps its spot and the part changes. The spare standing there
-// is the outgoing part: it goes back to the outgoing claim's source carrying
-// its own part, the supply leg fetches from the market, and the start orders
+// is the outgoing part: it is taken home carrying its own part, the supply leg fetches from the market, and the start orders
 // no refill.
 //
 // Scar: a changeover's start once ordered the spot's refill itself, behind a
@@ -200,8 +210,8 @@ func TestKeepStagedChangeover_PartChangeSendsTheSpareBack(t *testing.T) {
 					"SPOT": {Occupied: true, PayloadCode: "PART-OLD"}})
 			coID := startKSChangeover(t, fx)
 			got := readSpotTraffic(t, fx, "SPOT")
-			if len(got.returns) != 1 || got.returns[0].DeliveryNode != "SRC-OLD" || got.returns[0].PayloadCode != "PART-OLD" {
-				t.Fatalf("returns = %+v, want one to SRC-OLD carrying PART-OLD", got.returns)
+			if len(got.returns) != 1 || !takenHome(got.returns[0]) || got.returns[0].PayloadCode != "PART-OLD" {
+				t.Fatalf("returns = %+v, want one take-home carrying PART-OLD", got.returns)
 			}
 			if got.refills["L1"] != 0 {
 				t.Fatalf("refills for L1 = %d, want none: the keeper refills, not the start", got.refills["L1"])
@@ -253,8 +263,8 @@ func TestKeepStagedChangeover_DroppedAndAddedLines(t *testing.T) {
 			"SPOT-1": {Occupied: true, PayloadCode: "PART-A"}, "SPOT-2": {}})
 	startKSChangeover(t, fx)
 	dropped := readSpotTraffic(t, fx, "SPOT-1")
-	if len(dropped.returns) != 1 || dropped.returns[0].DeliveryNode != "SRC-1" || len(dropped.refills) != 0 {
-		t.Fatalf("dropped line's spot: returns=%+v refills=%v, want one return to SRC-1 and nothing coming",
+	if len(dropped.returns) != 1 || !takenHome(dropped.returns[0]) || len(dropped.refills) != 0 {
+		t.Fatalf("dropped line's spot: returns=%+v refills=%v, want one take-home and nothing coming",
 			dropped.returns, dropped.refills)
 	}
 	added := readSpotTraffic(t, fx, "SPOT-2")
@@ -262,6 +272,67 @@ func TestKeepStagedChangeover_DroppedAndAddedLines(t *testing.T) {
 	// bare spot is the keeper's to fill.
 	if len(added.returns) != 0 || len(added.refills) != 0 {
 		t.Fatalf("added line's spot: returns=%d refills=%v, want none from the start", len(added.returns), added.refills)
+	}
+}
+
+// A CANCEL'S SPOT NO LINE KEEPS ANY MORE. A line the incoming style adds keeps
+// a spot the staying style keeps for nobody. Its spare, right for the added
+// line at START, is a bin no claim wants once the CANCEL ends: the keeper's
+// decision with no claim takes it home for that line, naming the bin, and
+// orders nothing in its place, a person's stop at the line leaving it. A bin
+// START was taking home, whose take-home the CANCEL's act ends before its
+// answer, is decided at the answer (keepUnkeptAtAnswer). The CANCEL still
+// ends; the take-home is made as it ends, not waited for.
+func TestKeepStagedChangeover_ACancelTakesHomeASpotNoLineKeeps(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		onSpot  string // the part on SPOT-2 at START
+		stopped bool
+		ends    bool // the act's ends run the cancel's writes ahead of its answer, as in the plant
+		want    int
+	}{
+		{"taken home at the cancel's writes", "PART-B", false, false, 1},
+		{"taken home at Core's answer", "PART-B", false, true, 1},
+		{"a person stopped keep-staged at the line", "PART-B", true, true, 0},
+		{"its take-home from START ended by the act", "PART-X", false, true, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fx := seedKeepStagedChangeover(t,
+				[]coClaim{{"L1", "SPOT-1", "SRC-1", "PART-A", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, false}},
+				[]coClaim{{"L1", "SPOT-1", "SRC-1", "PART-A", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, false},
+					{"L2", "SPOT-2", "SRC-2", "PART-B", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, false}},
+				map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-A"},
+					"SPOT-1": {Occupied: true, PayloadCode: "PART-A"}, "SPOT-2": {Occupied: true, PayloadCode: c.onSpot}})
+			if c.ends {
+				withCascade(fx)
+			}
+			coID := startKSChangeover(t, fx)
+			started := readSpotTraffic(t, fx, "SPOT-2").returns
+			if wantStart := map[bool]int{true: 1}[c.onSpot != "PART-B"]; len(started) != wantStart {
+				t.Fatalf("fixture: the start took %d bin(s) home off SPOT-2, want %d", len(started), wantStart)
+			}
+			if c.stopped {
+				holdAt(t, fx.eng, fx.nodeIDs["L2"], domain.KeeperKeepStaged, domain.HoldPerson, time.Now().Add(-time.Minute), "Pat")
+			}
+
+			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+
+			if co, err := fx.db.GetProcessChangeoverByID(coID); err != nil || co.State != domain.ChangeoverCancelled {
+				t.Fatalf("the changeover reads %+v (%v) after the CANCEL, want cancelled", co, err)
+			}
+			got := readSpotTraffic(t, fx, "SPOT-2")
+			if len(got.returns) != c.want || len(got.refills) != 0 {
+				t.Fatalf("SPOT-2 after the CANCEL: returns=%+v refills=%v, want %d and none", got.returns, got.refills, c.want)
+			}
+			if c.want == 1 && (!takenHome(got.returns[0]) || *got.returns[0].ProcessNodeID != fx.nodeIDs["L2"]) {
+				t.Errorf("return = %+v, want a take-home naming its bin, for L2", got.returns[0])
+			}
+			if len(started) == 1 && c.want == 1 && got.returns[0].ID == started[0].ID {
+				t.Errorf("the live take-home is START's own, want the one its act ended replaced")
+			}
+		})
 	}
 }
 
@@ -304,7 +375,7 @@ func TestKeepStagedChangeover_ACutoverRestartsOnlyThePositionsItChanged(t *testi
 
 // TWO LINE NODES HAND ONE SPOT BETWEEN THE STYLES OF ONE PROCESS. Decided per
 // spot, not per line: with the same part the spare stays for the incoming
-// line; with another part it goes back to the outgoing line's source, and the
+// line; with another part it is taken home for the outgoing line, and the
 // keeper refills the spot for the incoming line.
 func TestKeepStagedChangeover_TwoLinesHandOneSpot(t *testing.T) {
 	t.Parallel()
@@ -330,18 +401,18 @@ func TestKeepStagedChangeover_TwoLinesHandOneSpot(t *testing.T) {
 				t.Fatalf("returns=%d refills=%v, want %d returns and %d refills for L2", len(got.returns), got.refills,
 					c.wantReturns, c.wantRefills)
 			}
-			if c.wantReturns == 1 && got.returns[0].DeliveryNode != "SRC-1" {
-				t.Errorf("the spare goes to %q, want the outgoing line's source SRC-1", got.returns[0].DeliveryNode)
+			if c.wantReturns == 1 && (!takenHome(got.returns[0]) || *got.returns[0].ProcessNodeID != fx.nodeIDs["L1"]) {
+				t.Errorf("return = %+v, want a take-home for the outgoing line L1", got.returns[0])
 			}
 		})
 	}
 }
 
 // S8: a changeover cancelled after its return lifted the outgoing spare and the
-// keeper's refill of the incoming part landed. The cancel sends the incoming
-// part's spare back to its source and orders nothing else; the keeper's next
-// pass, for the style that stays, refills the spot behind the leaving spare,
-// with nothing kicking it.
+// keeper's refill of the incoming part landed. The cancel, the keeper's
+// decision point for the style that stays, takes the incoming part's spare
+// home and orders nothing while that spare stands; the keeper refills the spot
+// once it reads bare.
 func TestKeepStagedChangeover_CancelPutsTheSpotBack(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobot, protocol.SwapModeSingleRobot,
@@ -368,17 +439,23 @@ func TestKeepStagedChangeover_CancelPutsTheSpotBack(t *testing.T) {
 			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
 
 			refills, returns := liveSpot(t, fx, "SPOT")
-			if len(returns) != 1 || returns[0].PayloadCode != "PART-NEW" || returns[0].DeliveryNode != "SRC-NEW" {
-				t.Fatalf("returns = %+v, want the incoming part's spare sent back to SRC-NEW", returns)
+			if len(returns) != 1 || returns[0].PayloadCode != "PART-NEW" || !takenHome(returns[0]) {
+				t.Fatalf("returns = %+v, want the incoming part's spare taken home", returns)
 			}
 			if len(refills) != 0 {
-				t.Fatalf("the cancel ordered %d refill(s): the keeper refills the spot, not the cancel", len(refills))
+				t.Fatalf("the cancel ordered %d refill(s) ahead of the leaving spare's lift", len(refills))
 			}
 
 			fx.eng.sweepCellLevels()
+			if refills, _ = liveSpot(t, fx, "SPOT"); len(refills) != 0 {
+				t.Fatalf("refills with the leaving spare still standing = %+v, want none ahead of its lift", refills)
+			}
+			rows["SPOT"] = protocol.NodeBinInfo{}
+			fx.holdRows(t, rows)
+			fx.eng.sweepCellLevels()
 			refills, _ = liveSpot(t, fx, "SPOT")
 			if len(refills) != 1 || refills[0].PayloadCode != "PART-OLD" {
-				t.Fatalf("refills after the keeper's pass = %+v, want one of PART-OLD behind the spare that is leaving", refills)
+				t.Fatalf("refills once the spot reads bare = %+v, want one of PART-OLD", refills)
 			}
 		})
 	}
@@ -442,9 +519,10 @@ func assertNoTaskLink(t *testing.T, fx *coFixture, coID int64, line string) {
 }
 
 // THE SAVE THAT LEAVES A SPOT. Clearing keep_staged, or dropping the claim, on
-// the RUNNING style leaves a spare standing on a spot nothing keeps; it goes
-// back to the claim's inbound source by a plain move. The same save on a style
-// that is not running orders nothing: the spare there is the running style's.
+// the RUNNING style leaves a spare standing on a spot nothing keeps; it is
+// taken home where Core chooses, naming its bin, unless a person stopped
+// keep-staged at the line. The same save on a style that is not running
+// orders nothing: the spare there is the running style's.
 func TestKeepStagedSave_LeavingTheSpotSendsTheSpareBack(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -465,6 +543,10 @@ func TestKeepStagedSave_LeavingTheSpotSendsTheSpareBack(t *testing.T) {
 			in.KeepStagedNode = domain.Ptr("")
 			_, err := fx.eng.StyleService().UpsertClaim(domain.CoreNodeKinds{}, in)
 			testutil.MustNoErr(t, err, "clear keep_staged_node")
+		}, 0},
+		{"drop the claim where a person stopped keep-staged", true, func(t *testing.T, fx *coFixture, claimID int64, _ processes.NodeClaimInput) {
+			holdAt(t, fx.eng, fx.nodeIDs["L1"], domain.KeeperKeepStaged, domain.HoldPerson, time.Now().Add(-time.Minute), "Pat")
+			testutil.MustNoErr(t, fx.eng.StyleService().DeleteClaim(claimID), "delete claim")
 		}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -491,9 +573,9 @@ func TestKeepStagedSave_LeavingTheSpotSendsTheSpareBack(t *testing.T) {
 			if len(got.returns) != c.want {
 				t.Fatalf("returns = %d, want %d", len(got.returns), c.want)
 			}
-			if c.want == 1 && (got.returns[0].DeliveryNode != "SRC" || got.returns[0].PayloadCode != "PART-A" ||
+			if c.want == 1 && (!takenHome(got.returns[0]) || got.returns[0].PayloadCode != "PART-A" ||
 				got.returns[0].OriginClass != protocol.OriginClassNoDemand) {
-				t.Errorf("return = %+v, want to SRC carrying PART-A, no demand", got.returns[0])
+				t.Errorf("return = %+v, want a take-home carrying PART-A, no demand", got.returns[0])
 			}
 			if len(got.refills) != 0 {
 				t.Errorf("a save that leaves the spot ordered refills: %v", got.refills)
@@ -719,7 +801,7 @@ func TestKeepStagedChangeover_OnlyAChangingLinesSpotIsCoresAtStart(t *testing.T)
 
 // A CANCEL DECIDES AGAIN ONLY THE SPOTS ITS CHANGEOVER CHANGES. START sends
 // back a wrong spare standing on the spot of a line both styles run for the
-// same part (spotChange.sendsBack), and its act leaves that spot alone, so a
+// same part (spotReturns), and its act leaves that spot alone, so a
 // CANCEL before the return reaches the fleet leaves it running: one return
 // for the bin, not a second ordered by the CANCEL's own decision.
 func TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpotToItsReturn(t *testing.T) {
@@ -750,11 +832,11 @@ func TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpotToItsReturn(t *te
 }
 
 // A CANCEL'S ACT ENDS ONLY THE CHANGEOVER'S OWN ORDERS. After START, a bin the
-// spot's line does not want lands there and the keeper sends it back
-// (returnUnwantedLanding: a return of no episode, not yet with the fleet). The
-// CANCEL's act is OnlyOrigin, so Core leaves that return running, and the
-// CANCEL's own spot decision reads the bin as leaving: one return for it, not
-// a second.
+// spot's line does not want lands there and the keeper takes it home
+// (takeSpotBinHome: a take-home of no episode, not yet with the fleet). The
+// CANCEL's act is OnlyOrigin, so Core leaves that take-home running, and the
+// keeper deciding the spot at the CANCEL reads the bin as leaving: one
+// take-home for it, not a second.
 func TestKeepStagedChangeover_ACancelLeavesTheKeepersUnsentReturnToRun(t *testing.T) {
 	t.Parallel()
 	produce, twoRobot := protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot
@@ -774,7 +856,9 @@ func TestKeepStagedChangeover_ACancelLeavesTheKeepersUnsentReturnToRun(t *testin
 	fx.holdRows(t, rows)
 	node, err := fx.db.GetProcessNode(fx.nodeIDs["L1"])
 	testutil.MustNoErr(t, err, "node")
-	fx.eng.returnSpare(node, "SPOT", "SRC-OLD", "PART-X", 0, orders.NoDemand())
+	row, err := fx.eng.binsRowAt("SPOT")
+	testutil.MustNoErr(t, err, "the spot's row")
+	fx.eng.takeSpotBinHome(node, "SPOT", "PART-X", row.BinID, orders.NoDemand())
 	keepers := readSpotTraffic(t, fx, "SPOT").returns
 	if len(keepers) != 1 || keepers[0].Status != orders.StatusSubmitted {
 		t.Fatalf("fixture: the keeper's return = %+v, want one, not yet with the fleet", keepers)

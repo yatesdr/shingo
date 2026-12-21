@@ -151,7 +151,7 @@ var orderCreationSites = map[string]string{
 	"operator_produce.go:carrierToPosition":           "a carrier to a position other than the line, a prime to a bare dependent position or a keep-staged refill: a plain retrieve from the inbound source (no wait: a drop finishes, at a position no operator stands at)",
 	"operator_produce.go:dispatchPairedLeg":           "produce REQUEST: a paired leg",
 	"operator_send_back.go:SendBack":                  "SEND BACK: the outside cart by name to the outbound, and tops & bottoms to the outside (no wait: the operator's tap is the release, and a drop finishes)",
-	"keep_staged_spot.go:returnSpare":                 "keep-staged spot: a wrong or unwanted spare back to its inbound source (no wait)",
+	"keep_staged_spot.go:takeSpotBinHome":             "keep-staged spot: a bin that is not the spare, home where Core chooses (no wait: a drop finishes)",
 	"operator_quality_hold.go:RecallContainedPayload": "quality: recall a contained payload",
 	"operator_quality_hold.go:ReleaseFromContainment": "quality: release from containment (a creation, not a release door)",
 	"operator_quality_hold.go:SendBinToQualityHold":   "quality: send a bin to hold (a wait in front of a curtained pickup, S7)",
@@ -290,7 +290,8 @@ var countRuleSeatStep = []string{
 	"wiring_counter_delta.go:fallThrough", "wiring_counter_delta.go:handleConsumeTick",
 	"wiring_counter_delta.go:handleProduceTick", "wiring_counter_delta.go:handleABFallthrough",
 	"wiring_counter_delta.go:applyHoldAndReplay", "wiring_counter_delta.go:chargeOrHold",
-	"wiring_counter_delta.go:chargeBound", "wiring_counter_delta.go:holdStroke",
+	"wiring_counter_delta.go:chargeBound", "wiring_counter_delta.go:holdStroke", "wiring_counter_delta.go:writeCharge",
+	"lineside_carrier_doorway.go:chargeNaming",
 	"wiring_counter_delta.go:chargeStrict", "wiring_counter_delta.go:strictWrite",
 	"produce_hold.go:dropPileAndLogTick", "produce_hold.go:throwAway",
 	"consume_stroke.go:chargeOrLog", "consume_stroke.go:chargeOrLogOnce", "release_commit.go:declaredFull",
@@ -312,7 +313,8 @@ var countRuleDeciders = map[string]bool{
 	"StrictPackApplies": true, "CappedPack": true, "HoldCap": true, "PackTolerance": true,
 	"DeclaresFullAt": true, "ReleaseFullAt": true, "ReleaseShort": true,
 	"strictPackFor": true, "holdCap": true, "betweenBins": true, "holdIsOf": true, "claimTakes": true,
-	"recordedOtherPart": true, "cartOfThePart": true,
+	"RecordsOtherPart": true, "ClaimPartOnHand": true, "HoldsAnotherPartsParts": true, "EmptyOfAnotherPart": true,
+	"Takes": true, "cartOfThePart": true,
 }
 
 func TestCountRuleCallersAreCensused(t *testing.T) {

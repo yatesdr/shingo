@@ -854,10 +854,11 @@ func TestScenario_TwoRobotChangeover_ARedirectHomeBeatsTheRelease(t *testing.T) 
 // TestScenario_TwoRobotChangeover_CancelSendsTheWaitingRobotHome: at a
 // two-robot changeover the supply has set B's bin down on staging and both
 // legs stand at their station waits. The operator's CANCEL asks to confirm,
-// naming the supply as sent home with its bin; CONFIRM sends Core's act, and
-// the changeover is cancelled on its answer: Core sends the supply home with
-// the bin, the line goes back on A, and the robot takes the bin home, leaving
-// nothing carried.
+// naming the supply as sent home with its bin; CONFIRM sends Core's act,
+// which sends the supply home with the bin. The supply is the changeover's own
+// and still stands at the spot, so the changeover reads cancelling, the line
+// still toward B, until the robot takes the bin home: then it is cancelled,
+// the line back on A, and nothing is carried.
 // cost: one Core, Edge and databases driven through a changeover's start.
 func TestScenario_TwoRobotChangeover_CancelSendsTheWaitingRobotHome(t *testing.T) {
 	t.Parallel()
@@ -914,23 +915,20 @@ func TestScenario_TwoRobotChangeover_CancelSendsTheWaitingRobotHome(t *testing.T
 	}) || !strings.Contains(ask.Sentence, "sent home with") {
 		t.Errorf("the confirm does not name the supply as sent home with its bin: %q %+v", ask.Sentence, ask.Orders)
 	}
-	mustNil(t, c.bus.Asking(func() error { return c.edge.Engine.CancelChangeover(c.processID, true) }),
-		"CANCEL, confirmed")
+	if err := c.bus.Asking(func() error { return c.edge.Engine.CancelChangeover(c.processID, true) }); !errors.Is(err,
+		edgeengine.ErrCancelAwaitsCore) {
+		t.Fatalf("CANCEL, confirmed = %v, want its pending notice: its supply still stands at the spot", err)
+	}
 	c.settle()
 	c.tick()
 
-	ended, err := c.edge.DB.GetProcessChangeoverByID(co.ID)
+	cancelling, err := c.edge.DB.GetProcessChangeoverByID(co.ID)
 	mustNil(t, err, "the changeover")
-	proc, err := c.edge.DB.GetProcess(c.processID)
-	mustNil(t, err, "the process")
-	t.Logf("after CANCEL: changeover %s; process on %v toward %v; supply at Core %s %v", ended.State,
-		proc.ActiveStyleID, proc.TargetStyleID, c.coreOf(supply).Status, c.coreStops(c.coreOf(supply)))
-	if ended.State != domain.ChangeoverCancelled {
-		t.Errorf("the changeover reads %s after Core answered the CANCEL, want cancelled", ended.State)
-	}
-	if proc.ActiveStyleID == nil || *proc.ActiveStyleID != c.styleA || proc.TargetStyleID != nil {
-		t.Errorf("the process runs %v toward %v after the CANCEL, want A (%d) and no target", proc.ActiveStyleID,
-			proc.TargetStyleID, c.styleA)
+	t.Logf("after CANCEL: changeover %s; supply at Core %s %v", cancelling.State, c.coreOf(supply).Status,
+		c.coreStops(c.coreOf(supply)))
+	if cancelling.State != domain.ChangeoverCancelling {
+		t.Errorf("the changeover reads %s with its supply sent home still at the spot, want cancelling",
+			cancelling.State)
 	}
 	if !dispatch.RedirectedHome(c.coreOf(supply)) {
 		t.Errorf("Core does not hold the supply as redirected home")
@@ -939,6 +937,18 @@ func TestScenario_TwoRobotChangeover_CancelSendsTheWaitingRobotHome(t *testing.T
 	c.eventually("the supply ends at home", func() bool { return protocol.IsTerminal(c.coreOf(supply).Status) })
 	c.settle()
 	c.tick()
+
+	ended, err := c.edge.DB.GetProcessChangeoverByID(co.ID)
+	mustNil(t, err, "the changeover")
+	proc, err := c.edge.DB.GetProcess(c.processID)
+	mustNil(t, err, "the process")
+	if ended.State != domain.ChangeoverCancelled {
+		t.Errorf("the changeover reads %s after its supply went home, want cancelled", ended.State)
+	}
+	if proc.ActiveStyleID == nil || *proc.ActiveStyleID != c.styleA || proc.TargetStyleID != nil {
+		t.Errorf("the process runs %v toward %v after the cancel, want A (%d) and no target", proc.ActiveStyleID,
+			proc.TargetStyleID, c.styleA)
+	}
 	if at := c.binAt("KSR-B1"); at == ksrLine || at == ksrSpot {
 		t.Errorf("B's bin is at %s after the supply went home, want it home", at)
 	}

@@ -78,53 +78,46 @@ func (e *Engine) PayloadBinTypes() []protocol.PayloadBinTypeInfo {
 	return e.payloadBinTypes
 }
 
-// BinTypeForPayload resolves one payload code to its dunnage code from the
-// cached catalog, or "" when the catalog has no rule for it.
-//
-// "" IS "UNKNOWN", NOT "NONE", and every caller has to read it that way. The
-// catalog arrives with each node-list sync, so an Edge that has not heard from
-// Core yet answers "" for everything — and a consumer that treats that as a
-// fact rather than an absence is inventing plant configuration.
-func (e *Engine) BinTypeForPayload(payloadCode string) string {
-	if payloadCode == "" {
-		return ""
-	}
-	for _, row := range e.PayloadBinTypes() {
-		if row.PayloadCode == payloadCode {
-			return row.BinTypeCode
-		}
-	}
-	return ""
+// partCarriers is the carriers the held catalog lists for part (carriersOf:
+// the carrier rule's list) and whether Core's catalog has arrived, read
+// together. A station view asks the rule over it; with no catalog it says
+// nothing of the part's bins, which "rides anything" would.
+func (e *Engine) partCarriers(part string) ([]string, bool) {
+	e.payloadBinTypesMu.RLock()
+	catalog, held := e.payloadBinTypes, e.payloadBinTypesHeld
+	e.payloadBinTypesMu.RUnlock()
+	return carriersOf(catalog, part), held
 }
 
-// partPermitsCarrier is Core's carrier rule for a part, asked over the catalog
-// Core sends with the node list: may a carrier of this type hold the part. It
-// asks it the way Core's pickup does (domain.BinTypeRule.Permits):
-//
-//   - a part with carriers listed may ride only those, and a part may list
-//     several (payload_bin_types is many to many);
-//   - a part with none listed may ride anything. That is Core's reading: the
-//     table is sparsely filled, and an unlisted part is refused nowhere.
+// partPermitsCarrier is Core's carrier rule for a part (protocol.MayRide, which
+// Core's pickup asks through domain.BinTypeRule.Permits), asked over the part's
+// carriers in the catalog Core sends with the node list: a part with carriers
+// listed rides only those, and may list several; a part with none listed rides
+// anything, as the table is sparsely filled.
 //
 // No catalog (none heard since start, or Core's own read failed) and a carrier
 // the read did not name both answer true, and Core still judges the pickup. An
 // empty kept that Core will not lift waits where a person sees it; an empty
 // sent back that Core would have taken is a robot trip the Edge invented.
+// PIN: TestCarrierVectors_TheEdgesRuleAgrees, TestPartPermitsCarrier
 func partPermitsCarrier(catalog []protocol.PayloadBinTypeInfo, part, carrier string) bool {
 	if carrier == "" {
 		return true
 	}
-	listed := false
+	return protocol.MayRide(carriersOf(catalog, part), carrier)
+}
+
+// carriersOf is the carriers the catalog lists for part, in its order: the
+// rule's list, nil when it lists none. The catalog cannot list a part as
+// carryable by nothing: such a part has no row, so it reads as one with none.
+func carriersOf(catalog []protocol.PayloadBinTypeInfo, part string) []string {
+	var out []string
 	for _, row := range catalog {
-		if row.PayloadCode != part {
-			continue
+		if row.PayloadCode == part {
+			out = append(out, row.BinTypeCode)
 		}
-		if row.BinTypeCode == carrier {
-			return true
-		}
-		listed = true
 	}
-	return !listed
+	return out
 }
 
 // ridesStanding is partPermitsCarrier asked of a bin a changeover leaves
@@ -138,16 +131,14 @@ func ridesStanding(catalog []protocol.PayloadBinTypeInfo, leaving, entering, sta
 	if standing != "" {
 		return partPermitsCarrier(catalog, entering, standing)
 	}
-	listed, enteringListed := false, false
-	for _, row := range catalog {
-		enteringListed = enteringListed || row.PayloadCode == entering
-		if row.PayloadCode != leaving {
-			continue
-		}
-		listed = true
-		if !partPermitsCarrier(catalog, entering, row.BinTypeCode) {
+	leavingRides := carriersOf(catalog, leaving)
+	if leavingRides == nil {
+		return carriersOf(catalog, entering) == nil
+	}
+	for _, carrier := range leavingRides {
+		if !partPermitsCarrier(catalog, entering, carrier) {
 			return false
 		}
 	}
-	return listed || !enteringListed
+	return true
 }

@@ -748,7 +748,7 @@ func (e *Engine) chargeOrHold(node *processes.Node, rt *processes.RuntimeState, 
 		in.CartComing = e.carrierComing(node)
 	}
 	out := protocol.Stroke(in)
-	bound, binAttributed, written = e.produceArm(node, processes.SeatAsReadOf(rt), in, out, sign)
+	bound, binAttributed, written = e.produceArm(node, processes.SeatAsReadOf(rt), in, out, sign, parts.renameFor(out))
 	if written {
 		e.drawRow(node, in, out)
 	}
@@ -756,9 +756,10 @@ func (e *Engine) chargeOrHold(node *processes.Node, rt *processes.RuntimeState, 
 }
 
 // produceArm writes one produce stroke's outcome (out, of in) on the seat as
-// read: the arm's writer for each kind (chargeOrHold).
+// read: the arm's writer for each kind (chargeOrHold). rename is the part a
+// charge records its cart as (tickParts.renameFor), "" for none.
 func (e *Engine) produceArm(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome,
-	sign int) (bound bool, binAttributed int, written bool) {
+	sign int, rename string) (bound bool, binAttributed int, written bool) {
 	if in.Held == 0 {
 		e.endUnheldEpisode(node.ID)
 	}
@@ -769,11 +770,11 @@ func (e *Engine) produceArm(node *processes.Node, seat processes.SeatAsRead, in 
 	}
 	switch out.Kind {
 	case protocol.StrokeCharged:
-		return e.chargeBound(node, seat, out, sign)
+		return e.chargeBound(node, seat, out, sign, rename)
 	case protocol.StrokeStrict:
-		return e.chargeStrict(node, seat, in, out)
+		return e.chargeStrict(node, seat, in, out, rename)
 	case protocol.StrokeThrownAway:
-		return e.throwAway(node, seat, in, out)
+		return e.throwAway(node, seat, in, out, rename)
 	case protocol.StrokeHeld:
 		return e.holdStroke(node, seat, in, out)
 	case protocol.StrokeNotHeld:
@@ -791,10 +792,14 @@ func (e *Engine) produceArm(node *processes.Node, seat processes.SeatAsRead, in 
 
 // chargeBound writes the rule's charge to a bound cart the strict arm does not
 // cap (protocol.StrokeCharged): the stroke and, when the rule replays it, the
-// seat's hold, which the statement clears (processes.ChargeSeatUOP). Returns
-// the charge as binAttributed. Caller holds countMu.
-func (e *Engine) chargeBound(node *processes.Node, seat processes.SeatAsRead, out protocol.StrokeOutcome, sign int) (bound bool, binAttributed int, written bool) {
-	ok, err := processes.ChargeSeatUOP(e.countDB(), sign*out.Charge, out.Replay, seat)
+// seat's hold, which the statement clears (processes.ChargeSeatUOP), and the
+// cart's part where rename names one (writeCharge). Returns the charge as
+// binAttributed. Caller holds countMu.
+func (e *Engine) chargeBound(node *processes.Node, seat processes.SeatAsRead, out protocol.StrokeOutcome, sign int,
+	rename string) (bound bool, binAttributed int, written bool) {
+	ok, err := e.writeCharge(node, nil, rename, func(ex processes.DBTX) (bool, error) {
+		return processes.ChargeSeatUOP(ex, sign*out.Charge, out.Replay, seat)
+	})
 	if err != nil {
 		log.Printf("update UOP for node %d (replay %t): %v", node.ID, out.Replay, err)
 		e.countFailed(err)
@@ -807,6 +812,18 @@ func (e *Engine) chargeBound(node *processes.Node, seat processes.SeatAsRead, ou
 		e.endUnheldEpisode(node.ID)
 	}
 	return true, out.Charge, true
+}
+
+// writeCharge runs write, a produce stroke's charge to its bound cart, with
+// the stroke's drops (writeSeatWithDrops). With rename set the cart is
+// recorded as that part with the charge (chargeNaming), in one transaction
+// (writeSeatsInTx): a refused charge records neither. Caller holds countMu.
+func (e *Engine) writeCharge(node *processes.Node, drops []protocol.HoldDropped, rename string,
+	write func(processes.DBTX) (bool, error)) (bool, error) {
+	if rename == "" {
+		return e.writeSeatWithDrops(node, drops, write)
+	}
+	return e.writeSeatsInTx(node, drops, e.chargeNaming(node.ID, rename, write))
 }
 
 // holdStroke writes the rule's hold (protocol.StrokeHeld): the stroke joins the
@@ -825,12 +842,25 @@ func (e *Engine) holdStroke(node *processes.Node, seat processes.SeatAsRead, in 
 // tickParts is what applyHoldAndReplay hands the count rule for one produce
 // tick besides the seat: the tick's part (the matched claim's: the part a hold
 // records and a bound carrier is filled with) and the claim's counting
-// settings, of which the rule decides the strict pack and the hold cap.
-// Carried per attempt, so a retry after a refused write decides again on the
-// fresh row. The zero value is a produce seat with no part and no pack.
+// settings, of which the rule decides the strict pack and the hold cap; and,
+// for the arm's writers, whether the seat's cart is an empty of another part
+// (renames, produceTickParts). Carried per attempt, so a retry after a refused
+// write decides again on the fresh row. The zero value is a produce seat with
+// no part and no pack.
 type tickParts struct {
 	part     string
 	settings protocol.CountSettings
+	renames  bool
+}
+
+// renameFor is the part a stroke that took out records its cart as: the
+// tick's part, where the seat's cart is an empty of another part (renames)
+// and the stroke puts parts into it; "" for none.
+func (p tickParts) renameFor(out protocol.StrokeOutcome) string {
+	if !p.renames || out.Charge <= 0 {
+		return ""
+	}
+	return p.part
 }
 
 // stroke is the rule's input for input strokes at the produce seat rt read
@@ -843,20 +873,10 @@ func (p tickParts) stroke(rt *processes.RuntimeState, input int) protocol.Stroke
 	return in
 }
 
-// claimTakes reports whether a carrier of part is the claim's part: its
-// primary or an allowed alternate (AllowedPayloads).
+// claimTakes reports whether a carrier of part is the claim's part
+// (NodeClaim.Takes).
 func claimTakes(claim *processes.NodeClaim, part string) bool {
-	return claim != nil && (part == claim.PayloadCode || slices.Contains(claim.AllowedPayloads(), part))
-}
-
-// recordedOtherPart is the consume stroke's other-part rule (chargeOrLog): the
-// seat's bound carrier records a part the claim does not take, known or assumed
-// at its bind, a known-empty carrier included, so the stroke does not draw it
-// and is logged. A cart assumed the departing part (bound under it) takes no
-// incoming stroke, before the flip and after it alike: the flip moves no seat.
-// A carrier that records no part is taken as the claim's part.
-func recordedOtherPart(rt *processes.RuntimeState, claim *processes.NodeClaim) bool {
-	return rt != nil && rt.ActiveBinID != nil && rt.PartRecorded() && !claimTakes(claim, string(rt.LinesidePayloadCode))
+	return claim.Takes(part)
 }
 
 // holdIsOf is the rule's protocol.HoldIsOf, for the hold's readers outside a
@@ -931,10 +951,10 @@ func (e *Engine) handleProduceTick(node *processes.Node, runtime *processes.Runt
 	// A fill's carrier is the part it is being filled with, the claim's
 	// (producedPayload): an empty arrives known-empty, so its resident part
 	// would never match the hold. The consume seat's other-part rule is not a
-	// produce seat's (tickParts).
-	parts := tickParts{part: producedPayload(claim), settings: claim.CountSettings()}
-	runtime, _, binAttributed := e.applyHoldAndReplay(node, runtime, delta, +1, func(*processes.RuntimeState) tickParts {
-		return parts
+	// produce seat's: an empty of another part takes the stroke and is
+	// recorded as the claim's part with it (produceTickParts).
+	runtime, _, binAttributed := e.applyHoldAndReplay(node, runtime, delta, +1, func(rt *processes.RuntimeState) tickParts {
+		return produceTickParts(claim, rt)
 	})
 
 	if sink := e.deltaSink(); sink != nil && binAttributed > 0 {
@@ -979,14 +999,15 @@ const holdDropByTick = "edge:tick"
 
 // chargeStrict writes the rule's strict charge (protocol.StrokeStrict) to a
 // bound cart: one guarded statement (strictWrite) and the stroke's drops
-// (backstop, foreign_hold) in the same transaction (writeSeatWithDrops). It
-// returns the charge as binAttributed. A refused write returns written false
+// (backstop, foreign_hold) in the same transaction, with the cart's part where
+// rename names one (writeCharge). It returns the charge as binAttributed. A refused write returns written false
 // and applyHoldAndReplay re-reads once; a failed write is logged and emits
 // nothing. A stopped seat's rest is set aside nowhere.
 // The flip's carry (carryFlipBucket) takes the same arms, with a flip's
 // outcomes. Caller holds countMu.
-func (e *Engine) chargeStrict(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome) (bound bool, binAttributed int, written bool) {
-	ok, err := e.writeSeatWithDrops(node, out.Drops, strictWrite(seat, in, out))
+func (e *Engine) chargeStrict(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome,
+	rename string) (bound bool, binAttributed int, written bool) {
+	ok, err := e.writeCharge(node, out.Drops, rename, strictWrite(seat, in, out))
 	if err != nil {
 		log.Printf("counter delta: node %s: strict charge of %d (pack %d): %v", node.CoreNodeName, in.Parts, in.StrictPack(), err)
 		e.countFailed(err)

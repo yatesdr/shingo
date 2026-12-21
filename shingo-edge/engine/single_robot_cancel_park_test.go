@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"shingo/protocol"
@@ -130,11 +131,12 @@ func TestSingleRobotCancel_LeavesTheStagedBinToCore(t *testing.T) {
 // auto-confirmed, so the Edge confirms it as Core's delivered lands; it reads
 // delivered longer only when Core's delivered facts land late or an Edge
 // restart drops them (orders coreDelivered), until Core's sweep confirms it. A
-// cancel in that window leaves the leg as it is: the abort refuses a delivered
-// order (orders.ErrDelivered), so the cancel sends nothing for it, and a bin
-// on outbound staging is not moved for it. The style stays the outgoing one,
-// the changeover ends cancelled, and the leg's later confirm changes nothing
-// at the line.
+// cancel then leaves the leg as it is (the abort refuses a delivered order,
+// orders.ErrDelivered) and moves no bin on outbound staging for it. The leg is
+// the changeover's own and works the cell until confirmed, so the cancel waits
+// for its confirm: then the changeover is cancelled, the style stays the
+// outgoing one, the line points at its claim before the cancel, and nothing new
+// is ordered.
 func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -166,7 +168,11 @@ func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 			fx.holdRows(t, rows)
 			before := orderHistory(t, fx.db, leg)
 
-			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+			rt, err := fx.db.GetProcessNodeRuntime(fx.nodeIDs["L1"])
+			testutil.MustNoErr(t, err, "read the line's runtime")
+			if err := fx.eng.CancelProcessChangeover(fx.processID); !errors.Is(err, ErrCancelAwaitsCore) {
+				t.Fatalf("cancel with its leg delivered = %v, want ErrCancelAwaitsCore", err)
+			}
 
 			// What it sends: nothing for the delivered leg.
 			msgs, err := fx.db.ListUnsentOutboxByType([]string{protocol.TypeOrderCancel})
@@ -189,8 +195,8 @@ func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 			expectRows(t, "the leg's history", orderHistory(t, fx.db, leg), before)
 			co, err := fx.db.GetProcessChangeoverByID(coID)
 			testutil.MustNoErr(t, err, "read the changeover")
-			if co.State != domain.ChangeoverCancelled {
-				t.Errorf("the changeover reads %s, want cancelled", co.State)
+			if co.State != domain.ChangeoverCancelling {
+				t.Errorf("the changeover reads %s with its leg delivered, want cancelling", co.State)
 			}
 
 			// Where the bin on outbound staging ends: nothing is moved for it.
@@ -199,16 +205,19 @@ func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 			}
 
 			// The leg's confirm, as its auto-confirm makes it once Core's
-			// delivered facts land: the line stays as the cancel left it.
+			// delivered facts land, finishes the cancel: its end reaches the
+			// engine as at the plant (withCascade).
+			withCascade(fx)
 			proc, err := fx.db.GetProcess(fx.processID)
 			testutil.MustNoErr(t, err, "read the process")
-			rt, err := fx.db.GetProcessNodeRuntime(fx.nodeIDs["L1"])
-			testutil.MustNoErr(t, err, "read the line's runtime")
 			live, err := fx.db.ListActiveOrders()
 			testutil.MustNoErr(t, err, "read the live orders")
 			testutil.MustNoErr(t, fx.eng.OrderManager().ConfirmDelivery(leg, 1), "the leg's confirm")
 			if o := orderRow(t, fx.db, leg); o.Status != protocol.StatusConfirmed {
 				t.Errorf("the leg reads %s after its confirm, want confirmed", o.Status)
+			}
+			if co, err := fx.db.GetProcessChangeoverByID(coID); err != nil || co.State != domain.ChangeoverCancelled {
+				t.Errorf("after the leg's confirm the changeover reads %+v (%v), want cancelled", co, err)
 			}
 			after, err := fx.db.GetProcess(fx.processID)
 			testutil.MustNoErr(t, err, "read the process")
@@ -219,7 +228,7 @@ func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 			rtAfter, err := fx.db.GetProcessNodeRuntime(fx.nodeIDs["L1"])
 			testutil.MustNoErr(t, err, "read the line's runtime")
 			if styleOf(rtAfter.ActiveClaimID) != styleOf(rt.ActiveClaimID) {
-				t.Errorf("after the leg's confirm the line points at claim %s, want %s as the cancel left it",
+				t.Errorf("after the leg's confirm the line points at claim %s, want %s as before the cancel",
 					styleOf(rtAfter.ActiveClaimID), styleOf(rt.ActiveClaimID))
 			}
 			liveAfter, err := fx.db.ListActiveOrders()

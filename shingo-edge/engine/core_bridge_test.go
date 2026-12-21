@@ -291,6 +291,20 @@ func (c *changeoverCore) end(t *testing.T, eng *Engine, process string, o protoc
 	}
 }
 
+// takesHome is Core's new steps for each order id its act sent home, taking
+// its bin off the cell: the Edge stamps it departed (planRowOf) and announces
+// it (orders.Manager.OnDeparted, onCoreDeparted), the changeover's one point.
+func (c *changeoverCore) takesHome(t *testing.T, eng *Engine, ids ...int64) {
+	t.Helper()
+	for _, id := range ids {
+		_, err := eng.db.MarkOrderDeparted(id, clock.Now())
+		testutil.MustNoErr(t, err, "the order sent home, off the cell")
+		o, err := eng.db.GetOrder(id)
+		testutil.MustNoErr(t, err, "the order sent home")
+		eng.onCoreDeparted(o)
+	}
+}
+
 // taken is every changeover ask the Core took, in order.
 func (c *changeoverCore) taken() []changeoverAsked {
 	c.mu.Lock()
@@ -357,6 +371,34 @@ func (c *changeoverCore) answer(t *testing.T, eng *Engine) {
 		}
 		eng.HandleEdgeAnswer(answerTo(&env), a)
 	}
+}
+
+// outboxAct is a changeover act on an outbox, by its row.
+type outboxAct struct {
+	id  int64
+	ask protocol.ChangeoverAsk
+}
+
+// actsOnOutbox is each changeover act still pending on eng's outbox: unsent,
+// or held by a Core whose answer is to come.
+func actsOnOutbox(t *testing.T, eng *Engine) []outboxAct {
+	t.Helper()
+	msgs, err := eng.db.ListPendingOutbox(100)
+	testutil.MustNoErr(t, err, "the outbox")
+	var out []outboxAct
+	for _, m := range msgs {
+		var env protocol.Envelope
+		var data protocol.Data
+		var ask protocol.EdgeAsk
+		var body protocol.ChangeoverAsk
+		if m.MsgType != protocol.SubjectEdgeAsk || json.Unmarshal(m.Payload, &env) != nil ||
+			json.Unmarshal(env.Payload, &data) != nil || json.Unmarshal(data.Body, &ask) != nil ||
+			ask.Kind != protocol.AskChangeoverAct || json.Unmarshal(ask.Body, &body) != nil {
+			continue
+		}
+		out = append(out, outboxAct{id: m.ID, ask: body})
+	}
+	return out
 }
 
 // bridgeAsks carries every bridged ask on eng's outbox to the stub once.

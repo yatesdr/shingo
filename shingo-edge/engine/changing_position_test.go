@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"testing"
 
 	"shingo/protocol"
@@ -101,8 +102,8 @@ func TestSequentialBackfill_AChangingPositionGetsNone(t *testing.T) {
 // TestRobot3_AChangingPositionGetsOnlyTheChangeoversFollowOn: Robot 2's lift
 // of the back at a changing press orders the back no carrier unless the pair
 // is the changeover's own (its task links it), whose plan counts the
-// follow-on, and not even then while the changeover's CANCEL has its act out
-// (cancelOut).
+// follow-on, and not even then while the changeover is being cancelled (its
+// row reads cancelling).
 func TestRobot3_AChangingPositionGetsOnlyTheChangeoversFollowOn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -110,7 +111,7 @@ func TestRobot3_AChangingPositionGetsOnlyTheChangeoversFollowOn(t *testing.T) {
 		own, cancelling bool
 		want            int
 	}{{"another pair", false, false, 0}, {"the changeover's pair", true, false, 1},
-		{"the changeover's pair, its CANCEL's act out", true, true, 0}} {
+		{"the changeover's pair, it being cancelled", true, true, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			eng, db, nodeID, r1, r2 := robot3Pair(t, protocol.RefillByOwnRobot)
@@ -122,9 +123,8 @@ func TestRobot3_AChangingPositionGetsOnlyTheChangeoversFollowOn(t *testing.T) {
 			}
 			coID, _ := openChangingTask(t, db, node.ProcessID, nodeID, "swap", domain.NodeTaskStagingRequested, next, release)
 			if tc.cancelling {
-				_, err := eng.openAsk(protocol.AskChangeoverAct, protocol.ChangeoverAsk{Changeover: coID, OnlyOrigin: true,
-					Nodes: []string{node.CoreNodeName, "INDEX-B"}}, nil, nil)
-				testutil.MustNoErr(t, err, "the CANCEL's act, out")
+				_, err := db.Exec(`UPDATE process_changeovers SET state = ? WHERE id = ?`, domain.ChangeoverCancelling, coID)
+				testutil.MustNoErr(t, err, "the changeover, being cancelled")
 			}
 
 			eng.HandleBinPickedUp(r2.UUID, 501, "INDEX-B")
@@ -133,6 +133,35 @@ func TestRobot3_AChangingPositionGetsOnlyTheChangeoversFollowOn(t *testing.T) {
 				t.Errorf("Robot 2 lifted the back of a changing press: %d orders to the back, want %d", len(got), tc.want)
 			}
 		})
+	}
+}
+
+// TestRobot3_ACancellingChangeoversPairGetsNoFollowOnAcrossARestart: the
+// changeover is being cancelled, its own pair still working the cell and Core
+// not answering its act, and the Edge restarts. Robot 2's lift of the back of
+// that pair orders the back no carrier: the cancel is read off the
+// changeover's row.
+func TestRobot3_ACancellingChangeoversPairGetsNoFollowOnAcrossARestart(t *testing.T) {
+	t.Parallel()
+	eng, db, nodeID, r1, r2 := robot3Pair(t, protocol.RefillByOwnRobot)
+	node, err := db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "the press")
+	coID, _ := openChangingTask(t, db, node.ProcessID, nodeID, "swap", domain.NodeTaskStagingRequested, &r1.ID, &r2.ID)
+	// The pair carries the changeover's episode, as the legs START makes do, so
+	// the CANCEL waits for it (finishCancelIfClear).
+	testutil.MustNoErr(t, db.SetChangeoverOriginID(coID, r1.OriginID), "the changeover's episode")
+	eng.SetPayloadBinTypes(nil) // Core heard from: an Index Swap's changeover asks
+	coreFor(t, eng).holdActs(true)
+	if err := eng.CancelChangeover(node.ProcessID, true); !errors.Is(err, ErrCancelAwaitsCore) {
+		t.Fatalf("CANCEL with Core's answer still to come = %v, want ErrCancelAwaitsCore", err)
+	}
+
+	restarted := testEngine(t, db)
+	restarted.HandleBinPickedUp(r2.UUID, 501, "INDEX-B")
+
+	if got := followOnsTo(t, db, nodeID, "INDEX-B"); len(got) != 0 {
+		t.Errorf("Robot 2 lifted the back of a changeover being cancelled, after a restart: %d orders to the back, "+
+			"want none", len(got))
 	}
 }
 

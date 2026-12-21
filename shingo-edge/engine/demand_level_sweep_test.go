@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -435,4 +437,349 @@ func TestLevelSweep_ASeatMadeAtCoresFullCartMintsNothing(t *testing.T) {
 		t.Errorf("the level sweep after a seat was made where Core holds bin %d at 40 minted %d order(s), want "+
 			"none: the seat holds the cart, above its level of 10", cart, n)
 	}
+}
+
+// TestLevelSweep_APositionHoldingAnotherPartsBin: with no changeover open, the
+// position holds a carrier recorded as another part than its claim's (pin 7's
+// cell), counting 40 against the claim's level of 20 and pack of 100, or 150,
+// past that pack. The keeper reads none of its claim's part on hand there, so
+// its level is breached, and it asks once, through REQUEST's own swap: the
+// claim's part to the position and the carrier standing there lifted, its
+// episode opened at none on hand. A second pass adds nothing. Held by a
+// person's cancel, the line's switch or its claim's auto-reorder off, it asks
+// nothing, its level breached all the same.
+func TestLevelSweep_APositionHoldingAnotherPartsBin(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		count int
+		hold  func(t *testing.T, e *Engine, db *store.DB, nodeID, claimID int64)
+	}{
+		{name: "counting under the claim's pack", count: 40},
+		{name: "counting past the claim's pack", count: 150},
+		{name: "a person's cancel holds it", count: 40, hold: func(t *testing.T, e *Engine, _ *store.DB, nodeID, _ int64) {
+			holdAt(t, e, nodeID, domain.KeeperAutoReorder, domain.HoldPerson, time.Now(), "Pat")
+		}},
+		{name: "the line switched off", count: 40, hold: func(t *testing.T, e *Engine, db *store.DB, nodeID, _ int64) {
+			node, err := db.GetProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the position")
+			testutil.MustNoErr(t, e.FlipAutoReorder(node.ProcessID, false, "Sam", domain.FlipFromProcesses), "switch off")
+		}},
+		{name: "its claim's auto-reorder off", count: 40, hold: func(t *testing.T, _ *Engine, db *store.DB, _, claimID int64) {
+			_, err := db.DB.Exec(`UPDATE style_node_claims SET auto_reorder = 0 WHERE id = ?`, claimID)
+			testutil.MustNoErr(t, err, "the claim's auto-reorder off")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			e := testEngine(t, db)
+			nodeID, oldClaimID, newClaimID := residentClaimFixture(t, db)
+			runIncomingWithOutgoingCarrier(t, e, db, nodeID, oldClaimID, newClaimID)
+			bridgeCore(t, e, occupiedStub(t).URL)
+			_, err := db.DB.Exec(`UPDATE style_node_claims SET auto_reorder = 1, reorder_point = 20 WHERE id = ?`, newClaimID)
+			testutil.MustNoErr(t, err, "the claim armed at a level of 20")
+			testutil.MustNoErr(t, seatCount(db, nodeID, tc.count), "the carrier's count")
+			rt, err := db.GetProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "the seat")
+			if rt.ActiveBinID == nil || !rt.LinesidePayloadKnown || rt.LinesidePayloadCode != "PART-OLD" ||
+				rt.RemainingUOPCached != tc.count {
+				t.Fatalf("fixture: the seat reads %+v, want a carrier known as PART-OLD counting %d", rt, tc.count)
+			}
+			if tc.hold != nil {
+				tc.hold(t, e, db, nodeID, newClaimID)
+			}
+
+			e.sweepCellLevels()
+			if since, err := db.GetClaimBelowReorderSince(newClaimID); err != nil || since == nil {
+				t.Errorf("after the keeper's pass the claim's level reads not breached (%v, %v): the %d the "+
+					"carrier holds is PART-OLD, none of the claim's PART-NEW", since, err, tc.count)
+			}
+			live, err := db.ListActiveOrdersByProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the position's orders")
+			if tc.hold != nil {
+				if len(live) != 0 {
+					t.Errorf("held, the keeper's pass made %d order(s), want none", len(live))
+				}
+				return
+			}
+			if len(live) != 2 {
+				t.Fatalf("the keeper's pass made %d order(s), want one swap's two legs", len(live))
+			}
+			swapForPart(t, e, db, live[0].ID, live[1].ID, "PART-NEW", "TEST-NODE")
+			open, err := db.ListOpenDemandOrigins()
+			testutil.MustNoErr(t, err, "the open episodes")
+			if len(open) != 1 || open[0].PayloadCode != "PART-NEW" || open[0].OpenedTotal != 0 || open[0].Discretionary {
+				t.Errorf("the ask opened %+v, want one PART-NEW episode opened at 0 on hand, not discretionary", open)
+			}
+			e.sweepCellLevels()
+			again, err := db.ListActiveOrdersByProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the position's orders")
+			if len(again) != len(live) {
+				t.Errorf("a second pass left %d live order(s), want the %d of the first", len(again), len(live))
+			}
+		})
+	}
+}
+
+// TestLevelSweep_AProductionPositionHoldingAnotherPartsParts: no changeover
+// open, a production position (level: its pack of 40) holds a bin recorded as
+// PART-OLD, another part, with parts in it: 10, or 90, past two packs. The
+// keeper asks at once, as an operator's REQUEST there does (the same orders),
+// its episode, and REQUEST's, opened at 0 on hand and not discretionary. A
+// second pass adds nothing. A person's cancel, the line's switch or the
+// claim's flag off holds it, the level still breached. The reconciler leaves
+// the ask's episode open while the bin stands. An empty carrier, recorded as
+// empty or as another part, is filled: no ask, no breach.
+func TestLevelSweep_AProductionPositionHoldingAnotherPartsParts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		part  string // the part the seat records for its bin, known; "" a known empty
+		count int
+		asks  bool
+		held  bool
+		hold  func(t *testing.T, e *Engine, db *store.DB, f *walkerFixture)
+	}{
+		{name: "another part's parts, under the claim's level", part: "PART-OLD", count: 10, asks: true},
+		{name: "another part's parts, past two of the claim's packs", part: "PART-OLD", count: 90, asks: true},
+		{name: "a person's cancel holds it", part: "PART-OLD", count: 10, held: true,
+			hold: func(t *testing.T, e *Engine, _ *store.DB, f *walkerFixture) {
+				holdAt(t, e, f.node(t, "PROD"), domain.KeeperAutoReorder, domain.HoldPerson, time.Now(), "Pat")
+			}},
+		{name: "the line switched off", part: "PART-OLD", count: 10, held: true,
+			hold: func(t *testing.T, e *Engine, _ *store.DB, f *walkerFixture) {
+				testutil.MustNoErr(t, e.FlipAutoReorder(f.ProcessID, false, "Sam", domain.FlipFromProcesses), "switch off")
+			}},
+		{name: "its claim's auto-reorder off", part: "PART-OLD", count: 10, held: true,
+			hold: func(t *testing.T, _ *Engine, db *store.DB, f *walkerFixture) {
+				_, err := db.DB.Exec(`UPDATE style_node_claims SET auto_reorder = 0 WHERE id = ?`, f.ClaimIDs["PROD"])
+				testutil.MustNoErr(t, err, "the claim's auto-reorder off")
+			}},
+		{name: "an empty carrier", part: "", count: 0},
+		{name: "an empty carrier being filled", part: "", count: 30},
+		{name: "another part's carrier, empty", part: "PART-OLD", count: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, db, f := otherPartsProduction(t, tc.part, tc.count)
+			nodeID := f.node(t, "PROD")
+			if tc.hold != nil {
+				tc.hold(t, e, db, f)
+			}
+
+			e.sweepCellLevels()
+			since, err := db.GetClaimBelowReorderSince(f.ClaimIDs["PROD"])
+			testutil.MustNoErr(t, err, "the claim's level")
+			if breached := tc.asks || tc.held; (since != nil) != breached {
+				t.Errorf("after the keeper's pass the claim's level reads breached %v, want %v: the bin "+
+					"counts %d and the seat records it as %q", since != nil, breached, tc.count, tc.part)
+			}
+			live, err := db.ListActiveOrdersByProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the position's orders")
+			if !tc.asks {
+				if len(live) != 0 {
+					t.Errorf("the keeper's pass made %d order(s), want none", len(live))
+				}
+				return
+			}
+			if len(live) == 0 {
+				t.Fatal("the keeper's pass made no order, want REQUEST's production swap")
+			}
+			twin, twinDB, twinF := otherPartsProduction(t, tc.part, tc.count)
+			_, err = twin.RequestProduceSwap(twinF.node(t, "PROD"), 0)
+			testutil.MustNoErr(t, err, "REQUEST at the twin position")
+			if got, want := orderRows(t, db, f), orderRows(t, twinDB, twinF); !slices.Equal(got, want) {
+				t.Errorf("the keeper asked\n%s\nwant REQUEST's production swap\n%s",
+					strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			e.reconcileDemandEpisodes()
+			for who, d := range map[string]*store.DB{"the keeper's ask, after a reconciler pass": db, "REQUEST": twinDB} {
+				open, err := d.ListOpenDemandOrigins()
+				testutil.MustNoErr(t, err, "the open episodes")
+				if len(open) != 1 || open[0].PayloadCode != "PART-NEW" || open[0].OpenedTotal != 0 || open[0].Discretionary {
+					t.Errorf("%s opened %+v, want one PART-NEW episode opened at 0 of it on hand, not discretionary",
+						who, open)
+				}
+			}
+			e.sweepCellLevels()
+			again, err := db.ListActiveOrdersByProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the position's orders")
+			if len(again) != len(live) {
+				t.Errorf("a second pass left %d live order(s), want the %d of the first", len(again), len(live))
+			}
+		})
+	}
+}
+
+// TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClaimsPart: a production
+// position (PART-NEW, its level its pack of 40) holds bin 77, recorded as
+// PART-OLD, another part, at 0 or below. The tick that fills it, plain or
+// strict, with the seat's hold or without, records the bin as PART-NEW, known:
+// none of its count is another part's, all of it the claim's, and the keeper
+// asks nothing below the level. At the level it asks once, as REQUEST does.
+func TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClaimsPart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		count, strokes int
+		held           int // the seat's hold of PART-NEW before the tick
+		strict         bool
+		want           int // the bin's count after the tick
+	}{
+		{name: "at 0, one stroke", count: 0, strokes: 1, want: 1},
+		{name: "at 0, a tick of 3", count: 0, strokes: 3, want: 3},
+		{name: "below 0, a tick past it", count: -3, strokes: 4, want: 1},
+		{name: "below 0, a tick to 0", count: -3, strokes: 3, want: 0},
+		{name: "at 0, the seat's hold replayed with the stroke", count: 0, strokes: 1, held: 5, want: 6},
+		{name: "strict, at 0", count: 0, strokes: 1, strict: true, want: 1},
+		{name: "strict, a pile and a tick past one pack", count: 0, strokes: 60, held: 30, strict: true, want: 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, db, f := otherPartsProduction(t, "PART-OLD", tc.count)
+			nodeID := f.node(t, "PROD")
+			if tc.strict {
+				_, err := db.DB.Exec(`UPDATE style_node_claims SET strict_pack = 1 WHERE id = ?`, f.ClaimIDs["PROD"])
+				testutil.MustNoErr(t, err, "the claim's strict pack")
+			}
+			if tc.held != 0 {
+				testutil.MustNoErr(t, seatHold(db, nodeID, tc.held, "PART-NEW"), "the seat's hold")
+			}
+			e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: int64(tc.strokes)})
+
+			rt, claim := seatAndClaim(t, db, f)
+			if rt.RemainingUOPCached != tc.want || string(rt.LinesidePayloadCode) != "PART-NEW" ||
+				!rt.LinesidePayloadKnown || rt.LinesideSource != "stroke" {
+				t.Fatalf("after the tick the seat counts %d of %q (known %t, from %q), want %d of PART-NEW, "+
+					"known, from the stroke", rt.RemainingUOPCached, rt.LinesidePayloadCode, rt.LinesidePayloadKnown,
+					rt.LinesideSource, tc.want)
+			}
+			if rt.RecordsOtherPart(claim) || rt.HoldsAnotherPartsParts(claim) || rt.ClaimPartOnHand(claim) != tc.want {
+				t.Errorf("the seat reads another part %t, another part's parts %t, %d of the claim's part on "+
+					"hand, want false, false, %d", rt.RecordsOtherPart(claim), rt.HoldsAnotherPartsParts(claim),
+					rt.ClaimPartOnHand(claim), tc.want)
+			}
+
+			e.sweepCellLevels()
+			live, err := db.ListActiveOrdersByProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the position's orders")
+			if full := tc.want >= 40; (len(live) != 0) != full {
+				t.Fatalf("at %d of a level of 40 the keeper made %d order(s), want an ask only at the level",
+					tc.want, len(live))
+			}
+			if tc.want < 40 {
+				e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID,
+					Delta: int64(40 - tc.want)})
+				e.sweepCellLevels()
+			}
+			twin, twinDB, twinF := otherPartsProduction(t, "PART-NEW", 40)
+			_, err = twin.RequestProduceSwap(twinF.node(t, "PROD"), 0)
+			testutil.MustNoErr(t, err, "REQUEST at the twin position")
+			if got, want := orderRows(t, db, f), orderRows(t, twinDB, twinF); !slices.Equal(got, want) {
+				t.Errorf("at the level the keeper asked\n%s\nwant REQUEST's production swap\n%s",
+					strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
+	}
+}
+
+// TestProduceStroke_ABinItDoesNotRenameKeepsItsRecord: a stroke into a bin of
+// another part with parts in it leaves the seat's record as it was, and the
+// keeper asks for the position at once. A known empty, a bin recorded as the
+// claim's part and one recorded as an allowed alternate keep their records
+// too, at 0, and are filled with no ask below the level.
+func TestProduceStroke_ABinItDoesNotRenameKeepsItsRecord(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		part  string // the part the seat records for its bin, known; "" a known empty
+		count int
+		asks  bool
+	}{
+		{name: "another part's parts, 1", part: "PART-OLD", count: 1, asks: true},
+		{name: "another part's parts, 10", part: "PART-OLD", count: 10, asks: true},
+		{name: "a known empty", part: "", count: 0},
+		{name: "the claim's part, at 0", part: "PART-NEW", count: 0},
+		{name: "an allowed alternate, at 0", part: "PART-ALT", count: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, db, f := otherPartsProduction(t, tc.part, tc.count)
+			nodeID := f.node(t, "PROD")
+			_, err := db.DB.Exec(`UPDATE style_node_claims SET allowed_payload_codes = '["PART-NEW","PART-ALT"]'
+				WHERE id = ?`, f.ClaimIDs["PROD"])
+			testutil.MustNoErr(t, err, "the claim's alternate")
+			e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
+
+			rt, _ := seatAndClaim(t, db, f)
+			if rt.RemainingUOPCached != tc.count+1 || string(rt.LinesidePayloadCode) != tc.part ||
+				!rt.LinesidePayloadKnown || rt.LinesideSource != string(domain.CarrierFromLanding) {
+				t.Fatalf("after one stroke the seat counts %d of %q (known %t, from %q), want %d of %q, known, "+
+					"from the landing", rt.RemainingUOPCached, rt.LinesidePayloadCode, rt.LinesidePayloadKnown,
+					rt.LinesideSource, tc.count+1, tc.part)
+			}
+			e.sweepCellLevels()
+			live, err := db.ListActiveOrdersByProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the position's orders")
+			if (len(live) != 0) != tc.asks {
+				t.Errorf("the keeper made %d order(s), want an ask %t", len(live), tc.asks)
+			}
+		})
+	}
+}
+
+// otherPartsProduction is otherPartsPosition's production position.
+func otherPartsProduction(t *testing.T, part string, count int) (*Engine, *store.DB, *walkerFixture) {
+	t.Helper()
+	return otherPartsPosition(t, protocol.ClaimRoleProduce, part, count)
+}
+
+// otherPartsPosition is a position PROD of role, single_robot, its claim armed
+// for PART-NEW with a pack of 40 and no reorder point (a production level the
+// pack), whose seat holds bin 77 counting count, recorded known as part ("" a
+// known empty), with Core seeing it occupied.
+func otherPartsPosition(t *testing.T, role protocol.ClaimRole, part string, count int) (*Engine, *store.DB, *walkerFixture) {
+	t.Helper()
+	db := testEngineDB(t)
+	bin := int64(77)
+	f := seedWalkerProcess(t, db, "OTHER", []walkerNode{{Suffix: "PROD", Role: role,
+		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-NEW", Capacity: 40, AutoReorder: true,
+		BoundBin: &bin, Remaining: count}})
+	e := testEngine(t, db)
+	bridgeCore(t, e, headOccupancyStub(t, false).URL)
+	holdPlaces(t, e, occupiedAt(f.Names["PROD"]))
+	nodeID := f.node(t, "PROD")
+	e.recordLinesideCarrier(nodeID, f.Names["PROD"], domain.KnownCarrier(domain.LinesidePayloadCode(part)),
+		domain.CarrierFromLanding)
+	rt, err := db.GetProcessNodeRuntime(nodeID)
+	testutil.MustNoErr(t, err, "the seat")
+	if rt.ActiveBinID == nil || !rt.LinesidePayloadKnown || string(rt.LinesidePayloadCode) != part ||
+		rt.RemainingUOPCached != count {
+		t.Fatalf("fixture: the seat reads %+v, want bin 77 known as %q counting %d", rt, part, count)
+	}
+	return e, db, f
+}
+
+// seatAndClaim is the PROD position's seat and its claim as stored.
+func seatAndClaim(t *testing.T, db *store.DB, f *walkerFixture) (*processes.RuntimeState, *processes.NodeClaim) {
+	t.Helper()
+	rt, err := db.GetProcessNodeRuntime(f.node(t, "PROD"))
+	testutil.MustNoErr(t, err, "the seat")
+	claim, err := db.GetStyleNodeClaim(f.ClaimIDs["PROD"])
+	testutil.MustNoErr(t, err, "the claim")
+	return rt, claim
+}
+
+// orderRows is mintedRows' orders alone: what was asked, without the episode
+// rows, whose trigger names who asked.
+func orderRows(t *testing.T, db *store.DB, f *walkerFixture) []string {
+	t.Helper()
+	var out []string
+	for _, r := range mintedRows(t, db, f) {
+		if strings.HasPrefix(r, "order ") {
+			out = append(out, r)
+		}
+	}
+	return out
 }

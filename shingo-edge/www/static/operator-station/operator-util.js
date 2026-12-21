@@ -110,7 +110,9 @@ const POST_TIMEOUT_MS = 30000;
 // ASK_HOLD_MS is how long a station holds an action whose ask is still out
 // (a 202 pending answer): the ask's lifetime at Core (protocol.AskTTL, 25 s)
 // and the Edge's slack past it (engine askForgetSlack, 10 s). Past it Core can
-// no longer act on the ask, so the action may be sent again.
+// no longer act on the ask, so the action may be sent again. A REQUEST the Edge
+// holds for Core's read of its kept spot answers the same 202; sent again, it
+// joins the held one (engine answerLocked).
 const ASK_HOLD_MS = 35000;
 
 // pendingAsks holds, by action URL (the node and the act), the actions sent
@@ -219,8 +221,9 @@ export async function postAction(url, body, loadView, opts) {
             return false;
         }
         // 202 pending: the tap went to Core as an ask and Core had not
-        // answered within the tap's wait. Not an error and not a done: a
-        // notice, and the action held until Core can no longer act on it.
+        // answered within the tap's wait, or the Edge holds a REQUEST for
+        // Core's read of its kept spot. Not an error and not a done: a
+        // notice, and the action held for ASK_HOLD_MS.
         if (res.status === 202) {
             let parsed = null;
             try { parsed = await res.clone().json(); } catch { parsed = null; }

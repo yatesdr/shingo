@@ -1,4 +1,4 @@
--- The Edge's schema at v75: GENERATED, never edited by hand.
+-- The Edge's schema at v79: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -83,132 +83,6 @@ CREATE TABLE reporting_points (
     warlink_managed INTEGER NOT NULL DEFAULT 0, last_counted_era INTEGER, last_counted_id INTEGER,
     UNIQUE(plc_name, tag_name)
 );
-
-CREATE TABLE orders (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    uuid            TEXT NOT NULL UNIQUE,
-    order_type      TEXT NOT NULL,
-    status          TEXT NOT NULL DEFAULT 'pending',
-    process_node_id INTEGER REFERENCES process_nodes(id) ON DELETE SET NULL,
-    retrieve_empty  INTEGER NOT NULL DEFAULT 1,
-    quantity        INTEGER NOT NULL DEFAULT 0,
-    -- delivery_node: authoritative for SIMPLE orders (one bin, one destination).
-    --
-    -- For COMPLEX orders it is effectively a DISPLAY value and nothing
-    -- correctness-critical reads it any more. A complex leg has many dropoffs, so
-    -- one destination field cannot say where its bin came to rest; auto-confirm
-    -- legs store '' outright; and the swap legs that do store something name the
-    -- node the ROBOT ends at, not the node the BIN ends at. Every decision that
-    -- used to consult it — the delivered gate, the supply/evac classifier, the sim
-    -- operator's confirm scope — now reads steps_json (see swap_leg_role.go).
-    --
-    -- It is NOT the same value as Core's orders.delivery_node. Edge does not send
-    -- one: ComplexOrderRequest has no such field, and Core derives its own from
-    -- the steps (extractEndpoints). Two columns, one name, independent values.
-    delivery_node   TEXT NOT NULL DEFAULT '',
-    staging_node    TEXT NOT NULL DEFAULT '',
-    source_node     TEXT NOT NULL DEFAULT '',
-    waybill_id      TEXT,
-    -- robot_id (Edge v50): the robot Core assigned, written by a waybill or an
-    -- order.update that names one. An empty robot on the wire is absent, not a
-    -- clear. '' = none named yet.
-    robot_id        TEXT NOT NULL DEFAULT '',
-    external_ref    TEXT,
-    final_count     INTEGER,
-    count_confirmed INTEGER NOT NULL DEFAULT 0,
-    eta             TEXT,
-    auto_confirm    INTEGER NOT NULL DEFAULT 0,
-    steps_json      TEXT NOT NULL DEFAULT '',
-    staged_expire_at TEXT,
-    bin_id          INTEGER,
-    payload_code    TEXT NOT NULL DEFAULT '',
-    sibling_order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
-    queue_reason    TEXT NOT NULL DEFAULT '',
-    queue_code      TEXT NOT NULL DEFAULT '',
-    -- authored_by: who decided this order should exist. 'edge' (the default, and
-    -- what every existing row is) means this Edge created it and sent it up;
-    -- 'core' means Core created it and pushed the row down. The idle rule
-    -- sends back only 'edge' rows (engine/idle_cancel.go); otherwise it labels
-    -- the board and is what a projected-row test asserts against.
-    authored_by     TEXT NOT NULL DEFAULT 'edge',
-    -- The fault clock (v36). Set only while the order is faulted; the handler
-    -- clears them on any other status, derived from the status rather than from
-    -- a pushed empty value — see messaging/edge_handler.go and the queue_reason
-    -- incident it documents. fault_notice_after_s is Core's replan/fault
-    -- threshold in seconds as it stood when the fault was pushed; 0 means an
-    -- older Core that did not send one.
-    fault_since     TEXT NOT NULL DEFAULT '',
-    fault_deadline  TEXT NOT NULL DEFAULT '',
-    fault_notice_after_s INTEGER NOT NULL DEFAULT 0,
-    -- The fleet's reason as protocol.TermRef JSON. Stored as a reference, not a
-    -- rendered sentence: the sentence changes when the clock crosses the
-    -- threshold, and the board re-renders it without another push.
-    fault_ref       TEXT NOT NULL DEFAULT '',
-    -- departed_at (v39): when this leg stopped being its cell's business — the
-    -- instant the fleet confirmed the last step of steps_json whose node is in
-    -- the claim's cell set. NULL is "still working the cell", which is what
-    -- every row starts as and what a leg whose last cell step is its FINAL step
-    -- stays as forever (terminal covers that shape; nothing stamps it).
-    --
-    -- Stamped once and never cleared: it records a physical event, and Core
-    -- re-fires already-FINISHED blocks after a restart, so a second write would
-    -- have to be a no-op anyway. NULL, not '', because the two admission guards
-    -- read it as a three-state answer alongside a status — see MarkDeparted.
-    departed_at     TEXT,
-    -- cell_left_at (v40): when the fleet confirmed the last step of steps_json
-    -- whose node is in the claim's cell set — the robot has left the cell's
-    -- NODES. This is what departed_at alone used to mean.
-    --
-    -- departed_at is now the CONJUNCTION: the robot has left AND the leg's own
-    -- placement at the line position has been recorded. The two separate for
-    -- single_robot, which places at step 7 and lifts the spent carrier off
-    -- OutboundStaging at step 8 — so it leaves the cell's nodes one step after
-    -- it has placed and before the placement is on the books.
-    --
-    -- Its one reader is settleCellPlacement (engine/leg_departure.go), which
-    -- completes the departure when the placement lands second. NULL means the
-    -- leg has not left the cell's nodes.
-    cell_left_at    TEXT,
-    -- pending_intent (Edge v4): the future action this order armed when it was
-    -- dispatched, as a JSON envelope (engine/order_intent.go) — today only a
-    -- pull-from-market's auto-clear on delivery (a row an older build armed for
-    -- a clear-loader-home is read as an unknown kind and dropped at its take).
-    -- '' = nothing armed. Taken exactly once by the firing site.
-    pending_intent  TEXT NOT NULL DEFAULT '',
-    -- station_wait / wait_kind (Edge v7): where Core last staged this order —
-    -- the station wait's ordinal among the plan's station waits (NULL at a
-    -- lane wait, and until a Core that reports it), and the wait's kind.
-    station_wait    INTEGER,
-    wait_kind       TEXT NOT NULL DEFAULT '',
-    -- release_facts (Edge v8): the leg's static release facts, computed from
-    -- its steps when this Edge created it (release.Facts, JSON): the nodes it
-    -- leaves a bin at, the bin its release lifts, the nodes a release lets a
-    -- bin cross, its role at its process node. NULL for an order with no steps
-    -- this Edge authored, and for every row older than v8.
-    release_facts   TEXT,
-    -- release_intent / release_held (Edge v9): the act's promise to this leg
-    -- for one station wait (release.Intent, JSON; '' = none), and the last
-    -- hold or rejection sentence the board's chip shows.
-    release_intent  TEXT NOT NULL DEFAULT '',
-    release_held    TEXT NOT NULL DEFAULT '',
-    -- staged_at (Edge v54): the engine's clock when this Edge last mirrored the
-    -- order to staged (a robot parked). NULL until then. The idle rule's hour
-    -- does not start before it (engine/idle_cancel.go).
-    staged_at       TEXT,
-    -- core_version (Edge v59): the version of the last Core word applied to
-    -- the order (protocol.OrderUpdate.Version). 0 = none yet.
-    core_version    INTEGER NOT NULL DEFAULT 0,
-    -- want (Edge v30): the height an empty is wanted at, as this Edge stated
-    -- it on the order's request (protocol.Height's spelling; '' is none).
-    -- SEND BACK knows its pull by it; a projection never writes it.
-    want            TEXT NOT NULL DEFAULT '',
-    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
-, payload_desc TEXT NOT NULL DEFAULT '', origin_id TEXT NOT NULL DEFAULT '', origin_class TEXT NOT NULL DEFAULT '', cancel_intent TEXT NOT NULL DEFAULT '');
-
-CREATE INDEX idx_orders_status ON orders(status);
-
-CREATE INDEX idx_orders_uuid ON orders(uuid);
 
 CREATE TABLE order_history (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -705,15 +579,6 @@ CREATE TABLE supply_refusals_open (
     PRIMARY KEY (loader_node, payload_code)
 );
 
-CREATE TABLE changeover_station_tasks (
-    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
-    process_changeover_id INTEGER NOT NULL REFERENCES process_changeovers(id) ON DELETE CASCADE,
-    operator_station_id   INTEGER NOT NULL REFERENCES operator_stations(id) ON DELETE CASCADE,
-    state                 TEXT NOT NULL DEFAULT 'waiting',
-    updated_at            TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(process_changeover_id, operator_station_id)
-);
-
 CREATE TABLE changeover_node_tasks (
     id                         INTEGER PRIMARY KEY AUTOINCREMENT,
     process_changeover_id      INTEGER NOT NULL REFERENCES process_changeovers(id) ON DELETE CASCADE,
@@ -729,8 +594,6 @@ CREATE TABLE changeover_node_tasks (
 );
 
 CREATE INDEX idx_changeovers_process_started ON process_changeovers(process_id, started_at DESC);
-
-CREATE INDEX idx_cst_changeover_id ON changeover_station_tasks(process_changeover_id);
 
 CREATE INDEX idx_cnt_changeover_id ON changeover_node_tasks(process_changeover_id);
 
@@ -828,10 +691,6 @@ CREATE UNIQUE INDEX idx_styles_process_name_live
 CREATE UNIQUE INDEX idx_process_nodes_process_code_live
 		ON process_nodes(process_id, code) WHERE deleted_at IS NULL;
 
-CREATE INDEX idx_orders_process_node_id ON orders(process_node_id);
-
-CREATE INDEX idx_orders_source_node ON orders(source_node);
-
 CREATE INDEX idx_payload_catalog_code ON payload_catalog(code);
 
 CREATE TABLE style_node_claims_quarantine(
@@ -891,23 +750,6 @@ CREATE TABLE release_paperwork (
 		applied_json TEXT NOT NULL DEFAULT '{}',
 		updated_at   TEXT NOT NULL DEFAULT (datetime('now')),
 		PRIMARY KEY (order_id, kind));
-
-CREATE INDEX idx_orders_release_intent ON orders(process_node_id) WHERE release_intent <> '';
-
-CREATE TABLE bin_returns (
-		order_uuid   TEXT PRIMARY KEY,
-		bin_label    TEXT NOT NULL DEFAULT '',
-		payload_code TEXT NOT NULL DEFAULT '',
-		state        TEXT NOT NULL,
-		destination  TEXT NOT NULL DEFAULT '',
-		reason       TEXT NOT NULL DEFAULT '',
-		updated_at   TEXT NOT NULL);
-
-CREATE INDEX idx_orders_live_delivery_node ON orders(delivery_node) WHERE status NOT IN ('cancelled','confirmed','failed','skipped');
-
-CREATE INDEX idx_orders_live_process_node ON orders(process_node_id) WHERE status NOT IN ('cancelled','confirmed','failed','skipped');
-
-CREATE INDEX idx_orders_process_node_delivery_id ON orders(process_node_id, delivery_node, id);
 
 CREATE TABLE feed_copy (
 					feed         TEXT PRIMARY KEY,
@@ -1086,6 +928,155 @@ CREATE TABLE process_node_runtime_states (
     told_seq INTEGER
 );
 
+CREATE TABLE bin_returns (
+    order_uuid   TEXT,
+    bin_label    TEXT NOT NULL DEFAULT '',
+    payload_code TEXT NOT NULL DEFAULT '',
+    state        TEXT NOT NULL,
+    destination  TEXT NOT NULL DEFAULT '',
+    reason       TEXT NOT NULL DEFAULT '',
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (order_uuid, bin_label)
+);
+
+CREATE TABLE orders (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid            TEXT NOT NULL UNIQUE,
+    order_type      TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    process_node_id INTEGER REFERENCES process_nodes(id) ON DELETE SET NULL,
+    retrieve_empty  INTEGER NOT NULL DEFAULT 1,
+    quantity        INTEGER NOT NULL DEFAULT 0,
+    -- delivery_node: where the order ends. For a SIMPLE order (one bin, one
+    -- destination) it is the destination. For a COMPLEX order it is where the
+    -- robot finishes, as this Edge built the leg ('' on a steady swap's
+    -- auto-confirm legs), until Core changes the route: Core's word then
+    -- rewrites it to the new plan's last set-down. Decisions read it for both
+    -- kinds: the line REQUEST guard (guardLineRequest) refuses a request while
+    -- a live order, a complex leg included, names the line's node here. It does
+    -- not say where a complex leg's bins rest: that is read off steps_json
+    -- (protocol.OrderPlacesBinAt).
+    --
+    -- It is NOT Core's orders.delivery_node. Edge does not send one:
+    -- ComplexOrderRequest has no such field, and Core derives its own from the
+    -- steps (extractEndpoints). Never read one side's value for the other's.
+    delivery_node   TEXT NOT NULL DEFAULT '',
+    staging_node    TEXT NOT NULL DEFAULT '',
+    source_node     TEXT NOT NULL DEFAULT '',
+    waybill_id      TEXT,
+    -- robot_id (Edge v50): the robot Core assigned, written by a waybill or an
+    -- order.update that names one. An empty robot on the wire is absent, not a
+    -- clear. '' = none named yet.
+    robot_id        TEXT NOT NULL DEFAULT '',
+    external_ref    TEXT,
+    final_count     INTEGER,
+    count_confirmed INTEGER NOT NULL DEFAULT 0,
+    eta             TEXT,
+    auto_confirm    INTEGER NOT NULL DEFAULT 0,
+    steps_json      TEXT NOT NULL DEFAULT '',
+    staged_expire_at TEXT,
+    bin_id          INTEGER,
+    payload_code    TEXT NOT NULL DEFAULT '',
+    sibling_order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+    queue_reason    TEXT NOT NULL DEFAULT '',
+    queue_code      TEXT NOT NULL DEFAULT '',
+    -- authored_by: who decided this order should exist. 'edge' (the default, and
+    -- what every existing row is) means this Edge created it and sent it up;
+    -- 'core' means Core created it and pushed the row down. The idle rule
+    -- sends back only 'edge' rows (engine/idle_cancel.go); otherwise it labels
+    -- the board and is what a projected-row test asserts against.
+    authored_by     TEXT NOT NULL DEFAULT 'edge',
+    -- The fault clock (v36). Set only while the order is faulted; the handler
+    -- clears them on any other status, derived from the status rather than from
+    -- a pushed empty value — see messaging/edge_handler.go and the queue_reason
+    -- incident it documents. fault_notice_after_s is Core's replan/fault
+    -- threshold in seconds as it stood when the fault was pushed; 0 means an
+    -- older Core that did not send one.
+    fault_since     TEXT NOT NULL DEFAULT '',
+    fault_deadline  TEXT NOT NULL DEFAULT '',
+    fault_notice_after_s INTEGER NOT NULL DEFAULT 0,
+    -- The fleet's reason as protocol.TermRef JSON. Stored as a reference, not a
+    -- rendered sentence: the sentence changes when the clock crosses the
+    -- threshold, and the board re-renders it without another push.
+    fault_ref       TEXT NOT NULL DEFAULT '',
+    -- departed_at (v39): when this leg stopped being its cell's business — the
+    -- instant the fleet confirmed the last step of steps_json whose node is in
+    -- the claim's cell set. NULL is "still working the cell", which is what
+    -- every row starts as and what a leg whose last cell step is its FINAL step
+    -- stays as forever (terminal covers that shape; nothing stamps it).
+    --
+    -- Stamped once and never cleared: it records a physical event, and Core
+    -- re-fires already-FINISHED blocks after a restart, so a second write would
+    -- have to be a no-op anyway. NULL, not '', because the two admission guards
+    -- read it as a three-state answer alongside a status — see MarkDeparted.
+    departed_at     TEXT,
+    -- cell_left_at (v40): when the fleet confirmed the last step of steps_json
+    -- whose node is in the claim's cell set — the robot has left the cell's
+    -- NODES. This is what departed_at alone used to mean.
+    --
+    -- departed_at is now the CONJUNCTION: the robot has left AND the leg's own
+    -- placement at the line position has been recorded. The two separate for
+    -- single_robot, which places at step 7 and lifts the spent carrier off
+    -- OutboundStaging at step 8 — so it leaves the cell's nodes one step after
+    -- it has placed and before the placement is on the books.
+    --
+    -- Its one reader is settleCellPlacement (engine/leg_departure.go), which
+    -- completes the departure when the placement lands second. NULL means the
+    -- leg has not left the cell's nodes.
+    cell_left_at    TEXT,
+    -- pending_intent (Edge v4): the future action this order armed when it was
+    -- dispatched, as a JSON envelope (engine/order_intent.go) — today only a
+    -- pull-from-market's auto-clear on delivery (a row an older build armed for
+    -- a clear-loader-home is read as an unknown kind and dropped at its take).
+    -- '' = nothing armed. Taken exactly once by the firing site.
+    pending_intent  TEXT NOT NULL DEFAULT '',
+    -- station_wait / wait_kind (Edge v7): where Core last staged this order —
+    -- the station wait's ordinal among the plan's station waits (NULL at a
+    -- lane wait, and until a Core that reports it), and the wait's kind.
+    station_wait    INTEGER,
+    wait_kind       TEXT NOT NULL DEFAULT '',
+    -- release_facts (Edge v8): the leg's static release facts, computed from
+    -- its steps when this Edge created it (release.Facts, JSON): the nodes it
+    -- leaves a bin at, the bin its release lifts, the nodes a release lets a
+    -- bin cross, its role at its process node. NULL for an order with no steps
+    -- this Edge authored, and for every row older than v8.
+    release_facts   TEXT,
+    -- release_intent / release_held (Edge v9): the act's promise to this leg
+    -- for one station wait (release.Intent, JSON; '' = none), and the last
+    -- hold or rejection sentence the board's chip shows.
+    release_intent  TEXT NOT NULL DEFAULT '',
+    release_held    TEXT NOT NULL DEFAULT '',
+    -- staged_at (Edge v54): the engine's clock when this Edge last mirrored the
+    -- order to staged (a robot parked). NULL until then. The idle rule's hour
+    -- does not start before it (engine/idle_cancel.go).
+    staged_at       TEXT,
+    -- core_version (Edge v59): the version of the last Core word applied to
+    -- the order (protocol.OrderUpdate.Version). 0 = none yet.
+    core_version    INTEGER NOT NULL DEFAULT 0,
+    -- want (Edge v30): the height an empty is wanted at, as this Edge stated
+    -- it on the order's request (protocol.Height's spelling; '' is none).
+    -- SEND BACK knows its pull by it; a projection never writes it.
+    want            TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+, payload_desc TEXT NOT NULL DEFAULT '', origin_id TEXT NOT NULL DEFAULT '', origin_class TEXT NOT NULL DEFAULT '', cancel_intent TEXT NOT NULL DEFAULT '');
+
+CREATE INDEX idx_orders_status ON orders(status);
+
+CREATE INDEX idx_orders_uuid ON orders(uuid);
+
+CREATE INDEX idx_orders_process_node_id ON orders(process_node_id);
+
+CREATE INDEX idx_orders_source_node ON orders(source_node);
+
+CREATE INDEX idx_orders_release_intent ON orders(process_node_id) WHERE release_intent <> '';
+
+CREATE INDEX idx_orders_live_delivery_node ON orders(delivery_node) WHERE status NOT IN ('cancelled','confirmed','failed','skipped');
+
+CREATE INDEX idx_orders_live_process_node ON orders(process_node_id) WHERE status NOT IN ('cancelled','confirmed','failed','skipped');
+
+CREATE INDEX idx_orders_process_node_delivery_id ON orders(process_node_id, delivery_node, id);
+
 INSERT INTO schema_migrations (version) VALUES
     (1), (2), (3), (4), (5), (6), (7), (8), (9), (10),
     (11), (12), (13), (14), (15), (16), (17), (18), (19), (20),
@@ -1094,4 +1085,4 @@ INSERT INTO schema_migrations (version) VALUES
     (41), (42), (43), (44), (45), (46), (47), (48), (49), (50),
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
     (61), (62), (63), (64), (65), (66), (67), (68), (69), (70),
-    (71), (72), (73), (74), (75);
+    (71), (72), (73), (74), (75), (76), (77), (78), (79);

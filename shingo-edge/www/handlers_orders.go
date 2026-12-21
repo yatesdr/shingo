@@ -47,8 +47,8 @@ func (h *Handlers) handleOrders(w http.ResponseWriter, r *http.Request) {
 		// WHY a parked order waits, and without a duration beside it the
 		// sentence reads the same at forty seconds and at four hours.
 		"WaitSince": h.engine.OrderService().WaitSince(orders),
-		// What became of the bin a cancelled order left on a robot — one line
-		// under the status, only where Core sent a notice (bin_returns).
+		// What became of the bins a cancelled or failed order left — a line
+		// per bin under the status, only where Core sent a notice (bin_returns).
 		"BinReturns": h.engine.OrderService().BinReturnLines(orders),
 		// Why each ended order ended — Core's reason, one line.
 		"EndReasons": h.engine.OrderService().EndReasons(orders),

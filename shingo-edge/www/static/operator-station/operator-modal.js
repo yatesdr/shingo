@@ -14,7 +14,7 @@ import { openLoadBin } from './operator-load-bin.js';
 import { openReleasePrompt, closeReleasePrompt } from './operator-release.js';
 import { isActive, isPreDispatch } from './order-status.js';
 import { emptyCarrierHeld, isOwnEmptyOut } from './operator-window-state.js';
-import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, clearHighlight, replacePartialPart, bringHomeOf, ratioFor, tileCount } from './operator-board-model.js';
+import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, clearHighlight, replacePartialPart, bringHomeOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
 import { confirmUnloadSwap, confirmClearLoaderHome } from './operator-render.js';
 
 const nodeModal = document.getElementById('node-modal');
@@ -148,7 +148,7 @@ export function renderModal(entry) {
     } else {
         const binState = entry.bin_state;
         const binLabel = binState && binState.bin_label ? ' - Bin: ' + esc(binState.bin_label) : '';
-        html += '<div class="modal-payload">' + esc(claim ? claim.payload_code || 'Unassigned' : 'No claim') + binLabel + '</div>';
+        html += '<div class="modal-payload">' + esc(claim ? tilePart(entry) || 'Unassigned' : 'No claim') + binLabel + '</div>';
         html += '<div class="modal-fill-row">';
         html += '<div class="modal-fill-bar"><div class="modal-fill-level" style="width:' + Math.round(pct * 100) + '%;background:' + fillColor(pct, remaining) + '"></div></div>';
         // UoP big, the parts small beside them, above a ratio of 1 (tileCount).

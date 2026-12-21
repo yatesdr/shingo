@@ -82,6 +82,10 @@ type cellRead struct {
 	// has none.
 	deck map[string]protocol.NodeBinsRow
 	spot spotRead
+	// spotWhy is why the table could not answer for a kept spot (Actable's
+	// reason, or NotActableUnwatched for no row); blank when it answered,
+	// whatever it said, and for a claim that keeps no spot.
+	spotWhy string
 }
 
 // claimOccupancy reads, from the bins table, occupancy for the head node plus
@@ -110,15 +114,19 @@ func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
 	// A name the table does not answer as empty or occupied reads occupied, the
 	// suppressing answer: a stale "empty" would downgrade a swap to a move that
 	// waits behind the bin it was meant to remove. A table BinsActable refuses
-	// reads every name occupied and the spot unread. The log names why:
-	// not_actable, unwatched (no row) or unknown (a name Core does not have).
+	// reads every name occupied and the spot unread (spotWhy). The log names
+	// why: not_actable, unwatched (no row) or unknown (a name Core does not have).
 	rows, err := e.binsForDecision(asked...)
 	if err != nil {
 		log.Printf("[occupied-check] nodes %v: occupancy=%s (%s), assuming occupied", names, OccupancyOutcome(err), binsWhy(err))
 		for _, n := range names {
 			occ[n] = binUnanswered
 		}
-		return cellRead{record: occ}
+		cell := cellRead{record: occ}
+		if spot != "" {
+			cell.spotWhy = binsWhy(err)
+		}
+		return cell
 	}
 	for _, n := range names {
 		var why string
@@ -143,6 +151,8 @@ func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
 	}
 	if r, ok := rows[spot]; ok && spot != "" {
 		cell.spot = readOfBinsRow(r, e.PayloadBinTypes())
+	} else if spot != "" {
+		cell.spotWhy = NotActableUnwatched
 	}
 	return cell
 }
@@ -166,7 +176,8 @@ func (e *Engine) requestOccupancy(node *processes.Node, runtime *processes.Runti
 // Builds a ConsumePlan (pure validation + dispatch shape) and applies it.
 // If the node is physically empty (no bin per Core telemetry), the planner
 // downgrades any non-simple swap mode to a simple move — there is nothing
-// to swap out.
+// to swap out. A person's press on a kept spot the bins table cannot answer
+// for is held and answered ErrAskPending (answerLocked).
 func (e *Engine) requestNodeFromClaim(g *guardReads, node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, quantity int64, trigger string) (*NodeOrderResult, error) {
 	// The guards read the changeover, the process, the claims and the task once
 	// for the call (guardReads).
@@ -182,10 +193,6 @@ func (e *Engine) requestNodeFromClaim(g *guardReads, node *processes.Node, runti
 		return nil, err
 	}
 
-	autoConfirm := false
-	if claim != nil {
-		autoConfirm = claim.AutoConfirm || e.cfg.AutoConfirm()
-	}
 	// ONE CELL, ONE DECISION AT A TIME. The occupancy read, the plan and the
 	// apply run under the cell's prime lock, as the produce request does: a
 	// keep-staged spare this request takes must not be taken or sent back by a
@@ -194,6 +201,25 @@ func (e *Engine) requestNodeFromClaim(g *guardReads, node *processes.Node, runti
 	mu.Lock()
 	defer mu.Unlock()
 
+	res, err := e.requestNodeLocked(g, node, runtime, claim, quantity, trigger)
+	return res, e.answerLocked(node, claim, trigger, err, e.heldAgain(node.ID, claim,
+		func(g *guardReads, node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) error {
+			if err := e.guardCatidMismatchIn(g, node, claim); err != nil {
+				return err
+			}
+			_, err := e.requestNodeLocked(g, node, runtime, claim, quantity, trigger)
+			return err
+		}))
+}
+
+// requestNodeLocked is requestNodeFromClaim under the cell's lock, from the
+// re-asked changeover gate to the orders; a held REQUEST fires through it too
+// (heldAgain).
+func (e *Engine) requestNodeLocked(g *guardReads, node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, quantity int64, trigger string) (*NodeOrderResult, error) {
+	autoConfirm := false
+	if claim != nil {
+		autoConfirm = claim.AutoConfirm || e.cfg.AutoConfirm()
+	}
 	// A changeover can arm while this request waits for the cell: its start
 	// holds its lines' prime locks (lockCells). So the gate is asked again under
 	// the lock, the changeover row re-read (recheck), and the request refused
@@ -218,7 +244,7 @@ func (e *Engine) requestNodeFromClaim(g *guardReads, node *processes.Node, runti
 	// being requested; it is aimed at this claim's outbound, and Core sends a
 	// carrier of another part to its own claim's outbound (dispatch's
 	// by-contents choice).
-	atSpot, err := e.readSpotAtRequest(node, claim, cell.spot)
+	atSpot, err := e.readSpotAtRequest(node, claim, cell)
 	if err != nil {
 		return nil, err
 	}
@@ -273,10 +299,9 @@ func (e *Engine) openEpisodeForConsume(
 	node *processes.Node, runtime *processes.RuntimeState,
 	claim *processes.NodeClaim, plan *ConsumePlan, trigger string,
 ) orders.Origin {
-	remaining := 0
-	if runtime != nil {
-		remaining = runtime.RemainingUOPCached
-	}
+	// The claim's part on hand, the count the level sweep asks on
+	// (RuntimeState.ClaimPartOnHand): the episode is that part's.
+	remaining := runtime.ClaimPartOnHand(claim)
 	// Discretionary: an operator asked above the reorder point. It records that
 	// it happened and says nothing about whether the count or the operator was
 	// right.

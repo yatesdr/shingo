@@ -184,9 +184,14 @@ func (e *Engine) dropPileAndLogTick(node *processes.Node, seat processes.SeatAsR
 // the rule's charge in the same statement (strictWrite, its hold to 0); an
 // unbound seat's pile goes with SetSeatHold on the seat as read and, between
 // carts (ForgetDeparture), its departure mark too (CarrierNotSeen), so a cart
-// that binds later starts the seat afresh. Caller holds countMu.
-func (e *Engine) throwAway(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome) (bound bool, binAttributed int, written bool) {
+// that binds later starts the seat afresh. A cart rename names is recorded as
+// that part with its charge (chargeNaming). Caller holds countMu.
+func (e *Engine) throwAway(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome,
+	rename string) (bound bool, binAttributed int, written bool) {
 	write := strictWrite(seat, in, out)
+	if rename != "" {
+		write = e.chargeNaming(node.ID, rename, write)
+	}
 	if !out.OnCount {
 		// throwAwayPile writes the rule's drops and the thrown pile's beside it.
 		dropped := len(out.Drops) > 0 || out.ThrownAway != 0
@@ -417,6 +422,9 @@ func (e *Engine) carryFlipBucket(node, partner *processes.Node) {
 	c := splitFlipCarry(int(a.PendingUOPDelta), b.ActiveBinID != nil, b.RemainingUOPCached,
 		int(b.PendingUOPDelta), b.PendingUOPPayload, part, strictPackFor(bClaim), holdCap(bClaim))
 	seatA, seatB := processes.SeatAsReadOf(a), processes.SeatAsReadOf(b)
+	// An empty of another part on B that takes parts is recorded as B's part
+	// with them, as a stroke's is (chargeNaming).
+	named := c.charge > 0 && b.EmptyOfAnotherPart(bClaim)
 	carry := func(hold int, holdPart string) func(processes.DBTX) (bool, error) {
 		return func(ex processes.DBTX) (bool, error) {
 			if ok, err := processes.SetSeatHold(ex, 0, "", seatA); err != nil || !ok {
@@ -424,7 +432,13 @@ func (e *Engine) carryFlipBucket(node, partner *processes.Node) {
 			}
 			// The charge is decided above on B's count as read, which the statement
 			// pins; a cap of count + charge makes it charge exactly that.
-			if ok, err := processes.ChargeSeatUOPStrict(ex, c.charge, b.RemainingUOPCached+c.charge, hold, holdPart, seatB); err != nil || !ok {
+			charge := func(ex processes.DBTX) (bool, error) {
+				return processes.ChargeSeatUOPStrict(ex, c.charge, b.RemainingUOPCached+c.charge, hold, holdPart, seatB)
+			}
+			if named {
+				charge = e.chargeNaming(partner.ID, part, charge)
+			}
+			if ok, err := charge(ex); err != nil || !ok {
 				return ok, err
 			}
 			charged := c.charge

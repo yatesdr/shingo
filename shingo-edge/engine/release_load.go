@@ -881,6 +881,7 @@ func (e *Engine) loadChangeover(act *releaseAct, processID, onlyNodeID int64, di
 		return cl
 	}
 	cl.coID = changeover.ID
+	cl.snap.Cancelling = changeover.State == domain.ChangeoverCancelling
 	tasks, err := e.db.ListChangeoverNodeTasks(changeover.ID)
 	if err != nil {
 		cl.snap.ReadErr = err
@@ -1109,12 +1110,14 @@ func (e *Engine) loadMaterial(act *releaseAct, ml *materialLoad, need release.Ne
 }
 
 // loadWaitsOnCore is the core node name of process node nodeID when it is a
-// position of an open changeover still waiting on Core's act (changingTask's
-// task in NodeTaskWaiting), "" otherwise or when the node cannot be read (the
-// door's own reads say what is wrong with it).
+// position of an open changeover still waiting (changingTask's task in
+// NodeTaskWaiting) while a changeover act naming it is out (actOutAt), the
+// station's RELEASE window (StationService.waitsOnCore); "" otherwise or when
+// the node cannot be read (the door's own reads say what is wrong with it).
+// PIN: TestChangeoverStart_ARefusedActOffersTheStagedRobotsReleaseAgain
 func (e *Engine) loadWaitsOnCore(nodeID int64) string {
 	node, err := e.db.GetProcessNode(nodeID)
-	if err != nil || node == nil {
+	if err != nil || node == nil || !e.actOutAt(node.CoreNodeName) {
 		return ""
 	}
 	if task, _ := e.changingTask(node); task == nil || task.State != domain.NodeTaskWaiting {

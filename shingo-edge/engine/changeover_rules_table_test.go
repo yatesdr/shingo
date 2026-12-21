@@ -476,8 +476,10 @@ func (r rulesRow) rowSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeC
 			continue
 		}
 		// Its spare stands there: a full of its part on a consume line, an
-		// empty on a produce one, on the bin type its part rides.
-		spare := protocol.NodeBinsRow{Node: c.KeepStagedNode, Occupied: true, BinTypeCode: "TOTE"}
+		// empty on a produce one, on the bin type its part rides, named as
+		// Core names every bin it holds.
+		spare := protocol.NodeBinsRow{Node: c.KeepStagedNode, Occupied: true, BinTypeCode: "TOTE",
+			BinID: int64(900 + len(spots))}
 		if c.Role == protocol.ClaimRoleConsume {
 			spare.PayloadCode = c.PayloadCode
 		}

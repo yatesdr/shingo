@@ -50,6 +50,14 @@ func claimStroke(claim *processes.NodeClaim, rt *processes.RuntimeState, parts i
 	return in
 }
 
+// produceTickParts is a produce tick's parts at a seat of claim as rt read it
+// (tickParts): the part it fills a cart with (producedPayload), the claim's
+// counting settings, and whether the seat's cart is an empty of another part
+// (RuntimeState.EmptyOfAnotherPart), which a charge records as that part.
+func produceTickParts(claim *processes.NodeClaim, rt *processes.RuntimeState) tickParts {
+	return tickParts{part: producedPayload(claim), settings: claim.CountSettings(), renames: rt.EmptyOfAnotherPart(claim)}
+}
+
 // plcPartOf is what a walk's tick says of the PLC's part (tickScope.kind): a
 // fresh read of a part no one style makes (plc.TickHeld) is unplaced; one
 // other style's (plc.TickOffPlan) is another part (walkStroke narrows it at a

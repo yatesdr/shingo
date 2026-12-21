@@ -79,6 +79,41 @@ func (d *Dispatcher) BinHome(bin *bins.Bin, carrier *orders.Order) (*nodes.Node,
 	return d.homeWalk(bin, carrier)
 }
 
+// TakeHome is where a bin standing on a node goes when it is taken home with
+// no order cut short: BinHome, handed the bin's last order on record that set
+// it down where it stands (setDownBy). A spare a refill fetched goes back where
+// the refill lifted it (rule 3), so whatever supplied it is where it returns; a
+// bin no order on record set down there goes by what it is (rule 5). by is the
+// order handed, nil for none.
+// PIN: TestTakeHome_WhereEachBinOnAKeptSpotGoes (engine)
+func (d *Dispatcher) TakeHome(bin *bins.Bin) (dest *nodes.Node, why string, by *orders.Order, err error) {
+	if bin == nil || bin.NodeID == nil {
+		return nil, "", nil, errors.New("the bin stands on no node")
+	}
+	if by, err = d.setDownBy(bin); err != nil {
+		return nil, "", nil, fmt.Errorf("could not read the orders of %s: %v", bin.Label, err)
+	}
+	dest, why, err = d.BinHome(bin, by)
+	return dest, why, by, err
+}
+
+// setDownBy is the newest of the bin's last ten orders whose plan set it down
+// on the node it stands on (a drop step there for it); nil when none did.
+func (d *Dispatcher) setDownBy(bin *bins.Bin) (*orders.Order, error) {
+	ords, err := d.db.ListOrdersByBin(bin.ID, 10)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range ords {
+		for _, c := range o.Carts {
+			if c.BinID == bin.ID && c.DropStep != nil && domain.StepNode(o, *c.DropStep) == bin.NodeName {
+				return o, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
 // cartTrip is where carrier first lifted the bin (its lowest pick step's node),
 // where its plan sets it down last (its highest drop step's), and that drop as
 // the plan asked for it (the group a slot was chosen from). A plain order's

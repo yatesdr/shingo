@@ -246,6 +246,7 @@ func TestCensus_EdgeConstructorFunnel(t *testing.T) {
 		"CreateMoveOrderCarryingTo":            "createMoveOrder",
 		"CreateMoveOrderForBin":                "createMoveOrder",
 		"CreateMoveOrderForBinServing":         "createMoveOrder",
+		"CreateTakeHomeOrder":                  "createMoveOrder",
 		"CreateHoldMoveOrder":                  "createMoveOrder",
 		"CreateMoveOrderWithPayloadCodeForBin": "createMoveOrder",
 		"CreateComplexOrder":                   "createComplexOrder",
@@ -313,7 +314,7 @@ var edgeCreationSites = map[string]string{
 	"engine/operator_bin_ops.go:createUnloaderEmptyOut":  "CreateMoveOrderForBin",
 	"engine/operator_window_pullback.go:PullFromMarket":  "CreateMoveOrderWithPayloadCodeForBin",
 	// the keep-staged spot
-	"engine/keep_staged_spot.go:returnSpare": "CreateMoveOrderForBin",
+	"engine/keep_staged_spot.go:takeSpotBinHome": "CreateTakeHomeOrder",
 	// SEND BACK on a tote press: the cart by name to the outbound, and tops
 	// & bottoms in its place
 	"engine/operator_send_back.go:SendBack": "CreateMoveOrderForBinServing,CreateRetrieveOrder",

@@ -193,8 +193,8 @@ func TestLoaderLineside_CreditsByPayload(t *testing.T) {
 			t.Errorf("%s = %+v (ok=%v), want a consume row with %d", k, r, ok, n)
 		}
 	}
-	if r := rows["CELL-X/PART-A"]; r.Carrier != "TOTE-1" || r.Node != "WLN_X" || r.ProcessNodeID == 0 {
-		t.Errorf("CELL-X/PART-A = %+v, want carrier TOTE-1 at WLN_X with its process node", r)
+	if r := rows["CELL-X/PART-A"]; len(r.Carriers) != 1 || r.Carriers[0] != "TOTE-1" || r.Node != "WLN_X" || r.ProcessNodeID == 0 {
+		t.Errorf("CELL-X/PART-A = %+v, want carriers [TOTE-1] at WLN_X with its process node", r)
 	}
 }
 

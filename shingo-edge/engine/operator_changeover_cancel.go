@@ -5,6 +5,7 @@ package engine
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -13,6 +14,8 @@ import (
 
 	"shingo/protocol"
 	"shingoedge/domain"
+	"shingoedge/store"
+	storemsg "shingoedge/store/messaging"
 	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 )
@@ -24,16 +27,18 @@ func (e *Engine) CancelProcessChangeover(processID int64) error {
 	return e.CancelChangeover(processID, true)
 }
 
-// CancelChangeover is CANCEL (SHAPE section 7): Core's act on the
-// changeover's own orders (its episode's origin, OnlyOrigin) still the
-// process's at the nodes START named (changeoverAskOfOpen); another flow's
-// order there is left to run. Unconfirmed, it asks Core's look and returns
-// START's *ChangeoverConfirm when a robot would be sent home with a bin. Then
-// it queues the act alone and waits up to AskWait: the Edge's writes apply on
-// Core's answer, whenever it comes (applyChangeoverAct), so a refusal, or no
-// answer, leaves the changeover open and changed nothing. The Edge cancels no
-// order itself.
-// PIN: TestChangeoverCancel_ThroughCoresAct, TestChangeoverCancel_AppliesOnCoresAnswer
+// CancelChangeover is CANCEL: Core's act on the changeover's own orders (its
+// episode's origin, OnlyOrigin) at the nodes START named; another flow's order
+// is left to run. Unconfirmed, it returns START's *ChangeoverConfirm when Core's
+// look would send a robot home with a bin. Confirmed, it marks the changeover
+// cancelling with the act queued (markCancelling), tells the stations, and
+// decides at the changeover's one point (changeoverPoint), again after up to
+// AskWait for Core's answer unless that finished it: the cancel finishes once
+// none of its own orders works the cell. A changeover already cancelling asks
+// again only once its act is no longer out (cancelAskedAgain). Core's answer
+// applies nothing; its refusal reopens the changeover (cancelRefused).
+// PIN: TestChangeoverCancel_ThroughCoresAct, TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear
+// PIN: TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow
 func (e *Engine) CancelChangeover(processID int64, confirmed bool) error {
 	letGo, err := e.holdStartAsk(processID, "cancel")
 	if err != nil {
@@ -44,11 +49,14 @@ func (e *Engine) CancelChangeover(processID int64, confirmed bool) error {
 	if err != nil {
 		return err
 	}
+	if co.State == domain.ChangeoverCancelling {
+		if !e.actOut(func(p *pendingAsk) bool { return p.cancels == co.ID }) {
+			e.cancelAskedAgain(co.ID)
+		}
+		return ErrCancelAwaitsCore
+	}
 	if err := e.refuseWithoutCoresAct(cancelDoor); err != nil {
 		return err
-	}
-	if e.cancelOut(co.ID) {
-		return ErrCancelAwaitsCore
 	}
 	ask, err := e.changeoverAskOfOpen(co)
 	if err != nil {
@@ -64,33 +72,129 @@ func (e *Engine) CancelChangeover(processID int64, confirmed bool) error {
 			return c
 		}
 	}
-	act, err := e.openAsk(protocol.AskChangeoverAct, ask, nil, nil)
-	if err == nil {
-		e.logFn("changeover %d: CANCEL asks Core to act on its orders still coming to %s", co.ID,
-			strings.Join(ask.Nodes, ", "))
-		if _, err = e.db.EnqueueOutbox(act.data, protocol.SubjectEdgeAsk); err != nil {
-			act.forget()
-		}
-	}
+	act, err := e.markCancelling(co, ask)
 	if err != nil {
 		return fmt.Errorf("cannot cancel changeover — Core's act could not be queued (%w); try again", err)
 	}
+	e.Events.Emit(Event{Type: EventChangeoverChanged, Payload: ChangeoverChangedEvent{ProcessID: processID,
+		Action: "cancelling"}})
+	e.changeoverPoint(processID)
+	if now, err := e.db.GetProcessChangeoverByID(co.ID); err == nil && now.State == domain.ChangeoverCancelled {
+		act.leave()
+		return nil
+	}
 	a, waited := act.await(AskWait)
 	letGo()
+	e.changeoverPoint(processID)
 	return e.cancelOnAnswer(co, a, waited)
 }
 
-// ErrCancelAwaitsCore is a CANCEL whose act Core has not answered: sent, and
-// the changeover is cancelled on the Edge when the answer comes
-// (applyChangeoverAct). A second CANCEL meanwhile is answered with it too,
-// sending nothing. The station shows it as a notice, not a refusal.
-var ErrCancelAwaitsCore = errors.New("Cancel sent — Core has not answered yet; the changeover is cancelled when it does")
+// markCancelling is CANCEL's one write: the changeover marked cancelling and
+// its act queued in one transaction, under the cells START decides under, so
+// a plan, a held leg or a follow-on decided under them reads both or neither.
+// A changeover no longer active is errNotTheOpenChangeover, nothing written.
+func (e *Engine) markCancelling(co *processes.Changeover, ask protocol.ChangeoverAsk) (*outAsk, error) {
+	in, err := e.replanInputsOf(co)
+	if err != nil {
+		return nil, err
+	}
+	defer e.lockCells(in.lockedLines())()
+	act, err := e.openAsk(protocol.AskChangeoverAct, ask, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	err = e.db.InTx(func(tx *sql.Tx) error {
+		marked, err := store.MarkChangeoverCancellingIn(tx, co.ID)
+		if err != nil {
+			return err
+		}
+		if !marked {
+			return errNotTheOpenChangeover
+		}
+		_, err = store.EnqueueOutboxIn(tx, act.data, protocol.SubjectEdgeAsk)
+		return err
+	})
+	if err != nil {
+		act.forget()
+		return nil, err
+	}
+	storemsg.NotifyEnqueued()
+	e.logFn("changeover %d: CANCEL marks it cancelling and asks Core to act on its orders still coming to %s",
+		co.ID, strings.Join(ask.Nodes, ", "))
+	return act, nil
+}
 
-// cancelOnAnswer is CANCEL after its wait, the process let go: cancelled when
-// Core's answer was applied (applyChangeoverAct); otherwise no answer yet
-// (ErrCancelAwaitsCore), whose later answer cancels, or a refusal that changed
-// nothing, after which a START answer held while the act was out plans
-// (cancelRefused).
+// cancelAskedAgain is the act of a changeover still cancelling asked again:
+// at boot after its one point (restoreChangeoverState), and at a second
+// CANCEL once the first's act is no longer out. Its act still unsent on the
+// outbox is held in the ask book again (adoptAsk), so Core's refusal reopens
+// the changeover (cancelRefused); sent before, or past its expiry, it is asked
+// again as CANCEL asks it. Core's act takes no order it already ended or sent
+// home (dispatch's ChangeoverOrders).
+// PIN: TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow, TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear
+func (e *Engine) cancelAskedAgain(coID int64) {
+	co, err := e.db.GetProcessChangeoverByID(coID)
+	if err != nil || co == nil || co.State != domain.ChangeoverCancelling {
+		return
+	}
+	if e.adoptCancelOnOutbox(co.ID) {
+		log.Printf("changeover %d: being cancelled; its act, still unsent, is held for Core's answer", co.ID)
+		return
+	}
+	ask, err := e.changeoverAskOfOpen(co)
+	if err == nil {
+		ask.OnlyOrigin = true
+		var act *outAsk
+		if act, err = e.openAsk(protocol.AskChangeoverAct, ask, nil, nil); err == nil {
+			if _, err = e.db.EnqueueOutbox(act.data, protocol.SubjectEdgeAsk); err != nil {
+				act.forget()
+			} else {
+				act.leave()
+			}
+		}
+	}
+	if err != nil {
+		log.Printf("changeover %d: being cancelled; its act could not be asked again: %v", co.ID, err)
+		return
+	}
+	log.Printf("changeover %d: being cancelled; its act is asked again", co.ID)
+}
+
+// adoptCancelOnOutbox holds changeover coID's CANCEL act still unsent on the
+// outbox, and not past its expiry, in the ask book (adoptAsk), reporting
+// whether one was.
+func (e *Engine) adoptCancelOnOutbox(coID int64) bool {
+	msgs, err := e.db.ListUnsentOutboxByType([]string{protocol.SubjectEdgeAsk})
+	if err != nil {
+		return false
+	}
+	for _, m := range msgs {
+		var env protocol.Envelope
+		var data protocol.Data
+		var ask protocol.EdgeAsk
+		var body protocol.ChangeoverAsk
+		if json.Unmarshal(m.Payload, &env) != nil || json.Unmarshal(env.Payload, &data) != nil ||
+			json.Unmarshal(data.Body, &ask) != nil || ask.Kind != protocol.AskChangeoverAct ||
+			json.Unmarshal(ask.Body, &body) != nil || !body.OnlyOrigin || body.Changeover != coID {
+			continue
+		}
+		if e.adoptAsk(env.ID, ask.Kind, body, env.ExpiresAt) {
+			return true
+		}
+	}
+	return false
+}
+
+// ErrCancelAwaitsCore is a CANCEL not finished yet: the changeover is
+// cancelling, and is cancelled once none of its own robots works the cell
+// (finishCancelIfClear). A second CANCEL meanwhile is answered with it too,
+// sending nothing. The station shows it as a notice, not a refusal.
+var ErrCancelAwaitsCore = errors.New("Cancel sent — the changeover is cancelled once its robots in process are clear")
+
+// cancelOnAnswer is CANCEL after its wait, the process let go: nil once the
+// changeover is cancelled; Core's refusal, which put it back to active
+// (cancelRefused), in its words; otherwise the pending notice
+// (ErrCancelAwaitsCore), read off the row.
 func (e *Engine) cancelOnAnswer(co *processes.Changeover, a *protocol.EdgeAnswer, waited error) error {
 	now, err := e.db.GetProcessChangeoverByID(co.ID)
 	switch {
@@ -98,30 +202,27 @@ func (e *Engine) cancelOnAnswer(co *processes.Changeover, a *protocol.EdgeAnswer
 		return err
 	case now != nil && now.State == domain.ChangeoverCancelled:
 		return nil
-	case errors.Is(waited, ErrAskPending):
-		return ErrCancelAwaitsCore
-	case waited != nil:
-		return fmt.Errorf("cannot cancel changeover — %w; nothing was changed, try again", waited)
-	case !a.OK():
-		e.cancelRefused(co.ID)
+	case waited == nil && !a.OK():
 		return fmt.Errorf("cannot cancel changeover — Core refused it (%s); nothing was changed, try again",
 			a.Sentence)
-	case now != nil && !now.State.IsTerminal():
-		return errors.New("cannot cancel changeover — Core acted, but this station could not record the cancel " +
-			"(see its log); try again")
+	case now != nil && now.State == domain.ChangeoverCancelling:
+		return ErrCancelAwaitsCore
+	case waited != nil && !errors.Is(waited, ErrAskPending):
+		return fmt.Errorf("cannot cancel changeover — %w; nothing was changed, try again", waited)
 	}
 	return fmt.Errorf("cannot cancel changeover — %w", errNotTheOpenChangeover)
 }
 
-// cancelChangeoverWrites is CANCEL's writes, on Core's answer to its act
-// (applyCancelAnswer), under the door's mutex: a Cancel and a completion never
-// interleave (TestCancel_InsideTheDoorsFlipWaitsForTheDoor); the door's rank
-// (lockorder.Cutover) is outer to the spots' cell locks it takes. Core ended
-// the changeover's legs before it answered, their tasks left as they stood
-// (handleOrphanedTaskOrderCompleted, cancelOut); the tasks are cancelled, then
-// the slots, the row, the episode, the style and the spots' returns, which
-// Core's act never saw. A changeover no longer open is
-// errNotTheOpenChangeover, nothing written.
+// cancelChangeoverWrites is CANCEL's writes, once none of the cancelling
+// changeover's own orders works the cell (finishCancelIfClear), under the
+// door's mutex, so a Cancel and a completion never interleave
+// (TestCancel_InsideTheDoorsFlipWaitsForTheDoor); its rank (lockorder.Cutover)
+// is outer to the spots' cell locks it takes. Core ended the legs, their tasks
+// left as they stood (handleOrphanedTaskOrderCompleted); the tasks, slots,
+// row, episode and style are written here, and then the spots it changes are
+// the keeper's to decide (keepCancelledSpots). A changeover no longer
+// cancelling (cancelled, or reopened by cancelRefused under the same mutex) is
+// errNotTheOpenChangeover, unwritten.
 func (e *Engine) cancelChangeoverWrites(processID, coID int64) error {
 	e.cutoverMu.Lock()
 	unlockDoor := sync.OnceFunc(e.cutoverMu.Unlock)
@@ -130,16 +231,15 @@ func (e *Engine) cancelChangeoverWrites(processID, coID int64) error {
 	if err != nil {
 		return err
 	}
-	if changeover.ID != coID {
+	if changeover.ID != coID || changeover.State != domain.ChangeoverCancelling {
 		return fmt.Errorf("cannot cancel changeover — %w", errNotTheOpenChangeover)
 	}
 
-	// The keep-staged spots it changes, put back for the style that stays,
-	// decided with the styles reversed (cancelSpotReturns), under the spots'
-	// cell locks; on every return the cancel drops the keeper's marks on its
-	// spots (letGoDecided), so a pass turned away meanwhile is not run on a
-	// spot this decision covers: the keeper's next decision point asks.
-	origin := e.changeoverOrigin(changeover.ID)
+	// The keep-staged spots it changes, decided for the style that stays once
+	// it is back (keepCancelledSpots), under the spots' cell locks; on every
+	// return the cancel drops the keeper's marks on its spots (letGoDecided),
+	// so a pass turned away meanwhile is not run on a spot this decision
+	// covers: the keeper's next decision point asks.
 	spots := e.cancelledChangeoverSpots(changeover)
 	unlock := e.lockCells(spotLines(spots))
 	locked := true
@@ -187,13 +287,14 @@ func (e *Engine) cancelChangeoverWrites(processID, coID int64) error {
 	}
 	// A swapped node whose incoming cart landed points at the to-claim; the
 	// style stays, so the pointers go back to it (the flip's pointer verb).
+	// The cart stays too, ordered away by nothing here: its seat and tile name
+	// what it holds (StationNodeView.Part), and REQUEST swaps it.
 	if proc, err := e.db.GetProcess(processID); err == nil && proc != nil {
 		if err := e.pointProcessAtStyle(processID, proc.ActiveStyleID); err != nil {
 			log.Printf("changeover cancel: point process %d's nodes at its style: %v", processID, err)
 		}
 	}
-	returns, reads := e.cancelSpotReturns(spots, nodeTasks, origin.ID)
-	e.applyChangeoverSpots(returns, reads, origin)
+	e.keepCancelledSpots(spots)
 	release()
 	unlockDoor()
 	return nil

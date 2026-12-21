@@ -176,8 +176,8 @@ type EngineOrchestration interface {
 	StationCountables(processID int64) (map[int64]error, error)
 	// CancelChangeover is CANCEL; unconfirmed, it returns
 	// *engine.ChangeoverConfirm having written nothing when Core would send a
-	// robot home with a bin; engine.ErrCancelAwaitsCore when Core has not
-	// answered its act in the tap's wait.
+	// robot home with a bin; engine.ErrCancelAwaitsCore when the changeover is
+	// cancelling, its own robots still in process.
 	CancelChangeover(processID int64, confirmed bool) error
 	// ChangeoverGateStatus is a pure read of the cutover gate — safe to poll.
 	ChangeoverGateStatus(processID int64) (bool, []domain.Blocker, error)

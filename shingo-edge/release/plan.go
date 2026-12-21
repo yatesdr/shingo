@@ -439,19 +439,22 @@ type ChangeoverPlan struct {
 	Tasks   []TaskPlan
 }
 
-// PlanChangeover decides which tasks a changeover release covers. A task that
-// is `unchanged`, or not the clicked node, is out of scope. A sweep declines,
-// and names, a position the line pulls from (G5) or whose pull state cannot be
-// read; a click at the node leaves it to the trunk, which moves the line. Each
-// covered task's legs are then the act's (PlanAct). The count (Slot.Count)
-// rides the leg whose release lifts the cart on the task's node (Task.Lifts),
-// whichever pointer it is under. A produce release ships no count (its ingest
-// is the bin's count), so a produce task's evac keeps the count and its supply
-// none: there the count reaches only U1, and a supply's U1 would ask for the
+// PlanChangeover decides which tasks a changeover release covers; one being
+// cancelled releases nothing (ErrChangeoverCancelling). A task `unchanged`, or
+// not the clicked node, is out of scope. A sweep declines, and names, a
+// position the line pulls from (G5) or whose pull state cannot be read; a
+// click at the node leaves it to the trunk, which moves the line. Each covered
+// task's legs are then the act's (PlanAct). The count (Slot.Count) rides the
+// leg whose release lifts the cart on the task's node (Task.Lifts). A produce
+// release ships no count (its ingest is the bin's count), so a produce task's
+// evac keeps the count and its supply none: a supply's U1 would ask for the
 // order's part, on a sequential press's parked position the incoming style's.
 func PlanChangeover(c Changeover) ChangeoverPlan {
 	if c.ReadErr != nil {
 		return ChangeoverPlan{Refusal: c.ReadErr}
+	}
+	if c.Cancelling {
+		return ChangeoverPlan{Refusal: ErrChangeoverCancelling}
 	}
 	out := ChangeoverPlan{Tasks: make([]TaskPlan, 0, len(c.Tasks))}
 	for i, t := range c.Tasks {

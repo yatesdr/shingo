@@ -16,11 +16,12 @@ import (
 // across the whole plan, not per line node: two line nodes in two styles of one
 // process may name the same spot, and the spare one style leaves there may be
 // what the other wants, which the outgoing claim's view alone would send away.
-// At a spot it decides two things and refills nothing: whether the spare
-// standing there goes back (sendsBack), and whether each incoming leg takes it
-// (legDiffs, through requestClaim, the REQUEST's own door). The refill is the
-// keeper's, as at any other time: it reads the spot for the incoming claim from
-// START to cutover (keptFor) and orders behind the leg's lift, not ahead of it.
+// At a spot it decides two things and refills nothing: whether the bin standing
+// there is taken home (spotReturns, the keeper's decideSpot for the incoming
+// claim), and whether each incoming leg takes it (legDiffs, through
+// requestClaim, the REQUEST's own door). The refill is the keeper's, as at any
+// other time: it reads the spot for the incoming claim from START to cutover
+// (keptFor) and orders behind the leg's lift, not ahead of it.
 // PIN: TestKeepStagedChangeover_TwoLinesHandOneSpot, TestKeepStagedChangeover_PartChangeSendsTheSpareBack
 
 // spotChange is one spot through a changeover.
@@ -33,6 +34,9 @@ type spotChange struct {
 	// leaver is the outgoing claim that kept a spare there; nil when none did.
 	leaver     *processes.NodeClaim
 	leaverNode *processes.Node
+	// home is the take-home the keeper's decision makes of the spot's bin
+	// (spotReturns); the zero plan before it is decided, or for none.
+	home spotPlan
 }
 
 // changeoverSpots lists every keep-staged spot the outgoing or the incoming
@@ -74,22 +78,6 @@ func changeoverSpots(outgoing, incoming []processes.NodeClaim, nodes []processes
 	return out
 }
 
-// sendsBack is the changeover's decision for one spot, from Core's read with a
-// spare already leaving taken off it (readsLessLeaving): the bin standing there
-// goes back when no incoming claim keeps the spot, or it does not suit the
-// incoming claim (spareIsRight): by what it carries and whether the incoming
-// part may ride its carrier. The bin is judged by what it is, not by who left
-// it there or when: an empty one style left serves the other when both parts
-// ride its carrier, and at a cancel the empty standing is judged the same
-// whichever style it came from. Nothing is decided on an unknown read; a start
-// refuses one (unknownSpots).
-func (ch spotChange) sendsBack(read spotRead) bool {
-	if !read.known || !read.occupied {
-		return false
-	}
-	return ch.keeper == nil || !spareIsRight(ch.keeper, read)
-}
-
 // changes reports whether the changeover changes the spot: kept in one style
 // only, kept for another line, or kept for a line the changeover changes
 // (changing, changingNodeSet). A changeover's asks name such a spot to Core
@@ -102,23 +90,60 @@ func (ch spotChange) changes(changing []string) bool {
 	return slices.Contains(changing, ch.keeper.CoreNodeName)
 }
 
-// returnTo is where an unwanted spare goes: back to whatever supplied it, the
-// outgoing claim's inbound source, or the incoming claim's when no outgoing
-// claim kept the spot.
-func (ch spotChange) returnTo() (*processes.NodeClaim, *processes.Node) {
+// homeLine is the line a spot's take-home is attributed to: the outgoing
+// claim's, whose spare it was, or the incoming claim's when no outgoing claim
+// kept the spot.
+func (ch spotChange) homeLine() *processes.Node {
 	if ch.leaver != nil {
-		return ch.leaver, ch.leaverNode
+		return ch.leaverNode
 	}
-	return ch.keeper, ch.keeperNode
+	return ch.keeperNode
 }
 
-// spotReturns is the spots whose spare goes back, each decided once: the start
-// and the cancel count them and create them from this one list.
-func spotReturns(changes []spotChange, reads map[string]spotRead) []spotChange {
+// spotReturns is the spots whose bin is taken home, each decided once by the
+// keeper's decision (decideSpot) for the claim that keeps it from now (nil
+// when none does), from reads with a spare already leaving taken off them
+// (readsLessLeaving) and stops, a person's stop at a line that keeps or kept
+// the spot (spotStops). A bin is judged by what it is, not by who left it
+// there or when: an empty one style left serves the other when both parts
+// ride its carrier, and at a cancel the empty standing is judged the same
+// whichever style it came from. The start and the cancel count them and
+// create them from this one list.
+func spotReturns(changes []spotChange, reads map[string]spotRead, stops map[string]domain.KeeperHeld) []spotChange {
 	var out []spotChange
 	for _, ch := range changes {
-		if ch.sendsBack(reads[ch.spot]) {
+		f := spotFacts{read: reads[ch.spot], held: stops[ch.spot]}
+		if plan, _ := decideSpot(ch.spot, ch.keeper, f); plan.home != 0 {
+			ch.home = spotPlan{home: plan.home, homeCarries: plan.homeCarries}
 			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+// spotStops is a person's stop of keep-staged (domain.HoldPerson) at the lines
+// that keep or kept each spot, by spot: nothing moves on a spot a person
+// stopped (decideSpot). A line whose keeper row cannot be read reads stopped,
+// logged, so nothing moves on a spot whose stop is unknown. One statement per
+// line.
+func (e *Engine) spotStops(changes []spotChange) map[string]domain.KeeperHeld {
+	out := map[string]domain.KeeperHeld{}
+	now := e.reconcilerClock().Now()
+	for _, ch := range changes {
+		for _, n := range []*processes.Node{ch.keeperNode, ch.leaverNode} {
+			if n == nil || out[ch.spot].Hold == domain.HoldPerson {
+				continue
+			}
+			st, _, err := processes.KeepStagedState(e.db.DB, n.ID)
+			if err != nil {
+				e.logFn("keep-staged: spot %s: read %s's keeper row: %v — nothing moves there this time", ch.spot, n.Name, err)
+				out[ch.spot] = domain.KeeperHeld{Hold: domain.HoldPerson,
+					Sentence: "Keep-staged waits: its stop could not be read."}
+				continue
+			}
+			if held := domain.KeepStagedHeld(st, nil, now); held.Hold == domain.HoldPerson {
+				out[ch.spot] = held
+			}
 		}
 	}
 	return out
@@ -126,9 +151,9 @@ func spotReturns(changes []spotChange, reads map[string]spotRead) []spotChange {
 
 // readsLessLeaving takes a spare that already has a live return off its spot's
 // read (lessLeaving), from the live rows the decision point has read, leaving
-// out the orders ended, which take nothing off it: START's SEND BACK cancels,
-// or the returns cancelSpotReturns reads as ended by a CANCEL's act. A return
-// is a plain move off the spot to anywhere but a line that keeps or kept it.
+// out the orders ended, which take nothing off it: START's SEND BACK cancels.
+// A return is a plain move off the spot to anywhere but a line that keeps or
+// kept it.
 func readsLessLeaving(reads map[string]spotRead, live []domain.Order, changes []spotChange, ended map[int64]bool) map[string]spotRead {
 	out := make(map[string]spotRead, len(reads))
 	for spot, r := range reads {
@@ -194,7 +219,8 @@ func unknownSpots(changes []spotChange, reads map[string]spotRead) []string {
 
 // errUnknownSpots is the refusal a changeover's start and preview give when Core
 // did not say what stands on a keep-staged spot: the leg cannot be decided, as a
-// REQUEST's cannot (readSpotAtRequest fails closed), and the next press re-asks.
+// REQUEST's cannot on a spot the table cannot answer for (readSpotAtRequest),
+// and the next press re-asks.
 func errUnknownSpots(spots []string) error {
 	return fmt.Errorf("cannot start changeover — Core did not say what stands on keep-staged spot %s; press again",
 		strings.Join(spots, ", "))
@@ -314,15 +340,14 @@ func (e *Engine) readSpotsAnd(changes []spotChange, also []string) (map[string]s
 	return reads, extra
 }
 
-// applyChangeoverSpots sends back each spare the decision sent back
-// (spotReturns). The returns carry the changeover's origin and no task link (a
-// task-linked return would be read as the changeover's own material).
-func (e *Engine) applyChangeoverSpots(returns []spotChange, reads map[string]spotRead, origin ordermgr.Origin) {
+// applyChangeoverSpots makes each take-home the decision made (spotReturns),
+// through the keeper's one apply (applySpotPlan), for no claim: nothing is
+// refilled here. The take-homes carry the changeover's origin and no task
+// link (a task-linked one would be read as the changeover's own material).
+func (e *Engine) applyChangeoverSpots(returns []spotChange, origin ordermgr.Origin) {
 	for _, ch := range returns {
-		read := reads[ch.spot]
-		if c, n := ch.returnTo(); c != nil && n != nil {
-			e.returnSpare(n, ch.spot, c.InboundSource, read.payload, read.binID, origin)
-			e.logFn("keep-staged: changeover spot %s: the spare goes back to %s", ch.spot, c.InboundSource)
+		if n := ch.homeLine(); n != nil {
+			e.applySpotPlan(n, ch.spot, nil, ch.home, origin)
 		}
 	}
 }
@@ -348,132 +373,74 @@ func (e *Engine) cancelledChangeoverSpots(co *processes.Changeover) []spotChange
 	return out
 }
 
-// cancelSpotReturns is a changeover CANCEL's spot decision (spotReturns) on
-// the spots read now, with the styles reversed: a spare already leaving taken
-// off its read (readsLessLeaving), where a return is one Core's act ends when
-// it is the changeover's own, of origin (the act is OnlyOrigin), and not yet
-// with the fleet (protocol.ChangeoverStartActionFor); and no spot a leg of
-// tasks set a bin down on that its rest still lifts (legSetAsideOn, decision
-// 21): Core's act takes that bin with its order, and a return of the Edge's
-// would be a second decider of it. A spot it cannot read is decided nothing.
-// PIN: TestChangeoverCancel_ASpotALegSetABinDownOnIsCores, TestKeepStagedChangeover_ACancelLeavesTheKeepersUnsentReturnToRun
-func (e *Engine) cancelSpotReturns(spots []spotChange, tasks []processes.NodeTask, origin string) ([]spotChange, map[string]spotRead) {
-	reads, _ := e.readSpotsAnd(spots, nil)
-	if len(spots) == 0 {
-		return nil, reads
-	}
-	live, err := e.db.ListActiveOrders()
-	if err != nil {
-		e.logFn("keep-staged: changeover cancel: read the live orders: %v — no spot orders this time", err)
-		return nil, reads
-	}
-	ended := map[int64]bool{}
-	legs := map[int64]bool{}
-	for _, t := range tasks {
-		for _, id := range []*int64{t.NextMaterialOrderID, t.OldMaterialReleaseOrderID} {
-			if id != nil {
-				legs[*id] = true
-			}
-		}
-	}
-	setAside := map[string]bool{}
-	for i := range live {
-		o := &live[i]
-		if o.OriginID == origin && protocol.ChangeoverStartActionFor(o.Status) == protocol.ChangeoverStartCancel {
-			ended[o.ID] = true
-		}
-		if !legs[o.ID] {
-			continue
-		}
-		steps, err := e.storedStepsOf(o.ID)
-		if err != nil {
-			continue
-		}
-		for _, ch := range spots {
-			if legSetAsideOn(steps, o, ch.spot) {
-				setAside[ch.spot] = true
-				e.logFn("keep-staged: changeover cancel: spot %s: order %d set its bin down there — Core's act takes it",
-					ch.spot, o.ID)
-			}
-		}
-	}
-	reads = readsLessLeaving(reads, live, spots, ended)
-	var mine []spotChange
+// keepCancelledSpots is a CANCEL's spots as a decision point of the keeper,
+// run under their cells' locks once its writes put the staying style back:
+// the keeper's pass (keepSpotLocked) for each spot a line keeps now, and the
+// decision with no claim (keepUnkeptSpotLocked) for each spot no line keeps
+// any more, for the line that kept it. The cancel orders nothing of its own.
+// A spot a changeover act is out for is decided again at Core's answer
+// (keepSpotsAt, keepUnkeptAtAnswer).
+// PIN: TestChangeoverCancel_ASpotALegSetABinDownOnIsCores, TestKeepStagedChangeover_CancelPutsTheSpotBack
+// PIN: TestKeepStagedChangeover_ACancelTakesHomeASpotNoLineKeeps
+func (e *Engine) keepCancelledSpots(spots []spotChange) {
 	for _, ch := range spots {
-		if !setAside[ch.spot] {
-			mine = append(mine, ch)
+		switch {
+		case ch.keeper != nil && ch.keeperNode != nil:
+			node, claim := e.lineKeeping(ch.keeperNode.ID, ch.spot)
+			if claim == nil {
+				e.logFn("keep-staged: changeover cancel: spot %s: %s does not read as keeping it — its next pass decides",
+					ch.spot, ch.keeper.CoreNodeName)
+				continue
+			}
+			e.keptSpotLines.LoadOrStore(keptSpotLine{spot: ch.spot, nodeID: node.ID}, keptLine{})
+			e.keepSpotLocked(node, claim)
+		case ch.leaverNode != nil:
+			e.keepUnkeptSpotLocked(ch.leaverNode, ch.spot)
 		}
 	}
-	return spotReturns(mine, reads), reads
 }
 
-// legSetAsideOn reports whether leg o, whose steps are steps, may stand
-// between setting a bin down on spot and lifting it there again (a staging's
-// relay, relayPickup): with the fleet, the set-down not after the station wait
-// it stands at or heads to, and the lift not before the one it last left. The
-// Edge knows where a leg stands only by its waits (o.Status, o.StationWait): a
-// leg driving between two may be either side of a step there, and reads as
-// standing between, so Core takes the bin rather than two deciders.
-// PIN: TestLegSetAsideOn_WhereTheLegStands
-func legSetAsideOn(steps []protocol.ComplexOrderStep, o *domain.Order, spot string) bool {
-	if protocol.ChangeoverStartActionFor(o.Status) != protocol.ChangeoverStartBlock {
-		return false // nothing set down yet, or delivered, or ended
-	}
-	var waits []int
-	for i, s := range steps {
-		if s.Action == protocol.ActionWait && protocol.IsStationWaitKind(s.WaitKind) {
-			waits = append(waits, i)
+// unkeptSpots is the spots of changes no claim keeps from now.
+func unkeptSpots(changes []spotChange) []spotChange {
+	var out []spotChange
+	for _, ch := range changes {
+		if ch.keeper == nil && ch.leaverNode != nil {
+			out = append(out, ch)
 		}
 	}
-	at := func(k int) int {
-		if k < len(waits) {
-			return waits[k]
-		}
-		return len(steps)
+	return out
+}
+
+// keepUnkeptAtAnswer is Core's answer to a CANCEL's act as the decision point
+// of the spots its changeover changed that no line keeps any more, once its
+// writes ran (the changeover reads cancelled): those writes leave a spot an
+// act is out for to the answer, as the keeper does (actOutAt). Two reads and
+// the styles' claims, on the answer to a CANCEL alone.
+// PIN: TestKeepStagedChangeover_ACancelTakesHomeASpotNoLineKeeps
+func (e *Engine) keepUnkeptAtAnswer(coID int64) {
+	co, err := e.db.GetProcessChangeoverByID(coID)
+	if err != nil || co == nil || co.State != domain.ChangeoverCancelled {
+		return
 	}
-	lo, hi := 0, at(0)
-	if k := o.StationWait; k != nil {
-		lo, hi = at(*k)+1, at(*k+1) // past wait k, heading to the next
-		if o.Status == protocol.StatusStaged && o.WaitKind == protocol.WaitKindStation {
-			lo, hi = at(*k), at(*k)
-		}
+	spots := unkeptSpots(e.cancelledChangeoverSpots(co))
+	if len(spots) == 0 {
+		return
 	}
-	for i, s := range steps {
-		if s.Node != spot || s.Action != protocol.ActionDropoff || i >= hi {
-			continue
-		}
-		for j := i + 1; j < len(steps); j++ {
-			if steps[j].Node == spot && steps[j].Action == protocol.ActionPickup {
-				if j >= lo {
-					return true
-				}
-				break
-			}
-		}
+	defer e.lockCells(spotLines(spots))()
+	for _, ch := range spots {
+		e.keepUnkeptSpotLocked(ch.leaverNode, ch.spot)
 	}
-	return false
 }
 
 // spotsCleared is the save that clears a keep-staged flag, moves a spot or
-// drops a keep-staged claim: target zero for each spot it left. A spare left
-// standing there would hold the full shape's staging dropoff behind it, so it
-// goes back to the claim's inbound source by a plain move. It acts for the
-// running style alone (a style not running has no spare there), and not for a
-// spot the running style still keeps after the save (moved between cells in
-// one save, it is the new keeper's). It reads the bins table unattended (the
-// spots are on the watch list, ListClaimWatchPlaces): a table that may not be
-// decided from, a spot with no row, or one Core does not know leaves the spare
-// where it stands, logged; the board names a bin a person must move.
+// drops a keep-staged claim, as a decision point for each spot it left: the
+// decision with no claim (keepUnkeptSpotLocked), under the line's cell lock,
+// takes the bin standing there home where Core chooses. It acts for the
+// running style alone (a style not running has no spare there), and not for
+// a spot the running style still keeps after the save (moved between cells
+// in one save, it is the new keeper's).
 // PIN: TestKeepStagedSave_LeavingTheSpotSendsTheSpareBack, TestKeepStagedSave_LeavingTheSpotReadsTheTable
 func (e *Engine) spotsCleared(moved []processes.KeptSpot) {
-	if len(moved) == 0 {
-		return
-	}
-	type gone struct {
-		k    processes.KeptSpot
-		node *processes.Node
-	}
-	var left []gone
 	for _, k := range moved {
 		style, err := e.db.GetStyle(k.StyleID)
 		if err != nil || style == nil {
@@ -485,54 +452,21 @@ func (e *Engine) spotsCleared(moved []processes.KeptSpot) {
 		}
 		claims, err := e.db.ListStyleNodeClaims(k.StyleID)
 		if err != nil {
-			e.logFn("keep-staged: spot %s left by %s: read the running style: %v — spare left where it stands", k.Spot, k.Line, err)
+			e.logFn("keep-staged: spot %s left by %s: read the running style: %v — left as it is", k.Spot, k.Line, err)
 			continue
 		}
-		stillKept := false
-		for _, c := range claims {
-			if spotNode(&c) == k.Spot {
-				stillKept = true
-			}
-		}
-		if stillKept {
+		if slices.ContainsFunc(claims, func(c processes.NodeClaim) bool { return spotNode(&c) == k.Spot }) {
 			continue
 		}
 		nodes, err := e.db.ListProcessNodesByProcess(style.ProcessID)
 		node := findNodeByCoreName(nodes, k.Line)
 		if err != nil || node == nil {
-			e.logFn("keep-staged: spot %s left by %s: no process node for the line — spare left where it stands", k.Spot, k.Line)
+			e.logFn("keep-staged: spot %s left by %s: no process node for the line — left as it is", k.Spot, k.Line)
 			continue
 		}
-		left = append(left, gone{k, node})
-	}
-	if len(left) == 0 {
-		return
-	}
-	names := make([]string, 0, len(left))
-	for _, g := range left {
-		names = append(names, g.k.Spot)
-	}
-	rows, err := e.binsForDecision(names...)
-	if err != nil {
-		e.logFn("keep-staged: %d spot(s) left by a save: the bins table cannot answer (%s) — spares left where they stand",
-			len(names), binsWhy(err))
-		return
-	}
-	for _, g := range left {
-		row, ok := rows[g.k.Spot]
-		if !ok {
-			e.logFn("keep-staged: spot %s left by %s: the bins table holds no row for it — spare left where it stands",
-				g.k.Spot, g.k.Line)
-			continue
-		}
-		read := readOfBinsRow(row, nil) // target zero: whatever stands there goes, so nothing is judged
-		if !read.known || !read.occupied {
-			continue
-		}
-		mu := e.primeNodeLock(&processes.NodeClaim{CoreNodeName: g.k.Line})
+		mu := e.primeNodeLock(&processes.NodeClaim{CoreNodeName: k.Line})
 		mu.Lock()
-		e.returnSpare(g.node, g.k.Spot, g.k.Source, read.payload, read.binID, ordermgr.NoDemand())
+		e.keepUnkeptSpotLocked(node, k.Spot)
 		mu.Unlock()
-		e.logFn("keep-staged: spot %s no longer kept by %s: its spare goes back to %s", g.k.Spot, g.k.Line, g.k.Source)
 	}
 }

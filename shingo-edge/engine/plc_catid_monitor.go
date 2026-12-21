@@ -1065,11 +1065,11 @@ func (cm *catidMonitor) fireAutoCutover(in autoCutoverIntent) {
 			in.processName, in.changeoverID, moved, in.catid)
 		return
 	}
-	if errors.Is(err, errNotTheOpenChangeover) {
-		// Completed (or cancelled) by someone else since the decision: nothing
-		// was cut over here, so no notice and no retry.
-		cm.eng.logFn("plc-catid: process %s changeover %d: no longer open — nothing to cut over",
-			in.processName, in.changeoverID)
+	if errors.Is(err, errNotTheOpenChangeover) || errors.Is(err, errChangeoverCancelling) {
+		// Completed, cancelled or being cancelled by someone else since the
+		// decision: nothing was cut over here, so no notice and no retry.
+		cm.eng.logFn("plc-catid: process %s changeover %d: no longer open, or being cancelled (%v) — nothing to cut over",
+			in.processName, in.changeoverID, err)
 		return
 	}
 	if err != nil {

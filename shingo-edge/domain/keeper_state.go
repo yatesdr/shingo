@@ -130,8 +130,9 @@ func (h KeeperHeld) Restartable() bool {
 // AutoReorderHeld is the one decider of whether an armed position's automatic
 // ask is held at now, read by the demand sweep (after its auto_reorder gate)
 // and by the station view: the position's row, then the line's switch
-// (lineOff, nil when on), then the count. A claim that is not armed, or a
-// loader's, holds nothing: the sweep does not ask for it.
+// (lineOff, nil when on), then the count, the claim's part on hand
+// (RuntimeState.ClaimPartOnHand) as the sweep reads it. A claim that is not
+// armed, or a loader's, holds nothing: the sweep does not ask for it.
 // PIN: TestAutoReorderHeld
 func AutoReorderHeld(c *NodeClaim, lineOff *AutoReorderFlip, rt *RuntimeState, now time.Time) KeeperHeld {
 	if c == nil || rt == nil || !c.AutoReorder || c.IsLoaderNode() {
@@ -143,7 +144,7 @@ func AutoReorderHeld(c *NodeClaim, lineOff *AutoReorderFlip, rt *RuntimeState, n
 	if h := LineOffHeld(KeeperAutoReorder, lineOff); h.Holds() {
 		return h
 	}
-	return countHeld(c, rt.RemainingUOPCached)
+	return countHeld(c, rt.ClaimPartOnHand(c))
 }
 
 // KeepStagedHeld is whether the keep-staged keeper's ask at a position is held

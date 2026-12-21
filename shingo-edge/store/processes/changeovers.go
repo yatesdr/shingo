@@ -409,6 +409,58 @@ func UpdateChangeoverNodeTaskState(db *sql.DB, id int64, state domain.NodeTaskSt
 	return fmt.Errorf("node task %d is %s, not moved to %s: %w", id, was, state, ErrNodeTaskMove)
 }
 
+// MarkChangeoverCancellingIn marks the active changeover id cancelling inside
+// tx, CANCEL's mark beside its act: only from active, in the statement's own
+// condition. It reports whether this call marked it.
+// PIN: TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow
+func MarkChangeoverCancellingIn(tx *sql.Tx, id int64) (bool, error) {
+	return moveChangeoverState(tx, id, domain.ChangeoverActive, domain.ChangeoverCancelling)
+}
+
+// ReopenCancellingChangeover puts the changeover id back to active from
+// cancelling, Core's refusal of its CANCEL: only while it is cancelling, so a
+// cancel already finished stays cancelled. It reports whether it reopened it.
+// PIN: TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear
+func ReopenCancellingChangeover(db *sql.DB, id int64) (bool, error) {
+	return moveChangeoverState(db, id, domain.ChangeoverCancelling, domain.ChangeoverActive)
+}
+
+// moveChangeoverState writes to on changeover id only while it is from.
+func moveChangeoverState(ex interface {
+	Exec(string, ...any) (sql.Result, error)
+}, id int64, from, to domain.ChangeoverState) (bool, error) {
+	res, err := ex.Exec(`UPDATE process_changeovers SET state=?, updated_at=? WHERE id=? AND state=? AND completed_at IS NULL`,
+		to, clock.Now().UTC().Format(helpers.TimeLayout), id, from)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// ClaimWaitingNodeTask moves a waiting node task to swap_required for the one
+// caller that plans it: only while the task is waiting and its changeover is
+// active, in the statement's own condition (a move the transition table holds,
+// domain.NodeTaskState.CanMoveTo). It reports whether this call moved it;
+// false is a task another caller claimed, one no longer waiting, or a
+// changeover a CANCEL marked first.
+// PIN: TestClaimWaitingNodeTask_OnceAndOnlyWhileItsChangeoverIsActive
+func ClaimWaitingNodeTask(db *sql.DB, id int64) (bool, error) {
+	if !domain.NodeTaskWaiting.CanMoveTo(domain.NodeTaskSwapRequired) {
+		return false, fmt.Errorf("node task %d not claimed: %w", id, ErrNodeTaskMove)
+	}
+	res, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, updated_at=? WHERE id=? AND state=?
+		AND EXISTS (SELECT 1 FROM process_changeovers c
+			WHERE c.id = changeover_node_tasks.process_changeover_id AND c.state=?)`,
+		domain.NodeTaskSwapRequired, clock.Now().UTC().Format(helpers.TimeLayout), id, domain.NodeTaskWaiting,
+		domain.ChangeoverActive)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // PutBackReleasedNodeTask writes was on a node task still at released, for
 // orderID's release that Core did not take, in one statement. It undoes only
 // that release's mark: a task anything has moved on since, or one released by

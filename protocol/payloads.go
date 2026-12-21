@@ -216,8 +216,8 @@ type OrderRequest struct {
 	// OrderUUID is the order's id, a UUID v4 the edge generates; every later
 	// message about the order carries it.
 	OrderUUID string `json:"order_uuid"`
-	// OrderType is one of retrieve, retrieve_empty, move or complex. Intake
-	// refuses a type no planner serves (TermUnknownType).
+	// OrderType is one of retrieve, retrieve_empty, move, take_home or
+	// complex. Intake refuses a type no planner serves (TermUnknownType).
 	OrderType OrderType `json:"order_type"`
 	// PayloadCode is the registered payload Core sources material by.
 	PayloadCode string `json:"payload_code,omitempty"`
@@ -225,7 +225,8 @@ type OrderRequest struct {
 	PayloadDesc string `json:"payload_desc,omitempty"`
 	// Quantity is the number of items or units asked for.
 	Quantity int64 `json:"quantity"`
-	// DeliveryNode is where to deliver; required for a retrieve and a move.
+	// DeliveryNode is where to deliver; required for a retrieve and a move. A
+	// take_home names none: Core chooses where (OrderTypeTakeHome).
 	DeliveryNode string `json:"delivery_node,omitempty"`
 	// SourceNode is where to pick up. Required for a move. Optional for a
 	// retrieve or retrieve_empty, where it names a supermarket group to pull

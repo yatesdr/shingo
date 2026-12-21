@@ -173,8 +173,8 @@ func TestKeepStagedOneOwner_TheWrongSpareGoesBackAndTheLegNeverTakesIt(t *testin
 		t.Fatal("a leg picks up the wrong spare: the 08:31 shape")
 	}
 	refills, returns := liveSpot(t, fx, pinSpot)
-	if len(returns) != 1 || returns[0].DeliveryNode != "SRC-OLD" {
-		t.Fatalf("returns = %+v, want the empty back to SRC-OLD", returns)
+	if len(returns) != 1 || !takenHome(returns[0]) {
+		t.Fatalf("returns = %+v, want the empty taken home", returns)
 	}
 	// The return names the bin it is for on the wire (keep_staged_return_bin_test.go).
 	if len(refills) != 0 {
@@ -329,13 +329,15 @@ func TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint(t *testing.T) {
 func runTurnedAway(eng *Engine) { eng.drainKeeperMarks() }
 
 // A CHANGEOVER'S OWN DECISION IS ITS SPOTS' UNTIL THE KEEPER'S NEXT. A start
-// and a cancel hold their lines' cells for their whole body, and an order that
-// ends meanwhile ends on its own goroutine, so the keeper's pass at that end is
-// turned away. The passes on a spot their decision covers are theirs to drop:
-// run the moment they let go, such a pass orders a refill they leave to the
-// keeper's next decision point. A pass turned away on a spot they do not
-// decide is run once the cell is free, whoever held it: here a second
-// process's line on the same cell, whose order to the line the start cancels.
+// and a cancel hold their lines' cells while they decide, so the keeper's pass
+// at an order's end meanwhile is turned away. The passes on a spot their
+// decision covers are theirs to drop: the refill such a pass would order is
+// left to the keeper's next decision point, here Core's end of the refill the
+// start found queued, which comes once the start has planned its positions and
+// let go (it refills the spot for the entering part, once). A pass turned away
+// on a spot they do not decide is run once the cell is free, whoever held it:
+// here a second process's line on the same cell, whose order to the line the
+// start cancels.
 func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T) {
 	t.Parallel()
 
@@ -377,9 +379,10 @@ func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T
 			t.Fatalf("fixture: the second process's order to the line reads %+v (%v), want cancelled by the start", o, err)
 		}
 		runTurnedAway(fx.eng)
-		if refills, _ := liveSpot(t, fx, pinSpot); len(refills) != 0 {
-			t.Fatalf("refills = %+v once the start let go, want none: the start decides %s, and the pass it turned "+
-				"away there waits for the keeper's next", refills, pinSpot)
+		if refills, _ := liveSpot(t, fx, pinSpot); len(refills) != 1 || refills[0].PayloadCode != "PART-NEW" {
+			t.Fatalf("refills = %+v once the start let go, want the keeper's one for PART-NEW, made at Core's end of "+
+				"the refill the start found queued: the start decides %s, and its next pass is the keeper's",
+				refills, pinSpot)
 		}
 		if refills, _ := liveSpot(t, fx, "SPOT2"); len(refills) != 1 || refills[0].PayloadCode != "PART-X" {
 			t.Fatalf("refills to SPOT2 once the start let go = %+v, want the second line's one: the pass the start "+
@@ -391,14 +394,16 @@ func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T
 		}
 	})
 
-	// The F5 shape (TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying):
-	// the staying style's spare is leaving on a flown return at the cancel. The
-	// cancel orders nothing, and drops what it turned away on its spot; Core's
-	// word ending the legs, here by hand, is the keeper's next decision point.
+	// The F5 shape (TestKeepStagedChangeover_CancelWaitsForItsReturnAlreadyFlying):
+	// the staying style's spare leaves on a flown return at the cancel, which
+	// orders nothing and drops what it turned away on its spot; Core's word
+	// ending the legs, here by hand, leaves it waiting for its return, whose
+	// landing finishes it and is the keeper's next decision point.
 	t.Run("a cancel", func(t *testing.T) {
 		t.Parallel()
-		fx := seedLanding(t, protocol.ClaimRoleConsume, map[string]protocol.NodeBinInfo{
-			"L1": {Occupied: true, PayloadCode: "PART-OLD"}, "SPOT": {Occupied: true, PayloadCode: "PART-OLD"}})
+		rows := map[string]protocol.NodeBinInfo{
+			"L1": {Occupied: true, PayloadCode: "PART-OLD"}, "SPOT": {Occupied: true, PayloadCode: "PART-OLD"}}
+		fx := seedLanding(t, protocol.ClaimRoleConsume, rows)
 		coreFor(t, fx.eng).orders = pickNothing
 		startKSChangeover(t, fx)
 		_, returns := liveSpot(t, fx, "SPOT")
@@ -408,7 +413,9 @@ func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T
 		}
 		testutil.MustNoErr(t, fx.db.UpdateOrderStatus(returns[0].ID, string(protocol.StatusInTransit)), "the return flies")
 
-		testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+		if err := fx.eng.CancelProcessChangeover(fx.processID); !errors.Is(err, ErrCancelAwaitsCore) {
+			t.Fatalf("cancel with its legs and return live = %v, want ErrCancelAwaitsCore", err)
+		}
 		runTurnedAway(fx.eng)
 		if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 0 {
 			t.Fatalf("refills = %+v once the cancel let go, want none: the cancel decides the spot, and the passes "+
@@ -418,8 +425,14 @@ func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T
 			testutil.MustNoErr(t, fx.eng.orderMgr.HandleCancelledNotice(&protocol.OrderCancelled{OrderUUID: o.UUID,
 				Reason: "changeover: no robot has it yet", Code: protocol.TermNotNeeded}), "Core's word on a leg")
 		}
+		if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 0 {
+			t.Fatalf("refills at Core's word, the return still flying = %+v, want none", refills)
+		}
+		rows["SPOT"] = protocol.NodeBinInfo{}
+		fx.holdRows(t, rows)
+		land(t, fx, returns[0].ID)
 		if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 1 || refills[0].PayloadCode != "PART-OLD" {
-			t.Fatalf("refills at Core's word = %+v, want the keeper's one for PART-OLD", refills)
+			t.Fatalf("refills at the return's landing = %+v, want the keeper's one for PART-OLD", refills)
 		}
 		fx.eng.sweepCellLevels()
 		if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 1 {
@@ -582,8 +595,32 @@ func previewActionWords(a changeover.PreviewAction) string {
 // re-creating three orders on each of five cancels. Only the keeper refills.
 func TestArch_RefillSpotHasOneCaller(t *testing.T) {
 	t.Parallel()
+	sites := edgeCallSites(t, regexp.MustCompile(`\.refillSpot\(`))
+	if len(sites) != 1 || !strings.Contains(sites[0], "engine/keep_staged_spot.go") ||
+		!strings.Contains(sites[0], "e.refillSpot(node, c, plan.refills, origin)") {
+		t.Errorf("refillSpot is called from:\n  %s\nwant one call, the keeper's applySpotPlan", strings.Join(sites, "\n  "))
+	}
+}
+
+// ONE MOVER TAKES A SPOT'S BIN HOME: takeSpotBinHome, from the keeper's
+// applySpotPlan alone, so every take-home is one decideSpot made (the keeper's
+// passes, a changeover's START through applyChangeoverSpots, a CANCEL, a save
+// and a landing as its decision points). A second caller is a second decider
+// of a bin on a kept spot.
+func TestArch_TakeSpotBinHomeHasOneCaller(t *testing.T) {
+	t.Parallel()
+	sites := edgeCallSites(t, regexp.MustCompile(`\.takeSpotBinHome\(`))
+	if len(sites) != 1 || !strings.Contains(sites[0], "engine/keep_staged_spot.go") ||
+		!strings.Contains(sites[0], "e.takeSpotBinHome(node, spot, plan.homeCarries, plan.home, origin)") {
+		t.Errorf("takeSpotBinHome is called from:\n  %s\nwant one call, the keeper's applySpotPlan", strings.Join(sites, "\n  "))
+	}
+}
+
+// edgeCallSites is every line of the Edge's non-test Go source, comments
+// excepted, that call matches, as "path:line: text" under the module root.
+func edgeCallSites(t *testing.T, call *regexp.Regexp) []string {
+	t.Helper()
 	root := edgeRoot(t)
-	call := regexp.MustCompile(`\.refillSpot\(`)
 	var sites []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -611,10 +648,7 @@ func TestArch_RefillSpotHasOneCaller(t *testing.T) {
 		return nil
 	})
 	testutil.MustNoErr(t, err, "walk")
-	if len(sites) != 1 || !strings.Contains(sites[0], "engine/keep_staged_spot.go") ||
-		!strings.Contains(sites[0], "e.refillSpot(node, c, plan.refills, origin)") {
-		t.Errorf("refillSpot is called from:\n  %s\nwant one call, the keeper's applySpotPlan", strings.Join(sites, "\n  "))
-	}
+	return sites
 }
 
 // WHICH SHAPES ADVANCE THE CLAIM AT THE SWAP ORDER'S END. applyOrderBComplex

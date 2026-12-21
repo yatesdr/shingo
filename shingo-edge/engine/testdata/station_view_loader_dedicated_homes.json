@@ -171,7 +171,9 @@
       "cell": "CELL-3",
       "part": "PART-A",
       "role": "consume",
-      "carrier": "TOTE-1",
+      "carriers": [
+        "TOTE-1"
+      ],
       "have_uop": 12,
       "capacity_uop": 0,
       "incoming": false,

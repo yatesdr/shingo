@@ -555,7 +555,7 @@ func TestProduceRelease_EveryReaderReadsTheSeatAsEmpty(t *testing.T) {
 			hold, past := betweenBins(rt, fxPart, holdCap(claim), 1)
 			return fmt.Sprint(hold, past)
 		}},
-		{"recordedOtherPart", "false", func() string { return fmt.Sprint(recordedOtherPart(rt, claim)) }},
+		{"RecordsOtherPart", "false", func() string { return fmt.Sprint(rt.RecordsOtherPart(claim)) }},
 		{"binAtNode", `0 "" 0`, func() string {
 			bin, part, epoch := h.eng.binAtNode(rt, claim)
 			return fmt.Sprintf("%d %q %d", bin, part, epoch)
@@ -791,5 +791,42 @@ func TestFinalize_TheIngestIsAnchoredAtTheRowThatClosedTheSeat(t *testing.T) {
 	testutil.MustNoErr(t, rows.Err(), "the draws")
 	if len(below) != before || len(above) != after {
 		t.Errorf("draws at or below the ingest's row %v, above it %v: want %d and %d", below, above, before, after)
+	}
+}
+
+// TestProduceRelease_ABinTheStrokesFilledShipsAsTheClaimsPart: bin 77,
+// recorded as PART-OLD at 0, is filled to the level, asked for and released.
+// Every draw that filled it names PART-NEW, the part Core binds the bin to at
+// its first stroke (the first draw records the seat it read: PART-OLD), and
+// the release's ingest names PART-NEW, bin 77 and its count of 40.
+func TestProduceRelease_ABinTheStrokesFilledShipsAsTheClaimsPart(t *testing.T) {
+	t.Parallel()
+	e, db, f := otherPartsProduction(t, "PART-OLD", 0)
+	nodeID := f.node(t, "PROD")
+	charges := []int{1, 39}
+	for _, n := range charges {
+		e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: int64(n)})
+	}
+	draws := drawsAt(t, db, nodeID)
+	if len(draws) != len(charges) || draws[0].In.CartPart != "PART-OLD" {
+		t.Fatalf("draws %+v, want %d, the first reading the bin as PART-OLD", draws, len(charges))
+	}
+	for i, d := range draws {
+		if d.In.Part != "PART-NEW" || d.In.Role != protocol.ClaimRoleProduce || d.Out.Charge != charges[i] {
+			t.Errorf("draw %d: part %q, role %q, charge %d, want PART-NEW, produce, %d", i, d.In.Part, d.In.Role,
+				d.Out.Charge, charges[i])
+		}
+	}
+	e.sweepCellLevels()
+	live, err := db.ListActiveOrdersByProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "the position's orders")
+	if len(live) != 1 {
+		t.Fatalf("at the level the keeper made %d order(s), want 1", len(live))
+	}
+	markStaged(t, db, live[0].ID)
+	testutil.MustNoErr(t, e.ReleaseOrderWithLineside(live[0].ID, ReleaseDisposition{CalledBy: "Pat"}), "RELEASE")
+	ingests, _ := listIngests(t, db)
+	if len(ingests) != 1 || ingests[0].PayloadCode != "PART-NEW" || ingests[0].BinID != 77 || ingests[0].Quantity != 40 {
+		t.Errorf("the release shipped %+v, want one ingest of PART-NEW, bin 77, 40", ingests)
 	}
 }

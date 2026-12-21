@@ -341,7 +341,7 @@ function loaderTile(id, core, o) {
 // row builds one served row (view.serves) of a running consume claim, as the
 // served pass ships it.
 function row(cell, part, have, o) {
-    return Object.assign({ cell: cell, part: part, role: 'consume', carrier: '', have_uop: have,
+    return Object.assign({ cell: cell, part: part, role: 'consume', have_uop: have,
         capacity_uop: 100, incoming: false, node: 'WLN_' + cell, process_id: 2, process_node_id: 2,
         reorder_uop: 0, waiting: false }, o || {});
 }
@@ -820,7 +820,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 
     // A press waiting on another bin type: the note says change, the panel
     // lights it, every button still there.
-    setView(slots, { serves: [row('P1', 'PART-A', 40, { role: 'produce', carrier: 'TOTE-2', capacity_uop: 40, waiting: true })] });
+    setView(slots, { serves: [row('P1', 'PART-A', 40, { role: 'produce', carriers: ['TOTE-2'], rides: ['TOTE-2'], capacity_uop: 40, waiting: true })] });
     render();
     const red = pcCards()[0];
     eq([cardText(red), red.className], [['ULN_A2', 'NOW', 'TOTE-1 · empty', 'Change to TOTE-2'], 'os-pc-card os-pc-card--window os-pc-card--red'],
@@ -988,7 +988,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([posts().length, toastsAfter(seen)], [1, []], 'replaced: nothing more posted, nothing said');
     // CONFIRM posts confirmed; Core not answered in the tap's wait is the
     // door's notice (202 pending), neither done nor an error.
-    const PENDING = 'Cancel sent — Core has not answered yet; the changeover is cancelled when it does';
+    const PENDING = 'Cancel sent — the changeover is cancelled once its robots in process are clear';
     render();
     seen = toastsUp();
     scripted = [asks(), { status: 202, body: { status: 'pending', pending: true, notice: PENDING } }];
@@ -1172,7 +1172,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // The board has no changeover banner: a cell changing over to a part it has
     // none of is a red card where a tile
     // can fill it, and the top line names the cell either way.
-    const waiting = { serves: [row('CELL-C', 'PART-A', 0, { incoming: true, waiting: true, carrier: 'TOTE-1', node: 'WLN_C1' })] };
+    const waiting = { serves: [row('CELL-C', 'PART-A', 0, { incoming: true, waiting: true, carriers: ['TOTE-1'], rides: ['TOTE-1'], node: 'WLN_C1' })] };
     setView([loaderTile(1, 'SMN_C1', { parts: ['PART-A', 'PART-B'], bin: NONE })], waiting);
     render();
     eq(topLine()[1], '0 to load · CELL-C out', 'the cell changing over with none of the part is named in the top line');
@@ -1405,7 +1405,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         loaderTile(1, 'ULN_P1', { role: 'consume', parts: ['PART-A'], bin: FULL('PART-A'), uop: 12, operator: true }),
         loaderTile(2, 'ULN_P2', { role: 'consume', parts: ['PART-A'], bin: EMPTY, operator: true, orders: [leaving] }),
     ];
-    setView(windows, { serves: [row('PRESS-1', 'PART-A', 120, { role: 'produce', carrier: 'TOTE-1', node: 'PLN_1', capacity_uop: 400 })] });
+    setView(windows, { serves: [row('PRESS-1', 'PART-A', 120, { role: 'produce', carriers: ['TOTE-1'], rides: ['TOTE-1'], node: 'PLN_1', capacity_uop: 400 })] });
     render();
     const bar = () => grid.descendants().find(n => n.classList.contains('os-pc-cellbar'));
     const presses = () => grid.descendants().filter(n => n.classList.contains('os-pc-press'));

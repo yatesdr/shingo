@@ -581,17 +581,22 @@ robot waits under the incoming bin at the inbound source, which must then be one
 
 The node named by a claim's `keep_staged_node`: a spot with one spare kept standing for the line, which a REQUEST's
 swap draws from first (from the inbound source when no right spare stands there) and the keep-staged keeper refills
-from the inbound source by plain retrieves (`shingo-edge/engine/keep_staged_spot.go`). Naming one turns keep-staged
-on, in every swap mode; blank is off.
+from the inbound source by plain retrieves (`shingo-edge/engine/keep_staged_spot.go`). A bin standing on it that is
+not the spare is taken home where Core chooses (`protocol.OrderTypeTakeHome`, Core's `Dispatcher.TakeHome`), unless
+Core does not name the bin, did not take it, or a person stopped keep-staged there. Naming one turns keep-staged on,
+in every swap mode; blank is off.
 
 ### Changeover
 
 The workflow for switching a process from one style to another (`process_changeovers`). The changeover **row** has
-three states — `active`, `completed`, `cancelled` — and moves once, to one of the two terminal ones
-(`domain.ChangeoverState`). The sequencing is per **node task** (`domain.NodeTaskState`), not per changeover:
-`swap_required → staging_requested → staged → empty_requested → line_cleared → release_requested → released`, plus
-`unchanged`, `switched`, the dispositions `error` / `capacity_blocked` / `awaiting_material` / `abandoned` /
-`cancelled`, and `verified`, a terminal state nothing writes. Cutover is gated on all of them being terminal.
+four states — `active`, `cancelling`, `completed`, `cancelled` (`domain.ChangeoverState`). A CANCEL moves it from
+`active` to `cancelling`, which is still open; it ends `cancelled` once none of its own orders works the cell, or goes
+back to `active` if Core refuses the CANCEL. It ends once, in one of the two terminal states. The sequencing is per
+**node task** (`domain.NodeTaskState`), not per changeover:
+a planned task starts at `swap_required`, `staging_requested` or `empty_requested` (or `waiting`, while Core clears
+the robots in process) and moves through `line_cleared` and `released` to `switched`, plus `unchanged` and the
+dispositions `error` / `capacity_blocked` / `abandoned` / `cancelled`. Cutover is gated on every task being terminal
+for its situation (`NodeTaskState.IsTerminal`).
 
 ### Paired Position
 

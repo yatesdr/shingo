@@ -173,8 +173,8 @@ func TestFeedsPin_NodeListReplyApply(t *testing.T) {
 			if ls, err := db.ListCoreLoaders(); err != nil || len(ls) != 1 {
 				t.Errorf("cached loaders = %d (err %v), want 1", len(ls), err)
 			}
-			if bt := e.BinTypeForPayload("PART-A"); bt != "TOTE-1" {
-				t.Errorf("bin type for PART-A = %q, want TOTE-1", bt)
+			if c, held := e.partCarriers("PART-A"); !held || len(c) != 1 || c[0] != "TOTE-1" {
+				t.Errorf("carriers of PART-A = %v (held %v), want [TOTE-1] held", c, held)
 			}
 		})
 	}

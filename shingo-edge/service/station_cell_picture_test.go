@@ -24,7 +24,7 @@ func plantAStation(t *testing.T, fx scenefixtures.Plant) (*StationService, int64
 		t.Fatalf("the press station is not seeded: %v", seeded.Stations)
 	}
 	svc := NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	return svc, stationID, seeded
 }

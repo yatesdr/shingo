@@ -121,15 +121,20 @@ func TestKeeperHold_Rank(t *testing.T) {
 
 // TestAutoReorderHeld_Count is the arming check's boundaries: produce holds
 // below 0 and past two packs, consume past one pack, nothing with no pack, and
-// a hold on the row wins over the count.
+// a hold on the row wins over the count. The count is the claim's part on
+// hand: a seat's bin of another part counting past a pack, or a production
+// seat's bin holding another part's parts past two, holds nothing; an empty
+// carrier being filled past two packs still does.
 func TestAutoReorderHeld_Count(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	bin := int64(7)
 	for _, tc := range []struct {
 		name  string
 		role  protocol.ClaimRole
 		pack  int
 		count int
+		bin   string // what the seat's bound bin is known as; none bound when unset
 		row   KeeperHold
 		want  KeeperHold
 	}{
@@ -142,14 +147,123 @@ func TestAutoReorderHeld_Count(t *testing.T) {
 		{name: "consume past a pack", role: protocol.ClaimRoleConsume, pack: 40, count: 41, want: HoldCount},
 		{name: "no pack known", role: protocol.ClaimRoleProduce, count: 44640},
 		{name: "a hold on the row wins", role: protocol.ClaimRoleProduce, pack: 40, count: 81, row: HoldIdle, want: HoldIdle},
+		{name: "consume, another part's bin past a pack", role: protocol.ClaimRoleConsume, pack: 40, count: 41, bin: "PART-B"},
+		{name: "produce, another part's parts past two packs", role: protocol.ClaimRoleProduce, pack: 40, count: 81, bin: "PART-B"},
+		{name: "produce, an empty carrier filled past two packs", role: protocol.ClaimRoleProduce, pack: 40, count: 81,
+			bin: "empty", want: HoldCount},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c := &NodeClaim{Role: tc.role, SwapMode: protocol.SwapModeSingleRobot, AutoReorder: true, UOPCapacity: tc.pack}
+			c := &NodeClaim{Role: tc.role, SwapMode: protocol.SwapModeSingleRobot, AutoReorder: true, UOPCapacity: tc.pack,
+				PayloadCode: "PART-A"}
 			rt := &RuntimeState{RemainingUOPCached: tc.count, AutoReorder: KeeperState{Held: tc.row, At: now}}
+			if tc.bin != "" {
+				rt.ActiveBinID, rt.LinesidePayloadKnown = &bin, true
+				if tc.bin != "empty" {
+					rt.LinesidePayloadCode = LinesidePayloadCode(tc.bin)
+				}
+			}
 			if got := AutoReorderHeld(c, nil, rt, now); got.Hold != tc.want {
 				t.Fatalf("held by %q (%q), want %q", got.Hold, got.Sentence, tc.want)
 			}
 		})
+	}
+}
+
+// TestClaimPartOnHand: what auto-reorder reads as on hand at a seat. A consume
+// claim reads the seat's count, unless its bound carrier records a part the
+// claim does not take, known or assumed at its bind, a known-empty carrier
+// too: then none. A produce claim reads the seat's count, unless its carrier
+// holds another part's parts: then none; an empty carrier being filled is the
+// claim's. A seat with no carrier bound reads its count.
+func TestClaimPartOnHand(t *testing.T) {
+	t.Parallel()
+	bin := int64(7)
+	consume := &NodeClaim{Role: protocol.ClaimRoleConsume, PayloadCode: "PART-A",
+		AllowedPayloadCodes: []string{"PART-A", "PART-ALT"}}
+	produce := &NodeClaim{Role: protocol.ClaimRoleProduce, PayloadCode: "PART-A"}
+	seat := func(bound bool, part string, known bool, source CarrierSource) *RuntimeState {
+		rt := &RuntimeState{RemainingUOPCached: 40, LinesidePayloadCode: LinesidePayloadCode(part),
+			LinesidePayloadKnown: known, LinesideSource: string(source)}
+		if bound {
+			rt.ActiveBinID = &bin
+		}
+		return rt
+	}
+	for _, tc := range []struct {
+		name  string
+		claim *NodeClaim
+		rt    *RuntimeState
+		want  int
+	}{
+		{"the claim's part", consume, seat(true, "PART-A", true, ""), 40},
+		{"an allowed alternate", consume, seat(true, "PART-ALT", true, ""), 40},
+		{"a carrier that records no part", consume, seat(true, "PART-B", false, ""), 40},
+		{"no carrier bound", consume, seat(false, "PART-B", true, ""), 40},
+		{"another part, known", consume, seat(true, "PART-B", true, ""), 0},
+		{"another part, assumed at its bind", consume, seat(true, "PART-B", false, CarrierAssumed), 0},
+		{"a known-empty carrier", consume, seat(true, "", true, ""), 0},
+		{"produce, another part's parts, known", produce, seat(true, "PART-B", true, ""), 0},
+		{"produce, another part's parts, assumed at its bind", produce, seat(true, "PART-B", false, CarrierAssumed), 0},
+		{"produce, a known-empty carrier being filled", produce, seat(true, "", true, ""), 40},
+		{"produce, a carrier that records no part", produce, seat(true, "PART-B", false, ""), 40},
+		{"produce, the claim's part", produce, seat(true, "PART-A", true, ""), 40},
+		{"no seat", consume, nil, 0},
+	} {
+		if got := tc.rt.ClaimPartOnHand(tc.claim); got != tc.want {
+			t.Errorf("%s: %d on hand, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestHoldsAnotherPartsParts: a production seat's bin holds another part's
+// parts when the seat records it by name, known or assumed at its bind, as a
+// part the claim does not take, and it counts above 0. Not an empty carrier,
+// recorded as empty or as another part at 0; not a carrier of the claim's part
+// or an alternate, or one that records no part; not a seat with no bin.
+func TestHoldsAnotherPartsParts(t *testing.T) {
+	t.Parallel()
+	bin := int64(7)
+	claim := &NodeClaim{Role: protocol.ClaimRoleProduce, PayloadCode: "PART-A",
+		AllowedPayloadCodes: []string{"PART-A", "PART-ALT"}}
+	for _, tc := range []struct {
+		name   string
+		bound  bool
+		part   string
+		known  bool
+		source CarrierSource
+		count  int
+		want   bool
+	}{
+		{name: "another part's parts, known", bound: true, part: "PART-B", known: true, count: 10, want: true},
+		{name: "another part's parts, assumed at its bind", bound: true, part: "PART-B", source: CarrierAssumed, count: 10,
+			want: true},
+		{name: "another part's carrier, empty", bound: true, part: "PART-B", known: true},
+		{name: "another part's carrier, a count below 0", bound: true, part: "PART-B", known: true, count: -3},
+		{name: "a known-empty carrier, being filled", bound: true, part: "", known: true, count: 10},
+		{name: "the claim's part", bound: true, part: "PART-A", known: true, count: 10},
+		{name: "an allowed alternate", bound: true, part: "PART-ALT", known: true, count: 10},
+		{name: "a carrier that records no part", bound: true, part: "PART-B", count: 10},
+		{name: "no carrier bound", part: "PART-B", known: true, count: 10},
+	} {
+		rt := &RuntimeState{RemainingUOPCached: tc.count, LinesidePayloadCode: LinesidePayloadCode(tc.part),
+			LinesidePayloadKnown: tc.known, LinesideSource: string(tc.source)}
+		if tc.bound {
+			rt.ActiveBinID = &bin
+		}
+		if got := rt.HoldsAnotherPartsParts(claim); got != tc.want {
+			t.Errorf("%s: holds another part's parts %v, want %v", tc.name, got, tc.want)
+		}
+		// The two rules split a carrier recorded by name as another part at 0:
+		// one with parts holds that part's, an empty is the claim's at its
+		// first stroke.
+		wantEmpty := tc.bound && tc.part == "PART-B" && (tc.known || tc.source == CarrierAssumed) && tc.count <= 0
+		if got := rt.EmptyOfAnotherPart(claim); got != wantEmpty {
+			t.Errorf("%s: an empty of another part %v, want %v", tc.name, got, wantEmpty)
+		}
+	}
+	var none *RuntimeState
+	if none.HoldsAnotherPartsParts(claim) || none.EmptyOfAnotherPart(claim) {
+		t.Error("no seat: holds another part's parts or is an empty of one, want neither")
 	}
 }

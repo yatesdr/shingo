@@ -124,12 +124,14 @@ func TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDeliv
 	}
 }
 
-// TestSequentialChangeover_APartnerDeliveredWhileItsCancelIsOutMakesNoLeg —
-// the changeover's CANCEL has its act out, Core not yet answered, when the
-// partner's leg delivers: the pulling side's leg is not made (cancelOut), so
-// nothing new is ordered for a changeover Core's answer is about to cancel.
-// The answer then cancels it, the pulling side still with no leg.
-func TestSequentialChangeover_APartnerDeliveredWhileItsCancelIsOutMakesNoLeg(t *testing.T) {
+// TestSequentialChangeover_APartnerDeliveredWhileItsChangeoverIsCancellingMakesNoLeg
+// — the changeover is cancelling, Core not yet answered its act, when the
+// partner's leg delivers: the pulling side's leg is not made (its row reads
+// cancelling), so nothing new is ordered for a changeover being cancelled.
+// Core's answer applies nothing, the delivered leg still the changeover's own
+// at the cell; its confirm finishes the cancel, the pulling side still with no
+// leg.
+func TestSequentialChangeover_APartnerDeliveredWhileItsChangeoverIsCancellingMakesNoLeg(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng, processID, activeNodeID, parkedNodeID, co := seedSequentialScenarioRaw(t, db, false)
@@ -145,19 +147,62 @@ func TestSequentialChangeover_APartnerDeliveredWhileItsCancelIsOutMakesNoLeg(t *
 
 	driveTo(t, eng, *parked, parkedNodeID, orders.StatusDelivered)
 	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
-		t.Errorf("pulling side has leg %d after its partner delivered with the CANCEL's act out, want none", *next)
+		t.Errorf("pulling side has leg %d after its partner delivered while cancelling, want none", *next)
 	}
 	if got := ordersDroppingAt(t, db, "SEQ-A"); len(got) != 0 {
-		t.Errorf("orders bringing SEQ-A a carrier with the CANCEL's act out = %v, want none", got)
+		t.Errorf("orders bringing SEQ-A a carrier while cancelling = %v, want none", got)
 	}
 
 	core.holdActs(false)
 	core.answer(t, eng)
+	if now, err := db.GetProcessChangeoverByID(co.ID); err != nil || now.State != domain.ChangeoverCancelling {
+		t.Errorf("the changeover after Core's answer, its delivered leg not confirmed = %+v (%v), want cancelling",
+			now, err)
+	}
+	driveTo(t, eng, *parked, parkedNodeID, orders.StatusConfirmed)
+	o, err := db.GetOrder(*parked)
+	testutil.MustNoErr(t, err, "the partner's leg")
+	eng.Events.Emit(Event{Type: EventOrderCompleted, Payload: OrderCompletedEvent{OrderID: o.ID, OrderUUID: o.UUID,
+		OrderType: o.OrderType, ProcessNodeID: o.ProcessNodeID}})
 	if now, err := db.GetProcessChangeoverByID(co.ID); err != nil || now.State != domain.ChangeoverCancelled {
-		t.Errorf("the changeover after Core's answer = %+v (%v), want cancelled", now, err)
+		t.Errorf("the changeover after its delivered leg's confirm = %+v (%v), want cancelled", now, err)
+	}
+	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
+		t.Errorf("pulling side has leg %d after its partner's confirm while cancelling, want none", *next)
 	}
 	if got := ordersDroppingAt(t, db, "SEQ-A"); len(got) != 0 {
 		t.Errorf("orders bringing SEQ-A a carrier after the cancel = %v, want none", got)
+	}
+}
+
+// TestSequentialChangeover_APartnerDeliveredAfterARestartWithItsCancelOutMakesNoLeg
+// — the changeover is being cancelled, the partner's leg still working the
+// cell and Core not answering its act, and the Edge restarts before that leg
+// delivers: the pulling side's leg is not made, the cancel read off the
+// changeover's row.
+func TestSequentialChangeover_APartnerDeliveredAfterARestartWithItsCancelOutMakesNoLeg(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng, processID, activeNodeID, parkedNodeID, co := seedSequentialScenarioRaw(t, db, false)
+	parked, _ := seqTaskOf(t, db, co.ID, parkedNodeID)
+	if parked == nil {
+		t.Fatal("parked side at start has no leg")
+	}
+	coreFor(t, eng).holdActs(true)
+	if err := eng.CancelChangeover(processID, true); !errors.Is(err, ErrCancelAwaitsCore) {
+		t.Fatalf("CANCEL with Core's answer still to come = %v, want ErrCancelAwaitsCore", err)
+	}
+
+	restarted := testEngine(t, db)
+	restarted.wireEventHandlers()
+	coreFor(t, restarted).holdActs(true)
+	driveTo(t, restarted, *parked, parkedNodeID, orders.StatusDelivered)
+	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
+		t.Errorf("pulling side has leg %d after its partner delivered across a restart while cancelling, "+
+			"want none", *next)
+	}
+	if got := ordersDroppingAt(t, db, "SEQ-A"); len(got) != 0 {
+		t.Errorf("orders bringing SEQ-A a carrier across a restart while cancelling = %v, want none", got)
 	}
 }
 

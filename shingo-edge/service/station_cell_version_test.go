@@ -29,7 +29,7 @@ func versionFixture(t *testing.T) (*StationService, int64, testdb.SeededPlant) {
 		t.Fatalf("the press station is not seeded: %v", seeded.Stations)
 	}
 	svc := NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(scenefixtures.A()))
+	svc.SetPartCarriers(testdb.PartCarriersOf(scenefixtures.A()))
 	return svc, stationID, seeded
 }
 

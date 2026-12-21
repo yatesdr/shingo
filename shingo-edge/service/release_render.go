@@ -85,8 +85,8 @@ type ReleaseOfferRows struct {
 	// TaskChanges: the node's own task in that changeover changes it, so its
 	// tile draws a changeover RELEASE for each ready purpose but swap.
 	TaskChanges bool
-	// WaitsOnCore: the node's own task waits on Core's changeover act
-	// (domain.NodeTaskWaiting): from CONFIRM until Core answers, nothing at
+	// WaitsOnCore: the node's own task waits and a changeover act naming the
+	// node is out (StationService.waitsOnCore): until Core answers, nothing at
 	// the node is offered RELEASE (engine refuseWhileCoreActs).
 	WaitsOnCore bool
 	// Steps holds, by order ID, the steps of each leg stored before
@@ -354,7 +354,7 @@ func (s *StationService) NodeReleaseOffers(nodeID int64) ([]domain.ReleasePurpos
 		rows.Changeover = changeoverLegs(byNode)
 		t, ok := byNode[nodeID]
 		rows.TaskChanges = ok && t.Situation != string(domain.SituationUnchanged)
-		rows.WaitsOnCore = ok && t.State == domain.NodeTaskWaiting
+		rows.WaitsOnCore = ok && s.waitsOnCore(&t, node.CoreNodeName)
 	}
 	if rows.Claim, err = s.OfferClaimAt(node, runtime); err != nil {
 		return nil, nil, err

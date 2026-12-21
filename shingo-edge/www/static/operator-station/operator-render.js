@@ -7,7 +7,7 @@ import { isActive } from './order-status.js';
 import { ROLE_WORDS, clearRunning, CLEAR_RUNNING } from './operator-window-state.js';
 import { loaderOf, tileRole, takesBare, stageTwoOn, carriersOf, isDedicated, isUnloaderWindow, boardLayout, isBoard, staleSign } from './operator-board-model.js';
 import { clearChoices, choiceLabel, heightWords, isLit, clearHighlight } from './operator-board-model.js';
-import { windowWords, tileCount, ratioFor } from './operator-board-model.js';
+import { windowWords, tileCount, ratioFor, tilePart } from './operator-board-model.js';
 import { renderBoard, resetBoard } from './operator-board.js';
 import { mountFlowPanel, openFlowPanel, syncFlowPanel } from './operator-flow.js';
 import { ensureComposer } from './composer-boot.js';
@@ -1115,7 +1115,7 @@ function createNodeButton(entry) {
             }));
         }
         if (shown.parts) btn.appendChild(el('span', { className: 'os-node-parts', textContent: shown.parts }));
-        const payloadText = claim ? (claim.payload_code || 'Unassigned') : '';
+        const payloadText = claim ? (tilePart(entry) || 'Unassigned') : '';
         appendETAPills(btn, inboundOrders, entry.bin_state);
         btn.appendChild(el('span', { className: 'os-node-payload', textContent: payloadText }));
     }

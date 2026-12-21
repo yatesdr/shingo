@@ -683,8 +683,10 @@ AND not departed). They must never disagree:
 | `positionWorkedBy` (the vacant-line gate, `gateLineRows`) | the durable rows at the node |
 | `sweepNodeLevel` (auto-reorder) | the durable rows at the node |
 | Station card (`cellCardAction`) | the orders it lists, as `!o.departed` |
+| `clearTasks` (a changeover's waiting position, `planClearPositions`) | the process's live rows at the position's positions, the changeover's own left out |
+| `finishCancelIfClear` (a cancelling changeover) | the process's live rows of the changeover's own origin, at the positions it changes |
 
-The two row readers excuse a keep-staged refill (`isSpotRefill`): a plain order
+The row readers excuse a keep-staged refill (`isSpotRefill`): a plain order
 bound for the claim's inbound staging that never touches the line and never
 departs.
 

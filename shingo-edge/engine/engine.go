@@ -165,10 +165,6 @@ type Engine struct {
 	// startAsks is each process with a START deciding or acting: one START
 	// ask per process at a time (holdStartAsk).
 	startAsks sync.Map
-	// actsAnswered is each changeover whose START act Core answered and no one
-	// has applied yet: noted by applyChangeoverAct, or by planWaitingPositions
-	// while a CANCEL's act is out, and taken by one applier (claimActAnswer).
-	actsAnswered sync.Map
 	// cutoverPokes carries pokeCutover's process ids to the CATID monitor,
 	// which re-decides on its next tick. Made here, before any goroutine runs;
 	// a full buffer or no monitor drops the poke.
@@ -344,9 +340,11 @@ type Engine struct {
 	// sweep does not say again.
 	keepStagedNotes sync.Map
 	// keptSpotLines is every line the keep-staged keeper has run for since
-	// start, by spot (keptSpotLine -> struct{}): a change of the spot's row in
-	// the bins copy runs it again (keepSpotsOnBinsChange). Memory only; the
-	// first sweep runs every kept line.
+	// start, by spot (keptSpotLine -> keptLine): a change of the spot's row in
+	// the bins copy runs it again (keepSpotsOnBinsChange). Its value is a
+	// person's REQUEST held for the spot's read (answerLocked, fireHeldLocked).
+	// Memory only; the first sweep runs every kept line, and a held REQUEST is
+	// lost at a restart.
 	keptSpotLines sync.Map
 	// lineStops is what the idle rule remembers of each line between passes
 	// (process id -> lineStop): its last part and whether it was stopped, so
@@ -493,10 +491,12 @@ func New(c Config) *Engine {
 	e.stationService.SetLoaderResolver(stationLoaderResolver{e})
 	e.stationService.SetKeepStagedResolver(e.KeepStagedNote)
 	e.stationService.SetUnloaderAskResolver(e.UnloaderAskNote)
-	// A served row names its part's bin type, and an unloader tile its CLEAR
-	// panels' carriers, both from the payload-to-bin-type catalog Core
-	// delivers with every node-list sync.
-	e.stationService.SetBinTypeResolver(e.BinTypeForPayload)
+	// The RELEASE window: a waiting position while a changeover act naming it is out.
+	e.stationService.SetChangeoverActResolver(func(node string) bool { return e.actOutAt(node) })
+	// A served row names the carriers its part may ride, and an unloader tile
+	// its CLEAR panels' carriers, both from the payload-to-bin-type catalog
+	// Core delivers with every node-list sync.
+	e.stationService.SetPartCarriers(e.partCarriers)
 	e.stationService.SetCarrierCatalog(e.PayloadBinTypes)
 	e.stationService.SetBinTypeFamilies(e.BinTypeFamilies)
 	// The composer read draws the new-part door only where Core answers it.

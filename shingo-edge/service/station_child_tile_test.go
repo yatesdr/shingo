@@ -70,8 +70,8 @@ func positionScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, posit
 			t.Fatalf("insert participant %s: %v", p.name, err)
 		}
 	}
-	// Deliberately no changeover_station_tasks row: its absence must not
-	// blank the station's task map.
+	// No station-level task: a station's task map comes from its nodes' tasks
+	// alone.
 	return db, stationID, pressNodeID, positionNodeID, changeoverID
 }
 
@@ -142,8 +142,8 @@ func TestBuildView_StationlessPositionRendersAsChildTile(t *testing.T) {
 	}
 }
 
-// TestBuildView_TaskAttachesWithoutAStationTaskRow: a station with no
-// changeover_station_tasks row still gets its nodes' tasks.
+// TestBuildView_TaskAttachesWithoutAStationTaskRow: a station's view gets its
+// nodes' tasks with no station-level task (none is kept since Edge v78).
 func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 	db, stationID, pressNodeID, _, _ := positionScenario(t)
 	svc := NewStationService(db)

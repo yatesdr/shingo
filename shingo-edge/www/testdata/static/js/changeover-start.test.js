@@ -156,7 +156,7 @@ async function drive(answers, yes, beat) {
     const CANCEL_ASKS = { ok: false, status: 409, body: { error: 'confirm the cancel', confirm: '1 robot in process. It ' +
         'will be sent home with its bin.', orders: [ORDERS[0]] } };
     const PENDING = { ok: true, status: 202, body: { status: 'pending', pending: true,
-        notice: 'Cancel sent — Core has not answered yet; the changeover is cancelled when it does' } };
+        notice: 'Cancel sent — the changeover is cancelled once its robots in process are clear' } };
     const REFUSED = { ok: false, status: 400, body: { error: 'cannot cancel changeover — Core refused it (Core is ' +
         'busy); nothing was changed, try again' } };
     const cancelDrive = async (answers, yes) => {

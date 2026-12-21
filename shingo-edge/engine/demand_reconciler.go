@@ -72,8 +72,10 @@ func (e *Engine) reconcileDemand() {
 // path stops: a consume cell that has run out produces no ticks (the PLC stops
 // a machine with an empty input), and a press at capacity stops pressing. So
 // the level is walked here, beside the close pass, and the tick is an
-// accumulator. The ask is derived from the count (remaining_uop_cached, written
-// by the tick and the delivery handler), never from below_reorder_since, which
+// accumulator. The ask is derived from the claim's part on hand
+// (RuntimeState.ClaimPartOnHand, of remaining_uop_cached, which the tick and
+// the delivery handler write) and, at a production position, from whether its
+// bin holds another part's parts, never from below_reorder_since, which
 // records where the level was when something last looked. One pass over the
 // node table per period.
 
@@ -128,11 +130,11 @@ func (e *Engine) sweepProcessLevels(process *processes.Process) {
 		if runtime == nil {
 			continue
 		}
-		// THE KEEP-STAGED KEEPER, ahead of the level: a spot is kept whether or
-		// not the line auto-reorders, whether or not a swap is in flight, and
-		// through a changeover, for the claim the line is changing to (keptFor).
-		// The claim resolved above is the active style's, which would judge the
-		// incoming spare wrong, so the spot's claim is resolved on its own.
+		// THE KEEP-STAGED KEEPER, ahead of the level: a spot is kept with or
+		// without auto-reorder or a swap in flight, and through a changeover for
+		// the incoming claim (keptFor), resolved on its own: the active claim above
+		// would judge the incoming spare wrong. A REQUEST held for the spot's read
+		// fires in this pass, so the sweep's ask below meets its orders.
 		if kept := sweptSpotClaim(process, node, claim, claims); spotNode(kept) != "" {
 			e.keepSpot(node, kept, keeperSweep)
 		}
@@ -173,7 +175,10 @@ func nodeIDsOf(nodes []processes.Node) []int64 {
 // fails to inaction: a check that cannot see its input asks for nothing and
 // closes nothing, and the next pass re-decides. A parked A/B side is not
 // skipped: a side drained before the flip is asked for on the same terms as
-// any node, the reorder_point opt-out honoured and a bin inbound seen.
+// any node, the reorder_point opt-out honoured and a bin inbound seen. Another
+// part's bin breaches a consume level, and its parts a production one, except
+// at a position a changeover is changing, which its gate holds.
+// PIN: TestLevelSweep_APositionHoldingAnotherPartsBin, TestLevelSweep_AProductionPositionHoldingAnotherPartsParts, TestChangeoverCancel_APositionItChangesAsksNothing
 func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, lineOff *domain.AutoReorderFlip) {
 	if node == nil || runtime == nil || claim == nil {
 		return
@@ -185,7 +190,11 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 	if claim.IsLoaderNode() {
 		return
 	}
-	remaining := runtime.RemainingUOPCached
+	// The claim's part on hand (RuntimeState.ClaimPartOnHand): none where a
+	// consume seat records another part, so its level breaches and the ask
+	// below, REQUEST's own swap, lifts that bin; none where a production
+	// position's bin holds another part's parts, breached below.
+	remaining := runtime.ClaimPartOnHand(claim)
 
 	// The evaluators stamp and clear below_reorder_since, reached only from
 	// here, and run whatever auto_reorder says: the flag governs whether the
@@ -202,8 +211,12 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 		e.evaluateCellLevel(claim, remaining)
 		breached = remaining <= level
 	case protocol.ClaimRoleProduce:
-		e.evaluateProduceLevel(claim, remaining)
-		breached = remaining >= level
+		// A bin holding another part's parts is breached as a full one is: the
+		// process cannot fill it with its claim's part, so REQUEST's
+		// production swap below lifts it now.
+		other := runtime.HoldsAnotherPartsParts(claim)
+		e.evaluateProduceLevel(claim, remaining, other)
+		breached = remaining >= level || other
 	default:
 		return
 	}

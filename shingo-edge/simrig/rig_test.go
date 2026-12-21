@@ -191,6 +191,30 @@ func TestRig_NarrowsADeliveryOnItsDeliveryNode(t *testing.T) {
 	}
 }
 
+// TestRig_NarrowsAnAnswerOnItsAsk: an edge.answer rig with an ask acts on the
+// answers to that ask alone (the answer body's kind), and one with an ask on
+// another kind is refused at Arm, where it could never fire.
+func TestRig_NarrowsAnAnswerOnItsAsk(t *testing.T) {
+	tr := newTestRig()
+	h := &handled{}
+	in := tr.Wrap(h.next)
+	if _, err := tr.Arm(Spec{Action: ActionDrop, Kind: protocol.SubjectEdgeAnswer, Ask: protocol.AskChangeoverAct}); err != nil {
+		t.Fatal(err)
+	}
+	answer := func(id, ask string) *protocol.Envelope {
+		return dataWord(t, id, protocol.SubjectEdgeAnswer, protocol.EdgeAnswer{Kind: ask, Status: protocol.AnswerOK})
+	}
+	in(answer("look", protocol.AskChangeoverLook))
+	in(answer("act", protocol.AskChangeoverAct))
+	in(answer("act-again", protocol.AskChangeoverAct))
+	if got := h.got(); got != "look,act-again" {
+		t.Fatalf("handled %q; want only the first answer to %s dropped", got, protocol.AskChangeoverAct)
+	}
+	if _, err := tr.Arm(Spec{Action: ActionDrop, Kind: protocol.SubjectBinLanded, Ask: protocol.AskChangeoverAct}); err == nil {
+		t.Fatal("an ask on a transit.bin_landed rig was armed; want it refused")
+	}
+}
+
 // TestRig_DelayHandsTheWordOnLateAndInOrder: a delay rig asks the clock for
 // its delay, hands its word to the router only once the clock answers, and
 // the word behind it waits its turn.

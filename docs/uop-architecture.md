@@ -462,6 +462,16 @@ its order, and stops the partner; a stopped partner sets nothing aside, so the r
 another part's hold the rest is dropped (`flip_carry_overflow`)
 (`TestFlipCarry_PastOnePackThePileIsThrownAwayAndThePartnerStops`, `TestFlipCarry_AStoppedPartnerHoldsNothing`).
 
+**A produce stroke into an empty of another part records it as the claim's part.** A bound bin the seat records by
+name as a part the claim does not take, counting 0 or below (`RuntimeState.EmptyOfAnotherPart`), is filled with the
+claim's part: the charge that first puts parts into it, plain, strict, at a throw-away or a flip's carry, records it
+as that part, known, from the stroke (`lineside_source` `stroke`, `Engine.chargeNaming`), in the charge's write. Its
+count is then the claim's part's, so the keeper fills it to the level and the release ships it as that part, as Core
+already binds it at its first produce stroke (`uop.bindProduced`) and keeps that part at the ingest. A bin of another
+part with parts in it keeps its record: it is swapped away at once (`HoldsAnotherPartsParts`). A consume stroke never
+draws another part's bin (`TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClaimsPart`,
+`TestProduceStroke_ABinItDoesNotRenameKeepsItsRecord`, `TestConsumeStroke_AnotherPartsCartKeepsItsRecord`).
+
 ## Release dispositions
 
 The operator's release and its count, capture and finalize are one commit, `engine/release_commit.go`: the

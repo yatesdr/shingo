@@ -469,7 +469,6 @@ type StyleImpact struct {
 	PartsCounted    int `json:"parts_counted"`
 	ChangeoversTo   int `json:"changeovers_to"`
 	NodeTasks       int `json:"changeover_node_tasks"`
-	StationTasks    int `json:"changeover_station_tasks"`
 	Participants    int `json:"changeover_participants"`
 
 	// ChangeoversFrom is SET NULL, not CASCADE: those changeover rows survive a
@@ -513,8 +512,6 @@ func StyleDeleteImpact(db *sql.DB, styleID int64) (*StyleImpact, error) {
 		{&imp.ChangeoversTo, `SELECT count(*) FROM process_changeovers WHERE to_style_id = ?`},
 		{&imp.NodeTasks, `SELECT count(*) FROM changeover_node_tasks
 			WHERE process_changeover_id IN (SELECT id FROM process_changeovers WHERE to_style_id = ?)`},
-		{&imp.StationTasks, `SELECT count(*) FROM changeover_station_tasks
-			WHERE process_changeover_id IN (SELECT id FROM process_changeovers WHERE to_style_id = ?)`},
 		{&imp.Participants, `SELECT count(*) FROM changeover_participants
 			WHERE process_changeover_id IN (SELECT id FROM process_changeovers WHERE to_style_id = ?)`},
 		{&imp.ChangeoversFrom, `SELECT count(*) FROM process_changeovers WHERE from_style_id = ?`},
@@ -524,6 +521,6 @@ func StyleDeleteImpact(db *sql.DB, styleID int64) (*StyleImpact, error) {
 		}
 	}
 	imp.TotalDeleted = 1 + imp.Claims + imp.ReportingPoints + imp.Snapshots + imp.HourlyCounts +
-		imp.ChangeoversTo + imp.NodeTasks + imp.StationTasks + imp.Participants
+		imp.ChangeoversTo + imp.NodeTasks + imp.Participants
 	return imp, nil
 }

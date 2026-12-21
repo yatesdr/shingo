@@ -200,10 +200,11 @@ func TestCensus_DropoffCapacityGateSites(t *testing.T) {
 		"fulfillment/scanner.go:overflowsWhileParked":                 "a parked push's group's overflow: whether it has room before the reserve is asked (R.39); its answer moves as the gate's does",
 		"store/orders.go:CountInFlightOrdersByDeliveryNodeExcluding":  "the store wrapper",
 		"store/nodes/nodes.go:DropOccupancy":                          "the gate's one answer for a physical node: no bin on it and no order holding a claimed bin on its way",
-		"service/bin_service.go:refuseOccupied":                       "a person's doors (create, the hand move, recovery): the gate's answer, so a person cannot fill a drop a delivery is heading to",
+		"service/bin_service.go:refuseOccupied":                       "a person's doors (create, the hand move, recovery): the gate's answer, then refuseOrdersTo's wider set (ListSettingDownAt), so a person cannot fill a node a robot is on its way to set a bin down on",
 		"store/orders/orders.go:CountInFlightByDeliveryNode":          "the count",
 		"store/orders/orders.go:CountInFlightByDeliveryNodeExcluding": "the count, excluding the asker",
 		"store/orders/orders.go:ListInFlightByDeliveryNodes":          "the bins row's inbound orders: the same set as rows, read only (it gates nothing; its answer is the row's inbound and moves exactly when the gate's count does)",
+		"store/orders/orders.go:ListSettingDownAt":                    "a person's doors' orders on their way (refuseOccupied): the gate's set as rows, and every live holder whose steps still to run set a bin down on the node; it gates no robot",
 	}, "A new reader of the dropoff gate is a new site whose answer moves when holds move. "+
 		"Name it here, and say in the phase's PREDICTIONS.md whether its answer changes.")
 }

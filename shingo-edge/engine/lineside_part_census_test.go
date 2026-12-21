@@ -34,16 +34,19 @@ func TestCensus_NoLegIsAimedByTheLinesidePart(t *testing.T) {
 		"engine/handler_uop_adjustment.go:HandleUOPAdjustment": "a count adjustment: against the carrier's own part",
 		"engine/handler_uop_adjustment.go:recordDeclaredPart":  "a person's load or clear: records the part it names",
 		"engine/lineside_carrier_doorway.go:boundCarrier":      "the doorway's writer: what a bind records",
+		"engine/lineside_carrier_doorway.go:chargeNaming":      "the doorway's writer: what a stroke filling an empty of another part records",
 		"engine/operator_bin_ops.go:afterLoad":                 "a manual load: records the part loaded",
 		"engine/operator_bin_ops.go:seatManuallyLoadedBin":     "a manual load: records the part seated",
 		"engine/release_commit.go:commitMaterial":              "the Material page's move carries the carrier's own part; it is aimed at the claim's outbound",
 		"engine/swap_leg_role.go:nodeStateOf":                  "the changeover's done rule: a node already holding the incoming part",
 		"engine/wiring_completion.go:applyLoaderEmptyIn":       "a loader's empty in: records it",
-		"engine/wiring_counter_delta.go:recordedOtherPart":     "the tick: a carrier recorded as another part",
 		"service/station_serves.go:servedHave":                 "the board: what the station has",
 		"store/processes/processes.go:scanRuntime":             "the runtime row's scan",
 		"domain/process.go:PartRecorded":                       "the domain's accessor",
 		"domain/process.go:SeatPart":                           "the seat's part: the carrier a tick counts on, and the ratio it draws and reads at",
+		"domain/process.go:RecordsOtherPart":                   "a carrier recorded as another part: none of the claim's part on hand for auto-reorder, and the sim's bin-done",
+		"domain/process.go:HoldsAnotherPartsParts":             "a production bin holding another part's parts: auto-reorder asks for its position at once",
+		"domain/process.go:EmptyOfAnotherPart":                 "an empty production bin of another part: the stroke that fills it records it as the claim's part",
 	}
 	gone := []string{"residentEvacDest", "withResidentEvacDest", "aimEvacsAtResidentHome", "ClaimForLinesidePayload"}
 

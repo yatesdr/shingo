@@ -22,6 +22,7 @@ import (
 	coreharness "shingocore/testharness"
 
 	"shingoedge/domain"
+	edgemessaging "shingoedge/messaging"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
 	edgeharness "shingoedge/testharness"
@@ -152,20 +153,22 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	}
 	mustNil(t, edge.DB.SetProcessNodeRuntime(nodeID, &claimA, 30), "runtime claim")
 
-	// Core's tables as main builds them, less what this cell leaves out: every
-	// subject but the asks, the watch list and the heartbeat (its Edge also
-	// sends demand origins, never routed here), and every hook but the bins
-	// feed's (FeedHooks): the Edge's bins come on Core's own feed.
+	// Core's tables as main builds them, less what this cell leaves out (demand
+	// origins are never routed here), and every hook but the bins feed's
+	// (FeedHooks). The claims reach Core's mirror as at the plant: Core reads
+	// there the home of a bin taken off the spot (dispatch.Dispatcher.TakeHome).
 	coreSide := coreharness.NewCore(t, core.eng,
 		coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
 			protocol.TypeOrderReceipt, protocol.TypeOrderRelease, protocol.SubjectEdgeAsk,
-			protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),
+			protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat, protocol.SubjectPlantClaims),
 		coreharness.HooksOnly(coreharness.FeedHooks...))
 	bus := harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
 		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
 	)
 	harness.StartBinsFeed(t, bus, coreSide.Data, edge)
+	mustNil(t, edgemessaging.NewPlantClaimsPublisher(edge.DB, "edge.test", 0).PublishChanged(processID),
+		"publish plant claims")
 	settle := func() {
 		for i := 0; i < 20; i++ {
 			if bus.PumpAll() == 0 {
@@ -219,6 +222,10 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 		e, err := edge.DB.GetOrder(o.ID)
 		mustNil(t, err, "edge order")
 		return e.Status
+	}
+	inGroup := func(name string, group *corenodes.Node) bool {
+		n, err := coreDB.GetNodeByDotName(name)
+		return err == nil && (n.ID == group.ID || (n.ParentID != nil && *n.ParentID == group.ID))
 	}
 	holds := func(c *coreorders.Order) int64 {
 		if coreCart(c) == nil {
@@ -279,11 +286,14 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 		t.Fatalf("changeover made legs=%d refills=%d returns=%d, want 2, 0, 1",
 			len(co.legs), len(co.refills), len(co.returns))
 	}
+	// The return is a take-home: the Edge names the bin, Core the home, the
+	// market its part comes from (dispatch.Dispatcher.TakeHome).
 	ret := co.returns[0]
-	if c := coreOf(ret); holds(c) != spare.ID || c.VendorOrderID == "" || ret.DeliveryNode != kscMarket ||
-		ret.PayloadCode != kscPartA {
-		t.Fatalf("return: Core holds bin %d vendor %q, Edge to %q carrying %q; want the spare %d with the fleet, "+
-			"to %s carrying %s", holds(c), c.VendorOrderID, ret.DeliveryNode, ret.PayloadCode, spare.ID, kscMarket, kscPartA)
+	if c := coreOf(ret); holds(c) != spare.ID || c.VendorOrderID == "" || ret.DeliveryNode != "" ||
+		ret.PayloadCode != kscPartA || !inGroup(c.DeliveryNode, market) {
+		t.Fatalf("return: Core holds bin %d vendor %q to %q, Edge to %q carrying %q; want the spare %d with the "+
+			"fleet, to a slot of %s Core chose, carrying %s", holds(c), c.VendorOrderID, c.DeliveryNode,
+			ret.DeliveryNode, ret.PayloadCode, spare.ID, kscMarket, kscPartA)
 	}
 	for _, leg := range co.legs {
 		if c := coreOf(leg); c.VendorOrderID != "" || holds(c) == spare.ID {

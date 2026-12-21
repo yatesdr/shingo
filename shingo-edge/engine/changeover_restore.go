@@ -11,14 +11,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// restoreChangeoverState runs on engine startup after wireEventHandlers.
-// It reconciles changeover node task states against order statuses for any
-// active changeover that was in progress when Edge last shut down.
-//
-// Timing: StartupReconcile (order status sync with Core) runs asynchronously.
-// This function runs synchronously during startup and does a best-effort
-// catch-up for orders that already completed. Orders that haven't synced yet
-// will be caught later by the normal wiring when the async sync completes.
+// restoreChangeoverState runs at startup after wireEventHandlers: it
+// reconciles the open changeover's task states against its orders' statuses,
+// then decides it at its one point (changeoverPoint): a waiting position
+// nothing old works is planned, and a cancelling changeover nothing of its
+// own works is cancelled; one still cancelling has its act asked again
+// (cancelAskedAgain). StartupReconcile, Core's status sync, runs async: this
+// catches up the orders already ended, and the wiring catches the rest as the
+// sync lands.
+// PIN: TestChangeoverStart_AcrossARestartAPositionIsPlannedOnceClear
 func (e *Engine) restoreChangeoverState() {
 	processes, err := e.db.ListProcesses()
 	if err != nil {
@@ -59,12 +60,17 @@ func (e *Engine) restoreChangeoverState() {
 		// door's flip and its finalize. The monitor starts after this restore
 		// (Start: restoreChangeoverState, then startCatidMonitor), so nothing would
 		// poke it: call the door, gated. A red gate leaves the row open for the
-		// operator's CUTOVER.
-		if process.ActiveStyleID == nil || *process.ActiveStyleID != changeover.ToStyleID {
-			continue
-		}
-		if _, err := e.completeCutover(process.ID, changeover.ID, triggeredRestore, CutoverGated); err != nil {
+		// operator's CUTOVER, and its positions to the one point.
+		if process.ActiveStyleID != nil && *process.ActiveStyleID == changeover.ToStyleID {
+			_, err := e.completeCutover(process.ID, changeover.ID, triggeredRestore, CutoverGated)
+			if err == nil {
+				continue
+			}
 			log.Printf("changeover restore: process %d changeover %d flipped but not finalized: %v", process.ID, changeover.ID, err)
+		}
+		e.changeoverPointFor(changeover)
+		if changeover.State == domain.ChangeoverCancelling {
+			e.cancelAskedAgain(changeover.ID)
 		}
 	}
 }

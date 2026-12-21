@@ -40,7 +40,7 @@ var mainOnly = map[string]string{
 	"coreHandler.DebugLog =":                                 "no debug log",
 	"coreHandler.StaleEdgeThreshold =":                       "the stale-edge pass is not run (coreHandler.Start)",
 	"coreHandler.Start()":                                    "the stale-edge pass: a loop on a wall-clock ticker",
-	"defer coreHandler.Stop()":                               "coreHandler.Start's pair",
+	"defer func() { done := stopStage(\"core handler stop\"": "coreHandler.Start's pair",
 	"subjectRouter, err := buildSubjectRouter(":              "NewCore's takes the cell's routes (harnessOnly)",
 	"coreDataService.StartHeartbeatMaintenance()":            "a 24-hour loop with no stop of its own: a test would leak it",
 	"ingestor.DebugLog =":                                    "no debug log",

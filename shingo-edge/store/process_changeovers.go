@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 
 	"shingoedge/domain"
@@ -117,6 +118,25 @@ func (db *DB) GetChangeoverNodeTaskByEvacOrderID(orderID int64) (*processes.Node
 // the transition table (processes.UpdateChangeoverNodeTaskState).
 func (db *DB) UpdateChangeoverNodeTaskState(id int64, state domain.NodeTaskState) error {
 	return processes.UpdateChangeoverNodeTaskState(db.DB, id, state)
+}
+
+// MarkChangeoverCancellingIn marks the active changeover id cancelling inside
+// tx (processes.MarkChangeoverCancellingIn).
+func MarkChangeoverCancellingIn(tx *sql.Tx, id int64) (bool, error) {
+	return processes.MarkChangeoverCancellingIn(tx, id)
+}
+
+// ReopenCancellingChangeover puts a cancelling changeover back to active
+// (processes.ReopenCancellingChangeover).
+func (db *DB) ReopenCancellingChangeover(id int64) (bool, error) {
+	return processes.ReopenCancellingChangeover(db.DB, id)
+}
+
+// ClaimWaitingNodeTask moves a waiting node task to swap_required for the one
+// caller that plans it, while its changeover is active
+// (processes.ClaimWaitingNodeTask).
+func (db *DB) ClaimWaitingNodeTask(id int64) (bool, error) {
+	return processes.ClaimWaitingNodeTask(db.DB, id)
 }
 
 // PutBackReleasedNodeTask writes was on a node task still at released by

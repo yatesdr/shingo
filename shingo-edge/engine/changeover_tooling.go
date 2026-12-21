@@ -428,9 +428,9 @@ func changeoverTouchedNodes(t toolingChangeover, participants []domain.Participa
 // carryOutFirst gives the leg holding on a carryOut node the leaving style's
 // spare to take out first: in front of the pickup that lifts the leg's own
 // incoming carrier, it lifts the spare off the node (spotPickup of the claim
-// that kept it) and sets it down where START's return would have taken it
-// (spotChange.returnTo's inbound source), so the hold that follows lands on an
-// empty node. One leg per node (carried); a leg whose hold is elsewhere is left
+// that kept it) and sets it down at that claim's inbound source, a place the
+// leg names, not one Core chooses as for START's take-home, so the hold that
+// follows lands on an empty node. One leg per node (carried); a leg whose hold is elsewhere is left
 // as it is.
 func (t toolingChangeover) carryOutFirst(a *changeover.NodeAction, carried map[string]bool) {
 	stage := t.stageAt[a.CoreNodeName]

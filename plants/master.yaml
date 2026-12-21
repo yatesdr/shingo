@@ -911,7 +911,7 @@ zones:
       - {name: L2_Lane_X2, slots: [{name: SMN_L2_007, depth: 1}, {name: SMN_L2_008, depth: 2}]}
       # A THIRD X LANE, because L2-B claims PART-X at three cells. See the bins
       # block: two X carriers cannot cover a three-cell changeover, and the cell
-      # left out waits in awaiting_material forever.
+      # left out waits for material forever.
       - {name: L2_Lane_X3, slots: [{name: SMN_L2_016, depth: 1}, {name: SMN_L2_017, depth: 2}]}
       # A FOURTH X LANE, for the fourth PART-X carrier: one more than L2-B's three
       # cells, so a drained cell's swap has a full to fetch (the arithmetic above).

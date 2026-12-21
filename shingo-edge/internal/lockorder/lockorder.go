@@ -19,12 +19,12 @@
 //	NodeLocks      the release act's node-lock map      engine/release_act.go
 package lockorder
 
-// The ranks. Cutover is outer to Node and Prime: the door's delivered-order
-// pre-pass confirms orders on its own goroutine, and the completion cascade a
-// confirm runs takes a cell's lock (returnUnwantedLanding). Node and Prime are
-// keyed: a release act takes its nodes sorted by id and a keep-staged
-// changeover its cells sorted by name, so instances of each are held together
-// (Nests). Every lock ranked 100 or more should be a leaf, and a transaction
+// The ranks. Cutover is outer to Node and Prime: a changeover's START and its
+// CANCEL's writes take the cells' locks under the door's mutex
+// (confirmChangeover, cancelChangeoverWrites, through lockCells). Node and
+// Prime are keyed: a release act takes its nodes sorted by id and a
+// keep-staged changeover its cells sorted by name, so instances of each are
+// held together (Nests). Every lock ranked 100 or more should be a leaf, and a transaction
 // body should take no Go lock. The statement counters (QueryCount, the sim's
 // SimStatements) run inside the database driver, under whatever lock is held
 // across a query, so they rank above every other app lock; the protocol

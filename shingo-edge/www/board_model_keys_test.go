@@ -105,7 +105,7 @@ func boardFixture() domain.OperatorStationView {
 			ContainmentFlagged: true,
 			AskPending:         "A full of PART-A is asked of Core; no answer yet",
 		}},
-		Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-A", Role: "produce", Carrier: "TOTE-1",
+		Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-A", Role: "produce", Carriers: []string{"TOTE-1"}, Rides: []string{"TOTE-1"},
 			HaveUOP: &have, CapacityUOP: 10, Incoming: true, Node: "PLN_1", ProcessID: 2, ProcessNodeID: 3,
 			ReorderUOP: 5, Waiting: true}},
 		// The running banner's chips: the stage-2 board reads them (stageTwoBanner).

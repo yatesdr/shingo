@@ -107,9 +107,9 @@ export async function cancelChangeover(post, body, ask) {
 }
 
 // cancelOutcome is what a CANCEL's last answer says on every surface: kept
-// (the operator chose KEEP), done, pending (202: Core has not answered its
-// act, and the changeover is cancelled when it does) or refused, nothing
-// changed; say is the sentence to show.
+// (the operator chose KEEP), done, pending (202: the changeover is cancelling,
+// and is cancelled once its own robots in process are clear) or refused,
+// nothing changed; say is the sentence to show.
 export function cancelOutcome(out) {
     if (out.cancelled) return { kind: 'kept', say: '' };
     const body = out.body || {};

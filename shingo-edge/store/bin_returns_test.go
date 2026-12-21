@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"testing"
 
 	"shingo/protocol"
@@ -72,14 +73,49 @@ func TestUpsertBinReturn_OutOfOrderArrivalKeepsTheFinalState(t *testing.T) {
 
 	got, err := db.BinReturnsForOrders([]string{"edge-cancelled-1", "unknown"})
 	testutil.MustNoErr(t, err, "read")
-	r, ok := got["edge-cancelled-1"]
-	if !ok || r.State != protocol.BinReturnReturned || r.Destination != "SMN_001" || r.BinLabel != "BIN-7" {
-		t.Errorf("stored row = %+v, want returned to SMN_001", r)
+	rs := got["edge-cancelled-1"]
+	if len(rs) != 1 || rs[0].State != protocol.BinReturnReturned || rs[0].Destination != "SMN_001" || rs[0].BinLabel != "BIN-7" {
+		t.Errorf("stored rows = %+v, want one, returned to SMN_001", rs)
 	}
 	if _, ok := got["unknown"]; ok {
 		t.Error("an order with no notice came back with a row")
 	}
 	if _, err := db.UpsertBinReturn(BinReturn{OrderUUID: "x", State: "bogus"}); err == nil {
 		t.Error("an unknown state was accepted")
+	}
+}
+
+// TestUpsertBinReturn_EachBinOfAnOrderKeepsItsOwnState: the precedence rule
+// holds per bin. An order that left two bins keeps a notice for each, in
+// bin-label order: the second bin's returning is written beside the first
+// bin's returned, and a late returning for the first bin still does not
+// displace its returned.
+func TestUpsertBinReturn_EachBinOfAnOrderKeepsItsOwnState(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	put := func(label, state, dest string) bool {
+		t.Helper()
+		ok, err := db.UpsertBinReturn(BinReturn{OrderUUID: "edge-two-bins", BinLabel: label, State: state, Destination: dest})
+		testutil.MustNoErr(t, err, "upsert "+label+" "+state)
+		return ok
+	}
+	if !put("BIN-B", protocol.BinReturnReturned, "SMN_001") {
+		t.Fatal("BIN-B's returned was not written")
+	}
+	if !put("BIN-A", protocol.BinReturnReturning, "SMN_002") {
+		t.Error("BIN-A's returning was refused: another bin's returned outranked it")
+	}
+	if put("BIN-B", protocol.BinReturnReturning, "SMN_003") {
+		t.Error("a late returning overwrote BIN-B's returned")
+	}
+
+	got, err := db.BinReturnsForOrders([]string{"edge-two-bins"})
+	testutil.MustNoErr(t, err, "read")
+	var lines []string
+	for _, r := range got["edge-two-bins"] {
+		lines = append(lines, r.BinLabel+" "+r.State+" "+r.Destination)
+	}
+	if want := []string{"BIN-A returning SMN_002", "BIN-B returned SMN_001"}; !slices.Equal(lines, want) {
+		t.Errorf("the order's notices = %q, want %q", lines, want)
 	}
 }

@@ -237,8 +237,9 @@ func Delete(db *sql.DB, id int64) error {
 		{`UPDATE process_nodes SET deleted_at = COALESCE(deleted_at, datetime('now')), updated_at = datetime('now'),
 			operator_station_id = NULL
 			WHERE process_id=? AND (deleted_at IS NULL OR operator_station_id IS NOT NULL)`, id},
-		// The stations are tombstoned, not deleted: changeover history names
-		// them (changeover_station_tasks). Their code and loader are freed.
+		// The stations are tombstoned, not deleted (Edge v64, when changeover
+		// history named them; since Edge v78 none does). Their code and loader
+		// are freed.
 		{`UPDATE operator_stations SET deleted_at = datetime('now'), updated_at = datetime('now'), enabled = 0,
 			core_loader_key = '', code = code || '~deleted-' || id WHERE process_id=? AND deleted_at IS NULL`, id},
 		// Its routing set and its payload list are configuration of this

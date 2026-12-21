@@ -52,7 +52,7 @@
                                 {{end}}
                             {{else}}
                                 <span class="status-badge">{{.ActiveClaim.Role}}</span>
-                                {{.ActiveClaim.PayloadCode}}
+                                {{.Part}}{{if .BinPart}} (needs {{.ActiveClaim.PayloadCode}}){{end}}
                             {{end}}
                         {{else}}
                             <span class="text-muted">No claim</span>

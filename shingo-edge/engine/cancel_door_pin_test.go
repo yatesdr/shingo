@@ -12,6 +12,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -49,11 +50,13 @@ func newDoorPin(t *testing.T, db *store.DB, eng *Engine) *doorPin {
 
 // adoptDoorPin is newDoorPin for a fixture that already wired the engine's
 // handlers and then gave it the announcing order manager (withCascade): the
-// manager's hooks are set as wireEventHandlers sets them.
+// manager's staged, delivered and departed hooks are set as wireEventHandlers
+// sets them (not PlanRowOf or KeeperOf).
 func adoptDoorPin(t *testing.T, db *store.DB, eng *Engine) *doorPin {
 	t.Helper()
 	eng.orderMgr.OnStagedMessage = eng.onStagedMessage
 	eng.orderMgr.OnDeliveredMessage = eng.onDeliveredMessage
+	eng.orderMgr.OnDeparted = eng.onCoreDeparted
 	p := &doorPin{t: t, eng: eng, db: db, h: newEdgeHandlerFor(eng)}
 	eng.Events.Subscribe(func(evt Event) {
 		if c, ok := evt.Payload.(OrderCancelledByCoreEvent); ok {
@@ -459,11 +462,12 @@ func (p *doorPin) coreActs(id int64, why string, previous protocol.Status) {
 // TestCancelDoorPin_ChangeoverCancel: a changeover's CANCEL with its swap's
 // two legs live asks no cancel itself (CancelChangeover): it asks Core's act
 // naming the position, for its own origin's orders alone, and the legs keep
-// Core's status with no cancel asked or queued. Its own work: the task
-// cancelled, the position's slots cleared, the row cancelled, the style back,
-// no changeover open. Core's word, coded not_needed, ends each leg and is
-// toasted as Core's cancel, once for the swap. It inverts the CANCEL that
-// asked each leg's cancel itself.
+// Core's status with no cancel asked or queued, the changeover cancelling.
+// Core's word, coded not_needed, ends each leg and is toasted as Core's
+// cancel, once for the swap; the last end finishes the cancel's own work: the
+// task cancelled, the position's slots cleared, the row cancelled, the style
+// back, no changeover open. It inverts the CANCEL that asked each leg's
+// cancel itself.
 func TestCancelDoorPin_ChangeoverCancel(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -481,7 +485,9 @@ func TestCancelDoorPin_ChangeoverCancel(t *testing.T) {
 	asked := len(core.taken())
 	statusAt := map[int64]protocol.Status{supplyID: protocol.StatusInTransit, evacID: protocol.StatusStaged}
 
-	testutil.MustNoErr(t, eng.CancelProcessChangeover(processID), "CANCEL")
+	if err := eng.CancelProcessChangeover(processID); !errors.Is(err, ErrCancelAwaitsCore) {
+		t.Fatalf("CANCEL with its legs live = %v, want ErrCancelAwaitsCore", err)
+	}
 
 	for id, s := range statusAt {
 		if o := p.row(id); o.Status != s || o.CancelSent || o.CancelIntent != "" {
@@ -496,6 +502,20 @@ func TestCancelDoorPin_ChangeoverCancel(t *testing.T) {
 		t.Errorf("CANCEL asked Core %+v, want the act for changeover %d naming P3-NODE, for its own origin's "+
 			"orders alone", asks, co.ID)
 	}
+	if now, err := db.GetProcessChangeoverByID(co.ID); err != nil || now.State != domain.ChangeoverCancelling {
+		t.Errorf("with its legs live the changeover reads %+v (%v), want cancelling", now, err)
+	}
+
+	const why = "changeover of process P3-PROC: its robot is moving with a bin"
+	p.coreActs(supplyID, why, protocol.StatusInTransit)
+	p.coreActs(evacID, why, protocol.StatusStaged)
+	for _, id := range []int64{supplyID, evacID} {
+		if s := p.row(id).Status; s != orders.StatusCancelled {
+			t.Errorf("leg %d reads %s at the end, want cancelled", id, s)
+		}
+	}
+	expectLines(t, "the toasts", p.toasts, fmt.Sprintf("%d: %s", supplyID, why))
+
 	tasks, err := db.ListChangeoverNodeTasks(co.ID)
 	testutil.MustNoErr(t, err, "the tasks")
 	for _, tk := range tasks {
@@ -523,28 +543,17 @@ func TestCancelDoorPin_ChangeoverCancel(t *testing.T) {
 			t.Errorf("the position's slot still names leg %d", *slot)
 		}
 	}
-
-	const why = "changeover of process P3-PROC: its robot is moving with a bin"
-	p.coreActs(supplyID, why, protocol.StatusInTransit)
-	p.coreActs(evacID, why, protocol.StatusStaged)
-	for _, id := range []int64{supplyID, evacID} {
-		if s := p.row(id).Status; s != orders.StatusCancelled {
-			t.Errorf("leg %d reads %s at the end, want cancelled", id, s)
-		}
-	}
-	expectLines(t, "the toasts", p.toasts, fmt.Sprintf("%d: %s", supplyID, why))
 }
 
 // TestCancelDoorPin_KeepStagedSpotAsksNoCancel: a keep-staged line's
 // changeover CANCEL asks no cancel of the spot's orders: Core's act, naming
 // the spot, ends the return START made that no robot has taken, so the
 // staying style keeps its empty, and nothing is live there after Core's word.
-// With the return already flying it is left to land and the cancel orders
-// nothing (letGoDecided drops what it turned away); Core's word ending the
-// legs is the keeper's next decision point, which orders the staying part
-// behind the spare that is leaving, and its sweep orders no second. It
-// inverts the CANCEL that asked the return's cancel and left the keeper
-// waiting.
+// A return already flying is left to land and the cancel orders nothing
+// (letGoDecided drops what it turned away): the return is the changeover's
+// own, so the cancel waits for it, the keeper ordering nothing at the changing
+// spot meanwhile; its landing finishes the cancel and is the keeper's next
+// decision point, which orders the staying part, and its sweep no second.
 func TestCancelDoorPin_KeepStagedSpotAsksNoCancel(t *testing.T) {
 	t.Parallel()
 	const why = "changeover of process KSCO-PROC: no robot has it yet"
@@ -571,7 +580,9 @@ func TestCancelDoorPin_KeepStagedSpotAsksNoCancel(t *testing.T) {
 		p.drain()
 		asked := len(coreFor(t, fx.eng).taken())
 
-		testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "CANCEL")
+		if err := fx.eng.CancelProcessChangeover(fx.processID); !errors.Is(err, ErrCancelAwaitsCore) {
+			t.Fatalf("CANCEL with its legs and the return live = %v, want ErrCancelAwaitsCore", err)
+		}
 
 		if r := p.row(ret.ID); r.Status != ret.Status || r.CancelSent || r.CancelIntent != "" {
 			t.Errorf("the spot's return reads %s sent=%v intent=%q after the tap, want %s with no cancel",
@@ -597,14 +608,18 @@ func TestCancelDoorPin_KeepStagedSpotAsksNoCancel(t *testing.T) {
 		if refills, returns := liveSpot(t, fx, "SPOT"); len(refills) != 0 || len(returns) != 0 {
 			t.Errorf("after Core's word the spot has %d refills and %d returns live, want none", len(refills), len(returns))
 		}
+		if open, err := fx.db.GetActiveProcessChangeover(fx.processID); err == nil {
+			t.Errorf("after Core's word changeover %d reads %s, want cancelled", open.ID, open.State)
+		}
 		if !slices.Contains(p.toasts, fmt.Sprintf("%d: %s", ret.ID, why)) {
 			t.Errorf("the toasts %q do not carry Core's word on the return %d", p.toasts, ret.ID)
 		}
 	})
-	t.Run("the return flying is left, and the keeper refills at Core's word", func(t *testing.T) {
+	t.Run("the return flying is waited for, and the keeper refills once it lands", func(t *testing.T) {
 		t.Parallel()
-		fx := seedLanding(t, protocol.ClaimRoleConsume, map[string]protocol.NodeBinInfo{
-			"L1": {Occupied: true, PayloadCode: "PART-OLD"}, "SPOT": {Occupied: true, PayloadCode: "PART-OLD"}})
+		rows := map[string]protocol.NodeBinInfo{
+			"L1": {Occupied: true, PayloadCode: "PART-OLD"}, "SPOT": {Occupied: true, PayloadCode: "PART-OLD"}}
+		fx := seedLanding(t, protocol.ClaimRoleConsume, rows)
 		coreFor(t, fx.eng).orders = pickNothing
 		p := adoptDoorPin(t, fx.db, fx.eng)
 		startKSChangeover(t, fx)
@@ -624,7 +639,9 @@ func TestCancelDoorPin_KeepStagedSpotAsksNoCancel(t *testing.T) {
 		p.version(append([]int64{returns[0].ID}, legs...)...)
 		p.drain()
 
-		testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "CANCEL")
+		if err := fx.eng.CancelProcessChangeover(fx.processID); !errors.Is(err, ErrCancelAwaitsCore) {
+			t.Fatalf("CANCEL with its return flying = %v, want ErrCancelAwaitsCore", err)
+		}
 		runTurnedAway(fx.eng)
 		if refills, returns := liveSpot(t, fx, "SPOT"); len(returns) != 1 || len(refills) != 0 {
 			t.Errorf("after the CANCEL: %d returns and %d refills live, want the one flying and no refill: "+
@@ -633,10 +650,19 @@ func TestCancelDoorPin_KeepStagedSpotAsksNoCancel(t *testing.T) {
 		for _, id := range legs {
 			p.coreActs(id, why, protocol.StatusQueued)
 		}
+		if refills, returns := liveSpot(t, fx, "SPOT"); len(returns) != 1 || len(refills) != 0 {
+			t.Errorf("after Core's word, the return still flying: %d returns and %d refills live, want the one "+
+				"flying and no refill", len(returns), len(refills))
+		}
+		rows["SPOT"] = protocol.NodeBinInfo{}
+		fx.holdRows(t, rows)
+		ret := p.row(returns[0].ID)
+		p.h.HandleOrderUpdate(wire, &protocol.OrderUpdate{OrderUUID: ret.UUID, Status: string(protocol.StatusConfirmed),
+			Version: ret.CoreVersion + 1})
 		refills, returns := liveSpot(t, fx, "SPOT")
-		if len(returns) != 1 || len(refills) != 1 || refills[0].PayloadCode != "PART-OLD" {
-			t.Errorf("after Core's word: %d returns and refills %+v live, want the one flying and the keeper's "+
-				"refill of PART-OLD behind it", len(returns), refills)
+		if len(returns) != 0 || len(refills) != 1 || refills[0].PayloadCode != "PART-OLD" {
+			t.Errorf("after the return landed: %d returns and refills %+v live, want none and the keeper's refill "+
+				"of PART-OLD", len(returns), refills)
 		}
 		fx.eng.sweepCellLevels()
 		if refills, _ = liveSpot(t, fx, "SPOT"); len(refills) != 1 {

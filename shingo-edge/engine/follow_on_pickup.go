@@ -42,9 +42,9 @@ func (e *Engine) followOnOnPickup(order *domain.Order, location string) {
 	}
 	// At a changing position (changingTask) only the changeover's own legs,
 	// the pair its task links, whose plan counts their follow-ons, make one,
-	// and none while its CANCEL's act is out (cancelOut).
+	// and none while the changeover is cancelling (its row).
 	// PIN: TestRobot3_AChangingPositionGetsOnlyTheChangeoversFollowOn
-	if task, co := e.changingTask(node); task != nil && (!taskLinksLeg(task, order) || e.cancelOut(co.ID)) {
+	if task, co := e.changingTask(node); task != nil && (!taskLinksLeg(task, order) || co.State == domain.ChangeoverCancelling) {
 		e.logFn("follow-on: order %d lifted %s, but %s is changing in changeover %d — no carrier made",
 			order.ID, location, claim.CoreNodeName, task.ProcessChangeoverID)
 		return

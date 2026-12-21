@@ -69,6 +69,8 @@ SIM_RIG_EDGE=edge2 plan drop order.delivered order=o-1
 expect "drop on EDGE 2" "+ curl -X POST http://127.0.0.1:8082/api/sim/rig -d {\"action\":\"drop\",\"kind\":\"order.delivered\",\"order\":\"o-1\"}"
 plan delay transit.bin_picked_up 2s bin=7
 expect delay "+ curl -X POST $EDGE1/api/sim/rig -d {\"action\":\"delay\",\"kind\":\"transit.bin_picked_up\",\"delay\":\"2s\",\"bin\":7}"
+plan delay edge.answer 1h ask=changeover.act
+expect "delay of one ask's answers" "+ curl -X POST $EDGE1/api/sim/rig -d {\"action\":\"delay\",\"kind\":\"edge.answer\",\"delay\":\"1h\",\"ask\":\"changeover.act\"}"
 plan kill-before-handle transit.bin_landed node=PLN_9
 expect kill-before-handle "+ curl -X POST $EDGE1/api/sim/rig -d {\"action\":\"kill\",\"kind\":\"transit.bin_landed\",\"node\":\"PLN_9\"}"
 plan kill-mid-poll 7
@@ -79,7 +81,7 @@ plan disarm
 expect disarm "+ curl -X DELETE $EDGE1/api/sim/rig"
 
 plan drop transit.bin_landed shelf=3
-refused "drop with an unknown filter" "want node=, bin=, order= or count="
+refused "drop with an unknown filter" "want node=, bin=, order=, ask= or count="
 plan drop transit.bin_landed bin=seven
 refused "drop with a bin that is no number" "bin=seven: want a number"
 plan delay transit.bin_landed

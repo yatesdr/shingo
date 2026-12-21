@@ -310,7 +310,7 @@ func (e *Engine) previewSpots(plan *changeoverPlan) ([]ChangeoverNodeDiff, tooli
 	less := readsLessLeaving(reads, live, spots, nil)
 	// As START decides them (withSpots): the spare a tool change takes, and
 	// the leaving spare its leg carries out before its hold.
-	return legDiffs(plan.diffs, less), plan.tooling.withSpots(less, spotReturns(spots, less)), nil, nil
+	return legDiffs(plan.diffs, less), plan.tooling.withSpots(less, spotReturns(spots, less, e.spotStops(spots))), nil, nil
 }
 
 // activePullForDiffs is activePullSnapshot for a caller that holds a process id

@@ -331,7 +331,7 @@ func TestStampBins_Empties(t *testing.T) {
 		return &domain.OperatorStationView{
 			Nodes: []domain.StationNodeView{{Node: domain.Node{CoreNodeName: "U1"},
 				Loader: &domain.TileLoader{Role: "consume", Layout: "shared_window", OutboundDest: "GRP"}}},
-			Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-C", Role: "produce", Carrier: "KD-1"}},
+			Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-C", Role: "produce", Carriers: []string{"KD-1"}}},
 		}
 	}
 	v := view()
@@ -409,7 +409,7 @@ func TestStampBins_EmptiesWantsAndHeights(t *testing.T) {
 		return &domain.OperatorStationView{
 			Nodes: []domain.StationNodeView{{Node: domain.Node{CoreNodeName: "U1"},
 				Loader: &domain.TileLoader{Role: "consume", Layout: "shared_window", OutboundDest: "GRP"}}},
-			Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-C", Role: "produce", Carrier: "KD-1"}},
+			Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-C", Role: "produce", Carriers: []string{"KD-1"}}},
 		}
 	}
 	v := view()
@@ -438,6 +438,56 @@ func TestStampBins_EmptiesWantsAndHeights(t *testing.T) {
 	}
 	if v.Nodes[0].Assignment != nil {
 		t.Errorf("no line, yet an assignment %+v", v.Nodes[0].Assignment)
+	}
+}
+
+// TestStampBins_RidesAsksTheCarrierRule: a served row's rides are Core's
+// carrier rule (protocol.MayRide) asked, with the bins, of its part's carriers
+// and every bin type the board shows (its tiles' bins, its empties' rows): a
+// part listing two carriers rides both and no other; a part listing none rides
+// every type shown. Nothing rides before Core's catalog has arrived, or while
+// the bins are not read.
+func TestStampBins_RidesAsksTheCarrierRule(t *testing.T) {
+	db, _ := countingDB(t)
+	svc, _, _ := binsPlant(t, db)
+	held := false
+	catalog := map[string][]string{"PART-TWO": {"KD-1", "TOTE-1"}}
+	svc.SetPartCarriers(func(part string) ([]string, bool) { return catalog[part], held })
+	rows := map[string]protocol.NodeBinInfo{
+		"U1": {NodeName: "U1", Occupied: true, PayloadCode: "PART-TWO", UOPRemaining: 40, BinTypeCode: "RACK-1"},
+		"M1": {NodeName: "M1", Occupied: true, BinTypeCode: "TOTE-1"},
+	}
+	view := func() *domain.OperatorStationView {
+		return &domain.OperatorStationView{
+			Nodes: []domain.StationNodeView{{Node: domain.Node{CoreNodeName: "U1"},
+				Loader: &domain.TileLoader{Role: "consume", Layout: "shared_window", OutboundDest: "GRP"}}},
+			Serves: []domain.ServedRow{
+				{Cell: "PRESS-1", Part: "PART-TWO", Role: "produce", Carriers: []string{"KD-1", "TOTE-1"}},
+				{Cell: "PRESS-2", Part: "PART-NONE", Role: "produce"},
+			},
+		}
+	}
+	rides := func(v *domain.OperatorStationView) [2][]string {
+		return [2][]string{v.Serves[0].Rides, v.Serves[1].Rides}
+	}
+
+	v := view()
+	svc.StampBins(v, httpBins(rows), true, nil)
+	if got := rides(v); got[0] != nil || got[1] != nil {
+		t.Errorf("no catalog yet: rides = %v, want none", got)
+	}
+
+	held = true
+	v = view()
+	svc.StampBins(v, httpBins(rows), true, nil)
+	if got := rides(v); !slices.Equal(got[0], []string{"KD-1", "TOTE-1"}) || !slices.Equal(got[1], []string{"KD-1", "RACK-1", "TOTE-1"}) {
+		t.Errorf("rides = %v, want [KD-1 TOTE-1] for the part listing two and [KD-1 RACK-1 TOTE-1], every type shown, for the part listing none", got)
+	}
+
+	v = view()
+	svc.StampBins(v, nil, false, nil)
+	if got := rides(v); got[0] != nil || got[1] != nil {
+		t.Errorf("bins not read: rides = %v, want none", got)
 	}
 }
 

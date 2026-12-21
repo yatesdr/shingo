@@ -101,6 +101,8 @@ type stubEngine struct {
 	// requestProduceSwapErr, when set, is returned by RequestProduceSwap so a
 	// handler test can drive the armed-changeover exit path.
 	requestProduceSwapErr error
+	// requestNodeMaterialErr, when set, is returned by RequestNodeMaterial.
+	requestNodeMaterialErr error
 
 	// /status fields. The outbox counts deliberately go through the real db so
 	// a test can seed rows and exercise the actual queries; the Kafka ones are
@@ -206,7 +208,7 @@ func (s *stubEngine) EditProcessCounter(processID int64, edit domain.ProcessCoun
 }
 func (s *stubEngine) EnsureTagPublished(int64, string, string) {}
 func (s *stubEngine) RequestNodeMaterial(int64, int64) (*engine.NodeOrderResult, error) {
-	return nil, nil
+	return nil, s.requestNodeMaterialErr
 }
 func (s *stubEngine) RefuseSupply(int64, string, string) error             { return nil }
 func (s *stubEngine) UndoSupplyRefusal(int64, string) error                { return nil }

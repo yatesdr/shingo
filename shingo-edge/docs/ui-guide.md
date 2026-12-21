@@ -92,7 +92,6 @@ The work is **per node**, not per changeover. START orders every robot for every
 | `unchanged` | "No change needed" |
 | `error` | the reason START gave (the task's note), **Retry**, **Skip**. Retry is refused, saying why, while one of the node's orders is still live, and on a Sequential A/B side that waits for its partner |
 | `capacity_blocked` | the reason, "Waiting for downstream capacity", **Retry**, **Skip** |
-| `awaiting_material` | "Waiting for material at the line…". Core parked the supply order because the pool at the node is dry; it un-parks itself when material arrives |
 | `abandoned` | "Supply abandoned" |
 | `cancelled` | "Cancelled" |
 
@@ -102,7 +101,7 @@ The work is **per node**, not per changeover. START orders every robot for every
 
 Every completion goes through one door, `completeCutover`. A terminal-state event does not complete a changeover by itself: it pokes the CATID monitor, which cuts over through the same gate once the PLC reports the incoming part. The button is the operator's path to the same check, not a separate one.
 
-Each station card also carries a **Complete Station** button and its own badge, derived from its positions' tasks by the cutover gate's rule (`stationBadge`): how many of the station's positions are done, "1 of 2 positions done", a released or unchanged one counted, or "no positions". It never says "waiting", a task's state in the rows below it. Nothing stores it; the `changeover_station_tasks` table holds only rows from changeovers started before.
+Each station card also carries a **Complete Station** button and its own badge, derived from its positions' tasks by the cutover gate's rule (`stationBadge`): how many of the station's positions are done, "1 of 2 positions done", a released or unchanged one counted, or "no positions". It never says "waiting", a task's state in the rows below it. Nothing stores it.
 
 Cutover also flips the line's active style and clears the process's target style. **Cancel Changeover** — offered only while the row is `active` — clears the target style the same way, but leaves the active style where it was, and asks Core's act on the changeover's nodes as START does (`(*Engine).CancelChangeover`). A changeover to a different style is a new START after the cancel; it opens a fresh row, not a continuation of this one.
 

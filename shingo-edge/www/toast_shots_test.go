@@ -1606,6 +1606,27 @@ func TestChangeoverConfirmShots(t *testing.T) {
 		}
 	}
 
+	// ownLeg is a leg of l's open changeover's own (its episode's origin)
+	// staged at node with robot: a CANCEL is not finished while it is in
+	// process, so Core's refusal and the pending notice are what the glass
+	// shows.
+	ownLeg := func(l *coLine, node, robot string) {
+		t.Helper()
+		co, err := db.GetActiveProcessChangeover(l.proc)
+		testutil.MustNoErr(t, err, l.name+"'s changeover")
+		origin, err := db.GetChangeoverOriginID(co.ID)
+		testutil.MustNoErr(t, err, l.name+"'s episode")
+		seq++
+		uuid := fmt.Sprintf("5a1f0c2e-0000-4000-8000-%012d", 100+seq)
+		id := l.nodes[node]
+		oid, err := db.CreateOrder(uuid, orders.TypeComplex, &id, false, 1, node, "", "SYN-MARKET",
+			protocol.Height{}, true, "", origin, protocol.OriginClassAttached)
+		testutil.MustNoErr(t, err, node+"'s leg of the changeover's own")
+		sqlExec(node+"'s own leg staged", `UPDATE orders SET status = ?, core_version = 1, robot_id = ? WHERE id = ?`,
+			string(protocol.StatusStaged), robot, oid)
+		l.uuids[robot] = uuid
+	}
+
 	l1 := seedLine("SYN-L1", 1, coPos{"SYN-L1-01", "SYN-PA1", "SYN-PB1", 0, "AMR-11"},
 		coPos{"SYN-L1-02", "SYN-PA2", "SYN-PB2", 0, "AMR-12"})
 	l2 := seedLine("SYN-L2", 3, coPos{"SYN-L2-01", "SYN-PA1", "SYN-PB1", 0, "AMR-21"},
@@ -1615,7 +1636,6 @@ func TestChangeoverConfirmShots(t *testing.T) {
 		coPos{"SYN-L3-02", "SYN-PA2", "SYN-PB2", 0, "AMR-32"})
 	l4 := seedLine("SYN-L4", 1, coPos{"SYN-L4-01", "SYN-PA1", "SYN-PB1", 0, ""},
 		coPos{"SYN-L4-02", "SYN-PA2", "SYN-PB2", 0, ""}, coPos{"SYN-L4-03", "SYN-PA3", "SYN-PA3", 0, ""})
-	l5 := seedLine("SYN-L5", 1, coPos{"SYN-L5-01", "SYN-PA1", "SYN-PB1", 0, ""})
 	l6 := seedLine("SYN-L6", 1, coPos{"SYN-L6-01", "SYN-PA1", "SYN-PB1", 0, "AMR-61"})
 	const refusal = "the robot system did not take the cancel"
 	const waitWhy = "SYN-L6-01: style SYN-L6-B has no Outbound destination"
@@ -1727,6 +1747,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 				"a bin is sent home with it. Other robots keep their jobs.", "CANCEL CHANGEOVER", "KEEP CHANGEOVER"}},
 		{file: "co-station-cancel-confirm-1280.png", line: l1, shot: "cancel-confirm",
 			before: func() {
+				ownLeg(l1, "SYN-L1-01", "AMR-13")
 				play(l1.name, func(p *coPlay) {
 					p.cancelLook = []protocol.ChangeoverOrder{home(l1, "AMR-13", "SYN-L1-01", protocol.ChangeoverRedirect)}
 				})
@@ -1739,7 +1760,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			never:  []string{"press CANCEL"}},
 		{file: "co-station-cancel-pending-1280.png", line: l1, shot: "cancel-sent",
 			before: func() { play(l1.name, func(p *coPlay) { p.cancelAct = "" }) },
-			want:   []string{"Cancel sent — Core has not answered yet; the changeover is cancelled when it does"},
+			want:   []string{"Cancel sent — the changeover is cancelled once its robots in process are clear"},
 			never:  []string{"CANCEL sent"}},
 
 		{file: "co-page-start-confirm-1440.png", line: l2, desk: true, shot: "desk-start",
@@ -1754,12 +1775,13 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			want: []string{"Changeover started", "Robot AMR-21 at SYN-L2-01: awaiting fleet",
 				"Robot AMR-22 at SYN-L2-02: awaiting fleet (faulted: get the team lead)"}},
 		{file: "co-page-waiting-1440.png", line: l2, desk: true, shot: "board",
-			want: []string{"Waiting for Core to clear the robots in process", "Retry", "Skip",
+			want: []string{"Ordered once the robots already in process here are clear", "Skip",
 				"SYN-L2 Station 1 0 of 1 position done", "SYN-L2 Station 2 1 of 2 positions done",
 				"SYN-L2 Station 3 1 of 1 position done"},
-			never: []string{"in_progress", "switched"}},
+			never: []string{"in_progress", "switched", "Retry"}},
 		{file: "co-page-cancel-confirm-1440.png", line: l2, desk: true, shot: "desk-cancel",
 			before: func() {
+				ownLeg(l2, "SYN-L2-01", "AMR-23")
 				play(l2.name, func(p *coPlay) {
 					p.cancelLook = []protocol.ChangeoverOrder{home(l2, "AMR-23", "SYN-L2-01", protocol.ChangeoverRedirect)}
 				})
@@ -1779,8 +1801,10 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			},
 			want: []string{"Robot AMR-31 at SYN-L3-01: fleet accepted", "Robot AMR-32 at SYN-L3-02: awaiting fleet"}},
 		{file: "co-page-cancel-pending-1440.png", line: l3, desk: true, shot: "desk-cancel-sent",
-			want:  []string{"Cancel sent — Core has not answered yet; the changeover is cancelled when it does"},
-			never: []string{"CANCEL sent"}},
+			before: func() { ownLeg(l3, "SYN-L3-01", "AMR-33") },
+			want: []string{"Cancel sent — the changeover is cancelled once its robots in process are clear", "cancelling",
+				"Being cancelled: it ends once its own robots in process are clear"},
+			never: []string{"CANCEL sent", "Setup Done", "Complete Station", "Skip", "Ordered once"}},
 
 		{file: "co-station-footer-1280.png", line: l4, shot: "board",
 			before: func() {
@@ -1810,17 +1834,6 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			},
 			want: []string{"Changeover History", "forced past:"}},
 
-		{file: "co-station-awaiting-card-1280.png", line: l5, shot: "card", node: "SYN-L5-01",
-			before: func() {
-				play(l5.name, func(p *coPlay) { p.act = "ok" })
-				tasks := startedTasks(l5)
-				sqlExec("SYN-L5-01 awaiting material", `UPDATE changeover_node_tasks SET state = 'awaiting_material' WHERE id = ?`,
-					tasks["SYN-L5-01"].ID)
-			},
-			never: []string{"ABANDON", "SKIP"}},
-		{file: "co-page-awaiting-1440.png", line: l5, desk: true, shot: "board",
-			want: []string{"Waiting for material at the line..."}, never: []string{"Abandon", "Accept Half-Swap"}},
-
 		// A waiting position whose plan failed carries the planner's reason
 		// (Engine.noteWaiting, through this writer): the reason, never a skip.
 		{file: "co-station-waiting-reason-1280.png", line: l6, shot: "card", node: "SYN-L6-01",
@@ -1836,7 +1849,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			},
 			never: []string{"Auto-skipped"}},
 		{file: "co-page-waiting-reason-1440.png", line: l6, desk: true, shot: "board",
-			want: []string{waitWhy, "Waiting for Core to clear the robots in process"}},
+			want: []string{waitWhy, "Ordered once the robots already in process here are clear"}},
 	}
 	for _, s := range shots {
 		if s.before != nil {

@@ -57,7 +57,7 @@ func (e *Engine) guardLineRequest(node *processes.Node, runtime *processes.Runti
 	}
 	// A complex leg counts by its delivery_node too: the Edge's builders set it,
 	// and Core's word rewrites it to the plan's last set-down when Core changes
-	// the route. The stored DDL's comment calling it display-only is stale.
+	// the route (the column's comment in the stored DDL, Edge v77).
 	for i := range rows {
 		o := &rows[i]
 		if o.DeliveryNode != claim.CoreNodeName || o.Departed || o.Status == orders.StatusDelivered {

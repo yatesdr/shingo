@@ -32,7 +32,7 @@ func TestOperatorFlowRendersAWholePlantCell(t *testing.T) {
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 	stationID := seeded.Stations["screen-a4"]
 	svc := service.NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	geom := testdb.SceneGeometryOf(fx)
 
