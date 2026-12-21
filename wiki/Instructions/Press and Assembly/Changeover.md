@@ -8,7 +8,7 @@ A changeover moves the line from one part to another. On this screen it is a con
 2. Pick the style the line is moving to.
 3. Click **Start** to start the Changeover.
 
-![The changeover picker](media/changeover-picker.png)
+![The changeover picker](media/changeover-picker.jpg)
 
 ## The colors you will see during a changeover
 
