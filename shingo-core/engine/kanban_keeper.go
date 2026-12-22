@@ -116,7 +116,7 @@ func NewKanbanKeeper(eng *Engine, now func() time.Time) *KanbanKeeper {
 
 // Run ticks until ctx is cancelled. It blocks: Engine.Start runs it on one
 // of the engine's tracked goroutines (Engine.loops), so Stop waits for a tick
-// in flight.
+// in flight; ctx, which the stop cancels, ends that tick's loop read.
 //
 // Each tick says when its fire came, how long the fire waited to be taken (on
 // the ticker's clock: sim time under the sim) and how long the tick ran (wall
@@ -133,9 +133,12 @@ func (m *KanbanKeeper) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case fired := <-t.C():
+			if ctx.Err() != nil { // a fire kept while the last tick ran, met by the stop
+				return
+			}
 			waited := clk.Now().Sub(fired)
 			began := time.Now()
-			m.Tick()
+			m.Tick(ctx)
 			m.eng.dbg("keeper: tick fired=%s waited_sim=%.3fs took=%.3fs",
 				fired.UTC().Format(time.RFC3339Nano), waited.Seconds(), time.Since(began).Seconds())
 		}
@@ -205,9 +208,10 @@ func (m *KanbanKeeper) Ticks() int {
 // with their asks, one read of the loops. A family short of its pool adds a
 // forecast; an asking kanban, one read of its slot state, properties and
 // children's types, and an ask what its birth costs; a type short with a
-// family member above it, what the arm reads.
-// PIN: TestKanbanCost_KeeperTick
-func (m *KanbanKeeper) Tick() {
+// family member above it, what the arm reads. A cancelled ctx ends the loop
+// read and the pass with it, deciding nothing.
+// PIN: TestKanbanCost_KeeperTick, TestKanbanKeeper_AStopEndsTheLoopRead
+func (m *KanbanKeeper) Tick(ctx context.Context) {
 	if m.eng == nil || m.eng.db == nil {
 		return
 	}
@@ -231,7 +235,7 @@ func (m *KanbanKeeper) Tick() {
 		openByKey[o.EpisodeKey] = o
 	}
 
-	counts, err := m.eng.db.ReadKanbanCounts(nil)
+	counts, err := m.eng.db.ReadKanbanCounts(ctx, nil)
 	if err != nil {
 		m.eng.logFn("keeper: count the kanbans: %v", err)
 		return

@@ -236,8 +236,12 @@ func TestPlanGolden(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		c    Changeover
+		f    ActFacts
 	}{
-		{"changeover unreadable", Changeover{ReadErr: errRead}},
+		{"changeover unreadable", Changeover{ReadErr: errRead}, ActFacts{}},
+		{"a changeover being cancelled (G10)", Changeover{Tasks: []Task{
+			{NodeName: "N-paired", Situation: "swap", InScope: true, Evac: ptr(4), Supply: ptr(5), Lifts: []int64{4}},
+		}}, ActFacts{Cancelling: true}},
 		{"sweep: unchanged, out of scope, pulled, unreadable, paired, evacuate, lone supply, a lifting supply, produce", Changeover{Sweep: true, Tasks: []Task{
 			{NodeName: "N-unchanged", Situation: "unchanged"},
 			{NodeName: "N-other", Situation: "swap", Evac: ptr(1)},
@@ -250,12 +254,12 @@ func TestPlanGolden(t *testing.T) {
 			{NodeName: "N-produce-sequential", Situation: "swap", InScope: true, Produce: true, Supply: ptr(12), Lifts: []int64{12}},
 			{NodeName: "N-produce-paired", Situation: "swap", InScope: true, Produce: true, Evac: ptr(13), Supply: ptr(14), Lifts: []int64{13}},
 			{NodeName: "N-paired-done", Situation: "swap", InScope: true, Evac: ptr(9), Supply: ptr(10)},
-		}}},
+		}}, ActFacts{}},
 		{"node click on a pulled position: the trunk flips", Changeover{Tasks: []Task{
 			{NodeName: "N-pulled", Situation: "swap", InScope: true, Pulling: true, Evac: ptr(2)},
-		}}},
+		}}, ActFacts{}},
 	} {
-		plan := PlanChangeover(c.c)
+		plan := PlanChangeover(c.c, c.f)
 		fmt.Fprintf(&b, "%s\n", c.name)
 		if plan.Refusal != nil {
 			fmt.Fprintf(&b, "  refuse: %v\n", plan.Refusal)

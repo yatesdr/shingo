@@ -110,11 +110,10 @@ func retrieveCreatorSites(t *testing.T) []string {
 // seam; it survived two reviews while three paths bypassed it.
 func TestCensus_RetrieveOrderCreatorSites(t *testing.T) {
 	t.Parallel()
-	// The five: createRetrieveDirect (the API, to a destination no loader owns),
-	// createRetrieveFromSpec (the changeover's), applyProduceEmptyLine (the bare
-	// produce line's empty), carrierToPosition (the press prime and the keep-staged
-	// refill) and SendBack's pull.
-	const want = 5
+	// The four: createRetrieveDirect (the API, to a destination no loader owns),
+	// createRetrieveFromSpec (the changeover's), carrierToPosition (the press prime
+	// and the keep-staged refill) and SendBack's pull.
+	const want = 4
 	sites := retrieveCreatorSites(t)
 	if len(sites) != want {
 		t.Errorf("retrieve-order creator sites = %d, expected %d.\nA creator was added or removed. Re-run the census and update this count WITH the seam's scope comment.\nSites:\n  %s",

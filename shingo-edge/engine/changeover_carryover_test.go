@@ -157,14 +157,15 @@ func TestCarryover_OutAndBackOnEverySwapType(t *testing.T) {
 	}
 }
 
-// TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped: a vacant carry-over
+// TestCarryover_AVacantPositionIsRefilledNotRoundTripped: a vacant carry-over
 // position has no bin to walk out. outbound_staging hops the bin standing there
-// out and back; with none it is brought the part's bin, held for the release,
-// and not round-tripped (a round trip's lift would wait at Core for good). The
-// occupied position still walks its bin out and back. The vacant one is the
+// out and back; with none it gets the tool change's own trip, which clears it
+// and brings the part's bin, held for the release: Core leaves the clearance out
+// and the bin still comes, where a round trip of nothing would leave the
+// position bare. The occupied position still walks its bin out and back. The vacant one is the
 // press's paired position, with no spot of its own, so its bin is held at its
 // source.
-func TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped(t *testing.T) {
+func TestCarryover_AVacantPositionIsRefilledNotRoundTripped(t *testing.T) {
 	t.Parallel()
 	from, to := carryoverPress(domain.CarryoverOutboundStaging)
 	plan := toolingTestPlanSeated(t, []processes.NodeClaim{from}, []processes.NodeClaim{to},
@@ -172,7 +173,7 @@ func TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped(t *testing.T) {
 		"PRESS", "PRESS_B")
 
 	vacant := allSteps(actionFor(t, plan, "PRESS_B"))
-	if strings.Contains(vacant, "pickup@PRESS_B") || strings.Contains(vacant, "OUT-STAGE") {
+	if strings.Contains(vacant, "OUT-STAGE") {
 		t.Errorf("the vacant position is round-tripped: %s", vacant)
 	}
 	if !strings.Contains(vacant, "wait@EMPTIES,pickup@EMPTIES") {

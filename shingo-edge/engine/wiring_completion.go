@@ -170,7 +170,7 @@ func (e *Engine) redirectedOffItsTask(orderID int64, task *processes.NodeTask, n
 // end (changeoverPointFor). A cancelling changeover it may finish: the ctx then
 // forgets it, and the claims it read, so the keeper's kick that runs after it
 // keeps the spot for the style that stays. One read, only while cancelling.
-// PIN: TestKeepStagedChangeover_CancelWaitsForItsReturnAlreadyFlying
+// PIN: TestCancelDoorPin_KeepStagedSpotAsksNoCancel
 func (e *Engine) decideChangeoverAfter(ctx *orderCompletionCtx) {
 	e.changeoverPointFor(ctx.changeover)
 	if ctx.changeover.State != domain.ChangeoverCancelling {
@@ -189,15 +189,9 @@ func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
 	if ctx == nil {
 		return
 	}
-	// Any order of a keep-staged line going terminal re-runs the spot's
-	// keeper once the cascade has settled the line's slots (kickKeepSpot),
-	// Core's act ending one included, except a cancel a deciding flow asked
-	// (domain.CancelByDecided: START's SEND BACK, whose START decides the
-	// spot itself and drops the pass as it lets go, letGoDecided).
-	// PIN: TestCancelDoorPin_KeepStagedSpotAsksNoCancel
-	if completed.CancelBy != domain.CancelByDecided {
-		defer e.kickKeepSpot(ctx)
-	}
+	// Any order of a keep-staged line going terminal runs the spot's keeper
+	// once the cascade has settled the line's slots.
+	defer e.kickKeepSpot(ctx)
 	// Any end, any terminal status, can clear a changing position: the open
 	// changeover's one point decides once the cascade has run, ahead of the
 	// keeper. No changeover open: no statement (the ctx read it).
@@ -220,6 +214,11 @@ func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
 			if ctx.order.ProcessNodeID != nil {
 				e.reconcileActiveBinAfterCancel(*ctx.order.ProcessNodeID)
 			}
+		}
+		// A sequential line's removal that Core skipped had no bin to take away:
+		// its refill is made now, since no release will come for it.
+		if ctx.order.Status == orders.StatusSkipped {
+			e.ensureSequentialBackfill(ctx.order.ID)
 		}
 		// Release the node's order slot for any non-success terminal status,
 		// skipped included: the operator screen shows "Order in progress" off a

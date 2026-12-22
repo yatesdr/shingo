@@ -107,7 +107,7 @@ func (e *Engine) sendBackFacts(c sendBackCell, runtime *processes.RuntimeState) 
 
 // SendBack is the route's door: the press at nodeID (its core position's
 // process node) sends the cart on its outside back and pulls tops & bottoms
-// in its place. Under the line's prime lock it decides the line again from its
+// in its place. Under the line's lock it decides the line again from its
 // own reads (SendBackLine) and acts only on enabled; then the named-bin move
 // of the cart to the outbound (it keeps the drop Core chooses for it), and
 // the pull, in that order, both on the outside's process node.
@@ -119,7 +119,7 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 	if claim == nil {
 		return nil, fmt.Errorf("node %s has no active claim", node.Name)
 	}
-	cellMu := e.primeNodeLock(claim)
+	cellMu := e.cellLockFor(claim)
 	cellMu.Lock()
 	defer cellMu.Unlock()
 
@@ -249,7 +249,7 @@ func (e *Engine) CancelSendBack(nodeID int64) (int, error) {
 	if claim == nil {
 		return 0, fmt.Errorf("node %s has no active claim", node.Name)
 	}
-	cellMu := e.primeNodeLock(claim)
+	cellMu := e.cellLockFor(claim)
 	cellMu.Lock()
 	defer cellMu.Unlock()
 	c, err := e.sendBackCellOf(node, claim)

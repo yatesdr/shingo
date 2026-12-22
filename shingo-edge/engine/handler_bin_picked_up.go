@@ -64,9 +64,9 @@ func (e *Engine) HandleBinPickedUpMessage(bp protocol.BinPickedUp) {
 	// And the auto_push unloader's re-pull, for the same reason it sits here: it
 	// reads the order and the window's claim and touches no runtime slot.
 	e.rePullOnEmptyOutPickup(order, location)
-	// And the keep-staged keeper, when the lift was at the line's spot: the
-	// refill behind the spare is ordered now, not at the swap's end.
-	e.keepSpotOnPickup(order, location)
+	// And the keep-staged keeper, when the lift was at a kept spot: the refill
+	// behind the spare is asked for now, not at the swap's end.
+	e.keepSpotOnPickup(location)
 	e.followOnOnPickup(order, location)
 	// And a changeover evac's drop task, when the evac lifted at its own node.
 	e.advanceEvacDropOnPickup(order, location)

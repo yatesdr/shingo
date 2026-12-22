@@ -40,6 +40,9 @@ function eq(got, want, label) {
     console.error('FAIL: ' + label + '\n   got:  ' + g + '\n   want: ' + w);
 }
 
+// census: every request that sends leaves from a button marked for it.
+const census = require('./sends-census.js')();
+
 // ── a small fake DOM ─────────────────────────────────────────────────────────
 
 function escapeText(s) {
@@ -105,6 +108,7 @@ class FakeEl {
     addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
     click() {
         const evt = { target: this, currentTarget: this, stopPropagation() {}, preventDefault() {} };
+        census.tapped(this);
         return Promise.all((this.listeners.click || []).map(fn => fn.call(this, evt)));
     }
     descendants() {
@@ -132,6 +136,7 @@ function actionsInHTML(html) {
         const n = new FakeEl(m[1]);
         n.dataset.action = m[3].replace(/&amp;/g, '&');
         n.disabled = /\sdisabled\b/.test(m[2] + m[4]);
+        if (/\bdata-sends="1"/.test(m[2] + m[4])) n.dataset.sends = '1';
         if (m[1] === 'button') {
             const end = html.indexOf('</button>', re.lastIndex);
             n._text = html.slice(re.lastIndex, end).replace(/&amp;/g, '&');
@@ -191,6 +196,7 @@ function fetchStub(url, opts) {
         }
     }
     requests.push({ method: method, url: url, body: opts.body === undefined ? undefined : JSON.parse(opts.body) });
+    census.sent(method, url);
     // The home's clear, as handlers_operator_bins.go answers it: 200 and one
     // sentence (here the none arm's), or Core's fence refusal (409).
     if (method === 'POST' && /\/clear-loader-home$/.test(url)) {
@@ -380,6 +386,7 @@ const header = document.getElementById('os-header-actions');
 function resetDOM() {
     body.children = [];
     requests = [];
+    census.fresh();
     loadOpens = [];
     viewLoads = 0;
     ctx.closeModal();
@@ -463,6 +470,7 @@ function modalActions() {
 async function tapModal(match) {
     const a = modalActions().find(n => n.dataset.action === match || n.textContent === match);
     if (!a) throw new Error('no modal action ' + match + ' in ' + JSON.stringify(modalActions().map(n => n.dataset.action)));
+    census.tapped(a);
     await ctx.handleModalAction({ currentTarget: a });
     await flush();
 }
@@ -998,13 +1006,21 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(posts().map(p => p.body), [{}, { confirm: true }], 'CONFIRM: posted again, confirmed');
     eq(toastsAfter(seen), [['info', PENDING]], 'Core not answered yet: its notice');
     // Refused: nothing changed, the door's sentence.
-    const REFUSED = 'cannot cancel changeover — Core refused it (Core is busy); nothing was changed, try again';
+    const REFUSED = 'cannot cancel changeover — Core refused it (Core is busy); nothing was changed';
     render();
     seen = toastsUp();
     scripted = [{ status: 400, body: { error: REFUSED } }];
     await tap(headerButton('CANCEL'));
     await tapOverlay('CANCEL CHANGEOVER');
     eq(toastsAfter(seen), [['error', REFUSED]], 'CANCEL refused: the error toast with its sentence');
+    // No answer: the lost-tap notice, and no second sentence calling it refused.
+    render();
+    seen = toastsUp();
+    scripted = ['reject'];
+    await tap(headerButton('CANCEL'));
+    await tapOverlay('CANCEL CHANGEOVER');
+    eq([posts().length, toastsAfter(seen)], [1, [['warning', 'That tap may not have gone through. Check the tile.']]],
+        'CANCEL not answered: sent once, the lost-tap notice alone');
 }
 {
     // A loader home beside a press (the node grid, not the board) follows the
@@ -1719,7 +1735,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         ['refused (writeError 400)', { status: 400, body: { error: 'payload "PART-A" not in allowed list for node SMN_A1' } },
             [['error', 'payload "PART-A" not in allowed list for node SMN_A1']], true, 0],
         ['500 from a panic (Recoverer, empty body): a sentence, never an empty toast', { status: 500, raw: '' }, [['error', 'Server error (500)']], true, 0],
-        ['fetch rejects', 'reject', [['error', 'Network error']], true, 0],
+        ['fetch rejects: the lost-tap notice, and the board read again', 'reject',
+            [['warning', 'That tap may not have gone through. Check the tile.']], true, 1],
         ['pending (writeAskPending 202)', { status: 202, body: { status: 'pending', pending: true, notice: 'sent — waiting for Core' } },
             [['info', 'sent — waiting for Core']], false, 1],
     ];
@@ -1982,6 +1999,119 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     requests = [];
     await tap(showAllButton());
 }
+
+// ── 25. A door the Edge would refuse until Core answers is drawn waiting ────
+{
+    // While the bins are not known, or the doors wait on Core (view.bins), the
+    // Edge refuses a LOAD and the market's pull with "Core has not answered…"
+    // (engine BinsNotCurrent). Neither is pressable then: the bar's Pull from
+    // market says so, and the load form every LOAD card opens (here the No
+    // parts available card and the node modal's demand card) draws CONFIRM
+    // LOAD as CORE HAS NOT ANSWERED. The next view once Core answers lights both,
+    // the form still open (syncLoadDoor, from operator.js renderAll). The bar's
+    // Request empty asks Core and is not gated on it while the bins are known.
+    // Changed: both were pressable and refused after the press.
+    const submit = () => document.getElementById('load-bin-submit');
+    const door = () => [submit().textContent, submit().disabled];
+    const closeForm = () => document.getElementById('load-bin-cancel').click();
+    const bar = () => barButtons().map(b => [b.textContent, b.disabled]);
+    const notYet = [
+        ['bins not known', { known: false }, [['Request empty — could not look', true], ['Pull from market — Core has not answered', true]]],
+        ['Core not answering', { known: true, waiting: true }, [['Request empty', false], ['Pull from market — Core has not answered', true]]],
+    ];
+    const idle = () => [loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE })];
+    for (const [said, bins, want] of notYet) {
+        setView(idle(), { bins: bins });
+        render();
+        eq(bar(), want, 'Pull from market, ' + said + ': not pressable, and why');
+    }
+    setView(idle(), { bins: { known: true } });
+    render();
+    eq(bar(), [['Request empty', false], ['Pull from market', false]], 'Pull from market, bins known: pressable');
+    await tap(barButtons()[1]);
+    eq(requests.map(r => r.method + ' ' + r.url), ['GET /api/process-nodes/1/market-bins'],
+        'Pull from market, bins known: the picker reads the market');
+
+    // The No parts available card: a refused part a cell runs.
+    const refused = () => [loaderTile(2, 'SMN_L2', { parts: ['PART-A'], bin: EMPTY, dedicated: true,
+        supply_refusals: { 'PART-A': { refused_at: new Date().toISOString() } } })];
+    const cells = [row('CELL-M', 'PART-A', 300)];
+    for (const [said, bins] of notYet) {
+        setView(refused(), { serves: cells, bins: bins });
+        render();
+        const c = pcCard('PART-A');
+        eq(c && c.classList.contains('os-pc-card--red'), true, 'No parts available, ' + said + ': the card is drawn');
+        if (!c) continue;
+        await tap(c);
+        eq(loadOpens.slice(-1), [{ node: 2, codes: ['PART-A'], cap: 0 }], 'No parts available, ' + said + ': the card opens the load form');
+        eq(door(), ['CORE HAS NOT ANSWERED', true], 'No parts available, ' + said + ': CONFIRM LOAD is not pressable, and why');
+        closeForm();
+    }
+    // The node modal's demand card, on a delivered empty.
+    const delivered = () => [loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE,
+        orders: [order(401, 'delivered', { payload_code: 'PART-A' })] })];
+    for (const [said, bins] of notYet) {
+        setView(delivered(), { bins: bins });
+        resetDOM();
+        ctx.openModal(1);
+        await tapModal('demand-card:PART-A');
+        eq(loadOpens.slice(-1), [{ node: 1, codes: ['PART-A'], cap: 0 }], 'demand card, ' + said + ': the card opens the load form');
+        eq(door(), ['CORE HAS NOT ANSWERED', true], 'demand card, ' + said + ': CONFIRM LOAD is not pressable, and why');
+        closeForm();
+    }
+    setView(delivered(), { bins: { known: true } });
+    resetDOM();
+    ctx.openModal(1);
+    await tapModal('demand-card:PART-A');
+    eq(door(), ['CONFIRM LOAD', false], 'demand card, bins known: CONFIRM LOAD is pressable');
+    await confirmLoad();
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody }],
+        'demand card, bins known: CONFIRM LOAD posts load-bin');
+
+    // The No parts available card's form, opened while waiting: Core answers.
+    setView(refused(), { serves: cells, bins: { known: true, waiting: true } });
+    render();
+    await tap(pcCard('PART-A'));
+    const before = door();
+    setView(refused(), { serves: cells, bins: { known: true } });
+    ctx.syncLoadDoor();
+    eq([before, door()], [['CORE HAS NOT ANSWERED', true], ['CONFIRM LOAD', false]],
+        'No parts available: Core answers and CONFIRM LOAD lights, the form still open');
+    await confirmLoad();
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/load-bin', body: loadBody }],
+        'No parts available, bins known: CONFIRM LOAD posts load-bin');
+}
+
+// ── 26. PUSH EMPTY waits on Core with the bins ─────────────────────────────
+{
+    // While the doors wait on Core the Edge refuses PUSH EMPTY (engine
+    // PushEmptyOut, BinsNotCurrent): its panel draws it "PUSH EMPTY — CORE HAS
+    // NOT ANSWERED", not pressable, and the next view once Core answers lights it,
+    // the panel still open (syncWaitingDoors, from operator.js renderAll).
+    // PUSH AS asks Core and stays live. While the bins are not known the board
+    // draws no window card, so no panel opens. Changed: PUSH EMPTY was
+    // pressable and refused.
+    const windows = (bins) => setView([
+        loaderTile(1, 'ULN_A1', { role: 'consume', parts: ['PART-A', 'PART-B'], bin: NONE, operator: true }),
+        loaderTile(2, 'ULN_A2', { role: 'consume', parts: ['PART-A', 'PART-B'], bin: EMPTY, operator: true }),
+    ], { bins: bins });
+    const panel = () => overlay().descendants().filter(n => n.tagName === 'BUTTON').map(b => [b.textContent, b.disabled]);
+    windows({ known: false });
+    render();
+    eq(winCard('ULN_A2'), null, 'PUSH EMPTY, bins not known: no window card opens its panel (as before)');
+    windows({ known: true, waiting: true });
+    render();
+    await tap(winCard('ULN_A2'));
+    eq(panel(), [['PUSH EMPTY — CORE HAS NOT ANSWERED', true], ['PUSH AS TOTE-1', false], ['PUSH AS TOTE-2', false], ['CANCEL', false]],
+        'PUSH EMPTY, Core not answering: not pressable; PUSH AS live');
+    windows({ known: true });
+    ctx.syncWaitingDoors();
+    eq(panel()[0], ['PUSH EMPTY', false], 'PUSH EMPTY: Core answers and it lights, the panel still open');
+    await tapOverlay('PUSH EMPTY');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/push-empty', body: {} }], 'PUSH EMPTY, bins known: posts push-empty');
+}
+
+eq(census.unmarked(), [], 'every button whose tap sent a request is marked data-sends');
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }
 console.log('operator loader station: ' + passed + ' passed');

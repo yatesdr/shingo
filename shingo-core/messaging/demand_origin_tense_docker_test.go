@@ -175,3 +175,51 @@ func TestEdgeOpen_AStaleRedeliveryDoesNotPromote(t *testing.T) {
 		t.Errorf("ended episode after a stale redelivery = %+v, want still closed at revision 2", r)
 	}
 }
+
+// TestEdgeOpen_ALateOpenClosesNothingNewer: Core reads an Edge's episodes again
+// from its last commit after a crash, so A's open, A's close and B's open at
+// the same key can all arrive a second time, in order. A's open again must not
+// close B, the episode open now: an open proves the end only of an episode
+// opened before it. B's own open again is then a no-op, so nothing would
+// reopen B before its next change.
+func TestEdgeOpen_ALateOpenClosesNothingNewer(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	svc := NewCoreDataService(db, &captureResponder{}, service.EpochAnnounce{})
+	key := protocol.CellEpisodeKey("SNF-FC", "PANEL-FCL", protocol.ClaimRoleConsume)
+
+	openedA := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	idA, idB := uuid.NewString(), uuid.NewString()
+	openA := edgeOpen(key, idA, 1, openedA)
+	closeA := *openA
+	closeA.Revision = 2
+	closedA := openedA.Add(10 * time.Minute)
+	closeA.ClosedAt = &closedA
+	closeA.CloseReason = protocol.CloseReasonRecovered
+	openB := edgeOpen(key, idB, 1, closedA.Add(time.Minute))
+
+	for pass := 1; pass <= 2; pass++ { // the second pass is the redelivery
+		svc.HandleDemandOrigin(edgeEnv(), openA)
+		svc.HandleDemandOrigin(edgeEnv(), &closeA)
+		svc.HandleDemandOrigin(edgeEnv(), openB)
+	}
+
+	rows := rowsAtKey(t, db, key)
+	if len(rows) != 2 {
+		t.Fatalf("%d rows at the key, want A and B: %+v", len(rows), rows)
+	}
+	for _, r := range rows {
+		switch r.originID {
+		case idA:
+			if r.closedNull || r.closeReason != protocol.CloseReasonRecovered {
+				t.Errorf("A = %+v, want settled %q by its own close", r, protocol.CloseReasonRecovered)
+			}
+		case idB:
+			if !r.closedNull || r.closeReason != "" {
+				t.Errorf("B = %+v, want open: A's open, read again, closed the episode open after it", r)
+			}
+		default:
+			t.Errorf("an unexpected row at the key: %+v", r)
+		}
+	}
+}

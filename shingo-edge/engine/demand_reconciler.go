@@ -18,8 +18,7 @@ import (
 // the notification sites close promptly, and this closes eventually. It is the
 // Edge half because the preconditions live in the Edge's claims and
 // process_changeovers; Core sweeps its threshold episodes and the ownerless
-// cases. Its cost is bounded by the open-episode count, one per place that
-// needs material. See docs/sweeps-and-monitors.md, "Edge — background loops".
+// cases. See docs/sweeps-and-monitors.md, "Edge — background loops".
 
 // demandReconcileInterval is how long an episode can stay open after its
 // precondition stops holding. Not a hot path — this is the floor under the
@@ -57,15 +56,19 @@ func (e *Engine) runDemandReconciler() {
 	}
 }
 
-// reconcileDemand is one pass of both halves, in the order that makes the
-// second half correct. sweepCellLevels refreshes below_reorder_since from the
-// live count; reconcileDemandEpisodes reads that column to decide what to
-// close. Run the other way round, every close would be deciding on a flag one
-// period stale.
+// reconcileDemand is the minute pass: the idle rule, the changeovers
+// (sweepChangeovers), so the level reads what they ordered, then both halves
+// of the level work, in the order that makes the second half correct.
+// sweepCellLevels refreshes below_reorder_since from the live count;
+// reconcileDemandEpisodes reads that column to decide what to close. Run the
+// other way round, every close would be deciding on a flag one period stale.
+// Last, every few minutes, Core is asked about the live orders.
 func (e *Engine) reconcileDemand() {
 	e.idleCancelLines()
+	e.sweepChangeovers()
 	e.sweepCellLevels()
 	e.reconcileDemandEpisodes()
+	e.coreSync.askAboutLiveOrders()
 }
 
 // The level keeper. A level read only on its data path goes blind when that
@@ -80,7 +83,8 @@ func (e *Engine) reconcileDemand() {
 // node table per period.
 
 // sweepCellLevels evaluates every cell's level and asks for the ones that are
-// breached with nothing already coming.
+// breached with nothing already coming. It keeps the keep-staged spots on the
+// way, and asks again for each spot left with no line to keep it (leftSpots).
 func (e *Engine) sweepCellLevels() {
 	procs, err := e.db.ListProcesses()
 	if err != nil {
@@ -90,6 +94,10 @@ func (e *Engine) sweepCellLevels() {
 	for i := range procs {
 		e.sweepProcessLevels(&procs[i])
 	}
+	e.leftSpots.Range(func(spot, _ any) bool {
+		e.keepSpotsAt(spot.(string))
+		return true
+	})
 }
 
 func (e *Engine) sweepProcessLevels(process *processes.Process) {
@@ -130,13 +138,12 @@ func (e *Engine) sweepProcessLevels(process *processes.Process) {
 		if runtime == nil {
 			continue
 		}
-		// THE KEEP-STAGED KEEPER, ahead of the level: a spot is kept with or
-		// without auto-reorder or a swap in flight, and through a changeover for
-		// the incoming claim (keptFor), resolved on its own: the active claim above
-		// would judge the incoming spare wrong. A REQUEST held for the spot's read
-		// fires in this pass, so the sweep's ask below meets its orders.
+		// The keep-staged keeper: a spot is kept with or without auto-reorder or
+		// a swap in flight, and through a changeover for the incoming claim
+		// (keptFor), resolved on its own: the active claim above would judge the
+		// incoming spare wrong.
 		if kept := sweptSpotClaim(process, node, claim, claims); spotNode(kept) != "" {
-			e.keepSpot(node, kept, keeperSweep)
+			e.keepSpot(node, kept)
 		}
 		e.sweepNodeLevel(node, runtime, claim, process.AutoReorderOff())
 	}
@@ -256,7 +263,7 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 	// sweep here and the guards downstream never get asked. See leg_departure.go.
 	for _, o := range rows {
 		// A carrier coming to another of the claim's positions (a keep-staged
-		// refill, a prime to an index press's back) does not work the cell
+		// refill, a bin sent to an index line's back) does not work the cell
 		// (comingToAnotherPosition): read as working it, every such trip would
 		// silence the keeper, and a dry market would silence it for good.
 		if !worksTheCell(&o, claim) {

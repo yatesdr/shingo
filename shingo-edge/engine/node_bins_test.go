@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -633,7 +634,7 @@ func TestBinsForDecision_FailsClosed(t *testing.T) {
 	if !errors.As(err, &nc) || nc.Node != "SMN_A1" || nc.Why != NotActableNothingHeld {
 		t.Fatalf("nothing held: err = %v, want BinsNotCurrent{SMN_A1, %q}", err, NotActableNothingHeld)
 	}
-	if got, want := err.Error(), "Core's picture of SMN_A1 is not current — try again"; got != want {
+	if got, want := err.Error(), "Core has not answered for SMN_A1, nothing was done"; got != want {
 		t.Errorf("sentence = %q, want %q", got, want)
 	}
 	holdActableBins(t, eng,
@@ -653,6 +654,93 @@ func TestBinsForDecision_FailsClosed(t *testing.T) {
 	eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
 	if _, err := eng.binsRowAt("SMN_A1"); !errors.As(err, &nc) || nc.Why != NotActableAckOld {
 		t.Errorf("ack aged out: %v, want BinsNotCurrent{%q}", err, NotActableAckOld)
+	}
+}
+
+// TestLocalNodeBins_TheSignReadsTheDoorsRule: the state the station's sign
+// reads carries the doors' rule (Actable): nothing acked before this process's
+// first ack, no reason while the doors may decide, and Actable's reason once
+// the ack is 100 s old, where the display rule (CurrentAt) still calls the copy
+// current. The boards are told each turn once (lookAtSign), so an idle
+// station's sign moves.
+func TestLocalNodeBins_TheSignReadsTheDoorsRule(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	if st := eng.LocalNodeBins(); st.Held || st.Acked || st.Why != NotActableNothingHeld {
+		t.Fatalf("a fresh Edge: %+v, want nothing held, no ack, %q", st, NotActableNothingHeld)
+	}
+	at := time.Now()
+	eng.feeds.now = func() time.Time { return at }
+	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "SMN_A1", Occupied: true, BinID: 7})
+	if st := eng.LocalNodeBins(); !st.Held || !st.Acked || st.Why != "" {
+		t.Fatalf("held and acked: %+v, want the doors free to decide", st)
+	}
+	nudges, _ := agingEvents(eng)
+	eng.lookAtSign()
+	if *nudges != 0 {
+		t.Errorf("%d board nudges with the sign as it was told at the ack, want 0", *nudges)
+	}
+	at = at.Add(ActableAckWithin + 25*time.Second)
+	st := eng.LocalNodeBins()
+	if st.Why != NotActableAckOld || !st.Acked {
+		t.Errorf("the ack 100 s old: %+v, want %q", st, NotActableAckOld)
+	}
+	if _, old := CurrentAt(st.ReceivedAt, st.ConfirmedAt, at); old {
+		t.Fatalf("fixture: the display rule already calls the copy old at 100 s; the window is not tested")
+	}
+	eng.lookAtSign()
+	eng.lookAtSign()
+	if *nudges != 1 {
+		t.Errorf("%d board nudges as the copy aged, want 1", *nudges)
+	}
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: eng.heldDigest(protocol.FeedBins)}})
+	if *nudges != 2 {
+		t.Errorf("%d board nudges once Core answers again, want 2", *nudges)
+	}
+}
+
+// TestWaitsOnCore_TheRefusalsThatEndWhenCoreAnswers: the one reading of "the
+// Edge is waiting on Core" (WaitsOnCore) is true for the bins copy's refusal,
+// for a Core not yet heard at a changeover's act, and for an ask still out,
+// wrapped or bare, and false for a refusal a person must act on. None of the
+// waiting sentences asks for a second press, and only one with something out
+// at Core says it waits: where nothing was sent or held, the sentence is that
+// Core has not answered and nothing was done.
+func TestWaitsOnCore_TheRefusalsThatEndWhenCoreAnswers(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	_, unread := eng.binsRowAt("SMN_A1")
+	beforeAnyAck(eng)
+	notHeard := eng.refuseWithoutCoresAct(startDoor)
+	waiting := map[string]error{
+		"the bins copy":           unread,
+		"wrapped":                 fmt.Errorf("node X: %w", unread),
+		"no ack at the act":       notHeard,
+		"an ask out":              ErrAskPending,
+		"a start already waiting": errNoAnswerYet("cannot start changeover — a start or cancel for this process is already waiting on Core"),
+	}
+	for name, err := range waiting {
+		if !WaitsOnCore(err) {
+			t.Errorf("%s: WaitsOnCore(%v) = false, want true", name, err)
+		}
+		if s := strings.ToLower(err.Error()); strings.Contains(s, "again") {
+			t.Errorf("%s: %q asks for a second press", name, err)
+		}
+		out := name == "an ask out" || name == "a start already waiting"
+		if s := err.Error(); !out && (!strings.Contains(s, "Core has not answered") ||
+			!strings.HasSuffix(s, ", nothing was done") || strings.Contains(strings.ToLower(s), "wait")) {
+			t.Errorf("%s: %q, want it to say Core has not answered and nothing was done, and not to say it waits", name, err)
+		}
+	}
+	for name, err := range map[string]error{
+		"nil":            nil,
+		"a person's":     errors.New("node X: order 1 is already bringing a bin to X — wait for it to land"),
+		"core refused":   &CoreRefusal{Status: 409, Sentence: "no"},
+		"a running move": fmt.Errorf("%w: X holds BIN-1.", ErrRunningPositionMove),
+	} {
+		if WaitsOnCore(err) {
+			t.Errorf("%s: WaitsOnCore(%v) = true, want false", name, err)
+		}
 	}
 }
 

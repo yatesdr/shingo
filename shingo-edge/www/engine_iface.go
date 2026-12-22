@@ -95,6 +95,7 @@ type EngineOrchestration interface {
 
 	// ── Material orchestration ─────────────────────────────────────
 	RequestNodeMaterial(nodeID int64, quantity int64) (*engine.NodeOrderResult, error)
+	CancelRequest(nodeID int64) (int, error)
 	RefuseSupply(processNodeID int64, payloadCode, refusedBy string) error
 	UndoSupplyRefusal(processNodeID int64, payloadCode string) error
 	AckSupplyRefusal(processNodeID int64, loaderNode, payloadCode, choice string) error

@@ -54,6 +54,16 @@ type Changeover struct {
 	UnresolvedParticipants []string `json:"unresolved_participants,omitempty"`
 }
 
+// CancellingAt reports whether c is being cancelled and changes the position
+// task is its task at (any situation but unchanged): the one reading of "no
+// RELEASE here until the cancel ends" for the release doors and the tile
+// (release.ActFacts.Cancelling). False with no changeover, or no task.
+// PIN: TestChangeoverCancel_NoReleaseAtAPositionItChanges
+func (c *Changeover) CancellingAt(task *NodeTask) bool {
+	return c != nil && c.State == ChangeoverCancelling && task != nil &&
+		task.Situation != string(SituationUnchanged)
+}
+
 // NodeTask is the per-process-node leg of a Changeover. Each node
 // drives a from-claim → to-claim transition; the orchestration
 // layer creates material orders against this task as needed.

@@ -544,7 +544,7 @@ func TestSeatRepair_OneAskPerSeat(t *testing.T) {
 }
 
 // floorPass is one scan of the stranded monitor: the seat repair's floor pass.
-func floorPass(eng *Engine) { (&strandedMonitor{eng: eng}).tick(time.Time{}) }
+func floorPass(eng *Engine) { (&strandedMonitor{eng: eng}).sweep() }
 
 // seatRepairEngine is an engine whose Core answers kinds, its feed book's clock
 // a second behind the wall clock that stamps a snapshot's receipt (holdFeed),

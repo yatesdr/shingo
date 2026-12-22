@@ -600,6 +600,7 @@ func seedRealCell(t *testing.T, c realCell, opts seedOpts, mount func(mux *http.
 	eng.SetPayloadBinTypes(nil)
 	eng.Start()
 	t.Cleanup(eng.Stop)
+	coreHeard(t, eng)
 	eng.SetCoreNodes(append(coreNodesOf(c, positions), routingNodes...), false)
 	if opts.loaders != nil {
 		must(t, eng.SetCoreLoaders(opts.loaders), "Core's loaders")

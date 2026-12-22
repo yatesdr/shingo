@@ -110,7 +110,7 @@ func TestOriginIntake_SimpleOrderStampsFromTheEnvelope(t *testing.T) {
 
 // TestOriginIntake_ComplexOrderStampsFromTheEnvelope covers intake site 2 of 3
 // (HandleComplexOrderRequest), and with it BOTH LEGS OF A SWAP: Edge sends the
-// supply and the evac with the same id because one fire of applyConsumePlan is
+// supply and the evac with the same id because one request at the station is
 // one demand, and Core must store the id twice rather than treat the second
 // arrival as a second demand.
 func TestOriginIntake_ComplexOrderStampsFromTheEnvelope(t *testing.T) {

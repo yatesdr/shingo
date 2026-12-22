@@ -115,20 +115,20 @@ func toolingTestPlan(t *testing.T, from, to []processes.NodeClaim, binTypes map[
 }
 
 // toolingTestPlanSeated is toolingTestPlan with the seats the planner reads
-// (nodeStateAt): the vacancy fan-out and ApplyNodeState run as planChangeover
+// (nodeStateAt): the vacancy fan-out and ApplyAlreadyDone run as planChangeover
 // runs them. nil reads no seat, which changes nothing.
 func toolingTestPlanSeated(t *testing.T, from, to []processes.NodeClaim, binTypes map[string]string,
 	state func(string) NodeState, nodeNames ...string) changeover.Plan {
 	t.Helper()
 	diffs := DiffStyleClaims(from, to)
 	diffs = PlanPressPositions(diffs, ksCatalog(binTypes), state)
-	diffs = ApplyNodeState(diffs, state)
+	diffs = ApplyAlreadyDone(diffs, state)
 
 	nodes := make([]processes.Node, 0, len(nodeNames))
 	for i, n := range nodeNames {
 		nodes = append(nodes, processes.Node{ID: int64(i + 1), CoreNodeName: n, Name: n})
 	}
-	return BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(from, to), changeoverPlaces{})
+	return BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(from, to, state), changeoverPlaces{})
 }
 
 // clearingAction is the planner's action at a position its tool change clears
@@ -244,7 +244,7 @@ func TestToolingSurvivesTheDiffPipeline(t *testing.T) {
 	diffs, err := eng.applyChangeoverDiffPostProcessorsAt(1, drainedFront, DiffStyleClaims(fromClaims, toClaims))
 	testutil.MustNoErr(t, err, "the diff pipeline")
 	nodes := []processes.Node{{ID: 1, CoreNodeName: "PRESS", Name: "PRESS"}, {ID: 2, CoreNodeName: "PRESS_B", Name: "PRESS_B"}}
-	plan := BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims), changeoverPlaces{})
+	plan := BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims, nil), changeoverPlaces{})
 
 	a := actionFor(t, plan, "PRESS")
 	if a.Err != nil || a.Situation != string(SituationEvacuate) || !a.ClearsAtStart {
@@ -295,16 +295,15 @@ func TestToolingAcrossDisjointNodes(t *testing.T) {
 		}
 	}
 
-	// Every new position is a delivery held behind Tooling done. Nothing is known
-	// to stand on either, so neither lifts first. The press's own node holds at its
-	// inbound staging; its paired position, with no spot of its own, holds at its
-	// source and is lifted on the release.
+	// Every new position is swapped, its bin held behind Tooling done: a bin
+	// standing there is taken out, and with none Core leaves that out. The
+	// press's own node holds at its inbound staging; its paired position, with no
+	// spot of its own, holds at its source and is lifted on the release.
 	for position, hold := range map[string]string{"PLN_005": "wait@IN-STAGE", "PLN_006": "wait@EMPTIES,pickup@EMPTIES"} {
 		a := actionFor(t, plan, position)
 		got := allSteps(a)
-		if a.Situation != string(SituationAdd) || strings.Contains(got, "pickup@"+position) {
-			t.Errorf("new position %s planned %s.\nsteps = %s\nA position only the incoming style uses "+
-				"is a delivery unless a bin is known to be bound there.", position, a.Situation, got)
+		if a.Situation != string(SituationSwap) || !strings.Contains(got, "pickup@"+position) {
+			t.Errorf("new position %s planned %s, want its whole swap.\nsteps = %s", position, a.Situation, got)
 		}
 		if !strings.Contains(got, hold) {
 			t.Errorf("new position %s takes delivery with no tooling hold (want %s).\nsteps = %s\n"+
@@ -470,8 +469,8 @@ func TestToolChange_ThePreviewSaysWhereEachNewBinWaits(t *testing.T) {
 	check("the positions an incoming style adds",
 		toolingTestPlan(t, []processes.NodeClaim{left}, []processes.NodeClaim{added}, part, "PLN_001", "PLN_002", "PLN_005", "PLN_006"),
 		map[string]*changeover.PreviewHold{
-			"PLN_005": {At: "IN-STAGE", From: "EMPTIES"},
-			"PLN_006": {At: "EMPTIES", AtSource: true, From: "EMPTIES"},
+			"PLN_005": {At: "IN-STAGE", From: "EMPTIES", ClearedTo: "MARKET"},
+			"PLN_006": {At: "EMPTIES", AtSource: true, From: "EMPTIES", ClearedTo: "MARKET"},
 		})
 
 	unmarked := pressClaim("PRESS", "PRESS_B", "PART-A")
@@ -673,21 +672,18 @@ func toolChangeHoldFixture() []struct {
 
 // seats is a seat reader over named seats; a node not named reads unknown.
 func seats(at map[string]Seat) func(string) NodeState {
-	// An empty seat is empty by the one answer too (binOnNode).
+	// An empty seat is empty by Core's record too.
 	return func(n string) NodeState { return NodeState{Seat: at[n], Empty: at[n] == SeatEmpty} }
 }
 
-// TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly: a marked position whose
-// seat says its carrier has gone is not lifted: its clearance would wait at Core
-// for a bin that is not coming, and the changeover with it. It is brought the
+// TestTooling_AVacantMarkedPositionIsPlannedAsAnOccupiedOne: a marked position
+// gets the tool change's trip whatever its seat says: cleared, and brought the
 // incoming style's bin, held where its tool change holds it (toolChangeHoldAt).
-// Its occupied partner is cleared as before. With the same carrier the vacancy
-// splits the press; with another the bin type already has. A seat that cannot
-// say keeps the lift.
+// Core leaves the clearance out where no bin stands.
 //
 // Scar: on the press sim, SEND BACK dry and then START left the outside position
 // lifting at an empty seat, its clearance waiting at Core.
-func TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly(t *testing.T) {
+func TestTooling_AVacantMarkedPositionIsPlannedAsAnOccupiedOne(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name     string
@@ -703,37 +699,22 @@ func TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly(t *testing.T) {
 			from.ChangeoverEvacNodes = []string{"PRESS", "PRESS_B"}
 			to := pressClaim("PRESS", "PRESS_B", tc.toPart)
 			to.InboundStaging = "IN-STAGE"
-			plan := toolingTestPlanSeated(t, []processes.NodeClaim{from}, []processes.NodeClaim{to}, tc.binTypes,
-				seats(map[string]Seat{"PRESS": SeatBin, "PRESS_B": SeatEmpty}), "PRESS", "PRESS_B")
-
-			vacant := allSteps(actionFor(t, plan, "PRESS_B"))
-			if strings.Contains(vacant, "pickup@PRESS_B") {
-				t.Errorf("the vacant marked position is lifted: %s\nThe lift waits at Core for good.", vacant)
+			planned := func(back Seat) [2]string {
+				plan := toolingTestPlanSeated(t, []processes.NodeClaim{from}, []processes.NodeClaim{to}, tc.binTypes,
+					seats(map[string]Seat{"PRESS": SeatBin, "PRESS_B": back}), "PRESS", "PRESS_B")
+				return [2]string{allSteps(actionFor(t, plan, "PRESS")), allSteps(actionFor(t, plan, "PRESS_B"))}
 			}
-			// Its hold is at its source: the press's paired position has no spot
-			// of its own.
-			if !strings.Contains(vacant, "wait@EMPTIES,pickup@EMPTIES") || !strings.Contains(vacant, "PRESS_B") {
-				t.Errorf("the vacant marked position is not brought its bin, held at its source: %s", vacant)
+			want := planned(SeatBin)
+			if !strings.Contains(want[1], "pickup@PRESS_B") || !strings.Contains(want[1], "wait@EMPTIES,pickup@EMPTIES") {
+				t.Fatalf("the occupied marked position is not cleared and refilled, held at its source: %s", want[1])
 			}
-			occupied := allSteps(actionFor(t, plan, "PRESS"))
-			if !strings.Contains(occupied, "pickup@PRESS,") || !strings.Contains(occupied, "wait@IN-STAGE") {
-				t.Errorf("the occupied marked position is not cleared and refilled as before: %s", occupied)
+			for _, back := range []Seat{SeatEmpty, SeatUnknown} {
+				if got := planned(back); got != want {
+					t.Errorf("with the back's seat reading %v the plan is\n  %v\nwant the occupied one's\n  %v", back, got, want)
+				}
 			}
 		})
 	}
-	t.Run("a seat that cannot say", func(t *testing.T) {
-		t.Parallel()
-		from := pressClaim("PRESS", "PRESS_B", "PART-A")
-		from.ChangeoverEvacNodes = []string{"PRESS", "PRESS_B"}
-		to := pressClaim("PRESS", "PRESS_B", "PART-B")
-		to.InboundStaging = "IN-STAGE"
-		plan := toolingTestPlanSeated(t, []processes.NodeClaim{from}, []processes.NodeClaim{to},
-			map[string]string{"PART-A": "BIG", "PART-B": "SMALL"},
-			seats(map[string]Seat{"PRESS": SeatBin, "PRESS_B": SeatUnknown}), "PRESS", "PRESS_B")
-		if got := allSteps(actionFor(t, plan, "PRESS_B")); !strings.Contains(got, "pickup@PRESS_B") {
-			t.Errorf("an unknown seat lost its lift: %s", got)
-		}
-	})
 }
 
 // ---------------------------------------------------------------------------

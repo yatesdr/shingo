@@ -24,10 +24,10 @@ import (
 // carrier as a dispatched order does, against a window at every node the case
 // names. freeWindows (the drain's and stage 2's) says a window is taken exactly
 // where the vectors say a carrier is coming, including a leg that sets its
-// carrier down there before its last act. The window choice (LoaderWindows) is
-// run, not held to the vectors: its arrivals are the dropoff gate's in-flight
-// arm, which reads delivery_node, so it says taken exactly where the row's
-// delivery node is the window, and that is what is asserted of it.
+// carrier down there before its last act. The window choice (LoaderWindows)
+// asks the dropoff gate, which wants the window empty when a robot gets there:
+// it says taken wherever the row will set its carrier down, so at every place
+// the vectors name and at a staging the carrier leaves again besides.
 func TestComingVectors_TheWindowReadersAgree(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -66,14 +66,19 @@ func TestComingVectors_TheWindowReadersAgree(t *testing.T) {
 			testutil.MustNoErr(t, err, c.Name)
 			raw = string(b)
 		}
-		delivery, coreDelivery := "", ""
+		delivery := ""
 		if c.DeliveryNode != "" {
 			delivery = prefix + c.DeliveryNode
 		}
 		if typ == protocol.OrderTypeComplex {
 			_, delivery = extractEndpoints(stepsAsResolved(steps))
 		}
-		coreDelivery = strings.TrimPrefix(delivery, prefix)
+		setsDown := map[string]bool{strings.TrimPrefix(delivery, prefix): true}
+		for _, s := range steps {
+			if s.Action == protocol.ActionDropoff {
+				setsDown[strings.TrimPrefix(s.Node, prefix)] = true
+			}
+		}
 		o := &orders.Order{EdgeUUID: prefix + "ROW", StationUID: "line-1", OrderType: typ, Status: StatusPending,
 			Quantity: 1, DeliveryNode: delivery, StepsJSON: raw, SourceIntent: SourceIntentForType(typ)}
 		testutil.MustNoErr(t, db.CreateOrder(o), c.Name)
@@ -96,10 +101,9 @@ func TestComingVectors_TheWindowReadersAgree(t *testing.T) {
 			byFree := len(free) == 0
 			byEmpty := d.pure.LoaderWindows(in, 1, SourceIntentEmpty).HeldBy[w.Name] != ""
 			byFull := d.pure.LoaderWindows(in, 1, SourceIntentFull).HeldBy[w.Name] != ""
-			byDelivery := coreDelivery == n
-			if byFree != want || byEmpty != byDelivery || byFull != byDelivery {
-				disagree = append(disagree, fmt.Sprintf("%s | at %s: vectors %v, freeWindows %v; delivery_node %s, LoaderWindows(empty) %v, LoaderWindows(full) %v | steps %s",
-					c.Name, n, want, byFree, coreDelivery, byEmpty, byFull, strings.ReplaceAll(string(c.Steps), "\n", "")))
+			if byFree != want || byEmpty != setsDown[n] || byFull != setsDown[n] || (want && !setsDown[n]) {
+				disagree = append(disagree, fmt.Sprintf("%s | at %s: vectors %v, freeWindows %v; sets down %v, LoaderWindows(empty) %v, LoaderWindows(full) %v | steps %s",
+					c.Name, n, want, byFree, setsDown[n], byEmpty, byFull, strings.ReplaceAll(string(c.Steps), "\n", "")))
 			}
 		}
 		_, err = db.DB.Exec(`UPDATE bins SET claimed_by = NULL WHERE id = $1`, b.ID)

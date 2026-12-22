@@ -28,14 +28,19 @@ func partnerStamp(s resolvedStep) *vacateStamp { return plan.PartnerStamp(s) }
 
 // pairPass is what the leg that ran first in stage 1 hands the leg after it:
 // its this-pass resolved steps and the bins it claimed. It is not re-read from
-// the database nor built for a one-leg slice: a partner already committed or
-// faulted is not in this pass. Only a lift the pass hands over is stamped
+// the database, and partner is nil for a one-leg slice: a partner already
+// committed or faulted is not in this pass. Only a lift the pass hands over is stamped
 // (plan.StampOf); a sibling read from the store is credited unstamped by the
 // park's spot alone (siblingLeg).
 type pairPass struct {
 	partner *orders.Order
 	steps   []resolvedStep
 	claimed []reservedPickup
+
+	// line and lineBare are the pair's line as this pass read it (lineBare):
+	// both legs are fitted to one floor. line is blank until it is read.
+	line     string
+	lineBare bool
 }
 
 // siblingLeg is a leg's swap sibling, read one way for every asker that credits
@@ -216,8 +221,11 @@ func (d *Dispatcher) clearAtStepOver(reads nodeReads, order *orders.Order, steps
 }
 
 // noOtherInFlight is the in-flight half for the loader and destination-gate
-// askers: CheckDropoffCapacity's own predicate — another order delivering to the
-// node that holds a claimed bin — with this order excluded. Unreadable refuses.
+// askers: CheckDropoffCapacity's own predicate — another order holding a claimed
+// bin that will set one down on the node — with this order excluded. A partner
+// whose lift is credited for the node sets nothing down there after it
+// (plan.PartnerLiftsResident), so a pair does not wait on itself here.
+// Unreadable refuses.
 func (d *Dispatcher) noOtherInFlight(node string, order *orders.Order) bool {
 	n, err := d.db.CountInFlightOrdersByDeliveryNodeExcluding(node, order.ID)
 	return err == nil && n == 0
@@ -252,11 +260,13 @@ func stampTime(st, prev *vacateStamp) {
 
 // persistStepStamp writes a stamp (nil clears it) and, when non-empty, an
 // anchor onto step i of the order's PERSISTED plan, which must drop at node.
+// i is the step's place in worked, the plan this pass works.
 // Not a marshal of the caller's slice: loader placement patches steps_json
 // without touching the in-memory plan, and writing the slice back would undo
 // that patch. A step that no longer drops at node is left alone, which is the
 // stamp's own rule.
-func (d *Dispatcher) persistStepStamp(order *orders.Order, i int, node string, st *vacateStamp, anchor string) {
+func (d *Dispatcher) persistStepStamp(order *orders.Order, worked []resolvedStep, i int, node string, st *vacateStamp, anchor string) {
+	i = plan.SentAt(worked, i)
 	var steps []resolvedStep
 	if err := json.Unmarshal([]byte(order.StepsJSON), &steps); err != nil {
 		log.Printf("dispatch: vacated stamp order %d: steps_json unparseable: %v", order.ID, err)
@@ -283,7 +293,7 @@ func (d *Dispatcher) persistStepStamp(order *orders.Order, i int, node string, s
 // journal; no code reads it.
 func (d *Dispatcher) admitVacated(order *orders.Order, steps []resolvedStep, i int, st *vacateStamp, asker string) {
 	steps[i].Vacate = st
-	d.persistStepStamp(order, i, st.Node, st, "")
+	d.persistStepStamp(order, steps, i, st.Node, st, "")
 	logVacated(order, st.Node, st.Bin, st.Partner, asker)
 }
 

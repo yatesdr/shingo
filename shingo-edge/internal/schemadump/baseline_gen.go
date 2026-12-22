@@ -32,7 +32,7 @@ const BaselineRegenCommand = "make schema-baseline (go run ./cmd/schemabaseline)
 //     (shared/scripts/docgen). The order is the plants': where two indexes
 //     cost a query the same, SQLite's planner takes the one made later, so a
 //     born file sorted by name planned a query differently from every
-//     migrated one (TestKeptSpotRows_ReadsNoHistory).
+//     migrated one.
 //
 // It refuses a result with a row in any other table: the Edge's chain seeds
 // none, and the baseline carries none. moduleRoot is the shingo-edge

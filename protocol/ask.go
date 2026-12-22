@@ -77,6 +77,12 @@ const (
 	// is true when the ask arrives, and answers what it did. A repeat is
 	// answered with the first answer.
 	AskChangeoverAct = "changeover.act"
+	// AskSpareKeep: what a kept spot needs now, SpareKeepRequest →
+	// SpareKeepResponse. Core decides it on its own rows and makes at most one
+	// order: a retrieve to a bare spot, or the take-home of a bin that is not the
+	// spare. Asked again it makes nothing twice, so an Edge may ask as often as
+	// it likes.
+	AskSpareKeep = "spare.keep"
 )
 
 // AskKinds is every kind Core answers, in a fixed order. Each side's census
@@ -87,7 +93,7 @@ const (
 func AskKinds() []string {
 	return []string{AskBinLoad, AskBinPush, AskBinCount, AskBinClear, AskQualityHold, AskClearHome,
 		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskSeatRepair, AskLoaderRetrieve, AskPartCreate,
-		AskChangeoverLook, AskChangeoverAct}
+		AskChangeoverLook, AskChangeoverAct, AskSpareKeep}
 }
 
 // EdgeAsk is one question. Body is the kind's request, encoded.
@@ -263,4 +269,32 @@ type LoaderRetrievePart struct {
 	Created     []string          `json:"created"`
 	HeldBy      map[string]string `json:"held_by,omitempty"`
 	Skipped     string            `json:"skipped,omitempty"`
+}
+
+// SpareKeepRequest is the AskSpareKeep body: Spot, the position kept, Line, the
+// line position that keeps it, and what a right bin there is: an empty
+// PayloadCode may ride (Empty), else a full of it. PayloadCode blank says no
+// line keeps the spot any more, and whatever stands there goes home. Fill says
+// a bin may be brought, fetched from Source; without it a wrong bin still goes
+// home and nothing is brought. OriginID is the line's open demand episode, ""
+// for none, with its class (OriginClass*).
+type SpareKeepRequest struct {
+	Spot        string `json:"spot"`
+	Line        string `json:"line"`
+	PayloadCode string `json:"payload_code,omitempty"`
+	Empty       bool   `json:"empty,omitempty"`
+	Fill        bool   `json:"fill,omitempty"`
+	Source      string `json:"source,omitempty"`
+	OriginID    string `json:"origin_id,omitempty"`
+	OriginClass string `json:"origin_class,omitempty"`
+}
+
+// SpareKeepResponse is what Core did: Made, the orders it made (their Edge
+// UUIDs; each reaches the station as a projection, and Core confirms it as it
+// lands), and Say, the operator's sentence for a spot that is not right and that
+// Core made nothing for. An answer with neither, for a spot no line keeps, says
+// no bin stands there and none is on its way.
+type SpareKeepResponse struct {
+	Made []string `json:"made"`
+	Say  string   `json:"say,omitempty"`
 }

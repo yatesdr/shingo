@@ -245,26 +245,23 @@ func (d *Dispatcher) requestHeld(env *protocol.Envelope, orderUUID, what string)
 }
 
 func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.OrderRequest) {
-	stationID := env.Src.Station
 	if d.requestHeld(env, p.OrderUUID, "order request") {
 		return
 	}
-	if p.OrderType == protocol.OrderTypeTakeHome {
-		move, refusal := d.takeHomeMove(p)
-		if refusal != nil {
-			if d.binsRows != nil {
-				refusal.Rows = d.binsRows(p.SourceNode)
-			}
-			d.replies.SendRefusal(env, *refusal)
-			return
-		}
-		p = move
+	if _, refusal := d.takeOrder(env, p); refusal != nil {
+		d.replies.SendRefusal(env, *refusal)
 	}
+}
+
+// takeOrder issues the plain order p asks for on behalf of env's station and
+// asks for its hand once, inside the door. A refusal wrote no row; an order the
+// planner cannot serve is issued and failed.
+func (d *Dispatcher) takeOrder(env *protocol.Envelope, p *protocol.OrderRequest) (*orders.Order, *protocol.OrderError) {
 	// The planner decides before the row is born, so the pick rides the INSERT
 	// (orders.plan) and the scanner does not pick again. The decision is
 	// applied to the born row below, as planTransport applied it.
 	var decided *transportDecision
-	order, payloadCode, lifecycleErr := d.lifecycle.CreateInboundOrder(stationID, p,
+	order, payloadCode, lifecycleErr := d.lifecycle.CreateInboundOrder(env.Src.Station, p,
 		func(o *orders.Order, payloadCode string, cart *bins.Bin) plan.Plan {
 			if !d.planner.decidesAhead(o.OrderType) {
 				return plan.Plan{}
@@ -283,9 +280,8 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 		if d.binsRows != nil && len(lifecycleErr.Touched) > 0 {
 			rows = d.binsRows(lifecycleErr.Touched...)
 		}
-		d.replies.SendRefusal(env, protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: lifecycleErr.Code,
-			Detail: lifecycleErr.Detail, Rows: rows})
-		return
+		return nil, &protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: lifecycleErr.Code,
+			Detail: lifecycleErr.Detail, Rows: rows}
 	}
 	if d.postBirthHook != nil {
 		d.postBirthHook(order.ID)
@@ -312,13 +308,13 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 			if order.QueueCode != "" {
 				d.parkBorn(order)
 			}
-			return
+			return order, nil
 		}
 		d.failOrder(order, env, planErr.Code, planErr.Detail)
-		return
+		return order, nil
 	}
 	if result == nil || result.Handled {
-		return
+		return order, nil
 	}
 	if payloadCode != "" && order.PayloadCode == "" {
 		if err := d.db.UpdateOrderPayloadCode(order.ID, payloadCode); err != nil {
@@ -339,45 +335,7 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 	default:
 		d.acquireBorn(order, nil)
 	}
-}
-
-// takeHomeMove is a station's take-home (protocol.OrderTypeTakeHome) as the
-// move Core issues for it: the bin it names, standing on its source, to where
-// TakeHome sends it. Refused in the station's words: a bin Core does not have,
-// or not on the source; a bin another order holds (a claim or a pending
-// reservation), which is that order's to move, as a set-down return yields
-// one (a station's move would take the hold); a bin with no home.
-// PIN: TestTakeHome_TheStationsAskIsAMoveToItsHome (engine)
-func (d *Dispatcher) takeHomeMove(p *protocol.OrderRequest) (*protocol.OrderRequest, *protocol.OrderError) {
-	refuse := func(code protocol.TermCode, detail string) (*protocol.OrderRequest, *protocol.OrderError) {
-		log.Printf("dispatch: take-home %s of bin %d off %s refused: %s", p.OrderUUID, p.BinID, p.SourceNode, detail)
-		return nil, &protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: string(code), Detail: detail}
-	}
-	var bin *bins.Bin
-	var err error
-	if p.BinID > 0 {
-		bin, err = d.db.GetBin(p.BinID)
-	}
-	switch {
-	case err != nil:
-		return refuse(protocol.TermNoSourceBin, fmt.Sprintf("read bin %d: %v", p.BinID, err))
-	case bin == nil || bin.NodeName != p.SourceNode:
-		label := ""
-		if bin != nil {
-			label = bin.Label
-		}
-		return refuse(protocol.TermNoSourceBin, (&NotAtSourceError{BinID: p.BinID, Label: label, Source: p.SourceNode}).Error())
-	case bin.ClaimedBy != nil || bin.HasPendingReservation:
-		return refuse(protocol.TermNoSourceBin, fmt.Sprintf("bin %s is held for another order, which moves it", bin.Label))
-	}
-	dest, why, _, err := d.TakeHome(bin)
-	if err != nil {
-		return refuse(protocol.TermNoStorage, fmt.Sprintf("bin %s has no home with room: %v", bin.Label, err))
-	}
-	log.Printf("dispatch: take-home %s: bin %s off %s to %s (%s)", p.OrderUUID, bin.Label, p.SourceNode, dest.Name, why)
-	move := *p
-	move.OrderType, move.DeliveryNode = protocol.OrderTypeMove, dest.Name
-	return &move, nil
+	return order, nil
 }
 
 // ErrParentGone is a dig refused because the order it was for had already
@@ -828,6 +786,7 @@ func (d *Dispatcher) DemoteAfterFleetRefusal(order *orders.Order, refusal error,
 			"as asked, with its holds, until a person releases it: %v", order.ID, order.AskedVendorOrderID, refusal)
 		return
 	}
+	d.backToSent(order)
 	d.setQueueReason(order, code, cause, params)
 	if order.Status == protocol.StatusPending {
 		if err := d.lifecycle.Park(order, "dispatcher"); err != nil {

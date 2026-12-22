@@ -4396,6 +4396,39 @@ async function settingsSectionsPins(h) {
         }
     });
 
+    // THE OFFERED START LIGHTS WITHOUT A RELOAD: greyed until the Edge has
+    // heard Core, its item is read again on the page's timer, and the tab is
+    // drawn once, when it lights. With nothing greyed the timer reads nothing.
+    await pin('a health item\'s START greyed until Core is heard lights by itself', async () => {
+        const intervals = [];
+        let waits = true;
+        let reads = 0;
+        const ctx = loadPage({
+            allowSheet: true, hash: '#tab=settings', intervals,
+            extraIds: { 'sp-st': pickerHost('sp-st'), 'pd-scrlines': pickerHost('pd-scrlines') },
+            fetch: url => {
+                if (url !== '/api/processes/1/catid-health') return null;
+                reads++;
+                return okJSON({ items: [{ kind: 'wrong_part', severity: 'red', headline: 'The PLC is on 1002',
+                    action: Object.assign({ kind: 'start_changeover', to_style_id: 20, to_style_name: 'ALT' }, waits ? { waits: true } : {}) }] });
+            },
+        });
+        ctx.win.CatidHealth = require(path.join(SRC_DIR, 'catid-health.js'));
+        const start = () => (ctx.root.innerHTML.match(/<button[^>]*data-act="ch-start"[^>]*>/) || [''])[0];
+        await settle();
+        intervals[0]();
+        await settle();
+        if (start().indexOf(' disabled') < 0) throw new Error('Core not heard, the item\'s START reads ' + JSON.stringify(start()));
+        waits = false;
+        intervals[0]();
+        await settle();
+        if (!start() || start().indexOf(' disabled') >= 0) throw new Error('Core heard, the item\'s START reads ' + JSON.stringify(start()));
+        const was = reads;
+        intervals[0]();
+        await settle();
+        if (reads !== was) throw new Error('nothing is greyed, and the timer read the items again');
+    });
+
     // A DOT WHERE SOMETHING STILL NEEDS FILLING IN, with why, said where it is
     // reached: a counter not wired, a line with no position.
     await pin('the section list lights a dot, with why, on a counter not wired and a line still missing a position', async () => {

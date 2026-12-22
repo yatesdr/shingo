@@ -45,10 +45,9 @@ func (r NodeBinsRow) Layers() (int, bool) { return ToteLayers(r.TotesOnCart, r.T
 
 // CarrierState is what stands on a cart, one value: Core's finders, counts,
 // pool, bind, unloader walk, drop choice and drain read it, and so do the
-// Edge's board empties line and SEND BACK line (its chain readiness asks the
-// row's part and Stocked instead, wrongCarrier). The values are the strings
-// Core's SQL twin (store/internal/helpers CarrierStateSQL) renders, pinned equal by its
-// agreement table.
+// Edge's board empties line and SEND BACK line. The values are the strings
+// Core's SQL twin (store/internal/helpers CarrierStateSQL) renders, pinned equal
+// by its agreement table.
 type CarrierState string
 
 const (

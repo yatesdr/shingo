@@ -49,7 +49,8 @@ func TestEdgeOrders_AStagedOrderWhoseReleaseWentOutOffersNoRelease(t *testing.T)
 // the offer's one button in data-release-button (orders.js confirms and posts
 // that button's body), and nothing where the offer could not be read. A
 // changeover lift at 0 is RELEASE EMPTY's, with no keypad, though it takes a
-// count of 0 (release.Offer.TakesCount, the door's).
+// count of 0 (release.Offer.TakesCount, the door's). Where the door refuses a
+// Release now (ReleaseRefused) the button is dead, with the door's words.
 func TestEdgeOrders_TheReleaseButtonCarriesItsOffer(t *testing.T) {
 	t.Parallel()
 	staged := func(id int64) domain.Order {
@@ -57,8 +58,9 @@ func TestEdgeOrders_TheReleaseButtonCarriesItsOffer(t *testing.T) {
 			Status: protocol.StatusStaged, DeliveryNode: "ALN_001"}
 	}
 	html := renderOrdersBody(t, map[string]any{
-		"ActiveOrders": []domain.Order{staged(51), staged(52), staged(53), staged(54)},
-		"WaitSince":    map[int64]string{},
+		"ActiveOrders":   []domain.Order{staged(51), staged(52), staged(53), staged(54), staged(55)},
+		"WaitSince":      map[int64]string{},
+		"ReleaseRefused": map[int64]string{55: "the changeover is being cancelled"},
 		"ReleaseOffers": map[int64]*release.Offer{
 			51: {Header: release.HeaderSetsDown, Buttons: []release.Button{release.ButtonRelease}, Asks: true},
 			52: {Header: release.HeaderSteady, Count: true, Buttons: []release.Button{release.ButtonReleasePartial, release.ButtonBinEmpty}, Asks: true},
@@ -73,6 +75,8 @@ func TestEdgeOrders_TheReleaseButtonCarriesItsOffer(t *testing.T) {
 		{`data-action="releaseOrder:52" data-payload-code="" data-release-keypad="yes"`, true},
 		{`data-action="releaseOrder:53" data-payload-code="">Release`, true},
 		{`data-action="releaseOrder:54" data-payload-code="" data-release-keypad="no" data-release-button="release_empty"`, true},
+		{`data-action="releaseOrder:55"`, false},
+		{`disabled>Release</button> <span class="orders-subtext">the changeover is being cancelled</span>`, true},
 		{`data-release-count`, false},
 	} {
 		if got := strings.Contains(html, c.text); got != c.want {

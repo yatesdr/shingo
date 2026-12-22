@@ -27,9 +27,17 @@ type SwapDispatch struct {
 
 	// FollowOns is how many orders the pair leaves to be made after a lift:
 	// one per position its legs lift from and set nothing down on
-	// (followOnPositions), a sequential line's backfill. The plans count them
-	// (OrderCount), so the episode expects them.
+	// (followOnPositions), a sequential line's backfill. sendSwap counts
+	// them (orderCount), so the episode expects them.
 	FollowOns int `json:",omitempty"`
+}
+
+// orderCount is how many orders the swap makes in the end, 0 for none.
+func (d *SwapDispatch) orderCount() int {
+	if d == nil {
+		return 0
+	}
+	return len(d.Orders) + d.FollowOns
 }
 
 // SwapOrder is one order of a normal swap.
@@ -73,8 +81,8 @@ func BuildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapD
 }
 
 // buildSwapDispatchWith is BuildSwapDispatch with Core's node kinds as the
-// request holds them (Deck.Kinds, Engine.CoreNodeKinds: derived once per node
-// list, read from memory), which rule 6 reads; BuildSwapDispatch passes none,
+// request holds them (Engine.CoreNodeKinds: derived once per node list, read from
+// memory), which rule 6 reads; BuildSwapDispatch passes none,
 // and an empty list reads every named source as one spot.
 func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kinds domain.CoreNodeKinds) (*SwapDispatch, error) {
 	if err := noSwapOfItsOwn(node, claim); err != nil {
@@ -119,10 +127,8 @@ func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kin
 // noSwapOfItsOwn refuses, by name, a claim whose swap type has no swap of its
 // own: flowspec's facts table has a row for every type the door has an arm for
 // (TestFacts_AgreeWithTheDoor), and none for "simple", a loader's manual_swap,
-// a blank or an unknown name. REQUEST asks it first, before a vacant line's
-// delivery too (BuildConsumePlan, BuildProducePlan), so such a row is refused
-// in one sentence whatever stands on the line (the bare-move fallback and its
-// type list do not exist).
+// a blank or an unknown name. REQUEST asks it first (planSwap), so such a
+// row is refused in one sentence.
 func noSwapOfItsOwn(node *processes.Node, claim *processes.NodeClaim) error {
 	if _, ok := flowspec.FactsOf(claim.SwapMode); ok {
 		return nil
@@ -251,11 +257,8 @@ func requireOutboundDestination(node *processes.Node, claim *processes.NodeClaim
 func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim, waitsAt string, waitErr error) error {
 	switch claim.SwapMode {
 	case protocol.SwapModeSingleRobot:
-		// A keep-staged claim's swap is this same swap: its carrier comes from the
-		// spot (refillPickup), and where the spot is the inbound staging there is
-		// no fetch to stage it (stageSteps). Decided by the claim's configuration,
-		// never by what Core says is standing there. Both stagings, or neither:
-		// No staging is the direct trip.
+		// A keep-staged claim's swap is this same swap, its fetch naming the spot
+		// (refillPickup). Both stagings, or neither: No staging is the direct trip.
 		if waitErr != nil {
 			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes here: "+
 				"it fetches its bin from its keep-staged spot, and a kept spot needs a staging node", node.Name)

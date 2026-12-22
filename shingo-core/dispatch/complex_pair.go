@@ -146,15 +146,15 @@ func (d *Dispatcher) dispatchPairInOnePass(self *orders.Order, legs []*orders.Or
 	// prepared first hands the next its plan and the pickups it reserved
 	// (pairPass), which the vacated-slot rule reads; nothing is hard yet.
 	ready := make([]preparedLeg, 0, len(legs))
-	var pc *pairPass
+	pc := &pairPass{}
 	for _, leg := range stageOneOrder(legs, func(n string) bool { return isStorageDropoff(d.db, n) }) {
 		steps, hand, reserved, st := d.prepareComplexHand(leg, pc)
 		if st.done {
 			return d.pairLegStopped(legs, leg, st.err)
 		}
 		ready = append(ready, preparedLeg{order: leg, steps: steps, hand: hand})
-		if pc == nil {
-			pc = &pairPass{partner: leg, steps: steps, claimed: reserved}
+		if pc.partner == nil {
+			pc.partner, pc.steps, pc.claimed = leg, steps, reserved
 		}
 	}
 
@@ -287,6 +287,7 @@ func (d *Dispatcher) pairLegStopped(legs []*orders.Order, leg *orders.Order, err
 func (d *Dispatcher) parkPair(legs []*orders.Order, blocked *orders.Order) {
 	for _, leg := range legs {
 		d.releaseLegHoldings(leg, "pair park")
+		d.backToSent(leg)
 	}
 
 	// Re-read the blocked leg: its phase wrote the queue detail through

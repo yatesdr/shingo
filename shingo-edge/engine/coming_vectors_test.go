@@ -278,13 +278,14 @@ func otherBuilderLegs() []builtLeg {
 		for _, at := range []string{"IN-STG", ""} {
 			a := changeover.NodeAction{CoreNodeName: "LINE", SupplyOrder: &changeover.OrderSpec{Retrieve: &changeover.RetrieveOrderSpec{
 				RetrieveEmpty: role == protocol.ClaimRoleProduce, DeliveryNode: "LINE", SourceNode: "IN", PayloadCode: "NEXT"}}}
-			holdInbound(&a, at)
+			holdInbound(&a, at, "")
 			leg(name+"/add, held "+heldWhere(at), legSteps(a.SupplyOrder))
 		}
 		kept := *to
 		kept.KeepStagedNode = "SPOT"
-		a := changeover.NodeAction{CoreNodeName: "LINE"}
-		holdSpareInbound(&a, &kept)
+		a := changeover.NodeAction{CoreNodeName: "LINE", SupplyOrder: &changeover.OrderSpec{Retrieve: &changeover.RetrieveOrderSpec{
+			RetrieveEmpty: role == protocol.ClaimRoleProduce, DeliveryNode: "LINE", SourceNode: "IN", PayloadCode: "NEXT"}}}
+		holdInbound(&a, "SPOT", spotNode(&kept))
 		leg(name+"/add, held on its kept spot", legSteps(a.SupplyOrder))
 	}
 	for _, mode := range []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeTwoRobot} {
@@ -293,7 +294,7 @@ func otherBuilderLegs() []builtLeg {
 			c := BuildSwapChangeoverSteps(from, to, "B", "LINE")
 			supply, evac := c.SupplySteps(), c.EvacSteps()
 			a := changeover.NodeAction{CoreNodeName: "LINE", SupplyOrder: c.supply, EvacOrder: c.evac}
-			holdInbound(&a, at)
+			holdInbound(&a, at, "")
 			// A leg that sets nothing down on the position is not held
 			// (holdComplexInbound): it is vectors.json's leg as it stands.
 			if held := legSteps(a.SupplyOrder); !sameSteps(held, supply) {
@@ -394,7 +395,7 @@ func TestComingVectors_MoreLegsAreTheBuildersShapes(t *testing.T) {
 // files (vectors.json and legs.json): every case, stored as the Edge stores its row (storeComingVector), is
 // answered at every node it names as the case says, by each of the three reads
 // that ask "is a carrier coming to X" here: the live-placing SQL (store
-// PlacingAt: REQUEST's dependent positions, the produce hold), the SEND BACK
+// PlacingAt: the produce hold, Robot 3's follow-on), the SEND BACK
 // line's placing fact (domain, over rows in hand) and the changeover gates'
 // orderPlacesBinAtAny (over the stored steps).
 func TestComingVectors_TheEdgesReadersAgree(t *testing.T) {
@@ -414,8 +415,8 @@ func TestComingVectors_TheEdgesReadersAgree(t *testing.T) {
 			if want {
 				wantPlacing = orders.PlacingCarrier
 			}
-			if placing[node] != wantPlacing {
-				t.Errorf("%s: PlacingAt %s = %v, the vectors say placing %v", c.Name, node, placing[node], want)
+			if placing != wantPlacing {
+				t.Errorf("%s: PlacingAt %s = %v, the vectors say placing %v", c.Name, node, placing, want)
 			}
 			line := domain.SendBackFacts{Paired: node}
 			line.OrderFacts([]orders.Order{*row}, nil)
@@ -471,7 +472,7 @@ func storeComingVector(t *testing.T, db *store.DB, i int, c comingvectors.Case) 
 // a function whose body names protocol.ComplexOrderStep does. A new primitive
 // names the type, so it shows up in the census, and joins this list.
 var legPrimitives = map[string]bool{
-	"buildStep": true, "stationWait": true, "spotPickup": true, "relayPickup": true, "stagingDropoff": true,
+	"buildStep": true, "stationWait": true, "relayPickup": true, "stagingDropoff": true,
 	"refillPickup": true, "swapWait": true, "readyWait": true, "stageSteps": true,
 	"out": true, "in": true, "singleRobot": true, "twoRobot": true, "pressIndex": true, "trip": true,
 	"takeOut": true, "bringAndHold": true,
@@ -497,8 +498,7 @@ var legSites = map[string]legSite{
 	"changeover_tooling.go:holdComplexInbound": {cases: []string{
 		"tool_change/single_robot/consume/changeover evac, held at staging",
 		"tool_change/two_robot/consume/changeover supply, held at staging"}},
-	"changeover_tooling.go:holdInbound":           {cases: []string{"tool_change/consume/add, held at", "tool_change/produce/add, held at"}},
-	"changeover_tooling.go:holdSpareInbound":      {cases: []string{"tool_change/consume/add, held on its kept spot", "tool_change/produce/add, held on its kept spot"}},
+	"changeover_tooling.go:holdInbound":           {cases: []string{"tool_change/consume/add, held", "tool_change/produce/add, held"}},
 	"changeover_tooling.go:setCarryoverRoundTrip": {cases: []string{"tool_change/carry-over round trip"}},
 	"material_orders.go:BuildReleaseSteps":        {cases: []string{"release/off the line"}},
 	"material_orders.go:BuildSequentialBackfillSteps": {cases: []string{"sequential/consume/backfill B, standalone",
@@ -532,7 +532,6 @@ var legSites = map[string]legSite{
 	"material_orders.go:readyWait":                  {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:refillPickup":               {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:relayPickup":                {why: "a step, not a leg: the legs of its callers are the cases"},
-	"material_orders.go:spotPickup":                 {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:stagingDropoff":             {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:stationWait":                {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:swapWait":                   {why: "a step, not a leg: the legs of its callers are the cases"},

@@ -32,9 +32,10 @@ func (db *DB) ListPendingOutbox(limit int) ([]messaging.Message, error) {
 }
 
 // ListUnsentOutboxByType returns every unsent outbox message matching any of
-// the given msg_type values (messaging.ListUnsentByType). The boot's CANCEL
-// reads a changeover's act still unsent through it (Engine.adoptCancelOnOutbox),
-// and the engine's tests read the outbox through it.
+// the given msg_type values (messaging.ListUnsentByType): a changeover's act
+// still unsent (Engine.adoptActOnOutbox), and the requests the broker has not
+// taken (CoreSyncService.requestsSent). The engine's tests read the outbox
+// through it.
 func (db *DB) ListUnsentOutboxByType(msgTypes []string) ([]messaging.Message, error) {
 	return messaging.ListUnsentByType(db.DB, msgTypes)
 }

@@ -18,6 +18,11 @@ type ComplexPlan struct {
 	// its claim's inbound source (Allocator.reanchorVacantPickup). The caller
 	// persists ResolvedSteps, as it does a widened plan.
 	Reanchored bool
+	// InTheWay is the pickup at a position the order's line is fed from where a
+	// bin stands that the leg cannot take and no live move is taking away
+	// (Allocator.missPickup): the dispatcher asks for its take-home
+	// (askFedPosition) once the reserve is done. nil for none.
+	InTheWay *pickupNeed
 }
 
 // BuildComplexPlan wraps already-resolved steps as a plan. Pure.

@@ -193,7 +193,9 @@
     border: 1px solid var(--sub-3); background: var(--os-surface);
     color: var(--os-text); font: inherit; font-size: 17px; font-weight: 600; cursor: pointer; }
 .os-comp-root .os-btn-primary { background: var(--os-accent-solid); border-color: var(--os-accent-solid); }
-.os-comp-root .os-btn-primary[disabled] { opacity: .45; cursor: default; }
+/* Not pressable: the station's outline with readable text (operator.css), not
+   dimmed. START says why on itself. */
+.os-comp-root .os-btn-primary[disabled] { background: none; border-color: #3a3f4e; color: #aab; cursor: default; }
 .os-comp-root .os-btn-quiet { border-color: transparent; background: transparent; color: var(--os-text-muted); }
 .os-comp-root .os-btn-lg { min-height: 72px; font-size: 20px; padding: 0 32px; }
 .os-comp-root .os-btn-sm { min-height: 44px; font-size: 15px; padding: 0 14px; }

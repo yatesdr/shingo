@@ -98,13 +98,23 @@ type Point struct {
 
 // ActFacts are the facts of the act itself.
 type ActFacts struct {
-	Loaded   Need            // NeedPoint
+	Loaded   Need            // NeedChangeover, NeedPoint
 	PointErr error           // G3: the act's point could not be fetched
 	Points   map[int64]Point // by order id
+	// Cancelling (G10): an open changeover being cancelled changes a position
+	// the act releases at, or the act is that changeover's own release (doors
+	// 5 and 6). ChangeoverErr: the changeover could not be read, so whether
+	// it is being cancelled is unknown (G4).
+	Cancelling    bool
+	ChangeoverErr error
 }
 
-// NeedPoint is the act's one Core read (releasePoints).
-const NeedPoint Need = 1 << 30
+// NeedPoint is the act's one Core read (releasePoints). NeedChangeover is its
+// legs' changeover rows, read off the Edge, before any leg is decided.
+const (
+	NeedPoint      Need = 1 << 30
+	NeedChangeover Need = 1 << 29
+)
 
 // ActLeg is one leg of an act: its facts, where it stands, and its press —
 // the legs one decision of the operator's covers together (a pair, a
@@ -201,10 +211,12 @@ var purposeOrder = []Purpose{PurposeReady, PurposeToolingDone, PurposeSwap}
 // buttons.
 func PurposeOrder() []Purpose { return append([]Purpose(nil), purposeOrder...) }
 
-// PlanAct decides an act over its leg set. An operator act is refused at the
-// first refusal-class verdict and nothing is recorded; a re-evaluation turns
-// a refusal into a hold that waits for a click:
+// PlanAct decides an act over its leg set: an operator act is refused at the
+// first refusal, recording nothing; a re-evaluation holds instead:
 //
+//  0. G10: an act at a position a changeover being cancelled changes is
+//     refused (G4 when that changeover cannot be read); a re-evaluation holds
+//     each leg it covers until the cancel ends;
 //  1. scope: a leg is covered when its current or next station wait carries
 //     the act's purpose (an act with no purpose takes the earliest decision
 //     its legs owe); a re-evaluation covers a leg at its intent's wait;
@@ -229,6 +241,13 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 		purpose = inferredPurpose(legs)
 	}
 	plan := ActPlan{Purpose: purpose, NeedLeg: -1}
+	if !f.Loaded.Has(NeedChangeover) {
+		return ActPlan{Need: NeedChangeover, NeedLeg: -1}
+	}
+	cgate, cerr := changeoverGate(f)
+	if cerr != nil && !a.Reevaluation {
+		return ActPlan{Purpose: purpose, NeedLeg: -1, Gate: cgate, Refusal: cerr}
+	}
 	decisions := make([]Decision, len(legs))
 	for i, l := range legs {
 		d := Decision{OrderID: l.Leg.OrderID, Index: i, Point: l.Point}
@@ -265,6 +284,15 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 			decisions[i] = d
 			continue
 		}
+		if cerr != nil {
+			// A re-evaluation: the press it carries holds until the cancel ends.
+			d.Verdict, d.Gate, d.Sentence = Hold, cgate, cerr.Error()
+			if cgate == G10 {
+				d.Sentence = cancellingHold
+			}
+			decisions[i] = d
+			continue
+		}
 		trunk := PlanLeg(a, l.Leg)
 		operator := !a.Reevaluation
 		if trunk.Need != 0 {
@@ -296,6 +324,19 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 
 	plan.Decisions = commitOrder(f, decisions)
 	return plan
+}
+
+// changeoverGate is G10: a changeover being cancelled changes a position of
+// the act (ErrChangeoverCancelling), or the changeover could not be read (G4,
+// never read as "not cancelling"); "" and nil when neither.
+func changeoverGate(f ActFacts) (string, error) {
+	switch {
+	case f.ChangeoverErr != nil:
+		return G4, fmt.Errorf("could not read whether the changeover is being cancelled (%w)", f.ChangeoverErr)
+	case f.Cancelling:
+		return G10, ErrChangeoverCancelling
+	}
+	return "", nil
 }
 
 // holdForThePress is G1's remembering: a leg not yet moving, whose partner on

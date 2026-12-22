@@ -76,7 +76,11 @@ func (h *CoreHandler) enqueueEnvelope(msgType, stationID string, env interface{ 
 	return h.db.EnqueueOutbox(h.dispatchTopic, data, msgType, stationID)
 }
 
-// replyData builds and publishes a data reply envelope to the requesting edge station.
+// replyData builds and publishes a data reply envelope to the requesting edge
+// station, its CorID the id of the envelope it answers: the Edge takes a
+// heartbeat ack or a registered reply only when that names an ask of its own
+// process.
+// PIN: TestCoreHandler_TheAckAndTheRegisteredReplyNameTheirAsk
 func (h *CoreHandler) replyData(env *protocol.Envelope, subject string, payload any) {
 	dst := protocol.Address{Role: protocol.RoleEdge, Station: env.Src.Station}
 	reply, err := protocol.NewDataReply(subject, h.coreAddr(), dst, env.ID, payload)

@@ -286,13 +286,13 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 		t.Fatalf("changeover made legs=%d refills=%d returns=%d, want 2, 0, 1",
 			len(co.legs), len(co.refills), len(co.returns))
 	}
-	// The return is a take-home: the Edge names the bin, Core the home, the
-	// market its part comes from (dispatch.Dispatcher.TakeHome).
+	// The return is Core's take-home (dispatch.Dispatcher.KeepSpare), to the
+	// market its part comes from, and the station holds it as Core made it.
 	ret := co.returns[0]
-	if c := coreOf(ret); holds(c) != spare.ID || c.VendorOrderID == "" || ret.DeliveryNode != "" ||
+	if c := coreOf(ret); holds(c) != spare.ID || c.VendorOrderID == "" || ret.DeliveryNode != c.DeliveryNode ||
 		ret.PayloadCode != kscPartA || !inGroup(c.DeliveryNode, market) {
 		t.Fatalf("return: Core holds bin %d vendor %q to %q, Edge to %q carrying %q; want the spare %d with the "+
-			"fleet, to a slot of %s Core chose, carrying %s", holds(c), c.VendorOrderID, c.DeliveryNode,
+			"fleet, to one slot of %s at both, carrying %s", holds(c), c.VendorOrderID, c.DeliveryNode,
 			ret.DeliveryNode, ret.PayloadCode, spare.ID, kscMarket, kscPartA)
 	}
 	for _, leg := range co.legs {

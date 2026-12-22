@@ -17,6 +17,7 @@ import (
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
+	"shingocore/store/internal/helpers"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 	"shingocore/store/plantclaims"
@@ -2069,6 +2070,49 @@ func TestV218_UpAndDown(t *testing.T) {
 		up.Close()
 		if got := comment(); !strings.Contains(got, corrected) {
 			t.Errorf("boot %d: after up orders.recovers_order_id's comment is %q, want v218's (%q)", boot, got, corrected)
+		}
+	}
+}
+
+// TestV219_UpAndDown: v219's index (idx_orders_home_clear, the live clears'
+// orders by delivery node) is there at this build, its predicate the clauses a
+// live clear's reads render (helpers.LiveClearOnNodeSQL), so the planner can use
+// it; down drops it and leaves orders' delivery_node index; up brings it back,
+// twice without error.
+func TestV219_UpAndDown(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	const index = "idx_orders_home_clear"
+	there := func() string {
+		return rowsOf(t, db.DB, `SELECT COALESCE((SELECT indexdef FROM pg_indexes WHERE indexname = '`+index+`'), '')`)[0]
+	}
+	const want = "CREATE INDEX " + index + " ON public.orders USING btree (delivery_node) " +
+		"WHERE ((edge_uuid ~~ 'core-clear-%'::text) AND (status <> ALL (ARRAY['cancelled'::text, " +
+		"'confirmed'::text, 'failed'::text, 'skipped'::text])))"
+	if got := there(); got != want {
+		t.Fatalf("at this build %s is %q, want %q", index, got, want)
+	}
+	for _, clause := range []string{"edge_uuid LIKE 'core-clear-%'", "status NOT IN ('cancelled','confirmed','failed','skipped')"} {
+		if !strings.Contains(helpers.LiveClearOnNodeSQL("n"), clause) {
+			t.Errorf("a live clear's reads no longer say %q, which %s is partial on, so the planner cannot "+
+				"use it: a new migration remakes the index on the clauses they say", clause, index)
+		}
+	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 219), "down through 219")
+	if got := there(); got != "" {
+		t.Errorf("after down %s is there: %q", index, got)
+	}
+	if !schema.IndexExists(db, "idx_orders_delivery_node") {
+		t.Errorf("down through 219 took idx_orders_delivery_node, which v219 did not add")
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if got := there(); got != want {
+			t.Errorf("boot %d: after up %s is %q, want %q", boot, index, got, want)
 		}
 	}
 }

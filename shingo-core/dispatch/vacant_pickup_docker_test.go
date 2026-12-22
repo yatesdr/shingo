@@ -5,6 +5,7 @@ package dispatch
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -14,6 +15,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/payloads"
 	"shingocore/store/plantclaims"
 )
 
@@ -365,11 +367,11 @@ func TestVacantPickup_SendBackTakesThePairsHoldOutLoud(t *testing.T) {
 // on-deck is named by a live move taking it away (a wrong carrier's clear,
 // SEND BACK's move) that has been sent and claims it, so the find no longer
 // returns it; the pair holds on waiting_for_outside, never waiting_for_material,
-// for both roles, flipped and unflipped. And a carrier the produce filter
-// refuses (it holds the part) holds the pair on waiting_for_material while
-// nothing is taking it (an unknown seat's residual), then on
-// waiting_for_outside once its clear is live, before the clear is sent.
-// MUTATION: drop missPickup's miss-with-bins arm: every row but the first filter one reads waiting_for_material.
+// for both roles, flipped and unflipped. So does a carrier the produce filter
+// refuses (it holds the part) once its clear is live, before the clear is sent.
+// With no move taking it Core asks for its take-home, which
+// TestFedPosition_AWrongBinGoesHomeAndThePairGoes (engine) covers.
+// MUTATION: drop missPickup's miss-with-bins arm: every row reads waiting_for_material.
 func TestVacantPickup_ACarrierBeingTakenOffHoldsForOutside(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
@@ -395,91 +397,128 @@ func TestVacantPickup_ACarrierBeingTakenOffHoldsForOutside(t *testing.T) {
 		t.Parallel()
 		c := newVPCell(t, "VP8", protocol.ClaimRoleProduce)
 		full := prResident(t, c.db, c.deck, c.binType, c.part, "VP8-FULL-ON-DECK")
-		r1, r2 := c.submitPair("VP8", false, "VP8-r2", "VP8-r1")
-		c.scan(r1, r2)
-		c.requireHolds(protocol.QueueWaitingForMaterial, r1, r2)
 		clearMove := &orders.Order{EdgeUUID: "vp8-clear", StationUID: "line-1", OrderType: protocol.OrderTypeMove,
 			Status: protocol.StatusQueued, Quantity: 1, SourceNode: c.deck.Name, DeliveryNode: c.out.Name,
 			NamedBinID: &full.ID}
 		testutil.MustNoErr(t, c.db.CreateOrder(clearMove), "its clear")
+		r1, r2 := c.submitPair("VP8", false, "VP8-r2", "VP8-r1")
 		c.scan(r1, r2)
 		c.requireHolds(protocol.QueueWaitingForOutside, r1, r2)
 	})
 }
 
+// TestVacantPickup_ABinWithNowhereToGoIsLoggedOnceAWait: the on-deck holds a
+// bin the pair cannot use and Core has no home for. Every pass asks for it
+// again, and the reason it stays is logged once.
+// MUTATION: hand keepSpare log.Printf from askFedPosition: a line a pass.
+func TestVacantPickup_ABinWithNowhereToGoIsLoggedOnceAWait(t *testing.T) {
+	t.Parallel()
+	c := newVPCell(t, "VP10", protocol.ClaimRoleConsume)
+	testutil.MustNoErr(t, c.db.CreatePayload(&payloads.Payload{Code: "VP10-NO-LINE", UOPCapacity: 10}), "a part no line runs")
+	prResident(t, c.db, c.deck, c.binType, "VP10-NO-LINE", "VP10-STRAY")
+	var lines []string
+	c.d.DebugLog = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	r1, r2 := c.submitPair("VP10", false, "VP10-r2", "VP10-r1")
+	for range 4 {
+		c.scan(r1, r2)
+	}
+	c.requireHolds(protocol.QueueWaitingForOutside, r1, r2)
+	said := 0
+	for _, l := range lines {
+		if strings.Contains(l, "no home with room") {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("why the bin stays was logged %d times over 4 passes, want once", said)
+	}
+}
+
 // TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier: the claim's inbound
-// source is a group of two empties, the on-deck is vacant with nothing coming, and
-// the pair's refill of the on-deck draws from that group too (flipped, the index
-// leg's own later pickup; unflipped, the other leg's), already resolved to the
-// slot the fallback's finder ranks first. The fallback leaves that carrier to the
-// refill and takes the other, and the pair goes; taking the refill's carrier
-// holds the pair's partial set for good.
+// source is a group of two carriers of the role (empties for produce, fulls for
+// consume), the on-deck is vacant with nothing coming, and the pair's refill of
+// the on-deck draws from that group too (flipped, the index leg's own later
+// pickup; unflipped, the other leg's). The fallback leaves that carrier to the
+// refill and takes the other, and the pair goes.
 //
-// MUTATION: answer reserveComplexPlan's misses in step order, inline with the
-// finds: flipped holds (its fallback runs before its own refill reserves).
+// MUTATION: answer reserveComplexPlan's misses in step order: flipped holds.
+// MUTATION: ask the fallback's finder as the leg itself: consume, flipped holds.
 func TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier(t *testing.T) {
 	t.Parallel()
-	for _, flipped := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unflipped", true: "flipped"}[flipped], func(t *testing.T) {
-			t.Parallel()
-			c := newVPCell(t, "VP9", protocol.ClaimRoleProduce)
-			grpID, err := c.db.CreateNodeGroup("VP9-EMPTIES")
-			testutil.MustNoErr(t, err, "the inbound group")
-			testdb.MarkGroup(t, c.db, grpID)
-			grp, err := c.db.GetNode(grpID)
-			testutil.MustNoErr(t, err, "read the group")
-			slots := map[string]bool{}
-			var first string
-			for i := 1; i <= 2; i++ {
-				s := &nodes.Node{Name: fmt.Sprintf("VP9-EMPTIES-%d", i), Enabled: true, ParentID: &grpID}
-				testutil.MustNoErr(t, c.db.CreateNode(s), "slot")
-				// An empty of the claim's carrier, as the refill's group
-				// resolution asks for (it reads the carrier type the leg carries).
-				e := &bins.Bin{BinTypeID: c.binType, Label: fmt.Sprintf("VP9-E%d", i), NodeID: &s.ID, Status: "available"}
-				testutil.MustNoErr(t, c.db.CreateBin(e), "an empty in the group")
-				slots[s.Name] = true
-				if first == "" {
-					first = s.Name
-				}
-			}
-			c.in = grp
-			c.claim(t, nil)
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
+		for _, flipped := range []bool{false, true} {
+			t.Run(string(role)+"/"+map[bool]string{false: "unflipped", true: "flipped"}[flipped], func(t *testing.T) {
+				t.Parallel()
+				refillKeepsItsCarrier(t, role, flipped)
+			})
+		}
+	}
+}
 
-			// The refill arrives resolved, as the plant's did (run 2's order 390:
-			// the group's slot its finder ranks first), before the fallback runs.
-			refill := prPick(first)
-			refill.Empty = true
-			r1Steps := []protocol.ComplexOrderStep{prWait(c.press.Name), prPick(c.press.Name), prDrop(c.out.Name)}
-			r2Steps := []protocol.ComplexOrderStep{prWait(c.deck.Name), c.pickDeck(), prDrop(c.press.Name)}
-			if flipped {
-				r2Steps = append(r2Steps, refill, prDrop(c.deck.Name))
-			} else {
-				r1Steps = append(r1Steps, refill, prDrop(c.deck.Name))
-			}
-			c.submitLeg("VP9-r1", "VP9-r2", c.origin, r1Steps...)
-			c.submitLeg("VP9-r2", "VP9-r1", c.origin, r2Steps...)
-			for range 3 {
-				c.scan("VP9-r1", "VP9-r2")
-			}
+func refillKeepsItsCarrier(t *testing.T, role protocol.ClaimRole, flipped bool) {
+	t.Helper()
+	c := newVPCell(t, "VP9", role)
+	// Core's own resolver: a full named by its group is chosen by the group scan.
+	c.d, _ = newTestDispatcherWithResolver(t, c.db)
+	grpID, err := c.db.CreateNodeGroup("VP9-SOURCE")
+	testutil.MustNoErr(t, err, "the inbound group")
+	testdb.MarkGroup(t, c.db, grpID)
+	grp, err := c.db.GetNode(grpID)
+	testutil.MustNoErr(t, err, "read the group")
+	slots := map[string]bool{}
+	var first string
+	for i := 1; i <= 2; i++ {
+		s := &nodes.Node{Name: fmt.Sprintf("VP9-SOURCE-%d", i), Enabled: true, ParentID: &grpID}
+		testutil.MustNoErr(t, c.db.CreateNode(s), "slot")
+		// A carrier of the claim's type in stock, as the refill's group
+		// resolution asks for (it reads the carrier type the leg carries).
+		b := &bins.Bin{BinTypeID: c.binType, Label: fmt.Sprintf("VP9-%d", i), NodeID: &s.ID, Status: "available"}
+		testutil.MustNoErr(t, c.db.CreateBin(b), "a carrier in the group")
+		if role == protocol.ClaimRoleConsume {
+			testutil.MustNoErr(t, c.db.SetBinManifest(b.ID, `{"items":[]}`, c.part, 100), "a full of the part")
+			testutil.MustNoErr(t, c.db.ConfirmBinManifest(b.ID, ""), "confirm the full")
+		}
+		slots[s.Name] = true
+		if first == "" {
+			first = s.Name
+		}
+	}
+	c.in = grp
+	c.claim(t, nil)
 
-			l1, l2 := prReloadUUID(t, c.db, "VP9-r1"), prReloadUUID(t, c.db, "VP9-r2")
-			if l1.VendorOrderID == "" || l2.VendorOrderID == "" {
-				t.Fatalf("the pair did not go: r1 %s %q %q, r2 %s %q %q", l1.Status, l1.QueueCode, l1.QueueReason,
-					l2.Status, l2.QueueCode, l2.QueueReason)
-			}
-			var s1, s2 []protocol.ComplexOrderStep
-			testutil.MustNoErr(t, json.Unmarshal([]byte(l1.StepsJSON), &s1), "r1 steps")
-			testutil.MustNoErr(t, json.Unmarshal([]byte(l2.StepsJSON), &s2), "r2 steps")
-			refills := s1
-			if flipped {
-				refills = s2
-			}
-			index, refilled := s2[1].Node, refills[3].Node
-			if !slots[index] || !slots[refilled] || index == refilled {
-				t.Errorf("the index leg took the carrier at %s and the refill the one at %s; want one each from %v",
-					index, refilled, slots)
-			}
-		})
+	// The refill arrives resolved, as the plant's did (run 2's order 390:
+	// the group's slot its finder ranks first), before the fallback runs.
+	refill := prPick(first)
+	refill.Empty = role == protocol.ClaimRoleProduce
+	r1Steps := []protocol.ComplexOrderStep{prWait(c.press.Name), prPick(c.press.Name), prDrop(c.out.Name)}
+	r2Steps := []protocol.ComplexOrderStep{prWait(c.deck.Name), c.pickDeck(), prDrop(c.press.Name)}
+	if flipped {
+		r2Steps = append(r2Steps, refill, prDrop(c.deck.Name))
+	} else {
+		r1Steps = append(r1Steps, refill, prDrop(c.deck.Name))
+	}
+	c.submitLeg("VP9-r1", "VP9-r2", c.origin, r1Steps...)
+	c.submitLeg("VP9-r2", "VP9-r1", c.origin, r2Steps...)
+	for range 3 {
+		c.scan("VP9-r1", "VP9-r2")
+	}
+
+	l1, l2 := prReloadUUID(t, c.db, "VP9-r1"), prReloadUUID(t, c.db, "VP9-r2")
+	if l1.VendorOrderID == "" || l2.VendorOrderID == "" {
+		t.Fatalf("the pair did not go: r1 %s %q %q, r2 %s %q %q", l1.Status, l1.QueueCode, l1.QueueReason,
+			l2.Status, l2.QueueCode, l2.QueueReason)
+	}
+	var s1, s2 []protocol.ComplexOrderStep
+	testutil.MustNoErr(t, json.Unmarshal([]byte(l1.StepsJSON), &s1), "r1 steps")
+	testutil.MustNoErr(t, json.Unmarshal([]byte(l2.StepsJSON), &s2), "r2 steps")
+	refills := s1
+	if flipped {
+		refills = s2
+	}
+	index, refilled := s2[1].Node, refills[3].Node
+	if !slots[index] || !slots[refilled] || index == refilled {
+		t.Errorf("the index leg took the carrier at %s and the refill the one at %s; want one each from %v",
+			index, refilled, slots)
 	}
 }
 

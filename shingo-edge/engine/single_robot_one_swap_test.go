@@ -94,7 +94,9 @@ func TestOneLiveSwap_SecondRequestIsRefused(t *testing.T) {
 				t.Parallel()
 				eng, nodeID := oneSwapCell(t, role, mode, false)
 				testutil.MustNoErr(t, oneSwapRequest(eng, role, nodeID), "first REQUEST")
-				err := oneSwapRequest(eng, role, nodeID)
+				_, err := eng.db.DB.Exec(`UPDATE orders SET status = ?`, string(protocol.StatusQueued))
+				testutil.MustNoErr(t, err, "Core has taken it")
+				err = oneSwapRequest(eng, role, nodeID)
 				if err == nil || !strings.Contains(err.Error(), "already in progress") {
 					t.Fatalf("second REQUEST while the first swap is live: err = %v, want refused as already in progress", err)
 				}

@@ -87,6 +87,7 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"AppConfig",
 		"ApplyWarLinkConfig",
 		"CancelChangeover",
+		"CancelRequest",
 		"CatalogService",
 		"AddStyleCATID",
 		"CatidHealth",

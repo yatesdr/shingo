@@ -14,15 +14,16 @@ import "errors"
 
 // Gate ids.
 const (
-	G1 = "G1" // heading to the right wait
-	G2 = "G2" // the wait's owner
-	G3 = "G3" // the point fresh
-	G4 = "G4" // configuration readable
-	G5 = "G5" // the line's pull (sequential A/B)
-	G6 = "G6" // the light curtain
-	G7 = "G7" // the lift dependency
-	G8 = "G8" // one robot per bin
-	G9 = "G9" // a pull the release does not offer (g9Name)
+	G1  = "G1"  // heading to the right wait
+	G2  = "G2"  // the wait's owner
+	G3  = "G3"  // the point fresh
+	G4  = "G4"  // configuration readable
+	G5  = "G5"  // the line's pull (sequential A/B)
+	G6  = "G6"  // the light curtain
+	G7  = "G7"  // the lift dependency
+	G8  = "G8"  // one robot per bin
+	G9  = "G9"  // a pull the release does not offer (g9Name)
+	G10 = "G10" // a changeover being cancelled
 )
 
 // g9Name is G9's row name, and the opening of its refusal.
@@ -37,11 +38,16 @@ const g9Name = "this release pulls no parts"
 // PIN: TestPlanGolden
 var ErrPullsNoParts = errors.New(g9Name + ": release without PULL PARTS")
 
-// ErrChangeoverCancelling is a changeover's RELEASE refused while it is being
-// cancelled: its own legs are Core's to end or send home, and none brings its
-// part to the line (PlanChangeover).
-// PIN: TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow
-var ErrChangeoverCancelling = errors.New("the changeover is being cancelled, so nothing of it is released")
+// ErrChangeoverCancelling is G10's refusal: a press at a position a changeover
+// being cancelled changes (PlanAct), or of that changeover's own release
+// (PlanChangeover). Its legs are Core's to end or send home. A refused press
+// records nothing, so nothing of it goes when the cancel ends.
+// PIN: TestChangeoverCancel_NoReleaseAtAPositionItChanges, TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow
+var ErrChangeoverCancelling = errors.New("the changeover is being cancelled, so nothing is released where it changes the line")
+
+// cancellingHold is G10's hold of a re-evaluated intent, a press made before
+// the cancel: the node's next wake once the cancel ends plans it again.
+const cancellingHold = "waiting for the changeover's cancel to end"
 
 // Gate is one row of the table.
 type Gate struct {
@@ -94,4 +100,8 @@ var Gates = []Gate{
 		"a pull on a release whose offer (OfferFor) makes none: every release of a leg an active changeover's task names (any situation but unchanged), under either pointer, on every swap type and at every door, and a produce release, which offers no pull (no page sends one); a press that sends a leg no disposition of its own (the pair's supply, the changeover act's legs that carry no count) is asked with the press's pull",
 		"a press that books parts to the bench refuses, whatever the release lifts: a bench pile drains only until the cutover, which strands what is left of it then, counted by nothing after; offer facts that cannot be read refuse the press (G4)",
 		[]string{"refuse:pulls-no-parts"}},
+	{G10, "a changeover being cancelled",
+		"every leg of an act at a position an open changeover being cancelled changes (its task in any situation but unchanged), at every door; the changeover's own release (doors 5 and 6) whole",
+		"a press refuses, recording nothing (ErrChangeoverCancelling); a re-evaluated intent holds until the cancel ends; a changeover row that cannot be read refuses the press (G4)",
+		[]string{"refuse:cancelling", "hold:cancelling"}},
 }

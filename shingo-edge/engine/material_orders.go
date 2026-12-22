@@ -100,13 +100,11 @@ func BuildStagedReleaseSteps(claim *processes.NodeClaim) []protocol.ComplexOrder
 // claims' payloads differ (refillCarrierPayload). A nil fromClaim names none:
 // the callers that read only where the carrier comes from pass it.
 func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrderStep {
-	// A keep-staged claim's carrier comes from its spot, in every swap mode:
-	// one more node the full or the empty comes from instead of the market,
-	// and every builder that fetches a fresh carrier asks here.
-	if spotNode(toClaim) != "" {
-		return spotPickup(toClaim)
-	}
 	step := buildStep("pickup", toClaim.InboundSource)
+	// A kept spot is named beside the source, in every swap mode: Core takes the
+	// spare when it stands there as it sends the robots, else fetches.
+	// PIN: TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot
+	step.SpareNode = spotNode(toClaim)
 	// A produce node refills with an empty carrier, a consume node with a
 	// payload-matched full, and this flag is the difference, with or without a
 	// source (a blank one lets Core choose the bin).
@@ -130,8 +128,8 @@ func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrder
 // normal swap passes its claim as both.
 //
 // A fetch at at itself builds no set-down: the carrier already stands where the
-// swap collects it, so the fetch is the collect (a keep-staged claim naming its
-// spot as its staging; a 2-Robot Swap with No staging, waiting at its source).
+// swap collects it, so the fetch is the collect (a 2-Robot Swap with No staging,
+// waiting at its source).
 func stageSteps(fromClaim, toClaim *processes.NodeClaim, at string, relay protocol.ComplexOrderStep) (prefix []protocol.ComplexOrderStep, collect protocol.ComplexOrderStep) {
 	if at == "" {
 		return nil, relay
@@ -148,21 +146,6 @@ func stageSteps(fromClaim, toClaim *processes.NodeClaim, at string, relay protoc
 // node its own plan dropped on as a relay, not as a source.
 func relayPickup(node string) protocol.ComplexOrderStep {
 	return protocol.ComplexOrderStep{Action: "pickup", Node: node}
-}
-
-// spotPickup lifts the spare standing on a keep-staged claim's spot. It is a
-// real source, not a relay, so it names the part and Core judges the bin as
-// what the spare carries (carriesEmpty). On a consume line the spare is a full
-// of the part; a full of another part, one counted to nothing, or an empty
-// holds the leg. On a produce line the pickup is Empty and asks for an empty the
-// part may ride (an empty of another type holds the leg, which is how a
-// changeover's supply waits while the outgoing style's spare stands there), or
-// a partial of the part when the part has a partial home. Core binds what the
-// step says it lifts, so without Empty a produce spot pickup takes no empty.
-// PIN: TestSpotPickup_HowTheStepFlagJudgesTheBin
-func spotPickup(claim *processes.NodeClaim) protocol.ComplexOrderStep {
-	return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: spotNode(claim), PayloadCode: claim.PayloadCode,
-		Empty: carriesEmpty(claim)}
 }
 
 // swap is the work at one position, the one shape the normal swap and the
@@ -219,8 +202,8 @@ func (s swap) out() []protocol.ComplexOrderStep {
 }
 
 // in brings the new bin: fetch it (refillPickup: an empty on a produce
-// position, a payload-matched full on a consume one, from the keep-staged spot
-// when there is one) and set it down on the position. A Sequential position's
+// position, a payload-matched full on a consume one) and set it down on the
+// position. A Sequential position's
 // normal swap makes it a second order, Order B, at the release of its out
 // (ensureSequentialBackfill), so it never passes through BuildSwapDispatch; a
 // changeover and rule 8's direct trip chain it after out in one order.

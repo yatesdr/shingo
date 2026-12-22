@@ -1538,7 +1538,7 @@ func TestSequentialReuseSkip_TheParkedSideStaysWhenTheEnteringPartRidesItsEmpty(
 	} {
 		state := func(n string) NodeState {
 			if n == "A_POS" {
-				return NodeState{Answered: true, BinType: c.standing}
+				return NodeState{BinType: c.standing}
 			}
 			return NodeState{}
 		}

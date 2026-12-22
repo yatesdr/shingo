@@ -58,14 +58,68 @@ func TestPullFromMarket_DecidesFromTheTable(t *testing.T) {
 	// A table that may not be decided from: both refuse with the sentence.
 	eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
 	if _, err := eng.FetchMarketBins(nodeID); err == nil ||
-		err.Error() != "Core's picture of PB-MKT-1 is not current — try again" {
-		t.Errorf("picker, not actable: err = %v, want the not-current sentence", err)
+		err.Error() != "Core has not answered for PB-MKT-1, nothing was done" {
+		t.Errorf("picker, not actable: err = %v, want the no-answer sentence", err)
 	}
 	err = eng.PullFromMarket(nodeID, "PB-MKT-1")
-	if err == nil || err.Error() != "Core's picture of PB-MKT-1 is not current — try again" {
-		t.Errorf("pull, not actable: err = %v, want the not-current sentence", err)
+	if err == nil || err.Error() != "Core has not answered for PB-MKT-1, nothing was done" {
+		t.Errorf("pull, not actable: err = %v, want the no-answer sentence", err)
 	}
 	if moves := emptyOutMoves(t, eng, "PB-MKT-1"); len(moves) != 0 {
 		t.Errorf("a pull from a table not actable created moves: %+v", moves)
+	}
+}
+
+// TestPullFromMarket_AnUnknownMarketIsNotAnEmptyOne: the picker lists no bins
+// only for a market whose slots Core has named and whose rows may be decided
+// from. With no row for the market, or a table gone old, the picker and the
+// pull say Core has not answered; a market Core says is no group is named as
+// having no slots.
+func TestPullFromMarket_AnUnknownMarketIsNotAnEmptyOne(t *testing.T) {
+	t.Parallel()
+	const unanswered = "Core has not answered for PB-MARKET, nothing was done"
+	group := func(members ...string) protocol.NodeBinsRow {
+		return protocol.NodeBinsRow{Node: "PB-MARKET", State: protocol.BinsStateGroup, Members: members}
+	}
+	for _, c := range []struct {
+		name string
+		rows []protocol.NodeBinsRow
+		old  bool
+		want string // the refusal, "" for a list
+	}{
+		{"no table held", nil, false, unanswered},
+		{"no row for the market", []protocol.NodeBinsRow{{Node: "PB-WIN"}}, false, unanswered},
+		{"a market with no slots, the table old", []protocol.NodeBinsRow{group()}, true, "Core has not answered, nothing was done"},
+		{"a market that is one spot", []protocol.NodeBinsRow{{Node: "PB-MARKET", State: protocol.BinsStateEmpty}}, false,
+			"PB-MARKET has no slots at Core, so there is no bin to pull back from it"},
+		{"a market with no slots", []protocol.NodeBinsRow{group()}, false, ""},
+		{"a market whose slots are empty", []protocol.NodeBinsRow{group("PB-MKT-1"), {Node: "PB-MKT-1"}}, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng, nodeID := pullbackTable(t)
+			if c.rows != nil {
+				holdActableBins(t, eng, c.rows...)
+			}
+			if c.old {
+				eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
+			}
+			bins, err := eng.FetchMarketBins(nodeID)
+			if c.want == "" {
+				if err != nil || len(bins) != 0 {
+					t.Errorf("the picker = %+v, %v, want an empty list", bins, err)
+				}
+				return
+			}
+			if err == nil || err.Error() != c.want {
+				t.Errorf("the picker: %+v, %v, want %q", bins, err, c.want)
+			}
+			if c.old {
+				return // no slot to name: its pull is refused as not in the market
+			}
+			if err := eng.PullFromMarket(nodeID, "PB-MKT-1"); err == nil || err.Error() != c.want {
+				t.Errorf("the pull: %v, want %q", err, c.want)
+			}
+		})
 	}
 }

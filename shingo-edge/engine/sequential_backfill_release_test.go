@@ -156,6 +156,61 @@ func TestSequentialBackfill_ARestartBetweenTheReleaseAndB(t *testing.T) {
 	}
 }
 
+// TestSequentialBackfill_ASkippedRemovalMakesB: the line holds no bin, so Core
+// skips A, which had nothing to take away. No release will come, and B is made
+// at the skip, once, whichever of Core's two messages says it first and however
+// often. An Edge that stopped between the skip and B makes it at its start.
+func TestSequentialBackfill_ASkippedRemovalMakesB(t *testing.T) {
+	t.Parallel()
+	word := func(h *relHarness) {
+		h.handler.HandleOrderUpdate(&protocol.Envelope{}, &protocol.OrderUpdate{OrderUUID: h.order("removal").UUID,
+			Status: string(protocol.StatusSkipped), Version: 9})
+	}
+	skipped := func(h *relHarness) {
+		h.handler.HandleOrderSkipped(&protocol.Envelope{}, &protocol.OrderSkipped{OrderUUID: h.order("removal").UUID,
+			ErrorCode: string(protocol.TermNoSourceBin), Detail: "no bin at any source node"})
+	}
+	for _, c := range []struct {
+		name string
+		core []func(*relHarness)
+	}{
+		{"the status, then the skip, each twice", []func(*relHarness){word, skipped, word, skipped}},
+		{"the skip alone (an older Core)", []func(*relHarness){skipped}},
+		{"a stop before B, then a start", []func(*relHarness){
+			func(h *relHarness) {
+				a := h.leg("removal")
+				testutil.MustNoErr(h.t, h.db.UpdateOrderStatus(a, string(protocol.StatusSkipped)), "the skip's row alone")
+				testutil.MustNoErr(h.t, h.db.ClearProcessNodeRuntimeOrderRefs(a), "a start clears the pointer at an ended order")
+			},
+			func(h *relHarness) { h.eng.recoverSequentialBackfills() },
+			func(h *relHarness) { h.eng.recoverSequentialBackfills() },
+		}},
+	} {
+		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+			t.Run(c.name+"/"+string(role), func(t *testing.T) {
+				t.Parallel()
+				h := newRelHarness(t)
+				h.sequentialAB(role, true)
+				for _, do := range c.core {
+					do(h)
+				}
+				if got := h.order("removal").Status; got != protocol.StatusSkipped {
+					t.Fatalf("fixture: A is %s, want skipped", got)
+				}
+				b := backfills(h)
+				if len(b) != 1 {
+					t.Fatalf("backfills %v after Core skipped A, want exactly one", b)
+				}
+				rt, err := h.db.GetProcessNodeRuntime(h.nodeID)
+				testutil.MustNoErr(t, err, "runtime")
+				if rt.StagedOrderID == nil || *rt.StagedOrderID != b[0] {
+					t.Errorf("the position's staged order is %v, want B %d", rt.StagedOrderID, b[0])
+				}
+			})
+		}
+	}
+}
+
 // TestSequentialBackfill_ACancelledBIsNotMadeAgainAtAStart: B was made at A's
 // release and then cancelled (here by Core) while A still drives, which clears
 // the position's pointer to it. A start does not make another: A was given its B.

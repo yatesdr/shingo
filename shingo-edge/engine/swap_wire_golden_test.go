@@ -86,11 +86,9 @@ type swapSent struct {
 	Err        string      `json:"err,omitempty"`
 }
 
-// requestSwapSent is the normal swap REQUEST makes for claim when every
-// position of its cell holds a bin and nothing is coming: the plan its role's
-// planner builds (BuildConsumePlan, BuildProducePlan), applied by its role's
-// applier on eng as REQUEST applies it, and read back from the outbox and the
-// order rows. eng is reseeded with claim alone (rulesTableSeed) and its orders
+// requestSwapSent is the normal swap REQUEST makes for claim: planned
+// (planSwap) and sent (sendSwap) on eng as REQUEST does it, and read back from
+// the outbox and the order rows. eng is reseeded with claim alone (rulesTableSeed) and its orders
 // and outbox emptied first, so one engine serves many claims. The claim given
 // is the one planned (the stored row keeps fewer fields).
 func requestSwapSent(t *testing.T, eng *Engine, claim *processes.NodeClaim) swapSent {
@@ -105,30 +103,17 @@ func requestSwapSent(t *testing.T, eng *Engine, claim *processes.NodeClaim) swap
 	if err := eng.db.DB.QueryRow(`SELECT id FROM process_nodes WHERE core_node_name=?`, claim.CoreNodeName).Scan(&nodeID); err != nil {
 		t.Fatalf("the line's node %s: %v", claim.CoreNodeName, err)
 	}
-	node, runtime, _, err := loadActiveNode(eng.db, nodeID)
+	node, _, _, err := loadActiveNode(eng.db, nodeID)
 	if err != nil {
 		t.Fatalf("load %s: %v", claim.CoreNodeName, err)
 	}
-	var out swapSent
-	switch claim.Role {
-	case protocol.ClaimRoleConsume:
-		plan, err := BuildConsumePlan(node, runtime, claim, 1, nil, Deck{Kinds: eng.CoreNodeKinds()}, claim.AutoConfirm || eng.cfg.AutoConfirm())
-		if err != nil {
-			return swapSent{Orders: []sentOrder{}, Err: err.Error()}
-		}
-		out.OrderCount = plan.OrderCount()
-		if _, err := eng.applyConsumePlan(node, claim, plan, ordermgr.Origin{}); err != nil {
-			t.Fatalf("apply the consume plan at %s: %v", claim.CoreNodeName, err)
-		}
-	default:
-		plan, err := BuildProducePlan(node, runtime, claim, nil, Deck{Kinds: eng.CoreNodeKinds()})
-		if err != nil {
-			return swapSent{Orders: []sentOrder{}, Err: err.Error()}
-		}
-		out.OrderCount = plan.OrderCount()
-		if _, err := eng.applyProducePlan(node, runtime, claim, plan, ordermgr.Origin{}); err != nil {
-			t.Fatalf("apply the produce plan at %s: %v", claim.CoreNodeName, err)
-		}
+	swap, err := eng.planSwap(node, claim, claim.Role)
+	if err != nil {
+		return swapSent{Orders: []sentOrder{}, Err: err.Error()}
+	}
+	out := swapSent{OrderCount: swap.orderCount()}
+	if _, err := eng.sendSwap(node, 1, swap, ordermgr.Origin{}); err != nil {
+		t.Fatalf("send the swap at %s: %v", claim.CoreNodeName, err)
 	}
 	out.Orders = readSentOrders(t, eng)
 	return out
@@ -222,7 +207,7 @@ func renderToolChangePlan(from, to *processes.NodeClaim) []map[string]any {
 	for i, n := range f.ToolChangePositions() {
 		nodes = append(nodes, processes.Node{ID: int64(i + 1), Name: n, CoreNodeName: n, ProcessID: 1})
 	}
-	return renderActions(BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims), changeoverPlaces{}))
+	return renderActions(BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims, nil), changeoverPlaces{}))
 }
 
 func renderActions(plan changeover.Plan) []map[string]any {

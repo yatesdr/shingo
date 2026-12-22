@@ -353,6 +353,7 @@ function bootPage(opts) {
         requestAnimationFrame: fakeRAF, cancelAnimationFrame: fakeCancelRAF,
         document: document, window: win, Node: FakeEl, EventSource: FakeEventSource,
         location: win.location, fetch: fetchStub, localStorage: localStorage,
+        sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
         mountFlowPanel() {}, openFlowPanel() {}, syncFlowPanel() {},
         ensureComposer: async () => ({ openPicker() {} }), openKeypad() {},
         __import(url) {

@@ -127,7 +127,7 @@ func TestKanbanKeeper_AForecastIsNotItsEpisode(t *testing.T) {
 		protocol.EpisodeKindKanban, "test-core", "MNT-FCA", "")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 
 	b := mntState(t, m, "MNT-FCB", "MNT-FCB-T")
 	if b.OriginID == "" || b.Created != 1 {
@@ -180,7 +180,7 @@ func TestOpenCoreEpisode_PromotesTheForecastAtItsKey(t *testing.T) {
 			protocol.EpisodeKindKanban, "test-core", "MNT-FCP", "")
 
 		m := eng.KanbanKeeper()
-		m.Tick()
+		m.Tick(t.Context())
 
 		st := mntState(t, m, "MNT-FCP", "MNT-FCP-T")
 		if st.OriginID != fc || st.Created != 1 {
@@ -192,7 +192,7 @@ func TestOpenCoreEpisode_PromotesTheForecastAtItsKey(t *testing.T) {
 		noOrderRidesAForecast(t, db)
 
 		// A second tick sees the promoted row as its open episode: no re-mint.
-		m.Tick()
+		m.Tick(t.Context())
 		if st := mntState(t, m, "MNT-FCP", "MNT-FCP-T"); st.OriginID != fc || st.Created != 0 {
 			t.Errorf("second tick origin=%q created=%d, want %s and 0", st.OriginID, st.Created, fc)
 		}

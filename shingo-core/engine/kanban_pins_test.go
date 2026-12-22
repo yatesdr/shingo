@@ -11,15 +11,18 @@ import (
 
 // kanban_pins_test.go — characterization pins with no database.
 
-// TestKanbanPin_LandedReceiptConfirmsThreePrefixesOnly: Core confirms a landed move
-// of its own two window pulls and of the surplus arm, by prefix, and no other order it
-// asked for: every other ask waits for its receipt or the auto-confirm sweep.
-func TestKanbanPin_LandedReceiptConfirmsThreePrefixesOnly(t *testing.T) {
+// TestKanbanPin_LandedReceiptConfirmsFourPrefixesOnly: Core confirms a landed order
+// of its own two window pulls, of the surplus arm and of a kept spot, by prefix, and
+// no other order it asked for: every other ask waits for its receipt or the
+// auto-confirm sweep. Each prefix is its own: an order read as another arm's is
+// counted as that arm's.
+func TestKanbanPin_LandedReceiptConfirmsFourPrefixesOnly(t *testing.T) {
 	t.Parallel()
 	for uuid, want := range map[string]string{
 		dispatch.Stage2EdgeUUIDPrefix + "1":  stage2Receipt,
 		dispatch.DrainEdgeUUIDPrefix + "1":   drainReceipt,
 		dispatch.SurplusEdgeUUIDPrefix + "1": surplusReceipt,
+		dispatch.SpareEdgeUUIDPrefix + "1":   spareReceipt,
 		"core-mnt-1":                         "",
 		"core-l1-1":                          "",
 		"edge-order-1":                       "",
@@ -29,9 +32,10 @@ func TestKanbanPin_LandedReceiptConfirmsThreePrefixesOnly(t *testing.T) {
 			t.Errorf("landedReceipt(%q) = %q, want %q", uuid, got, want)
 		}
 	}
-	if dispatch.Stage2EdgeUUIDPrefix != "core-s2-" || dispatch.DrainEdgeUUIDPrefix != "core-dr-" || dispatch.SurplusEdgeUUIDPrefix != "core-sp-" {
-		t.Errorf("prefixes %q, %q and %q, want core-s2-, core-dr- and core-sp-",
-			dispatch.Stage2EdgeUUIDPrefix, dispatch.DrainEdgeUUIDPrefix, dispatch.SurplusEdgeUUIDPrefix)
+	if dispatch.Stage2EdgeUUIDPrefix != "core-s2-" || dispatch.DrainEdgeUUIDPrefix != "core-dr-" || dispatch.SurplusEdgeUUIDPrefix != "core-sp-" ||
+		dispatch.SpareEdgeUUIDPrefix != "core-ks-" {
+		t.Errorf("prefixes %q, %q, %q and %q, want core-s2-, core-dr-, core-sp- and core-ks-",
+			dispatch.Stage2EdgeUUIDPrefix, dispatch.DrainEdgeUUIDPrefix, dispatch.SurplusEdgeUUIDPrefix, dispatch.SpareEdgeUUIDPrefix)
 	}
 }
 

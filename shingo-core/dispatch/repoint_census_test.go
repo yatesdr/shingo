@@ -39,6 +39,7 @@ func TestCensus_RepointIsTheOneStepNodeWriter(t *testing.T) {
 		"dispatch/repoint.go:repointRest":                    "repoint's: the rest of the route replaced, its carts walked again",
 		"dispatch/repoint.go:storePlan":                      "the door's write itself, for a plan not yet in its stored form",
 		"dispatch/complex_dispatch.go:persistWidenedPlan":    "before the splice: the pass's group choices, widened pickups and the reserve's by-contents drop (placeByContentsAtReserve)",
+		"dispatch/complex_fit.go:storeFitted":                "before the splice: the plan as fitted to the floor, as its robots are sent; the plan as sent rides on it",
 		"dispatch/allocator.go:reserveComplexSlots":          "before the splice: a group drop put back to its group (a fungible revert)",
 		"dispatch/lane_gate_dispatch.go:buildUnsealedCreate": "the splice itself: the spliced plan, persisted before the create",
 		"dispatch/lane_gate_release.go:rebindWaitLane":       "the lane the wait the robot stands at names, never a step's node",

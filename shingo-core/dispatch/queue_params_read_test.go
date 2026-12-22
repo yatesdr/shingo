@@ -27,6 +27,7 @@ func TestQueueParams_EveryFieldIsRead(t *testing.T) {
 		base QueueParams
 		set  func(*QueueParams)
 	}{
+		"Say":                  {set: func(p *QueueParams) { p.Say = "Bin BIN-1 on SPOT-1 is locked." }},
 		"Payload":              {set: func(p *QueueParams) { p.Payload = "PART-A" }},
 		"Kind":                 {set: func(p *QueueParams) { p.Kind = plan.KindEmpty }},
 		"Partial":              {set: func(p *QueueParams) { p.Partial = true }},

@@ -443,9 +443,9 @@ func IsLinePosition(db *sql.DB, nodeName string) (bool, error) {
 // home whose clear is running (helpers.LiveClearOnNodeSQL) is not kept out, for
 // any asker, while nobody holds its carrier: the clear holds it when it moves
 // it, a pull that takes it holds it, and an ended clear has no live parent. The
-// live loader positions are an uncorrelated NOT IN, so Postgres can hash them
-// once; it is sound because bin_loader_homes.position_node_id is NOT NULL and
-// b.node_id IS NOT NULL is an earlier clause.
+// live loader positions are a NOT IN (sound: position_node_id and b.node_id are
+// NOT NULL), hashed once only while every expression is a parameter or NULL; a
+// column (KanbanResidentsOfTypeSQL's kt.kanban) runs it again for each row.
 // A level is of EMPTIES: this WHERE is one of the five fragments a kanban of fulls would widen.
 // PIN: TestClearHome_TheExemptionClosesWhenTheJobEnds_WithNoWrite
 func emptyCarrierWhere(destExpr, groupExpr, partExpr string) string {

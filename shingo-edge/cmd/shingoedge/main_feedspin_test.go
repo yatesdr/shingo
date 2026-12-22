@@ -1,14 +1,18 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -23,8 +27,9 @@ import (
 // door walk (door_walk_test.go) asserts that a closure's writes reach the
 // boards, not which calls it makes, so the call lists are held here as
 // written. What the heartbeat carries is messaging/heartbeat_feedspin_test.go's.
-// One closure is run, not parsed: what the registered reply asks of the
-// heartbeater (TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds).
+// Two are run, not parsed: what the registered reply asks of the heartbeater
+// (TestBootAsks_TheRegisteredReplyAsksOnlyACoreKnownNotToAnswerFeeds), and the
+// gate ahead of both (TestInboundGate_OnlyAnAnswerToThisProcessMovesAnything).
 
 // subjectClosures parses main.go and returns, for each subject registered with
 // router.RegisterSubject, the closure's body.
@@ -193,6 +198,63 @@ func TestBootWiring_TheWarningPrintsOnlyWhenConnectFails(t *testing.T) {
 	}
 }
 
+// TestShutdown_TheStopEndsWhatSendsToCore: what sends to Core on its own
+// goroutine is ended as the stop begins, not left to run into it. main makes
+// one stopping context and cancels it (beginStop) after awaitShutdown and
+// before the engine's stop; the heartbeater stops on it (context.AfterFunc in
+// setupKafkaSubscribers, before hb.Start and its boot burst), the data
+// sender's retry waits end on it (its stop channel, not nil), and the connect
+// retry waits on it, not in a time.Sleep. It reads main's source: main itself
+// cannot be run here.
+func TestShutdown_TheStopEndsWhatSendsToCore(t *testing.T) {
+	t.Parallel()
+	body := mainFunc(t, "main")
+	var senderStop ast.Expr
+	sleeps := 0
+	ast.Inspect(body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			switch types.ExprString(call.Fun) {
+			case "messaging.NewDataSender":
+				if len(call.Args) == 3 {
+					senderStop = call.Args[2]
+				}
+			case "time.Sleep":
+				sleeps++
+			}
+		}
+		return true
+	})
+	if senderStop == nil {
+		t.Fatal("main no longer calls messaging.NewDataSender with three arguments: this pin lost its input")
+	}
+	if got := types.ExprString(senderStop); got != "stopping.Done()" {
+		t.Errorf("main builds the data sender with stop %s, want stopping.Done(): its retry waits cannot be cut", got)
+	}
+	if sleeps != 0 {
+		t.Errorf("main calls time.Sleep %d times: the stop cannot cut a sleep; wait on stopping.Done() beside a timer", sleeps)
+	}
+	steps := topLevelCalls(body)
+	at := func(name string) int {
+		for i, s := range steps {
+			if s == name {
+				return i
+			}
+		}
+		return -1
+	}
+	begin, engineStop := at("beginStop"), at("eng.Stop")
+	if begin < 0 || engineStop < 0 || begin > engineStop {
+		t.Errorf("main's steps put beginStop at %d and eng.Stop at %d: cancel stopping after awaitShutdown and "+
+			"before the engine's stop, or the heartbeater sends into the stop", begin, engineStop)
+	}
+	setup := topLevelCalls(mainFunc(t, "setupKafkaSubscribers"))
+	after, start := slices.Index(setup, "context.AfterFunc"), slices.Index(setup, "hb.Start")
+	if after < 0 || start < 0 || after > start {
+		t.Errorf("setupKafkaSubscribers' steps put context.AfterFunc(stopping, hb.Stop) at %d and hb.Start at %d: "+
+			"set it before Start, whose boot burst retries each send on the caller", after, start)
+	}
+}
+
 // topLevelCalls is the callee of every expression statement directly in the
 // block, in order — the closure's own steps, not its arguments' calls.
 func topLevelCalls(body *ast.BlockStmt) []string {
@@ -315,15 +377,16 @@ func (a *askCounter) SendRegister()       { a.registers++ }
 func (a *askCounter) RequestNodeSync()    { a.nodeAsks++ }
 func (a *askCounter) RequestCatalogSync() { a.catalogAsks++ }
 
-// TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds runs the registered
-// closure through buildInboundRouter, before any ack and after one from either
-// kind of Core. Inside an Edge's first 30 s (a boot: the reply lands before
-// the first ack) it asks for no node list and no catalog, so one boot's asks
-// are the burst's (TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts).
-// Past 30 s (a re-register) it asks for both only while the Edge does not
-// know Core answers feeds: an older Core, or no ack yet. The past-30-s cases
-// stand an engine never started, whose Uptime reads past 30 s.
-func TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds(t *testing.T) {
+// TestBootAsks_TheRegisteredReplyAsksOnlyACoreKnownNotToAnswerFeeds runs the
+// registered closure through buildInboundRouter, before any ack and after one
+// from either kind of Core, each Core's answer naming a heartbeat or register
+// this process sent (Engine.SentToCore), at boot and on an engine whose uptime
+// reads past 30 s. It asks for the node list and the catalog only once this
+// process has taken an ack from a Core that does not answer feeds: before its
+// first ack the reply answers a burst's register, which asked for both, so one
+// boot's asks are the burst's whatever the clock
+// (TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts).
+func TestBootAsks_TheRegisteredReplyAsksOnlyACoreKnownNotToAnswerFeeds(t *testing.T) {
 	t.Parallel()
 	const (
 		noAck    = ""
@@ -338,9 +401,10 @@ func TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds(t *testing.T) {
 	}{
 		{"at boot, before the first ack", true, noAck, 0, 0},
 		{"at boot, after a feeds ack", true, feedsAck, 0, 0},
+		{"at boot, after an older Core's ack", true, olderAck, 1, 1},
 		{"a re-register past 30 s, a feeds Core", false, feedsAck, 0, 0},
 		{"a re-register past 30 s, an older Core", false, olderAck, 1, 1},
-		{"a re-register past 30 s, no ack yet", false, noAck, 1, 1},
+		{"a boot's reply read past 30 s, no ack yet", false, noAck, 0, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -357,19 +421,12 @@ func TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds(t *testing.T) {
 			}
 			hb := &askCounter{}
 			in := buildInboundRouter(eng, messaging.NewEdgeHandler(eng.OrderManager()), hb, func(string, ...any) {})
-			dispatch := func(subject string, body any) {
-				env, err := protocol.NewDataEnvelope(subject, protocol.Address{Role: protocol.RoleCore},
-					protocol.Address{Role: protocol.RoleEdge, Station: cfg.StationUID}, body)
-				if err != nil {
-					t.Fatalf("envelope %s: %v", subject, err)
-				}
-				in.Dispatch(env, env.Type)
-			}
+			answer := coreAnswerer(t, eng, in, cfg.StationUID)
 			switch tc.ack {
 			case feedsAck:
-				dispatch(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
+				answer(protocol.SubjectEdgeHeartbeat, protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
 			case olderAck:
-				dispatch(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{})
+				answer(protocol.SubjectEdgeHeartbeat, protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{})
 			}
 			if local, _ := eng.LastCoreAck(); local.IsZero() != (tc.ack == noAck) {
 				t.Fatalf("ack %q: the Edge's last ack is %v; the ack did not reach OnCoreAck as the case needs", tc.ack, local)
@@ -377,11 +434,118 @@ func TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds(t *testing.T) {
 			if eng.CoreSpeaksFeeds() != (tc.ack == feedsAck) {
 				t.Fatalf("ack %q: the Edge reads Core as answering feeds = %v", tc.ack, eng.CoreSpeaksFeeds())
 			}
-			dispatch(protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{Message: "registered"})
+			answer(protocol.SubjectEdgeRegister, protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{Message: "registered"})
+			if n := eng.IgnoredCoreAnswers(); n != 0 {
+				t.Fatalf("%d of Core's answers were ignored; the case needs every one taken", n)
+			}
 			if hb.nodeAsks != tc.wantNode || hb.catalogAsks != tc.wantCatalog || hb.registers != 0 {
 				t.Errorf("the registered reply asked %d node lists, %d catalogs and %d registers; want %d, %d and 0",
 					hb.nodeAsks, hb.catalogAsks, hb.registers, tc.wantNode, tc.wantCatalog)
 			}
 		})
+	}
+}
+
+// coreAnswerer is Core answering this process: a func that records an ask of
+// the asked subject as sent (Engine.SentToCore) and dispatches Core's reply to
+// it through in, its CorID the ask's id, as Core's replyData builds one.
+func coreAnswerer(t *testing.T, eng *engine.Engine, in interface {
+	Dispatch(*protocol.Envelope, string)
+}, station string) func(asked, subject string, body any) {
+	t.Helper()
+	n := 0
+	return func(asked, subject string, body any) {
+		t.Helper()
+		n++
+		id := fmt.Sprintf("%s-%d", asked, n)
+		eng.SentToCore(asked, id)
+		dispatchReply(t, in, station, subject, id, body)
+	}
+}
+
+// dispatchReply dispatches one reply from Core through in, CorID corID.
+func dispatchReply(t *testing.T, in interface {
+	Dispatch(*protocol.Envelope, string)
+}, station, subject, corID string, body any) {
+	t.Helper()
+	env, err := protocol.NewDataReply(subject, protocol.Address{Role: protocol.RoleCore},
+		protocol.Address{Role: protocol.RoleEdge, Station: station}, corID, body)
+	testutil.MustNoErr(t, err, "envelope "+subject)
+	in.Dispatch(env, env.Type)
+}
+
+// TestInboundGate_OnlyAnAnswerToThisProcessMovesAnything runs Core's two
+// answers through buildInboundRouter as main.go builds it. One the last
+// process's heartbeat or register drew, and one naming no ask, move nothing
+// the ack or the reply carries (the plant zone, the ack time, whether Core
+// answers feeds, the ask kinds, the station's name) and are counted; the same
+// answers to this process's own heartbeat and register are taken whole.
+func TestInboundGate_OnlyAnAnswerToThisProcessMovesAnything(t *testing.T) {
+	t.Parallel()
+	cfg := config.Defaults()
+	cfg.StationUID = "edge.gate"
+	path := filepath.Join(t.TempDir(), "shingoedge.yaml")
+	testutil.MustNoErr(t, cfg.Save(path), "seed config")
+	eng := engine.New(engine.Config{AppConfig: cfg, ConfigPath: path, DB: testdb.Open(t), LogFunc: func(string, ...any) {}})
+	eng.Start()
+	t.Cleanup(eng.Stop)
+	in := buildInboundRouter(eng, messaging.NewEdgeHandler(eng.OrderManager()), &askCounter{}, func(string, ...any) {})
+	name := "GATE STATION"
+	ack := protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC(), Timezone: "America/Chicago", DisplayName: &name,
+		Feeds: map[string]string{}, Asks: protocol.AskKinds()}
+	moved := func() []string {
+		var out []string
+		if local, _ := eng.LastCoreAck(); !local.IsZero() {
+			out = append(out, "the last ack")
+		}
+		if eng.CoreSpeaksFeeds() {
+			out = append(out, "Core answers feeds")
+		}
+		cfg.RLock()
+		if cfg.Timezone != "" {
+			out = append(out, "the plant zone")
+		}
+		cfg.RUnlock()
+		if eng.StationName() != "" {
+			out = append(out, "the station's name")
+		}
+		for _, k := range protocol.AskKinds() {
+			if eng.CoreAnswers(k) {
+				out = append(out, "the ask kinds")
+				break
+			}
+		}
+		return out
+	}
+
+	eng.SentToCore(protocol.SubjectEdgeHeartbeat, "hb-this-process")
+	eng.SentToCore(protocol.SubjectEdgeRegister, "reg-this-process")
+	for _, leftover := range []struct{ subject, corID string }{
+		{protocol.SubjectEdgeHeartbeatAck, "hb-last-process"},
+		{protocol.SubjectEdgeHeartbeatAck, ""},
+		{protocol.SubjectEdgeRegistered, "reg-last-process"},
+		{protocol.SubjectEdgeRegistered, ""},
+	} {
+		body := any(ack)
+		if leftover.subject == protocol.SubjectEdgeRegistered {
+			body = protocol.EdgeRegistered{Message: "registered"}
+		}
+		dispatchReply(t, in, cfg.StationUID, leftover.subject, leftover.corID, body)
+		if got := moved(); len(got) != 0 {
+			t.Errorf("%s with CorID %q, no ask of this process's: moved %v", leftover.subject, leftover.corID, got)
+		}
+	}
+	if n := eng.IgnoredCoreAnswers(); n != 4 {
+		t.Errorf("%d answers counted ignored, want the 4", n)
+	}
+
+	dispatchReply(t, in, cfg.StationUID, protocol.SubjectEdgeRegistered, "reg-this-process", protocol.EdgeRegistered{Message: "registered"})
+	dispatchReply(t, in, cfg.StationUID, protocol.SubjectEdgeHeartbeatAck, "hb-this-process", ack)
+	want := []string{"the last ack", "Core answers feeds", "the plant zone", "the station's name", "the ask kinds"}
+	if got := moved(); !reflect.DeepEqual(got, want) {
+		t.Errorf("this process's own ack moved %v, want %v", got, want)
+	}
+	if n := eng.IgnoredCoreAnswers(); n != 4 {
+		t.Errorf("after this process's own answers, %d counted ignored, want still 4", n)
 	}
 }

@@ -980,19 +980,18 @@ const (
 	PlacingCarrier
 )
 
-// placingAtSQL answers PlacingAt in one statement over the live rows for every
-// asked node (?1, a JSON array). It is the SQL twin of protocol.OrderPlacesBinAt,
+// placingAtSQL answers PlacingAt in one statement over the live rows, for the
+// node ?1. It is the SQL twin of protocol.OrderPlacesBinAt,
 // keyed on the type as that rule is, and reads a complex leg as the release
 // does (engine legFacts, release.Facts):
 //
 //   - any other type: a plain order (retrieve, store, move, ...), which leaves
-//     its bin at delivery_node whatever plan it carries. Only that node is
-//     read, by the join.
+//     its bin at delivery_node whatever plan it carries.
 //   - a complex leg whose steps_json is "null" or "[]": a leg with no steps,
-//     which leaves a bin nowhere (legFacts.none). Excluded by the join.
+//     which leaves a bin nowhere (legFacts.none).
 //   - a complex leg with no release_facts: its steps were never stored (a row
 //     Core projected down) or it is older than the column. Read as placing at
-//     every asked node: its shape cannot be established here, and the answer
+//     any node: its shape cannot be established here, and the answer
 //     must not drop a hold a carrier is coming for.
 //   - release_facts that are not JSON: unreadable (1). The CASE keeps
 //     json_each off them, which would fail the whole statement.
@@ -1007,52 +1006,27 @@ const (
 // spelling, so the read walks idx_orders_live_process_node's live rows.
 // PIN: TestComingVectors_TheEdgesReadersAgree
 // PIN: TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex
-var placingAtSQL = `SELECT a.value, COALESCE(MAX(CASE
-		WHEN o.id IS NULL THEN 0
+var placingAtSQL = `SELECT COALESCE(MAX(CASE
 		WHEN o.order_type <> '` + string(protocol.OrderTypeComplex) + `' THEN 2
 		WHEN COALESCE(o.release_facts, '') = '' THEN 2
 		WHEN NOT json_valid(o.release_facts) THEN 1
-		WHEN EXISTS (SELECT 1 FROM json_each(o.release_facts, '$.places') p WHERE p.value = a.value) THEN 2
+		WHEN EXISTS (SELECT 1 FROM json_each(o.release_facts, '$.places') p WHERE p.value = ?1) THEN 2
 		ELSE 0 END), 0)
-	FROM json_each(?1) a
-	LEFT JOIN orders o ON o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)
+	FROM orders o
+	WHERE o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)
 	  AND CASE o.order_type WHEN '` + string(protocol.OrderTypeComplex) + `' THEN o.steps_json NOT IN ('null', '[]')
-	      ELSE o.delivery_node = a.value END
-	GROUP BY a.value`
+	      ELSE o.delivery_node = ?1 END`
 
-// PlacingAt reports, for each node, whether a live order is placing a carrier
-// there: the produce hold's question (an unbound produce seat holds its ticks,
-// never past one pack, while one is, or between bins without one) and
-// REQUEST's (which of a press's dependent positions a
-// carrier is already coming to). One statement and one snapshot for the whole
-// set; see placingAtSQL for how each row is read. Every asked node has an
-// entry; no nodes asks nothing.
-func PlacingAt(db Querier, nodes ...string) (map[string]Placing, error) {
-	if len(nodes) == 0 {
-		return nil, nil
+// PlacingAt reports whether a live order is placing a carrier at node: the
+// produce hold's question (an unbound produce seat holds its ticks, never past
+// one pack, while one is, or between bins without one) and Robot 3's follow-on's
+// (is the position behind the front already being brought one). See placingAtSQL
+// for how each row is read.
+func PlacingAt(db Querier, node string) (p Placing, err error) {
+	if err := db.QueryRow(placingAtSQL, node).Scan(&p); err != nil {
+		return PlacingUnreadable, fmt.Errorf("live orders placing at %s: %w", node, err)
 	}
-	asked, err := json.Marshal(nodes)
-	if err != nil {
-		return nil, fmt.Errorf("live orders placing at %v: %w", nodes, err)
-	}
-	rows, err := db.Query(placingAtSQL, string(asked))
-	if err != nil {
-		return nil, fmt.Errorf("live orders placing at %v: %w", nodes, err)
-	}
-	defer rows.Close()
-	out := make(map[string]Placing, len(nodes))
-	for rows.Next() {
-		var node string
-		var p Placing
-		if err := rows.Scan(&node, &p); err != nil {
-			return nil, fmt.Errorf("live orders placing at %v: %w", nodes, err)
-		}
-		out[node] = p
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("live orders placing at %v: %w", nodes, err)
-	}
-	return out, nil
+	return p, nil
 }
 
 // ListActiveByDeliveryNodeSet returns non-terminal orders whose delivery_node is
@@ -1078,64 +1052,6 @@ func ListActiveByDeliveryNodeSet(db *sql.DB, deliveryNodes []string) ([]Order, e
 	}
 	defer rows.Close()
 	return scanOrders(rows)
-}
-
-// ListKeptSpotRows is the keep-staged keeper's one read for a line and its
-// spot: the line's live orders plus, in any status, the newest refill (a
-// retrieve to the spot), the newest return off the spot to anywhere but the
-// line newer than it, and the newest other order of the line.
-//
-// It reads no history: the live rows come through idx_orders_live_process_node,
-// the refill is one seek on idx_orders_process_node_delivery_id, the return is
-// searched above the refill's id, and the newest other order stops at the
-// first row walking back. The keeper runs it on every sweep, against a table
-// the Edge does not prune.
-// PIN: TestKeptSpotRows_LiveRowsAndTheThreeNewest
-// PIN: TestKeptSpotRows_ReadsNoHistory
-func ListKeptSpotRows(db *sql.DB, processNodeID int64, spot, line string) ([]Order, error) {
-	q, args := KeptSpotRowsQuery(processNodeID, spot, line)
-	rows, err := db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanOrders(rows)
-}
-
-// KeptSpotRowsQuery is ListKeptSpotRows' statement and arguments, exported so
-// the plan test reads the statement the keeper runs, not a copy of it.
-func KeptSpotRowsQuery(processNodeID int64, spot, line string) (string, []any) {
-	newestRefill := `SELECT MAX(r.id) FROM orders r
-			WHERE r.process_node_id = ? AND r.delivery_node = ? AND r.order_type IN (?, ?)`
-	q := fmt.Sprintf(`SELECT `+selectCols+` `+joinClause+`
-		WHERE o.id IN (
-			SELECT l.id FROM orders l WHERE l.process_node_id = ? AND l.status NOT IN (%s)
-			UNION ALL
-			`+newestRefill+`
-			UNION ALL
-			SELECT * FROM (SELECT m.id FROM orders m
-				WHERE m.process_node_id = ? AND m.id > COALESCE((`+newestRefill+`), 0)
-				  AND m.order_type = ? AND m.source_node = ? AND m.delivery_node <> ?
-				ORDER BY m.id DESC LIMIT 1)
-			UNION ALL
-			SELECT * FROM (SELECT x.id FROM orders x
-				WHERE x.process_node_id = ?
-				  AND NOT (x.delivery_node = ? AND x.order_type IN (?, ?, ?))
-				  AND NOT (x.order_type = ? AND x.source_node = ? AND x.delivery_node <> ?)
-				ORDER BY x.id DESC LIMIT 1))
-		ORDER BY o.created_at`, protocol.TerminalStatusSQLList())
-	return q, keptSpotArgs(processNodeID, spot, line)
-}
-
-// keptSpotArgs is ListKeptSpotRows' arguments in statement order.
-func keptSpotArgs(processNodeID int64, spot, line string) []any {
-	retrieve, retrieveEmpty, move := string(protocol.OrderTypeRetrieve), string(protocol.OrderTypeRetrieveEmpty), string(protocol.OrderTypeMove)
-	return []any{
-		processNodeID,
-		processNodeID, spot, retrieve, retrieveEmpty,
-		processNodeID, processNodeID, spot, retrieve, retrieveEmpty, move, spot, line,
-		processNodeID, spot, retrieve, retrieveEmpty, move, move, spot, line,
-	}
 }
 
 // ListActiveByProcessNode returns non-terminal orders for a process

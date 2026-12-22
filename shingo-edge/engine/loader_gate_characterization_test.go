@@ -184,16 +184,16 @@ func TestLoaderOnlyOperations_RefuseNodesWithNoClaim(t *testing.T) {
 	}
 }
 
-// TestBareLineGate_ExemptsLoaders nets the third line-cell guard's loader
+// TestRequestGate_ExemptsLoaders nets the third line-cell guard's loader
 // exemption (guardStyleTransition and guardCatidMismatch have theirs in
 // guard_style_transition_test.go and guard_catid_mismatch_test.go): a loader
 // window runs a multi-order queue on purpose, so the serial-occupancy rules
 // that protect a line cell would read its normal state as a fault and kill the
 // operator's request button.
 //
-// MUTATION: delete the exemption in guardLineRequest or gateLineRows; a loader
+// MUTATION: delete the exemption in guardLineRequest; a loader
 // with a live order in its runtime slot refuses the operator's next tap.
-func TestBareLineGate_ExemptsLoaders(t *testing.T) {
+func TestRequestGate_ExemptsLoaders(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -205,8 +205,8 @@ func TestBareLineGate_ExemptsLoaders(t *testing.T) {
 	runtime := &processes.RuntimeState{}
 	loaderClaim := &processes.NodeClaim{SwapMode: protocol.SwapModeManualSwap}
 
-	if err := bareLineGate(eng, node, runtime, loaderClaim); err != nil {
-		t.Errorf("bare-line gate on a loader claim = %v, want nil — a loader's multi-order "+
+	if err := eng.guardLineRequest(node, runtime, loaderClaim); err != nil {
+		t.Errorf("request gate on a loader claim = %v, want nil — a loader's multi-order "+
 			"queue is its normal state, not a position already spoken for", err)
 	}
 }

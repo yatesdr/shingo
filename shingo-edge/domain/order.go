@@ -189,7 +189,11 @@ type Order struct {
 	// Departed is DepartedAt != nil, rendered for the HMI so the station card
 	// can filter without parsing a timestamp. Set by the scan helpers beside
 	// DepartedAt so the two cannot disagree.
-	Departed  bool      `json:"departed"`
+	Departed bool `json:"departed"`
+	// Elsewhere: the order is for another of the line's positions (a keep-staged
+	// spot's refill or take-home), so it holds none of the line's buttons. Set on
+	// a station's tile (StationService); stored nowhere.
+	Elsewhere bool      `json:"-"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// Joined fields
@@ -197,6 +201,21 @@ type Order struct {
 	ProcessNodeName string `json:"process_node_name"`
 	StationName     string `json:"station_name"`
 }
+
+// AwaitsCore reports whether this Edge made the order and Core has not taken
+// it: no versioned word of Core's has reached the row, and it still reads the
+// status the Edge itself gave it when it was sent. Its message is saved and
+// goes up when Core answers; no robot has it. An older Core's ack moves the
+// status, so its orders are read alike. A row Core made is Core's from birth.
+// PIN: TestOrder_AwaitsCore
+func (o *Order) AwaitsCore() bool {
+	return o.CoreVersion == 0 && o.AuthoredBy != authoredByCore &&
+		(o.Status == protocol.StatusPending || o.Status == protocol.StatusSubmitted)
+}
+
+// authoredByCore is AuthoredBy on a row Core made (the store's
+// UpsertProjection).
+const authoredByCore = "core"
 
 // OrderHistory is one row in the edge order_history table — a status-
 // change audit trail for a single edge Order. Note this differs from

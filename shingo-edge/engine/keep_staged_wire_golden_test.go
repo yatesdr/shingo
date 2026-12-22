@@ -31,7 +31,7 @@ func buildKeepStagedWireGolden(t *testing.T) map[string]any {
 	eng := testEngine(t, testEngineDB(t))
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
 		for _, mode := range []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeTwoRobot} {
-			// The spare standing on the spot: the REQUEST takes it (requestClaim).
+			// The REQUEST names the spot on its fetch; Core takes the spare there.
 			entry := map[string]any{"normal": requestSwapSent(t, eng, keepStagedClaim(role, mode, "P-FROM"))}
 			for _, pay := range []struct{ name, to string }{{"samePayload", "P-FROM"}, {"newPayload", "P-TO"}} {
 				for _, situation := range []ChangeoverSituation{SituationSwap} {

@@ -253,6 +253,11 @@ func TestDoorWalk_EveryWriteToAStationViewIsAnnounced(t *testing.T) {
 			t.Errorf("subject fixture %s names nothing the Edge receives: delete it or fix its key", key)
 		}
 	}
+	// A Core answer the gate ignored reached no closure, and walked nothing.
+	if n := w.eng.IgnoredCoreAnswers(); n != 0 {
+		t.Errorf("the inbound gate ignored %d of the walk's Core answers: build each as an answer to an ask "+
+			"of this process (answerEnv)", n)
+	}
 
 	w.judge()
 	var moved []string
@@ -766,6 +771,17 @@ func (w *walk) dataEnv(subject string, body any) *protocol.Envelope {
 	if err != nil {
 		w.t.Fatalf("data envelope %s: %v", subject, err)
 	}
+	return env
+}
+
+// answerEnv is Core's reply on subject to an ask of the asked subject this
+// process sent (Engine.SentToCore), so the inbound gate takes it and the
+// walk reaches the closure behind it.
+func (w *walk) answerEnv(asked, subject string, body any) *protocol.Envelope {
+	w.t.Helper()
+	env := w.dataEnv(subject, body)
+	env.CorID = w.uniq(asked)
+	w.eng.SentToCore(asked, env.CorID)
 	return env
 }
 

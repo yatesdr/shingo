@@ -40,15 +40,16 @@ func (e *Engine) handleBlockCompleted(ev BlockCompletedEvent) {
 	// (a restarted poller reports every finished block again) and is counted
 	// once; the bin handlers below see it again and are idempotent on the
 	// bin's own state.
-	if e.recordBlockLeg(ev, order, action) {
+	fresh := e.recordBlockLeg(ev, order, action)
+	if action == protocol.ActionDropoff {
+		e.handleStoreBlockCompleted(ev, fresh)
+		return
+	}
+	if fresh {
 		e.countStepDone(ev, order, action)
 	}
-
-	switch action {
-	case protocol.ActionPickup:
+	if action == protocol.ActionPickup {
 		e.handlePickupBlockCompletedFor(ev, order)
-	case protocol.ActionDropoff:
-		e.handleStoreBlockCompleted(ev)
 	}
 }
 
@@ -401,20 +402,25 @@ func (e *Engine) appendedLift(order *orders.Order, loc string, claimed []*bins.B
 }
 
 // handleStoreBlockCompleted is a finished dropoff block: it records the cart
-// where it was set down, then gives back the lane. In that order: a lane freed
-// with its cart unrecorded reads empty at that slot, and the pass that follows
-// this event would let a pull in for a cart behind it. The release keeps the
+// where it was set down, counts the step when the block is fresh, then gives
+// back the lane. In that order: a step counted with its cart unrecorded reads as
+// nothing there and nothing coming (settingDownSQL), and a lane freed with its
+// cart unrecorded reads empty at that slot, so the pass that follows this event
+// would let a pull in for a cart behind it. The release keeps the
 // lane when the cart could not be recorded here (Dispatcher.ReleaseLaneOccupancy),
 // and the order's settle records it and asks again (applyBinArrivalForOrder).
 // PIN: TestStoreBlock_TheLaneIsFreedOnceItsCartIsRecorded
 // PIN: TestStoreBlock_ACartItCouldNotRecordKeepsTheLaneUntilTheSettle
-func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
+func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent, fresh bool) {
 	order, err := e.db.GetOrder(ev.OrderID)
 	if err != nil || order == nil {
 		return
 	}
 	location := strings.TrimSpace(ev.Location)
 	e.recordSetDown(order, ev, location)
+	if fresh {
+		e.countStepDone(ev, order, protocol.ActionDropoff)
+	}
 	// Release the order's inbound hold on the drop lane as soon as the dropoff
 	// completes: a simple store's final drop has no later block to release it
 	// at. A no-op when the gate is off or the drop is not into a lane.

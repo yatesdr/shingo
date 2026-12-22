@@ -463,15 +463,14 @@ func TestDeliveredOrder_SwapPeer(t *testing.T) {
 	}
 }
 
-// TestDeliveredOrder_WireCancel: a bare line's one plain delivery, minted with
-// auto_confirm false and set down by the fleet, then two cancels. The Orders
-// page's (www apiCancelOrder) is refused with orders.ErrDelivered: nothing sent
-// or held, the tile still drawing its CONFIRM. A raw order.cancel (the Kafka
-// Direct page, an older Edge) reaches the wire door, recorded as it stands:
-// Core cancels the delivered order with the cancel's reason, asks the fleet to
-// stop the finished job and tells the station three times; the bin stays on
-// the line as the seat's, unclaimed and unsourceable; the Edge ends its row
-// with Core's cancel, toasts it, and holds auto-reorder as a person's.
+// TestDeliveredOrder_WireCancel: a bare line's delivery (a REQUEST's supply leg,
+// its take-away skipped by Core) set down and awaiting its receipt, then two
+// cancels. The Orders page's is refused (orders.ErrDelivered): nothing sent or
+// held, the tile still drawing CONFIRM. A raw order.cancel (the Kafka Direct
+// page, an older Edge), recorded as it stands: Core cancels with the cancel's
+// reason, stops the finished job and tells the station three times; the bin
+// stays on the line as the seat's, unclaimed and unsourceable; the Edge ends
+// its row, toasts it, and holds auto-reorder as a person's.
 //
 // Scar: the page drew its Abort on a delivered row, which ended the Edge's row
 // before Core heard: one row with the abort's reason, nothing announced, and
@@ -492,16 +491,12 @@ func TestDeliveredOrder_WireCancel(t *testing.T) {
 			to = append(to, o)
 		}
 	}
-	if len(to) != 1 || to[0].OrderType == protocol.OrderTypeComplex || to[0].AutoConfirm {
+	if len(to) != 1 || to[0].AutoConfirm {
 		c.dump("the delivery")
-		t.Fatalf("fixture: REQUEST on the bare line made %d orders to it (%+v), want one plain delivery needing a receipt",
-			len(to), to)
+		t.Fatalf("fixture: REQUEST on the bare line made %d orders to it (%+v), want one needing a receipt", len(to), to)
 	}
 	d := to[0]
-	c.driveUntil("the delivery landed", func() bool {
-		c.fleetStep()
-		return c.edgeRow(d.ID).Status == protocol.StatusDelivered && c.coreOf(d).Status == protocol.StatusDelivered
-	})
+	c.land("the delivery", d)
 	co := c.coreOf(d)
 	cart := coreCart(co)
 	if cart == nil || co.CompletedAt != nil {

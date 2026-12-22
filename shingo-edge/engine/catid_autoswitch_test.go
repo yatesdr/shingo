@@ -475,7 +475,8 @@ func TestWrongPartItem_OffersTheChangeover(t *testing.T) {
 			if it.Headline != want {
 				t.Errorf("headline %q, want %q", it.Headline, want)
 			}
-			if it.Action == nil || *it.Action != (CatidHealthAction{Kind: catidActionStartChangeover, ToStyleID: b, ToStyleName: "STYLE-B"}) {
+			// Waits: this rig's Core has not been heard.
+			if it.Action == nil || *it.Action != (CatidHealthAction{Kind: catidActionStartChangeover, ToStyleID: b, ToStyleName: "STYLE-B", Waits: true}) {
 				t.Errorf("action %+v, want the changeover to STYLE-B", it.Action)
 			}
 		})

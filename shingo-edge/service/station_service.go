@@ -18,6 +18,7 @@ import (
 	"shingo/protocol/lockcheck"
 	"shingoedge/domain"
 	"shingoedge/internal/lockorder"
+	"shingoedge/release"
 	"shingoedge/store"
 	"shingoedge/store/catalog"
 	"shingoedge/store/lineside"
@@ -146,6 +147,12 @@ type StationService struct {
 	// unloaderAsk resolves an unloader window's pending U1 note (the engine's
 	// UnloaderAskNote); nil leaves AskPending empty.
 	unloaderAsk func(coreNodeName string) string
+	// coreWait reads a line's orders for one sent and not yet taken by Core
+	// (the engine's coreWaitAt); nil leaves CoreWait unset. Optional.
+	coreWait func(claim *processes.NodeClaim, nodeID int64, rows []domain.Order, task *processes.NodeTask) *domain.CoreWait
+	// worksLine answers whether a live order works its line or another of the
+	// claim's positions (the engine's worksTheCell); nil marks none Elsewhere.
+	worksLine func(o *domain.Order, claim *processes.NodeClaim) bool
 	// actOut answers whether a changeover act naming a node is out (the
 	// engine's actOutAt); nil reads none out, so no RELEASE window.
 	actOut func(coreNodeName string) bool
@@ -722,6 +729,20 @@ func (s *StationService) SetKeepStagedResolver(r func(coreNodeName string) domai
 // Optional; unset leaves AskPending empty.
 func (s *StationService) SetUnloaderAskResolver(r func(coreNodeName string) string) {
 	s.unloaderAsk = r
+}
+
+// SetCoreWaitResolver injects the engine's reading of a line's orders for one
+// sent and not yet taken by Core (coreWaitAt), so the card, a second REQUEST
+// and CANCEL answer alike. Optional; unset leaves CoreWait nil.
+func (s *StationService) SetCoreWaitResolver(r func(*processes.NodeClaim, int64, []domain.Order, *processes.NodeTask) *domain.CoreWait) {
+	s.coreWait = r
+}
+
+// SetWorksLineResolver injects the engine's answer to whether an order works
+// its line (worksTheCell), so a card's button is held by the orders a REQUEST
+// is refused for and no others. Optional.
+func (s *StationService) SetWorksLineResolver(r func(*domain.Order, *processes.NodeClaim) bool) {
+	s.worksLine = r
 }
 
 // SetChangeoverActResolver injects whether a changeover act naming a node is
@@ -1822,7 +1843,8 @@ func tileClaim(f OfferClaimFacts) *processes.NodeClaim {
 // NodeSwapReady is a tile's swap_ready for one node, for a reader with no
 // board (the sim operator): store.ComputeSwapReady against the tile's claim
 // and the node's task in its process's active changeover, read as BuildView
-// reads them (buildNodeTile). A row it cannot read is an error.
+// reads them (buildNodeTile), and false where that changeover is being
+// cancelled, as the tile. A row it cannot read is an error.
 //
 // PIN: TestNodeSwapReady_AnswersAsTheTile
 func (s *StationService) NodeSwapReady(nodeID int64) (bool, error) {
@@ -1850,6 +1872,9 @@ func (s *StationService) NodeSwapReady(nodeID int64) (bool, error) {
 			return false, fmt.Errorf("node %d: read its changeover task: %w", nodeID, err)
 		}
 	}
+	if co.CancellingAt(task) {
+		return false, nil // as the tile: its doors refuse a tap (release G10)
+	}
 	return store.ComputeSwapReady(s.db, s.nodeTileClaim(node, process, task), runtime, task), nil
 }
 
@@ -1875,6 +1900,22 @@ func (s *StationService) nodeTileClaim(node *processes.Node, process *processes.
 		})
 	}
 	return tileClaim(f)
+}
+
+// askedOfCore draws what this station has asked of Core and not had taken or
+// answered: a line's request (CoreWait) and an unloader window's ask
+// (AskPending), each by the engine's own reading.
+func (s *StationService) askedOfCore(nv *store.StationNodeView, node processes.Node) {
+	if s.coreWait != nil {
+		nv.CoreWait = s.coreWait(nv.ActiveClaim, node.ID, nv.Orders, nv.ChangeoverTask)
+	}
+	for i := range nv.Orders {
+		o := &nv.Orders[i]
+		o.Elsewhere = s.worksLine != nil && nv.ActiveClaim != nil && !o.Departed && !s.worksLine(o, nv.ActiveClaim)
+	}
+	if s.unloaderAsk != nil {
+		nv.AskPending = s.unloaderAsk(node.CoreNodeName)
+	}
 }
 
 // keepStagedTile draws the keep-staged keeper's word on a line's tile: its
@@ -1988,16 +2029,22 @@ func (s *StationService) buildNodeTile(
 	}
 	s.pointerClaim(&claims, runtime)
 	task := nodeView.ChangeoverTask
+	cancelling := b.changeover.CancellingAt(task)
 	nodeView.ReleasePurposes, nodeView.ReleaseOffers = ReleaseOffers(ReleaseOfferRows{
 		NodeID: node.ID, CoreNode: node.CoreNodeName, Claim: OfferClaim(claims), Runtime: runtime,
 		Legs: nodeView.Orders, Changeover: b.changeoverLegs, Steps: b.storedBefore,
 		TaskChanges: task != nil && task.Situation != string(domain.SituationUnchanged),
 		WaitsOnCore: s.waitsOnCore(task, node.CoreNodeName),
+		Cancelling:  cancelling,
 	}, releasePurposes(nodeView.Orders))
-	s.keepStagedTile(&nodeView, node.CoreNodeName, process.AutoReorderSwitchHMI)
-	if s.unloaderAsk != nil {
-		nodeView.AskPending = s.unloaderAsk(node.CoreNodeName)
+	if cancelling {
+		// Its doors refuse a tap here (release G10): no pair RELEASE, and the
+		// card says why on a staged leg's.
+		nodeView.SwapReady = false
+		nodeView.ReleaseRefused = release.ErrChangeoverCancelling.Error()
 	}
+	s.keepStagedTile(&nodeView, node.CoreNodeName, process.AutoReorderSwitchHMI)
+	s.askedOfCore(&nodeView, node)
 	nodeView.CountWaits = countWaits(node.CoreNodeName, nodeView.ActiveClaim, runtime)
 	autoReorderTile(&nodeView, process, runtime)
 	// The customer's half: this node has a live order for a part a loader

@@ -1081,9 +1081,9 @@ const seatKinds = `('` + placeOwn + `', '` + placePaired + `')`
 // bins table, sorted, in one statement: every style, so the watch list
 // (StationService.heldBinNodes) does not move with a changeover. Its readers:
 // a produce claim's outbound_destination (the produce loader's pull-back);
-// keep_staged_node (Engine.spotsCleared, keepSpot, readSpotsAnd); the inbound
-// and outbound staging (Engine.runningMoveOccupancy); paired_core_node
-// (claimOccupancy). Every kind of claimPlacesSQL but the claim's own node,
+// keep_staged_node (Engine.spotsCleared, keepSpot); the inbound and outbound
+// staging (Engine.runningMoveOccupancy); paired_core_node (Engine.SendBack).
+// Every kind of claimPlacesSQL but the claim's own node,
 // which its seat's row puts on the list (a position or a SeatWork seat).
 func ListClaimWatchPlaces(db DBTX) (map[int64][]string, error) {
 	rows, err := db.Query(`SELECT DISTINCT process_id, place FROM (` + claimPlacesSQL + `)

@@ -241,12 +241,10 @@ func TestCensus_EdgeConstructorFunnel(t *testing.T) {
 	sitesEqual(t, "the Edge's constructor funnel", got, map[string]string{
 		"CreateRetrieveOrder":                  "CreateRetrieveOrder",
 		"CreateMoveOrder":                      "createMoveOrder",
-		"CreateMoveOrderWithPayloadCode":       "createMoveOrder",
 		"CreateMoveOrderWithUOP":               "createMoveOrder",
 		"CreateMoveOrderCarryingTo":            "createMoveOrder",
 		"CreateMoveOrderForBin":                "createMoveOrder",
 		"CreateMoveOrderForBinServing":         "createMoveOrder",
-		"CreateTakeHomeOrder":                  "createMoveOrder",
 		"CreateHoldMoveOrder":                  "createMoveOrder",
 		"CreateMoveOrderWithPayloadCodeForBin": "createMoveOrder",
 		"CreateComplexOrder":                   "createComplexOrder",
@@ -296,12 +294,8 @@ var edgeCreationSites = map[string]string{
 	"www/handlers_api_orders.go:apiCreateComplexOrder": "CreateComplexOrder",
 	"www/handlers_api_orders.go:apiCreateMoveOrder":    "CreateMoveOrder",
 	// consume, produce and release (the planned doors)
-	"engine/operator_stations.go:applyConsumePlan":      "CreateMoveOrder",
-	"engine/operator_produce.go:applyProduceEmptyLine":  "CreateMoveOrderCarryingTo,CreateRetrieveOrder",
-	"engine/operator_produce.go:dispatchPairedLeg":      "CreateComplexOrderPaired",
-	"engine/operator_produce.go:createClearsThenPrimes": "CreateMoveOrderForBin",
-	// a carrier to a position other than the line: the primes and the
-	// keep-staged refill
+	"engine/operator_produce.go:dispatchPairedLeg": "CreateComplexOrderPaired",
+	// a carrier to a position other than the line: the one behind Robot 3's lift
 	"engine/operator_produce.go:carrierToPosition": "CreateRetrieveOrder",
 	// the release layer: a release's material move
 	"engine/release_commit.go:commitMaterial": "CreateMoveOrderWithUOP",
@@ -313,13 +307,11 @@ var edgeCreationSites = map[string]string{
 	"engine/loader_outbound_guard.go:fileLoadedOutbound": "CreateMoveOrderWithPayloadCodeForBin",
 	"engine/operator_bin_ops.go:createUnloaderEmptyOut":  "CreateMoveOrderForBin",
 	"engine/operator_window_pullback.go:PullFromMarket":  "CreateMoveOrderWithPayloadCodeForBin",
-	// the keep-staged spot
-	"engine/keep_staged_spot.go:takeSpotBinHome": "CreateTakeHomeOrder",
 	// SEND BACK on a tote press: the cart by name to the outbound, and tops
 	// & bottoms in its place
 	"engine/operator_send_back.go:SendBack": "CreateMoveOrderForBinServing,CreateRetrieveOrder",
 	// quality containment
 	"engine/operator_quality_hold.go:RecallContainedPayload": "CreateHoldMoveOrder",
-	"engine/operator_quality_hold.go:ReleaseFromContainment": "CreateMoveOrderWithPayloadCode",
+	"engine/operator_quality_hold.go:ReleaseFromContainment": "CreateMoveOrderWithPayloadCodeForBin",
 	"engine/operator_quality_hold.go:SendBinToQualityHold":   "CreateComplexOrderWithPayload,CreateHoldMoveOrder",
 }

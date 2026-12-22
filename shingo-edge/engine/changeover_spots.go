@@ -57,17 +57,16 @@ func (e *Engine) changeoverPlaces(fromClaims, toClaims []processes.NodeClaim) ch
 }
 
 // withLine is p with rule 12's reading of the line at START, from the two
-// styles' claims and the one answer to "is there a bin on this node"
-// (NodeState.Empty, binOnNode: Core's record and no landing just now, unsure
-// reading a bin; state nil reads every node unsure). A bin stands on every
-// position of either style the answer reads one on, and the leaving style's
-// are the plan's to lift (a changeover starts from that style's steady state,
-// as the planner reads it, ApplyNodeState). The entering style wants a bin on
+// styles' claims and what stands there: a bin when this Edge's seat binds one
+// (a landing just now is ahead of the bins copy) or Core's record does not read
+// the place empty; state nil reads every node unsure, a bin. The leaving style's
+// are the plan's to lift (a changeover starts from that style's steady state).
+// The entering style wants a bin on
 // every position its claims with a part stand on. A claim stands on its own
 // node and a press's on its back (standsOn); a Sequential A/B position's
 // partner is the partner's own claim's.
 func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, state func(string) NodeState) changeoverPlaces {
-	bin := func(n string) bool { return state == nil || !state(n).Empty }
+	bin := func(n string) bool { return state == nil || !state(n).Empty || state(n).Seat == SeatBin }
 	p.leaving, p.standing, p.wanted = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for i := range fromClaims {
 		for _, pos := range standsOn(&fromClaims[i]) {

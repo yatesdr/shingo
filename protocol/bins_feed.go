@@ -116,8 +116,8 @@ type NodeBinsRow struct {
 	// part; nil from a Core that sends none, which a screen shows as no count,
 	// never as 0.
 	DisplayUOP *int `json:"display_uop,omitempty"`
-	// Inbound is the live orders whose delivery resolves at this node, in
-	// order id order.
+	// Inbound is the live orders that will set a bin down at this node, at
+	// their last drop or on the way to it, in order id order.
 	Inbound []NodeBinsInbound `json:"inbound,omitempty"`
 }
 

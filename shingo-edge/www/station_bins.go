@@ -11,12 +11,13 @@ import (
 // stampStationBins stamps a station view's bins (StationService.StampBins)
 // and says whether they are known (view.bins). They come from the Edge's
 // copy of Core's node-bins feed (LocalNodeBins) and nothing else: with
-// nothing held (before the first snapshot, or a Core without the feed) the
-// bins are not known. A copy unconfirmed past engine.FeedAsOfAfter is drawn
-// all the same, with the time it was last current. The Production page reads
-// the same copy by the same rule (enrichViewBinState) and, with no "as of" to
-// show, draws no bin from a copy the rule calls old.
-// PIN: TestStationView_BinsFromTheCopyOnly
+// nothing held, or before this process's first ack from Core, the bins are
+// not known. While the doors would refuse on the copy (the decision rule,
+// NodeBinsState.Why) they are waiting, which the sign says, never "Live". A
+// copy unconfirmed past engine.FeedAsOfAfter is drawn all the same, with the
+// time it was last current. The Production page reads the same copy and,
+// with no "as of" to show, draws no bin from a copy CurrentAt calls old.
+// PIN: TestStationView_BinsFromTheCopyOnly, TestStationView_TheBinsSignBeforeThisEdgesFirstAck
 func stampStationBins(eng ServiceAccess, view *domain.OperatorStationView) {
 	held := eng.LocalNodeBins()
 	var rows map[string]service.BoardBin
@@ -24,7 +25,15 @@ func stampStationBins(eng ServiceAccess, view *domain.OperatorStationView) {
 		rows = service.BoardBinsFromCopy(held.Rows)
 	}
 	eng.StationService().StampBins(view, rows, held.Held, held.Groups)
-	view.Bins = &domain.BinsKnown{Known: held.Held, AsOf: binsAsOf(held, time.Now())}
+	view.Bins = binsKnownOf(held, time.Now())
+}
+
+// binsKnownOf is the sign's reading of the held copy (NodeBinsState.Reading):
+// known once held and this process acked, waiting while the doors would
+// refuse on it.
+func binsKnownOf(held engine.NodeBinsState, now time.Time) *domain.BinsKnown {
+	known, waiting := held.Reading()
+	return &domain.BinsKnown{Known: known, Waiting: waiting, AsOf: binsAsOf(held, now)}
 }
 
 // binsAsOf is when a held copy was last current, set only when that is longer

@@ -214,6 +214,34 @@ uses, which is what lets the reservation substrate serve both families without
 forking. The simple and complex dispatch paths are still two paths over the
 shared finder, intent-keyed sourcing and plan-shape primitives.
 
+## A swap is fitted to the floor
+
+A station sends every swap whole, whatever it thinks stands on its line, and names its kept spot on the fetch
+(`ComplexOrderStep.SpareNode`). Core leaves out what the floor has already done, on each pass, before the slot and bin
+reserves (`fitToFloor`, `shingo-core/dispatch/complex_fit.go`; the rule is `plan.Fit`, a pure function;
+`TestFit_IsTheEdgesPlanOrADifferenceWrittenDown`):
+
+- **The kept spot.** A right bin standing there is the bin taken. One on its way there is waited for. Otherwise the
+  fetch goes to the source. Right is the reserve's own answer, the bin `findAvailableForNeed` would bind.
+- **The line.** With no bin on it and none coming, the lift of the old bin goes, with every later step that carries it,
+  and so do the waits for the other leg where the two legs no longer meet. A leg left with nothing to lift is skipped.
+- **An old request.** One sent more than ten minutes before Core first reads it keeps its waits: a person may have fed
+  the line by hand meanwhile (`TestFitToFloor_AnOldRequestKeepsItsWaitAtTheLine`).
+
+**The position behind an index line** is Core's too; the station orders nothing for it. Bare, with nothing coming, the
+index leg's lift is fetched from the claim's inbound source instead (`Allocator.reanchorVacantPickup`). A wrong bin
+there is taken home by one order of Core's own, asked as a kept spot is (`Dispatcher.askFedPosition`), and the pair
+waits for it; a bin with nowhere to go is the pair's own wait, in the operator's words
+(`TestFedPosition_AWrongBinGoesHomeAndThePairGoes`, `TestFedPosition_WhatCoreCannotDoIsSaidOnThePair`).
+
+It never asks the swap type. An order that waits is stored as it was sent, and a create the fleet refuses goes back to
+that (`TestFitToFloor_ARefusedCreateGoesBackToThePlanAsSent`), so every pass starts from what the station asked for.
+
+"Is a bin coming to this node" is two questions, each with one spelling in `shingo-core/store/orders`:
+`ListSettingDownAt` is the orders that hold a bin and will still set it down there (the drop gate, the fit, a person's
+doors, the station's bins row); `CarrierComingTo` is any live order that ends by leaving one there, whether it has a bin
+yet or not, so that a bare position is not fetched for twice.
+
 ## The blocks an order sends
 
 One builder makes every block an order sends the fleet: `orderBlocks`

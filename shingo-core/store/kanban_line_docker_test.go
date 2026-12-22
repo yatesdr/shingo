@@ -58,7 +58,7 @@ func TestKanbanCounts_TopsAndBottomsIsNoStockOfTheLevel(t *testing.T) {
 
 	testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: grpID, BinTypeID: btID, Want: 4}), "a level")
 	lv := store.KanbanLevel{GroupNodeID: grpID, BinTypeID: btID, BinTypeCode: "CL-TOTE", Want: 4}
-	counts, err := db.ReadKanbanCounts([]int64{grpID})
+	counts, err := db.ReadKanbanCounts(t.Context(), []int64{grpID})
 	testutil.MustNoErr(t, err, "count")
 	c := counts.Level(lv, 0)
 	if c.Resident != 2 || c.Coming != 2 || c.Short() != 0 || len(c.Inbound) != 3 {

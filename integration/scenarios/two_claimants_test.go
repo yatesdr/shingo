@@ -552,19 +552,15 @@ func TestScenario_TwoClaimants_TwoOrderPath(t *testing.T) {
 		c.eventually("A bound", func() bool { b, _ := c.seat(c.a); return b != 0 })
 		first, _ := c.seatBin()
 		c.wantBooks("delivered to A", seatBooks{first, tcPack, first, tcPack, 0, 0})
-		parked, err := c.core.eng.DB().GetOrderByUUID(ofB[0].EdgeUUID)
+		// The order of B is a whole swap, and the seat it reaches is full now: it
+		// takes A's cart away, as in the next subtest.
+		swap, err := c.core.eng.DB().GetOrderByUUID(ofB[0].EdgeUUID)
 		mustNil(t, err, "the order of B")
-		if parked.Status != protocol.StatusQueued || parked.VendorOrderID != "" {
-			t.Fatalf("the order of B at a full seat reads %s (vendor %q), want queued and not flown: %s",
-				parked.Status, parked.VendorOrderID, c.orders())
+		if swap.VendorOrderID == "" || !c.holdsSeatBin(swap, first) {
+			t.Fatalf("the order of B is flown %t and holds the bin of A %t, want both: %s", swap.VendorOrderID != "",
+				c.holdsSeatBin(swap, first), c.orders())
 		}
-		t.Logf("parked: %s", c.orders())
-
-		// The seat empties; nobody asks again, and the carrier of B comes.
-		dest, err := c.core.eng.DB().GetNodeByName(tcDest)
-		mustNil(t, err, "dest")
-		mustNil(t, c.core.eng.DB().MoveBinClearingStaging(first, dest.ID, true), "the seat empties")
-		c.carry(parked)
+		c.finishSwap(c.b, swap)
 		c.eventually("B bound", func() bool { b, _ := c.seat(c.b); return b != 0 })
 		second, _ := c.seatBin()
 		if got, _ := c.seat(c.b); second == first || got != second {

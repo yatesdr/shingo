@@ -19,7 +19,7 @@ import (
 // there first, at a dedicated loader with no other spot for it?
 //
 //   - The spot that holds the next cart is the one the builders fetch it from
-//     (refillPickup: the keep-staged spot, else the inbound source). It is the
+//     (refillPickup). It is the
 //     one loader member the steady world stands a cart on: every other member
 //     is taken as bare, and a buffer as free. What stands there besides is
 //     stock, which Core's wait sentence names at run time.

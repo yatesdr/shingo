@@ -19,14 +19,15 @@ func onePosConsume(node, payload string) *processes.NodeClaim {
 	return &processes.NodeClaim{CoreNodeName: node, PayloadCode: payload, Role: protocol.ClaimRoleConsume}
 }
 
-// TestApplyNodeState: a changeover planned again plans each node from what
-// stands on it (ApplyNodeState): a consume node already holding the entering
-// part is planned done, and a changing position already empty is an Add.
+// TestApplyAlreadyDone: a consume node already holding the entering part is
+// planned done, so a changeover planned again after a cancel does not swap it
+// twice. Every other node keeps its whole swap or delivery, an empty one too:
+// what is not there to lift is Core's to leave out.
 //
 // Scar: at Springfield a changeover planned again after a cancel swapped again
 // a node the first attempt had finished, pulling a carrier delivered 42 minutes
-// before. A consume node already holding the entering part is planned done.
-func TestApplyNodeState(t *testing.T) {
+// before.
+func TestApplyAlreadyDone(t *testing.T) {
 	t.Parallel()
 	from, to := onePosConsume("N", "OLD"), onePosConsume("N", "NEW")
 	produceFrom := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "OLD", Role: protocol.ClaimRoleProduce}
@@ -34,16 +35,6 @@ func TestApplyNodeState(t *testing.T) {
 	pairedTo := onePosConsume("N", "NEW")
 	pairedTo.PairedCoreNode = "N_B"
 	holdsNew := NodeState{Seat: SeatBin, Part: "NEW", PartKnown: true, Drain: NotDrained}
-	// The empty rule per swap mode: a changing position already empty is an Add
-	// in single_robot and two_robot alike.
-	inMode := func(m protocol.SwapMode) (from, to *processes.NodeClaim) {
-		from, to = onePosConsume("N", "OLD"), onePosConsume("N", "NEW")
-		from.SwapMode, to.SwapMode = m, m
-		return from, to
-	}
-	srFrom, srTo := inMode(protocol.SwapModeSingleRobot)
-	trFrom, trTo := inMode(protocol.SwapModeTwoRobot)
-
 	for _, tc := range []struct {
 		name      string
 		situation ChangeoverSituation
@@ -52,9 +43,9 @@ func TestApplyNodeState(t *testing.T) {
 		want      ChangeoverSituation
 		done      bool
 	}{
-		{"swap, no bin: just deliver", SituationSwap, from, to, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
-		{"single_robot swap, no bin: just deliver", SituationSwap, srFrom, srTo, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
-		{"two_robot swap, no bin: just deliver", SituationSwap, trFrom, trTo, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
+		{"swap, Core reads no bin: the whole swap", SituationSwap, from, to, NodeState{Seat: SeatEmpty, Empty: true}, SituationSwap, false},
+		{"swap, the seat names the new part, Core reads no bin: it has gone", SituationSwap, from, to,
+			NodeState{Seat: SeatBin, Part: "NEW", PartKnown: true, Drain: NotDrained, Empty: true}, SituationSwap, false},
 		{"swap, a bin of the old part", SituationSwap, from, to, NodeState{Seat: SeatBin, Part: "OLD", PartKnown: true}, SituationSwap, false},
 		{"swap, unknown seat", SituationSwap, from, to, NodeState{}, SituationSwap, false},
 		{"swap, holds the new part: done", SituationSwap, from, to, holdsNew, SituationUnchanged, true},
@@ -70,9 +61,10 @@ func TestApplyNodeState(t *testing.T) {
 		{"add, nothing there yet", SituationAdd, nil, to, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
 		{"evacuate is tooling's, untouched", SituationEvacuate, from, to, holdsNew, SituationEvacuate, false},
 		{"drop is untouched", SituationDrop, from, nil, holdsNew, SituationDrop, false},
+		{"drop, Core reads no bin: still a drop", SituationDrop, from, nil, NodeState{Seat: SeatEmpty, Empty: true}, SituationDrop, false},
 	} {
 		diffs := []ChangeoverNodeDiff{{CoreNodeName: "N", Situation: tc.situation, FromClaim: tc.from, ToClaim: tc.to}}
-		got := ApplyNodeState(diffs, func(string) NodeState { return tc.state })[0]
+		got := ApplyAlreadyDone(diffs, func(string) NodeState { return tc.state })[0]
 		if got.Situation != tc.want || got.AlreadyDone != tc.done {
 			t.Errorf("%s: situation %s done %v, want %s done %v", tc.name, got.Situation, got.AlreadyDone, tc.want, tc.done)
 		}

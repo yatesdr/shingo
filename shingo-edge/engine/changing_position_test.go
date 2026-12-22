@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -165,27 +166,24 @@ func TestRobot3_ACancellingChangeoversPairGetsNoFollowOnAcrossARestart(t *testin
 	}
 }
 
-// TestKeepStaged_AChangingPositionWaitingOnCoreOrdersNothing: the keeper's
-// pass at a line whose changing position still waits on Core's act orders
-// nothing; once the position is under way it refills the bare spot for the
-// incoming claim (keptFor).
-func TestKeepStaged_AChangingPositionWaitingOnCoreOrdersNothing(t *testing.T) {
+// TestKeepSpot_AChangingPositionWaitingOnCoreAsksNothing: while a line's changing
+// position still waits on Core's act the keeper asks nothing for its spot and the
+// tile says what it waits for; once the position is under way it asks for the
+// incoming claim's spare (keptFor).
+func TestKeepSpot_AChangingPositionWaitingOnCoreAsksNothing(t *testing.T) {
 	t.Parallel()
 	fx := seedLanding(t, protocol.ClaimRoleConsume, lineRows(protocol.ClaimRoleConsume))
 	_, taskID := openChangingTask(t, fx.db, fx.processID, fx.nodeIDs["L1"], "swap", domain.NodeTaskWaiting, nil, nil)
 	testutil.MustNoErr(t, fx.db.SetTargetStyle(fx.processID, &fx.toStyleID), "the incoming style")
-	node, err := fx.db.GetProcessNode(fx.nodeIDs["L1"])
-	testutil.MustNoErr(t, err, "the line")
 
-	fx.eng.keepSpot(node, fx.eng.spotClaimAt(node), keeperSweep)
-	if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 0 {
-		t.Fatalf("the keeper at a position waiting on Core's act ordered %+v, want nothing", refills)
+	fx.eng.keepSpotsAt("SPOT")
+	wantSpotAsks(t, fx.eng, "the position waiting on Core's act", "SPOT")
+	if note := fx.eng.KeepStagedNote("L1").Note; !strings.Contains(note, "waiting for Core to clear the robots in process") {
+		t.Errorf("board note = %q, want what the keeper waits for", note)
 	}
 
-	_, err = fx.db.Exec(`UPDATE changeover_node_tasks SET state = ? WHERE id = ?`, domain.NodeTaskStagingRequested, taskID)
+	_, err := fx.db.Exec(`UPDATE changeover_node_tasks SET state = ? WHERE id = ?`, domain.NodeTaskStagingRequested, taskID)
 	testutil.MustNoErr(t, err, "the position under way")
-	fx.eng.keepSpot(node, fx.eng.spotClaimAt(node), keeperSweep)
-	if refills, _ := liveSpot(t, fx, "SPOT"); len(refills) != 1 || refills[0].PayloadCode != "PART-NEW" {
-		t.Errorf("the keeper once the position is under way ordered %+v, want one refill of PART-NEW", refills)
-	}
+	fx.eng.keepSpotsAt("SPOT")
+	wantSpotAsks(t, fx.eng, "the position under way", "SPOT", "keep PART-NEW for L1")
 }

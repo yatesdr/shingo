@@ -1,6 +1,7 @@
 package www
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,8 +23,8 @@ import (
 // Nothing else sees the difference: the order put back compiles and passes
 // every other test.
 //
-// Not listed: /request and /finalize answer NodeOrderResult (the chain's
-// prime_orders, the swap's order_a and order_b) for the API's callers, and
+// Not listed: /request and /finalize answer NodeOrderResult (the
+// swap's order_a and order_b) for the API's callers, and
 // changeover.js reads the changeover /start and /preview bodies.
 func TestOperatorActionsAnswerWithAnAcknowledgement(t *testing.T) {
 	t.Parallel()
@@ -79,16 +80,15 @@ func TestOperatorActionsAnswerWithAnAcknowledgement(t *testing.T) {
 }
 
 // cycle_mode is gone from NodeOrderResult and must not come back: it read
-// "simple" for both a produce round with no swap and a consume downgrade, so
-// the discrimination it looks like it offers is one it cannot make: a reader
-// keys on the swap legs instead.
+// "simple" for two different rounds, so the discrimination it looks like it
+// offers is one it cannot make: a reader keys on the swap legs instead.
 func TestNodeOrderResultHasNoCycleMode(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile("../engine/operator_stations.go")
 	testutil.MustNoErr(t, err, "read operator_stations.go")
 	if strings.Contains(string(b), `json:"cycle_mode"`) {
 		t.Error(`cycle_mode is back on NodeOrderResult. It has no reader, and it cannot serve the ` +
-			`one it would attract: a round with no swap and a consume downgrade both report "simple". ` +
+			`one it would attract. ` +
 			`Discriminate on the swap legs, not on this.`)
 	}
 }
@@ -108,5 +108,29 @@ func TestWriteAskPending_SaysSentNotFailed(t *testing.T) {
 	}
 	if writeAskPending(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/x", nil), errors.New("refused")) {
 		t.Error("an ordinary error was answered as pending")
+	}
+}
+
+// TestWriteRefusal_WaitingOnCoreIsANotice: a door's refusal that ends when
+// Core answers (engine.WaitsOnCore) is written in its own sentence with the
+// notice flag, which the station shows as a notice; any other keeps the
+// caller's status and no flag.
+func TestWriteRefusal_WaitingOnCoreIsANotice(t *testing.T) {
+	t.Parallel()
+	waiting := fmt.Errorf("push: %w", &engine.BinsNotCurrent{Node: "PUSH-NODE", Why: engine.NotActableNoAck})
+	rec := httptest.NewRecorder()
+	writeRefusal(rec, http.StatusConflict, waiting)
+	var body struct {
+		Error  string `json:"error"`
+		Notice bool   `json:"notice"`
+	}
+	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&body), "decode")
+	if rec.Code != http.StatusBadRequest || !body.Notice || body.Error != waiting.Error() {
+		t.Errorf("waiting on Core = %d %+v, want 400, the notice flag and %q", rec.Code, body, waiting.Error())
+	}
+	rec = httptest.NewRecorder()
+	writeRefusal(rec, http.StatusConflict, errors.New("refused"))
+	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "notice") {
+		t.Errorf("an ordinary refusal = %d %s, want 409 and no notice", rec.Code, rec.Body.String())
 	}
 }

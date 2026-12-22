@@ -289,7 +289,7 @@ func (m *Manager) endHold(order *orders.Order, status protocol.Status, detail st
 // asked (on the row, unanswered) is the station's cancel ended, not announced.
 // PIN: TestCoreWord_TheStationsOwnCancelIsNotCoresToast
 func (m *Manager) coreEnded(order *orders.Order, status protocol.Status, detail string) {
-	if status == StatusCancelled && askedCancel(order) == nil && !m.siblingAlreadyEnded(order) {
+	if status == StatusCancelled && askedCancel(order) == nil && !m.swapEndTold(order) {
 		m.emitter.EmitOrderCancelledByCore(order.ID, order.UUID, order.OrderType, detail)
 	}
 }
@@ -411,15 +411,14 @@ func (m *Manager) deliveredFollowOns(order *orders.Order, seed deliveredSeed, co
 func versioned(order *orders.Order) bool { return order.CoreVersion > 0 }
 
 // CoreHoldsNoSuchOrderDetail is the history row's sentence for a row this Edge
-// ended because Core answered its cancel not_found (EndCancelCoreDoesNotHold).
+// ended because Core holds no such order (endNotHeld).
 const CoreHoldsNoSuchOrderDetail = "Core holds no such order"
 
 // EndCancelCoreDoesNotHold is Core's not_found answer to the cancel this
 // station asked (corID is the reply's correlation id, the cancel's envelope
 // id): Core holds no such order, so no word of Core's will end the row, and
 // the Edge ends it as asked, cancelled, with CoreHoldsNoSuchOrderDetail. Core
-// has no row, so the two sides cannot read the order two ways. A person's
-// cancel holds at its position, as Core's end of it would (endHold). It
+// has no row, so the two sides cannot read the order two ways (endNotHeld). It
 // reports whether the answer was the cancel's; any other not_found is left to
 // the error's other arms.
 // PIN: TestCoreWord_ANotFoundToTheCancelEndsTheRow
@@ -435,16 +434,47 @@ func (m *Manager) EndCancelCoreDoesNotHold(corID, uuid string) bool {
 	if asked == nil || asked.Env != corID {
 		return false
 	}
+	if err := m.endNotHeld(order); err != nil {
+		log.Printf("orders: end order %d Core holds no row for: %v", order.ID, err)
+	}
+	return true
+}
+
+// EndOrderCoreDoesNotHold ends the live order with edge uuid uuid, which Core
+// has said it holds no row for (engine CoreSyncService): no word of Core's will
+// end it. It reports whether it did. A delivered order is left: its bin is
+// down, and a person's CONFIRM ends it.
+// PIN: TestOrderNotHeld_WhatIsEndedAndWhatIsLeft
+func (m *Manager) EndOrderCoreDoesNotHold(uuid string) (bool, error) {
+	order, err := m.db.GetOrderByUUID(uuid)
+	if err != nil {
+		return false, fmt.Errorf("order %s not found: %w", uuid, err)
+	}
+	if IsTerminal(order.Status) || order.Status == StatusDelivered {
+		return false, nil
+	}
+	if err := m.endNotHeld(order); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// endNotHeld ends a live order Core holds no row for: cancelled, with
+// CoreHoldsNoSuchOrderDetail. A person's unanswered cancel of it holds at its
+// position, as Core's end of it would (endHold); nothing else holds the
+// keeper, which asks for the line's material again. An end the station did not
+// ask for is told to it (coreEnded).
+func (m *Manager) endNotHeld(order *orders.Order) error {
 	m.lifecycle.debug = m.DebugLog
-	if asked.By == domain.CancelByPerson {
+	if asked := askedCancel(order); asked != nil && asked.By == domain.CancelByPerson {
 		m.holdPersonAt(order, asked.Who) // before the end runs the keeper (endHold)
 	}
 	if err := m.lifecycle.ForceTransition(order.ID, StatusCancelled, CoreHoldsNoSuchOrderDetail); err != nil {
-		log.Printf("orders: end order %d Core holds no row for: %v", order.ID, err)
-		return true
+		return err
 	}
+	m.coreEnded(order, StatusCancelled, CoreHoldsNoSuchOrderDetail)
 	m.cancelAnswered(order.ID)
-	return true
+	return nil
 }
 
 // RefuseCancel is Core's "cannot" to the cancel this station asked: an

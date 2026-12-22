@@ -134,7 +134,7 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 			log.Printf("changeover: link orders for node task %d: %v", nodeTask.ID, err)
 		}
 	}
-	// The durable supply/evac sibling link, as applyConsumePlan writes it:
+	// The durable supply/evac sibling link, as sendSwap writes it:
 	// isSupplyLeg and the supply bin guard read SiblingOrderID. A failure is
 	// logged and the plan goes on: the orders exist, and one node's failure
 	// must not abort the rest; ComputeSwapReady then reads false for the pair.

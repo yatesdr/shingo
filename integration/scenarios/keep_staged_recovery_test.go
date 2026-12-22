@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -190,6 +191,10 @@ type ksrOpts struct {
 	// Core reads there the home of a bin taken off the spot
 	// (dispatch.Dispatcher.TakeHome).
 	mirror bool
+	// episodes: the Edge's demand episodes reach Core over the wire, as in the
+	// plant. With the mirror they are what Core reads before it fetches for a
+	// vacant paired position (store FedInboundSource).
+	episodes bool
 	// flipped: every press-index claim of both styles has the index robot
 	// fetch the replacement (refill_by Robot 2): R1 only takes the press's
 	// bin away, R2 indexes forward and then refills the paired position.
@@ -534,8 +539,8 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 
 	// Core's tables as main builds them, less what this cell leaves out: the
 	// redirect, every subject but these (its Edge also sends demand origins,
-	// never routed here) and every hook but the bins feed's (FeedHooks: the
-	// Edge's bins come on Core's own feed).
+	// routed only with episodes) and every hook but the bins feed's (FeedHooks:
+	// the Edge's bins come on Core's own feed).
 	routes := []string{
 		protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel, protocol.TypeOrderReceipt,
 		protocol.TypeOrderRelease,
@@ -547,6 +552,7 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 		// legacy Bound).
 		protocol.SubjectEdgeRegister,
 		protocol.SubjectEdgeAsk,
+		protocol.SubjectOrderStatusRequest,
 	}
 	o.mirror = o.mirror || o.buriedB || !o.plain
 	if o.mirror || o.counted {
@@ -560,6 +566,9 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 		// no bin deltas and no production ticks.
 		routes = append(routes, protocol.SubjectLogPage)
 		c.ship = shipLog(t, edge.Engine, edge.DB, "edge.test")
+	}
+	if o.episodes {
+		routes = append(routes, protocol.SubjectDemandOrigin)
 	}
 	routes = append(routes, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat)
 	if o.nodeList {
@@ -932,17 +941,30 @@ func (c *ksrCell) fleetStep() int {
 
 // quiet lets the world run with nobody touching anything: messages flow,
 // Core's scanner passes, the fleet carries what it has, until nothing moves.
+// A spare that has landed and that Core has not confirmed yet is still moving:
+// the engine confirms its own on a goroutine (engine/window_pulls.go).
 func (c *ksrCell) quiet() {
 	c.t.Helper()
 	still := 0
 	for i := 0; i < 80 && still < 2; i++ {
 		c.tick()
-		if c.fleetStep() == 0 {
+		if c.fleetStep() == 0 && !c.spareUnconfirmed() {
 			still++
 		} else {
 			still = 0
 		}
 	}
+}
+
+// spareUnconfirmed reports an order Core made for the spot (KeepSpare) that
+// has set its bin down and is not confirmed.
+func (c *ksrCell) spareUnconfirmed() bool {
+	c.t.Helper()
+	active, err := c.core.eng.DB().ListActiveOrders()
+	mustNil(c.t, err, "core active orders")
+	return slices.ContainsFunc(active, func(o *coreorders.Order) bool {
+		return o.Status == protocol.StatusDelivered && strings.HasPrefix(o.EdgeUUID, dispatch.SpareEdgeUUIDPrefix)
+	})
 }
 
 // ── what stands where ───────────────────────────────────────────────────────
@@ -1203,38 +1225,44 @@ func (c *ksrCell) seqCycle(label string, removal domain.Order) {
 	}
 }
 
-// fill runs the delivery the trigger asks for on an empty line to the end: one
-// plain order to the line, carried by the fleet, confirmed by the operator.
+// fill runs what the trigger asks for on a bare line to the end: the whole
+// swap, less what Core leaves out because the floor has no bin to take away.
+// The line is bare, then one bin of A stands there (the line's own old one
+// may have gone home and be the next one fetched), and every order has ended: at
+// least one confirmed, and none in any way but confirmed or skipped.
 func (c *ksrCell) fill(label string, trigger func()) {
 	c.t.Helper()
 	before := c.lastID()
+	c.lineHolds(label + ", asked")
 	trigger()
-	c.tick()
-	var to []domain.Order
+	c.carryToRest(before)
+	c.lineHoldsOne(label, c.typeA, "")
+	confirmed := 0
 	for _, o := range c.newRows(before) {
-		if o.OrderType == protocol.OrderTypeComplex {
-			c.dump(label)
-			c.t.Fatalf("%s: a swap leg %d on an empty line, want a delivery", label, o.ID)
+		edge, core := c.edgeRow(o.ID).Status, c.coreOf(o).Status
+		if edge != core || (core != protocol.StatusConfirmed && core != protocol.StatusSkipped) {
+			c.t.Errorf("%s: order %d ended %s at the Edge and %s at Core, want confirmed or skipped at both", label,
+				o.ID, edge, core)
 		}
-		if o.DeliveryNode == ksrLine {
-			to = append(to, o)
+		if core == protocol.StatusConfirmed {
+			confirmed++
 		}
 	}
-	if len(to) != 1 {
+	if confirmed == 0 {
 		c.dump(label)
-		c.t.Fatalf("%s: %d deliveries to the line, want 1", label, len(to))
+		c.t.Errorf("%s: no order was confirmed", label)
 	}
-	d := to[0]
-	c.driveUntil(label+": the delivery landed and confirmed", func() bool {
-		c.fleetStep()
-		if c.edgeRow(d.ID).Status == protocol.StatusDelivered {
-			mustNil(c.t, c.edge.Engine.OrderManager().ConfirmDelivery(d.ID, 1), "confirm")
-		}
-		return protocol.IsTerminal(c.edgeRow(d.ID).Status) && protocol.IsTerminal(c.coreOf(d).Status)
+}
+
+// land carries a delivery to the line that waits nowhere, a bare line's supply
+// leg, to delivered at both ends: nobody has confirmed it.
+func (c *ksrCell) land(label string, o domain.Order) {
+	c.t.Helper()
+	c.driveUntil(label+" with the fleet", func() bool { return c.coreOf(o).VendorOrderID != "" })
+	c.drive(c.coreOf(o), "RUNNING", "FINISHED")
+	c.driveUntil(label+" landed", func() bool {
+		return c.edgeRow(o.ID).Status == protocol.StatusDelivered && c.coreOf(o).Status == protocol.StatusDelivered
 	})
-	if s := c.coreOf(d).Status; s != protocol.StatusConfirmed {
-		c.t.Errorf("%s: delivery %d ended %s at Core, want confirmed", label, d.ID, s)
-	}
 }
 
 // ── the changeover and its moments ──────────────────────────────────────────
@@ -2029,7 +2057,7 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 				}
 
 				// 1. The operator asks for A: a normal swap, to the end; on a line
-				// the cancel left empty, the delivery that fills it.
+				// the cancel left empty, the swap less its take-away.
 				if m.lineEmpty {
 					c.fill("REQUEST", c.operatorRequest)
 				} else {

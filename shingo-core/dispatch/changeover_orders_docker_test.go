@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
@@ -23,7 +24,8 @@ import (
 // not_needed, with the act's reason. An evac that has not lifted is the process's and is picked; one
 // that has lifted, an order to a node the ask does not name, and the asking
 // changeover's own order, are not; a CANCEL's look (OnlyOrigin) picks that own
-// order alone. After the act a second look picks nothing.
+// order alone. After the act a second look picks nothing, and the act asked
+// again writes nothing but the end of an old order that reached Core since.
 func TestChangeoverOrders_EachOrderByWhatItsRobotHasDone(t *testing.T) {
 	t.Parallel()
 	c := newRPCell(t, "COA", protocol.ClaimRoleConsume, "COA-OUT", "")
@@ -157,5 +159,119 @@ func TestChangeoverOrders_EachOrderByWhatItsRobotHasDone(t *testing.T) {
 	testutil.MustNoErr(t, err, "second look")
 	if len(again) != 0 {
 		t.Errorf("a second look after the act picked %+v, want none: the redirected order is going home", again)
+	}
+
+	// The station asks the act again until nothing old works its line. An act
+	// repeated on the orders it has already taken writes nothing, one waiting
+	// to be sent home and the recovery of one it cancelled included; one that
+	// follows an old order Core had not heard of at the first ends that one.
+	kb := rdBin(c, "COA-K", c.part, c.line.ID, 100)
+	held := rlWait(line, WaitKindStation)
+	held.Redirect = &plan.RedirectHold{}
+	rdLeg(c, "co-held-home", []resolvedStep{vsPick("COA-S3"), held, vsDrop(line)},
+		map[int]int64{0: kb.ID}, map[int64]string{kb.ID: "_TRANSIT"})
+	moving := prReloadUUID(t, c.db, "co-moving")
+	testdb.CreateOrder(t, c.db, func(o *orders.Order) {
+		o.EdgeUUID, o.StationUID, o.SourceNode, o.DeliveryNode = "co-recovery", "line-1", line, "COA-S1"
+		o.RecoversOrderID = &moving.ID
+	})
+	was := coWritten(t, c)
+	did, err = c.d.ChangeoverOrders("line-1", ask, true)
+	testutil.MustNoErr(t, err, "the act again")
+	if now := coWritten(t, c); len(did) != 0 || now != was {
+		t.Errorf("the act again answered %+v, want nothing done; Core's rows read\n%s\nwant them as the first act left them\n%s",
+			did, now, was)
+	}
+	testdb.CreateOrder(t, c.db, func(o *orders.Order) {
+		o.EdgeUUID, o.StationUID, o.SourceNode, o.DeliveryNode = "co-late", "line-1", "COA-S1", line
+	})
+	did, err = c.d.ChangeoverOrders("line-1", ask, true)
+	testutil.MustNoErr(t, err, "the act again, behind a late order")
+	if len(did) != 1 || did[0].OrderUUID != "co-late" || did[0].Verdict != protocol.ChangeoverCancel {
+		t.Errorf("the act again answered %+v, want the late order cancelled alone", did)
+	}
+}
+
+// coWritten is what an act writes, as text: every order, its history, every
+// bin, and how many messages Core has sent.
+func coWritten(t *testing.T, c rpCell) string {
+	t.Helper()
+	var all []string
+	for _, q := range []string{
+		`SELECT COALESCE(string_agg(row_to_json(o)::text, E'\n' ORDER BY o.id), '') FROM orders o`,
+		`SELECT COALESCE(string_agg(row_to_json(h)::text, E'\n' ORDER BY h.id), '') FROM order_history h`,
+		`SELECT COALESCE(string_agg(row_to_json(b)::text, E'\n' ORDER BY b.id), '') FROM bins b`,
+		`SELECT count(*)::text FROM outbox`,
+	} {
+		var rows string
+		testutil.MustNoErr(t, c.db.QueryRow(q).Scan(&rows), "read back what the act wrote")
+		all = append(all, rows)
+	}
+	return strings.Join(all, "\n--\n")
+}
+
+// TestChangeoverOrders_ASetAsideBinGoesBackOnTheLineOnlyAtACancel: a tool
+// change's bin set aside at staging, its robot parked there. A CANCEL puts it
+// back on the line it was lifted off, as its plan would, also when the fleet
+// answers only after the act; any other changeover's act sends it by what it
+// holds, a full of parts to the inbound source, and sets no bin on the line.
+//
+// MUTATION: pass false for ask.OnlyOrigin in changeoverAct: both CANCEL rows go
+// to the inbound source.
+// MUTATION: tag plan.RedirectHold.ToLine json:"-": the late CANCEL goes to the
+// inbound source.
+func TestChangeoverOrders_ASetAsideBinGoesBackOnTheLineOnlyAtACancel(t *testing.T) {
+	t.Parallel()
+	const origin = "6f1c2a7e-0000-4000-8000-00000000c0b8"
+	for _, tc := range []struct {
+		name, prefix string
+		cancel, late bool
+		want         string
+	}{
+		{name: "a START", prefix: "COS", want: "pickup@COS-STG wait@COS-IN-WAIT:lane dropoff@COS-IN-L1-S3"},
+		{name: "a CANCEL", prefix: "COC", cancel: true, want: "pickup@COC-STG dropoff@COC-LINE"},
+		{name: "a CANCEL the fleet answers late", prefix: "COL", cancel: true, late: true, want: "pickup@COL-STG dropoff@COL-LINE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newRPCell(t, tc.prefix, protocol.ClaimRoleConsume, tc.prefix+"-OUT", "")
+			stg := prNode(t, c.db, tc.prefix+"-STG")
+			in, _, _ := rpLanedGroup(t, c.db, tc.prefix+"-IN")
+			_, err := c.db.Exec(`UPDATE style_claims SET inbound_source=$1 WHERE core_node_name=$2`, in.Name, c.line.Name)
+			testutil.MustNoErr(t, err, "the line's inbound source")
+			a := rdBin(c, tc.prefix+"-A", c.part, c.line.ID, 100)
+			o := rdLeg(c, strings.ToLower(tc.prefix), []resolvedStep{vsPick(c.line.Name), vsDrop(stg.Name),
+				rlWait(stg.Name, WaitKindStation), vsPick(stg.Name), vsDrop(c.line.Name)},
+				map[int]int64{0: a.ID}, map[int64]string{a.ID: stg.Name})
+			ask := protocol.ChangeoverAsk{Process: tc.prefix + "-PROC", Nodes: []string{c.line.Name}, Changeover: 7}
+			if tc.cancel {
+				_, err := c.db.Exec(`UPDATE orders SET origin_id=$1 WHERE id=$2`, origin, o.ID)
+				testutil.MustNoErr(t, err, "the changeover's own order")
+				ask.Origin, ask.OnlyOrigin = origin, true
+			}
+			if tc.late { // a RELEASE the fleet did not answer, which the act must settle first
+				c.backend.SetTakeFirstThenFail(0, errTimeout)
+				heldPress(c.d, o.EdgeUUID, true)
+				c.backend.SetTakeFirstThenFail(0, nil)
+				c.backend.SetHeldReadError(errTimeout)
+			}
+			did, err := c.d.ChangeoverOrders("line-1", ask, true)
+			testutil.MustNoErr(t, err, "the act")
+			if len(did) != 1 || did[0].Verdict != protocol.ChangeoverRedirect {
+				t.Fatalf("the act did %+v, want the one order sent home", did)
+			}
+			if tc.late {
+				held := prReload(t, c.db, o.ID)
+				if steps, at := redirectAt(held); at < 0 || steps[at].Redirect.Written {
+					t.Fatalf("fixture: the act was not held for the fleet's answer: %s", held.StepsJSON)
+				}
+				c.backend.SetHeldReadError(nil)
+				c.d.RedriveRedirects(o.ID)
+			}
+			after := prReload(t, c.db, o.ID)
+			if rest := rdRest(t, after, 2); rest != tc.want || after.Status != protocol.StatusInTransit {
+				t.Errorf("the rest is %q, the order %s; want %q on its way", rest, after.Status, tc.want)
+			}
+		})
 	}
 }

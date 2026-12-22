@@ -138,6 +138,7 @@ regenerates it. Durations take Go duration strings (`5s`, `1h0m0s`).
 | `messaging.dispatch_topic` | string | `shingo.dispatch` | the topic Core publishes to edges on |
 | `messaging.ephemeral_topic` | string | `shingo.ephemeral` | the live robot feed's short-lived topic (protocol/ephemeral.go): used only while Core names this same topic; empty turns the feed off on this edge |
 | `messaging.kafka.brokers` | list of string | _(empty)_ | Kafka broker addresses, host:port |
+| `messaging.kafka.session_timeout` | duration | `10s` | SessionTimeout is how long the broker keeps this edge in its group after its heartbeats stop: what a restart after a crash waits out before Core's replies are read (about 30 s at kafka-go's default). 0 is DefaultSessionTimeout, as kafka-go reads 0 as its own; Load refuses any other value outside MinSessionTimeout to MaxSessionTimeout. No page sets it, so a save writes back the value loaded. PIN: TestLoad_TheSessionTimeoutIsInTheBrokersBand |
 | `messaging.orders_topic` | string | `shingo.orders` | the topic this edge publishes to Core on |
 | `messaging.outbox_drain_interval` | duration | `5s` | how often the outbox drainer publishes pending messages |
 | `messaging.signing_key` | string | _(unset)_ | optional HMAC-SHA256 shared secret for envelope signing |

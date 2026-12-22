@@ -80,6 +80,9 @@ func (h *Handlers) apiSendManualMessage(w http.ResponseWriter, r *http.Request) 
 
 	var env *protocol.Envelope
 	var err error
+	// answered is the subject of a register or heartbeat: Core answers it by
+	// its id (Engine.SentToCore).
+	var answered string
 
 	switch req.Type {
 	// --- Data channel messages ---
@@ -106,6 +109,7 @@ func (h *Handlers) apiSendManualMessage(w http.ResponseWriter, r *http.Request) 
 		// No Instance: a hand-fired register from the debug page is not this
 		// process claiming the station, and stamping the real instance here
 		// would let a click move the binding lease.
+		answered = protocol.SubjectEdgeRegister
 		env, err = protocol.NewDataEnvelope(protocol.SubjectEdgeRegister, src, dst, &protocol.EdgeRegister{
 			Hostname:      hostname,
 			Version:       p.Version,
@@ -114,8 +118,8 @@ func (h *Handlers) apiSendManualMessage(w http.ResponseWriter, r *http.Request) 
 
 	case "edge.heartbeat":
 		// The heartbeat is this Edge's own (Engine.HeartbeatBody): Core's ack
-		// goes to this Edge whoever sent it, and the Edge takes it as the
-		// answer to its own digests (OnCoreAck). A body naming no feeds reads
+		// goes to this Edge whoever sent it, and the Edge takes it (its id
+		// told below) as the answer to its own digests. A body naming no feeds reads
 		// to Core as an older Edge: no ask kinds, no feed confirmed, its bins
 		// watch list forgotten.
 		// PIN: TestApiSendManualMessage_EdgeHeartbeat_IsTheHeartbeatersOwn
@@ -131,6 +135,7 @@ func (h *Handlers) apiSendManualMessage(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusServiceUnavailable, "the heartbeater is not running (messaging not connected): no heartbeat sent")
 			return
 		}
+		answered = protocol.SubjectEdgeHeartbeat
 		env, err = protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat, src, dst, body)
 
 	case "node.list_request":
@@ -159,6 +164,13 @@ func (h *Handlers) apiSendManualMessage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// The page's register or heartbeat is this process's, as the
+	// heartbeater's are: its id goes to the engine before it is sent, so the
+	// Edge takes Core's answer to it (Engine.TakeCoreAnswer).
+	// PIN: TestApiSendManualMessage_TheEdgeTakesCoresAnswerToThePagesOwn
+	if s, ok := h.orchestration.(interface{ SentToCore(subject, id string) }); ok && answered != "" {
+		s.SentToCore(answered, env.ID)
+	}
 	if err := h.orchestration.SendEnvelope(env); err != nil {
 		writeError(w, http.StatusInternalServerError, "send failed: "+err.Error())
 		return

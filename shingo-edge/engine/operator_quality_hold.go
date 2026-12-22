@@ -111,11 +111,11 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order
 	var order *orders.Order
 	if curtained := e.curtainedCoreNodes(); curtained[node.CoreNodeName] {
 		// A bin lifted off a curtained node gets a station wait before the pickup
-		// (withCurtainWaits), so the order is complex: the same pickup and drop,
-		// payload and auto-confirm. The QUALITY HOLD press is remembered at the
-		// wait until the curtain clears.
+		// (withCurtainWaits), so the order is complex; the press is remembered at
+		// the wait until the curtain clears. The pickup names the bin read above:
+		// Core sends the robot for that one, where it then stands, and no other.
 		steps, firstWait := withCurtainWaits([]protocol.ComplexOrderStep{
-			{Action: protocol.ActionPickup, Node: node.CoreNodeName},
+			{Action: protocol.ActionPickup, Node: node.CoreNodeName, BinID: bin.BinID},
 			{Action: protocol.ActionDropoff, Node: containment},
 		}, curtained, func(n string) protocol.ComplexOrderStep { return stationWait(n, release.PurposeSwap) })
 		order, err = e.orderMgr.CreateComplexOrderWithPayload(&nodeIDCopy, 1, containment, node.CoreNodeName, steps, true,
@@ -124,10 +124,10 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order
 			return nil, fmt.Errorf("create containment move: %w", err)
 		}
 		e.writeCreationIntent(order.ID, firstWait, release.PurposeSwap, actor, release.Choices{})
-		// The complex order carries no bin, so Core cannot hold one with it: the
-		// marker stays the separate best-effort call. The move IS the
-		// containment, so a failed marker write logs and continues rather than
-		// telling an operator their hold failed when the robot is already coming.
+		// A complex request has no hold to ask for (OrderRequest.QualityHoldBy is
+		// a move's), so the marker is a separate best-effort call. The move IS the
+		// containment: a failed marker write logs and continues rather than telling
+		// an operator their hold failed when the robot is already coming.
 		if err := e.SetBinQualityHold(bin.BinID, true, actor); err != nil {
 			log.Printf("quality-hold: move %d created but the Core hold marker failed for bin %d: %v", order.ID, bin.BinID, err)
 		}
@@ -267,12 +267,19 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 	}
 	nodeID := cont.ID
 
-	// The move FIRST, the hold clear after it — every refusal above precedes
-	// every side effect, and the marker write is the release's audit tail, not
-	// its gate. A failed clear leaves the marker on a bin that is leaving:
-	// logged, and the bin's own arrival at the FG outbound supersedes the
-	// stale chip on any screen that refreshes.
-	order, err := e.orderMgr.CreateMoveOrderWithPayloadCode(&nodeID, 1, containmentNodeName, outbound, payloadCode, true,
+	// The hold's double-tap guard: one move at a time off the node.
+	if existing, lerr := e.db.ListActiveOrdersByProcessNodeAndType(nodeID, protocol.OrderTypeMove); lerr != nil {
+		return nil, fmt.Errorf("check in-flight move: %w", lerr)
+	} else if len(existing) > 0 {
+		return nil, fmt.Errorf("a move order (%d) is already in flight for node %s", existing[0].ID, cont.Name)
+	}
+
+	// The move FIRST, naming the verified bin, and the hold clear after it: every
+	// refusal above precedes every side effect, and the marker write is the
+	// release's audit tail, not its gate. A failed clear leaves the marker on a
+	// bin that is leaving: logged, and the bin's arrival at the FG outbound
+	// supersedes the stale chip on any screen that refreshes.
+	order, err := e.orderMgr.CreateMoveOrderWithPayloadCodeForBin(&nodeID, 1, containmentNodeName, outbound, payloadCode, binID, true,
 		ordermgr.NoDemand())
 	if err != nil {
 		return nil, fmt.Errorf("create release move: %w", err)

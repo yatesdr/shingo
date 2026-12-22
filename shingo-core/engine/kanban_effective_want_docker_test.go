@@ -86,7 +86,7 @@ func TestKanbanPin_TheKeeperFollowsTheEffectiveWant(t *testing.T) {
 	coverProcess(t, db, "KEW-PRESS", coverStyle{"S", true, [][2]string{{"KEW-SUPPORT", "KEW-L"}, {"KEW-SECOND", "KEW-R"}}})
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "KEW", "KEW-SMALL")
 	if st.Want != 3 || st.Base != 1 || st.Created != 3 {
 		t.Fatalf("base 1, cover 2, one process on two positions with two parts: %+v; want 3 of base 1, three asks", st)
@@ -104,7 +104,7 @@ func TestKanbanPin_TheKeeperFollowsTheEffectiveWant(t *testing.T) {
 	}
 
 	coverProcess(t, db, "KEW-WELD-P", coverStyle{"W", true, [][2]string{{"KEW-WELD", "KEW-L"}}})
-	m.Tick()
+	m.Tick(t.Context())
 	if st = mntState(t, m, "KEW", "KEW-SMALL"); st.Want != 4 || st.Created != 1 {
 		t.Errorf("a second process on the type: %+v; want 1 + 3 positions = 4, one more ask", st)
 	}
@@ -130,7 +130,7 @@ func TestKanbanPin_CoverFollowsTheTargetAndRevertsWithinATick(t *testing.T) {
 	wants := func(what string, wantSmall, wantTotes int) {
 		t.Helper()
 		m := eng.KanbanKeeper()
-		m.Tick()
+		m.Tick(t.Context())
 		s, tt := mntState(t, m, "KET", "KET-SMALL"), mntState(t, m, "KET", "KET-TOTES")
 		if s.Want != wantSmall || tt.Want != wantTotes {
 			t.Errorf("%s: small wants %d, totes %d; want %d and %d", what, s.Want, tt.Want, wantSmall, wantTotes)
@@ -215,7 +215,7 @@ func TestKanban_ANoSupportsKanbanRunsNoKeeper(t *testing.T) {
 	testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: *noStation, BinTypeID: btID, Want: 1}), "level")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "KNS", "KNS-T")
 	if st.Want != 2 || st.Resident != 1 || st.Gap != 1 || st.Created != 0 || st.OriginID != "" || st.HeldBy == "" {
 		t.Errorf("a station and no supports: %+v; want the shortfall of 1 shown, nothing asked or open, and why", st)
@@ -238,14 +238,14 @@ func TestKanban_ANoSupportsKanbanRunsNoKeeper(t *testing.T) {
 	pos := &nodes.Node{Name: "KNS-PRESS", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(pos), "a position")
 	testutil.MustNoErr(t, nodes.SetKanbanSupports(db.DB, grpID, []int64{pos.ID}), "supports")
-	m.Tick()
+	m.Tick(t.Context())
 	st = mntState(t, m, "KNS", "KNS-T")
 	if st.Created != 1 || st.OriginID == "" {
 		t.Fatalf("with a support: %+v, want the ask and the episode", st)
 	}
 	origin := st.OriginID
 	testutil.MustNoErr(t, nodes.SetKanbanSupports(db.DB, grpID, nil), "supports gone")
-	m.Tick()
+	m.Tick(t.Context())
 	closed, err := db.GetDemandOrigin(origin)
 	testutil.MustNoErr(t, err, "the episode")
 	if closed.CloseReason != protocol.CloseReasonThresholdRemoved {
@@ -308,7 +308,7 @@ func (r *sourcesRig) sources(t *testing.T, ids ...int64) {
 // asksFrom ticks and says which bins the tick's asks took, in order of asking.
 func (r *sourcesRig) asksFrom(t *testing.T, name string) (map[int64]bool, KanbanLineState) {
 	t.Helper()
-	r.m.Tick()
+	r.m.Tick(t.Context())
 	st := mntState(t, r.m, name, r.code)
 	out := map[int64]bool{}
 	if st.OriginID == "" {
@@ -597,7 +597,7 @@ func TestKanbanForecast_AgreesWithTheFinder(t *testing.T) {
 				t.Errorf("the finder's pick says %v, the forecast %v; want %v", picked, got[r.code] > 0, tc.want)
 			}
 
-			r.m.Tick()
+			r.m.Tick(t.Context())
 			if st := mntState(t, r.m, name, r.code); (st.Created > 0) != tc.want {
 				t.Errorf("the keeper asked %d, held by %q; want asked=%v", st.Created, st.HeldBy, tc.want)
 			}

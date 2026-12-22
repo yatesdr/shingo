@@ -42,8 +42,8 @@ func TestProducePartials_TheMaterialPageSendsALineCountedAtNothing(t *testing.T)
 }
 
 // TestProducePartials_ThePickNamesTheFetch: the operator's chosen held partial
-// rides the swap's fetch, the pickup at the node the refill comes from (the
-// claim's inbound source, or its keep-staged spot), and no other step, on every
+// rides the swap's fetch, the pickup at the claim's inbound source (its
+// keep-staged spot named beside it), and no other step, on every
 // shape that fetches in the pair: single robot, two robot, and an index press
 // whichever robot refills. Robot 2's leg opens on a pickup of the empty on
 // deck, which is no fetch: the first Empty pickup named that one (a bin that
@@ -56,21 +56,20 @@ func TestProducePartials_ThePickNamesTheFetch(t *testing.T) {
 		OutboundDestination: "PP-DEST"}
 	node := &processes.Node{Name: "PP-LINE", CoreNodeName: "PP-LINE"}
 	for _, c := range []struct {
-		name  string
-		edit  func(*processes.NodeClaim)
-		fetch string
+		name string
+		edit func(*processes.NodeClaim)
 	}{
-		{"single robot", func(c *processes.NodeClaim) { c.SwapMode = protocol.SwapModeSingleRobot }, "PP-MKT"},
-		{"two robot", func(c *processes.NodeClaim) { c.SwapMode = protocol.SwapModeTwoRobot }, "PP-MKT"},
+		{"single robot", func(c *processes.NodeClaim) { c.SwapMode = protocol.SwapModeSingleRobot }},
+		{"two robot", func(c *processes.NodeClaim) { c.SwapMode = protocol.SwapModeTwoRobot }},
 		{"index press, Robot 1 refills", func(c *processes.NodeClaim) {
 			c.SwapMode, c.PairedCoreNode = protocol.SwapModeTwoRobotPressIndex, "PP-BACK"
-		}, "PP-MKT"},
+		}},
 		{"index press, Robot 2 refills", func(c *processes.NodeClaim) {
 			c.SwapMode, c.PairedCoreNode, c.RefillBy = protocol.SwapModeTwoRobotPressIndex, "PP-BACK", protocol.RefillByIndexRobot
-		}, "PP-MKT"},
-		{"two robot from its spot", func(c *processes.NodeClaim) {
+		}},
+		{"two robot, keep-staged", func(c *processes.NodeClaim) {
 			c.SwapMode, c.KeepStagedNode = protocol.SwapModeTwoRobot, "PP-SPOT"
-		}, "PP-SPOT"},
+		}},
 	} {
 		claim := base
 		c.edit(&claim)
@@ -86,8 +85,8 @@ func TestProducePartials_ThePickNamesTheFetch(t *testing.T) {
 					continue
 				}
 				named++
-				if s.Action != protocol.ActionPickup || s.Node != c.fetch || s.BinID != 42 {
-					t.Errorf("%s: bin 42 named on %+v, want the fetch at %s", c.name, s, c.fetch)
+				if s.Action != protocol.ActionPickup || s.Node != "PP-MKT" || s.SpareNode != claim.KeepStagedNode || s.BinID != 42 {
+					t.Errorf("%s: bin 42 named on %+v, want the fetch at PP-MKT", c.name, s)
 				}
 			}
 		}

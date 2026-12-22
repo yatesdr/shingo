@@ -30,11 +30,14 @@ import (
 
 // Stage2EdgeUUIDPrefix marks stage 2's pull and DrainEdgeUUIDPrefix the
 // drain's, beside core-l1- and core-u1- (the loader loop's asks), core-mnt-
-// (the level keeper) and core-sp- (its surplus arm). The engine confirms a landed
-// one of these two and of the arm's: there is no receipt to wait for.
+// (the level keeper) and core-sp- (its surplus arm). SpareEdgeUUIDPrefix marks
+// both orders of a kept spot, the refill and the take-home (KeepSpare). The
+// engine confirms a landed one of these three and of the arm's: there is no
+// receipt to wait for.
 const (
 	Stage2EdgeUUIDPrefix = "core-s2-"
 	DrainEdgeUUIDPrefix  = "core-dr-"
+	SpareEdgeUUIDPrefix  = "core-ks-"
 )
 
 // PullStage2 moves bare carts from a pair's wait group into its free stage-2

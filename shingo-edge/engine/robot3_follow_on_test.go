@@ -137,8 +137,8 @@ func TestRobot3_RobotTwosLiftOrdersTheBackItsCarrierOnce(t *testing.T) {
 	}
 	placing, err := db.LiveOrderPlacing("INDEX-B")
 	testutil.MustNoErr(t, err, "placing")
-	if placing["INDEX-B"] != orders.PlacingCarrier {
-		t.Errorf("after Robot 2 faulted the back reads %v, want a carrier coming (a REQUEST primes nothing more)", placing["INDEX-B"])
+	if placing != orders.PlacingCarrier {
+		t.Errorf("after Robot 2 faulted the back reads %v, want a carrier coming", placing)
 	}
 }
 

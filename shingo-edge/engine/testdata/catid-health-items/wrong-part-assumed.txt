@@ -17,7 +17,8 @@ items body:
       "action": {
         "kind": "start_changeover",
         "to_style_id": 2,
-        "to_style_name": "STYLE-B"
+        "to_style_name": "STYLE-B",
+        "waits": true
       }
     }
   ]

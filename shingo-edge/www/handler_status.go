@@ -83,6 +83,7 @@ type statusEngine interface {
 	LastCoreAck() (local, server time.Time)
 	FeedTimes(key string) (receivedAt, confirmedAt time.Time)
 	FeedFlags() []string
+	IgnoredCoreAnswers() int64
 }
 
 // frozenReporter is the freeze alarm's read, asked of the engine apart from

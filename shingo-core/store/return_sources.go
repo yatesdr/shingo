@@ -12,6 +12,7 @@ package store
 import (
 	"fmt"
 
+	"shingocore/store/bins"
 	"shingocore/store/loaders"
 )
 
@@ -92,7 +93,7 @@ func (db *DB) ReturnSourcesForPayload(payload string, ownNodes []string) ([]stri
 // Not a kanban supporting a process or its overflow: neither says where this
 // line's empties go (the caller follows a named kanban's own overflow, one
 // hop). A claim counts for the type when its payload's carrier rule admits it
-// (helpers.PayloadBinTypeRuleArm), a loader when any payload does, and a claim
+// (bins.UndeclaredCarrierRuleSQL), a loader when any payload does, and a claim
 // with no payload counts.
 func (db *DB) EmptiesPlacesForBinType(binTypeID int64, ownNodes []string) ([]string, error) {
 	if ownNodes == nil {
@@ -100,11 +101,7 @@ func (db *DB) EmptiesPlacesForBinType(binTypeID int64, ownNodes []string) ([]str
 	}
 	unloader := loaders.ActsAsUnloaderSQL("l")
 	admits := func(payloadExpr string) string {
-		return `(` + payloadExpr + ` = ''
-		     OR EXISTS (SELECT 1 FROM payload_bin_types pbt JOIN payloads p ON p.id = pbt.payload_id
-		                 WHERE p.code = ` + payloadExpr + ` AND pbt.bin_type_id = $1)
-		     OR NOT EXISTS (SELECT 1 FROM payload_bin_types pbt JOIN payloads p ON p.id = pbt.payload_id
-		                     WHERE p.code = ` + payloadExpr + `))`
+		return `NOT ` + bins.UndeclaredCarrierRuleSQL(payloadExpr, "$1::bigint")
 	}
 	return db.declaredPlaces(`
 		WITH named AS (

@@ -790,7 +790,8 @@ func v71Edge(t *testing.T, scopes ...[3]int64) string {
 }
 
 // withoutAckLog takes the log out of every heartbeat ack, as a Core before the
-// log sends it.
+// log sends it, still naming the heartbeat it answers (every Core's ack does,
+// and the Edge takes no other).
 func withoutAckLog(t *testing.T) func([]byte) []byte {
 	return func(raw []byte) []byte {
 		var env protocol.Envelope
@@ -804,7 +805,7 @@ func withoutAckLog(t *testing.T) func([]byte) []byte {
 		var ack protocol.EdgeHeartbeatAck
 		mustNil(t, json.Unmarshal(d.Body, &ack), "decode the ack")
 		ack.Log = nil
-		out, err := protocol.NewDataEnvelope(d.Subject, env.Src, env.Dst, &ack)
+		out, err := protocol.NewDataReply(d.Subject, env.Src, env.Dst, env.CorID, &ack)
 		mustNil(t, err, "rebuild the ack")
 		data, err := out.Encode()
 		mustNil(t, err, "encode the ack")

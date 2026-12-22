@@ -115,15 +115,27 @@ func WireEdge(t *testing.T, eng *engine.Engine, db *store.DB, stationID string) 
 	edgeHandler := messaging.NewEdgeHandler(eng.OrderManager())
 
 	// The subject handlers scenarios exercise, as cmd/shingoedge/main.go wires
-	// them. The others (catalog, status snapshots, registered and
-	// register_request) are left out: the router logs "no handler registered"
-	// for one, and a scenario that needs it registers it itself.
+	// them. The others (catalog, registered and register_request) are left out:
+	// the router logs "no handler registered" for one, and a scenario that needs
+	// it registers it itself.
 	subjectRouter := router.NewSubject()
 	// The node list as a plant applies it (cmd/shingoedge/main.go): the nodes
 	// with the loaders, bin-type families, payload bin types and scene the
 	// reply carries, and its digest held.
 	router.RegisterSubject(subjectRouter, protocol.SubjectNodeListResponse, func(_ *protocol.Envelope, resp *protocol.NodeListResponse) {
 		eng.ApplyNodeList(resp)
+	})
+	// Core's answer about the orders this Edge asked it for.
+	router.RegisterSubject(subjectRouter, protocol.SubjectOrderStatusResponse, func(env *protocol.Envelope, resp *protocol.OrderStatusResponse) {
+		eng.HandleOrderStatusSnapshots(resp.Orders)
+		eng.EndOrdersCoreDoesNotHold(env.CorID, resp.Orders)
+		eng.HandleUnlistedOrders(resp.Unlisted)
+	})
+	// An order Core made for this station, a kept spot's among them.
+	router.RegisterSubject(subjectRouter, protocol.SubjectOrderProjected, func(_ *protocol.Envelope, p *protocol.OrderProjection) {
+		if _, err := eng.ApplyOrderProjection(*p); err != nil {
+			t.Logf("edge harness: order projection %s: %v", p.OrderUUID, err)
+		}
 	})
 	router.RegisterSubject(subjectRouter, protocol.SubjectBinPickedUp, func(_ *protocol.Envelope, bp *protocol.BinPickedUp) {
 		eng.HandleBinPickedUpMessage(*bp)
@@ -136,9 +148,12 @@ func WireEdge(t *testing.T, eng *engine.Engine, db *store.DB, stationID string) 
 		eng.HandleBinReturn(*br)
 	})
 	// Core's answer to the heartbeat, as main.go routes it but the plant zone's
-	// adoption (adoptPlantTimezone writes the config file main serves).
-	router.RegisterSubject(subjectRouter, protocol.SubjectEdgeHeartbeatAck, func(_ *protocol.Envelope, ack *protocol.EdgeHeartbeatAck) {
-		eng.OnCoreAck(ack)
+	// adoption (adoptPlantTimezone writes the config file main serves): taken
+	// only when it answers a heartbeat this Edge sent (Heartbeat).
+	router.RegisterSubject(subjectRouter, protocol.SubjectEdgeHeartbeatAck, func(env *protocol.Envelope, ack *protocol.EdgeHeartbeatAck) {
+		if eng.TakeCoreAnswer(protocol.SubjectEdgeHeartbeatAck, env.CorID) {
+			eng.OnCoreAck(ack)
+		}
 	})
 	// Core's node-bins feed, the answer to the watch list, as main.go routes it.
 	router.RegisterSubject(subjectRouter, protocol.SubjectBinsSnapshot, func(_ *protocol.Envelope, snap *protocol.NodeBinsSnapshot) {
@@ -194,7 +209,9 @@ func WireEdge(t *testing.T, eng *engine.Engine, db *store.DB, stationID string) 
 
 // Heartbeat sends the heartbeat this Edge's heartbeater would send now
 // (Engine.HeartbeatBody) through the outbox, for a Bus to carry to Core's
-// handler; Core's ack comes back to Engine.OnCoreAck.
+// handler, its id told to the engine first as the heartbeater tells it
+// (Engine.SentToCore); Core's ack comes back through the gate to
+// Engine.OnCoreAck.
 func (e *Edge) Heartbeat() error {
 	env, err := protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat,
 		protocol.Address{Role: protocol.RoleEdge, Station: e.station}, protocol.Address{Role: protocol.RoleCore},
@@ -202,6 +219,7 @@ func (e *Edge) Heartbeat() error {
 	if err != nil {
 		return err
 	}
+	e.Engine.SentToCore(protocol.SubjectEdgeHeartbeat, env.ID)
 	return e.Engine.SendEnvelope(env)
 }
 

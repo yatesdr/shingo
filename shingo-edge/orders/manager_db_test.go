@@ -325,9 +325,9 @@ func TestCreateMoveOrderWithUOP_ThreadsRemainingUOP(t *testing.T) {
 	remaining := 5
 	var unders, writes int
 	counted := &CountRow{
-		Write: func(*sql.Tx) (*int, stationlog.Ref, error) {
+		Write: func(*sql.Tx) (int64, *int, stationlog.Ref, error) {
 			writes++
-			return &remaining, stationlog.Ref{Era: 2, ID: 9}, nil
+			return 77, &remaining, stationlog.Ref{Era: 2, ID: 9}, nil
 		},
 		Under: func(create func() error) error {
 			unders++
@@ -339,13 +339,15 @@ func TestCreateMoveOrderWithUOP_ThreadsRemainingUOP(t *testing.T) {
 			return err
 		},
 	}
-	if _, err := mgr.CreateMoveOrderWithUOP(nil, 1, "SRC", "DST", "", counted, false, NoDemand()); err != nil {
-		t.Fatalf("CreateMoveOrderWithUOP: %v", err)
+	order, err := mgr.CreateMoveOrderWithUOP(nil, 1, "SRC", "DST", "", counted, false, NoDemand())
+	testutil.MustNoErr(t, err, "CreateMoveOrderWithUOP")
+	if order.BinID == nil || *order.BinID != 77 {
+		t.Errorf("the order's row carries bin %v, want 77, as every move that names its bin", order.BinID)
 	}
 	var req protocol.OrderRequest
 	decodeOnlyOutboxPayload(t, db, protocol.TypeOrderRequest, &req)
-	if req.RemainingUOP == nil || *req.RemainingUOP != 5 || req.LogEra != 2 || req.LogID != 9 {
-		t.Errorf("RemainingUOP %v at row %d/%d, want *5 at the count's row 2/9", req.RemainingUOP, req.LogEra, req.LogID)
+	if req.RemainingUOP == nil || *req.RemainingUOP != 5 || req.LogEra != 2 || req.LogID != 9 || req.BinID != 77 {
+		t.Errorf("bin %d, RemainingUOP %v at row %d/%d, want bin 77, *5 at the count's row 2/9", req.BinID, req.RemainingUOP, req.LogEra, req.LogID)
 	}
 	if unders != 1 || writes != 1 {
 		t.Errorf("Under ran %d times and Write %d, want each once, the create inside Under", unders, writes)
@@ -656,6 +658,31 @@ func TestHandleDispatchReply_OneToastPerDeadSwap(t *testing.T) {
 
 	if len(emitter.cancelledByCore) != 1 || !strings.Contains(emitter.cancelledByCore[0], "60009") {
 		t.Errorf("cancelled-by-Core emits = %q, want exactly the dead leg's one", emitter.cancelledByCore)
+	}
+}
+
+// TestHandleDispatchReply_APartnerThatToldNobodyDoesNotHideTheCancel: a partner
+// Core skipped (the line had no bin to take away) or one that finished showed
+// the station nothing, so the other leg's cancel is the swap's one notice.
+func TestHandleDispatchReply_APartnerThatToldNobodyDoesNotHideTheCancel(t *testing.T) {
+	t.Parallel()
+	for _, ended := range []protocol.Status{StatusSkipped, StatusConfirmed} {
+		db := testManagerDB(t)
+		emitter := &capturingEmitter{}
+		mgr := NewManager(db, emitter, "edge")
+		var legs []int64
+		for _, uuid := range []string{"uuid-evac", "uuid-supply"} {
+			id, err := db.CreateOrder(uuid, TypeComplex, nil, false, 1, "LINE", "", "", protocol.Height{}, false, "", "", "")
+			legs = append(legs, testutil.Must(t, id, err, uuid))
+		}
+		testutil.MustNoErr(t, db.LinkOrderSiblings(legs[0], legs[1]), "link siblings")
+		testutil.MustNoErr(t, db.UpdateOrderStatus(legs[0], string(ended)), "the evac's end")
+		testutil.MustNoErr(t, db.UpdateOrderStatus(legs[1], string(StatusDelivered)), "the supply delivered")
+
+		testutil.MustNoErr(t, mgr.HandleDispatchReply("uuid-supply", ReplyCancelled, "", "", "cancelled on Core"), "supply cancel")
+		if len(emitter.cancelledByCore) != 1 {
+			t.Errorf("partner %s: cancelled-by-Core emits = %q, want the supply's", ended, emitter.cancelledByCore)
+		}
 	}
 }
 

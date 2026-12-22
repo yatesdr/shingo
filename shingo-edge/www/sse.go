@@ -29,11 +29,11 @@ type SSEEvent struct {
 
 // serverInstance is a per-process identifier emitted on every SSE
 // connect. The HMI compares it across reconnects: if it changes, the
-// edge has been restarted (likely with a new JS bundle) and the tab
+// edge has been restarted (perhaps with a new JS bundle) and the tab
 // hard-reloads. Without this, a long-lived operator-station tab keeps
 // the previously-cached ES module graph forever: a changed file answers a
 // new ETag (its content hash, static_assets.go), but only a fresh page load
-// asks for it again. It is the build id only: no asset's ETag carries it.
+// asks for it again. No asset's ETag carries it.
 var serverInstance = fmt.Sprintf("%x", time.Now().UnixNano())
 
 // sseKeepaliveInterval is the shipped heartbeat tick. NewEventHub copies it

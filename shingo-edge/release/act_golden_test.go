@@ -84,7 +84,11 @@ func actCases() []actCase {
 	driving := StaticPoint{Ordinal: 0, Purpose: PurposeSwap, Driving: true, HasWait: true}
 	notMoving := StaticPoint{Ordinal: 0, Purpose: PurposeSwap, HasWait: true}
 	swap := at(PurposeSwap, 0, swapWaits)
-	points := func(m map[int64]Point) ActFacts { return ActFacts{Loaded: NeedPoint, Points: m} }
+	// none is an act whose changeover rows read nothing being cancelled.
+	none := ActFacts{Loaded: NeedChangeover}
+	points := func(m map[int64]Point) ActFacts { return ActFacts{Loaded: NeedChangeover | NeedPoint, Points: m} }
+	cancelling := ActFacts{Loaded: NeedChangeover, Cancelling: true}
+	unread := ActFacts{Loaded: NeedChangeover, ChangeoverErr: errRead}
 	found := Point{Found: true, Enters: []string{"SYN-PRESS"}}
 	awaits := func(lifter int64, node string, co bool) Point {
 		return Point{Found: true, Enters: []string{node}, AwaitsLift: []LiftDep{{Lifter: lifter, Node: node, CoRelease: co}}}
@@ -110,17 +114,17 @@ func actCases() []actCase {
 		{"pair: the evac at a lane wait (G2)", pair,
 			points(map[int64]Point{12: found}),
 			[]ActLeg{evac(StaticPoint{CoreHeld: true, HasWait: true, Purpose: PurposeSwap}, nil), supply(swap, nil)}},
-		{"per-order click on a leg at a lane wait (G2)", station, ActFacts{},
+		{"per-order click on a leg at a lane wait (G2)", station, none,
 			[]ActLeg{evac(StaticPoint{CoreHeld: true, HasWait: true, Purpose: PurposeSwap}, nil)}},
-		{"pair: Core unreachable (G3)", pair, ActFacts{Loaded: NeedPoint, PointErr: errors.New("core API not configured")},
+		{"pair: Core unreachable (G3)", pair, ActFacts{Loaded: NeedChangeover | NeedPoint, PointErr: errors.New("core API not configured")},
 			[]ActLeg{evac(swap, nil), supply(swap, nil)}},
 		{"pair: a curtained node on the point (G6)", pair, points(map[int64]Point{11: found, 12: found}),
 			[]ActLeg{evac(swap, func(l *Leg) {
 				l.Curtain = &CurtainHeldError{Node: "SYN-PRESS", Sentence: "Release the light curtain at SYN-PRESS, then press RELEASE again."}
 			}), supply(swap, nil)}},
-		{"pair: a configuration refusal refuses the act (G4)", pair, ActFacts{},
+		{"pair: a configuration refusal refuses the act (G4)", pair, none,
 			[]ActLeg{evac(swap, func(l *Leg) { l.NodeErr = errRead }), supply(swap, nil)}},
-		{"explicit ready on a swap wait: out of scope", Act{Origin: OriginChangeoverNode, Purpose: PurposeReady}, ActFacts{},
+		{"explicit ready on a swap wait: out of scope", Act{Origin: OriginChangeoverNode, Purpose: PurposeReady}, none,
 			[]ActLeg{evac(swap, nil)}},
 		{"no purpose named: the earliest owed (ready before tooling done)", Act{Origin: OriginChangeoverNode},
 			points(map[int64]Point{11: found}),
@@ -129,9 +133,9 @@ func actCases() []actCase {
 			[]ActLeg{evac(StaticPoint{AtWait: true, HasWait: true}, nil)}},
 		{"no station waits: the pair door covers it", pair, points(map[int64]Point{11: found}),
 			[]ActLeg{evac(StaticPoint{NoWaits: true}, nil)}},
-		{"no station waits: the sweep leaves it", sweep, ActFacts{},
+		{"no station waits: the sweep leaves it", sweep, none,
 			[]ActLeg{evac(StaticPoint{NoWaits: true}, nil)}},
-		{"terminal leg: out", pair, ActFacts{},
+		{"terminal leg: out", pair, none,
 			[]ActLeg{leg(11, "evac", protocol.StatusConfirmed, StaticPoint{}, nil)}},
 		{"pair: the evac takes the press's count, the supply records nothing", pair,
 			points(map[int64]Point{11: found, 12: found}),
@@ -143,9 +147,19 @@ func actCases() []actCase {
 			}), supply(at(PurposeToolingDone, 1, coWaitsFor()), func(l *Leg) {
 				l.PressCount, l.Offer = true, OfferFacts{Changeover: true, SetsDown: true}
 			})}},
+		{"pair: its changeover rows not yet read", pair, ActFacts{},
+			[]ActLeg{evac(swap, nil), supply(swap, nil)}},
+		{"pair: a changeover being cancelled changes its position (G10)", pair, cancelling,
+			[]ActLeg{evac(swap, nil), supply(swap, nil)}},
+		{"per-order click: its changeover cannot be read (G4)", station, unread,
+			[]ActLeg{evac(swap, nil)}},
+		{"re-evaluation: a changeover being cancelled holds the press it carries (G10)", intent, cancelling,
+			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0} })}},
+		{"re-evaluation: its changeover cannot be read, it holds (G4)", intent, unread,
+			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0} })}},
 		{"re-evaluation: a leg at its intent's wait goes", intent, points(map[int64]Point{12: found}),
 			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0} })}},
-		{"re-evaluation: a refusal holds for the next click", intent, ActFacts{},
+		{"re-evaluation: a refusal holds for the next click", intent, none,
 			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0}; l.NodeErr = errRead })}},
 		{"re-evaluation: a leg at its intent's wait, the same decision, goes", intent, points(map[int64]Point{12: found}),
 			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0, Purpose: PurposeSwap} })}},

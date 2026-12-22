@@ -99,11 +99,11 @@ LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-star
 LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
   supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
   evac   -
-LINE2 add log=add next=staging_requested
-  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E"},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+LINE2 swap log=swap next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"wait","node":"LINE2","wait_kind":"station","purpose":"ready"},{"action":"pickup","node":"LINE2"},{"action":"dropoff","node":"DST_PART-E"},{"action":"pickup","node":"SRC_PART-E"},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":true},"Retrieve":null}
   evac   -
-LINE2_B add log=add next=staging_requested
-  supply {"Complex":{"DeliveryNode":"LINE2_B","ProcessNode":"LINE2_B","Steps":[{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E"},{"action":"dropoff","node":"LINE2_B"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+LINE2_B swap log=swap next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2_B","ProcessNode":"LINE2_B","Steps":[{"action":"wait","node":"LINE2_B","wait_kind":"station","purpose":"ready"},{"action":"pickup","node":"LINE2_B"},{"action":"dropoff","node":"DST_PART-E"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E"},{"action":"dropoff","node":"LINE2_B"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":true},"Retrieve":null}
   evac   -
 
 == consume/two_robot_press_index/held-at-source
@@ -273,11 +273,11 @@ LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-star
 LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
   supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
   evac   -
-LINE2 add log=add next=staging_requested
-  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+LINE2 swap log=swap next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"wait","node":"LINE2","wait_kind":"station","purpose":"ready"},{"action":"pickup","node":"LINE2"},{"action":"dropoff","node":"DST_PART-E"},{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":true},"Retrieve":null}
   evac   -
-LINE2_B add log=add next=staging_requested
-  supply {"Complex":{"DeliveryNode":"LINE2_B","ProcessNode":"LINE2_B","Steps":[{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"dropoff","node":"LINE2_B"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+LINE2_B swap log=swap next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2_B","ProcessNode":"LINE2_B","Steps":[{"action":"wait","node":"LINE2_B","wait_kind":"station","purpose":"ready"},{"action":"pickup","node":"LINE2_B"},{"action":"dropoff","node":"DST_PART-E"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"dropoff","node":"LINE2_B"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":true},"Retrieve":null}
   evac   -
 
 == produce/two_robot_press_index/held-at-source

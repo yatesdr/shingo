@@ -4,10 +4,12 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/eventbus"
 	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/domain"
@@ -79,7 +81,7 @@ func TestHandleStoreBlockCompleted_RecordsIntermediateStore(t *testing.T) {
 		BlockID:  "store-block-1-b3",
 		Location: storeNode.Name,
 		BinTask:  "JackUnload",
-	})
+	}, false)
 
 	// The stored bin is now recorded at its slot, not stranded at _TRANSIT —
 	// and STILL CLAIMED. This assertion read RequireBinUnclaimed until the
@@ -106,7 +108,7 @@ func TestHandleStoreBlockCompleted_RecordsIntermediateStore(t *testing.T) {
 		BlockID:  "store-block-1-b3",
 		Location: storeNode.Name,
 		BinTask:  "JackUnload",
-	})
+	}, false)
 	testdb.RequireBinAtNode(t, db, binStore.ID, storeNode.ID)
 	testdb.RequireBinClaimedBy(t, db, binStore.ID, ord.ID)
 
@@ -120,16 +122,17 @@ func TestHandleStoreBlockCompleted_RecordsIntermediateStore(t *testing.T) {
 
 // TestHandleStoreBlockCompleted_StagingDropResolvesThroughItsRow pins that a
 // set-down at an intermediate staging node resolves through its row's drop
-// step: a two_robot swap drops its bin at the cell's inbound staging node on
-// the way and picks it up again from there.
+// step, and that the step is counted once its bin is recorded: whoever asks what
+// stands at the node and what is still coming to it (settingDownSQL) is answered
+// by one of them.
 //
 // Scar: the resolver matched on the junction's dest_node, which is never the
-// staging node, so the bin was never recorded at staging, the order's own next
-// pickup had nothing to pick, and on the lane-stress rig orders sat at their
-// wait holding an AMR from the first minute of the run to the end.
+// staging node, so the bin was never recorded there, the order's own next pickup
+// had nothing to pick, and orders sat at their wait holding a robot.
 //
 // MUTATION (fires): resolve by matching a junction row whose dest_node equals
 // the location, and the bin is never recorded at staging.
+// MUTATION: count a dropoff's step before handleStoreBlockCompleted.
 func TestHandleStoreBlockCompleted_StagingDropResolvesThroughItsRow(t *testing.T) {
 	t.Parallel()
 
@@ -160,12 +163,22 @@ func TestHandleStoreBlockCompleted_StagingDropResolvesThroughItsRow(t *testing.T
 	testdb.SeedCartRow(t, db, ord.ID, carried.ID, 0, 1)
 	testdb.SeedCartRow(t, db, ord.ID, carried.ID, 2, 3)
 
-	eng.handleStoreBlockCompleted(BlockCompletedEvent{
+	mustExec(t, db, `UPDATE orders SET steps_done = 1, block_actions = '{"staging-drop-1-b3": "dropoff"}' WHERE id = $1`, ord.ID)
+	var countedAtRecord []int
+	eventbus.SubscribeTyped(eng.Events, func(eventbus.TypedEvent[EventType, BinUpdatedEvent]) {
+		countedAtRecord = append(countedAtRecord, stepsDoneOf(t, db, ord.ID))
+	}, EventBinUpdated)
+
+	eng.handleBlockCompleted(BlockCompletedEvent{
 		OrderID: ord.ID, BlockID: "staging-drop-1-b3",
 		Location: staging.Name, BinTask: "JackUnload",
 	})
 
 	testdb.RequireBinAtNode(t, db, carried.ID, staging.ID)
+	if got := stepsDoneOf(t, db, ord.ID); !slices.Equal(countedAtRecord, []int{1}) || got != 2 {
+		t.Errorf("steps done as the bin was recorded %v and after its block %d, want [1] and 2: counted first, "+
+			"nobody is bringing a bin to %s and none stands there", countedAtRecord, got, staging.Name)
+	}
 }
 
 // TestHandleStoreBlockCompleted_ASingleCartSetsDownThroughItsRow is the same
@@ -205,7 +218,7 @@ func TestHandleStoreBlockCompleted_ASingleCartSetsDownThroughItsRow(t *testing.T
 	eng.handleStoreBlockCompleted(BlockCompletedEvent{
 		OrderID: ord.ID, BlockID: "single-bin-1-b3",
 		Location: staging.Name, BinTask: "JackUnload",
-	})
+	}, false)
 
 	testdb.RequireBinAtNode(t, db, only.ID, staging.ID)
 }
@@ -246,7 +259,7 @@ func TestHandleStoreBlockCompleted_SkipsFinalDelivery(t *testing.T) {
 		BlockID:  "store-block-2-b5",
 		Location: lineNode.Name,
 		BinTask:  "JackUnload",
-	})
+	}, false)
 
 	// Untouched: still claimed, still at its source node (no early arrival).
 	testdb.RequireBinAtNode(t, db, binRetr.ID, sd.StorageNode.ID)
@@ -293,7 +306,7 @@ func TestBinRoundTrip_IntermediateStoreThenFinalDelivery(t *testing.T) {
 	eng.handleStoreBlockCompleted(BlockCompletedEvent{
 		OrderID: ord.ID, BlockID: "round-trip-1-b3",
 		Location: staging.Name, BinTask: "JackUnload",
-	})
+	}, false)
 	testdb.RequireBinAtNode(t, db, carried.ID, staging.ID)
 
 	// The claim survives the set-down. Without this the delivery below is
@@ -465,7 +478,7 @@ func TestHandleStoreBlockCompleted_IntermediateDropoffCarriesRealFromNode(t *tes
 		BlockID:  "store-from-1-b3",
 		Location: storeNode.Name,
 		BinTask:  "JackUnload",
-	})
+	}, false)
 
 	select {
 	case ev := <-captured:
@@ -518,7 +531,7 @@ func TestHandleStoreBlockCompleted_AContainedPartAtAnInteriorDropIsHeld(t *testi
 	testdb.SeedCartRow(t, db, ord.ID, full.ID, 0, 1)
 
 	eng.handleStoreBlockCompleted(BlockCompletedEvent{OrderID: ord.ID, BlockID: "contained-interior-b2",
-		Location: hold.Name, BinTask: "JackUnload"})
+		Location: hold.Name, BinTask: "JackUnload"}, false)
 
 	testdb.RequireBinAtNode(t, db, full.ID, hold.ID)
 	got, err := db.GetBin(full.ID)

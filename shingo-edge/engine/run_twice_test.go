@@ -201,13 +201,9 @@ func worldOver(t *testing.T, eng *Engine) *twiceWorld {
 	return w
 }
 
-// wire records what the engine sends direct (Engine.SetSendFunc), hands an
-// order.error's rows to the bins copy as the composition root does, and gives
-// the engine the order reconcile engine.New builds (testEngine leaves it out).
+// wire records what the engine sends direct (Engine.SetSendFunc) and hands an
+// order.error's rows to the bins copy as the composition root does.
 func (w *twiceWorld) wire() {
-	if w.eng.coreSync == nil {
-		w.eng.coreSync = newCoreSyncService(w.eng)
-	}
 	w.eng.SetSendFunc(func(env *protocol.Envelope) error {
 		w.mu.Lock()
 		defer w.mu.Unlock()

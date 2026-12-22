@@ -29,7 +29,7 @@ func (r *kanbanRig) pinFound(family string) int {
 	r.t.Helper()
 	k, err := r.db.GetNodeByName(rigK)
 	testutil.MustNoErr(r.t, err, "K")
-	counts, err := r.db.ReadKanbanCounts([]int64{k.ID})
+	counts, err := r.db.ReadKanbanCounts(r.t.Context(), []int64{k.ID})
 	testutil.MustNoErr(r.t, err, "counts")
 	id, err := r.db.EnsureCarrierFamily(family)
 	testutil.MustNoErr(r.t, err, "family")

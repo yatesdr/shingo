@@ -93,6 +93,20 @@ func shotsServer(t *testing.T, router http.Handler, mount func(mux *http.ServeMu
 	return srv
 }
 
+// coreHeard is a shots harness's Core heard since the Edge started: a bins copy
+// held, with no bin in it, and an ack. Until then the station's sign reads
+// "Bins not known yet" and START is grey.
+func coreHeard(t *testing.T, eng *engine.Engine) {
+	t.Helper()
+	snap := protocol.NodeBinsSnapshot{Rows: []protocol.NodeBinsRow{}, Groups: []protocol.NodeBinsGroup{}}
+	var err error
+	if snap.Digest, err = protocol.NodeBinsDigest(snap); err != nil {
+		t.Fatalf("the bins copy's digest: %v", err)
+	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "Core's bins copy")
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: protocol.AskKinds()})
+}
+
 // shotsCore is a shots harness's Core for a changeover's two asks
 // (protocol.AskChangeoverLook, AskChangeoverAct): its ack names every ask
 // kind, and each such ask on eng's outbox is put to answer until the test

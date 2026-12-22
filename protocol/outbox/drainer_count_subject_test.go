@@ -123,37 +123,6 @@ func TestPin_CountSubjectPanicIsExhausted(t *testing.T) {
 	}
 }
 
-// TestPin_P0c_PartialFailureReordersAScope characterises a cause of reordering:
-// drain() keeps going past a failed row, so when row 1 of a scope fails once
-// the broker sees row 2 before row 1. Publish order: 1 fails, 2 lands, and the
-// next pass lands 1. The drainer does not prevent it; what makes the reorder
-// harmless at Core is that a pile level is the pile's whole state, and Core
-// skips one at or below the sequence it applied (uop
-// ApplyLinesideBucketLevel).
-func TestPin_P0c_PartialFailureReordersAScope(t *testing.T) {
-	t.Parallel()
-	store := &ackingStore{mockStore{pending: []Message{
-		{ID: 1, Payload: []byte("seq-1"), MsgType: protocol.SubjectLinesideBucketLevel},
-		{ID: 2, Payload: []byte("seq-2"), MsgType: protocol.SubjectLinesideBucketLevel},
-	}}}
-	pub := &scriptedPublisher{failures: map[string]int{"seq-1": 1}}
-	d := NewDrainer(store, pub, "orders", time.Hour, 50)
-
-	d.drain()
-	d.drain()
-
-	want := []attempt{{"seq-1", false}, {"seq-2", true}, {"seq-1", true}}
-	if len(pub.attempts) != len(want) {
-		t.Fatalf("attempts = %+v, want %+v", pub.attempts, want)
-	}
-	for i := range want {
-		if pub.attempts[i] != want[i] {
-			t.Fatalf("attempts = %+v, want %+v — the broker saw seq 2 land before seq 1",
-				pub.attempts, want)
-		}
-	}
-}
-
 // neverDeadLetterWant is the drainer's never-dead-letter list; a key past the
 // first eight says why it is on it, and what a lost and a late copy of each cost
 // is on its row in protocol/must_arrive.go. Each key is spelled as the outbox
@@ -180,6 +149,9 @@ var neverDeadLetterWant = map[string]string{
 	"data.inventory.uop_adjustment": "Core (bin service and manifest, the count declarations)",
 	// A lost confirm leaves Core reading delivered until its sweep, or for good.
 	"order.receipt": "Edge (orders manager)",
+	// A lost request is a robot the operator asked for and never gets.
+	"order.request":         "Edge (orders manager)",
+	"order.complex_request": "Edge (orders manager)",
 	// A lost correction is sent once and never again: the station keeps the
 	// count or cart Core corrected.
 	"data.log.correction": "Core (the correction sender)",
@@ -204,9 +176,9 @@ func msgTypeUniverse() []string {
 }
 
 // TestNeverDeadLetter_ExactMembership pins which outbox rows the drainer never
-// dead-letters, by asking the drainer: one row per spelling in
-// msgTypeUniverse, each one failed publish short of MaxRetries, one pass
-// against a broker that refuses everything. A row that spends no retry is on
+// dead-letters, by asking the drainer: per spelling in msgTypeUniverse, one row
+// one failed publish short of MaxRetries, and one pass of its own (a pass ends
+// at a refused row) against a broker that refuses everything. A row that spends no retry is on
 // the list. The set must be exactly neverDeadLetterWant: a key gained, a
 // key lost, or a key respelled (a Core subject written bare, an Edge one with
 // "data.", an order type with "data.") fails it. A commit that changes the
@@ -225,19 +197,14 @@ func TestNeverDeadLetter_ExactMembership(t *testing.T) {
 			t.Fatalf("expected key %q is not a spelling of any protocol subject or type — fix the expectation", key)
 		}
 	}
-	store := &mockStore{}
-	byID := map[int64]string{}
-	for i, key := range universe {
-		id := int64(i + 1)
-		byID[id] = key
-		store.pending = append(store.pending, Message{ID: id, Payload: []byte(key), MsgType: key, Retries: MaxRetries - 1})
-	}
-	pub := &mockPublisher{connected: true, publishErr: errors.New("broker unreachable")}
-	NewDrainer(store, pub, "orders", time.Hour, len(universe)).drain()
-
 	spent := map[string]bool{}
-	for _, id := range store.retried {
-		spent[byID[id]] = true
+	for _, key := range universe {
+		store := &mockStore{pending: []Message{{ID: 1, Payload: []byte(key), MsgType: key, Retries: MaxRetries - 1}}}
+		pub := &mockPublisher{connected: true, publishErr: errors.New("broker unreachable")}
+		NewDrainer(store, pub, "orders", time.Hour, 50).drain()
+		if len(store.retried) > 0 {
+			spent[key] = true
+		}
 	}
 	if len(spent) == 0 {
 		t.Fatal("no row spent a retry: the drain asked nothing, so this pin has no input")

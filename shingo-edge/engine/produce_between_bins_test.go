@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -202,9 +201,9 @@ func TestBetweenBins_TheTrialResumedAfterDaysOfForkTruck(t *testing.T) {
 	eng, _, processID, nodeID, styleID, _ := betweenBinsSeat(t, true)
 	sm := &strandedMonitor{eng: eng}
 	strokes(eng, processID, styleID, betweenBinsPack+1)
-	for day := range 3 {
+	for range 3 {
 		strokes(eng, processID, styleID, 500)
-		sm.tick(time.Now().Add(time.Duration(day+1) * 24 * time.Hour))
+		sm.sweep()
 	}
 	assertSeat(t, eng, nodeID, 0, 0, "")
 	assertDeparted(t, eng, nodeID, false)
@@ -301,7 +300,7 @@ func TestHoldCap_EverySiteStopsAtTheSameNumber(t *testing.T) {
 		testutil.MustNoErr(t, err, "set strict_pack")
 		strokes(eng, processID, styleID, capN)
 		assertSeat(t, eng, nodeID, 0, int64(capN), "WIDGET-A")
-		(&strandedMonitor{eng: eng}).tick(time.Now())
+		(&strandedMonitor{eng: eng}).sweep()
 		assertSeat(t, eng, nodeID, 0, int64(capN), "WIDGET-A")
 		strokes(eng, processID, styleID, 1)
 		if rt := runtimeOf(t, eng, nodeID); rt.PendingUOPDelta > int64(capN) {
@@ -455,7 +454,7 @@ func TestBetweenBins_TheSweepKeepsADepartedSeatsPileWithinThePack(t *testing.T) 
 			_, err := eng.db.DB.Exec(`UPDATE process_node_runtime_states SET pending_uop_delta=?, pending_uop_payload='WIDGET-A' WHERE process_node_id=?`, tc.held, nodeID)
 			testutil.MustNoErr(t, err, "seed the pile")
 			sm := &strandedMonitor{eng: eng}
-			sm.tick(time.Now())
+			sm.sweep()
 			if tc.kept {
 				assertSeat(t, eng, nodeID, 0, int64(tc.held), "WIDGET-A")
 				assertDrops(t, eng.db)
@@ -963,7 +962,7 @@ func TestALN011_TheNightReplayed(t *testing.T) {
 		t.Fatalf("answered %d reseat asks, want the cancel's one", n)
 	}
 	// 07:00:51 the sweep.
-	(&strandedMonitor{eng: eng}).tick(time.Now())
+	(&strandedMonitor{eng: eng}).sweep()
 	assertDrops(t, db, holdCapRow)
 	strokeTo(1459) // 07:20:52-08:12:47; the line stops
 

@@ -3,7 +3,7 @@
 // A periodic scan of every node: an unbound produce seat with a hold and no
 // live order placing a carrier at the node has the hold dropped with a
 // hold_dropped row (Engine.sweepProduceHold, produce_hold.go), every scan and
-// once at boot (sweepAtBoot). A consume seat holds nothing to watch: a stroke
+// once at boot. A consume seat holds nothing to watch: a stroke
 // with no cart of its part is logged in the ledger, which the strip shows. The
 // same scan is the seat repair's floor pass (Engine.compareSeats), on the rows
 // it already read.
@@ -45,37 +45,28 @@ func (e *Engine) strandedMonitorClock() clock.Clock {
 // run sweeps once at boot, then scans every node each strandedScanInterval
 // until the engine stops.
 func (sm *strandedMonitor) run() {
-	sm.sweepAtBoot()
+	sm.sweep()
 	ticker := sm.eng.strandedMonitorClock().NewTicker(strandedScanInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-sm.eng.stopChan:
 			return
-		case now := <-ticker.C():
-			sm.tick(now)
+		case <-ticker.C():
+			sm.sweep()
 		}
 	}
 }
 
-// tick scans every node on the Edge once.
+// sweep scans every node on the Edge once: at boot (after the engine's managers
+// exist, so a drop's row can be built and queued) and on each tick.
 //
 // FOUR STATEMENTS, WHATEVER THE PLANT LOOKS LIKE: every node, every process,
 // the claims of their styles and the nodes' runtime rows. A node whose
 // process_id names no row is absent from the map, and NodeClaimSet.Resolve
 // answers nil for a nil process. Each unbound holding produce seat adds its
 // one placing read, and a drop; each seat repair ask its outbox row.
-func (sm *strandedMonitor) tick(time.Time) {
-	sm.sweepAtBoot()
-}
-
-// sweepAtBoot is the scan's sweep, once, as the monitor starts (after the
-// engine's managers exist, so a drop's row can be built and queued; the
-// outbox drains it once the drainer runs). It is the write-off of every pile
-// that stood before an unbound produce seat stopped holding without a carrier
-// coming: no migration could write that row, because a migration runs before
-// the engine and the outbox.
-func (sm *strandedMonitor) sweepAtBoot() {
+func (sm *strandedMonitor) sweep() {
 	nodes, resolve, runtimes, ok := sm.read()
 	if !ok {
 		return

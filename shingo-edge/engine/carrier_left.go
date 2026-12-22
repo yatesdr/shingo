@@ -274,7 +274,7 @@ const (
 // done rule reads for the part on the line), betweenBins (produce_hold.go),
 // whose hold with nothing coming rests on it, and carryFlipBucket's past arm,
 // which drops an unbound partner's departure mark on it. Whether a bin is on a node is
-// not this: that is binOnNode, from Core's record.
+// not this: that is Core's record.
 func carrierGone(rt *processes.RuntimeState) bool {
 	return rt != nil && rt.ActiveBinID == nil && rt.LinesideSource == string(domain.CarrierDeparted)
 }

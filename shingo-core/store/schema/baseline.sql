@@ -1,4 +1,4 @@
--- Core's schema at v218 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v219 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -2267,6 +2267,7 @@ INSERT INTO public.schema_migrations VALUES (215, now());
 INSERT INTO public.schema_migrations VALUES (216, now());
 INSERT INTO public.schema_migrations VALUES (217, now());
 INSERT INTO public.schema_migrations VALUES (218, now());
+INSERT INTO public.schema_migrations VALUES (219, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
@@ -2779,6 +2780,8 @@ CREATE INDEX idx_order_history_order ON public.order_history USING btree (order_
 CREATE INDEX idx_order_history_ref_payload ON public.order_history USING btree (((ref ->> 'payload'::text))) WHERE (ref IS NOT NULL);
 
 CREATE INDEX idx_orders_delivery_node ON public.orders USING btree (delivery_node);
+
+CREATE INDEX idx_orders_home_clear ON public.orders USING btree (delivery_node) WHERE ((edge_uuid ~~ 'core-clear-%'::text) AND (status <> ALL (ARRAY['cancelled'::text, 'confirmed'::text, 'failed'::text, 'skipped'::text])));
 
 CREATE INDEX idx_orders_origin_id ON public.orders USING btree (origin_id) WHERE (origin_id IS NOT NULL);
 

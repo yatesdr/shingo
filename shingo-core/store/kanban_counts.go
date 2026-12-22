@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 
 	"shingo/protocol"
@@ -48,9 +49,10 @@ type KanbanCounts struct {
 	carts    map[int64][]LoopCart
 }
 
-// ReadKanbanCounts reads the populations of the named kanbans (nil: all), in one statement.
-func (db *DB) ReadKanbanCounts(ids []int64) (*KanbanCounts, error) {
-	carts, err := db.ListKanbanLoop(ids)
+// ReadKanbanCounts reads the populations of the named kanbans (nil: all), in one statement,
+// which ctx cancels (ListKanbanLoop).
+func (db *DB) ReadKanbanCounts(ctx context.Context, ids []int64) (*KanbanCounts, error) {
+	carts, err := db.ListKanbanLoop(ctx, ids)
 	if err != nil {
 		return nil, err
 	}

@@ -11,7 +11,7 @@ import (
 
 // core_link_status.go — the Core link as /status and Diagnostics show it: the
 // last heartbeat ack, the clock offset it implies, envelopes dropped for
-// expiry, and how current each Core feed's copy is. Read through the
+// expiry, acks ignored, and how current each Core feed's copy is. Read through the
 // statusEngine assertion, so the page interface does not widen.
 
 // coreLinkFeeds are the Core feeds reported, in display order: every row of
@@ -31,6 +31,11 @@ type coreLinkStatus struct {
 	// (protocol.ExpiredDrops). A climbing count with a large offset is a clock
 	// skew eating messages.
 	ExpiredDrops int64 `json:"expired_drops"`
+	// IgnoredAcks is Core's acks and registration replies this process
+	// ignored as answering no heartbeat or register of its own, or one too old
+	// or overtaken (engine TakeCoreAnswer). A few after a restart are the last
+	// process's; a climbing count is a reader reading too late.
+	IgnoredAcks int64 `json:"ignored_acks"`
 	// FeedConfirmedAgeSeconds is, per Core feed, seconds since Core last
 	// confirmed this Edge's copy; null where it never has.
 	FeedConfirmedAgeSeconds map[string]*int64 `json:"feed_confirmed_age_seconds"`
@@ -43,6 +48,7 @@ type coreLinkStatus struct {
 func readCoreLink(eng statusEngine, now time.Time) coreLinkStatus {
 	out := coreLinkStatus{
 		ExpiredDrops:            protocol.ExpiredDrops(),
+		IgnoredAcks:             eng.IgnoredCoreAnswers(),
 		FeedConfirmedAgeSeconds: make(map[string]*int64, len(coreLinkFeeds)),
 		FeedFlags:               eng.FeedFlags(),
 	}
@@ -79,9 +85,9 @@ type coreLinkView struct {
 }
 
 // coreLinkSummary is the one Diagnostics line: offset, seconds since the
-// last ack, expired drops.
+// last ack, expired drops, ignored acks.
 func coreLinkSummary(s coreLinkStatus) string {
-	drops := fmt.Sprintf("expired drops %d", s.ExpiredDrops)
+	drops := fmt.Sprintf("expired drops %d | ignored acks %d", s.ExpiredDrops, s.IgnoredAcks)
 	if s.SecondsSinceLastAck == nil {
 		return "No heartbeat ack from Core yet | " + drops
 	}

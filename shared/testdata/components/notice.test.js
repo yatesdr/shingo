@@ -282,6 +282,12 @@ test('showLostConnectionBanner: Core or this Edge, the plant time of the last fr
     eq(core.concat([again === b, f.text('connection'), f.banners().children.length]),
         ['Lost connection to Core · last answered 14:02', 'notice-banner notice-banner--warning', false, false,
             true, 'Lost connection to this Edge · last answered 14:03', 1]);
+    f.N.showLostConnectionBanner('edge', AT + 60000, 'Station restarting');
+    const said = f.text('connection');
+    f.N.showLostConnectionBanner('edge', AT + 60000, '');
+    eq([said, f.text('connection'), f.banners().children.length],
+        ['Station restarting · last answered 14:03', 'Lost connection to this Edge · last answered 14:03', 1],
+        'words of the page\'s own stand in place of the lost connection, in the one banner');
 });
 
 test('showLostConnectionBanner with no frame yet says no time; clearLostConnectionBanner leaves the build banner', async () => {

@@ -1,10 +1,16 @@
 package www
 
 import (
+	"html/template"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/engine"
 	"shingoedge/service"
 	"shingoedge/store/processes"
 )
@@ -227,6 +233,39 @@ func TestStationBadge(t *testing.T) {
 	} {
 		if got := stationBadge(c.tasks); got != c.want {
 			t.Errorf("%s: badge %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestChangeoverPage_StartIsGreyUntilCoreIsHeard: the page's Start Changeover
+// is not pressable until this Edge has heard Core since it started, on the
+// page and on the partial that redraws it.
+func TestChangeoverPage_StartIsGreyUntilCoreIsHeard(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHandlers(t)
+	h.tmpl = template.Must(template.New("").Funcs(templateFuncs()).
+		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
+	pid := seedProcess(t, dbOf(h), "SYN-PROCESS")
+	stub := h.engine.(*stubEngine)
+	const start = `data-action="startProcessChangeover"`
+	for _, tc := range []struct {
+		name string
+		bins engine.NodeBinsState
+		want string
+	}{
+		{"nothing from Core yet", engine.NodeBinsState{}, start + ` disabled title="Core has not answered">Start Changeover</button>`},
+		{"a copy held over a restart, no ack", engine.NodeBinsState{Held: true}, start + ` disabled title="Core has not answered">Start Changeover</button>`},
+		{"Core heard", engine.NodeBinsState{Held: true, Acked: true}, start + `>Start Changeover</button>`},
+	} {
+		stub.nodeBins = tc.bins
+		for path, fn := range map[string]http.HandlerFunc{
+			"/changeover": h.handleChangeover, "/changeover/partial": h.handleChangeoverPartial,
+		} {
+			rec := httptest.NewRecorder()
+			fn(rec, httptest.NewRequest(http.MethodGet, path+"?process="+strconv.FormatInt(pid, 10), nil))
+			if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, tc.want) {
+				t.Errorf("%s, %s: status %d, want %s in\n%s", path, tc.name, rec.Code, tc.want, body)
+			}
 		}
 	}
 }

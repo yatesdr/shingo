@@ -2,19 +2,25 @@ package messaging
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/segmentio/kafka-go"
+
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingo/shared/kafkareader"
 	"shingocore/config"
 )
 
@@ -361,9 +367,41 @@ func TestClient_DebugLog(t *testing.T) {
 	}
 }
 
+// TestPublish_EveryRecordTakesOnePartition: every record Publish writes, to
+// any topic, is balanced by kafka.Hash (the writer's, as the guard below
+// holds) to one partition, at every partition count from 1 to 8, for Core's
+// empty key and an Edge's station uid alike: what Core sends an Edge reaches
+// it in the order sent (shingo-edge engine Actable).
+func TestPublish_EveryRecordTakesOnePartition(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"", "edge.one"} {
+		c := NewClient(&config.MessagingConfig{})
+		c.PartitionKey = key
+		balancer := &kafka.Hash{}
+		for n := 1; n <= 8; n++ {
+			partitions := make([]int, n)
+			for i := range partitions {
+				partitions[i] = i
+			}
+			first := -1
+			for i := 0; i < 32; i++ {
+				msg := c.record([]string{"shingo.dispatch", "shingo.orders"}[i%2], []byte(fmt.Sprintf("message %d", i)))
+				p := balancer.Balance(msg, partitions...)
+				if first < 0 {
+					first = p
+				}
+				if p != first {
+					t.Fatalf("key %q, %d partitions: record %d went to partition %d, the first to %d", key, n, i, p, first)
+				}
+			}
+		}
+	}
+}
+
 // TestKafkaWriterSetsRequiredAcks pins that every kafka.Writer literal in the
-// package sets RequiredAcks, and BatchTimeout to writerBatchTimeout, which is
-// under kafka-go's one-second default (it says why). It reads the source, not
+// package sets RequiredAcks, BatchTimeout to writerBatchTimeout, which is
+// under kafka-go's one-second default (it says why), and Balancer to
+// kafka.Hash (TestPublish_EveryRecordTakesOnePartition). It reads the source, not
 // a built writer, because Connect needs a live broker to reach the
 // construction site, and a composite literal is the shape that lost the
 // field. shingo-edge/messaging's guard of the same name holds its writers too.
@@ -418,6 +456,11 @@ func TestKafkaWriterSetsRequiredAcks(t *testing.T) {
 					"broker rejections as successful sends",
 					path, fset.Position(lit.Pos()).Line)
 			}
+			if b, ok := set["Balancer"]; !ok || types.ExprString(b) != "&kafka.Hash{}" {
+				t.Errorf("%s:%d: kafka.Writer literal does not set Balancer to &kafka.Hash{}: "+
+					"a writer's records would spread across partitions, out of order",
+					path, fset.Position(lit.Pos()).Line)
+			}
 			bt, hasBT := set["BatchTimeout"]
 			switch id, ok := bt.(*ast.Ident); {
 			case !hasBT:
@@ -438,4 +481,129 @@ func TestKafkaWriterSetsRequiredAcks(t *testing.T) {
 		t.Fatal("no kafka.Writer composite literal found — the writer moved or " +
 			"changed shape; re-point this guard rather than deleting it")
 	}
+}
+
+// TestReaders_TakeTheSharedSettings pins the settings on the readers Core
+// builds, read off each built reader's Config: the group reader Subscribe
+// makes, and the ephemeral topic's, take kafkareader.MaxWait, and the group
+// reader leaves its session timeout to kafka-go (30 s; newGroupReader says why
+// it is not the Edge's 10 s).
+func TestReaders_TakeTheSharedSettings(t *testing.T) {
+	t.Parallel()
+	// No broker answers here: the connection Connect would make is stood in
+	// for, and the group reader's joins fail in the background until Close.
+	c := NewClient(&config.MessagingConfig{Kafka: config.KafkaConfig{Brokers: []string{"127.0.0.1:1"}, GroupID: "shingocore-pin"}})
+	c.kafka = &kafkaState{readers: map[string]kafkaReader{}}
+	testutil.MustNoErr(t, c.Subscribe("shingo.pin", func(string, []byte) {}), "subscribe")
+	c.mu.RLock()
+	group := c.kafka.readers["shingo.pin"].(*kafka.Reader).Config()
+	c.mu.RUnlock()
+	c.Close()
+	if group.MaxWait != kafkareader.MaxWait {
+		t.Errorf("the group reader's MaxWait = %v, want kafkareader.MaxWait (%v): build it through newGroupReader", group.MaxWait, kafkareader.MaxWait)
+	}
+	if group.SessionTimeout != 0 {
+		t.Errorf("the group reader's SessionTimeout = %v, want 0 (kafka-go's 30 s): at a shorter session a "+
+			"redelivered loader.retrieve ask comes inside its life and acts twice (newGroupReader)", group.SessionTimeout)
+	}
+
+	eph := newEphemeralReader([]string{"127.0.0.1:1"}, "shingo.pin.ephemeral")
+	ephCfg := eph.Config()
+	_ = eph.Close()
+	if ephCfg.MaxWait != kafkareader.MaxWait {
+		t.Errorf("the ephemeral reader's MaxWait = %v, want kafkareader.MaxWait (%v): build it through newEphemeralReader", ephCfg.MaxWait, kafkareader.MaxWait)
+	}
+}
+
+// TestKafkaReaders_AreBuiltOnlyInReaderGo pins that the module builds a
+// kafka-go reader only in messaging/reader.go: it reads every Go file of the
+// module, tests too, and fails on a reference to kafka-go's NewReader or
+// ReaderConfig anywhere else, under whatever name the file imports kafka-go.
+// A reader built elsewhere would miss kafkareader.MaxWait and the session
+// timeout (TestReaders_TakeTheSharedSettings reads them off the built ones).
+func TestKafkaReaders_AreBuiltOnlyInReaderGo(t *testing.T) {
+	t.Parallel()
+	const root, home = "..", "messaging/reader.go"
+	outside, inHome := kafkaReaderRefs(t, root, home)
+	if inHome == 0 {
+		t.Fatalf("the walk found no kafka-go NewReader in %s: the constructor moved or was renamed; "+
+			"re-point this guard to it rather than deleting it", home)
+	}
+	for _, at := range outside {
+		t.Errorf("%s builds a kafka-go reader outside %s: build it with newGroupReader or "+
+			"newEphemeralReader there (or a constructor beside them that calls newReader), so it "+
+			"takes kafkareader.MaxWait and the session timeout", at, home)
+	}
+}
+
+// kafkaReaderRefs walks every .go file under root and returns each reference
+// to kafka-go's NewReader or ReaderConfig outside home (a path relative to
+// root) as "file:line (name)", and how many NewReader references home holds.
+func kafkaReaderRefs(t *testing.T, root, home string) (outside []string, inHome int) {
+	t.Helper()
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if n := d.Name(); path != root && (n == "testdata" || n == "vendor" || n == "node_modules" || strings.HasPrefix(n, ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		name := ""
+		for _, imp := range f.Imports {
+			if strings.Trim(imp.Path.Value, `"`) != "github.com/segmentio/kafka-go" {
+				continue
+			}
+			name = "kafka"
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+		}
+		if name == "" || name == "_" {
+			return nil
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			var sym string
+			var pos token.Pos
+			switch n := n.(type) {
+			case *ast.SelectorExpr:
+				if x, ok := n.X.(*ast.Ident); ok && x.Name == name {
+					sym, pos = n.Sel.Name, n.Pos()
+				}
+			case *ast.Ident:
+				if name == "." {
+					sym, pos = n.Name, n.Pos()
+				}
+			}
+			if sym != "NewReader" && sym != "ReaderConfig" {
+				return true
+			}
+			if rel == home {
+				if sym == "NewReader" {
+					inHome++
+				}
+				return true
+			}
+			outside = append(outside, fmt.Sprintf("%s:%d (%s)", rel, fset.Position(pos).Line, sym))
+			return true
+		})
+		return nil
+	})
+	testutil.MustNoErr(t, err, "read the module's source")
+	return outside, inHome
 }

@@ -844,6 +844,15 @@ body {
     opacity: 0.3;
     cursor: default;
 }
+/* A button whose own words are the news: how the line stands (the grey one,
+   operator-modal.js cellCardAction: SENT, WAITING FOR CORE), or that it waits
+   on Core (CONFIRM LOAD, operator-load-bin.js drawSubmit; PUSH EMPTY,
+   operator-render.js waitingDoor). An outline with readable text, not dimmed. */
+.os-action-btn.close:disabled,
+.os-action-btn.os-action-btn--waits:disabled,
+.os-co-picker-btn.os-co-picker-btn--waits:disabled {
+    background: none; color: #aab; box-shadow: inset 0 0 0 1px #3a3f4e; opacity: 1; cursor: default;
+}
 /* Why the button above cannot be tapped (actionBtn): a touch panel has no
    hover to carry it. */
 .os-action-why {
@@ -1055,6 +1064,18 @@ body {
 .notice-toast .notice-action:disabled {
     opacity: 0.5;
     cursor: default;
+}
+
+/* ===== The Edge away ===== */
+
+/* While the Edge is away (operator.js linkChanged) every button that sends
+   (data-sends) is grey, as a disabled one is, and takes no tap: a tap on it
+   lands on its panel. What opens, closes or edits stays as it was. filter, not
+   opacity, which a loader's request card sets inline; body in the selector, to
+   stand over the notice action's own pointer-events. */
+body.os-edge-away [data-sends] {
+    filter: grayscale(1) opacity(0.35);
+    pointer-events: none;
 }
 
 @keyframes os-toast-in {

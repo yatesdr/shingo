@@ -14,8 +14,9 @@ import (
 // position waits (domain.NodeTaskWaiting) while an order of the style leaving
 // still works its cell, and is planned once none does: decided here, from the
 // rows, wherever something that can clear a position has happened (CONFIRM,
-// an order's end, an order stamped departed, boot), never on a message's
-// arrival as such, and on no timer.
+// an order's end, an order stamped departed, boot), and on the minute pass for
+// an end no event followed (sweepChangeovers), never on a message's arrival as
+// such.
 
 // changeoverPoint decides process processID's open changeover, if one is open
 // (one statement when none is): changeoverPointFor.
@@ -54,23 +55,14 @@ func (e *Engine) finishCancelIfClear(co *processes.Changeover) {
 		log.Printf("changeover %d: read the process's live orders: %v", co.ID, err)
 		return
 	}
-	own := e.changeoverOrigin(co.ID).ID
-	var changing map[int64]bool
-	for i := range live {
-		o := &live[i]
-		if own == "" || o.OriginID != own || o.ProcessNodeID == nil || !orderWorksTheCell(o) {
-			continue
-		}
-		if changing == nil {
-			if changing, err = e.changingNodesOf(co.ID); err != nil {
-				log.Printf("changeover %d: read its tasks: %v", co.ID, err)
-				return
-			}
-		}
-		if changing[*o.ProcessNodeID] {
-			log.Printf("changeover %d: being cancelled; its order %s (%s) is still in process", co.ID, o.UUID, o.Status)
-			return
-		}
+	o, err := e.ownAtWork(co, live)
+	if err != nil {
+		log.Printf("changeover %d: read its tasks: %v", co.ID, err)
+		return
+	}
+	if o != nil {
+		log.Printf("changeover %d: being cancelled; its order %s (%s) is still in process", co.ID, o.UUID, o.Status)
+		return
 	}
 	err = e.cancelChangeoverWrites(co.ProcessID, co.ID)
 	if errors.Is(err, errNotTheOpenChangeover) {
@@ -82,6 +74,30 @@ func (e *Engine) finishCancelIfClear(co *processes.Changeover) {
 	}
 	e.Events.Emit(Event{Type: EventChangeoverChanged, Payload: ChangeoverChangedEvent{ProcessID: co.ProcessID,
 		Action: "cancelled"}})
+}
+
+// ownAtWork is the first of live, orders of co's process, that is of co's own
+// origin and works the cell (orderWorksTheCell) at a position co changes
+// (changingNodesOf, read once one of them is its own), nil for none.
+func (e *Engine) ownAtWork(co *processes.Changeover, live []domain.Order) (*domain.Order, error) {
+	own := e.changeoverOrigin(co.ID).ID
+	var changing map[int64]bool
+	var err error
+	for i := range live {
+		o := &live[i]
+		if own == "" || o.OriginID != own || o.ProcessNodeID == nil || !orderWorksTheCell(o) {
+			continue
+		}
+		if changing == nil {
+			if changing, err = e.changingNodesOf(co.ID); err != nil {
+				return nil, err
+			}
+		}
+		if changing[*o.ProcessNodeID] {
+			return o, nil
+		}
+	}
+	return nil, nil
 }
 
 // planClearPositions plans each waiting position of the active changeover co
@@ -148,6 +164,13 @@ func (e *Engine) planClearPositions(co *processes.Changeover, confirmed *changeo
 		}
 	}
 	e.applyChangeoverPlan(now, mine)
+	// A spot of a line just planned was held until its orders were out
+	// (changeoverHoldsSpot).
+	for _, ch := range changeoverSpots(in.fromClaims, in.toClaims, in.nodes) {
+		if slices.ContainsFunc(mine.Actions, func(a changeover.NodeAction) bool { return ch.keptAt(a.CoreNodeName) }) {
+			e.keepSpotsAt(ch.spot)
+		}
+	}
 }
 
 // clearTasks is the waiting tasks of co that no live order of another origin

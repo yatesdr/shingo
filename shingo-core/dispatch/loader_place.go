@@ -121,7 +121,7 @@ func (d *Dispatcher) placeSetDown(order *orders.Order, steps []resolvedStep, i i
 	if st := plan.StampOf(n.Name, false, c); st != nil && c.By == plan.CreditSent {
 		if prev := steps[i].Vacate; !plan.SameGrant(prev, st) {
 			steps[i].Vacate = st
-			d.persistStepStamp(order, i, n.Name, st, "")
+			d.persistStepStamp(order, steps, i, n.Name, st, "")
 			logVacated(order, n.Name, st.Bin, st.Partner, "loader park")
 		}
 	}
@@ -342,7 +342,7 @@ func (d *Dispatcher) placeVacated(order *orders.Order, homeName string, pl place
 		d.setParkDestination(order, pl, m.NodeName, "vacated")
 		pl.steps[f].Vacate = st
 		pl.steps[f].Anchor = homeName
-		d.persistStepStamp(order, f, m.NodeName, st, homeName)
+		d.persistStepStamp(order, pl.steps, f, m.NodeName, st, homeName)
 		bin := credit.Bin
 		if credit.By == plan.CreditOwn {
 			bin = credit.Taken[0]

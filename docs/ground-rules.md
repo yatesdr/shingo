@@ -233,7 +233,7 @@ The rules every door, finder and reader of an order is held to, each with the te
    consume.
    Tests: `TestRule5_EveryStepKindAgainstEveryCarrierState` (the bind, `binresolver.StockOnly` for stock);
    the Edge's steps say what they lift: `TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift`,
-   `TestKeepStagedSwap_LiftsTheSpareOnceAfterTheWait`.
+   `TestKeepStagedNode_OnlyTheFetchNamesTheSpot`.
 
 6. **Every availability reader composes the one fragment or its Go twin,** held by one agreement table over one
    fixture set; a reader that omits an arm names it in the table, with the reason.

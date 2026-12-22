@@ -181,7 +181,6 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 | `catidMonitor.run` | `shingo-edge/engine/plc_catid_monitor.go` | `startCatidMonitor` | 500ms (`plcPollInterval`) | run is the monitor's goroutine: a read every plcPollInterval on the process clock, each stamped with it, so every time the monitor writes (a read, a confirm, the declaration's window, a refusal, the verify deadline) is on the clock the engine stamps its rows and changeovers with. |
 | `catidMonitor.runSlotWatch` | `shingo-edge/engine/catid_slot_watch.go` | `startCatidMonitor` | 1m (`slotWatchInterval`) | runSlotWatch is the watch's goroutine: a pass a minute of the process clock until the engine stops, apart from the monitor's tick. |
 | `startIntentWorker` | `shingo-edge/engine/release_act.go` | `Engine.Start` | 15s (`intentFloor`) | startIntentWorker runs the worker goroutine, the 15 s floor, and the boot sweep of every node holding an intent. |
-| `runKeeperWorker` | `shingo-edge/engine/keep_staged_keeper.go` | `startKeeperWorker` | no ticker | runKeeperWorker is the keeper's worker: one drain of the marked passes per wake, until the engine stops (startKeeperWorker). |
 | `robotWatchLoop` | `shingo-edge/engine/robot_watch.go` | `startRobotWatchLoop` | 5s (`protocol.RobotWatchInterval`) | robotWatchLoop opens and closes the ephemeral link as Core names the topic, and sends robot.watch at once when the shown orders change and again each interval (every) while any are shown, until the engine stops. |
 
 <!-- /generated -->
@@ -195,7 +194,9 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 | `MaybeCreateUnloaderFullIn` | `engine/operator_demand_unloader.go` | produce release carrying `capture_lineside` (changeover evac at 0, sim operator, API client; not the station HMI) | per event |
 | plant-claims snapshot | `messaging/plant_claims_publisher.go` | Start | **60m**; skipped while Core speaks feeds |
 | `restoreChangeoverState` | `engine/changeover_restore.go` | Start | boot once |
+| `sweepChangeovers` / `actAskedAgain` | `engine/changeover_act_again.go` | `reconcileDemand` looks: a waiting position nothing old works is planned, and a changeover still waiting on an order owes its act / the next heartbeat ack asks Core for it again | 60s / per ack that finds one owed |
 | `applyHoldAndReplay` | `engine/wiring_counter_delta.go` | counter delta with no bound bin | per tick |
+| `askAboutLiveOrders` / `EndOrdersCoreDoesNotHold` | `engine/core_sync_service.go` | `reconcileDemand` asks Core about the live orders / its answer ends one Core says twice, a pass apart, it does not hold, once its request has left the outbox | **5m** (`orderAskEvery`) while an order is live and Core is heard / per answer |
 | `StartupReconcile` (the order reconcile alone) | `engine/reconciliation.go` | boot, Core's register request, `edge.stale`, the first ack after `feedAckGap` | per event |
 | owned-map floor (`buildAllOwned`) | `engine/owned.go` | Start, then the heartbeat's quote (`OwnedDigests`) | boot once; **5m** (`ownedFloor`): every Edge-owned family (claims, watch list, cells) read again, under their save hooks |
 

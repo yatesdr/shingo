@@ -2,9 +2,10 @@ import { esc } from '/static/shared/esc.js';
 import { countBoxLabel, typedNote } from '/static/shared/count-words.js';
 import { linePieces, uopRatio } from '/static/shared/count.js';
 import { toast } from '/static/shared/notice.js';
-import { postAction, STATION_TOASTS, fetchWithTimeout } from './operator-util.js';
+import { postAction, SENDS, STATION_TOASTS, fetchWithTimeout } from './operator-util.js';
 import { openKeypad } from './operator-keypad.js';
 import { findNodeByID, getView } from './operator-state.js';
+import { binsActable, CORE_NOT_ANSWERED } from './operator-board-model.js';
 import {
     confirmRefuseSupply, confirmUndoSupplyRefusal, standingRefusalFor,
     REFUSE_LABEL, UNDO_LABEL,
@@ -261,16 +262,34 @@ function closeLoadBin() {
 
 function setSubmittingUI(submitting) {
     if (loadBinState) loadBinState.submitting = submitting;
-    const submit = document.getElementById('load-bin-submit');
+    drawSubmit();
     const cancel = document.getElementById('load-bin-cancel');
-    if (submit) {
-        submit.disabled = submitting;
-        submit.textContent = submitting ? 'LOADING...' : 'CONFIRM LOAD';
-        submit.style.opacity = submitting ? '0.6' : '';
-    }
     if (cancel) cancel.disabled = submitting;
     const display = document.getElementById('os-load-uop-display');
     if (display) display.disabled = submitting;
+}
+
+// drawSubmit draws CONFIRM LOAD: LOADING... while it posts; while the doors
+// wait on Core (binsActable), CORE HAS NOT ANSWERED and not pressable, since the
+// Edge refuses a LOAD then (engine LoadBin, BinsNotCurrent). Every LOAD door
+// opens this form: a board card, the No parts available card, the demand
+// card, REPLACE PARTIAL, FULL ON and PARTIAL ON. The rest of the form stays
+// live. PIN: TestJSUnits/operator-loader-station.test.js (section 25)
+function drawSubmit() {
+    const submit = document.getElementById('load-bin-submit');
+    if (!submit) return;
+    const submitting = !!(loadBinState && loadBinState.submitting);
+    const waits = !submitting && !binsActable(getView());
+    submit.disabled = submitting || waits;
+    submit.textContent = submitting ? 'LOADING...' : (waits ? CORE_NOT_ANSWERED.toUpperCase() : 'CONFIRM LOAD');
+    submit.style.opacity = submitting ? '0.6' : '';
+}
+
+// syncLoadDoor redraws an open form's CONFIRM LOAD from the view now held, so
+// it lights once Core answers without the form being opened again (operator.js
+// renderAll, on every view). PIN: TestJSUnits/operator-refresh.test.js
+export function syncLoadDoor() {
+    if (loadBinState) drawSubmit();
 }
 
 async function submitLoadBin() {
@@ -322,6 +341,7 @@ document.getElementById('load-bin-cancel').addEventListener('click', function() 
     closeLoadBin();
 });
 document.getElementById('load-bin-submit').addEventListener('click', submitLoadBin);
+Object.assign(document.getElementById('load-bin-submit').dataset, SENDS);
 
 // The refusal control closes the modal on success. Reporting no parts and
 // loading a bin are opposite statements about the same card, so leaving the load

@@ -38,6 +38,6 @@ func QueueReasonSuffix(reason, code string) string {
 // (Facts.SentHome); the rest get theirs back as the position is planned.
 // PIN: TestChangeoverStart_NoReleaseWhileCoreActs
 func WaitsOnCore(node string) error {
-	return fmt.Errorf("RELEASE waits at %s: Core is deciding what the changeover does with the robots coming "+
-		"there; nothing was changed", node)
+	return fmt.Errorf("RELEASE is not offered at %s yet: Core is deciding what the changeover does with the robots "+
+		"coming there, nothing was done", node)
 }

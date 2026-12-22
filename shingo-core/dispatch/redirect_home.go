@@ -48,9 +48,17 @@ const (
 // under the order's claim on the wait it stands at, so of a RELEASE and the
 // redirect at one wait exactly one wins. cause is who asked and why, for the
 // cancel the act makes where it cannot redirect. The string says what was
-// done.
+// done. It sets no bin on a line position; a changeover's CANCEL does
+// (redirectHome).
 // PIN: TestRedirectHome_TheActByWhereEachBinIs
 func (d *Dispatcher) RedirectHome(orderID int64, cause CancelCause) (RedirectVerdict, string) {
+	return d.redirectHome(orderID, cause, false)
+}
+
+// redirectHome is RedirectHome; toLine, a changeover's CANCEL, puts a tool
+// change's set-aside bin back on the line it was lifted off.
+// PIN: TestChangeoverOrders_ASetAsideBinGoesBackOnTheLineOnlyAtACancel
+func (d *Dispatcher) redirectHome(orderID int64, cause CancelCause, toLine bool) (RedirectVerdict, string) {
 	peek, err := d.db.GetOrder(orderID)
 	if err != nil || peek == nil {
 		return RedirectRefused, fmt.Sprintf("order %d did not read: %v", orderID, err)
@@ -74,7 +82,7 @@ func (d *Dispatcher) RedirectHome(orderID int64, cause CancelCause) (RedirectVer
 	case slices.ContainsFunc(steps, func(s resolvedStep) bool { return s.Redirect != nil }):
 		return RedirectRefused, fmt.Sprintf("order %d was redirected already", o.ID)
 	}
-	return d.redirectClaimed(claim, steps, at, plan.RedirectHold{At: clock.Now().UTC()}, cause)
+	return d.redirectClaimed(claim, steps, at, plan.RedirectHold{At: clock.Now().UTC(), ToLine: toLine}, cause)
 }
 
 // RedirectedHome reports whether Core has redirected the order: a step of its plan
@@ -117,7 +125,7 @@ func (d *Dispatcher) redirectClaimed(claim *waitClaim, steps []resolvedStep, at 
 		}
 		return RedirectHeld, "the robot system has not said whether it holds the rest of its job; Core asks again"
 	}
-	rest, homes, why := d.homeRest(o, steps, at)
+	rest, homes, why := d.homeRest(o, steps, at, mark.ToLine)
 	if rest == nil {
 		return d.cancelForRecovery(o, why, cause)
 	}
@@ -172,11 +180,11 @@ func supersededPress(o *orders.Order, steps []resolvedStep, at int) *plan.Settle
 // (store.DB.OrderCartTrips): carried in, set down at home; carried out, its
 // own steps of the rest; set down short, lifted where it stands and set down
 // at home. A bin the rest was to fetch is not fetched, and one at its last
-// drop stays. Home is the one chooser's (BinHome), held for the order
-// (holdDrop). nil and why when it cannot be redirected: no bin moved, or one
+// drop stays. Home is the one chooser's (binHome, with toLine), held for the
+// order (holdDrop). nil and why when it cannot be redirected: no bin moved, or one
 // has no room at home (it then holds nothing). Otherwise the string names
 // each bin's home and why.
-func (d *Dispatcher) homeRest(o *orders.Order, steps []resolvedStep, at int) ([]resolvedStep, []*nodes.Node, string) {
+func (d *Dispatcher) homeRest(o *orders.Order, steps []resolvedStep, at int, toLine bool) ([]resolvedStep, []*nodes.Node, string) {
 	trips, err := d.db.OrderCartTrips([]*orders.Order{o})
 	if err != nil {
 		return nil, nil, "where its bins are did not read: " + err.Error()
@@ -192,9 +200,10 @@ func (d *Dispatcher) homeRest(o *orders.Order, steps []resolvedStep, at int) ([]
 	}
 	for _, c := range trips[o.ID] {
 		where := ""
+		lift, planned, _ := cartTrip(o, c.BinID)
 		switch c.Trip {
 		case domain.TripCarried:
-			if lift, planned, _ := cartTrip(o, c.BinID); d.liftedOffLine(lift, o) && !d.liftedOffLine(planned, o) {
+			if d.liftedOffLine(lift, o) && !d.liftedOffLine(planned, o) {
 				carried = append(carried, stepsOfBin(o, steps, at, c.BinID)...)
 				notes = append(notes, fmt.Sprintf("bin %d keeps its path to %s (going out)", c.BinID, planned))
 				continue
@@ -206,14 +215,16 @@ func (d *Dispatcher) homeRest(o *orders.Order, steps []resolvedStep, at int) ([]
 		default:
 			continue
 		}
-		home, note, why := d.holdHome(o, c.BinID, where)
+		home, note, why := d.holdHome(o, c.BinID, where, planned, toLine)
 		switch {
 		case why != "":
 			return refuse(why)
 		case home == nil:
 			continue
 		}
-		homes = append(homes, home)
+		if home.Name != planned {
+			homes = append(homes, home)
+		}
 		notes = append(notes, fmt.Sprintf("bin %d to %s (%s)", c.BinID, home.Name, note))
 		drop := resolvedStep{Action: protocol.ActionDropoff, Node: home.Name}
 		if where == "" {
@@ -229,18 +240,22 @@ func (d *Dispatcher) homeRest(o *orders.Order, steps []resolvedStep, at int) ([]
 }
 
 // holdHome is the bin's home, held for the order: nil and no refusal when it
-// is already home, standing on where.
-func (d *Dispatcher) holdHome(o *orders.Order, binID int64, where string) (*nodes.Node, string, string) {
+// is already home, standing on where. One going on to its own planned drop is
+// held as the plan holds it: asked again, the order's own hold would refuse it.
+// PIN: TestChangeoverOrders_ASetAsideBinGoesBackOnTheLineOnlyAtACancel
+func (d *Dispatcher) holdHome(o *orders.Order, binID int64, where, planned string, toLine bool) (*nodes.Node, string, string) {
 	b, err := d.db.GetBin(binID)
 	if err != nil || b == nil {
 		return nil, "", fmt.Sprintf("bin %d did not read: %v", binID, err)
 	}
-	home, note, err := d.BinHome(b, o)
+	home, note, err := d.binHome(b, o, toLine)
 	switch {
 	case err != nil:
 		return nil, "", fmt.Sprintf("bin %d has no room at home: %v", binID, err)
 	case home.Name == where:
 		return nil, "", ""
+	case home.Name == planned:
+		return home, note, ""
 	}
 	if err := d.holdDrop(home, o.ID); err != nil {
 		return nil, "", fmt.Sprintf("bin %d has no room at home: %v", binID, err)

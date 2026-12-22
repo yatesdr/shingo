@@ -1394,7 +1394,7 @@ func (r *planRig) requestRefusal() error {
 	r.t.Helper()
 	rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
 	testutil.MustNoErr(r.t, err, "runtime")
-	_, gerr := r.eng.guardLineRequest(r.node, rt, r.claim)
+	gerr := r.eng.guardLineRequest(r.node, rt, r.claim)
 	return gerr
 }
 
@@ -1426,7 +1426,7 @@ func TestCoreWord_NewStepsRedirectASupplyHome(t *testing.T) {
 				a := changeover.NodeAction{CoreNodeName: claim.CoreNodeName, SupplyOrder: &changeover.OrderSpec{
 					Retrieve: &changeover.RetrieveOrderSpec{SourceNode: home, DeliveryNode: claim.CoreNodeName,
 						PayloadCode: claim.PayloadCode}}}
-				holdInbound(&a, claim.InboundStaging)
+				holdInbound(&a, claim.InboundStaging, "")
 				return a.SupplyOrder.Complex.Steps
 			},
 			done:     1,
@@ -1500,8 +1500,8 @@ func TestCoreWord_NewStepsRedirectASupplyHome(t *testing.T) {
 			}
 			placing, err := r.db.LiveOrderPlacing(r.claim.CoreNodeName)
 			testutil.MustNoErr(t, err, "placing at the line")
-			if placing[r.claim.CoreNodeName] != storeorders.PlacingNone {
-				t.Errorf("a bin still reads coming to the line (%v)", placing[r.claim.CoreNodeName])
+			if placing != storeorders.PlacingNone {
+				t.Errorf("a bin still reads coming to the line (%v)", placing)
 			}
 
 			if !tc.departed {

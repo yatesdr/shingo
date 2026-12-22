@@ -14,36 +14,30 @@ import (
 	"shingoedge/store/processes"
 )
 
-// operatorRequestOrigin opens or joins the cell demand episode for an operator
-// asking for material at a node, and returns the origin to stamp on the order
-// the request creates. The episode is keyed by the claim's role, so a produce
+// requestOrigin opens or joins the demand episode of a request at a node and
+// returns the origin its orders carry. It is opened after the plan exists and
+// before any order does. The episode is keyed by the claim's role, so a produce
 // cell's empty request joins the episode its produce swap opens. expected is
-// the number of orders the press creates, the episode's denominator: one for a
-// loader's empty or full, the plan's own count for a produce line's empty-bin
-// request (a swap of two legs, or an empty with a prime per vacant paired
-// position). Attribution never blocks transport: an episode that cannot be
-// opened logs and returns an empty origin, and Core classifies the order.
+// the number of orders the request makes, the episode's denominator, so it is
+// the plan's own count and never a literal. discretionary records that a person
+// asked before the system would have; it says nothing about which was right.
+// Attribution never blocks transport: an episode that cannot be opened logs and
+// returns no origin, and Core classifies the order rather than read a guess.
 // PIN: TestRequestEmptyBin_OpensACellEpisodeForTheOperator
-func (e *Engine) operatorRequestOrigin(node *processes.Node, claim *processes.NodeClaim, remaining, expected int) ordermgr.Origin {
-	// Discretionary means the operator asked while still above the reorder
-	// point — a pull they chose rather than one the level forced. Same
-	// predicate as the produce and station paths so the flag means one thing.
-	discretionary := claim != nil && claim.ReorderPoint > 0 && remaining > claim.ReorderPoint
-
-	originID, _, err := e.openCellEpisode(
-		node.ProcessID, claim,
-		protocol.EpisodeTriggerOperator,
-		expected,
-		remaining,
-		discretionary,
-	)
+func (e *Engine) requestOrigin(node *processes.Node, claim *processes.NodeClaim, trigger string, remaining, expected int, discretionary bool) ordermgr.Origin {
+	originID, _, err := e.openCellEpisode(node.ProcessID, claim, trigger, expected, remaining, discretionary)
 	if err != nil {
-		e.logFn("demand_episode: open episode for operator request node=%s: %v", node.Name, err)
+		e.logFn("demand_episode: open %s episode node=%s: %v", claim.Role, node.Name, err)
 	}
 	if originID == "" {
 		return ordermgr.Origin{}
 	}
 	return ordermgr.Attached(originID)
+}
+
+// aboveReorderPoint: the level would not have asked yet.
+func aboveReorderPoint(claim *processes.NodeClaim, remaining int) bool {
+	return claim.ReorderPoint > 0 && remaining > claim.ReorderPoint
 }
 
 // loadablePayloads returns the payload codes an operator may load or request at
@@ -691,8 +685,7 @@ func (e *Engine) createUnloaderEmptyOut(node *processes.Node, claim *processes.N
 // it asks Core for one (askLoaderEmpties); a swap-mode line plans and applies
 // exactly what the produce request would. Any other mode is refused, and so
 // is a stage-2 window (TakesBare). It returns the primary order (the plain
-// empty, the first swap leg, or the first prime); a second leg is tracked on
-// the runtime row.
+// empty, or the first swap leg); a second leg is tracked on the runtime row.
 func (e *Engine) RequestEmptyBin(nodeID int64, payloadCode string) (*orders.Order, error) {
 	node, runtime, claim, err := e.loadActiveNode(nodeID)
 	if err != nil {
@@ -732,7 +725,8 @@ func (e *Engine) RequestEmptyBin(nodeID int64, payloadCode string) (*orders.Orde
 		}
 		// The operator asking for an empty IS the demand, so the cell episode opens
 		// (or is joined) before anything is created and the order can name its cause.
-		reqOrigin := e.operatorRequestOrigin(node, claim, runtime.RemainingUOPCached, 1)
+		reqOrigin := e.requestOrigin(node, claim, protocol.EpisodeTriggerOperator, runtime.RemainingUOPCached, 1,
+			aboveReorderPoint(claim, runtime.RemainingUOPCached))
 		return e.requestEmptyAtManualSwapLoader(nodeID, node, claim, payloadCode, reqOrigin)
 	}
 	// A mode outside the configurable set (the retired "simple", or blank)
@@ -802,7 +796,8 @@ func (e *Engine) RequestFullBin(nodeID int64, payloadCode string) (*orders.Order
 
 	// Same for a full-carrier request on the consume side: the press asking to
 	// be fed is cell demand, and it had no episode either.
-	reqOrigin := e.operatorRequestOrigin(node, claim, runtime.RemainingUOPCached, 1)
+	reqOrigin := e.requestOrigin(node, claim, protocol.EpisodeTriggerOperator, runtime.RemainingUOPCached, 1,
+		aboveReorderPoint(claim, runtime.RemainingUOPCached))
 
 	// Validate payload code against the loader's Core-owned payload set — same
 	// aggregate-first resolution as the produce side (see loadablePayloads), so a

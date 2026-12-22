@@ -120,7 +120,7 @@ func TestSeatPlan_ChangesThePlanOnlyByTheRowsItMade(t *testing.T) {
 				testutil.MustNoErr(t, err, "plan")
 				before, err := db.ListProcessNodesByProcess(processID)
 				testutil.MustNoErr(t, err, "rows before")
-				testutil.MustNoErr(t, eng.seatPlan(seated, &startDecision{}), "seatPlan")
+				testutil.MustNoErr(t, eng.seatPlan(seated), "seatPlan")
 				after, err := db.ListProcessNodesByProcess(processID)
 				testutil.MustNoErr(t, err, "rows after")
 				made.Add(int64(len(after) - len(before)))

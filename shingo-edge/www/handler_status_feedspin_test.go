@@ -9,7 +9,7 @@ import (
 
 // handler_status_feedspin_test.go — the exact key set GET /status returns, with
 // a publish recorded and no read errors (the *_error keys are omitempty and
-// absent). The five Core-link keys' values are core_link_status_test.go's.
+// absent). The six Core-link keys' values are core_link_status_test.go's.
 func TestStatus_Keys_FeedsPin(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)
@@ -31,6 +31,7 @@ func TestStatus_Keys_FeedsPin(t *testing.T) {
 		"expired_drops",
 		"feed_confirmed_age_seconds",
 		"feed_flags",
+		"ignored_acks",
 		"kafka_connected",
 		"kafka_last_publish_at",
 		"kafka_last_publish_ok",
@@ -46,8 +47,8 @@ func TestStatus_Keys_FeedsPin(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("/status keys:\n got  %v\n want %v", got, want)
 	}
-	// Four of the Core-link keys, by name.
-	for _, k := range []string{"expired_drops", "core_clock_offset_ms", "seconds_since_last_ack", "feed_confirmed_age_seconds"} {
+	// Five of the Core-link keys, by name.
+	for _, k := range []string{"expired_drops", "core_clock_offset_ms", "seconds_since_last_ack", "feed_confirmed_age_seconds", "ignored_acks"} {
 		if _, ok := body[k]; !ok {
 			t.Errorf("/status lacks %q", k)
 		}

@@ -1243,7 +1243,7 @@ func (w *seqWorld) evRestart(seqSnap) (string, *seqStep) {
 // no carrier coming, with its hold_dropped row: a hold may only become a
 // recorded drop.
 func (w *seqWorld) evStrandedSweep(seqSnap) (string, *seqStep) {
-	(&strandedMonitor{eng: w.eng}).sweepAtBoot()
+	(&strandedMonitor{eng: w.eng}).sweep()
 	kind, desc := "stranded sweep", "the stranded monitor scans"
 	if w.bootSweepDue {
 		w.bootSweepDue = false

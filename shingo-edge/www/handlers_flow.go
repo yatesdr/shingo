@@ -368,7 +368,7 @@ type partCreator interface {
 //     that does not answer the kind yet), or a bad body.
 //   - 409: Core refused it, with Core's sentence; nothing applied.
 //   - 504: no answer from Core in the ask's life
-//     (engine.ErrPartCreateNoAnswer's sentence); the form can send it again.
+//     (engine.ErrPartCreateNoAnswer's sentence); the form is safe to send.
 func (h *Handlers) apiCreatePart(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {

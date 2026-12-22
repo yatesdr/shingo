@@ -201,9 +201,8 @@ type v75KeptLine struct {
 // columns again) a stop is decided by that release's resume stamp, and a row
 // already there is kept.
 func v75MoveKeepStaged(tx *sql.Tx) error {
-	// The re-arming orders are the ones the keeper read (orders.KeptSpotRowsQuery)
-	// that are neither a refill nor a return: every live one, and the newest
-	// by id of the rest.
+	// The re-arming orders are the ones that Edge's keeper read that are neither
+	// a refill nor a return: every live one, and the newest by id of the rest.
 	rows, err := tx.Query(fmt.Sprintf(`SELECT pn.id, pn.core_node_name, c.keep_staged_node, COALESCE(c.updated_at, ''),
 			COALESCE(r.keep_staged_resumed_at, ''),
 			o.id, o.status, o.order_type, o.source_node, o.delivery_node, o.updated_at,

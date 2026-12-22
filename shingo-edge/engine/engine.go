@@ -236,8 +236,8 @@ type Engine struct {
 	// that, so every reader may share them. Guarded by coreNodesMu.
 	coreNodeKinds domain.CoreNodeKinds
 	// coreNodeNames is every name coreNodes is keyed by and each one's bare
-	// child name, derived with coreNodeKinds and as read-only: the set REQUEST
-	// checks a vacant position against (occupancyKnownNodesOnly). Guarded by
+	// child name, derived with coreNodeKinds and as read-only: the set START
+	// checks an empty position against (recordKnownNodesOnly). Guarded by
 	// coreNodesMu.
 	coreNodeNames   map[string]bool
 	payloadBinTypes []protocol.PayloadBinTypeInfo
@@ -339,13 +339,10 @@ type Engine struct {
 	// Recomputed on every keeper pass, so a restart loses nothing the next
 	// sweep does not say again.
 	keepStagedNotes sync.Map
-	// keptSpotLines is every line the keep-staged keeper has run for since
-	// start, by spot (keptSpotLine -> keptLine): a change of the spot's row in
-	// the bins copy runs it again (keepSpotsOnBinsChange). Its value is a
-	// person's REQUEST held for the spot's read (answerLocked, fireHeldLocked).
-	// Memory only; the first sweep runs every kept line, and a held REQUEST is
-	// lost at a restart.
-	keptSpotLines sync.Map
+	// leftSpots is each keep-staged spot no line keeps any more, and the
+	// process node of the line that kept it, until Core has cleared it
+	// (leaveSpots, clearLeftSpot).
+	leftSpots sync.Map
 	// lineStops is what the idle rule remembers of each line between passes
 	// (process id -> lineStop): its last part and whether it was stopped, so
 	// the first part after a stop ends an older Core's off there
@@ -364,14 +361,12 @@ type Engine struct {
 	// drops the note, and Core's answer still lands, its orders as projections.
 	unloaderAsks sync.Map
 
-	// primeResv serializes the count->decide->create sequence for the
-	// press-index partial-empty prime, so two concurrent requests on one cell
-	// cannot both read "nothing inbound" and both fire a bin at the same bare
-	// paired position. Keyed by the claim's CORE node name, not
-	// its process_node id: a shared core node carries many process_node rows
-	// for one physical cell, and the in-flight count that the lock protects is
-	// itself scoped by delivery node. map[coreNodeName]*sync.Mutex.
-	primeResv sync.Map
+	// cellLocks serializes what decides on a line's orders and then makes one
+	// (a REQUEST, a changeover's START, SEND BACK, Robot 3's follow-on), so two
+	// at once cannot both read "nothing on its way" and both order. Keyed by
+	// the claim's CORE node name, not its process_node id: a shared core node
+	// carries many process_node rows for one line. See cellLockFor.
+	cellLocks sync.Map
 
 	// loaderStore is the consumer-defined resolver for loaders, backed by the
 	// Core-owned aggregate (the synced core_loaders cache), refreshed on each
@@ -400,9 +395,6 @@ type Engine struct {
 	// per node the click doors and the worker share (release_act.go).
 	intents  intentQueue
 	relLocks nodeLocks
-	// keeper is the keep-staged passes a held cell lock turned away, and the
-	// keeper's worker's wake (keep_staged_keeper.go).
-	keeper keeperQueue
 	// points is where the act reads Core's release points; nil reads them
 	// from the Core client (releasePointSource).
 	points releasePointSource
@@ -491,6 +483,9 @@ func New(c Config) *Engine {
 	e.stationService.SetLoaderResolver(stationLoaderResolver{e})
 	e.stationService.SetKeepStagedResolver(e.KeepStagedNote)
 	e.stationService.SetUnloaderAskResolver(e.UnloaderAskNote)
+	// The card's SENT, WAITING FOR CORE: the reading CANCEL and a second REQUEST decide by.
+	e.stationService.SetCoreWaitResolver(cardCoreWait)
+	e.stationService.SetWorksLineResolver(worksTheCell)
 	// The RELEASE window: a waiting position while a changeover act naming it is out.
 	e.stationService.SetChangeoverActResolver(func(node string) bool { return e.actOutAt(node) })
 	// A served row names the carriers its part may ride, and an unloader tile
@@ -643,11 +638,6 @@ func (e *Engine) Start() {
 	e.startCatidMonitor()
 
 	e.startIntentWorker()
-
-	// The keep-staged keeper's worker: it runs, once the cell is free, a keeper
-	// pass a held cell lock turned away and no changeover start or cancel
-	// deciding the spot dropped (drainKeeperMarks).
-	e.startKeeperWorker()
 
 	// The live robot feed's sender: idle (no timer) until Core names the
 	// ephemeral topic and an operator station shows an order.
@@ -1159,10 +1149,10 @@ func (e *Engine) SetHeartbeatBodyFunc(fn func() *protocol.EdgeHeartbeat) {
 // HeartbeatBody is the heartbeat this Edge's heartbeater would send now, as
 // the heartbeater builds it; nil while none is wired (main.go wires it after
 // the heartbeater's boot burst, cmd/shingoedge setupKafkaSubscribers). The
-// debug page sends it as its edge.heartbeat: Core's ack goes
-// to this Edge whoever sent the heartbeat, and the Edge takes the ack's ask
-// kinds, feed confirmations and owned answers as the answer to its own
-// digests (OnCoreAck), so the heartbeat must quote them.
+// debug page sends it as its edge.heartbeat, its id told first (SentToCore):
+// Core's ack goes to this Edge, and the Edge takes the ack's ask kinds, feed
+// confirmations and owned answers as the answer to its own digests
+// (OnCoreAck), so the heartbeat must quote them.
 func (e *Engine) HeartbeatBody() *protocol.EdgeHeartbeat {
 	if fn := loaded(&e.heartbeatBodyFn); fn != nil {
 		return fn()

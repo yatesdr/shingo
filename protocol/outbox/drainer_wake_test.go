@@ -83,9 +83,9 @@ func TestDrainer_NotifyDrainsBeforeTick(t *testing.T) {
 	}
 }
 
-// TestDrainer_NotifyBurstCoalesces pins the bound on drains per burst. A drain
-// retries every pending row, so one drain per enqueue would burn the retry
-// budget far faster than the tick ever did.
+// TestDrainer_NotifyBurstCoalesces pins the bound on drains per burst. Each
+// drain offers a refused row again, so one drain per enqueue would burn its
+// retry budget far faster than the tick ever did.
 //
 // The work here is done by the wake channel's capacity of 1, not by the settle
 // window — measured, this burst yields a single drain even with wakeSettle at
@@ -155,9 +155,9 @@ func TestDrainer_WakeDoesNotAdvancePurgeCadence(t *testing.T) {
 }
 
 // TestDrainer_WakeDoesNotRetryFailedRows is the regression guard for the
-// doorbell's effect on the RETRY budget: drain() retries every pending row, so
-// an unmuted wake is a retry attempt for every message in the backlog, and an
-// outage would burn MaxRetries at the enqueue rate. The notifications are
+// doorbell's effect on the RETRY budget: every drain offers the refused row
+// again, so an unmuted wake spends one of its retries, and an outage would burn
+// MaxRetries at the enqueue rate, row after row. The notifications are
 // spaced past the settle so the wake channel's capacity of 1 does NOT coalesce
 // them, and the interval is an hour so no tick can be responsible.
 //

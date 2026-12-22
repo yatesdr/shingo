@@ -87,6 +87,9 @@ type stubEngine struct {
 	// heartbeat is what HeartbeatBody answers: the heartbeater's body as a
 	// test sets it, or (nil) one naming the station and quoting no digest.
 	heartbeat *protocol.EdgeHeartbeat
+	// sentToCore is each subject and id SentToCore was told, in order, with
+	// whether SendEnvelope had the envelope yet.
+	sentToCore []string
 
 	// ChangeoverGateStatus canned response — the gate-status endpoint is a
 	// pure read, so the stub just replays whatever the test set.
@@ -103,6 +106,12 @@ type stubEngine struct {
 	requestProduceSwapErr error
 	// requestNodeMaterialErr, when set, is returned by RequestNodeMaterial.
 	requestNodeMaterialErr error
+	// requestEmptyBinErr and cancelRequestErr, when set, are returned by
+	// RequestEmptyBin and CancelRequest.
+	requestEmptyBinErr error
+	cancelRequestErr   error
+	// pushBinErr, when set, is returned by PushBin.
+	pushBinErr error
 
 	// /status fields. The outbox counts deliberately go through the real db so
 	// a test can seed rows and exercise the actual queries; the Kafka ones are
@@ -122,6 +131,8 @@ type stubEngine struct {
 	gateCanComplete bool
 	gateBlockers    []domain.Blocker
 	gateErr         error
+	// switchStationErr is what SwitchOperatorStationToTarget answers.
+	switchStationErr error
 
 	lastReleaseStagedOrdersDisposition *engine.ReleaseDisposition
 	lastChangeoverReleaseDisposition   *engine.ReleaseDisposition
@@ -196,6 +207,12 @@ func (s *stubEngine) HeartbeatBody() *protocol.EdgeHeartbeat {
 	}
 	return &protocol.EdgeHeartbeat{Feeds: map[string]string{}, Owned: map[string]string{}}
 }
+
+// SentToCore stands in for the gate's record of an ask (engine.Engine.SentToCore).
+func (s *stubEngine) SentToCore(subject, id string) {
+	sent := s.lastSendEnvelope != nil && s.lastSendEnvelope.ID == id
+	s.sentToCore = append(s.sentToCore, fmt.Sprintf("%s %s sent=%v", subject, id, sent))
+}
 func (s *stubEngine) CoreNodeKinds() domain.CoreNodeKinds {
 	return domain.CoreNodeKindsOf(s.core, s.groups, s.plantWide)
 }
@@ -236,6 +253,7 @@ func (s *stubEngine) SendBack(int64) (*engine.SendBackResult, error) {
 	return &engine.SendBackResult{}, nil
 }
 func (s *stubEngine) CancelSendBack(int64) (int, error) { return 0, nil }
+func (s *stubEngine) CancelRequest(int64) (int, error)  { return 0, s.cancelRequestErr }
 
 func (s *stubEngine) ReleaseStagedOrders(_ int64, disp engine.ReleaseDisposition) error {
 	d := disp
@@ -254,7 +272,7 @@ func (s *stubEngine) RequestProduceSwap(int64, int64) (*engine.NodeOrderResult, 
 	return nil, s.requestProduceSwapErr
 }
 func (s *stubEngine) LoadBin(int64, string, *int64, []protocol.IngestManifestItem) error { return nil }
-func (s *stubEngine) PushBin(int64) error                                                { return nil }
+func (s *stubEngine) PushBin(int64) error                                                { return s.pushBinErr }
 func (s *stubEngine) ClearBin(_ int64, _ string, _ bool, layers *int) error {
 	s.lastClearBinLayers = layers
 	return nil
@@ -264,11 +282,13 @@ func (s *stubEngine) ClearLoaderHome(int64) (string, error) {
 	s.clearLoaderHomeCalls++
 	return engine.HomeClearTrade, s.clearLoaderHomeErr
 }
-func (s *stubEngine) FetchMarketBins(int64) ([]engine.MarketBinInfo, error)     { return nil, nil }
-func (s *stubEngine) PullFromMarket(int64, string) error                        { return nil }
-func (s *stubEngine) PushEmptyOut(int64) error                                  { return nil }
-func (s *stubEngine) RequestEmptyBin(int64, string) (*storeorders.Order, error) { return nil, nil }
-func (s *stubEngine) RequestFullBin(int64, string) (*storeorders.Order, error)  { return nil, nil }
+func (s *stubEngine) FetchMarketBins(int64) ([]engine.MarketBinInfo, error) { return nil, nil }
+func (s *stubEngine) PullFromMarket(int64, string) error                    { return nil }
+func (s *stubEngine) PushEmptyOut(int64) error                              { return nil }
+func (s *stubEngine) RequestEmptyBin(int64, string) (*storeorders.Order, error) {
+	return nil, s.requestEmptyBinErr
+}
+func (s *stubEngine) RequestFullBin(int64, string) (*storeorders.Order, error) { return nil, nil }
 
 // Quality containment: the stub answers the happy shape with no order
 // (nil, nil) and has no refusal path.
@@ -430,9 +450,11 @@ func (s *stubEngine) StyleCATIDPinSaved(int64) { s.pinSavedCalls++ }
 func (s *stubEngine) ChangeoverGateStatus(int64) (bool, []domain.Blocker, error) {
 	return s.gateCanComplete, s.gateBlockers, s.gateErr
 }
-func (s *stubEngine) SwitchNodeToTarget(int64, int64) error            { return nil }
-func (s *stubEngine) ReplanChangeoverNode(int64, int64) error          { return nil }
-func (s *stubEngine) SwitchOperatorStationToTarget(int64, int64) error { return nil }
+func (s *stubEngine) SwitchNodeToTarget(int64, int64) error   { return nil }
+func (s *stubEngine) ReplanChangeoverNode(int64, int64) error { return nil }
+func (s *stubEngine) SwitchOperatorStationToTarget(int64, int64) error {
+	return s.switchStationErr
+}
 
 func (s *stubEngine) AdminClearLinesideBucket(int64) error { return nil }
 

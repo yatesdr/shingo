@@ -195,6 +195,30 @@ func TestProjection_UnresolvableDeliveryNodeStillLandsTheRow(t *testing.T) {
 	}
 }
 
+// TestProjection_AKeptSpotsOrderIsItsLines: an order Core made for a keep-staged
+// spot names the line that keeps it, both the bin brought there and the one
+// taken home to a node that is no position here; and, once no line keeps the
+// spot, the line that kept it last, until Core has cleared it.
+func TestProjection_AKeptSpotsOrderIsItsLines(t *testing.T) {
+	t.Parallel()
+	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, nil)
+	eng.leftSpots.Store("LEFT-SPOT", nodeID)
+	for _, c := range []struct {
+		name, from, to string
+		lines          bool
+	}{
+		{"the bin brought", ksMarket, ksSpot, true},
+		{"the bin taken home", ksSpot, "SOME-LANE", true},
+		{"the bin a left spot still holds", "LEFT-SPOT", "SOME-LANE", true},
+		{"a move between two nodes no line keeps", ksMarket, "SOME-LANE", false},
+	} {
+		o := spotOrder(t, eng, "core-"+c.name, protocol.OrderProjection{SourceNode: c.from, DeliveryNode: c.to})
+		if got := o.ProcessNodeID != nil && *o.ProcessNodeID == nodeID; got != c.lines {
+			t.Errorf("%s, %s to %s: process node %v, want the line's: %v", c.name, c.from, c.to, o.ProcessNodeID, c.lines)
+		}
+	}
+}
+
 // TestProjection_RefusesAnOrderWithNoIdentity: a projection with no UUID cannot
 // be upserted (there is nothing to be idempotent on) and must not silently
 // create a row that no later projection can ever match.

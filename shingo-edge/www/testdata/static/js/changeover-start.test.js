@@ -158,7 +158,7 @@ async function drive(answers, yes, beat) {
     const PENDING = { ok: true, status: 202, body: { status: 'pending', pending: true,
         notice: 'Cancel sent — the changeover is cancelled once its robots in process are clear' } };
     const REFUSED = { ok: false, status: 400, body: { error: 'cannot cancel changeover — Core refused it (Core is ' +
-        'busy); nothing was changed, try again' } };
+        'busy); nothing was changed' } };
     const cancelDrive = async (answers, yes) => {
         const { m } = load();
         const posted = [];

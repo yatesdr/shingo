@@ -24,6 +24,7 @@ logging.stderr_subsystems = [edge_handler engine heartbeat orders plant_claims p
 messaging.dispatch_topic = shingo.dispatch
 messaging.ephemeral_topic = shingo.ephemeral
 messaging.kafka.brokers = <empty>
+messaging.kafka.session_timeout = 10s
 messaging.orders_topic = shingo.orders
 messaging.outbox_drain_interval = 5s
 messaging.signing_key = <unset>

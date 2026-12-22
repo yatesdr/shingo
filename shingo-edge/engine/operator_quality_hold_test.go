@@ -141,11 +141,11 @@ func TestSendBinToQualityHold_RefusesWithoutRouteOrBin(t *testing.T) {
 
 	nodeID := seedHoldNode(t, eng.db, "PLN-HOLD2")
 
-	// Nothing held in the bins table: refused with the not-current sentence
+	// Nothing held in the bins table: refused with the waiting-on-Core sentence
 	// (site 8 of the reads), and nothing is moved.
 	if _, err := eng.SendBinToQualityHold(nodeID, "s"); err == nil ||
-		err.Error() != "Core's picture of PLN-HOLD2 is not current — try again" {
-		t.Errorf("hold with no table: err = %v, want the not-current sentence", err)
+		err.Error() != "Core has not answered for PLN-HOLD2, nothing was done" {
+		t.Errorf("hold with no table: err = %v, want the waiting-on-Core sentence", err)
 	}
 
 	// No bin at the node: nothing to hold.
@@ -216,6 +216,8 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	if len(unholds) != 1 || unholds[0] != 42 {
 		t.Errorf("unhold calls = %v, want [42]", unholds)
 	}
+	// The bin reaches the FG drop: the next press is for another bin's stay.
+	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(order.ID, string(protocol.StatusConfirmed)), "the release confirmed")
 
 	// Stale screen: the bin is gone from the node — refused, not walked.
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{}, Bins: []protocol.ContainmentBin{}})
@@ -247,6 +249,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	if order2.DeliveryNode != "FG-1" {
 		t.Errorf("shared-group release went to %s, want FG-1 (the bin's payload picks the outbound)", order2.DeliveryNode)
 	}
+	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(order2.ID, string(protocol.StatusConfirmed)), "the second release confirmed")
 
 	// The other payload's bin releases to the OTHER producer's outbound.
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
@@ -263,8 +266,8 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	before := len(emptyOutMoves(t, eng, "CONT-1"))
 	eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
 	_, err = eng.ReleaseFromContainment("CONT-1", 99, "quality")
-	if err == nil || err.Error() != "Core's picture of CONT-1 is not current — try again" {
-		t.Errorf("not actable: err = %v, want the not-current sentence", err)
+	if err == nil || err.Error() != "Core has not answered for CONT-1, nothing was done" {
+		t.Errorf("not actable: err = %v, want the waiting-on-Core sentence", err)
 	}
 	if after := len(emptyOutMoves(t, eng, "CONT-1")); after != before {
 		t.Errorf("not actable: moves %d → %d, want none created", before, after)
@@ -289,12 +292,12 @@ func TestRecallContainedPayload_EachMoveNamesItsBinAndHold(t *testing.T) {
 	_, err = eng.db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: "FG-1", Code: "FG1",
 		Name: "FG outbound", Sequence: 1, Enabled: true})
 	testutil.MustNoErr(t, err, "fg node")
-	// Nothing held in the bins table: the claim's refusal is the not-current
+	// Nothing held in the bins table: the claim's refusal is the waiting-on-Core
 	// sentence, and nothing is recalled (site 10 of the reads).
 	created, refusals, err := eng.RecallContainedPayload("PART-HOLD", "quality-lead")
 	testutil.MustNoErr(t, err, "RecallContainedPayload, no table")
-	if created != 0 || len(refusals) != 1 || refusals[0] != "Core's picture of FG-1 is not current — try again" {
-		t.Fatalf("recall with no table = %d created, refusals %v, want none and the not-current sentence", created, refusals)
+	if created != 0 || len(refusals) != 1 || refusals[0] != "Core has not answered for FG-1, nothing was done" {
+		t.Fatalf("recall with no table = %d created, refusals %v, want none and the waiting-on-Core sentence", created, refusals)
 	}
 
 	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "FG-1", BinID: 43, PayloadCode: "PART-HOLD", Occupied: true})
@@ -310,6 +313,126 @@ func TestRecallContainedPayload_EachMoveNamesItsBinAndHold(t *testing.T) {
 	if len(moves) != 1 || moves[0].BinID != 43 || moves[0].QualityHoldBy != "quality-lead" || moves[0].DeliveryNode != "CONT-1" {
 		t.Errorf("recall moves = %+v, want one to CONT-1 naming bin 43 held by quality-lead", moves)
 	}
+}
+
+// TestQualityHold_EachMoveNamesTheBinOnTheFloorAtThePress: QUALITY HOLD walks
+// the bin on the line into containment, and VERIFY GOOD walks it back out.
+// Each move names the bin that stood at its node when the button was pressed,
+// so a move Core reads late lifts that bin or none, not another of its part
+// set down there since. QUALITY HOLD at a curtained line is a complex order,
+// and its pickup names the bin.
+func TestQualityHold_EachMoveNamesTheBinOnTheFloorAtThePress(t *testing.T) {
+	t.Parallel()
+	eng := newCoverageEngine(t)
+	stub := &holdStubCore{}
+	srv := stub.server()
+	t.Cleanup(srv.Close)
+	bridgeCore(t, eng, srv.URL)
+	lineID := seedHoldNode(t, eng.db, "PLN-NAMES")
+	line, err := eng.db.GetProcessNode(lineID)
+	testutil.MustNoErr(t, err, "read the line's node")
+	contID, err := eng.db.CreateProcessNode(processes.NodeInput{ProcessID: line.ProcessID, CoreNodeName: "CONT-1",
+		Code: "CN1", Name: "Containment", Sequence: 2, Enabled: true})
+	testutil.MustNoErr(t, err, "create the containment node")
+	_, err = eng.db.EnsureProcessNodeRuntime(contID)
+	testutil.MustNoErr(t, err, "ensure runtime")
+
+	for _, press := range []struct {
+		name, node string
+		press      func(t *testing.T) error
+	}{
+		{"QUALITY HOLD", "PLN-NAMES", func(t *testing.T) error {
+			holdActableBins(t, eng, protocol.NodeBinsRow{Node: "PLN-NAMES", BinID: 42, PayloadCode: "PART-HOLD", Occupied: true})
+			_, err := eng.SendBinToQualityHold(lineID, "quality")
+			return err
+		}},
+		{"VERIFY GOOD", "CONT-1", func(t *testing.T) error {
+			holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
+				Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
+			_, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
+			return err
+		}},
+	} {
+		t.Run(press.name, func(t *testing.T) {
+			testutil.MustNoErr(t, press.press(t), press.name)
+			moves := emptyOutMoves(t, eng, press.node)
+			if len(moves) != 1 {
+				t.Fatalf("%s sent %d moves from %s, want 1", press.name, len(moves), press.node)
+			}
+			if m := moves[0]; m.BinID != 42 {
+				t.Errorf("%s's move %s to %s names bin %d (0 is none), want 42, the bin on the floor when it was pressed",
+					press.name, m.SourceNode, m.DeliveryNode, m.BinID)
+			}
+		})
+	}
+	t.Run("QUALITY HOLD at a curtained line", func(t *testing.T) {
+		moves, err := eng.db.ListActiveOrdersByProcessNodeAndType(lineID, protocol.OrderTypeMove)
+		testutil.MustNoErr(t, err, "the plain hold's move")
+		for _, m := range moves {
+			testutil.MustNoErr(t, eng.db.UpdateOrderStatus(m.ID, string(protocol.StatusConfirmed)), "the plain hold ended")
+		}
+		testutil.MustNoErr(t, eng.db.SetProcessNodeCurtain(lineID, true, "SYN-PLC", "SYN-CURTAIN", boolPtr(true)), "the curtain")
+		_, err = eng.SendBinToQualityHold(lineID, "quality")
+		testutil.MustNoErr(t, err, "QUALITY HOLD")
+		sent := findOutboxByType(t, eng.db, protocol.TypeComplexOrderRequest)
+		if len(sent) != 1 {
+			t.Fatalf("%d complex orders sent, want the hold's one", len(sent))
+		}
+		var env protocol.Envelope
+		testutil.MustNoErr(t, json.Unmarshal(sent[0].Payload, &env), "the envelope")
+		var req protocol.ComplexOrderRequest
+		testutil.MustNoErr(t, env.DecodePayload(&req), "the hold's request")
+		lifts := 0
+		for _, s := range req.Steps {
+			if s.Action != protocol.ActionPickup {
+				continue
+			}
+			lifts++
+			if s.BinID != 42 {
+				t.Errorf("the hold's pickup at %s names bin %d (0 is none), want 42", s.Node, s.BinID)
+			}
+		}
+		if lifts != 1 {
+			t.Errorf("the hold lifts %d times, want once: %+v", lifts, req.Steps)
+		}
+	})
+}
+
+// TestReleaseFromContainment_ASecondTapSendsNoSecondRobot: VERIFY GOOD tapped
+// again while its move is live is refused, as QUALITY HOLD's second tap is, and
+// clears no hold; once the move has ended the button works again.
+func TestReleaseFromContainment_ASecondTapSendsNoSecondRobot(t *testing.T) {
+	t.Parallel()
+	eng := newCoverageEngine(t)
+	stub := &holdStubCore{}
+	srv := stub.server()
+	t.Cleanup(srv.Close)
+	bridgeCore(t, eng, srv.URL)
+	line, err := eng.db.GetProcessNode(seedHoldNode(t, eng.db, "PLN-TAP"))
+	testutil.MustNoErr(t, err, "read the line's node")
+	contID, err := eng.db.CreateProcessNode(processes.NodeInput{ProcessID: line.ProcessID, CoreNodeName: "CONT-1",
+		Code: "CN1", Name: "Containment", Sequence: 2, Enabled: true})
+	testutil.MustNoErr(t, err, "create the containment node")
+	_, err = eng.db.EnsureProcessNodeRuntime(contID)
+	testutil.MustNoErr(t, err, "ensure runtime")
+	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
+		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
+
+	first, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
+	testutil.MustNoErr(t, err, "VERIFY GOOD")
+	if _, err := eng.ReleaseFromContainment("CONT-1", 42, "quality"); err == nil || !strings.Contains(err.Error(), "already in flight") {
+		t.Errorf("the second tap: err = %v, want the already-in-flight refusal", err)
+	}
+	if moves := emptyOutMoves(t, eng, "CONT-1"); len(moves) != 1 {
+		t.Errorf("two taps sent %d moves from CONT-1, want 1", len(moves))
+	}
+	if _, unholds := stub.holdCalls(); len(unholds) != 1 {
+		t.Errorf("two taps cleared the hold %d times, want once", len(unholds))
+	}
+
+	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(first.ID, string(protocol.StatusCancelled)), "the move ended")
+	_, err = eng.ReleaseFromContainment("CONT-1", 42, "quality")
+	testutil.MustNoErr(t, err, "VERIFY GOOD once the first move has ended")
 }
 
 // TestQualityHold_TheMovesAreTheLiveNodes: the containment release and the

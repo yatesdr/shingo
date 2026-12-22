@@ -1363,6 +1363,12 @@ func (db *DB) CarrierComingTo(node string, asker *orders.Order) (bool, error) {
 	return orders.CarrierComingTo(db.DB, node, asker)
 }
 
+// ListLiveOrdersNaming is the live orders that lift from node, go to it or work
+// there on the way. See orders.ListLiveNaming.
+func (db *DB) ListLiveOrdersNaming(node string) ([]*orders.Order, error) {
+	return orders.ListLiveNaming(db.DB, node)
+}
+
 // OrderStationUnaware reports orders.station_unaware for one order: whether its
 // station has no row for it, so a notice about it goes nowhere. One read, for
 // the notice paths that do not already hold the order.
@@ -1817,12 +1823,19 @@ func demoteHoldsTx(tx *sql.Tx, orderID int64, releaseLanes bool) error {
 	return nil
 }
 
-// CountInFlightOrdersByDeliveryNodeExcluding counts the orders delivering to a
-// node that hold a claimed bin — status-blind, see orders.InFlightForDropoffSQL —
-// excluding a specific order ID (the caller's own row, so an order re-checking
-// after it has claimed does not count itself).
+// CountInFlightOrdersByDeliveryNodeExcluding counts the orders holding a claimed
+// bin that will set one down on a node, at their last drop or on the way there
+// (orders.CountInFlightByDeliveryNodeExcluding), excluding a specific order ID
+// (the caller's own row, so an order re-checking after it has claimed does not
+// count itself).
 func (db *DB) CountInFlightOrdersByDeliveryNodeExcluding(deliveryNode string, excludeID int64) (int, error) {
 	return orders.CountInFlightByDeliveryNodeExcluding(db.DB, deliveryNode, excludeID)
+}
+
+// ListSettingDownAt lists the orders that hold a bin and will still set it down
+// at node, on the way or at the end. See orders.ListSettingDownAt.
+func (db *DB) ListSettingDownAt(node string) ([]orders.DropoffInbound, error) {
+	return orders.ListSettingDownAt(db.DB, node)
 }
 
 // CountLiveOrdersByOrigin counts a demand episode's own non-terminal orders —

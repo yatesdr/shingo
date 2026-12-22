@@ -316,6 +316,16 @@ func TestPinEdgeConfig_Messaging(t *testing.T) {
 			saved:   map[string]any{"messaging.kafka.brokers": []any{}},
 			backups: oneBackup, reconn: 1,
 		},
+		{
+			// No page field sets the session timeout: a save writes back the
+			// value the config loaded with.
+			name:   "the_session_timeout_is_kept",
+			seed:   func(c *config.Config) { c.Messaging.Kafka.SessionTimeout = 15 * time.Second },
+			body:   map[string]any{"messaging": map[string]any{"brokers": []string{"broker1:9092"}}},
+			status: 200, resp: okSaved([]any{"Messaging"}, nil), wrote: true,
+			saved:   map[string]any{"messaging.kafka.brokers": []any{"broker1:9092"}, "messaging.kafka.session_timeout": "15s"},
+			backups: oneBackup, reconn: 1,
+		},
 	})
 	// A failed reconnect after the write is reported in `failed`; the file
 	// stays. The spy has to be armed before the request, so this one is not

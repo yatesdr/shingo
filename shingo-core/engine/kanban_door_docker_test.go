@@ -292,7 +292,7 @@ func TestKanbanDoor_APersonsNamedDropStaysNamed(t *testing.T) {
 		r := newKanbanCostRig(t, 2, 2, 2)
 		_, err := r.db.Exec(`DELETE FROM bins WHERE label = 'KC-K-S-1'`)
 		testutil.MustNoErr(t, err, "K short of small")
-		r.eng.KanbanKeeper().Tick()
+		r.eng.KanbanKeeper().Tick(t.Context())
 		res, err := move(r, "KC-W2-EMPTY", r.k.Name)
 		testutil.MustNoErr(t, err, "a person's move")
 		got, err := r.db.GetOrder(res.OrderID)
@@ -414,7 +414,7 @@ func TestKanbanDoor_AgreesWithTheKeepersCounts(t *testing.T) {
 	t.Parallel()
 	r := newKanbanCostRig(t, 1, 2, 2)
 	m := r.eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	// One push aimed into Z45: a coming of the source's.
 	kids, err := r.db.ListChildNodes(r.z45.ID)
 	testutil.MustNoErr(t, err, "Z45's children")
@@ -433,7 +433,7 @@ func TestKanbanDoor_AgreesWithTheKeepersCounts(t *testing.T) {
 	if door == nil || !door.Loop {
 		t.Fatalf("the door = %+v for a window of the unloader whose outbound is K", door)
 	}
-	counts, err := r.db.ReadKanbanCounts([]int64{r.z45.ID})
+	counts, err := r.db.ReadKanbanCounts(t.Context(), []int64{r.z45.ID})
 	testutil.MustNoErr(t, err, "the counts")
 	picture, err := r.db.ListKanbanPicture([]int64{r.z45.ID})
 	testutil.MustNoErr(t, err, "the picture")

@@ -454,10 +454,13 @@ func errClass(err error) string {
 	var held *release.HeldError
 	if errors.As(err, &held) {
 		return "hold:" + map[string]string{release.G1: "wait", release.G2: "lane-wait", release.G3: "core", release.G6: "curtain",
-			release.G7: "lift"}[held.Gate]
+			release.G7: "lift", release.G10: "cancelling"}[held.Gate]
 	}
 	if errors.Is(err, release.ErrPullsNoParts) {
 		return "refuse:pulls-no-parts"
+	}
+	if errors.Is(err, release.ErrChangeoverCancelling) {
+		return "refuse:cancelling"
 	}
 	msg := err.Error()
 	switch {

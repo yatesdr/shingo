@@ -40,8 +40,10 @@ const partCreateWait = protocol.AskTTL + askForgetSlack
 // whole life and its slack (partCreateWait): Core never took the ask, or took
 // it and its answer is lost. So it does not say nothing was done: Core may
 // have made the part. A resend of a part Core did make is answered as a
-// repeat and lands it, so the form can be sent again either way.
-var ErrPartCreateNoAnswer = errors.New("Core did not answer. Send it again.")
+// repeat and lands it, so the sentence says the form is safe to send, and
+// does not tell anyone to send it.
+var ErrPartCreateNoAnswer = errors.New("Core did not answer, so the part may not have been made. " +
+	"A part Core did make is not made twice if the form is sent.")
 
 // PartCreateInvalid is a new part the Edge refused before anything was sent:
 // the sentence says what the form must change. Nothing was asked of Core.

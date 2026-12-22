@@ -90,6 +90,10 @@ onSSE('disconnected', () => showLostConnectionBanner('core', sseStatus().lastFra
 onSSE('connected', clearLostConnectionBanner);
 ```
 
+The operator station gives the banner its own words, `Station restarting`, and
+greys every button that sends (`data-sends`), once its stream is down and the
+Edge has not answered the view since (`operator.js` `linkChanged`).
+
 The bus says disconnected again on every reconnect attempt that fails, and
 each redraws the words, so the banner arms no timer. A last frame 12 hours or
 more ago shows its date too.

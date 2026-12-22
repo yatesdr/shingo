@@ -18,8 +18,7 @@ import (
 // retrieve honours. activePullByCoreNode says which side of a Sequential A/B
 // pair pulls now (resolveSequentialActivePull); an empty map takes its
 // tie-break. The diffs arrive after PlanPressPositions. places is rule 6's
-// reading of both styles (changeoverPlaces), from the styles' claims, since a
-// diff's claims may have lost their spot to the leg (legDiffs); tooling is the
+// reading of both styles (changeoverPlaces); tooling is the
 // tool change's facts, read at each position (toolingChangeover.at).
 func BuildChangeoverPlan(diffs []ChangeoverNodeDiff, nodes []processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool, tooling toolingChangeover, places changeoverPlaces) changeover.Plan {
 	plan, _ := BuildChangeoverPlanReporting(diffs, nodes, fallbackAutoConfirm, activePullByCoreNode, tooling, places)
@@ -217,8 +216,6 @@ func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff 
 	if diff.FromClaim.SwapMode == protocol.SwapModeSequential {
 		inactive, _ = resolveSequentialActivePull(diff.FromClaim, activePullByCoreNode)
 	}
-	// A keep-staged to-claim needs nothing of its own here: its builders fetch
-	// the incoming carrier from its spot (refillPickup), whatever the mode.
 	planned, err := buildChangeoverSwap(diff.FromClaim, diff.ToClaim, inactive, places)
 	if err != nil {
 		var c *cannotPlanError
@@ -248,8 +245,8 @@ func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff 
 // planClearingAction plans a position its tool change clears and refills
 // (toolingAt.clears) by the tool change's trip, built once. A part the cell
 // carries over makes its round trip (setCarryoverRoundTrip); any other position
-// gets toolChangeTrip, fetching the incoming claim as its leg was decided
-// (toolingAt.incoming) and lifting at START: with no Ready press in front of
+// gets toolChangeTrip, fetching for the incoming claim standing there, whose
+// kept spot it names (toolingAt.incoming), and lifting at START: with no Ready press in front of
 // the lift, a live light curtain holds it (CurtainWaits, S7) and the departing
 // count is locked when the leg is made (ClearsAtStart, lockClearingCount). A
 // produce Sequential pair's parked side lifts its on-deck empty (onDeckEmpty).

@@ -319,9 +319,10 @@ const (
 //     Sequential: such a claim leaving into every entering
 //     type, the entering style staged or not (leave); and entering from every
 //     leaving type that marks its positions, both staged (enter).
-//   - seat: every position's carrier departed (empty). Read by the seat rules
-//     (ApplyNodeState): every leaving type into every entering type, the same
-//     positions and apart (a swap and a drop), both staged.
+//   - seat: every position's carrier departed (empty). The plan is the one for a
+//     full line (Core leaves out what the floor has done): every leaving type
+//     into every entering type, the same positions and apart (a swap and a
+//     drop), both staged.
 //   - marks: the leaving style marks every position it may for a tool change.
 //     Read by the tool change (planClearingAction): every leaving type
 //     into every entering type, the same positions, both staged.
@@ -516,10 +517,10 @@ func (r rulesRow) rowSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeC
 	testutil.MustNoErr(t, err, r.key()+": the row's bins record")
 	state := eng.nodeStateAt(1)
 	for _, row := range line {
-		answer, why := coreRecordAt(held, row.Node)
-		if why != "" || (answer == binThere) != row.Occupied || state(row.Node).answer() != answer {
-			t.Fatalf("%s: %s reads %v (%q), %v by the one answer; the row seats a bin there: %v",
-				r.key(), row.Node, answer, why, state(row.Node).answer(), row.Occupied)
+		answer := coreRecordAt(held, row.Node)
+		if answer == binUnanswered || (answer == binThere) != row.Occupied || state(row.Node).Empty != (answer == binNone) {
+			t.Fatalf("%s: %s reads %v, empty %v at START; the row seats a bin there: %v",
+				r.key(), row.Node, answer, state(row.Node).Empty, row.Occupied)
 		}
 	}
 	seated := map[string]bool{}
@@ -1208,7 +1209,8 @@ func rulesHeldAtOnce(plan changeover.Plan, err error, leave, enter []domain.Node
 				switch st.Action {
 				case protocol.ActionPickup:
 					onDeck = true
-					lifted[st.Node] = true
+					// Core lifts the spare standing on the spot the fetch names.
+					lifted[st.Node], lifted[st.SpareNode] = true, true
 				case protocol.ActionDropoff:
 					onDeck = false
 				case protocol.ActionWait:
@@ -1958,7 +1960,7 @@ func TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused(t *testing.T)
 		{"bare and handled by no action", nil, []processes.NodeClaim{n2}, nil, "N2", "left bare"},
 	} {
 		places := placesFor(c.from, c.to, domain.CoreNodeKinds{})
-		// N2 is bare by the one answer (binOnNode); N1 is unsure, so a bin.
+		// N2 is bare by Core's record; N1 is unsure, so a bin.
 		bare := func(n string) NodeState { return NodeState{Empty: n == "N2"} }
 		plan := BuildChangeoverPlan(c.diffs, nodes, false, nil, toolingChangeover{}, places.withLine(c.from, c.to, bare))
 		refused := false
@@ -2025,9 +2027,8 @@ type rulesNormalRow struct {
 //     with no staging: where the new bin waits reads the source when no
 //     staging answers, and Core's node list says whether it is one spot, a
 //     group (a place to wait) or a lane (none);
-//   - kept:spot, every type, and kept:staging where it is staged: the spare
-//     standing on the spot, which REQUEST takes (requestClaim); with none
-//     standing it plans the claim without its spot, the row with no axis;
+//   - kept:spot, every type, and kept:staging where it is staged: a spare
+//     standing on the spot, which changes nothing REQUEST sends;
 //   - refill:flip and refill:robot3, the Index Swap: who brings the refill;
 //   - equal-stagings:own, a staged 1-Robot Swap whose two stagings are one node;
 //   - destination:blank, every type staged, and partner:blank, the Index Swap:

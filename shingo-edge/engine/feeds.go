@@ -66,10 +66,14 @@ type feedBook struct {
 	owned        map[string]*ownedHeld
 	ownedSeq     uint64
 	ownedFloorAt time.Time
-	// lastAck is the local (monotonic) time of the last ack; lastServerTS is
-	// Core's stamp on it.
+	// lastAck is the local (monotonic) time of the last ack taken; lastServerTS
+	// is Core's stamp on it. In production only an ack TakeCoreAnswer took
+	// reaches OnCoreAck, so it is this process's.
 	lastAck      time.Time
 	lastServerTS time.Time
+	// ours is the heartbeats and registers this process sent Core, which
+	// TakeCoreAnswer matches Core's answers against (answer_gate.go).
+	ours coreAsks
 	// linkLogged is the Core link as the station log last said it: 0 nothing
 	// said this run, 1 heard, -1 not heard (linkChangeLocked).
 	linkLogged int8
@@ -90,6 +94,8 @@ type feedBook struct {
 	// stale is, per aged feed (feedRow.aged), whether the copy was past
 	// FeedAsOfAfter when last looked at (crossingsLocked).
 	stale map[string]bool
+	// sign is the bins sign as the boards were last told it (lookAtSign).
+	sign signSaid
 	// ackObserver is told after every ack (SetCoreAckObserver); nil for none.
 	ackObserver func()
 }
@@ -537,15 +543,13 @@ func (e *Engine) CoreSpeaksFeeds() bool {
 	return e.feeds.coreSpeaksFeeds
 }
 
-// OnCoreAck takes Core's answer to a heartbeat: whether Core speaks feeds,
-// for each feed whose digest equals the one held, the confirmation (the bins
-// copy's counted on each seat repair difference: confirmSeatWatches, and the
-// wake of a REQUEST held for a kept spot's read: keepHeldAtAck; a bins digest
-// other than the held one is owed to the next snapshot: ackSeatWatches), Core's
-// answer for each family this Edge owns (answerOwned: its plant claims, its
-// bins watch list, its cell catalog), the ask kinds, the ephemeral topic Core
-// names and the station's name; then it tells the ack observer
-// (SetCoreAckObserver).
+// OnCoreAck takes Core's answer to a heartbeat: whether Core speaks feeds and
+// the ask kinds it answers, before anyone is woken; for each feed whose digest
+// equals the one held, the confirmation (the bins copy's counted on each seat
+// repair difference: confirmSeatWatches; a bins digest other than the held one
+// is owed to the next snapshot: ackSeatWatches); the bins sign (lookAtSign); Core's
+// answer for each family this Edge owns (answerOwned); the ephemeral topic Core
+// names and the station's name; then the ack observer (SetCoreAckObserver).
 func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	if ack == nil {
 		return
@@ -580,6 +584,9 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	board, containment := e.feeds.crossingsLocked(now)
 	observer := e.feeds.ackObserver
 	e.feeds.mu.Unlock()
+	// Before anything below wakes a waiter: whoever is woken may ask Core.
+	// PIN: TestOnCoreAck_TheAskKindsAreSetBeforeAnyoneIsWoken
+	e.setAskKinds(ack.Asks)
 	e.logLink(link)
 	e.announceCrossings(board, containment)
 	for _, row := range persist {
@@ -589,12 +596,11 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	}
 	if binsConfirmed {
 		e.confirmSeatWatches()
-		e.keepHeldAtAck()
 	} else if binsMovedOn {
 		e.ackSeatWatches()
 	}
+	e.lookAtSign()
 	e.answerOwned(ack)
-	e.setAskKinds(ack.Asks)
 	// Core's verified ephemeral topic, or none (an older Core, or one that
 	// could not verify it), which closes the live robot feed (robot_watch.go).
 	e.OfferEphemeralTopic(ack.EphemeralTopic)
@@ -647,7 +653,8 @@ const (
 //   - a snapshot is held;
 //   - it answers the list this Edge watches now (its list digest is ours);
 //   - the last heartbeat ack confirmed this copy's digest, or arrived before
-//     the copy did (the copy is newer than anything Core said about it);
+//     the copy did (the copy is newer than anything Core said about it, as
+//     Core's records reach this Edge in the order sent: one partition);
 //   - that ack is younger than ActableAckWithin.
 //
 // One positive test, so a Core restart (the ack stops confirming), an Edge
@@ -655,6 +662,7 @@ const (
 // actable, and no absence reads as an answer. confirmed is the copy's last
 // confirmation and lastAck the last ack's time, both on the feed book's clock:
 // the copy was confirmed by the last ack exactly when the two are equal.
+// PIN: TestPublish_EveryRecordTakesOnePartition (shingo-core messaging)
 func Actable(held bool, copyList, ownList string, received, confirmed, lastAck, now time.Time) (ok bool, why string) {
 	switch {
 	case !held:

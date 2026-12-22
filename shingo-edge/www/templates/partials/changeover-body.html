@@ -27,7 +27,7 @@
             </select>
         </div>
         <button class="btn" data-action="previewProcessChangeover">Preview</button>
-        <button class="btn btn-primary" data-action="startProcessChangeover">Start Changeover</button>
+        <button class="btn btn-primary" data-action="startProcessChangeover"{{if not .CoreHeard}} disabled title="Core has not answered"{{end}}>Start Changeover</button>
     </div>
     {{end}}
 </div>

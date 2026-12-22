@@ -60,9 +60,8 @@ func TestEveryChangeoverRefillFetchesAnEmpty(t *testing.T) {
 	modes := changeoverSwapModes()
 
 	// keep_staged is not a dimension here: a keep-staged to-claim's changeover
-	// fetches nothing from the inbound source (its spare is already staged), and
-	// its refills are plain retrieve-empty orders, not steps in these legs
-	// (TestKeepStagedSwap_LiftsTheSpareOnceAfterTheWait).
+	// fetches as any other, naming the spot as well
+	// (TestKeepStagedNode_OnlyTheFetchNamesTheSpot).
 	for _, mode := range modes {
 		for _, situation := range []ChangeoverSituation{SituationSwap, SituationEvacuate} {
 			t.Run(string(mode)+"/"+string(situation), func(t *testing.T) {
@@ -240,7 +239,7 @@ func TestNoChangeoverLegBringsItsCartToInboundStaging(t *testing.T) {
 					diff.FromClaim = nil
 				}
 				plan := BuildChangeoverPlan([]ChangeoverNodeDiff{diff}, []processes.Node{{ID: 1, Name: "N1", CoreNodeName: "N1"}},
-					false, nil, planToolingChangeover([]processes.NodeClaim{from}, []processes.NodeClaim{to}), changeoverPlaces{})
+					false, nil, planToolingChangeover([]processes.NodeClaim{from}, []processes.NodeClaim{to}, nil), changeoverPlaces{})
 				for _, a := range plan.Actions {
 					if a.Err != nil {
 						t.Fatalf("%s/%s/%s: planning failed, so the mode was never exercised: %v", mode, role, situation, a.Err)

@@ -79,3 +79,49 @@ func TestKafkaGroupID_IsDerivedAndNeverSaved(t *testing.T) {
 		t.Errorf("a save wrote group_id:\n%s", data)
 	}
 }
+
+// TestLoad_TheSessionTimeoutIsInTheBrokersBand: messaging.kafka.session_timeout
+// is the group reader's; absent, it is DefaultSessionTimeout, and 0 loads (the
+// reader takes the default, messaging TestReaders_TakeTheSharedSettings), so a
+// config saved from a zero one still boots; any other value a broker at its
+// defaults refuses fails the load with the key named, at each edge of the
+// band; and a save writes back the value loaded.
+func TestLoad_TheSessionTimeoutIsInTheBrokersBand(t *testing.T) {
+	t.Parallel()
+	load := func(t *testing.T, body string) (*Config, string, error) {
+		path := filepath.Join(t.TempDir(), "shingoedge.yaml")
+		testutil.MustNoErr(t, os.WriteFile(path, []byte(body), 0o600), "write")
+		cfg, err := Load(path)
+		return cfg, path, err
+	}
+	cfg, _, err := load(t, "messaging:\n  kafka:\n    brokers: [kafka:9092]\n")
+	testutil.MustNoErr(t, err, "load with no session_timeout")
+	if got := cfg.Messaging.Kafka.SessionTimeout; got != DefaultSessionTimeout {
+		t.Errorf("absent session_timeout loads as %v, want DefaultSessionTimeout (%v)", got, DefaultSessionTimeout)
+	}
+	for _, tc := range []struct {
+		value string
+		ok    bool
+	}{
+		{"-1s", false}, {"0s", true}, {"1ms", false}, {"5999ms", false}, {"6s", true}, {"10s", true},
+		{"15s", true}, {"30m", true}, {"30m1ms", false}, {"720h", false},
+	} {
+		cfg, path, err := load(t, "messaging:\n  kafka:\n    session_timeout: "+tc.value+"\n")
+		if !tc.ok {
+			if err == nil || !strings.Contains(err.Error(), "messaging.kafka.session_timeout") {
+				t.Errorf("session_timeout %s: Load = %v, want a refusal naming messaging.kafka.session_timeout", tc.value, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("session_timeout %s: Load refused it: %v", tc.value, err)
+			continue
+		}
+		testutil.MustNoErr(t, cfg.Save(path), "save")
+		again, err := Load(path)
+		testutil.MustNoErr(t, err, "load the saved file")
+		if again.Messaging.Kafka.SessionTimeout != cfg.Messaging.Kafka.SessionTimeout {
+			t.Errorf("session_timeout %s: saved and loaded again as %v", tc.value, again.Messaging.Kafka.SessionTimeout)
+		}
+	}
+}

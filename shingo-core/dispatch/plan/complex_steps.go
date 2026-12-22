@@ -169,7 +169,8 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 				cart = BinAtNode(p.db, nodeName)
 			}
 			resolved = append(resolved, Step{Action: step.Action, Node: nodeName, Group: group, Empty: step.Empty,
-				PayloadCode: step.PayloadCode, BinID: step.BinID, ExclusiveSlot: step.ExclusiveSlot})
+				PayloadCode: step.PayloadCode, BinID: step.BinID, SpareNode: step.SpareNode,
+				ExclusiveSlot: step.ExclusiveSlot})
 		case protocol.ActionWait:
 			// Wait may include a node (drive-to-and-hold), resolved if present;
 			// otherwise a bare wait (a split point only). The author's kind is
@@ -187,7 +188,7 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 				}
 				resolved = append(resolved, w)
 			} else {
-				resolved = append(resolved, Step{Action: protocol.ActionWait, WaitKind: step.WaitKind})
+				resolved = append(resolved, Step{Action: protocol.ActionWait, WaitKind: step.WaitKind, Purpose: step.Purpose})
 			}
 		default:
 			return nil, fmt.Errorf("step %d: unknown step action: %s", i, step.Action)
@@ -263,7 +264,7 @@ func (p *Planner) resolvesGroup(node *nodes.Node) bool {
 // fence to narrow on), on the one read of its node either way.
 func (p *Planner) waitStep(steps []protocol.ComplexOrderStep, i int, payloadCode string, leg Need) (w Step, atPickup bool, err error) {
 	step := steps[i]
-	w = Step{Action: protocol.ActionWait, WaitKind: step.WaitKind}
+	w = Step{Action: protocol.ActionWait, WaitKind: step.WaitKind, Purpose: step.Purpose}
 	if i+1 >= len(steps) || !waitHeldAtPickup(wireStep(step), wireStep(steps[i+1])) {
 		w.Node, w.Group, err = p.StepNode(step, payloadCode, leg, nil)
 		return w, false, err
@@ -463,13 +464,18 @@ func (p *Planner) reResolveGroupStep(w *walkNodes, steps, newSteps []Step, i int
 	return Step{Action: step.Action, Node: newName, Group: group, Empty: step.Empty,
 		PayloadCode:   step.PayloadCode,
 		BinID:         step.BinID,
+		SpareNode:     step.SpareNode,
 		ExclusiveSlot: step.ExclusiveSlot,
 		WaitKind:      step.WaitKind,
+		Purpose:       step.Purpose,
+		KeepWait:      step.KeepWait,
 		WaitLane:      step.WaitLane,
 		WaitGroup:     step.WaitGroup,
 		Vacate:        vacate,
 		Anchor:        step.Anchor,
-		Credit:        credit}, drop, nil
+		Credit:        credit,
+		Sent:          step.Sent,
+		From:          step.From}, drop, nil
 }
 
 // tradeAt is the group pick's first rung for set-down i of need.Order's plan

@@ -471,11 +471,12 @@ func (op *simOperator) reconcile() {
 // hand, a restart mid-swap) is acted on within a reconcile tick, and run()'s
 // give-up is not permanent. It reads bins before it schedules, since a node
 // with nothing to do costs eight retries per tick. The read is the board's
-// (LocalNodeBins), as a person reads it; nothing held, nothing swept.
+// (LocalNodeBins, Reading), as a person reads the sign: nothing swept while
+// the bins are not known or the doors wait on Core.
 // PIN: TestStageTwoPin_G17_TheSimClearsAtStageTwo
 func (op *simOperator) sweepManualSwapNodes() {
 	held := op.e.LocalNodeBins()
-	if !held.Held {
+	if known, waiting := held.Reading(); !known || waiting {
 		return
 	}
 	nodes, err := op.e.db.ListProcessNodes()

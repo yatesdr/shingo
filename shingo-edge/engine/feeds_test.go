@@ -324,6 +324,72 @@ func TestOnCoreAck_HoldsTheStationName(t *testing.T) {
 	}
 }
 
+// TestTakeCoreAnswer_OnlyThisProcesssRecentAsksInOrder walks one Edge's
+// heartbeats and registers through the gate, on its feed clock. An answer is
+// taken when it names an ask this process sent, of the subject it answers,
+// still kept; for an ack, sent within ActableAckWithin; and no answer of its
+// kind to a later ask was taken. Every other is counted.
+func TestTakeCoreAnswer_OnlyThisProcesssRecentAsksInOrder(t *testing.T) {
+	t.Parallel()
+	e := testEngine(t, testEngineDB(t))
+	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	e.feeds.now = func() time.Time { return at }
+	const ack, registered = protocol.SubjectEdgeHeartbeatAck, protocol.SubjectEdgeRegistered
+	e.SentToCore(protocol.SubjectEdgeRegister, "reg-boot")
+	e.SentToCore(protocol.SubjectEdgeHeartbeat, "hb-boot")
+	e.SentToCore(protocol.SubjectNodeListRequest, "ask-not-kept")
+	at = at.Add(60 * time.Second)
+	e.SentToCore(protocol.SubjectEdgeHeartbeat, "hb-1")
+	at = at.Add(2 * time.Second)
+
+	steps := []struct {
+		say           string
+		answer, corID string
+		at            time.Duration // the clock moved before this answer
+		want          bool
+	}{
+		{"an empty CorID (no Core on main sends one)", ack, "", 0, false},
+		{"an ack the last process's heartbeat drew", ack, "hb-last-process", 0, false},
+		{"a registered reply the last process's register drew", registered, "reg-last-process", 0, false},
+		{"an ack naming a register", ack, "reg-boot", 0, false},
+		{"a registered reply naming a heartbeat", registered, "hb-boot", 0, false},
+		{"an answer to a subject the gate does not keep", ack, "ask-not-kept", 0, false},
+		{"the boot's registered reply", registered, "reg-boot", 0, true},
+		{"the boot heartbeat's ack, 62 s after it went", ack, "hb-boot", 0, true},
+		{"the next heartbeat's ack", ack, "hb-1", 0, true},
+		{"Core's second ack to that heartbeat", ack, "hb-1", 0, true},
+		{"the boot heartbeat's ack again, after a later one's", ack, "hb-boot", 0, false},
+		{"the boot's registered reply again", registered, "reg-boot", 0, true},
+		{"the newest heartbeat's ack read past ActableAckWithin", ack, "hb-1", ActableAckWithin, false},
+		{"the boot's registered reply read as late", registered, "reg-boot", 0, true},
+	}
+	ignored := int64(0)
+	for _, s := range steps {
+		at = at.Add(s.at)
+		if got := e.TakeCoreAnswer(s.answer, s.corID); got != s.want {
+			t.Errorf("%s: taken = %v, want %v", s.say, got, s.want)
+		}
+		if !s.want {
+			ignored++
+		}
+		if got := e.IgnoredCoreAnswers(); got != ignored {
+			t.Errorf("%s: %d answers counted ignored, want %d", s.say, got, ignored)
+		}
+	}
+
+	// The ring keeps coreAsksKept asks: past that many newer ones, the
+	// boot's register is not kept and its reply is ignored like a leftover.
+	for i := 0; i < coreAsksKept; i++ {
+		e.SentToCore(protocol.SubjectEdgeHeartbeat, fmt.Sprintf("hb-later-%d", i))
+	}
+	if e.TakeCoreAnswer(registered, "reg-boot") {
+		t.Errorf("the boot's registered reply was taken after %d newer asks pushed its register out", coreAsksKept)
+	}
+	if !e.TakeCoreAnswer(ack, fmt.Sprintf("hb-later-%d", coreAsksKept-1)) {
+		t.Error("the newest heartbeat's ack was not taken")
+	}
+}
+
 // The first ack after more than four minutes without one reconciles orders;
 // acks a minute apart do not, and the first ack since boot does not.
 func TestOnCoreAck_GapReconciles(t *testing.T) {

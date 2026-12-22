@@ -18,7 +18,8 @@ import (
 // terminal status is added or renamed. It flags an IN-list whose members are
 // exactly the terminal set; a wider list (store/telemetry's completion set,
 // which adds delivered) is a different population and not a copy. Migrations
-// are exempt: their SQL means what it meant when it ran.
+// (Core's migrations.go and its migration_vN.go files) are exempt: their SQL
+// means what it meant when it ran.
 func TestTerminalStatusSQLHasOneSpelling(t *testing.T) {
 	t.Parallel()
 
@@ -33,10 +34,11 @@ func TestTerminalStatusSQLHasOneSpelling(t *testing.T) {
 
 	inList := regexp.MustCompile(`(?is)\bIN\s*\(\s*((?:'[a-z_]+'\s*,?\s*)+)\)`)
 	member := regexp.MustCompile(`'([a-z_]+)'`)
+	migration := regexp.MustCompile(`/migration_v\d+\.go$`)
 
 	var found []string
 	walkRepoProduction(t, func(rel string, file *ast.File, fset *token.FileSet) {
-		if strings.HasPrefix(rel, "protocol/") || strings.HasSuffix(rel, "/migrations.go") {
+		if strings.HasPrefix(rel, "protocol/") || strings.HasSuffix(rel, "/migrations.go") || migration.MatchString(rel) {
 			return
 		}
 		ast.Inspect(file, func(n ast.Node) bool {

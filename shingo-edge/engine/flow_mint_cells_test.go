@@ -289,7 +289,7 @@ func TestMintStyle_KeepsALaneTheSpotsStepHides(t *testing.T) {
 	c.ChangeoverEvacNodes, c.ChangeoverCarryoverDisposition = []string{"PLN_001"}, domain.CarryoverOutboundStaging
 	to := c
 	to.ChangeoverEvacNodes, to.ChangeoverCarryoverDisposition = nil, ""
-	if got := planToolingChangeover([]processes.NodeClaim{c}, []processes.NodeClaim{to}).roundTrip["PLN_001"]; got != "SLN_015" {
+	if got := planToolingChangeover([]processes.NodeClaim{c}, []processes.NodeClaim{to}, nil).roundTrip["PLN_001"]; got != "SLN_015" {
 		t.Errorf("the carry-over walks PLN_001's bin out to %q, want the stored SLN_015", got)
 	}
 }

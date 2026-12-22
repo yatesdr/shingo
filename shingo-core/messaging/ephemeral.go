@@ -111,25 +111,6 @@ type ephemeralReader interface {
 	Close() error
 }
 
-// newEphemeralReader opens a reader of the topic's one partition with NO
-// consumer group, positioned at the LAST offset: it sees only what is published
-// after it starts, so a reader started again after an outage replays nothing.
-//
-// The reader positions itself (SetOffset): kafka-go reads the start offset in a
-// reader's config only for a consumer group, and a reader without one starts
-// at the FIRST offset unless told otherwise, which on this topic is up to six
-// minutes of history.
-func newEphemeralReader(brokers []string, topic string) *kafka.Reader {
-	r := kafka.NewReader(kafka.ReaderConfig{
-		Brokers:   brokers,
-		Topic:     topic,
-		Partition: 0,
-	})
-	// Cannot fail on a reader that has not started (no group, not closed).
-	_ = r.SetOffset(kafka.LastOffset)
-	return r
-}
-
 // newEphemeralWriter is the topic's writer: no outbox and one attempt per
 // message (MaxAttempts 1), so a failed one is dropped. Only the link's sender
 // drives it, never a publisher: even an asynchronous kafka-go writer looks up

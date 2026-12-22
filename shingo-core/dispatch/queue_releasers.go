@@ -850,7 +850,7 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseHoldingForOutside,
 		populations: []WaitPopulation{PopAcquiring},
-		what:        "the carrier coming to the position lands, or the move naming the carrier there lifts it",
+		what:        "the carrier coming to the position lands, the move naming the carrier there lifts it, or a person moves the carrier Core has said it cannot",
 	},
 	{
 		cause:       CauseComplexSlotReserve,

@@ -20,7 +20,7 @@ type Ranked interface {
 
 // Nester is a keyed lock class whose holders take several instances at once,
 // and should take them through one helper that sorts them (the Edge's node and
-// prime locks). The guard lets instances of such a class be held together; it
+// cell locks). The guard lets instances of such a class be held together; it
 // still fails a second take of one instance.
 // PIN: TestGuard_ANestingClassHoldsInstancesTogetherButNotOneTwice
 type Nester interface {

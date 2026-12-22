@@ -107,35 +107,27 @@ func (m *Manager) CreateMoveOrder(processNodeID *int64, quantity int64, sourceNo
 	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, "", nil, autoConfirm, false, namedBin{}, "", origin)
 }
 
-// CreateMoveOrderWithPayloadCode is CreateMoveOrder with the payload named,
-// not backfilled from the claim's primary: a loader's claim allows several,
-// the operator picks one at the load, and the station's tiles filter orders
-// by payload per card, so the side-cycle move carries the pick. origin is
-// required (Origin).
-func (m *Manager) CreateMoveOrderWithPayloadCode(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, autoConfirm bool, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, nil, autoConfirm, false, namedBin{}, "", origin)
-}
-
-// CreateMoveOrderWithUOP creates a move order carrying the count counted
-// reads and writes in the create's transaction (CountRow), so Core clears or
-// syncs the bin's manifest at the claim; autoConfirm as CreateMoveOrder's;
-// origin is required (Origin). A caller that knows the payload should pass it:
-// an empty one is backfilled from the claim, which mid-changeover is the
-// incoming style's, and a carrier already standing on the cell would go out
-// stamped with the incoming part.
+// CreateMoveOrderWithUOP creates a move order naming the bin, and carrying the
+// count, that counted reads and writes in the create's transaction (CountRow),
+// so Core lifts that bin and clears or syncs its manifest at the claim;
+// autoConfirm as CreateMoveOrder's; origin is required (Origin). A caller that
+// knows the payload should pass it: an empty one is backfilled from the claim,
+// which mid-changeover is the incoming style's, and a carrier already standing
+// on the line would go out stamped with the incoming part.
 func (m *Manager) CreateMoveOrderWithUOP(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, counted *CountRow, autoConfirm bool, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, counted, autoConfirm, false, namedBin{}, "", origin)
 }
 
-// CountRow is a move's count of the carrier it lifts, read and written in the
+// CountRow is the carrier a move lifts and its count, read and written in the
 // transaction that creates the move.
 // PIN: TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames
 type CountRow struct {
-	// Write runs after the order's row, in its transaction: it answers the
-	// count the move carries (protocol.OrderRequest.RemainingUOP, nil for none)
-	// and the row of the station log it wrote that count as (LogEra and LogID,
-	// zero for none). Its error rolls the create back.
-	Write func(tx *sql.Tx) (count *int, at stationlog.Ref, err error)
+	// Write runs after the order's row, in its transaction: it answers the bin
+	// the move names (protocol.OrderRequest.BinID, 0 for none), the count it
+	// carries (RemainingUOP, nil for none) and the row of the station log it
+	// wrote that count as (LogEra and LogID, zero for none). Its error rolls the
+	// create back.
+	Write func(tx *sql.Tx) (binID int64, count *int, at stationlog.Ref, err error)
 	// Under runs the create's transaction (createAndQueueIn's under) inside
 	// what Write's writes need around it: the engine's count lock, which is
 	// taken before the database's one connection, and what the count does
@@ -170,33 +162,21 @@ func (m *Manager) CreateMoveOrderForBinServing(press string, processNodeID *int6
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{id: binID}, press, origin)
 }
 
-// CreateTakeHomeOrder asks Core to take the bin binID, standing on
-// sourceNode, home where Core chooses (protocol.OrderTypeTakeHome): the
-// station names no destination. The row is a move off sourceNode with a blank
-// delivery until Core's word names the one it chose; carried as
-// CreateMoveOrderForBin's. Auto-confirmed: nobody receives a bin going home.
-func (m *Manager) CreateTakeHomeOrder(processNodeID *int64, sourceNode, carried string, binID int64, origin Origin) (*orders.Order, error) {
-	if binID == 0 {
-		return nil, fmt.Errorf("take home from %s: no bin named — Core takes home only a bin it names", sourceNode)
-	}
-	return m.createMoveOrder(processNodeID, 1, sourceNode, "", carried, nil, true, true, namedBin{id: binID, home: true}, "", origin)
-}
-
 // namedBin is the bin a move names and the hold it asks for: id 0 names none
 // (protocol.OrderRequest.BinID); holdBy "" asks for no hold
-// (protocol.OrderRequest.QualityHoldBy); home asks Core to choose where it
-// goes (CreateTakeHomeOrder).
+// (protocol.OrderRequest.QualityHoldBy).
 type namedBin struct {
 	id     int64
 	holdBy string
-	home   bool
 }
 
-// CreateMoveOrderWithPayloadCodeForBin is CreateMoveOrderWithPayloadCode for
-// one bin: binID is Core's id for the bin standing on sourceNode, as the read
-// that decided the move saw it (0 names none). Core refuses the move when that
-// bin is not there ("not at that source"), lifts it and no other, and ends the
-// move skipped once it has left.
+// CreateMoveOrderWithPayloadCodeForBin is CreateMoveOrder with the payload
+// named, not backfilled from the claim's primary (a loader's claim allows
+// several, and the station's tiles filter orders by payload), for one bin:
+// binID is Core's id for the bin standing on sourceNode, as the read that
+// decided the move saw it (0 names none). Core refuses the move when that bin
+// is not there ("not at that source"), lifts it and no other, and ends the move
+// skipped once it has left.
 func (m *Manager) CreateMoveOrderWithPayloadCodeForBin(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, binID int64, autoConfirm bool, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, nil, autoConfirm, false, namedBin{id: binID}, "", origin)
 }
@@ -223,9 +203,9 @@ func (m *Manager) CreateMoveOrderCarryingTo(processNodeID *int64, sourceNode, de
 // blank (CreateMoveOrderForBin). bin names the one bin the move is for, none
 // when zero (CreateMoveOrderForBin), and the hold it asks for (CreateHoldMoveOrder).
 // press is the press the move serves; blank reads it from processNodeID's
-// claim (pressOf). counted is the move's count and its row, written after the
-// order's row in the same transaction, under what it runs around it
-// (CreateMoveOrderWithUOP); nil for none.
+// claim (pressOf). counted is the move's bin, its count and the count's row,
+// written after the order's row in the same transaction, under what it runs
+// around it (CreateMoveOrderWithUOP); nil for none.
 func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 	sourceNode, deliveryNode, payloadCode string, counted *CountRow,
 	autoConfirm, carried bool, bin namedBin, press string, origin Origin) (*orders.Order, error) {
@@ -256,9 +236,6 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 		BinID:         bin.id,
 		QualityHoldBy: bin.holdBy,
 	}
-	if bin.home {
-		req.OrderType = protocol.OrderTypeTakeHome
-	}
 	orderID, err := m.createAndQueueIn(protocol.TypeOrderRequest, counted.under(), func(tx *sql.Tx) (int64, *protocol.Envelope, error) {
 		id, err := orders.Create(tx, orderUUID, TypeMove,
 			processNodeID, false,
@@ -267,6 +244,14 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 		if err != nil {
 			return 0, nil, err
 		}
+		if counted != nil {
+			cart, count, at, err := counted.Write(tx)
+			if err != nil {
+				return 0, nil, fmt.Errorf("the move's count: %w", err)
+			}
+			bin.id = cart
+			req.BinID, req.RemainingUOP, req.LogEra, req.LogID = cart, count, at.Era, at.ID
+		}
 		// A move that names its bin carries it from its birth: the unloader's
 		// double-tap guard (emptyOutInFlight) asks for a live move carrying
 		// the cart, long before its delivery.
@@ -274,13 +259,6 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 			if err := orders.UpdateBinID(tx, id, &bin.id); err != nil {
 				log.Printf("create move order %d: record bin %d: %v", id, bin.id, err)
 			}
-		}
-		if counted != nil {
-			count, at, err := counted.Write(tx)
-			if err != nil {
-				return 0, nil, fmt.Errorf("the move's count: %w", err)
-			}
-			req.RemainingUOP, req.LogEra, req.LogID = count, at.Era, at.ID
 		}
 		env, err := m.sender.build(protocol.TypeOrderRequest, &req)
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"shingo/protocol"
+	"shingocore/dispatch/plan"
 	"shingocore/store"
 	"shingocore/store/orders"
 )
@@ -86,8 +87,8 @@ func (d *Dispatcher) repoint(order *orders.Order, steps []resolvedStep, edit pla
 }
 
 // repointStep moves one step (repoint, stepMove). Before the splice, steps is
-// edited in place so the create sends the moved step, and the stored plan's
-// step at the same index moves with it (with the station wait under it for a
+// edited in place so the create sends the moved step, and the step it is in the
+// stored plan (plan.SentAt) moves with it (with the station wait under it for a
 // pickup); only that step is written, since the stored plan may hold the
 // pass's other choices in another form. After it, Core's waits from after.at
 // are stripped, the step moved and the waits planned again; steps is
@@ -108,11 +109,13 @@ func (d *Dispatcher) repointStep(order *orders.Order, steps []resolvedStep, mv s
 			return steps, nil
 		}
 		stored, ok := decodeSteps(order.StepsJSON)
-		if !ok || mv.at >= len(stored) || stored[mv.at].Action != mv.action {
-			return nil, fmt.Errorf("repoint order %d: its stored plan has no %s at step %d", order.ID, mv.action, mv.at)
+		inStored := mv
+		inStored.at = plan.SentAt(steps, mv.at)
+		if !ok || inStored.at < 0 || inStored.at >= len(stored) || stored[inStored.at].Action != mv.action {
+			return nil, fmt.Errorf("repoint order %d: its stored plan has no %s at step %d", order.ID, mv.action, inStored.at)
 		}
-		moveStepAndItsWait(stored, mv.at, 0, mv)
-		if err := storePlan(d.db, order, stored, followMove(order, stored, mv, was, nil)); err != nil {
+		moveStepAndItsWait(stored, inStored.at, 0, mv)
+		if err := storePlan(d.db, order, stored, followMove(order, stored, inStored, was, nil)); err != nil {
 			return nil, fmt.Errorf("repoint order %d: %w", order.ID, err)
 		}
 		moveStepAndItsWait(steps, mv.at, 0, mv)

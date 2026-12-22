@@ -6,7 +6,6 @@ package engine
 
 import (
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -262,10 +261,9 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		eng.wireEventHandlers()
 		pid, nodeID, styleID, _ := emptySeat(t, eng, "R55L", "PART-L", 100)
 		sm := &strandedMonitor{eng: eng}
-		base := time.Now()
 		for i := 0; i < 4; i++ {
 			tickConsume(eng, pid, styleID, 3)
-			sm.tick(base.Add(time.Duration(i) * time.Minute))
+			sm.sweep()
 		}
 		// No hold to watch; the 12 are a row in the ledger, on
 		// the strip — {0, 0, 12}, and no parked-ticks alarm.

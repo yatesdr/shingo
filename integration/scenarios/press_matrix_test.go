@@ -7,18 +7,19 @@
 // claims on Core's mirror and the Edge's inventory sink wired, so a delivery
 // that does not bind fails it. The cases:
 //
-//	vacant            a vacant dependent position: the prime first, the swap
-//	                  held behind it (waiting_for_outside), then the swap runs
-//	coming            a prime already in flight: no second prime, the swap
-//	                  held behind it
-//	wrong             a wrong carrier on the on-deck: cleared, primed, swapped,
-//	                  the swap held behind the clear (waiting_for_outside)
+//	vacant            a vacant dependent position: the swap alone, and Core
+//	                  fetches the bin the position does not hold
+//	coming            a bin already on its way there: the swap held behind it
+//	                  (waiting_for_outside)
+//	wrong             a wrong bin on the on-deck: the swap held while Core
+//	                  takes the bin home (waiting_for_outside), then fetched for
 //	wrong-at-nothing  consume: the part's carrier counted at nothing
-//	marker            a bare marker on the on-deck: wrong, so the same
+//	marker            a bare marker on the on-deck, which has no home: the swap
+//	                  held until a person moves it
 //	dry               the role's market dry: the swap queues
 //	                  (waiting_for_material) and goes when stock lands
 //	double            a double tap: the second refused, one set of orders
-//	cold              a cold produce press: its primes and no swap
+//	cold              a produce line with nothing counted: refused
 //	changeover        a changeover into a vacant press: each position an Add
 //	unchanged         an Unchanged changeover with a vacant on-deck
 //
@@ -37,7 +38,9 @@ import (
 
 	"shingo/protocol"
 
+	"shingocore/dispatch"
 	corebins "shingocore/store/bins"
+	coreorders "shingocore/store/orders"
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
@@ -79,7 +82,7 @@ type pmCase struct {
 // PIN: TestScenario_PressMatrix_TheCellsThatDoNotExist holds the structural ones.
 const (
 	pmNoDependent = "a dependent position exists only on a press: NodeClaim.DependentPositions is nil " +
-		"off two_robot_press_index, so chainReadiness reads nothing and no prime or clear is made"
+		"off two_robot_press_index, so no step lifts anywhere but at the line"
 	pmNoOnDeckSeq = "sequential has no on-deck: its swap lifts only at the line (its partner is a line of " +
 		"its own claim, DependentPositions nil)"
 	pmNoOnDeck = "no on-deck off a press: the swap lifts only at the line (DependentPositions nil), so " +
@@ -93,8 +96,8 @@ const (
 	pmFlipVacantPress = "a changeover into a vacant press plans each position an Add (a plain delivery), " +
 		"the same flipped or not: the outgoing press's flip shapes only its changeover swap, and into a " +
 		"vacant press there is none (pmPressFlipShapesNothing)"
-	pmFlipColdNoSwap = "the flip shapes only the press's index swap, and a cold press's request drops its " +
-		"swap: one tap makes the prime alone, the same flipped or not (pmPressFlipShapesNothing)"
+	pmFlipColdNoSwap = "the flip shapes only the press's index swap, and a request with nothing counted is " +
+		"refused before a swap is planned"
 	pmNoCountGate = "consume has no count gate: the count check is the finalizing produce request's " +
 		"(produceRequest, \"no parts to finalize\")"
 	pmAtNothingConsume = "the at-nothing carrier is consume's (D4.3: a carrier of the part counted at " +
@@ -213,10 +216,9 @@ func TestScenario_PressMatrix(t *testing.T) {
 
 // TestScenario_PressMatrix_TheCellsThatDoNotExist pins the structural reasons
 // the matrix gives for the cells it skips: off a press there is no dependent
-// position (so no on-deck, no wrong carrier or marker on one, no prime), the
-// flip changes no step of any swap but the press's, and on a press it shapes
-// nothing a cold request or a changeover into a vacant press makes
-// (pmPressFlipShapesNothing).
+// position (so no on-deck, no wrong carrier or marker on one), the flip changes
+// no step of any swap but the press's, and on a press it shapes nothing a
+// changeover into a vacant press makes (pmPressFlipShapesNothing).
 func TestScenario_PressMatrix_TheCellsThatDoNotExist(t *testing.T) {
 	t.Parallel()
 	node := &processes.Node{Name: ksrLine}
@@ -247,49 +249,20 @@ func TestScenario_PressMatrix_TheCellsThatDoNotExist(t *testing.T) {
 				t.Errorf("%s/%s: the flip changed the swap of a mode that is not a press", mode, role)
 			}
 			if mode == protocol.SwapModeTwoRobotPressIndex {
-				pmPressFlipShapesNothing(t, node, role, claim)
+				pmPressFlipShapesNothing(t, role, claim)
 			}
 		}
 	}
 }
 
 // pmPressFlipShapesNothing pins what the press's flip does not shape, on the
-// Edge's own pure planners and the cell's claims, no database:
-//
-//   - a cold press: the request's plan primes the vacant paired position and
-//     builds the swap, which a request with nothing counted drops
-//     (produceRequest); the plan less that swap is the same flipped or not;
-//   - a changeover into the vacant press (both positions' seats recording
-//     their carriers gone, B a carrier type of its own): every position is an
-//     Add, the same flipped or not. An Add is a plain delivery
-//     (planAddAction), with no swap for the flip to shape.
-func pmPressFlipShapesNothing(t *testing.T, node *processes.Node, role protocol.ClaimRole,
-	claim func(flipped bool) *processes.NodeClaim) {
+// Edge's own pure planners and the cell's claims, no database: a changeover
+// into the vacant press (both positions' seats recording their carriers gone, B
+// a carrier type of its own). Every position is swapped on its own, the same
+// flipped or not: a position's own swap has no index for the flip to shape.
+func pmPressFlipShapesNothing(t *testing.T, role protocol.ClaimRole, claim func(flipped bool) *processes.NodeClaim) {
 	t.Helper()
-	if role == protocol.ClaimRoleProduce {
-		cold := func(flipped bool) *edgeengine.ProducePlan {
-			plan, err := edgeengine.BuildProducePlan(node, &processes.RuntimeState{}, claim(flipped),
-				map[string]bool{ksrLine: true, ksrDeck: false}, edgeengine.Deck{})
-			mustNil(t, err, "the cold press's plan")
-			if plan.Dispatch == nil {
-				t.Fatalf("the cold press's plan (flipped %v) builds no swap for its request to drop", flipped)
-			}
-			plan.Dispatch = nil
-			return plan
-		}
-		plain, flipped := cold(false), cold(true)
-		if !slices.Equal(plain.Chain.Prime, []string{ksrDeck}) || len(plain.Chain.Clear) != 0 || plain.SimpleMove {
-			t.Errorf("the cold press plans %+v, want one prime to %s and the swap", *plain, ksrDeck)
-		}
-		if !reflect.DeepEqual(plain, flipped) {
-			t.Errorf("the flip changed the cold press's plan beyond the swap its request drops: flipped %+v, "+
-				"unflipped %+v", *flipped, *plain)
-		}
-	}
-
-	// Vacant by every reader: the seat, and the one answer to "is this node
-	// empty" (Empty: Core's record and no landing just now), which the empty
-	// rule reads.
+	// Vacant by the seat and by Core's record.
 	vacant := func(string) edgeengine.NodeState {
 		return edgeengine.NodeState{Seat: edgeengine.SeatEmpty, Empty: true}
 	}
@@ -299,7 +272,6 @@ func pmPressFlipShapesNothing(t *testing.T, node *processes.Node, role protocol.
 		diffs := edgeengine.DiffStyleClaims([]processes.NodeClaim{*a}, []processes.NodeClaim{*b})
 		diffs = edgeengine.PlanPressPositions(diffs, []protocol.PayloadBinTypeInfo{
 			{PayloadCode: ksrPartA, BinTypeCode: "KSR-TYPE-A"}, {PayloadCode: ksrPartB, BinTypeCode: "KSR-TYPE-B"}}, vacant)
-		diffs = edgeengine.ApplyNodeState(diffs, vacant)
 		// The flip itself is the one field the two plans are let differ by.
 		for i := range diffs {
 			for _, c := range []**processes.NodeClaim{&diffs[i].FromClaim, &diffs[i].ToClaim} {
@@ -324,9 +296,9 @@ func pmPressFlipShapesNothing(t *testing.T, node *processes.Node, role protocol.
 	for _, d := range plain {
 		at[d.CoreNodeName] = d.Situation
 	}
-	want := map[string]edgeengine.ChangeoverSituation{ksrLine: edgeengine.SituationAdd, ksrDeck: edgeengine.SituationAdd}
+	want := map[string]edgeengine.ChangeoverSituation{ksrLine: edgeengine.SituationSwap, ksrDeck: edgeengine.SituationSwap}
 	if len(plain) != len(want) || !reflect.DeepEqual(at, want) {
-		t.Errorf("%s: a changeover into the vacant press plans %v, want an Add at each position", role, show(plain))
+		t.Errorf("%s: a changeover into the vacant press plans %v, want a swap at each position", role, show(plain))
 	}
 	if !reflect.DeepEqual(plain, flipped) {
 		t.Errorf("%s: the flip changed the plan of a changeover into the vacant press:\n flipped   %v\n unflipped %v",
@@ -350,14 +322,14 @@ type pmCell struct {
 }
 
 // newPmCell builds a row's cell: the plain cell of the row's mode and role,
-// mirrored at Core, no spare on the spot, flipped as the row is, the Edge's
+// mirrored at Core and its demand episodes, no spare on the spot, flipped as the row is, the Edge's
 // inventory sink wired, and the line with parts counted (a count a produce
 // request will finalize). The dry case's market is stocked with nothing, the
 // Unchanged case's style B claims what A claims, and the changeover case's
 // style B is a press.
 func newPmCell(t *testing.T, r pmRow) *pmCell {
 	t.Helper()
-	o := ksrOpts{role: r.role, mode: r.mode, plain: true, mirror: true, bareSpot: true, flipped: r.flipped}
+	o := ksrOpts{role: r.role, mode: r.mode, plain: true, mirror: true, episodes: true, bareSpot: true, flipped: r.flipped}
 	switch r.cs.name {
 	case "dry":
 		o.dryA = true
@@ -436,64 +408,45 @@ func (p *pmCell) legsWant() int {
 
 // ── what a tap made ─────────────────────────────────────────────────────────
 
-// pmMade is one tap's orders, sorted by what each does.
-type pmMade struct {
-	clears, primes, legs, toLine, other []domain.Order
-}
+// pmMade is one tap's orders at the Edge: the swap's legs, and any other.
+type pmMade struct{ legs, other []domain.Order }
 
-// read sorts every order made after before: a clear is a move off the
-// paired position, a prime a delivery to it, a leg a complex order.
+// read sorts every order made after before.
 func (p *pmCell) read(before int64) pmMade {
 	var m pmMade
 	for _, o := range p.newRows(before) {
-		switch {
-		case o.OrderType == protocol.OrderTypeComplex:
+		if o.OrderType == protocol.OrderTypeComplex {
 			m.legs = append(m.legs, o)
-		case o.OrderType == protocol.OrderTypeMove && o.SourceNode == ksrDeck:
-			m.clears = append(m.clears, o)
-		case o.DeliveryNode == ksrDeck:
-			m.primes = append(m.primes, o)
-		case o.DeliveryNode == ksrLine:
-			m.toLine = append(m.toLine, o)
-		default:
+		} else {
 			m.other = append(m.other, o)
 		}
 	}
 	return m
 }
 
-// chain reads one tap's orders on a press whose on-deck is not ready: clears
-// clears, then primes primes, then the swap's legs, in creation order (the
-// outbox drains by id, so Core is asked in that order: createClearsThenPrimes),
-// nothing to the line, and every leg held at Core with no vendor order for the
-// on-deck (waiting_for_outside).
-func (p *pmCell) chain(label string, before int64, clears, primes int) pmMade {
+// theSwap is one tap's orders where the tap makes its swap's legs and nothing
+// else, whatever the paired position holds: what stands there is Core's to see
+// to.
+func (p *pmCell) theSwap(label string, before int64) []domain.Order {
 	p.t.Helper()
 	m := p.read(before)
-	if len(m.clears) != clears || len(m.primes) != primes || len(m.legs) != 2 || len(m.toLine) != 0 || len(m.other) != 0 {
+	if len(m.legs) != p.legsWant() || len(m.other) != 0 {
 		p.dump(label)
-		p.t.Fatalf("%s: clears %d, primes %d, legs %d, to the line %d, other %d; want %d, %d, 2, 0, 0",
-			label, len(m.clears), len(m.primes), len(m.legs), len(m.toLine), len(m.other), clears, primes)
+		p.t.Fatalf("%s: %d legs and %d other orders, want %d legs and nothing else", label, len(m.legs),
+			len(m.other), p.legsWant())
 	}
-	for _, c := range m.clears {
-		if c.DeliveryNode != ksrDest {
-			p.t.Errorf("%s: clear %d goes to %q, want the claim's outbound %s", label, c.ID, c.DeliveryNode, ksrDest)
-		}
-		for _, pr := range m.primes {
-			if pr.ID < c.ID {
-				p.t.Errorf("%s: prime %d was created before the clear %d", label, pr.ID, c.ID)
-			}
-		}
-	}
-	for _, l := range m.legs {
-		for _, o := range append(append([]domain.Order(nil), m.clears...), m.primes...) {
-			if l.ID < o.ID {
-				p.t.Errorf("%s: swap leg %d was created before the chain's order %d", label, l.ID, o.ID)
-			}
-		}
-	}
-	p.held(label, m.legs, protocol.QueueWaitingForOutside)
-	return m
+	return m.legs
+}
+
+// takeHomes is every order Core made of its own to take a bin off a position
+// the line is fed from.
+func (p *pmCell) takeHomes() []*coreorders.Order {
+	p.t.Helper()
+	all, err := p.core.eng.DB().ListOrders("", 200)
+	mustNil(p.t, err, "Core's orders")
+	return slices.DeleteFunc(all, func(o *coreorders.Order) bool {
+		return !strings.HasPrefix(o.EdgeUUID, dispatch.SpareEdgeUUIDPrefix)
+	})
 }
 
 // held asserts every leg is held at Core with no vendor order and the given
@@ -664,21 +617,20 @@ func (p *pmCell) settled(label string) {
 // ── the press cases ─────────────────────────────────────────────────────────
 
 // vacantDeckSwap is case 1's tap and run on a press whose paired position is
-// vacant: the prime first, the swap's legs held behind it at Core
-// (waiting_for_outside), the prime lands, the swap runs and confirms, and the
-// primed carrier is indexed onto the line.
+// vacant: the swap alone, its legs with the fleet at once (Core fetches the
+// index leg a bin from the claim's source), and nothing for the position.
 func (p *pmCell) vacantDeckSwap(label string) {
 	p.t.Helper()
-	var m pmMade
-	p.swap(label, func() {
+	_, fast := p.swap(label, func() {
 		before := p.lastID()
 		p.mustTap(label)
-		p.tick()
-		m = p.chain(label, before, 0, 1)
+		p.theSwap(label, before)
 	})
-	p.finish(label+": the prime", m.primes...)
-	if at := p.at(p.binOf(m.primes[0])); at != ksrLine {
-		p.t.Errorf("%s: the primed carrier is at %q, want indexed onto the line %s", label, at, ksrLine)
+	if !fast {
+		p.t.Errorf("%s: the swap waited, want it sent as Core reads it: stock stands at the source", label)
+	}
+	if made := p.takeHomes(); len(made) != 0 {
+		p.t.Errorf("%s: Core made %d take-homes, want none: the position held nothing", label, len(made))
 	}
 	p.lineBinOut(label)
 }
@@ -688,11 +640,10 @@ func pmVacant(p *pmCell) {
 	p.settled("the end")
 }
 
-// pmComing: a prime already in flight to the paired position, as the Edge
-// makes one (createClearsThenPrimes: on the line's process node, a move of a
-// full for consume, a retrieve of an empty for produce), with the fleet and
-// moving. One tap makes no second prime; the swap is held behind the carrier
-// coming (waiting_for_outside: Core's CarrierComingTo), then runs.
+// pmComing: a bin already in flight to the paired position, as a person or
+// Robot 3 sends one (a move of a full for consume, a retrieve of an empty for
+// produce), with the fleet and moving. The swap is held behind the bin coming
+// (waiting_for_outside: Core's CarrierComingTo), then runs.
 func pmComing(p *pmCell) {
 	nodeID := p.nodeID
 	var first *domain.Order
@@ -704,83 +655,103 @@ func pmComing(p *pmCell) {
 		first, err = p.edge.Engine.OrderManager().CreateMoveOrder(&nodeID, 1, ksrMktA, ksrDeck, false,
 			edgeorders.Origin{})
 	}
-	mustNil(p.t, err, "the prime already in flight")
-	prime := *first
-	p.eventually("the prime with the fleet", func() bool { return p.coreOf(prime).VendorOrderID != "" })
-	p.drive(p.coreOf(prime), "RUNNING")
+	mustNil(p.t, err, "the bin already in flight")
+	coming := *first
+	p.eventually("the bin's order with the fleet", func() bool { return p.coreOf(coming).VendorOrderID != "" })
+	p.drive(p.coreOf(coming), "RUNNING")
 
 	label := "one tap, a carrier coming to the paired position"
 	p.swap(label, func() {
 		before := p.lastID()
 		p.mustTap(label)
 		p.tick()
-		p.chain(label, before, 0, 0)
+		p.held(label, p.theSwap(label, before), protocol.QueueWaitingForOutside)
 	})
-	p.finish(label+": the prime already in flight", prime)
-	if at := p.at(p.binOf(prime)); at != ksrLine {
+	p.finish(label+": the bin already in flight", coming)
+	if at := p.at(p.binOf(coming)); at != ksrLine {
 		p.t.Errorf("%s: the carrier that was coming is at %q, want indexed onto the line %s", label, at, ksrLine)
 	}
 	p.lineBinOut(label)
 	p.settled("the end")
 }
 
-// wrongDeckSwap is a wrong carrier forced onto the paired position and one
-// tap: a named-bin clear of it to the claim's outbound, then the prime, then
-// the swap held for the on-deck. The clear lifts and the prime has not landed:
-// the swap is still held for the carrier coming. The prime lands, the swap
-// runs, and the wrong carrier ends at the outbound.
-func (p *pmCell) wrongDeckSwap(label string, wrong *corebins.Bin) {
+// wrongDeckSwap is a wrong bin forced onto the paired position and one tap: the
+// swap alone, held while the bin stands there (waiting_for_outside), and one
+// order of Core's own that takes the bin home. The position bare, Core fetches
+// the index leg another bin and the swap runs.
+func (p *pmCell) wrongDeckSwap(label string, wrong *corebins.Bin, home string) {
 	p.t.Helper()
-	var m pmMade
 	p.swap(label, func() {
 		before := p.lastID()
 		p.mustTap(label)
 		p.tick()
-		m = p.chain(label, before, 1, 1)
-		if got := p.coreOf(m.clears[0]); coreCart(got) == nil || *coreCart(got) != wrong.ID {
-			p.t.Errorf("%s: the clear names bin %v at Core, want the wrong carrier %d", label, coreCart(got), wrong.ID)
+		p.held(label, p.theSwap(label, before), protocol.QueueWaitingForOutside)
+		made := p.takeHomes()
+		if len(made) != 1 || made[0].SourceNode != ksrDeck || coreCart(made[0]) == nil || *coreCart(made[0]) != wrong.ID {
+			p.dump(label)
+			p.t.Fatalf("%s: Core made %d take-homes, want one, of bin %d off %s", label, len(made), wrong.ID, ksrDeck)
 		}
-		p.eventually(label+": the clear with the fleet", func() bool { return p.coreOf(m.clears[0]).VendorOrderID != "" })
-		p.drive(p.coreOf(m.clears[0]), "RUNNING", "FINISHED")
-		p.tick()
-		p.held(label+": the clear landed, the prime not yet", m.legs, protocol.QueueWaitingForOutside)
 	})
-	p.finish(label+": the clear and the prime", append(m.clears, m.primes...)...)
-	if at := p.at(wrong.ID); !strings.HasPrefix(at, ksrDest) {
-		p.t.Errorf("%s: the wrong carrier %s is at %q, want the outbound %s", label, wrong.Label, at, ksrDest)
+	if made := p.takeHomes(); len(made) != 1 || made[0].Status != protocol.StatusConfirmed {
+		p.t.Errorf("%s: Core made %d take-homes, want the one, confirmed", label, len(made))
 	}
-	if at := p.at(p.binOf(m.primes[0])); at != ksrLine {
-		p.t.Errorf("%s: the primed carrier is at %q, want indexed onto the line %s", label, at, ksrLine)
+	if at := p.at(wrong.ID); !strings.HasPrefix(at, home) {
+		p.t.Errorf("%s: the wrong bin %s is at %q, want its home %s", label, wrong.Label, at, home)
 	}
 	p.lineBinOut(label)
 }
 
 // pmWrong: another part's carrier on the paired position (a B bin, full of
-// B): wrong for both roles (wrongCarrier: consume, it does not hold the
-// claim's part; produce, it holds a part).
+// B): wrong for both roles (consume, it does not hold the claim's part;
+// produce, it holds a part).
 func pmWrong(p *pmCell) {
 	wrong := p.put(ksrDeck, "KSR-WRONG", p.typeB.ID, ksrPartB, 40)
-	p.wrongDeckSwap("one tap, another part's carrier on the paired position", wrong)
+	home := ksrMktB // where B's lines draw it from
+	if p.role == protocol.ClaimRoleProduce {
+		home = ksrDest // where a finished full of B goes
+	}
+	p.wrongDeckSwap("one tap, another part's carrier on the paired position", wrong, home)
 	p.settled("the end")
 }
 
 // pmWrongAtNothing: consume, A's carrier stamped with A and counted at
-// nothing on the paired position. It does not hold the part, so it is cleared
-// like any wrong carrier.
+// nothing on the paired position. It does not hold the part, so it goes home by
+// its part, like any wrong bin.
 func pmWrongAtNothing(p *pmCell) {
 	wrong := p.put(ksrDeck, "KSR-WRONG", p.typeA.ID, ksrPartA, 0)
-	p.wrongDeckSwap("one tap, the part's carrier at nothing on the paired position", wrong)
+	p.wrongDeckSwap("one tap, the part's carrier at nothing on the paired position", wrong, ksrMktA)
 	p.settled("the end")
 }
 
-// pmMarker: a bare marker cart (bin_types.bare_of set: A's carrier's
-// marker) on the paired position. Any role reads it wrong (wrongCarrier's
-// first arm): cleared, primed, swapped.
+// pmMarker: a bare marker cart (bin_types.bare_of set: A's carrier's marker) on
+// the paired position: wrong for either role, and no claim names a place for
+// it. The swap waits and says so; a person takes the cart off, and the same
+// press goes.
 func pmMarker(p *pmCell) {
 	marker, err := p.core.eng.DB().EnsureBareMarker(p.typeA.ID)
 	mustNil(p.t, err, "A's carrier's bare marker")
 	wrong := p.put(ksrDeck, "KSR-MARKER", marker, "", 0)
-	p.wrongDeckSwap("one tap, a bare marker on the paired position", wrong)
+	label := "one tap, a bare marker on the paired position"
+	p.swap(label, func() {
+		before := p.lastID()
+		p.mustTap(label)
+		p.tick()
+		legs := p.theSwap(label, before)
+		p.held(label, legs, protocol.QueueWaitingForOutside)
+		const say = "Bin KSR-MARKER on " + ksrDeck + " has nowhere to go. Move it by hand."
+		for _, l := range legs {
+			if got := p.edgeRow(l.ID).QueueReason; got != say {
+				p.t.Errorf("%s: leg %d reads %q at the station, want %q", label, l.ID, got, say)
+			}
+		}
+		slot, err := p.core.eng.DB().GetNodeByName(ksrDest + "-1")
+		mustNil(p.t, err, "a slot of the outbound destination")
+		p.moveByHand(wrong, slot.ID, "the marker off")
+	})
+	if made := p.takeHomes(); len(made) != 0 {
+		p.t.Errorf("%s: Core made %d take-homes, want none", label, len(made))
+	}
+	p.lineBinOut(label)
 	p.settled("the end")
 }
 
@@ -809,13 +780,8 @@ func pmDry(p *pmCell) {
 		before := p.lastID()
 		p.mustTap(label)
 		p.tick()
-		m := p.read(before)
-		if len(m.legs) != p.legsWant() || len(m.clears)+len(m.primes)+len(m.toLine)+len(m.other) != 0 {
-			p.dump(label)
-			p.t.Fatalf("%s: %d legs and %d other orders, want %d legs and nothing else", label, len(m.legs),
-				len(m.clears)+len(m.primes)+len(m.toLine)+len(m.other), p.legsWant())
-		}
-		p.held(label, m.legs, protocol.QueueWaitingForMaterial)
+		legs := p.theSwap(label, before)
+		p.held(label, legs, protocol.QueueWaitingForMaterial)
 		p.refusedTap("a second tap while the swap waits for material", "")
 		after := p.lastID()
 		for range 3 {
@@ -825,7 +791,7 @@ func pmDry(p *pmCell) {
 			p.dump(label)
 			p.t.Fatalf("%s: %d orders made over Core's scanner passes, want none: nothing re-arms", label, len(again))
 		}
-		p.held(label+": after Core's scanner passes", m.legs, protocol.QueueWaitingForMaterial)
+		p.held(label+": after Core's scanner passes", legs, protocol.QueueWaitingForMaterial)
 		landed = p.stock("KSR-A-LANDED")
 	})
 	want := ksrLine
@@ -882,71 +848,37 @@ func pmDrySequential(p *pmCell) {
 }
 
 // pmDouble: two taps, the second at once. The second is refused while the
-// first swap is live, and the first makes exactly one set of orders, which
-// runs to the end. A press's paired position is vacant, so the set is the
-// prime and the two legs, and the refusal is also the guard against a second
-// prime.
+// first swap is live, and the first makes exactly one swap, which runs to the
+// end. A press's paired position is vacant.
 func pmDouble(p *pmCell) {
 	label := "a double tap"
-	var m pmMade
 	p.swap(label, func() {
 		before := p.lastID()
 		p.mustTap(label + ": the first")
-		p.refusedTap(label+": the second", "already in progress")
-		switch {
-		case p.press():
-			m = p.chain(label, before, 0, 1)
-		default:
-			m = p.read(before)
-			if len(m.legs) != p.legsWant() || len(m.clears)+len(m.primes)+len(m.toLine)+len(m.other) != 0 {
-				p.dump(label)
-				p.t.Fatalf("%s: %d legs and %d other orders, want one set: %d legs", label, len(m.legs),
-					len(m.clears)+len(m.primes)+len(m.toLine)+len(m.other), p.legsWant())
-			}
-		}
+		p.refusedTap(label+": the second", "already sent, waiting for Core")
+		p.theSwap(label, before)
 	})
-	if p.press() {
-		p.finish(label+": the prime", m.primes...)
-	}
 	p.lineBinOut(label)
 	p.settled("the end")
 }
 
-// pmCold: a cold produce press, its count 0 with the line held. On a press
-// with its paired position vacant, one tap makes its prime and no swap; the
-// prime lands; a tap while it travels or after it has landed has nothing to
-// prime and nothing counted, and is refused. Every other mode has nothing to
-// prime, and the tap is refused as before.
+// pmCold: a produce line whose bin counts nothing. The finalizing tap is
+// refused, whatever the mode and whatever a press's paired position holds: it
+// is vacant here, and the station offers the empty-bin request instead.
 func pmCold(p *pmCell) {
+	// A person lifts the line's bin off and sets it back: its landing binds it.
+	bin, err := p.core.eng.DB().GetBin(p.lineBin())
+	mustNil(p.t, err, "the line's bin")
+	slot, err := p.core.eng.DB().GetNodeByName(ksrDest + "-1")
+	mustNil(p.t, err, "a slot of the outbound destination")
+	line := *bin.NodeID
+	p.moveByHand(bin, slot.ID, "the line's bin off")
+	bin, err = p.core.eng.DB().GetBin(bin.ID)
+	mustNil(p.t, err, "the bin set aside")
+	p.moveByHand(bin, line, "the line's bin back")
+	p.settle()
 	p.counted(0)
-	if !p.press() {
-		p.refusedTap("one tap, nothing counted", "no parts to finalize")
-		p.settled("the end")
-		return
-	}
-	label := "one tap on a cold press"
-	before := p.lastID()
-	p.mustTap(label)
-	p.tick()
-	m := p.read(before)
-	if len(m.primes) != 1 || len(m.legs)+len(m.clears)+len(m.toLine)+len(m.other) != 0 {
-		p.dump(label)
-		p.t.Fatalf("%s: primes %d, legs %d, other %d; want its prime and no swap", label, len(m.primes), len(m.legs),
-			len(m.clears)+len(m.toLine)+len(m.other))
-	}
-	p.refusedTap(label+": a second tap while the prime travels", "no parts to finalize")
-	p.finish(label+": the prime", m.primes...)
-	if at := p.at(p.binOf(m.primes[0])); at != ksrDeck {
-		p.t.Errorf("%s: the primed carrier is at %q, want the paired position %s", label, at, ksrDeck)
-	}
-	bins, err := p.core.eng.DB().ListBins()
-	mustNil(p.t, err, "bins")
-	for _, b := range bins {
-		if b.Label == "KSR-LINE-BIN" && p.nodeName(b.NodeID) != ksrLine {
-			p.t.Errorf("%s: the line's bin is at %q, want still on the line", label, p.nodeName(b.NodeID))
-		}
-	}
-	p.refusedTap(label+": a tap after the prime landed", "no parts to finalize")
+	p.refusedTap("one tap, nothing counted", "no parts to finalize")
 	p.settled("the end")
 }
 
@@ -983,10 +915,8 @@ func (p *pmCell) seatGone(nodeID int64) {
 // vacant: the line's bin taken off and the paired position empty at Core,
 // each seat recording its carrier gone. The outgoing style is the row's mode
 // (a press, or across modes any other); the incoming is a press of B. START
-// plans each vacant position an Add (ApplyNodeState: a vacant Swap is an Add;
-// PlanPressPositions plans the to-only paired position an Add from its seat),
-// so its orders are plain deliveries of B, one to each position, and no leg;
-// the changeover runs to CUTOVER with a B bin on each.
+// sends each position its own swap, Core leaves out the lift of a bin that is
+// not there, and the changeover runs to CUTOVER with a B bin on each.
 func pmChangeoverIntoVacant(p *pmCell) {
 	p.deckNode()
 	p.takeLineBinOff()
@@ -1003,16 +933,13 @@ func pmChangeoverIntoVacant(p *pmCell) {
 	}
 	p.tick()
 	m := p.read(before)
-	if len(m.legs) != 0 || len(m.toLine) != 1 || len(m.primes) != 1 || len(m.clears)+len(m.other) != 0 {
-		p.dump(label)
-		p.t.Fatalf("%s: legs %d, to the line %d, to the paired position %d, other %d; want an Add to each "+
-			"position and no leg", label, len(m.legs), len(m.toLine), len(m.primes), len(m.clears)+len(m.other))
+	want := p.legsWant() + 1 // the line's swap, and the drop at the paired position the incoming style adds
+	if p.press() {
+		want = 2 // each position its own leg
 	}
-	for _, o := range append(m.toLine, m.primes...) {
-		if o.PayloadCode != ksrPartB {
-			p.t.Errorf("%s: the delivery %d to %s is for %q, want B's part %s", label, o.ID, o.DeliveryNode,
-				o.PayloadCode, ksrPartB)
-		}
+	if len(m.legs) != want || len(m.other) != 0 {
+		p.dump(label)
+		p.t.Fatalf("%s: legs %d, other %d; want %d legs and no other order", label, len(m.legs), len(m.other), want)
 	}
 	p.runChangeover(label, before, ksrLine, ksrDeck)
 	p.settled("the end")

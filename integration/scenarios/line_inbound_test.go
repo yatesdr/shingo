@@ -94,17 +94,22 @@ func TestScenario_LineInbound_FromASiblingStation(t *testing.T) {
 				t.Fatalf("the sibling's %s on a bare line refused: %v", d.name, err)
 			}
 			c.tick()
-			first := c.everyRowAfter(before)
-			if len(first) != 1 || first[0].DeliveryNode != ksrLine {
-				c.dump("sibling")
-				t.Fatalf("the sibling made %d orders, want one delivery to the line", len(first))
+			var f domain.Order
+			var last int64
+			for _, o := range c.everyRowAfter(before) {
+				if last = o.ID; o.DeliveryNode == ksrLine {
+					f = o
+				}
 			}
-			f := first[0]
+			if f.ID == 0 {
+				c.dump("sibling")
+				t.Fatal("the sibling's request brings no bin to the line")
+			}
 
 			// On its way: the line's button is refused and makes nothing.
 			err := pressAt(c, d.name, c.nodeID)
 			c.tick()
-			if made := c.everyRowAfter(f.ID); len(made) != 0 || err == nil {
+			if made := c.everyRowAfter(last); len(made) != 0 || err == nil {
 				c.dump(d.name + " with the sibling's bin on its way")
 				t.Fatalf("%s at the line while the sibling's bin is on its way: made %d orders (err=%v), "+
 					"want a refusal and none", d.name, len(made), err)
@@ -114,10 +119,7 @@ func TestScenario_LineInbound_FromASiblingStation(t *testing.T) {
 			// Delivered, not confirmed: the line holds a bin, and the button makes
 			// the swap. A plain two-robot swap stages its supply on the spot: clear
 			// the spare the cell keeps there.
-			c.driveUntil("the sibling's delivery landed", func() bool {
-				c.fleetStep()
-				return c.edgeRow(f.ID).Status == protocol.StatusDelivered
-			})
+			c.land("the sibling's delivery", f)
 			if sp := c.spareOnSpot(); sp != nil {
 				slot, err := c.core.eng.DB().GetNodeByName(ksrMktA + "-5")
 				mustNil(t, err, "a free slot of A's market")

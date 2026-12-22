@@ -64,9 +64,6 @@ func TestPlainOrdersNameThePressTheyServe(t *testing.T) {
 		{"move", func() (*orders.Order, error) {
 			return mgr.CreateMoveOrder(&nid, 1, ppPress, "PP-FG", false, NoDemand())
 		}},
-		{"move with payload", func() (*orders.Order, error) {
-			return mgr.CreateMoveOrderWithPayloadCode(&nid, 1, ppPress, "PP-FG", "PP-PART", false, NoDemand())
-		}},
 		{"move with a count", func() (*orders.Order, error) {
 			return mgr.CreateMoveOrderWithUOP(&nid, 1, ppPress, "PP-FG", "PP-PART", nil, false, NoDemand())
 		}},
@@ -107,7 +104,7 @@ func TestPlainOrdersNameNoPressWithoutAClaimedCell(t *testing.T) {
 
 	person, err := mgr.CreateMoveOrder(nil, 1, "PP-A", "PP-B", false, NoDemand())
 	testutil.MustNoErr(t, err, "a person's move")
-	loader, err := mgr.CreateMoveOrderWithPayloadCode(&nid, 1, "PP-LOADER", "PP-SUPER", "PP-PART", true, NoDemand())
+	loader, err := mgr.CreateMoveOrderWithPayloadCodeForBin(&nid, 1, "PP-LOADER", "PP-SUPER", "PP-PART", 0, true, NoDemand())
 	testutil.MustNoErr(t, err, "a loader's move")
 	for name, o := range map[string]*orders.Order{"a person's move": person, "a loader's move": loader} {
 		if got := wireOrderRequest(t, db, o.UUID).ProcessNode; got != "" {

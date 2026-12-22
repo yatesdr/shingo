@@ -87,24 +87,33 @@ func changeoverAskOf(plan *changeoverPlan) protocol.ChangeoverAsk {
 // askChangeoverLook is START's or CANCEL's question (door names which, for the
 // refusal): what Core would do with each order still the process's at the
 // changeover's nodes. A Core that does not answer the kind, or not within the
-// wait, refuses it having written nothing.
+// wait (a refusal carrying ErrAskPending, errNoAnswerYet), refuses it having
+// written nothing.
 func (e *Engine) askChangeoverLook(door actDoor, ask protocol.ChangeoverAsk) ([]protocol.ChangeoverOrder, error) {
 	got, err := askOrRefuse[protocol.ChangeoverOrders](e, protocol.AskChangeoverLook, ask)
 	switch {
 	case errors.Is(err, ErrAskPending):
-		return nil, fmt.Errorf("cannot %s — Core did not answer in time; nothing was changed, %s", door.cannot, door.again)
+		return nil, errNoAnswerYet("cannot " + door.cannot + " — Core has not answered" + nothingWasDone)
 	case err != nil:
 		return nil, fmt.Errorf("cannot %s — %w; nothing was changed", door.cannot, err)
 	}
 	return got.Orders, nil
 }
 
+// errNoAnswerYet is a refusal in the operator's words that ends when Core
+// answers an ask already out: it carries ErrAskPending, so a reader deciding
+// by type (WaitsOnCore) reads it as waiting on Core, not by its words.
+type errNoAnswerYet string
+
+func (err errNoAnswerYet) Error() string { return string(err) }
+func (errNoAnswerYet) Unwrap() error     { return ErrAskPending }
+
 // holdStartAsk takes the process's one START or CANCEL at a time (what names
-// it): a second while one is deciding or acting is refused. The returned func
-// lets it go.
+// it): a second while one is deciding or acting is refused, waiting on Core
+// (errNoAnswerYet). The returned func lets it go.
 func (e *Engine) holdStartAsk(processID int64, what string) (func(), error) {
 	if _, held := e.startAsks.LoadOrStore(processID, true); held {
-		return nil, fmt.Errorf("cannot %s changeover — a start or cancel for this process is already waiting on Core", what)
+		return nil, errNoAnswerYet("cannot " + what + " changeover — a start or cancel for this process is already waiting on Core")
 	}
 	return sync.OnceFunc(func() { e.startAsks.Delete(processID) }), nil
 }
@@ -244,9 +253,13 @@ func (e *Engine) startActRefused(coID int64, sentence string) {
 		Action: "act-refused"}})
 }
 
+// actRefusedSaid opens a waiting position's note after Core refused START's
+// act (actRefusedNote); startActTaken takes such a note off.
+const actRefusedSaid = "Core refused to act on the robots coming here"
+
 // actRefusedNote is a waiting position's note after Core refused START's act.
 func actRefusedNote(sentence string) string {
-	return "Core refused to act on the robots coming here (" + sentence + "): the position is ordered once they finish"
+	return actRefusedSaid + " (" + sentence + "): the position is ordered once they finish"
 }
 
 // changingTask is the one answer to "is this position changing in an open
@@ -256,7 +269,7 @@ func actRefusedNote(sentence string) string {
 // a position after START reads it and makes nothing old-style: Sequential
 // Order B (ensureSequentialBackfill), Robot 3's follow-on
 // (followOnOnPickup, none while the changeover is cancelling) and the
-// keep-staged keeper (keepSpotLocked); the RELEASE doors read it too, to
+// keep-staged keeper (changeoverHoldsSpot); the RELEASE doors read it too, to
 // refuse a tap at a waiting position while an act naming it is out
 // (loadWaitsOnCore).
 // PIN: TestChangingTask_AnOpenTaskStillToChange

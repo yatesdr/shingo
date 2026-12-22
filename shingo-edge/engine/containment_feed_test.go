@@ -140,6 +140,41 @@ func TestContainmentCopy_SurvivesARestart(t *testing.T) {
 	}
 }
 
+// TestContainmentCopy_ARestartDecidesOnlyAfterItsOwnAck: the copy a restart
+// reads back is not decided from on an ack the last process's heartbeat drew,
+// though that ack quotes the copy's digest; it is once an ack to this
+// process's own heartbeat confirms it. Each ack goes through the gate and then
+// OnCoreAck, as main.go's ack closure takes it
+// (TestInboundGate_OnlyAnAnswerToThisProcessMovesAnything).
+func TestContainmentCopy_ARestartDecidesOnlyAfterItsOwnAck(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	first := testEngine(t, db)
+	snap := containmentTestSnapshot(t, "burr")
+	testutil.MustNoErr(t, first.ApplyContainmentSnapshot(snap), "apply")
+
+	second := testEngine(t, db)
+	second.loadFeedCopies()
+	second.loadContainmentCopy()
+	ack := &protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC(),
+		Feeds: map[string]string{protocol.FeedContainment: snap.Digest}}
+	take := func(corID string) {
+		if second.TakeCoreAnswer(protocol.SubjectEdgeHeartbeatAck, corID) {
+			second.OnCoreAck(ack)
+		}
+	}
+	second.SentToCore(protocol.SubjectEdgeHeartbeat, "hb-second")
+
+	take("hb-first")
+	if _, err := second.containmentForDecision("QH.A"); err == nil {
+		t.Error("the restarted Edge decides from its read-back copy on the last process's ack")
+	}
+	take("hb-second")
+	if _, err := second.containmentForDecision("QH.A"); err != nil {
+		t.Errorf("after its own heartbeat's ack the restarted Edge still refuses: %v", err)
+	}
+}
+
 // A new Edge on an old Core: the ack carries no Feeds map and no snapshot ever
 // arrives. The Edge reads as holding nothing, quotes "" every heartbeat (an
 // old Core ignores the map), and knows the Core is old, which is what the

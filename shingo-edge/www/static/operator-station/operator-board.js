@@ -9,7 +9,7 @@
 //
 // Every tap goes through the acts its caller hands in (operator-render.js).
 
-import { el } from './operator-util.js';
+import { el, SENDS } from './operator-util.js';
 import { boardModel, boardViewport, fitBoard, statusRowLayout, GEOM } from './operator-board-model.js';
 
 // What the person at the screen chose; this screen only, nothing is stored.
@@ -184,7 +184,7 @@ function buildBar(bar, acts) {
     const wrap = el('div', { className: 'os-pc-bar' });
     bar.buttons.forEach(function (b) {
         const btn = el('button', { type: 'button', className: 'os-pc-btn' + (b.key === 'request' ? ' os-pc-btn--primary' : ''),
-            textContent: b.label });
+            textContent: b.label, dataset: /^request-/.test(b.act.kind) ? SENDS : null });
         if (!b.enabled || acts.busy(b.act)) btn.disabled = true;
         else btn.addEventListener('click', function () { acts.act(b.act); });
         wrap.appendChild(btn);

@@ -137,10 +137,10 @@ export function eventConcerns(view, type, data) {
 //
 // answering is false after a failed view fetch or while the event stream is
 // down (the bus's disconnected, its watchdog included), until a fetch answers
-// with the stream up;
+// with the stream up; away while it is down and no view has answered since;
 // dataAt is when the view on screen was last fetched (the server's clock,
 // ISO). The station's sign reads it (operator-board-model.js staleSign).
-let _link = { answering: true, dataAt: '' };
+let _link = { answering: true, away: false, dataAt: '' };
 
 export function getLink() { return _link; }
 export function setLink(link) { _link = Object.assign({}, _link, link); }

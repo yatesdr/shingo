@@ -243,6 +243,12 @@ Notes on the Core machine:
   itself (`ParkAndTell`). The station is not told `queued` for an order that
   never waited; a park sends one `order.update` `queued` with the reason, and a
   door asks for no scan pass of its own.
+- **Coming back.** What waited on `shingo.orders` while Core was away is read
+  before a robot is sent for any of it: a request's cancel may be behind it. An
+  order born then stays `pending`, and the pass Core asks for after the last
+  waiting message sends it (`messaging.Client.CatchingUp`,
+  `Scanner.HoldWhile`), or the 60 s sweep if the broker went away meanwhile.
+  The hold ends after 30 s at most. One message alone waits for nothing.
 
 ---
 
@@ -455,10 +461,9 @@ excludes it. Ask the loader question of the claim
 not of the mode field; `TestLoaderQuestionHasOneDerivationPoint` holds those
 two as the only readers.
 
-A sixth constant, `simple`, is not a configurable mode: `UpsertClaim` and
-`plantspec.Validate` reject it, and it is only a runtime descriptor for the
-node-empty downgrade, where a claim with an empty head collapses to a plain
-delivery move (`protocol.SwapModeSimple`). A **seventh** value,
+A sixth constant, `simple`, is retired: `UpsertClaim` and `plantspec.Validate`
+reject it, and a legacy row that carries it is read as a type with no swap of
+its own (`protocol.SwapModeSimple`, `noSwapOfItsOwn`). A **seventh** value,
 `press_position`, is the in-memory per-position fan-out marker and must never
 persist.
 
@@ -539,8 +544,8 @@ destination blanks again at dispatch (`requireOutboundDestination`,
 - **Inbound source**: where replacement bins come from (e.g. a supermarket node
   group). For a produce claim the inbound pickup is flagged Empty, so it pulls a
   fresh carrier rather than a full payload bin. A claim's `keep_staged_node`
-  (used in every swap mode) is fetched from instead, with a spare kept standing
-  on it.
+  (used in every swap mode) keeps a spare standing: Core takes that one, or
+  waits for one on its way there, and fetches from the source otherwise.
 - **Inbound staging**: new material stages here before delivery.
 - **Outbound staging**: old material parks here after removal (the single-robot
   shuffle's second hand).
@@ -626,9 +631,9 @@ OutboundStaging, and step 8 is the *last cell step*. So the leg leaves the
 cell's nodes one step AFTER it has placed and BEFORE that placement is on the
 books. A leg stamped departed in that window disappears from every admission
 reader while the position it just filled still reads empty to Core telemetry —
-the level sweep downgrades to a bare move, and the move arrives at a full
-position and holds forever. That is the double-supply race, re-entered from the
-other side, and closing it is what the conjunction is for.
+the level sweep asks again, and the second swap lifts the bin the first has just
+set down. That is the double-supply race, re-entered from the other side, and
+closing it is what the conjunction is for.
 
 **The placement witness is node-scoped**: the cell's runtime shows a bin at
 `claim.CoreNodeName` (`cellPlacementOutstanding`). That is unambiguous because
@@ -680,15 +685,17 @@ AND not departed). They must never disagree:
 |---|---|
 | `CanAcceptOrders` | the runtime slots |
 | `hasActiveSwap` | the runtime slots |
-| `positionWorkedBy` (the vacant-line gate, `gateLineRows`) | the durable rows at the node |
+| `gateLineRows` (REQUEST: an order still to set a bin down here) | the durable rows at the node |
 | `sweepNodeLevel` (auto-reorder) | the durable rows at the node |
-| Station card (`cellCardAction`) | the orders it lists, as `!o.departed` |
+| Station card (`cellCardAction`) | the orders it lists, as `!o.departed && !o.elsewhere` |
 | `clearTasks` (a changeover's waiting position, `planClearPositions`) | the process's live rows at the position's positions, the changeover's own left out |
 | `finishCancelIfClear` (a cancelling changeover) | the process's live rows of the changeover's own origin, at the positions it changes |
 
-The row readers excuse a keep-staged refill (`isSpotRefill`): a plain order
-bound for the claim's inbound staging that never touches the line and never
-departs.
+REQUEST, auto-reorder and the card excuse an order for another of the line's
+positions (`worksTheCell`): a bin coming to its keep-staged spot or to a position
+behind an index line's front, or a wrong bin going home off that spot. None
+touches the line or departs, and any may wait at Core for hours. The server marks
+them for the card (`Order.Elsewhere`).
 
 `cell_left_at` is NOT one of these. It is not an admission answer on its own —
 its only reader is `settleCellPlacement` — and a reader that asked it instead of

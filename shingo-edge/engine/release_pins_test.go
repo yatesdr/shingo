@@ -286,7 +286,7 @@ func TestReleaseOffers_TheViewOffersWhatTheDoorDecides(t *testing.T) {
 			for _, leg := range c.legs {
 				rows = append(rows, *h.order(leg))
 			}
-			page := h.eng.stationService.OrderReleaseOffers(rows)
+			page, _ := h.eng.stationService.OrderReleaseOffers(rows)
 			onPage := ordersPageRelease(t, rows, page)
 			for _, leg := range c.legs {
 				ll := doorLoad(t, h, h.leg(leg))
@@ -344,6 +344,8 @@ func TestNodeSwapReady_AnswersAsTheTile(t *testing.T) {
 		{"steady press-index, only the supply parked", pairAt(index, "evac", T, "supply", S), true},
 		{"steady swap, one robot", consumeSwap, false},
 		{"part change two_robot, both legs parked", coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S), true},
+		{"part change two_robot, both legs parked, being cancelled",
+			cancelledCoreAway(coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S)), false},
 		{"a Core loader's window", atLoaderWindow, false},
 		// The loader's claim wins over the stored two_robot one (tileClaim).
 		{"a parked two_robot pair at a node a Core loader names", func(h *relHarness) {
@@ -626,6 +628,42 @@ func releasePinCells() []relCell {
 				statuses(h, "nevac", S, "nsupply", S)
 			},
 			act: func(h *relHarness) error { return h.eng.ReleaseStagedOrders(h.partnerID, dispEmpty) }},
+
+		// ── G10: a changeover being cancelled ────────────────────────────────
+		// Core never answering CANCEL's act, no act is out: every door refuses
+		// at a position the changeover changes, and the neighbour it leaves
+		// unchanged releases.
+		{name: "G10/the pair's door at a changing position, Core away",
+			want:  "refuse:cancelling | evac=staged supply=staged | rel=- | ingest=0 capred=0",
+			build: cancelledCoreAway(coAt(coTwoRobot, "evac", S, "supply", S)),
+			act:   pairClick(dispEmpty)},
+		{name: "G10/the order's door at a changing position, Core away",
+			want:  "refuse:cancelling | evac=staged supply=staged | rel=- | ingest=0 capred=0",
+			build: cancelledCoreAway(coAt(coTwoRobot, "evac", S, "supply", S)),
+			act:   orderClick("evac", dispEmpty)},
+		{name: "G10/the node's changeover door, Core away",
+			want:  "refuse:cancelling | evac=staged supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[]",
+			build: cancelledCoreAway(coAt(coTwoRobot, "evac", S, "supply", S)),
+			act:   nodeCOClick(dispNone)},
+		{name: "G10/a pair held under the curtain, re-planned once it clears, Core away",
+			want: "ok | evac=staged supply=staged | rel=- | ingest=0 capred=0 | intent:evac=held@0 | intent:supply=held@0 | chip:supply=waiting for the changeover's cancel to end",
+			build: cancelledCoreAway(func(h *relHarness) {
+				withCurtain(curtainLive, coAt(coTwoRobot, "evac", S, "supply", S))(h)
+				var held *release.HeldError
+				if err := pairClick(dispEmpty)(h); !errors.As(err, &held) {
+					h.t.Fatalf("fixture: the pair's RELEASE under a live curtain = %v, want held", err)
+				}
+			}),
+			act: func(h *relHarness) error {
+				h.wl.set(curtainSafe)
+				h.eng.fireIntents(h.nodeID, "floor")
+				return nil
+			},
+			probe: probes(pIntents, pChip("supply"))},
+		{name: "G10/the unchanged neighbour's pair, Core away",
+			want:  "ok | nevac=in_transit nsupply=in_transit evac=staged supply=staged | rel=nevac,nsupply | ingest=1 capred=0",
+			build: cancelledCoreAway(coAt(coSpec{mode: protocol.SwapModeTwoRobot, neighbour: true}, "nevac", S, "nsupply", S, "evac", S, "supply", S)),
+			act:   func(h *relHarness) error { return h.eng.ReleaseStagedOrders(h.partnerID, dispEmpty) }},
 		{name: "L4/per-order release of a departing produce leg",
 			want:  "ok | evac=in_transit supply=dispatched | rel=evac | ingest=1 capred=0 | uop=0 | bin=nil",
 			build: pairAt(twoRobot, "evac", S, "supply", D),

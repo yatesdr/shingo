@@ -104,6 +104,8 @@ func boardFixture() domain.OperatorStationView {
 			// The board's alarm sentences: a card's note.
 			ContainmentFlagged: true,
 			AskPending:         "A full of PART-A is asked of Core; no answer yet",
+			// A line's request Core has not taken (coreWaitAction).
+			CoreWait: &domain.CoreWait{CanCancel: true, Why: "w"},
 		}},
 		Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-A", Role: "produce", Carriers: []string{"TOTE-1"}, Rides: []string{"TOTE-1"},
 			HaveUOP: &have, CapacityUOP: 10, Incoming: true, Node: "PLN_1", ProcessID: 2, ProcessNodeID: 3,
@@ -148,6 +150,7 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 		"loader": objectKeys(t, tile["loader"]),
 		"row":    objectKeys(t, rows[0]),
 		"bin":    objectKeys(t, tile["bin_state"]),
+		"wait":   objectKeys(t, tile["core_wait"]),
 	}
 
 	if _, ok := tile["active_claim"]; ok {
@@ -174,6 +177,10 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 			`\b(?:entry|n|node)\.loader\.([a-z_]+)`: "loader",
 		})...)
 	}
+	reads = append(reads, readsIn(readJS(t, "operator-modal.js"), map[string]string{
+		`\bentry\.(core_wait)\b`: "tile",
+		`\bwait\.([a-z_]+)`:      "wait",
+	})...)
 	if len(reads) < 10 {
 		t.Fatalf("found %d reads; the extraction has stopped seeing the model: %v", len(reads), reads)
 	}
@@ -216,17 +223,18 @@ func TestGlass_ReadsNoBinCount(t *testing.T) {
 	}
 }
 
-// fullOrder is an order row with every field the Go struct carries set.
+// fullOrder is an order row with every field the Go struct carries set but
+// Core's version: a row Core has not taken (awaits_core).
 func fullOrder() domain.Order {
 	s, n, at := "x", int64(1), time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
 	wait := 1
-	return domain.Order{ID: 1, UUID: "u-1", OrderType: "retrieve", Status: "in_transit", ProcessNodeID: &n,
+	return domain.Order{ID: 1, UUID: "u-1", OrderType: "retrieve", Status: "submitted", ProcessNodeID: &n,
 		RetrieveEmpty: true, Quantity: 1, DeliveryNode: "D", StagingNode: "S", SourceNode: "O",
 		WaybillID: &s, ExternalRef: &s, FinalCount: &n, CountConfirmed: true, ETA: &s, AutoConfirm: true,
 		StagedExpireAt: &at, BinID: &n, PayloadCode: "PART-A", PayloadDesc: "d", SiblingOrderID: &n,
 		QueueReason: "r", QueueCode: "c", FaultSince: &at, FaultDeadline: &at, FaultNoticeAfterS: 1,
 		AuthoredBy: "a", OriginID: "o", OriginClass: "c", LaneHeld: true, StationWait: &wait, WaitKind: "k",
-		ReleaseHeld: "h", DepartedAt: &at, Departed: true, CreatedAt: at, UpdatedAt: at, RobotID: "r", ReleaseSent: true,
+		ReleaseHeld: "h", DepartedAt: &at, Departed: true, Elsewhere: true, CreatedAt: at, UpdatedAt: at, RobotID: "r", ReleaseSent: true,
 		ReleaseUnsettled: true, SentHome: true, CancelSent: true, CancelRefused: "c",
 		ProcessName: "p", ProcessNodeName: "pn", StationName: "sn"}
 }
@@ -239,7 +247,7 @@ func fullOrder() domain.Order {
 // domain.Order stays on the Go tile for the engine and the Production page's
 // template.
 var stationOrderKeys = []string{
-	"auto_confirm", "cancel_refused", "cancel_sent", "created_at", "delivery_node", "departed", "eta", "fault_line", "id",
+	"auto_confirm", "awaits_core", "cancel_refused", "cancel_sent", "created_at", "delivery_node", "departed", "elsewhere", "eta", "fault_line", "id",
 	"lane_held", "order_type",
 	"payload_code", "queue_code", "queue_reason", "release_sent", "release_unsettled", "robot_id", "sent_home",
 	"sibling_order_id", "source_node", "status",

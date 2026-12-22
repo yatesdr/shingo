@@ -137,6 +137,7 @@ func (e *Engine) ApplyNodeBinsSnapshot(snap protocol.NodeBinsSnapshot) error {
 		e.recordSeats(func(n *processes.Node) bool { return changed[n.CoreNodeName] })
 	}
 	e.confirmAckedSeatWatches()
+	e.lookAtSign()
 	return nil
 }
 
@@ -203,13 +204,32 @@ type NodeBinsState struct {
 	ConfirmedAt time.Time
 	// Held is false until a snapshot has been applied.
 	Held bool
+	// Why is the decision rule's reason the doors would refuse on the copy
+	// now (Actable), "" when they may decide from it; Acked is
+	// whether this process has taken an ack from Core. The station's sign
+	// reads both (www stampStationBins), so it follows the doors.
+	Why   string
+	Acked bool
 }
 
-// LocalNodeBins is the node-bins copy as this Edge holds it, with its times
-// and whether anything is held. Read-only, and nothing is withheld for age: a
-// screen shows the time beside the value.
+// Reading is the one reading of the copy that the station's sign and page
+// (www binsKnownOf) and the sim operator share: known once a copy is held and
+// this process has taken an ack from Core, waiting while the doors would
+// refuse on it (Why). PIN: TestLocalNodeBins_TheSignReadsTheDoorsRule
+func (s NodeBinsState) Reading() (known, waiting bool) {
+	known = s.Held && s.Acked
+	return known, known && s.Why != ""
+}
+
+// LocalNodeBins is the node-bins copy as this Edge holds it, with its times,
+// whether anything is held, and the decision rule's answer for it. Read-only,
+// and nothing is withheld for age: a screen shows the time beside the value.
+// PIN: TestLocalNodeBins_TheSignReadsTheDoorsRule
 func (e *Engine) LocalNodeBins() NodeBinsState {
-	st := NodeBinsState{}
+	_, why := e.actableCopy()
+	e.feeds.mu.Lock()
+	st := NodeBinsState{Why: why, Acked: !e.feeds.lastAck.IsZero()}
+	e.feeds.mu.Unlock()
 	c := e.nodeBins.Load()
 	if c == nil {
 		return st
@@ -218,6 +238,26 @@ func (e *Engine) LocalNodeBins() NodeBinsState {
 	st.ReceivedAt, st.ConfirmedAt = e.FeedTimes(protocol.FeedBins)
 	return st
 }
+
+// lookAtSign nudges the boards when the bins sign (Reading) no longer reads
+// what they were last told: an ack or a snapshot turned it, or the last ack
+// aged past ActableAckWithin, which nothing announces and the release worker's
+// floor finds (startIntentWorker). Memory only.
+// PIN: TestLocalNodeBins_TheSignReadsTheDoorsRule
+func (e *Engine) lookAtSign() {
+	var now signSaid
+	now.known, now.waiting = e.LocalNodeBins().Reading()
+	e.feeds.mu.Lock()
+	moved := e.feeds.sign != now
+	e.feeds.sign = now
+	e.feeds.mu.Unlock()
+	if moved {
+		e.nudgeBoards()
+	}
+}
+
+// signSaid is the bins sign's reading as the boards were last told it.
+type signSaid struct{ known, waiting bool }
 
 // The watch list is the owned map's bins.watch family (owned.go): one member,
 // the list, at BinWatchDigest of it, and no member while this Edge watches
@@ -405,17 +445,46 @@ func (e *Engine) actableCopy() (*nodeBinsCopy, string) {
 // for: it is not on this Edge's watch list, so Core was never asked about it.
 const NotActableUnwatched = "not on the watch list"
 
-// BinsNotCurrent is a decision about Node refused because the bins copy cannot
-// answer for it now: the copy is not actable (Why is Actable's reason), or it
-// holds no row for the node (NotActableUnwatched). Its sentence is what an
-// operator door shows; an unattended pass logs it with Why and skips.
+// BinsNotCurrent is the one refusal of an act this Edge cannot decide until it
+// hears Core, having changed nothing: the bins copy cannot answer for Node now
+// (Why is Actable's reason, or NotActableUnwatched), or, Node empty, Core has
+// not answered this Edge since it started. Act, given, is what was refused in
+// the operator's words ("cannot start changeover"). A station shows its
+// sentence as a notice (www writeRefusal), the sim operator waits it out
+// (WaitsOnCore), and an unattended pass logs it with Why and skips. Nothing was
+// sent or held, so its sentence says Core has not answered and nothing was
+// done, not that anything waits, and asks for no second press.
+// PIN: TestWaitsOnCore_TheRefusalsThatEndWhenCoreAnswers
 type BinsNotCurrent struct {
+	Act  string
 	Node string
 	Why  string
 }
 
+// nothingWasDone ends the sentence of an act refused because Core has not
+// answered, with nothing sent that Core could still act on.
+const nothingWasDone = ", nothing was done"
+
 func (err *BinsNotCurrent) Error() string {
-	return fmt.Sprintf("Core's picture of %s is not current — try again", err.Node)
+	said := "Core has not answered"
+	if err.Node != "" {
+		said += " for " + err.Node
+	}
+	said += nothingWasDone
+	if err.Act == "" {
+		return said
+	}
+	return err.Act + " — " + said
+}
+
+// WaitsOnCore reports whether err is a refusal that ends when Core answers:
+// this Edge has not heard Core well enough to decide (*BinsNotCurrent), or it
+// asked and the answer has not come (ErrAskPending). A refusal it does not
+// name asks something of a person. The sim operator reads it for its START
+// (simOperator.pressStart). PIN: TestWaitsOnCore_TheRefusalsThatEndWhenCoreAnswers
+func WaitsOnCore(err error) bool {
+	var nc *BinsNotCurrent
+	return errors.As(err, &nc) || errors.Is(err, ErrAskPending)
 }
 
 // binsWhy is the reason a BinsNotCurrent carries, for a log line; any other

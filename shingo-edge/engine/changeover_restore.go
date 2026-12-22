@@ -15,10 +15,10 @@ import (
 // reconciles the open changeover's task states against its orders' statuses,
 // then decides it at its one point (changeoverPoint): a waiting position
 // nothing old works is planned, and a cancelling changeover nothing of its
-// own works is cancelled; one still cancelling has its act asked again
-// (cancelAskedAgain). StartupReconcile, Core's status sync, runs async: this
-// catches up the orders already ended, and the wiring catches the rest as the
-// sync lands.
+// own works is cancelled; one still waiting on an order has its act asked
+// again (actAskedAgain). StartupReconcile, Core's status sync, runs async:
+// this catches up the orders already ended, and the wiring catches the rest as
+// the sync lands.
 // PIN: TestChangeoverStart_AcrossARestartAPositionIsPlannedOnceClear
 func (e *Engine) restoreChangeoverState() {
 	processes, err := e.db.ListProcesses()
@@ -69,9 +69,7 @@ func (e *Engine) restoreChangeoverState() {
 			log.Printf("changeover restore: process %d changeover %d flipped but not finalized: %v", process.ID, changeover.ID, err)
 		}
 		e.changeoverPointFor(changeover)
-		if changeover.State == domain.ChangeoverCancelling {
-			e.cancelAskedAgain(changeover.ID)
-		}
+		e.actAskedAgain(changeover.ID)
 	}
 }
 

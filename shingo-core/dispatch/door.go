@@ -31,6 +31,10 @@ type Acquirer interface {
 	// An order it cannot dispatch is parked with the cause its arm wrote.
 	// Reports whether the order was dispatched.
 	AcquireLocked(orderID int64, pick *SourceResult) bool
+	// CatchingUp reports that Core is still reading what waited for it while it
+	// was away. A request read then may have its cancel behind it, so its order
+	// is left `pending` for the pass that ends the wait.
+	CatchingUp() bool
 }
 
 // SetAcquirer wires the fulfillment scanner into the doors. A dispatcher with
@@ -50,11 +54,16 @@ func (d *Dispatcher) door(fn func()) {
 	d.acquirer.Door(fn)
 }
 
+// catchingUp is Acquirer.CatchingUp, false with no acquirer wired.
+func (d *Dispatcher) catchingUp() bool { return d.acquirer != nil && d.acquirer.CatchingUp() }
+
 // acquireBorn asks for a just-born order's whole hand, once, from inside door.
 // pick is the door's pre-INSERT pick when the acquire should use it (nil
 // otherwise). The acquire parks what it cannot dispatch and tells the station.
+// While Core catches up it asks nothing (Acquirer.CatchingUp).
+// PIN: TestCatchingUp_ACancelBehindItsRequestSendsNoRobot (engine)
 func (d *Dispatcher) acquireBorn(order *orders.Order, pick *SourceResult) {
-	if d.acquirer == nil {
+	if d.acquirer == nil || d.catchingUp() {
 		return
 	}
 	d.acquirer.AcquireLocked(order.ID, pick)

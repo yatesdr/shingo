@@ -191,10 +191,9 @@ func (s *BinService) ensurePhysicalNodeEmpty(nodeID int64) error {
 // refuseOccupied refuses a person putting bin b (nil at create) on a physical
 // node that is not free, at create, the hand move and recovery. Free is the
 // dropoff-capacity gate's answer (nodes.DropOccupancy: no bin on the node and no
-// order holding a claimed bin delivering to it) and no order still to set a bin
-// down there on its way elsewhere (refuseOrdersTo), so a person cannot fill a
-// node a robot is heading to. The order b is claimed by is left out: a cart is
-// not refused its own order's drop. A synthetic node (LANE, NGRP) holds its bins
+// order holding a claimed bin still to set one down there), so a person cannot
+// fill a node a robot is heading to. The order b is claimed by is left out: a
+// cart is not refused its own order's drop. A synthetic node (LANE, NGRP) holds its bins
 // through its children and is not refused. The sentence names the node and what
 // fills it; "already has" stays in it for httpStatusForCreate's conflict.
 // Scar: service-occupied-refusal-names-the-bin
@@ -214,8 +213,10 @@ func (s *BinService) refuseOccupied(node *nodes.Node, b *bins.Bin) error {
 		return fmt.Errorf("check what is at %s or on its way to it: %w", node.Name, err)
 	case standing > 0:
 		return s.refuseBinsOn(node)
+	case inbound > 0:
+		return s.refuseOrdersTo(node, claimer)
 	}
-	return s.refuseOrdersTo(node, claimer, inbound)
+	return nil
 }
 
 // refuseBinsOn is refuseOccupied's sentence for a node with bins standing on it:
@@ -239,13 +240,10 @@ func (s *BinService) refuseBinsOn(node *nodes.Node) error {
 	return fmt.Errorf("%s already has %s; move or retire %s first", node.Name, what, them)
 }
 
-// refuseOrdersTo is refuseOccupied's refusal for a node orders are on their way
-// to set a bin down on, nil when none is: counted, the gate's count of those
-// delivering there, and the rows orders.ListSettingDownAt lists, which add every
-// live order whose steps still to run set a bin down there on its way elsewhere.
-// Each is named by id but the claimer, one of the second kind with where it goes
-// on to.
-func (s *BinService) refuseOrdersTo(node *nodes.Node, claimer int64, counted int) error {
+// refuseOrdersTo is refuseOccupied's sentence for a node orders are on their way
+// to set a bin down on: each by id but the claimer, one that sets it down there
+// on its way elsewhere with where it goes on to.
+func (s *BinService) refuseOrdersTo(node *nodes.Node, claimer int64) error {
 	coming, err := orders.ListSettingDownAt(s.db.DB, node.Name)
 	if err != nil {
 		return fmt.Errorf("check what is on its way to %s: %w", node.Name, err)
@@ -260,9 +258,6 @@ func (s *BinService) refuseOrdersTo(node *nodes.Node, claimer int64, counted int
 			onward = append(onward, fmt.Sprintf("order %d sets a bin down there before going on to %s",
 				in.OrderID, in.DeliveryNode))
 		}
-	}
-	if len(ids) == 0 && counted == 0 {
-		return nil
 	}
 	what, their, those := "order "+strings.Join(ids, ", "), "its", "that order"
 	switch {

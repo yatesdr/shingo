@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 
 	"shingoedge/domain"
 	"shingoedge/engine/changeover"
@@ -136,10 +135,11 @@ func (e *Engine) replanAction(co *processes.Changeover, node *processes.Node) (c
 
 // replanInputs is what START's plan for an open changeover is built from: its
 // two styles' claims, their diffs through START's diff passes
-// (applyChangeoverDiffPostProcessors, on the seats as they stand now), and the
+// (applyChangeoverDiffPostProcessorsAt, on the seats as they stand now), and the
 // process's nodes.
 type replanInputs struct {
 	fromClaims, toClaims []processes.NodeClaim
+	tooling              toolingChangeover
 	diffs                []ChangeoverNodeDiff
 	nodes                []processes.Node
 }
@@ -159,7 +159,9 @@ func (e *Engine) replanInputsOf(co *processes.Changeover) (*replanInputs, error)
 		return nil, fmt.Errorf("list to-style claims: %w", err)
 	}
 	in.toClaims = toClaims
-	if in.diffs, err = e.applyChangeoverDiffPostProcessors(co.ProcessID, DiffStyleClaims(in.fromClaims, toClaims)); err != nil {
+	state := e.nodeStateAt(co.ProcessID)
+	in.tooling = planToolingChangeover(in.fromClaims, toClaims, state)
+	if in.diffs, err = e.applyChangeoverDiffPostProcessorsAt(co.ProcessID, state, DiffStyleClaims(in.fromClaims, toClaims)); err != nil {
 		return nil, err
 	}
 	if in.nodes, err = e.db.ListProcessNodesByProcess(co.ProcessID); err != nil {
@@ -174,32 +176,19 @@ func (in *replanInputs) lockedLines() []string {
 }
 
 // replanOf is START's whole plan for an open changeover from its inputs: the
-// keep-staged spots read as PreviewChangeoverPlan reads them, built by
+// tool change as PreviewChangeoverPlan reads it (toolingAsItStands), built by
 // BuildChangeoverPlan with the pull bits as they stand and the tool change's
 // facts of the two styles. Retry takes one node's action from it, and the
 // changeover's one point its clear waiting positions' (planClearPositions).
 // Its refusal names no button: a waiting position's note shows it too.
 func (e *Engine) replanOf(in *replanInputs) (changeover.Plan, error) {
-	diffs := in.diffs
-	tooling := planToolingChangeover(in.fromClaims, in.toClaims)
-	if spots := changeoverSpots(in.fromClaims, in.toClaims, in.nodes); len(spots) > 0 {
-		reads := e.readSpots(spots)
-		if unknown := unknownSpots(spots, reads); len(unknown) > 0 {
-			return changeover.Plan{}, fmt.Errorf("Core did not say what stands on keep-staged spot %s; try again",
-				strings.Join(unknown, ", "))
-		}
-		live, err := e.db.ListActiveOrders()
-		if err != nil {
-			return changeover.Plan{}, err
-		}
-		less := readsLessLeaving(reads, live, spots, nil)
-		diffs = legDiffs(diffs, less)
-		// The node's leg as START would plan it (withSpots). A retry orders no
-		// spot return of its own, so a leaving spare it would carry out first
-		// is carried by its leg as at START.
-		tooling = tooling.withSpots(less, spotReturns(spots, less, e.spotStops(spots)))
+	// A retry orders no spot return of its own, so a leaving spare it would
+	// carry out first is carried by its leg as at START.
+	tooling, err := e.toolingAsItStands(in.tooling, in.fromClaims, in.toClaims, in.nodes)
+	if err != nil {
+		return changeover.Plan{}, err
 	}
-	return BuildChangeoverPlan(diffs, in.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(in.nodes),
+	return BuildChangeoverPlan(in.diffs, in.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(in.nodes),
 		tooling, e.changeoverPlaces(in.fromClaims, in.toClaims)), nil
 }
 
@@ -209,8 +198,8 @@ func (e *Engine) replanOf(in *replanInputs) (changeover.Plan, error) {
 // cutover. A drop's task, which has no target claim, is marked line_cleared
 // instead. A fanned-out press position resolves its claim through the parent
 // its task was planned from (changeoverToClaim). With the changeover being
-// cancelled it is refused, writing nothing: the position stays on the running
-// style, which the cancel keeps.
+// cancelled it is refused, writing nothing (errSwitchWhileCancelling): the
+// position stays on the running style, which the cancel keeps.
 // PIN: TestSwitchNodeToTarget_RefusedWhileTheChangeoverIsBeingCancelled
 func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	process, err := e.db.GetProcess(processID)
@@ -234,7 +223,7 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	// runtime, and the station rollup runs so an all-drop station completes.
 	changeover, coErr := e.db.GetActiveProcessChangeover(processID)
 	if coErr == nil && changeover.State == domain.ChangeoverCancelling {
-		return errors.New("the changeover is being cancelled, so the position stays on the running style")
+		return errSwitchWhileCancelling
 	}
 	var nodeTask *processes.NodeTask
 	if coErr == nil {
@@ -293,17 +282,28 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	return nil
 }
 
+// errSwitchWhileCancelling is Skip's and Complete Station's refusal while the
+// changeover is being cancelled: the cancel keeps every position on the
+// running style.
+var errSwitchWhileCancelling = errors.New("the changeover is being cancelled, so the line stays on the running style")
+
 // SwitchOperatorStationToTarget switches every node assigned to a station
 // (SwitchNodeToTarget). A node's error is logged and the rest still switch, so
 // one misconfigured node does not hold the station's Complete Station; that
-// node is recovered from its own screen.
+// node is recovered from its own screen. A changeover being cancelled refuses
+// every node, and that refusal is the answer (errSwitchWhileCancelling).
+// PIN: TestChangeoverCancel_NoReleaseAtAPositionItChanges
 func (e *Engine) SwitchOperatorStationToTarget(processID, stationID int64) error {
 	nodes, err := e.db.ListProcessNodesByStation(stationID)
 	if err != nil {
 		return err
 	}
 	for _, node := range nodes {
-		if err := e.SwitchNodeToTarget(processID, node.ID); err != nil {
+		err := e.SwitchNodeToTarget(processID, node.ID)
+		if errors.Is(err, errSwitchWhileCancelling) {
+			return err
+		}
+		if err != nil {
 			log.Printf("switch_station: node %d (process %d): %v — continuing", node.ID, processID, err)
 		}
 	}

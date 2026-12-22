@@ -160,8 +160,8 @@ func TestCensus_PersonDoors(t *testing.T) {
 // TestCensus_DropoffCapacityGateSites pins every place that asks the
 // dropoff-capacity gate, directly or through its in-flight count. The count
 // reads holders, not statuses (orders.InFlightForDropoffSQL: an order counts
-// when it hard-claims a bin bound for the node), so every site below changes
-// behaviour when what a waiting order holds changes. The typed door
+// when it hard-claims a bin it will set down on the node), so every site below
+// changes behaviour when what a waiting order holds changes. The typed door
 // (CheckDropoffCapacityForType) is the gate's body (plan.DropoffCapacityForType);
 // its one caller outside the gate is the cancel-return's loader chooser, which
 // knows the carried bin's type.
@@ -171,7 +171,8 @@ func TestCensus_DropoffCapacityGateSites(t *testing.T) {
 		"CheckDropoffCapacityOver", "DropoffCapacityOver", "dropoffCapacityForTypeOver",
 		"DropOccupancy",
 		"CountInFlightOrdersByDeliveryNodeExcluding", "CountInFlightByDeliveryNode",
-		"CountInFlightByDeliveryNodeExcluding", "InFlightForDropoffSQL")
+		"CountInFlightByDeliveryNodeExcluding", "ListInFlightByDeliveryNodes", "ListSettingDownAt",
+		"settingDownSQL", "InFlightForDropoffSQL")
 	sameSites(t, "the dropoff-capacity gate's callers", got, map[string]string{
 		"dispatch/plan/capacity.go:DropoffCapacity":                   "the gate itself, through its typed form (the planner's since B2; dispatch's CheckDropoffCapacity is its face)",
 		"dispatch/plan/capacity.go:DropoffCapacityOver":               "the gate with its destination read by name through a walk's own read (a complex attempt's); DropoffCapacity is it over the store",
@@ -199,12 +200,17 @@ func TestCensus_DropoffCapacityGateSites(t *testing.T) {
 		"fulfillment/scanner.go:fulfill":                              "the scanner's re-run before every dispatch (a pass's order, or AcquireOne's)",
 		"fulfillment/scanner.go:overflowsWhileParked":                 "a parked push's group's overflow: whether it has room before the reserve is asked (R.39); its answer moves as the gate's does",
 		"store/orders.go:CountInFlightOrdersByDeliveryNodeExcluding":  "the store wrapper",
-		"store/nodes/nodes.go:DropOccupancy":                          "the gate's one answer for a physical node: no bin on it and no order holding a claimed bin on its way",
-		"service/bin_service.go:refuseOccupied":                       "a person's doors (create, the hand move, recovery): the gate's answer, then refuseOrdersTo's wider set (ListSettingDownAt), so a person cannot fill a node a robot is on its way to set a bin down on",
-		"store/orders/orders.go:CountInFlightByDeliveryNode":          "the count",
+		"store/nodes/nodes.go:DropOccupancy":                          "the gate's one answer for a physical node: no bin on it and no order holding a claimed bin that will set one down on it",
+		"service/bin_service.go:refuseOccupied":                       "a person's doors (create, the hand move, recovery): the gate's answer, worded by refuseOrdersTo",
+		"store/orders/orders.go:settingDownSQL":                       "the one spelling of the population: the last drop or any drop still to run, of an order holding a claimed bin",
+		"store/orders/orders.go:CountInFlightByDeliveryNode":          "the count, excluding nobody",
+		"store/orders/orders.go:ListInFlightByDeliveryNodes":          "the same population as rows, read only",
+		"store/orders/orders.go:ListSettingDownAt":                    "the rows for one node",
+		"store/orders.go:ListSettingDownAt":                           "the store wrapper of those rows",
+		"dispatch/complex_fit.go:binComing":                           "the fit: whether a bin is still coming to a bare line or a bare kept spot, the pair aside",
+		"messaging/bins_feed.go:readWatch":                            "the bins row's inbound orders: it gates nothing, and moves exactly when the gate's count does",
+		"service/bin_service.go:refuseOrdersTo":                       "the orders a person's door names once the gate's answer refused it",
 		"store/orders/orders.go:CountInFlightByDeliveryNodeExcluding": "the count, excluding the asker",
-		"store/orders/orders.go:ListInFlightByDeliveryNodes":          "the bins row's inbound orders: the same set as rows, read only (it gates nothing; its answer is the row's inbound and moves exactly when the gate's count does)",
-		"store/orders/orders.go:ListSettingDownAt":                    "a person's doors' orders on their way (refuseOccupied): the gate's set as rows, and every live holder whose steps still to run set a bin down on the node; it gates no robot",
 	}, "A new reader of the dropoff gate is a new site whose answer moves when holds move. "+
 		"Name it here, and say in the phase's PREDICTIONS.md whether its answer changes.")
 }

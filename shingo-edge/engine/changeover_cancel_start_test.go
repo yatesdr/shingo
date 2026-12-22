@@ -8,8 +8,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/orders"
@@ -208,8 +210,8 @@ func TestChangeoverStart_ARefusedStartHasWrittenNothing(t *testing.T) {
 		// START's words name no button: the station's reads Start (or CONFIRM),
 		// the Changeover page's Start Changeover, the health strip's Start
 		// changeover to its style.
-		{"no Core heard yet", "cannot start changeover — Core has not answered this station yet; nothing was " +
-			"changed, try again in a minute", func() { beforeAnyAck(eng) }},
+		{"no Core heard yet", "cannot start changeover — Core has not answered, nothing was done",
+			func() { beforeAnyAck(eng) }},
 	} {
 		c.ack()
 		asked := len(core.taken())
@@ -221,28 +223,41 @@ func TestChangeoverStart_ARefusedStartHasWrittenNothing(t *testing.T) {
 		}
 		unchanged(c.name)
 	}
+
+	// Its look asked and not answered within the wait: no tap is held, so the
+	// words say what Core did, not that the station waits.
+	eng.setAskKinds(protocol.AskKinds())
+	eng.asks.mu.Lock()
+	eng.asks.waitClock = waitRunOut{clock.Real()} // the scripted Core off, no answer comes
+	eng.asks.mu.Unlock()
+	want := "cannot start changeover — Core has not answered, nothing was done"
+	if _, err := eng.StartChangeover(processID, toStyleID, "test", "", false); err == nil || err.Error() != want ||
+		!errors.Is(err, ErrAskPending) {
+		t.Errorf("START with its look unanswered = %v, want %q", err, want)
+	}
+	unchanged("its look unanswered")
 }
 
 // TestChangeoverConfirm_ARefusalAtItsDecideHasWrittenNothing: CONFIRM decides
 // again under its locks (confirmChangeover) before it writes, so a refusal
 // there leaves nothing behind: here the first changeover of a marked press,
-// whose paired position has no process_nodes row, with a keep-staged spot Core
-// has not answered for. No row is made for the position, no changeover
-// opens, and Core is asked nothing (SHAPE section 7 step 1).
+// whose paired position has no process_nodes row, with nowhere for the leaving
+// bins to go. No row is made for the position, no changeover opens, and Core is
+// asked nothing (SHAPE section 7 step 1).
 func TestChangeoverConfirm_ARefusalAtItsDecideHasWrittenNothing(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	processID, _, toStyleID := seedMarkedPressScenario(t, db)
-	_, err := db.DB.Exec(`UPDATE style_node_claims SET keep_staged_node = 'KS-SPOT' WHERE style_id = ?`, toStyleID)
-	testutil.MustNoErr(t, err, "keep a spot")
+	processID, fromStyleID, toStyleID := seedMarkedPressScenario(t, db)
+	_, err := db.DB.Exec(`UPDATE style_node_claims SET outbound_destination = '' WHERE style_id = ?`, fromStyleID)
+	testutil.MustNoErr(t, err, "no destination for the leaving bins")
 	eng := testEngine(t, db)
 	coreNeverAnswers(t, eng)
 	before, err := db.ListPendingOutbox(100)
 	testutil.MustNoErr(t, err, "the outbox before")
 
 	_, _, _, err = eng.confirmChangeover(processID, toStyleID, "test", "")
-	if err == nil || !strings.Contains(err.Error(), "KS-SPOT") {
-		t.Fatalf("CONFIRM with the spot unread = %v, want the refusal naming KS-SPOT", err)
+	if err == nil || !strings.Contains(err.Error(), "Outbound destination") {
+		t.Fatalf("CONFIRM of a trip with nowhere to take the leaving bin = %v, want the refusal naming it", err)
 	}
 	nodes, err := db.ListProcessNodesByProcess(processID)
 	testutil.MustNoErr(t, err, "the process's nodes")
@@ -329,6 +344,76 @@ func TestChangeoverStart_ARefusedActIsShownOnTheWaitingPositions(t *testing.T) {
 	testutil.MustNoErr(t, err, "the node's task")
 	if task.State == domain.NodeTaskWaiting || task.NextMaterialOrderID == nil {
 		t.Errorf("the task after its old order ended is %s with leg %v, want planned with its leg", task.State, task.NextMaterialOrderID)
+	}
+}
+
+// TestChangeoverStart_AnExpiredActIsAskedAgainWhenCoreAnswers: START's act is
+// sent while an old order still works a changing position, and Core is away
+// past the act's life. When Core answers again the act is asked again by
+// itself, on either sign of the loss, as a CANCEL's is
+// (TestChangeoverCancel_AnExpiredActIsAskedAgainWhenCoreAnswers), and the
+// changeover goes on as when Core took the act in its life: the old order is
+// ended, and its position planned.
+func TestChangeoverStart_AnExpiredActIsAskedAgainWhenCoreAnswers(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		lost func(eng *Engine, coID int64, sent protocol.Envelope) // nil: the act is not lost
+	}{
+		{"Core answers the act in its life", nil},
+		{"Core answers the act it got too late", func(eng *Engine, _ int64, sent protocol.Envelope) {
+			eng.HandleEdgeAnswer(answerTo(&sent), &protocol.EdgeAnswer{Kind: protocol.AskChangeoverAct,
+				Status: protocol.AnswerExpired, Sentence: "the request reached Core too late — nothing was done"})
+		}},
+		{"Core's ack after the act's forget time", func(eng *Engine, coID int64, _ protocol.Envelope) {
+			eng.asks.mu.Lock()
+			for _, p := range eng.asks.pending {
+				if p.starts == coID {
+					p.expires = clock.Now().Add(-time.Second)
+				}
+			}
+			eng.asks.mu.Unlock()
+			ackHeld(eng)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
+			eng := testEngineWithOrderBridge(t, db)
+			oldID := seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-old-leg", "PART-OLD", orders.StatusQueued)
+			core := coreFor(t, eng)
+			core.holdActs(true)
+			co, err := eng.StartChangeover(processID, toStyleID, "test", "", true)
+			testutil.MustNoErr(t, err, "START")
+			acts := actsOnOutbox(t, eng)
+			if len(acts) != 1 || acts[0].ask.Changeover != co.ID {
+				t.Fatalf("fixture: acts on the outbox after START = %+v, want its one", acts)
+			}
+
+			if c.lost != nil {
+				testutil.MustNoErr(t, db.AckOutbox(acts[0].id), "the act, sent")
+				c.lost(eng, co.ID, acts[0].env)
+				c.lost(eng, co.ID, acts[0].env)
+				if n := len(actsOnOutbox(t, eng)); n != 1 {
+					t.Errorf("Core heard again: %d act(s) asked again, want 1 for the one expiry", n)
+				}
+			}
+			core.holdActs(false)
+			core.answer(t, eng)
+
+			old, err := db.GetOrder(oldID)
+			testutil.MustNoErr(t, err, "the old order")
+			if old.Status != orders.StatusCancelled {
+				t.Errorf("with Core answering again the old order reads %s, want cancelled by the changeover", old.Status)
+			}
+			tk, err := db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
+			testutil.MustNoErr(t, err, "the position's task")
+			if tk.State == domain.NodeTaskWaiting || tk.NextMaterialOrderID == nil {
+				t.Errorf("with Core answering again the position reads %s, note %q, want it planned with its leg",
+					taskReads(tk), tk.SkipNote)
+			}
+		})
 	}
 }
 
@@ -528,8 +613,8 @@ func TestChangeoverStart_NoReleaseWhileCoreActs(t *testing.T) {
 
 	node, err := h.db.GetProcessNode(h.nodeID)
 	testutil.MustNoErr(t, err, "the node")
-	want := "RELEASE waits at " + node.CoreNodeName + ": Core is deciding what the changeover does with the robots " +
-		"coming there; nothing was changed"
+	want := "RELEASE is not offered at " + node.CoreNodeName + " yet: Core is deciding what the changeover does with " +
+		"the robots coming there, nothing was done"
 	disp := ReleaseDisposition{CalledBy: "test"}
 	for _, door := range []struct {
 		name string

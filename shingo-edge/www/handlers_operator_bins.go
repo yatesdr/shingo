@@ -40,7 +40,7 @@ func (h *Handlers) apiLoadBin(w http.ResponseWriter, r *http.Request) {
 		if writeAskPending(w, r, err) {
 			return
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
@@ -64,6 +64,12 @@ func (h *Handlers) apiRequestEmptyBin(w http.ResponseWriter, r *http.Request) {
 		// At a loader the empty is Core's to order (loader.retrieve): an answer
 		// still coming is "sent", not a refusal.
 		if writeAskPending(w, r, err) {
+			return
+		}
+		// A second press while the first waits for Core is a notice, as from the
+		// other request buttons (writeMaterialRequestError).
+		if advisory(err) {
+			writeAdvisoryRefusal(w, err.Error())
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -141,7 +147,7 @@ func (h *Handlers) apiGetMarketBins(w http.ResponseWriter, r *http.Request) {
 	}
 	bins, err := h.orchestration.FetchMarketBins(id)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	if bins == nil {
@@ -167,7 +173,7 @@ func (h *Handlers) apiPullFromMarket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.orchestration.PullFromMarket(id, req.SourceCoreName); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
@@ -192,7 +198,7 @@ func (h *Handlers) apiClearBin(w http.ResponseWriter, r *http.Request) {
 		if writeAskPending(w, r, err) {
 			return
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
@@ -242,7 +248,7 @@ func (h *Handlers) apiPushEmptyOut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.orchestration.PushEmptyOut(id); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
@@ -391,7 +397,9 @@ func (h *Handlers) apiAckSupplyRefusal(w http.ResponseWriter, r *http.Request) {
 
 // apiPushBin releases a held cart: the bin hold's push (bin.push). The
 // body carries the bin; the node in the path is the tile the tap came from -
-// the push is the bin's, but the redraw scope is the tile's.
+// the push is the bin's, but the redraw scope is the tile's. An ask Core has
+// not answered within the tap's wait is "sent" (writeAskPending), as at every
+// other ask's door. PIN: TestOperatorStations_APendingPushBinIsHeldAsAnAsk
 func (h *Handlers) apiPushBin(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil || id == 0 {
@@ -410,7 +418,10 @@ func (h *Handlers) apiPushBin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.orchestration.PushBin(req.BinID); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		if writeAskPending(w, r, err) {
+			return
+		}
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")

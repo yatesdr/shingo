@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 
 	"shingo/protocol"
@@ -107,12 +108,15 @@ SELECT lc.kanban, b.id, b.label, bt.code, bt.family_id, f.code, lc.place, COALES
  ORDER BY lc.kanban, b.id`
 
 // ListKanbanLoop reads the carts of the named kanbans' loops (nil: all), in one statement.
-func (db *DB) ListKanbanLoop(ids []int64) ([]LoopCart, error) {
+// A cancelled ctx ends the read and returns its error: the keeper's tick passes the
+// engine's stop (KanbanKeeper.Run), so a stop does not wait the statement out.
+// PIN: TestKanbanKeeper_AStopEndsTheLoopRead
+func (db *DB) ListKanbanLoop(ctx context.Context, ids []int64) ([]LoopCart, error) {
 	var arg any
 	if ids != nil {
 		arg = ids
 	}
-	rows, err := db.DB.Query(kanbanLoopSQL, arg, protocol.EpisodeKindKanban)
+	rows, err := db.DB.QueryContext(ctx, kanbanLoopSQL, arg, protocol.EpisodeKindKanban)
 	if err != nil {
 		return nil, fmt.Errorf("kanban loop: %w", err)
 	}

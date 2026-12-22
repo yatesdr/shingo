@@ -13,7 +13,7 @@ import (
 )
 
 // The process has to say it counts. `processes` carries counter_plc_name,
-// counter_tag_name and counter_enabled, which binDrainedAtCoreNode gates on,
+// counter_tag_name and counter_enabled, which drainOf gates on,
 // beside the reporting_points row the poller reads. The tie from a reporting
 // point to a process runs through the style: plantspec.ReportingPoint.Style
 // names a style, plantspec.Style.Process its process (seedEdgeDB's styleProc).
@@ -45,7 +45,7 @@ func freshEdgeDB(t *testing.T) *sql.DB {
 //
 // Scar: the seeder once wrote the reporting_points row and left the process's
 // counter columns at their defaults, so the demo counted while every process
-// declared no counter, and binDrainedAtCoreNode answered DrainUnknown
+// declared no counter, and drainOf answered DrainUnknown
 // plant-wide.
 func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 	db, _, plant := openSeededEdge(t)
@@ -87,7 +87,7 @@ func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 		seen[name] = true
 		if plc != w[0] || tag != w[1] || enabled != 1 {
 			t.Errorf("process %s: counter = %q/%q enabled=%d, want %q/%q enabled=1. The "+
-				"reporting point polls this counter, so binDrainedAtCoreNode — which reads "+
+				"reporting point polls this counter, so drainOf — which reads "+
 				"these columns and not the point — answers DrainUnknown until they agree.",
 				name, plc, tag, enabled, w[0], w[1])
 		}

@@ -190,9 +190,10 @@ const SERVER_NAMES = { core: 'Core', edge: 'this Edge' };
 // of the stream's last frame (bus.js sseStatus), null when none came. The bus
 // says disconnected again on every reconnect attempt that fails, and each
 // redraws the words, so the banner needs no timer. It has no ×: the next
-// connect takes it down.
-export function showLostConnectionBanner(server, lastFrameAt) {
-    let text = 'Lost connection to ' + (SERVER_NAMES[server] || 'the server');
+// connect takes it down. said, given, is what the page knows beyond the drop,
+// in place of "Lost connection to ..." (the station's Edge restarting).
+export function showLostConnectionBanner(server, lastFrameAt, said) {
+    let text = said || 'Lost connection to ' + (SERVER_NAMES[server] || 'the server');
     if (typeof lastFrameAt === 'number' && isFinite(lastFrameAt)) text += ' · last answered ' + answeredAt(lastFrameAt);
     return banner('connection', { text, level: 'warning', dismiss: false });
 }

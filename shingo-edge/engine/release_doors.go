@@ -237,7 +237,7 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 	act := e.newAct(origin, onlyNodeID, disp.CalledBy)
 	act.Purpose = purpose
 	cl := e.loadChangeover(act, processID, onlyNodeID, disp)
-	plan := release.PlanChangeover(cl.snap)
+	plan := release.PlanChangeover(cl.snap, act.actFacts)
 	if plan.Refusal != nil {
 		return ReleaseChangeoverWaitResult{}, plan.Refusal
 	}

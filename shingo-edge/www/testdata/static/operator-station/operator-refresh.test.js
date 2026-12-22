@@ -214,6 +214,9 @@ let cutoverFlag = null;
 let flagFails = 0;
 let viewFails = 0;
 let postFails = 0;
+// netDown: while true nothing answers, as while the Edge restarts: every
+// request is made and refused by the browser.
+let netDown = false;
 // refusals: the bodies the next POSTs are refused with (409), in order.
 let refusals = [];
 let notModified = 0;
@@ -237,8 +240,9 @@ function fetchStub(url, opts) {
     const method = opts.method || 'GET';
     requests.push({ method: method, url: url, at: now, headers: opts.headers || {},
         body: opts.body === undefined ? undefined : JSON.parse(opts.body) });
+    if (url === VIEW_URL) viewGets.push(now);
+    if (netDown) return Promise.reject(new TypeError('Failed to fetch'));
     if (url === VIEW_URL) {
-        viewGets.push(now);
         if (viewFails > 0) { viewFails--; return Promise.resolve(response(502, 'bad gateway')); }
         const text = JSON.stringify(served);
         const etag = etagOf(text);
@@ -289,6 +293,13 @@ let reloads = 0;
 
 // ── load the shipping modules ────────────────────────────────────────────────
 
+// The tab's sessionStorage, and what the page listens for on its window
+// (pagehide: leavePage). A page load that lost a tap left LOST_KEY behind.
+const LOST_KEY = 'os-lost-tap:7';
+const stored = new Map([[LOST_KEY, '1']]);
+const winListeners = {};
+function leavePage() { (winListeners.pagehide || []).forEach(fn => fn({})); }
+
 let composerOpens = 0;
 let composerTarget = null;
 const ctx = vm.createContext({
@@ -300,7 +311,13 @@ const ctx = vm.createContext({
     setInterval: fakeSetInterval,
     document: document,
     window: {
-        innerWidth: 1280, innerHeight: 800, addEventListener() {},
+        innerWidth: 1280, innerHeight: 800,
+        addEventListener(ev, fn) { (winListeners[ev] = winListeners[ev] || []).push(fn); },
+    },
+    sessionStorage: {
+        getItem: (k) => (stored.has(k) ? stored.get(k) : null),
+        setItem: (k, v) => { stored.set(k, String(v)); },
+        removeItem: (k) => { stored.delete(k); },
     },
     EventSource: FakeEventSource,
     location: { reload() { reloads++; } },
@@ -373,12 +390,17 @@ ctx.formatClock = (iso) => String(iso);
 // shared/testdata/components/notice.test.js.
 require('./lend-notice.js')(ctx);
 const bannerCalls = [];
-ctx.showLostConnectionBanner = (server, lastFrameAt) => { bannerCalls.push('show ' + server + ' ' + lastFrameAt); };
+ctx.showLostConnectionBanner = (server, lastFrameAt, words) => {
+    bannerCalls.push('show ' + server + ' ' + lastFrameAt + (words ? ' ' + words : ''));
+};
 ctx.clearLostConnectionBanner = () => { bannerCalls.push('clear'); };
+// FNS keeps each station module's top-level functions, for a panel a test
+// opens directly.
+const FNS = {};
 ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
     'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js',
     'operator-release.js', 'operator-modal.js', 'operator-render.js', 'operator-robot-panel.js',
-].forEach(loadModule);
+].forEach(function (name) { FNS[name] = loadModule(name); });
 const OP = loadModule('operator.js');
 // The toasts up, oldest first, as the notice's stack holds them (none before
 // the first toast makes it), and clearToasts takes the notice's region off the
@@ -421,6 +443,10 @@ async function settle() {
 // ═════════════════════════════════════════════════════════════════════════════
 (async function main() {
 
+// The page loaded with the last page's lost tap still unread (stored, above).
+eq([toastTexts().map(t => t.replace('×', '')), stored.has(LOST_KEY)],
+    [['That tap may not have gone through. Check the tile.'], false],
+    'a tap lost before the reload is said again after it, and once');
 await settle();
 eq(streams.length, 1, 'the station opens one event stream');
 eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'material-refresh', 'core-nodes']
@@ -744,20 +770,134 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     eq(waits, [1000, 2000, 4000, 8000, 10000, 10000], 'a stream that keeps failing reconnects after 1, 2, 4, 8 s, then every 10 s');
     eq(openStream().url, url, 'every reconnect reopens the same URL: the station and the types it takes');
     eq(streams.filter(s => !s.closed).length, 1, 'and holds one stream open');
-    eq(bannerCalls, Array(6).fill('show edge ' + lastFrameAt),
+    // The view answers all through, so only the stream is broken: from the
+    // drop to that first answer the banner has the Edge restarting.
+    eq(bannerCalls, ['show edge ' + lastFrameAt + ' Station restarting'].concat(Array(6).fill('show edge ' + lastFrameAt)),
         'every drop, each failed reconnect included, puts up the lost-connection banner with the last frame\'s time');
     // The build the station first saw stays the one it compares against: every
     // frame naming another build reloads again, a frame naming the first does
     // not.
     openStream().emit('connected', { build: 'build-A' });
     eq(reloads, 0, 'a connect naming the first build seen: no reload');
-    eq(bannerCalls.slice(6), ['clear'], 'the connect takes the lost-connection banner down');
+    eq(bannerCalls.slice(7), ['clear'], 'the connect takes the lost-connection banner down');
     openStream().emit('connected', { build: 'build-B' });
     openStream().emit('heartbeat', { build: 'build-B' });
     eq(reloads, 2, 'every frame naming another build reloads, the second as well as the first');
-    eq([bannerCalls.filter(c => c !== 'clear').length, /showNewBuildBanner/.test(fs.readFileSync(path.join(SRC_DIR, 'operator.js'), 'utf8'))], [6, false],
+    eq([bannerCalls.filter(c => c !== 'clear').length, /showNewBuildBanner/.test(fs.readFileSync(path.join(SRC_DIR, 'operator.js'), 'utf8'))], [7, false],
         'a new build puts up no banner on the station (it names no new-build banner): it reloads');
     reloads = 0;
+    await settle();
+}
+
+// ── the Edge away ────────────────────────────────────────────────────────────
+// While the Edge restarts nothing answers the stream or the view: the page says
+// "Station restarting" and greys what sends (body os-edge-away, operator.css).
+// It learns so from the bus's own drops, each looking at the view once.
+{
+    const header = document.getElementById('os-header-actions');
+    const sign = () => header.descendants().find(n => n.classList.contains('os-stale-sign')).textContent;
+    const away = () => body.classList.contains('os-edge-away');
+    // failedRetry waits out the bus's next reconnect, then fails it.
+    const failedRetry = async () => {
+        const before = streams.length;
+        while (streams.length === before) await advance(500);
+        openStream().fail();
+        await advance(10);
+    };
+    served = pressView();
+    await settle();
+    reloads = 0;
+    eq([away(), sign()], [false, 'Live'], 'the Edge answering: nothing greyed');
+
+    netDown = true;
+    bannerCalls.length = 0;
+    const lastFrameAt = ctx.sseStatus().lastFrameAt;
+    openStream().fail();
+    eq(away(), true, 'the stream drops: greyed at once, before any answer');
+    await advance(10);
+    eq([away(), /^Station restarting · data from \d{4}-/.test(sign())], [true, true],
+        'and the view does not answer: "Station restarting · data from <time>" (' + sign() + ')');
+    for (let i = 0; i < 4; i++) await failedRetry();
+    eq([away(), viewGets.length], [true, 5], 'five drops, one look at the view each: nothing else asks');
+    await advance(900);
+    eq(viewGets.length, 5, 'and no timer of the page\'s own');
+    eq(bannerCalls.filter(c => c !== 'show edge ' + lastFrameAt + ' Station restarting'), [], 'the banner says it over every panel');
+    eq(toastTexts(), [], 'and no toast');
+
+    netDown = false;
+    bannerCalls.length = 0;
+    const before = streams.length;
+    while (streams.length === before) await advance(500);
+    openStream().emit('connected', { build: 'build-A' });
+    eq([away(), bannerCalls], [false, ['clear']], 'the Edge back: live at once');
+    await advance(600);
+    eq(sign(), 'Live', 'and Live once the view answers');
+    await settle();
+
+    // The stream alone broken: the view answers, so the Edge is there and its
+    // buttons work. An Edge on its way down can answer that look too: the next
+    // failed reconnect looks again.
+    bannerCalls.length = 0;
+    served = Object.assign(pressView(), { catalog: { known: false } });
+    openStream().fail();
+    await advance(10);
+    eq([away(), /^Not answering · data from/.test(sign()), bannerCalls.pop()], [false, true, 'show edge ' + ctx.sseStatus().lastFrameAt],
+        'the stream alone down: not greyed, "Not answering", the connection lost');
+    await failedRetry();
+    eq(away(), false, 'a reconnect that fails while the view answers: still not greyed');
+    netDown = true;
+    await failedRetry();
+    eq([away(), /^Station restarting · data from [^·]*$/.test(sign())], [true, true], 'the view stops answering: greyed, and nothing said of Core\'s side');
+    netDown = false;
+    await failedRetry();
+    eq(away(), false, 'the view answers again with the stream still down: live, with no one touching the screen');
+    const n = streams.length;
+    while (streams.length === n) await advance(500);
+    openStream().emit('connected', { build: 'build-A' });
+    await settle();
+
+    // Neither a failed fetch with the stream up nor Core not answering is the
+    // Edge away: REQUEST is saved and sent on.
+    viewFails = 1;
+    fire('material-refresh', { action: 'nudge' });
+    await advance(600);
+    eq([away(), /^Not answering/.test(sign())], [false, true], 'a failed fetch, the stream up: not greyed');
+    keepAlive();
+    await advance(600);
+    served = Object.assign(pressView(), { bins: { known: true, waiting: true } });
+    fire('material-refresh', { action: 'nudge' });
+    await advance(600);
+    eq([away(), sign()], [false, 'Core has not answered'], 'Core not answering: not greyed');
+    served = pressView();
+    await settle();
+
+    // A tap with no answer: one notice, nothing re-sent, and it is stored for
+    // the next page load until someone takes it down.
+    netDown = true;
+    eq(await ctx.postAction('/api/process-nodes/1/request', {}, null), false, 'a tap nothing answered: false');
+    eq(await ctx.postAction('/api/process-nodes/2/request', {}, null), false, 'and another');
+    netDown = false;
+    await advance(60000);
+    eq([toastTexts().map(t => t.replace('×', '')), posts().length], [['That tap may not have gone through. Check the tile.'], 2],
+        'one notice for both, still up a minute on, and nothing sent again');
+    leavePage();
+    eq(stored.has(LOST_KEY), true, 'the page going with the notice up stores it');
+    toastsUp()[0].querySelector('.notice-dismiss').click();
+    leavePage();
+    eq(stored.has(LOST_KEY), false, 'taken down first: nothing to say again');
+    // A tap still out when the page goes was never answered either.
+    let answerPost = null;
+    const real = ctx.fetch;
+    ctx.fetch = () => new Promise(resolve => { answerPost = () => resolve(response(200, '{}')); });
+    const out = ctx.postAction('/api/process-nodes/1/request', {}, null);
+    await flush();
+    leavePage();
+    eq(stored.has(LOST_KEY), true, 'the page going with a tap out stores it');
+    answerPost();
+    await out;
+    ctx.fetch = real;
+    leavePage();
+    eq(stored.has(LOST_KEY), false, 'answered: nothing stored');
     await settle();
 }
 
@@ -951,6 +1091,34 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     served = old;
     await refetch();
     eq(sign(), ['Bins as of 2026-10-17T11:58:00Z', 'stale'], 'bins as of a time');
+    // The doors hold (Core's last ack too old, or the copy not confirmed)
+    // while the copy is not yet old enough for an "as of".
+    const holding = pressView();
+    holding.bins = { known: true, waiting: true };
+    served = holding;
+    await refetch();
+    eq(sign(), ['Core has not answered', 'stale'], 'the doors hold, the copy not old: the sign says so, never Live');
+    holding.bins = { known: true, waiting: true, as_of: '2026-10-17T11:58:00Z' };
+    await refetch();
+    eq(sign(), ['Core has not answered · bins as of 2026-10-17T11:58:00Z', 'stale'], 'waiting, and as of a time');
+    // A load form, and a PUSH EMPTY panel, open while the doors wait: CONFIRM
+    // LOAD and PUSH EMPTY wait with them, and the next view after Core answers
+    // lights both, still open (renderAll: syncLoadDoor, syncWaitingDoors).
+    ctx.openLoadBin(1, ['PART-A'], 0);
+    const confirmLoad = document.getElementById('load-bin-submit');
+    const waited = [confirmLoad.textContent, confirmLoad.disabled];
+    FNS['operator-render.js'].confirmPushEmpty(2, ['TOTE-1'], false, '', null, 'TOTE-1');
+    const pushEmpty = body.descendants().find(n => n.tagName === 'BUTTON' && /^PUSH EMPTY/.test(n.textContent));
+    const pushWaited = pushEmpty ? [pushEmpty.textContent, pushEmpty.disabled] : null;
+    served = pressView();
+    await refetch();
+    eq([waited, [confirmLoad.textContent, confirmLoad.disabled]], [['CORE HAS NOT ANSWERED', true], ['CONFIRM LOAD', false]],
+        'an open load form: CONFIRM LOAD waits on Core, and the next view lights it');
+    eq([pushWaited, pushEmpty ? [pushEmpty.textContent, pushEmpty.disabled] : null],
+        [['PUSH EMPTY — CORE HAS NOT ANSWERED', true], ['PUSH EMPTY', false]],
+        'an open PUSH EMPTY panel: it waits on Core, and the next view lights it');
+    document.getElementById('load-bin-cancel').click();
+    body.descendants().filter(n => n.classList.contains('os-co-picker-overlay')).forEach(n => n.remove());
 
     // The payload catalog (each part's manifest lines, read by the load
     // modal): as of a time, or not known.

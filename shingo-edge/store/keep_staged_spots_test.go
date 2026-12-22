@@ -157,3 +157,52 @@ func TestKeepStagedSpot_ALaneIsRefused(t *testing.T) {
 		t.Fatalf("err = %v, want the lane refusal on keep_staged_node", err)
 	}
 }
+
+// TestSpotKeeper: a kept spot is the line's whose claim keeps it in the style
+// its process runs, and, from a changeover's START to its cutover, in the style
+// it is changing to. A retired claim keeps nothing, nor does a deleted node's.
+func TestSpotKeeper(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	pid, running := seedProcessStyle(t, db, "KS-PROC", "KS-RUNNING")
+	made := func(id int64, err error) int64 {
+		t.Helper()
+		testutil.MustNoErr(t, err, "seed")
+		return id
+	}
+	entering, other := made(db.CreateStyle("KS-ENTERING", "", pid)), made(db.CreateStyle("KS-OTHER", "", pid))
+	node := map[string]int64{}
+	for _, line := range []string{"LINE-A", "LINE-B"} {
+		node[line] = made(db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: line,
+			Code: line, Name: line, Enabled: true}))
+	}
+	claim := func(style int64, line, spot string) int64 {
+		return made(db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spotClaim(style, line, spot, true)))
+	}
+	runsA, _ := claim(running, "LINE-A", "SPOT-1"), claim(running, "LINE-B", "SPOT-2")
+	entersB := claim(entering, "LINE-B", "SPOT-1")
+	claim(other, "LINE-A", "SPOT-3")
+
+	want := func(when, spot, line string, id int64) {
+		t.Helper()
+		gotNode, gotClaim, err := processes.SpotKeeper(db.DB, spot)
+		testutil.MustNoErr(t, err, "read who keeps "+spot)
+		if gotNode != node[line] || gotClaim != id {
+			t.Errorf("%s: %s is kept by node %d, claim %d, want %q's node %d, claim %d", when, spot, gotNode, gotClaim, line, node[line], id)
+		}
+	}
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &running), "run the first style")
+	want("running", "SPOT-1", "LINE-A", runsA)
+	want("a style nothing runs", "SPOT-3", "", 0)
+	want("a node no claim keeps", "LINE-A", "", 0)
+
+	testutil.MustNoErr(t, db.SetTargetStyle(pid, &entering), "change to the second style")
+	want("from START", "SPOT-1", "LINE-B", entersB)
+	want("a spot the entering style leaves", "SPOT-2", "", 0)
+
+	testutil.MustNoErr(t, db.SetTargetStyle(pid, nil), "no changeover")
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(runsA), "retire the claim")
+	want("a retired claim", "SPOT-1", "", 0)
+	testutil.MustNoErr(t, db.DeleteProcessNode(node["LINE-B"]), "delete the line")
+	want("a deleted line", "SPOT-2", "", 0)
+}

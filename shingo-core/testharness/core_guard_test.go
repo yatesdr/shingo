@@ -42,7 +42,7 @@ var mainOnly = map[string]string{
 	"coreHandler.Start()":                                    "the stale-edge pass: a loop on a wall-clock ticker",
 	"defer func() { done := stopStage(\"core handler stop\"": "coreHandler.Start's pair",
 	"subjectRouter, err := buildSubjectRouter(":              "NewCore's takes the cell's routes (harnessOnly)",
-	"coreDataService.StartHeartbeatMaintenance()":            "a 24-hour loop with no stop of its own: a test would leak it",
+	"coreDataService.StartHeartbeatMaintenance(":             "a 24-hour loop: no test runs a day",
 	"ingestor.DebugLog =":                                    "no debug log",
 	"coreDataService.SetEphemeralTopic(msgClient.":           "the ephemeral topic is the Kafka client's (robot_feed_test sets its own)",
 	"eng.SetRobotPositionsPublisher(msgClient.":              "the ephemeral topic is the Kafka client's (robot_feed_test sets its own)",

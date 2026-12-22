@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 
 	"shingo/protocol"
 	"shingocore/dispatch/plan"
@@ -43,13 +44,13 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	// written. The Edge's step builders name one; the door this answers is
 	// the Edge's /api/orders/complex posted by hand.
 	// PIN: TestComplexIntake_RefusesASetDownThatNamesNoNode
-	for i, s := range p.Steps {
-		if s.Action == protocol.ActionDropoff && s.Node == "" {
-			d.refuseComplexIntake(env, p, "invalid_steps", fmt.Sprintf(
-				"step %d of %d sets the bin down but names no node: every set-down must name where the bin goes",
-				i+1, len(p.Steps)))
-			return
-		}
+	if i := slices.IndexFunc(p.Steps, func(s protocol.ComplexOrderStep) bool {
+		return s.Action == protocol.ActionDropoff && s.Node == ""
+	}); i >= 0 {
+		d.refuseComplexIntake(env, p, "invalid_steps", fmt.Sprintf(
+			"step %d of %d sets the bin down but names no node: every set-down must name where the bin goes",
+			i+1, len(p.Steps)))
+		return
 	}
 
 	payloadCode := p.PayloadCode
@@ -79,8 +80,12 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 			// reshuffling, and it resumes to pending and its acquire when the
 			// compound completes. The NGRP-bearing steps are kept for the
 			// resume's re-resolution (reResolveComplexStepsFor).
-			buried = payload.(*BuriedError)
 			resolvedSteps = stepsAsResolved(p.Steps)
+			// A fetch whose bin may stand on a kept spot digs for nothing here: the
+			// pass fits the plan first, and digs only if it still must.
+			if !namesKeptSpot(p.Steps) {
+				buried = payload.(*BuriedError)
+			}
 		case ResolutionCapacity:
 			// Capacity-shaped — preserve the original step shape (NGRP
 			// names intact) so the replay path has the input it needs
@@ -100,6 +105,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 		}
 	}
 
+	keepWaitsOfOldRequest(resolvedSteps, env)
 	stepsJSON, err := json.Marshal(resolvedSteps)
 	if err != nil {
 		d.refuseComplexIntake(env, p, "internal_error", "failed to marshal steps")
@@ -155,8 +161,9 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	// A buried parent does not go to the scanner: it has nothing the scanner
 	// could act on until the blocking bin has been moved. The reshuffle tail
 	// takes it from here and either dispatches the unbury compound or parks the
-	// parent for a later replay.
-	if buried != nil {
+	// parent for a later replay. While Core catches up it is left for the pass,
+	// which plans the same dig: a dig sends robots.
+	if buried != nil && !d.catchingUp() {
 		d.dbg("complex: order %s buried at intake — bin %d in lane %d (slot %s)",
 			p.OrderUUID, buried.Bin.ID, buried.LaneID, buried.Slot.Name)
 		d.planBuriedReshuffleAtIntake(order, payloadCode, stationID, buried)
@@ -178,7 +185,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 // part (ComplexSpec). It is issued pending like every order; its one acquire
 // goes looking, resting in `queued` with its cause. The dropoff-capacity gate
 // counts holders, not statuses (orders.InFlightForDropoffSQL). Both legs of a
-// swap carry the same origin: one fire of applyConsumePlan is one demand
+// swap carry the same origin: one request at the station is one demand
 // served by two rows, so counting the legs as two would read every swap-mode
 // episode twice.
 func complexNeed(stationID string, p *protocol.ComplexOrderRequest, steps []resolvedStep, stepsJSON string) Need {

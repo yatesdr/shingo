@@ -8,8 +8,8 @@ import (
 	"shingoedge/store/processes"
 )
 
-// loadActiveNode loads a process node, its runtime state, and active claim.
-// Pure function - takes db parameter instead of Engine receiver.
+// loadActiveNode loads a process node, its runtime state (its row made if it has
+// none) and its active claim.
 func loadActiveNode(db *store.DB, nodeID int64) (*processes.Node, *processes.RuntimeState, *processes.NodeClaim, error) {
 	node, err := db.GetProcessNode(nodeID)
 	if err != nil {

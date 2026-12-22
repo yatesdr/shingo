@@ -96,7 +96,7 @@ func TestV77_TheCommentIsReplacedAndEveryOrderStays(t *testing.T) {
 		t.Errorf("the other stored statements after v77:\n%q\nwant as before it:\n%q", got, rest)
 	}
 	// In the order a born database makes them: the planner breaks a tie
-	// between two indexes by it (TestKeptSpotRows_ReadsNoHistory).
+	// between two indexes by it.
 	madeIn := `SELECT name FROM sqlite_master WHERE tbl_name = 'orders' AND type = 'index' ORDER BY rowid`
 	if got, want := queryLines(t, db.DB, madeIn), queryLines(t, rawDB(t, bornDB(t)), madeIn); !slices.Equal(got, want) {
 		t.Errorf("orders' indexes after v77, in the order made:\n%q\nwant a born database's:\n%q", got, want)

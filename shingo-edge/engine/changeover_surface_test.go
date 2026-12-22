@@ -42,7 +42,7 @@ import (
 // slot anywhere. That absence is the point: the destination surface must find it
 // on its delivery alone, because the runtime pointer is UI state — it is nulled
 // while an order is still live, press-index legs live in the head node's slots,
-// and primes are deliberately never slotted.
+// and a bin sent to a position behind the front is never slotted.
 func seedOrderTo(t *testing.T, db *store.DB, uuid, deliveryNode string, complex bool, status protocol.Status) int64 {
 	t.Helper()
 	typ := orders.TypeMove

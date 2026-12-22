@@ -725,9 +725,12 @@ func TestCountByDeliveryNode(t *testing.T) {
 }
 
 // TestListInFlightByDeliveryNodes_IsTheGatesSet pins the bins row's inbound
-// list to the dropoff gate's count: for every delivery name, the rows listed
+// list to the dropoff gate's count: for every node name, the rows listed
 // are exactly as many as CountInFlightByDeliveryNodeExcluding(name, 0) counts,
-// in order id order, each with the order's Edge UUID.
+// in order id order, each with the order's Edge UUID. The set is the orders
+// holding a claimed bin that will set one down there: at the last drop whatever
+// the status, and on the way there while the order is live and that step is
+// still to run.
 func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -750,14 +753,38 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 	for _, uuid := range []string{"d", "t", "n", "other"} {
 		claimABinFor(t, db, uuid)
 	}
+	// Two-robot supplies to LINE3-IN by the staging STG-1, done of their steps run.
+	for _, s := range []struct {
+		uuid, status string
+		done         int
+		holds        bool
+	}{
+		{"mid", "in_transit", 1, true},   // on its way to the staging
+		{"ran", "in_transit", 4, true},   // off the staging again, on its way to the line
+		{"mid-q", "queued", 0, false},    // a plan, holding nothing
+		{"mid-x", "cancelled", 1, true},  // over, its claim not let go yet: its last drop alone counts
+		{"twice", "dispatched", 0, true}, // sets down on the staging twice, below
+	} {
+		ids[s.uuid] = mk(s.uuid, s.status, "LINE3-IN")
+		steps := `[{"action":"pickup","node":"MKT"},{"action":"dropoff","node":"STG-1"},{"action":"wait","node":"STG-1"},` +
+			`{"action":"pickup","node":"STG-1"},{"action":"dropoff","node":"LINE3-IN"}]`
+		if s.uuid == "twice" {
+			steps = `[{"action":"dropoff","node":"STG-1"},{"action":"dropoff","node":"STG-1"},{"action":"dropoff","node":"LINE3-IN"}]`
+		}
+		_, err := db.Exec(`UPDATE orders SET steps_json = $2, steps_done = $3 WHERE edge_uuid = $1`, s.uuid, steps, s.done)
+		testutil.MustNoErr(t, err, "plan "+s.uuid)
+		if s.holds {
+			claimABinFor(t, db, s.uuid)
+		}
+	}
 
-	names := []string{"LINE1-IN", "GRP.LINE1-IN", "LINE2-IN", "NOWHERE"}
+	names := []string{"LINE1-IN", "GRP.LINE1-IN", "LINE2-IN", "NOWHERE", "STG-1", "LINE3-IN", "MKT"}
 	got, err := orders.ListInFlightByDeliveryNodes(db, names)
 	testutil.MustNoErr(t, err, "list")
 	byNode := map[string]int{}
 	for i, in := range got {
-		byNode[in.DeliveryNode]++
-		if i > 0 && got[i-1].OrderID >= in.OrderID {
+		byNode[in.Node]++
+		if i > 0 && got[i-1].OrderID > in.OrderID {
 			t.Errorf("rows not in order id order: %d after %d", in.OrderID, got[i-1].OrderID)
 		}
 	}
@@ -769,10 +796,16 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 		}
 	}
 	want := []orders.DropoffInbound{
-		{OrderID: ids["d"], EdgeUUID: "d", DeliveryNode: "LINE1-IN"},
-		{OrderID: ids["t"], EdgeUUID: "t", DeliveryNode: "LINE1-IN"},
-		{OrderID: ids["n"], EdgeUUID: "n", DeliveryNode: "GRP.LINE1-IN"},
-		{OrderID: ids["other"], EdgeUUID: "other", DeliveryNode: "LINE2-IN"},
+		{Node: "LINE1-IN", OrderID: ids["d"], EdgeUUID: "d", DeliveryNode: "LINE1-IN"},
+		{Node: "LINE1-IN", OrderID: ids["t"], EdgeUUID: "t", DeliveryNode: "LINE1-IN"},
+		{Node: "GRP.LINE1-IN", OrderID: ids["n"], EdgeUUID: "n", DeliveryNode: "GRP.LINE1-IN"},
+		{Node: "LINE2-IN", OrderID: ids["other"], EdgeUUID: "other", DeliveryNode: "LINE2-IN"},
+		{Node: "LINE3-IN", OrderID: ids["mid"], EdgeUUID: "mid", DeliveryNode: "LINE3-IN"},
+		{Node: "STG-1", OrderID: ids["mid"], EdgeUUID: "mid", DeliveryNode: "LINE3-IN"},
+		{Node: "LINE3-IN", OrderID: ids["ran"], EdgeUUID: "ran", DeliveryNode: "LINE3-IN"},
+		{Node: "LINE3-IN", OrderID: ids["mid-x"], EdgeUUID: "mid-x", DeliveryNode: "LINE3-IN"},
+		{Node: "LINE3-IN", OrderID: ids["twice"], EdgeUUID: "twice", DeliveryNode: "LINE3-IN"},
+		{Node: "STG-1", OrderID: ids["twice"], EdgeUUID: "twice", DeliveryNode: "LINE3-IN"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("listed %+v\nwant %+v", got, want)

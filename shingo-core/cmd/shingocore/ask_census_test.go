@@ -19,7 +19,8 @@ import (
 // does not regrow a surface one undocumented kind at a time. The server is
 // built as main builds it (buildAskServer over www.Doors.AskDoors) and answers
 // exactly protocol.AskKinds, each over the www.Doors body named beside it; the
-// home clear and the part create replay a repeat. Each retired machine route
+// home clear, the loader retrieve, the part create and the changeover act
+// replay a repeat. Each retired machine route
 // is absent from www/router.go, so no unauthenticated machine write returns.
 // A nil *www.Doors is enough: registration takes method values.
 func TestCensus_AskKinds(t *testing.T) {
@@ -46,8 +47,9 @@ func TestCensus_AskKinds(t *testing.T) {
 		{protocol.AskReseat, "", d.AskReseat, false},
 		// Born on the ask: the seat repair, answered by the landing verb.
 		{protocol.AskSeatRepair, "", d.AskSeatRepair, false},
-		// Born on the ask.
-		{protocol.AskLoaderRetrieve, "", d.AskLoaderRetrieve, false},
+		// Born on the ask. Authors orders, and an unattributed ask has no
+		// episode to subtract them from: a repeat gets its first answer.
+		{protocol.AskLoaderRetrieve, "", d.AskLoaderRetrieve, true},
 		// Born on the ask. Writes a part: a repeat, an expired one included,
 		// gets its first answer.
 		{protocol.AskPartCreate, "", d.AskPartCreate, true},
@@ -56,6 +58,9 @@ func TestCensus_AskKinds(t *testing.T) {
 		// Born on the ask. Cancels and redirects orders: a repeat gets its
 		// first answer.
 		{protocol.AskChangeoverAct, "", d.AskChangeoverAct, true},
+		// Born on the ask. Authors orders, and a repeat finds the first one's on
+		// Core's rows (TestSpareKeep_WhatTheSpotNeeds, engine).
+		{protocol.AskSpareKeep, "", d.AskSpareKeep, false},
 	}
 
 	s, err := buildAskServer(nil, nil, d)

@@ -72,6 +72,7 @@ var callerTable = []callerPattern{
 	{tag: tagOrder, fn: "shingoedge/messaging.(*EdgeHandler)."},
 	{tag: tagOrder, fn: "shingoedge/orders."},
 	{tag: tagOrder, fn: "shingoedge/engine.(*Engine).HandleOrderStatusSnapshots"},
+	{tag: tagOrder, fn: "shingoedge/engine.(*Engine).EndOrdersCoreDoesNotHold"},
 	{tag: tagOrder, fn: "shingoedge/engine.(*Engine).HandleUnlistedOrders"},
 	{tag: tagOrder, fn: "shingoedge/engine.(*Engine).drainIntents"},
 	{tag: tagOrder, file: "engine/operator_"},

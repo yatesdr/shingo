@@ -340,8 +340,9 @@ const (
 	CauseReserveHolding QueueCause = "reserve-holding"
 	// CauseHoldingForOutside — the complex reserve holds a pickup at a position
 	// its cell depends on, for the carrier there: one is coming to the vacant
-	// position, or the one standing there is named by a live move taking it
-	// away (reserveHoldingForOutside). Rendered as waiting_for_outside.
+	// position, the one standing there is named by a live move taking it away,
+	// or the leg cannot take it and Core has said why it stays
+	// (reserveHoldingForOutside). Rendered as waiting_for_outside.
 	CauseHoldingForOutside QueueCause = "holding-for-outside"
 	// CauseComplexSlotReserve — the multi-slot reserve did not complete. Its
 	// value moved from "slot-reserve", one character from

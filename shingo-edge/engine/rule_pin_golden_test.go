@@ -1051,7 +1051,7 @@ func (p *rulePin) namedTestRows() {
 		p.hold(c.one(), 131, "SYN-P")
 		name := fmt.Sprintf("strict %t: departed", strict)
 		p.row(c, name+", hold 131, stroke of 1 (to the cap)", p.stroke(c, 1), "held")
-		(&strandedMonitor{eng: p.g.eng}).tick(time.Now())
+		(&strandedMonitor{eng: p.g.eng}).sweep()
 		p.row(c, name+", the sweep kept the 132, stroke of 1 (past the cap)", p.stroke(c, 1), "dropped + logged no cart")
 	}
 	for _, strict := range []bool{false, true} {

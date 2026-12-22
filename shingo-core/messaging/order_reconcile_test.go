@@ -180,3 +180,28 @@ func TestOrderReconcile_TerminalOrdersAreNotOffered(t *testing.T) {
 		t.Errorf("unlisted = %+v, want none — a finished order is not something the edge is missing", resp.Unlisted)
 	}
 }
+
+// TestOrderReconcile_AFailedReadIsNotAnOrderCoreDoesNotHold: found:false is a
+// fact about Core's orders, which an Edge ends its own order on. An order Core
+// could not read is left out of the answer, neither found nor missing; one it
+// holds no row for is answered found:false.
+func TestOrderReconcile_AFailedReadIsNotAnOrderCoreDoesNotHold(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	cap := &capturingResponder{}
+	svc := NewCoreDataService(db, cap, service.EpochAnnounce{})
+	env, req := edgeAsking("edge.rc5", "rc5-unknown")
+
+	svc.HandleOrderStatusRequest(env, req)
+	resp := cap.payload.(*protocol.OrderStatusResponse)
+	if len(resp.Orders) != 1 || resp.Orders[0].OrderUUID != "rc5-unknown" || resp.Orders[0].Found {
+		t.Fatalf("an order Core holds no row for is answered %+v, want found:false", resp.Orders)
+	}
+
+	_, err := db.Exec(`ALTER TABLE orders RENAME TO orders_unreadable`)
+	testutil.MustNoErr(t, err, "make the orders unreadable")
+	svc.HandleOrderStatusRequest(env, req)
+	if resp := cap.payload.(*protocol.OrderStatusResponse); len(resp.Orders) != 0 {
+		t.Errorf("with its orders unreadable Core answered %+v, want the order left out", resp.Orders)
+	}
+}

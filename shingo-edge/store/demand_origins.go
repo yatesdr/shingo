@@ -134,6 +134,31 @@ func (db *DB) GetOpenDemandOrigin(episodeKey string) (*OpenOrigin, error) {
 	return o, nil
 }
 
+// ListSkippedWithOpenDemand is the skipped orders whose demand episode is still
+// open, that were given no second order and that nothing followed at their
+// position: the ones a stop may have left without their follow-on
+// (engine recoverSequentialBackfills, once per start).
+func (db *DB) ListSkippedWithOpenDemand() ([]int64, error) {
+	rows, err := db.Query(`SELECT o.id FROM orders o
+		WHERE o.status = ? AND o.sibling_order_id IS NULL
+		  AND o.origin_id IN (SELECT origin_id FROM demand_origins_open)
+		  AND o.id = (SELECT MAX(n.id) FROM orders n WHERE n.process_node_id = o.process_node_id)
+		ORDER BY o.id`, protocol.StatusSkipped)
+	if err != nil {
+		return nil, fmt.Errorf("list the skipped orders of open demand: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // MarkDemandOriginUnsent takes a row whose revision 1 was refused back to
 // RevisionUnsent. A row already past 1 has a later message to carry it.
 func (db *DB) MarkDemandOriginUnsent(episodeKey string) error {

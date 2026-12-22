@@ -35,7 +35,8 @@ type MarketBinInfo struct {
 //
 // Steps:
 //  1. Resolve the loader's outbound_destination from the active claim.
-//  2. Its members: the market's group row on the bins copy (groupMembers).
+//  2. Its slots (marketSlots): refused when they are not known, so an empty
+//     list is a market Core has answered for.
 //  3. Their rows in the bins table, under the decision rule: a table that may
 //     not be decided from is refused with its sentence.
 //  4. Return occupied children that hold a bin with a payload.
@@ -57,9 +58,9 @@ func (e *Engine) FetchMarketBins(nodeID int64) ([]MarketBinInfo, error) {
 		return nil, fmt.Errorf("node %s has no outbound_destination configured", node.Name)
 	}
 
-	childNames, known := e.groupMembers(claim.OutboundDestination)
-	if !known || len(childNames) == 0 {
-		return nil, nil
+	childNames, err := e.marketSlots(claim.OutboundDestination)
+	if err != nil {
+		return nil, err
 	}
 
 	rows, err := e.binsForDecision(childNames...)
@@ -83,6 +84,20 @@ func (e *Engine) FetchMarketBins(nodeID int64) ([]MarketBinInfo, error) {
 		})
 	}
 	return result, nil
+}
+
+// marketSlots is the slots of a loader's outbound market as Core answers them:
+// its group row's members on the bins copy (groupMembers). A market the copy
+// has no row for is refused as not answered (BinsNotCurrent), never read as
+// one with no bins; one Core names as a spot, or does not know, has no slots.
+func (e *Engine) marketSlots(market string) ([]string, error) {
+	if members, known := e.groupMembers(market); known {
+		return members, nil
+	}
+	if _, err := e.binsRowAt(market); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("%s has no slots at Core, so there is no bin to pull back from it", market)
 }
 
 // PullFromMarket creates a single move order to pull a bin from a market slot
@@ -111,9 +126,9 @@ func (e *Engine) PullFromMarket(nodeID int64, sourceCoreName string) error {
 	}
 
 	// Verify the source is a child of this loader's outbound destination.
-	children, known := e.groupMembers(claim.OutboundDestination)
-	if !known {
-		return fmt.Errorf("pull from market: the slots of %s are not known yet", claim.OutboundDestination)
+	children, err := e.marketSlots(claim.OutboundDestination)
+	if err != nil {
+		return err
 	}
 	var validSource bool
 	for _, c := range children {

@@ -1146,8 +1146,8 @@ func SetRuntimeWithBin(db *sql.DB, processNodeID int64, activeClaimID, activeBin
 // epochAssignOnBind is the active_bin_epoch rule for a statement that binds a
 // carrier (writes active_bin_id). The column copies Core's bins.delta_epoch,
 // the generation Core uses to discard a bin's previous life's counts, and
-// Core's messages can arrive out of order (a failed publish stays pending
-// while the ones behind it go). So for the same bin the stamp only moves
+// Core's messages can arrive out of order (one the broker goes on refusing
+// stays pending while the ones behind it go). So for the same bin the stamp only moves
 // forward, and a different bin binds at any stamp (each bin counts its own
 // generations). The rule guards the column: an older stamp still lands its
 // count and pointer. Right-hand columns read the row before the write, so

@@ -460,7 +460,7 @@ unverified.
 
 ### Vacant
 
-A position with nothing standing on it (`planVacantLine`). A press's on-deck (its outside, the back
+A position with nothing standing on it. A press's on-deck (its outside, the back
 position) that is vacant when a steady pair reserves has its carrier fetched from the claim's inbound source,
 unless another live order is already bringing one there, when the pair waits ("Waiting for outside material"). A
 changeover's legs are never fetched for (the changeover brings a vacant position its own carrier), nor is a leg
@@ -574,17 +574,18 @@ Node) is a naming convention, and a node can be named `SLN` without being a decl
 The node named by a claim's `inbound_staging`: where a single-robot or two-robot swap parks the incoming bin on its
 way to the line, and where a press's tooling changeover holds the incoming style's bins until tooling is done. Its
 mirror, `outbound_staging`, is where a single-robot swap parks the departing bin. It means only that. A spare kept
-for the line is the **keep-staged node**, a field of its own. A two-robot swap may leave it blank, **No staging**: the
+for the line stands at the **keep-staged node**, which is this same spot. A two-robot swap may leave it blank, **No staging**: the
 robot waits under the incoming bin at the inbound source, which must then be one node.
 
 ### Keep-Staged Node (the spot)
 
-The node named by a claim's `keep_staged_node`: a spot with one spare kept standing for the line, which a REQUEST's
-swap draws from first (from the inbound source when no right spare stands there) and the keep-staged keeper refills
-from the inbound source by plain retrieves (`shingo-edge/engine/keep_staged_spot.go`). A bin standing on it that is
-not the spare is taken home where Core chooses (`protocol.OrderTypeTakeHome`, Core's `Dispatcher.TakeHome`), unless
-Core does not name the bin, did not take it, or a person stopped keep-staged there. Naming one turns keep-staged on,
-in every swap mode; blank is off.
+The node named by a claim's `keep_staged_node`: a spot with one spare kept standing for the line. The line's swap
+names it (`SpareNode`), and Core takes the spare as it sends the robots, or fetches from the inbound source when no
+right one stands there or is on its way. The station asks Core to keep it (`spare.keep`,
+`shingo-edge/engine/keep_staged_keeper.go`) while its switches allow: a person's stop, the line's switch, an idle line,
+a changeover. Core decides what the spot needs on its own rows and makes one order at most (`plan.KeepSpot`,
+`Dispatcher.KeepSpare`): a retrieve to a bare spot, or the take-home of a bin that is not the spare. Naming one turns
+keep-staged on, in every swap mode; blank is off.
 
 ### Changeover
 

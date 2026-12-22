@@ -152,6 +152,9 @@ type changeoverViewData struct {
 	// source of truth for the same computation. The endpoint's one caller is
 	// the desktop Processes page.
 	GateBlockers []domain.Blocker
+	// CoreHeard is the station sign's reading of the bins (NodeBinsState.
+	// Reading): Start Changeover is grey until it holds, as START is refused.
+	CoreHeard bool
 }
 
 func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) changeoverViewData {
@@ -163,6 +166,7 @@ func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) change
 		return d
 	}
 
+	d.CoreHeard, _ = h.engine.LocalNodeBins().Reading()
 	d.Styles, _ = h.engine.StyleService().ListByProcess(activeProcess.ID)
 	// Annotate each style with its sourceability verdict from Edge's local cache
 	// (the picker shows green/yellow selectable, red shown-but-blocked).
@@ -292,6 +296,7 @@ func (h *Handlers) handleChangeover(w http.ResponseWriter, r *http.Request) {
 		"CentralNodeTasks":  d.CentralNodeTasks,
 		"AllNodesComplete":  d.AllNodesComplete,
 		"GateBlockers":      d.GateBlockers,
+		"CoreHeard":         d.CoreHeard,
 		"SourcingByStyle":   d.SourcingByStyle,
 		"ChangeoverHistory": changeoverHistory,
 	}
@@ -320,6 +325,7 @@ func (h *Handlers) handleChangeoverPartial(w http.ResponseWriter, r *http.Reques
 		"CentralNodeTasks": d.CentralNodeTasks,
 		"AllNodesComplete": d.AllNodesComplete,
 		"GateBlockers":     d.GateBlockers,
+		"CoreHeard":        d.CoreHeard,
 		"SourcingByStyle":  d.SourcingByStyle,
 	}
 

@@ -1,5 +1,6 @@
-// The station's helpers: pure ones, and postAction, the one POST door, which
-// says what it was answered in a toast on the notice (shared/notice.js).
+// The station's helpers: pure ones, and sendTap, the one door a tap leaves the
+// page by, under postAction, which says what it was answered in a toast on the
+// notice (shared/notice.js), and postAnswer, whose caller says it.
 
 // serverNow, not Date.now: formatETA below differences a SERVER instant, and
 // the two clocks are not the same one. See shared/clock.js.
@@ -126,29 +127,103 @@ const pendingAsks = new Map();
 const exitTakers = new Map();
 export function takeExitAs(kind, taker) { exitTakers.set(kind, taker); }
 
-// postAnswer posts body to url and resolves {ok, status, body} whatever came
-// back, a fetch that failed or timed out as {ok: false, status: 0} with its
-// words: the answer changeover-start.js's flows read.
-export async function postAnswer(url, body) {
+// ── the Edge away, and a tap it never answered ──
+
+// SENDS is the dataset of a button whose tap sends something. The page greys
+// it, and it takes no tap, while the Edge is away (operator.css); a button that
+// opens a panel or moves about does not carry it.
+// PIN: TestJSUnits/operator-safe-taps.test.js
+export const SENDS = Object.freeze({ sends: '1' });
+
+// awaySaid is what the station says while its Edge is away, '' while it is not.
+let awaySaid = '';
+
+// setEdgeAway greys every button that sends and shuts sendTap, saying words, or
+// with '' undoes both. Core being away is not this: a REQUEST is then saved on
+// the Edge and sent on, and its button stays live.
+export function setEdgeAway(words) {
+    awaySaid = words;
+    document.body.classList[words ? 'add' : 'remove']('os-edge-away');
+}
+
+const LOST_TAP = 'That tap may not have gone through. Check the tile.';
+const LOST_KEY = 'os-lost-tap:' + stationID;
+let tapsOut = 0;
+let lostNotice = null;
+
+// sayLostTap puts the lost-tap notice up until a person takes it down. Lost
+// taps share one: they say the same thing, and the tiles say which.
+function sayLostTap() {
+    lostNotice = toast(LOST_TAP, 'warning', { sticky: true, max: STATION_TOASTS.max });
+}
+
+// keepLostTap carries the notice over a page load, which a restarted Edge
+// always brings (the bus reloads a kiosk on a new build): a page that goes with
+// the notice up, or a tap still out, stores that in the tab, and the next one
+// says it once more. The boot calls it. PIN: TestJSUnits/operator-refresh.test.js
+export function keepLostTap() {
+    window.addEventListener('pagehide', function () {
+        storeLostTap(tapsOut > 0 || (lostNotice && lostNotice.isConnected));
+    });
+    if (storeLostTap(false)) sayLostTap();
+}
+
+// storeLostTap stores or clears the tab's mark and reports whether it was set.
+// A browser that keeps no storage loses the notice, not the station's boot.
+function storeLostTap(on) {
     try {
-        const res = await fetchWithTimeout(url, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
-        }, POST_TIMEOUT_MS);
-        let parsed = null;
-        try { parsed = await res.json(); } catch { parsed = null; }
-        return { ok: res.ok, status: res.status, body: parsed || {} };
+        const was = sessionStorage.getItem(LOST_KEY) !== null;
+        if (on) sessionStorage.setItem(LOST_KEY, '1');
+        else sessionStorage.removeItem(LOST_KEY);
+        return was;
     } catch (err) {
-        return { ok: false, status: 0, body: { error: err && err.name === 'AbortError' ?
-            'No answer — check the board before trying again' : 'Network error' } };
+        console.error('storeLostTap', err);
+        return false;
     }
+}
+
+// sendTap makes the request a tap asks for, once, and resolves its Response, or
+// null, already said to the operator: nothing leaves while the Edge is away,
+// and one with no answer by ms (dropped, refused by the network, too late) may
+// have landed, so it is never sent again and the notice says to look.
+export async function sendTap(url, init, ms) {
+    if (awaySaid) {
+        toast(awaySaid + ', nothing was sent', 'info', STATION_TOASTS);
+        return null;
+    }
+    tapsOut++;
+    try {
+        return await fetchWithTimeout(url, init, ms || POST_TIMEOUT_MS);
+    } catch (err) {
+        console.error('sendTap', url, err);
+        sayLostTap();
+        return null;
+    } finally {
+        tapsOut--;
+    }
+}
+
+function postInit(body) {
+    return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) };
+}
+
+// postAnswer posts body to url and resolves {ok, status, body} whatever came
+// back, for a caller that says it itself (changeover-start.js's flows, the
+// composer); said: true is no answer, which sendTap has already said. ms is past
+// the door's own wait where that is longer than POST_TIMEOUT_MS.
+export async function postAnswer(url, body, ms) {
+    const res = await sendTap(url, postInit(body), ms);
+    if (!res) return { ok: false, status: 0, said: true, body: {} };
+    let parsed = null;
+    try { parsed = await res.json(); } catch { parsed = null; }
+    return { ok: res.ok, status: res.status, body: parsed || {} };
 }
 
 // postAction is the single POST→refresh path: it posts an operator action,
 // says the answer in a toast, and refreshes the view with the caller's
 // loadView, so this module holds no view state. It returns true on a 2xx. A
-// request with no answer by POST_TIMEOUT_MS is given up (false): the modal
-// that sent it comes back live, and the toast says to look at the board,
-// because the action may have landed.
+// request with no answer (sendTap) is given up (false): the modal that sent it
+// comes back live over a view read again, for the operator told to look.
 //   opts.onResult(parsedBody)  called with the decoded success body, for a
 //                              caller that reads the outcome of its own click
 //                              (the loader home's CLEAR message); a per-click
@@ -167,12 +242,12 @@ export async function postAction(url, body, loadView, opts) {
         return false;
     }
     pendingAsks.delete(url);
+    const res = await sendTap(url, postInit(body));
+    if (!res) {
+        if (loadView) loadView();
+        return false;
+    }
     try {
-        const res = await fetchWithTimeout(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body || {})
-        }, POST_TIMEOUT_MS);
         if (!res.ok) {
             const text = await res.text();
             let parsed = null;
@@ -200,7 +275,8 @@ export async function postAction(url, body, loadView, opts) {
                     const took = taker ? await taker(exit.url) : await postAction(exit.url, {}, null);
                     if (took) await postAction(url, body, loadView);
                 };
-                toast(msg, 'error', Object.assign({ sticky: true, action: { label: exit.label, onClick: takeExit } }, STATION_TOASTS));
+                const up = toast(msg, 'error', Object.assign({ sticky: true, action: { label: exit.label, onClick: takeExit } }, STATION_TOASTS));
+                Object.assign(up.querySelector('.notice-action').dataset, SENDS);
                 return false;
             }
             // An ADVISORY refusal is the system working: the request was
@@ -246,8 +322,9 @@ export async function postAction(url, body, loadView, opts) {
         if (loadView) await loadView();
         return true;
     } catch (err) {
+        // Answered, and the connection went before its words arrived.
         console.error('postAction', url, err);
-        toast(err && err.name === 'AbortError' ? 'No answer — check the board before trying again' : 'Network error', 'error', STATION_TOASTS);
+        sayLostTap();
         return false;
     }
 }

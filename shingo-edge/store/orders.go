@@ -247,10 +247,10 @@ func (db *DB) ListDeliveredRetrieveByDeliveryNode(deliveryNode string, retrieveE
 	return orders.ListDeliveredRetrieveByDeliveryNode(db.DB, deliveryNode, retrieveEmpty)
 }
 
-// LiveOrderPlacing reports, for each node, whether a live order is placing a
-// carrier there, in one statement. See orders.PlacingAt.
-func (db *DB) LiveOrderPlacing(nodes ...string) (map[string]orders.Placing, error) {
-	return orders.PlacingAt(db.DB, nodes...)
+// LiveOrderPlacing reports whether a live order is placing a carrier at node,
+// in one statement. See orders.PlacingAt.
+func (db *DB) LiveOrderPlacing(node string) (orders.Placing, error) {
+	return orders.PlacingAt(db.DB, node)
 }
 
 // ListActiveOrdersByDeliveryNodeSet returns non-terminal orders whose

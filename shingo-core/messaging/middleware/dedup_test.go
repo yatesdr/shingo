@@ -17,7 +17,7 @@ import (
 func TestInboxDedup_DuplicateReplay_DroppedSecondCall(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	mw := middleware.NewInboxDedup(db, nil)
+	mw := middleware.NewInboxDedup(db, nil, nil)
 
 	env := &protocol.Envelope{
 		ID:   "test-dedup-1",
@@ -43,7 +43,7 @@ func TestInboxDedup_DuplicateReplay_DroppedSecondCall(t *testing.T) {
 // lacks. db is nil because that path never reads it.
 func TestInboxDedup_EmptyEnvelopeID_AlwaysForwards(t *testing.T) {
 	t.Parallel()
-	mw := middleware.NewInboxDedup(nil, nil)
+	mw := middleware.NewInboxDedup(nil, nil, nil)
 
 	env := &protocol.Envelope{
 		ID:   "",
@@ -66,7 +66,7 @@ func TestInboxDedup_EmptyEnvelopeID_AlwaysForwards(t *testing.T) {
 // TestInboxDedup_NilEnvelope_AlwaysForwards pins that a nil envelope forwards.
 func TestInboxDedup_NilEnvelope_AlwaysForwards(t *testing.T) {
 	t.Parallel()
-	mw := middleware.NewInboxDedup(nil, nil)
+	mw := middleware.NewInboxDedup(nil, nil, nil)
 
 	calls := 0
 	next := func() { calls++ }
@@ -83,7 +83,7 @@ func TestInboxDedup_NilEnvelope_AlwaysForwards(t *testing.T) {
 func TestInboxDedup_DistinctIDs_BothForward(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	mw := middleware.NewInboxDedup(db, nil)
+	mw := middleware.NewInboxDedup(db, nil, nil)
 
 	calls := 0
 	next := func() { calls++ }
@@ -113,7 +113,7 @@ func TestInboxDedup_DuplicateLogged(t *testing.T) {
 	db := testdb.Open(t)
 
 	var logs []string
-	mw := middleware.NewInboxDedup(db, func(format string, args ...any) {
+	mw := middleware.NewInboxDedup(db, nil, func(format string, args ...any) {
 		logs = append(logs, format)
 	})
 

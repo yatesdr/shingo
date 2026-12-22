@@ -11,7 +11,6 @@ import (
 var defaultTTLs = withNeverExpires(map[string]time.Duration{
 	TypeData: 5 * time.Minute,
 
-	TypeOrderRequest:  10 * time.Minute,
 	TypeOrderRedirect: 10 * time.Minute,
 
 	TypeOrderAck:    10 * time.Minute,

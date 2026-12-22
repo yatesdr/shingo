@@ -143,7 +143,7 @@ func rigEnvelope(station string) *protocol.Envelope {
 }
 
 // tick is one keeper tick, and the snapshot it leaves is what card reads.
-func (r *kanbanRig) tick() { r.eng.KanbanKeeper().Tick() }
+func (r *kanbanRig) tick() { r.eng.KanbanKeeper().Tick(r.t.Context()) }
 
 // card is a kanban's line of a type, as of the last tick.
 func (r *kanbanRig) card(group, binType string) engine.KanbanLineState {

@@ -83,6 +83,7 @@ func TestRedirectHome_TheActByWhereEachBinIs(t *testing.T) {
 		leg      func(c rpCell) (*orders.Order, int)
 		want     RedirectVerdict
 		wantRest string // prefix of the rest's shape; "" for no check
+		cancel   bool   // a changeover's CANCEL makes the act
 	}{
 		{name: "a bin carried in is set down at home", prefix: "RDA", want: RedirectSent, wantRest: "dropoff@RDA-STORE",
 			leg: func(c rpCell) (*orders.Order, int) {
@@ -104,6 +105,26 @@ func TestRedirectHome_TheActByWhereEachBinIs(t *testing.T) {
 				a := rdBin(c, "RDC-A", c.part, c.line.ID, 0)
 				return rdLeg(c, "rdc", []resolvedStep{vsPick(c.line.Name), rlWait(c.line.Name, WaitKindStation), vsDrop(out.Name)},
 					map[int]int64{0: a.ID}, map[int64]string{a.ID: "_TRANSIT"}), 1
+			}},
+		{name: "a bin set aside goes back where it was lifted, at a CANCEL", prefix: "RDH", want: RedirectSent, cancel: true,
+			wantRest: "pickup@RDH-STG dropoff@RDH-LINE",
+			leg: func(c rpCell) (*orders.Order, int) {
+				stg := prNode(c.t, c.db, "RDH-STG")
+				a := rdBin(c, "RDH-A", c.part, c.line.ID, 100)
+				return rdLeg(c, "rdh", []resolvedStep{vsPick(c.line.Name), vsDrop(stg.Name), rlWait(stg.Name, WaitKindStation),
+					vsPick(stg.Name), vsDrop(c.line.Name)}, map[int]int64{0: a.ID}, map[int64]string{a.ID: stg.Name}), 2
+			}},
+		{name: "a bin on quality hold set down short goes on where its order was taking it", prefix: "RDI", want: RedirectSent,
+			wantRest: "pickup@RDI-STG dropoff@RDI-OUT",
+			leg: func(c rpCell) (*orders.Order, int) {
+				stg, out := prNode(c.t, c.db, "RDI-STG"), prNode(c.t, c.db, "RDI-OUT")
+				a := rdBin(c, "RDI-A", c.part, c.line.ID, 100)
+				_, err := c.db.Exec(`UPDATE bins SET quality_hold=true WHERE id=$1`, a.ID)
+				testutil.MustNoErr(c.t, err, "the hold")
+				o := rdLeg(c, "rdi", []resolvedStep{vsPick(c.line.Name), vsDrop(stg.Name), rlWait(stg.Name, WaitKindStation),
+					vsPick(stg.Name), vsDrop(out.Name)}, map[int]int64{0: a.ID}, map[int64]string{a.ID: stg.Name})
+				testutil.MustNoErr(c.t, c.d.holdDrop(out, o.ID), "the drop it holds since it was sent")
+				return o, 2
 			}},
 		{name: "an order that moved no bin is cancelled", prefix: "RDE", want: RedirectCancelled,
 			leg: func(c rpCell) (*orders.Order, int) {
@@ -141,7 +162,7 @@ func TestRedirectHome_TheActByWhereEachBinIs(t *testing.T) {
 			}
 			toLine := coming(c.line.Name)
 
-			got, why := c.d.RedirectHome(o.ID, rdCause)
+			got, why := c.d.redirectHome(o.ID, rdCause, tc.cancel)
 			if got != tc.want {
 				t.Fatalf("Redirect = %s (%s), want %s", got, why, tc.want)
 			}
@@ -175,7 +196,7 @@ func TestRedirectHome_TheActByWhereEachBinIs(t *testing.T) {
 			if after.DeliveryNode != home {
 				t.Errorf("delivery_node %s, want the new last drop %s", after.DeliveryNode, home)
 			}
-			if coming(c.line.Name) || !coming(home) {
+			if coming(c.line.Name) != (home == c.line.Name) || !coming(home) {
 				t.Errorf("coming to the line %v (before the act %v), to %s %v: want coming only where the new rest "+
 					"sets a bin down", coming(c.line.Name), toLine, home, coming(home))
 			}

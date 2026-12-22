@@ -12,13 +12,10 @@ import (
 // changeover_bare_position_test.go — a press with a bare position, changed
 // over.
 //
-// REQUEST has always answered a bare press position with a plain delivery to
-// it and no swap (planVacantLine). The changeover read only the front's seat, so
-// a press whose BACK was bare planned the press's own swap, whose index leg
-// lifts at the back and holds there at Core for a bin that is not coming. Both
-// paths now read vacantPositions: a press with any bare position is planned
-// position by position, a bare position is just delivered to, and a held one
-// gets its own swap.
+// The press's own swap indexes from its back, so on a press with a bare
+// position it lifts where nothing stands. Such a press is planned position by
+// position, each its own whole swap, and Core leaves out the take-away at the
+// bare one as it sends the robots.
 
 func seatsAt(empty ...string) func(string) NodeState {
 	bare := map[string]bool{}
@@ -27,8 +24,7 @@ func seatsAt(empty ...string) func(string) NodeState {
 	}
 	return func(n string) NodeState {
 		if bare[n] {
-			// Empty by every reader: the seat, and the one answer
-			// (binOnNode: Core's record and no landing just now).
+			// Empty by the seat and by Core's record.
 			return NodeState{Seat: SeatEmpty, Empty: true}
 		}
 		return NodeState{Seat: SeatBin}
@@ -43,7 +39,7 @@ func planPress(state func(string) NodeState) map[string]ChangeoverSituation {
 	diffs := []ChangeoverNodeDiff{{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"} // one carrier: no bin-type split
 	diffs = PlanPressPositions(diffs, ksCatalog(binTypes), state)
-	diffs = ApplyNodeState(diffs, state)
+	diffs = ApplyAlreadyDone(diffs, state)
 	out := map[string]ChangeoverSituation{}
 	for _, d := range diffs {
 		out[d.CoreNodeName] = d.Situation
@@ -62,12 +58,12 @@ func TestChangeoverPress_PlansEachPositionFromItsOwnSeat(t *testing.T) {
 			map[string]ChangeoverSituation{"FRONT": SituationSwap}},
 		{"seats unknown: read held, the press's own swap", func(string) NodeState { return NodeState{} },
 			map[string]ChangeoverSituation{"FRONT": SituationSwap}},
-		{"back bare: deliver to it, swap the front", seatsAt("BACK"),
-			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationAdd}},
-		{"front bare: deliver to it, swap the back", seatsAt("FRONT"),
-			map[string]ChangeoverSituation{"FRONT": SituationAdd, "BACK": SituationSwap}},
-		{"both bare: deliver to each", seatsAt("FRONT", "BACK"),
-			map[string]ChangeoverSituation{"FRONT": SituationAdd, "BACK": SituationAdd}},
+		{"back bare: each position its own swap", seatsAt("BACK"),
+			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationSwap}},
+		{"front bare: each position its own swap", seatsAt("FRONT"),
+			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationSwap}},
+		{"both bare: each position its own swap", seatsAt("FRONT", "BACK"),
+			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationSwap}},
 	} {
 		got := planPress(tc.seat)
 		if len(got) != len(tc.want) {
@@ -82,47 +78,15 @@ func TestChangeoverPress_PlansEachPositionFromItsOwnSeat(t *testing.T) {
 	}
 }
 
-// TestChangeoverPress_BarePositionGetsNoLift: the orders the planner builds
-// for a press with a bare back never pick up at the back.
-func TestChangeoverPress_BarePositionGetsNoLift(t *testing.T) {
-	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
-	to := crossModeFromPressIndex("PART-B", "FRONT", "BACK")
-	// A produce press: a consume one changing part never shifts (rule 9).
-	from.Role, to.Role = protocol.ClaimRoleProduce, protocol.ClaimRoleProduce
-	state := seatsAt("BACK")
-	diffs := []ChangeoverNodeDiff{{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}}
-	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"}
-	diffs = ApplyNodeState(PlanPressPositions(diffs, ksCatalog(binTypes), state), state)
-	nodes := []processes.Node{{ID: 1, Name: "FRONT", CoreNodeName: "FRONT"}, {ID: 3, Name: "BACK", CoreNodeName: "BACK"}}
-	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
-	for _, a := range plan.Actions {
-		if a.Err != nil {
-			t.Fatalf("%s: %v", a.CoreNodeName, a.Err)
-		}
-		for _, spec := range []*changeover.OrderSpec{a.SupplyOrder, a.EvacOrder} {
-			if spec == nil || spec.Complex == nil {
-				continue
-			}
-			for _, st := range spec.Complex.Steps {
-				if st.Action == "pickup" && st.Node == "BACK" {
-					t.Errorf("%s's order lifts at the bare BACK: %+v", a.CoreNodeName, spec.Complex.Steps)
-				}
-			}
-		}
-	}
-}
-
 // TestChangeoverPress_AVacantOnDeckIsBroughtACarrierCoreSeesComing, per
 // press-index mode: a changeover into a press whose on-deck is vacant plans,
-// for each vacant dependent position, an order Core reads as coming to it and
-// no leg lifting from it. Core's vacant-pickup fallback asks
-// orders.CarrierComingTo before it fetches (protocol.OrderPlacesBinAt over each
-// live row, the asker's partner left out; an Add is no leg's partner), so with
-// the index leg's on-deck pickup naming no part it fetches no second carrier
-// for a changeover's own Add. An on-deck both presses name, whose seat cannot
-// say, builds no Add (the press's own swap carries it); one only the incoming
-// press names is brought its carrier short of a bin bound there.
+// for each vacant dependent position, an order Core reads as coming to it.
+// Core's vacant-pickup fallback asks orders.CarrierComingTo before it fetches
+// (protocol.OrderPlacesBinAt over each live row, the asker's partner left out),
+// so with the index leg's on-deck pickup naming no part it fetches no second
+// carrier. An on-deck both presses name, whose seat cannot say, gets no plain
+// order (the press's own swap carries it); one only the incoming press names is
+// always brought its carrier.
 func TestChangeoverPress_AVacantOnDeckIsBroughtACarrierCoreSeesComing(t *testing.T) {
 	t.Parallel()
 	type shape struct {
@@ -207,9 +171,8 @@ func vacantSets(deps []string) [][]string {
 
 // assertVacantOnDeckBrought says, of a changeover plan, that each dependent
 // position in vacant (those to be brought a carrier) has an order Core reads as
-// coming to it that is no leg lifting from it, and that nothing lifts from it;
-// with none to bring (a seat that cannot say on a press both styles run), that
-// no plain order is brought to any of them.
+// coming to it; with none to bring (a seat that cannot say on a press both
+// styles run), that no plain order is brought to any of them.
 func assertVacantOnDeckBrought(t *testing.T, name string, plan changeover.Plan, deps, vacant []string) {
 	t.Helper()
 	type row struct {
@@ -236,22 +199,9 @@ func assertVacantOnDeckBrought(t *testing.T, name string, plan changeover.Plan, 
 			}
 		}
 	}
-	lifts := func(r row, node string) bool {
-		for _, s := range r.steps {
-			if s.Action == protocol.ActionPickup && s.Node == node {
-				return true
-			}
-		}
-		return false
-	}
-	isVacant := map[string]bool{}
 	for _, v := range vacant {
-		isVacant[v] = true
 		coming := 0
 		for _, r := range rows {
-			if lifts(r, v) {
-				t.Errorf("%s: an order lifts at the vacant %s: %s %+v", name, v, r.orderType, r.steps)
-			}
 			if protocol.OrderPlacesBinAt(r.orderType, r.steps, r.delivery, v) {
 				coming++
 			}

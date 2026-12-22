@@ -313,9 +313,8 @@ func TestLevelSweep_ParkedSideIsNotSkipped(t *testing.T) {
 // nodes asked (the ladder above): every order a pass mints as its row carries
 // it, the runtime pointers the asks set, the episodes they open, and the
 // sweep's own account of each breached node, over two passes of the ladder
-// (every place empty: the asks downgrade to a delivery), of two breached lines
-// with a carrier on them (the swaps), and of a breached node a changeover holds
-// back at the gate. The gate and the request read the node, its runtime and its
+// (every place empty), of two breached lines with a carrier on them (the same
+// swaps), and of a breached node a changeover holds back at the gate. The gate and the request read the node, its runtime and its
 // claim for themselves, after the sweep had read the same rows; whatever
 // carries the sweep's rows into them instead must leave this output byte for
 // byte as it is.
@@ -370,14 +369,14 @@ func TestLevelSweep_WhatTheAsksMint(t *testing.T) {
 		`demand_sweep: node SWAP_PROD role=produce remaining=30 — below its level with nothing in flight; asking`,
 		`pass 2`,
 		`demand_sweep: node HELD_ASK below its level but not accepting orders: changeover in progress`,
-		`demand_sweep: node MINT_PARKED below its level, but order 1 (move, submitted) already points here`,
-		`demand_sweep: node MINT_ASK below its level, but order 2 (move, submitted) already points here`,
-		`demand_sweep: node MINT_PRODFULL below its level, but order 3 (retrieve, submitted) already points here`,
+		`demand_sweep: node MINT_PARKED below its level, but order 1 (complex, submitted) already points here`,
+		`demand_sweep: node MINT_ASK below its level, but order 2 (complex, submitted) already points here`,
+		`demand_sweep: node MINT_PRODFULL below its level, but order 3 (complex, submitted) already points here`,
 		`demand_sweep: node SWAP_CON below its level, but order 4 (complex, submitted) already points here`,
 		`demand_sweep: node SWAP_PROD below its level, but order 5 (complex, submitted) already points here`,
-		`order 1 at MINT_PARKED: move submitted deliver=MINT_PARKED stage= source=SYN_MARKET qty=1 part=SYN-PART-A confirm=true empty=false sibling=false steps=`,
-		`order 2 at MINT_ASK: move submitted deliver=MINT_ASK stage= source=SYN_MARKET qty=1 part=SYN-PART-A confirm=true empty=false sibling=false steps=`,
-		`order 3 at MINT_PRODFULL: retrieve submitted deliver=MINT_PRODFULL stage= source=SYN_MARKET qty=1 part=SYN-PART-B confirm=true empty=true sibling=false steps=`,
+		`order 1 at MINT_PARKED: complex submitted deliver= stage= source= qty=1 part=SYN-PART-A confirm=true empty=false sibling=false steps=[{"action":"wait","node":"MINT_PARKED","wait_kind":"station","purpose":"swap"},{"action":"pickup","node":"MINT_PARKED"},{"action":"dropoff","node":"SYN_MARKET"}]`,
+		`order 2 at MINT_ASK: complex submitted deliver=SYN_MARKET stage= source= qty=1 part=SYN-PART-A confirm=false empty=false sibling=false steps=[{"action":"pickup","node":"SYN_MARKET"},{"action":"dropoff","node":"MINT_STG_IN","exclusive_slot":true},{"action":"wait","node":"MINT_ASK","wait_kind":"station","purpose":"swap"},{"action":"pickup","node":"MINT_ASK"},{"action":"dropoff","node":"MINT_STG_OUT","exclusive_slot":true},{"action":"pickup","node":"MINT_STG_IN"},{"action":"dropoff","node":"MINT_ASK"},{"action":"pickup","node":"MINT_STG_OUT"},{"action":"dropoff","node":"SYN_MARKET"}]`,
+		`order 3 at MINT_PRODFULL: complex submitted deliver=SYN_MARKET stage= source= qty=1 part=SYN-PART-B confirm=false empty=false sibling=false steps=[{"action":"pickup","node":"SYN_MARKET","empty":true},{"action":"dropoff","node":"MINT_STG_IN","exclusive_slot":true},{"action":"wait","node":"MINT_PRODFULL","wait_kind":"station","purpose":"swap"},{"action":"pickup","node":"MINT_PRODFULL"},{"action":"dropoff","node":"MINT_STG_OUT","exclusive_slot":true},{"action":"pickup","node":"MINT_STG_IN"},{"action":"dropoff","node":"MINT_PRODFULL"},{"action":"pickup","node":"MINT_STG_OUT"},{"action":"dropoff","node":"SYN_MARKET"}]`,
 		`order 4 at SWAP_CON: complex submitted deliver=SYN_MARKET stage= source= qty=1 part=SYN-PART-A confirm=false empty=false sibling=false steps=[{"action":"pickup","node":"SYN_MARKET"},{"action":"dropoff","node":"SWAP_STG_IN","exclusive_slot":true},{"action":"wait","node":"SWAP_CON","wait_kind":"station","purpose":"swap"},{"action":"pickup","node":"SWAP_CON"},{"action":"dropoff","node":"SWAP_STG_OUT","exclusive_slot":true},{"action":"pickup","node":"SWAP_STG_IN"},{"action":"dropoff","node":"SWAP_CON"},{"action":"pickup","node":"SWAP_STG_OUT"},{"action":"dropoff","node":"SYN_MARKET"}]`,
 		`order 5 at SWAP_PROD: complex submitted deliver=SYN_MARKET stage= source= qty=1 part=SYN-PART-B confirm=false empty=false sibling=false steps=[{"action":"pickup","node":"SYN_MARKET","empty":true},{"action":"dropoff","node":"SWAP_STG_IN","exclusive_slot":true},{"action":"wait","node":"SWAP_PROD","wait_kind":"station","purpose":"swap"},{"action":"pickup","node":"SWAP_PROD"},{"action":"dropoff","node":"SWAP_STG_OUT","exclusive_slot":true},{"action":"pickup","node":"SWAP_STG_IN"},{"action":"dropoff","node":"SWAP_PROD"},{"action":"pickup","node":"SWAP_STG_OUT"},{"action":"dropoff","node":"SYN_MARKET"}]`,
 		`runtime MINT_ASK: active=2 staged=-`,
@@ -385,7 +384,7 @@ func TestLevelSweep_WhatTheAsksMint(t *testing.T) {
 		`runtime MINT_PRODFULL: active=3 staged=-`,
 		`runtime SWAP_CON: active=4 staged=-`,
 		`runtime SWAP_PROD: active=5 staged=-`,
-		`episode cell|MINT-PROC|SYN-PART-A|consume: cell consume trigger=autoreorder ref=claim:5 process=MINT-PROC node=MINT_PARKED part=SYN-PART-A opened=0 level=25 expected=1 discretionary=false`,
+		`episode cell|MINT-PROC|SYN-PART-A|consume: cell consume trigger=autoreorder ref=claim:5 process=MINT-PROC node=MINT_PARKED part=SYN-PART-A opened=0 level=25 expected=2 discretionary=false`,
 		`episode cell|MINT-PROC|SYN-PART-B|produce: cell produce trigger=autoreorder ref=claim:9 process=MINT-PROC node=MINT_PRODFULL part=SYN-PART-B opened=30 level=30 expected=1 discretionary=false`,
 		`episode cell|SWAP-PROC|SYN-PART-A|consume: cell consume trigger=autoreorder ref=claim:10 process=SWAP-PROC node=SWAP_CON part=SYN-PART-A opened=0 level=25 expected=1 discretionary=false`,
 		`episode cell|SWAP-PROC|SYN-PART-B|produce: cell produce trigger=autoreorder ref=claim:11 process=SWAP-PROC node=SWAP_PROD part=SYN-PART-B opened=30 level=30 expected=1 discretionary=false`,

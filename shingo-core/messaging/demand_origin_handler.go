@@ -30,10 +30,11 @@ func (s *CoreDataService) HandleDemandOrigin(env *protocol.Envelope, st *protoco
 			st.EpisodeKey, station, st.OriginID, err)
 	}
 
-	// An open at a key another episode holds proves the older one ended (the
+	// An open at a key an older episode holds proves the older one ended (the
 	// Edge keys demand_origins_open on episode_key), so it is superseded first;
-	// else the partial unique index refuses the newer one. A close supersedes
-	// nothing. "Not settled" is "open" here: no Edge sends a forecast.
+	// else the partial unique index refuses the newer one. An older episode's
+	// open read again supersedes nothing newer (SupersedeOpenEpisode). A close
+	// supersedes nothing. "Not settled" is "open" here: no Edge sends a forecast.
 	if domain.DemandTenseOf(st.OpenedAt, st.ClosedAt) != domain.DemandSettled {
 		n, err := s.db.SupersedeOpenEpisode(st.EpisodeKey, st.OriginID, st.OpenedAt)
 		if err != nil {

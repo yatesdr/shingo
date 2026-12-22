@@ -9,7 +9,7 @@
 //	ConfigSave     a config save                       config/config.go
 //	Cutover        the changeover door                  engine/operator_changeover_cutover.go
 //	Node           a release act's process nodes, by id   engine/release_act.go
-//	Prime          a keep-staged cell, by core node     engine/operator_produce.go
+//	Cell           a line, by core node                engine/operator_produce.go
 //	CATIDMonitor   the style changeover monitor         engine/plc_catid_monitor.go
 //	Count          the counter fence; a count's transaction begins under it (engine/count_tx.go)
 //	UOPFlush, UOPBucket           the unit accumulator  uop/accumulator.go
@@ -19,10 +19,10 @@
 //	NodeLocks      the release act's node-lock map      engine/release_act.go
 package lockorder
 
-// The ranks. Cutover is outer to Node and Prime: a changeover's START and its
+// The ranks. Cutover is outer to Node and Cell: a changeover's START and its
 // CANCEL's writes take the cells' locks under the door's mutex
 // (confirmChangeover, cancelChangeoverWrites, through lockCells). Node and
-// Prime are keyed: a release act takes its nodes sorted by id and a
+// Cell are keyed: a release act takes its nodes sorted by id and a
 // keep-staged changeover its cells sorted by name, so instances of each are
 // held together (Nests). Every lock ranked 100 or more should be a leaf, and a transaction
 // body should take no Go lock. The statement counters (QueryCount, the sim's
@@ -33,7 +33,7 @@ type (
 	ConfigSave      struct{}
 	Cutover         struct{}
 	Node            struct{}
-	Prime           struct{}
+	Cell            struct{}
 	CATIDMonitor    struct{}
 	Count           struct{}
 	UOPFlush        struct{}
@@ -68,14 +68,13 @@ type (
 	SimStatements struct{}
 	SimPLC        struct{}
 
-	KeeperMarks struct{}
 	EngineLoops struct{}
 )
 
 func (ConfigSave) Rank() int      { return 5 }
 func (Cutover) Rank() int         { return 8 }
 func (Node) Rank() int            { return 10 }
-func (Prime) Rank() int           { return 20 }
+func (Cell) Rank() int            { return 20 }
 func (CATIDMonitor) Rank() int    { return 30 }
 func (Count) Rank() int           { return 35 }
 func (UOPFlush) Rank() int        { return 36 }
@@ -110,25 +109,19 @@ func (SimOperator) Rank() int   { return 180 }
 func (SimStatements) Rank() int { return 991 }
 func (SimPLC) Rank() int        { return 184 }
 
-// Rank places the keep-staged keeper's marks lock (keeperQueue), held to add,
-// take or drop marks. markKeeper takes it inside a trigger's own section, and
-// the keeper's worker and a changeover's let-go under a cell's lock, so it
-// should rank above every lock such a caller holds.
-func (KeeperMarks) Rank() int { return 186 }
-
 // Rank places the engine's goroutine group lock (protocol/gogroup), held
 // across an Add and, in Spawn, the go statement. It should rank above every
 // lock a caller of spawn holds: the sim's are the highest such; QueryCount and
 // SimStatements are taken inside the database driver.
 func (EngineLoops) Rank() int { return 190 }
 
-func (Node) Nests() bool  { return true }
-func (Prime) Nests() bool { return true }
+func (Node) Nests() bool { return true }
+func (Cell) Nests() bool { return true }
 
 func (ConfigSave) Name() string      { return "config.Config.saveMu" }
 func (Cutover) Name() string         { return "engine.cutoverMu" }
 func (Node) Name() string            { return "engine.nodeLock(node)" }
-func (Prime) Name() string           { return "engine.primeNodeLock(cell)" }
+func (Cell) Name() string            { return "engine.cellLockFor(cell)" }
 func (CATIDMonitor) Name() string    { return "engine.catidMonitor.mu" }
 func (Count) Name() string           { return "engine.countMu" }
 func (UOPFlush) Name() string        { return "uop.Accumulator.flushMu" }
@@ -162,7 +155,5 @@ func (QueryCount) Name() string      { return "store.queryCount.mu" }
 func (SimOperator) Name() string   { return "engine.simOperator.mu" }
 func (SimStatements) Name() string { return "main.stmtObserver.mu" }
 func (SimPLC) Name() string        { return "simwarlink.FakeClient.mu" }
-
-func (KeeperMarks) Name() string { return "engine.keeperQueue.mu" }
 
 func (EngineLoops) Name() string { return "engine.Engine.loops.mu" }

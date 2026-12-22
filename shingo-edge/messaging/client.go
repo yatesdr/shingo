@@ -200,13 +200,7 @@ func (c *Client) Subscribe(topic string, handler func(payload []byte)) error {
 	if c.kafkaW == nil {
 		return fmt.Errorf("kafka not connected")
 	}
-	c.kafkaR = kafkago.NewReader(kafkago.ReaderConfig{
-		Brokers:     m.Kafka.Brokers,
-		Topic:       topic,
-		GroupID:     m.Kafka.GroupID,
-		Logger:      kafkago.LoggerFunc(c.groupLog),
-		ErrorLogger: kafkago.LoggerFunc(c.groupErrorLog),
-	})
+	c.kafkaR = newGroupReader(m, topic, c.groupLog, c.groupErrorLog)
 	c.DebugLog.Log("subscribed to topic=%s group=%s", topic, m.Kafka.GroupID)
 	go c.readLoop(topic, handler)
 	return nil
@@ -272,13 +266,7 @@ func (c *Client) readLoop(topic string, handler func(payload []byte)) {
 			if c.kafkaR != nil {
 				c.kafkaR.Close()
 			}
-			c.kafkaR = kafkago.NewReader(kafkago.ReaderConfig{
-				Brokers:     m.Kafka.Brokers,
-				Topic:       topic,
-				GroupID:     m.Kafka.GroupID,
-				Logger:      kafkago.LoggerFunc(c.groupLog),
-				ErrorLogger: kafkago.LoggerFunc(c.groupErrorLog),
-			})
+			c.kafkaR = newGroupReader(m, topic, c.groupLog, c.groupErrorLog)
 			c.mu.Unlock()
 			c.DebugLog.Log("reader reconnected for topic=%s", topic)
 			continue

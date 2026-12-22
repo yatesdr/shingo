@@ -65,13 +65,16 @@ func dsn(cfg *config.PostgresConfig) string {
 		connectTimeoutSeconds, statementTimeoutSeconds*1000, lockTimeoutSeconds*1000)
 }
 
-// pgxConnConfig parses the DSN and pins the session TimeZone to UTC. Postgres
-// reads a zoneless timestamp literal in the session's TimeZone, which otherwise
-// inherits the server's OS zone, so a literal would shift by the offset (the
-// class of bug once behind bins.ConfirmManifest and messaging.PurgeOldOutbox).
-// It is a per-connection default, so other clients are unaffected; code should
-// still bind time.Time rather than format zoneless strings.
-// PIN: TestPgxConnConfig_PinsUTCTimeZone
+// pgxConnConfig parses the DSN and pins two session settings. TimeZone is UTC:
+// Postgres reads a zoneless timestamp literal in the session's TimeZone, which
+// otherwise inherits the server's OS zone (the class of bug once behind
+// bins.ConfirmManifest and messaging.PurgeOldOutbox); code should still bind
+// time.Time. jit is off: Postgres compiles a statement whose estimated cost
+// passes jit_above_cost, and on a table never analyzed (a kanbans table of six
+// rows) the estimate is a guess: the keeper's loop read spent 3.7 s compiling
+// to run in 12 ms, and the fleet concurrency reads had the same fault at a
+// plant. Both are per-connection defaults, so other clients are unaffected.
+// PIN: TestPgxConnConfig_PinsUTCTimeZone, TestSessionSettings_JITIsOff
 func pgxConnConfig(cfg *config.PostgresConfig) (*pgx.ConnConfig, error) {
 	connConfig, err := pgx.ParseConfig(dsn(cfg))
 	if err != nil {
@@ -81,6 +84,7 @@ func pgxConnConfig(cfg *config.PostgresConfig) (*pgx.ConnConfig, error) {
 		connConfig.RuntimeParams = map[string]string{}
 	}
 	connConfig.RuntimeParams["timezone"] = "UTC"
+	connConfig.RuntimeParams["jit"] = "off"
 	return connConfig, nil
 }
 

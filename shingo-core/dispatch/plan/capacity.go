@@ -77,11 +77,11 @@ type CapacityVerdict struct {
 // a bin now, and (true, block) when it cannot: block.Cause names the shape of
 // refusal, which a caller writes through rather than a coarse tag, since the
 // causes have different releasers. excludeOrderID is the caller's own order (0
-// for a preview). Capacity is two physical facts and no status: no bin at the
-// node, and no other order holding a claimed bin delivering there
-// (orders.InFlightForDropoffSQL). An empty or unknown name is not blocked, so
-// the dispatch fails with the real error; a failed read is blocked,
-// capacity-check-failed.
+// for a preview). Capacity is two physical facts: no bin at the node, and no
+// other order holding a claimed bin that will set one down there, at its last
+// drop or on the way to it (nodes.DropOccupancy). An empty or unknown name is
+// not blocked, so the dispatch fails with the real error; a failed read is
+// blocked, capacity-check-failed.
 // PIN: TestCollision_PlainStoreIsRefusedFromACorridorAComplexOrderOccupies (dispatch)
 func DropoffCapacity(db CapacityDB, deliveryNode string, excludeOrderID int64) (blocked bool, block CapacityVerdict) {
 	return DropoffCapacityOver(db, db, deliveryNode, excludeOrderID)

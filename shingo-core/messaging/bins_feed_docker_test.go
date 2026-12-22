@@ -959,8 +959,9 @@ func TestBuildNodeBins_AWatchedGroupsMembers(t *testing.T) {
 
 // A row carries the live orders the dropoff gate counts as on their way to its
 // node, whichever name the order gives it (bare or "parent.child"), in order
-// id order; an order holding no claimed bin is not on its way. Such an order
-// starting moves the digest, so its push goes out.
+// id order, each once; one that sets its bin down there on its way elsewhere is
+// on its way there too, and an order holding no claimed bin is not. Such an
+// order starting moves the digest, so its push goes out.
 func TestBuildNodeBins_InboundOrders(t *testing.T) {
 	t.Parallel()
 	svc, resp, _, _ := pushFixture(t)
@@ -993,6 +994,11 @@ func TestBuildNodeBins_InboundOrders(t *testing.T) {
 	order("ord-bare", "SLOT-1", true)
 	order("ord-dotted", "LANE-1.SLOT-1", true)
 	order("ord-unclaimed", "SMN_A2", false)
+	through := order("ord-through", "SMN_A2", true)
+	_, err = db.DB.Exec(`UPDATE orders SET steps_json = $2 WHERE id = $1`, through, `[{"action":"pickup","node":"STORE-1"},`+
+		`{"action":"dropoff","node":"SLOT-1"},{"action":"pickup","node":"SLOT-1"},`+
+		`{"action":"dropoff","node":"LANE-1.SLOT-1"},{"action":"dropoff","node":"SMN_A2"}]`)
+	testutil.MustNoErr(t, err, "its plan, naming the slot both ways")
 
 	snap, _, err := svc.buildNodeBins("edge.a")
 	testutil.MustNoErr(t, err, "build")
@@ -1004,8 +1010,8 @@ func TestBuildNodeBins_InboundOrders(t *testing.T) {
 	}
 	in := func(uuid string) protocol.NodeBinsInbound { return protocol.NodeBinsInbound{OrderUUID: uuid} }
 	want := map[string][]protocol.NodeBinsInbound{
-		"SMN_A2":        {in("ord-a2")},
-		"LANE-1.SLOT-1": {in("ord-bare"), in("ord-dotted")},
+		"SMN_A2":        {in("ord-a2"), in("ord-through")},
+		"LANE-1.SLOT-1": {in("ord-bare"), in("ord-dotted"), in("ord-through")},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("inbound by row = %+v\nwant %+v", got, want)

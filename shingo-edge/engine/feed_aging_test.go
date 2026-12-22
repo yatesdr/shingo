@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // feed_aging_test.go — a held feed's "as of" reaches an idle board.
@@ -145,5 +146,26 @@ func TestFeedAging_CrossingsTakeTheLaterTime(t *testing.T) {
 		if got := b.stale[protocol.FeedBins]; got != c.stale {
 			t.Errorf("%s: stale %v, want %v", c.name, got, c.stale)
 		}
+	}
+}
+
+// TestOnCoreAck_TheAskKindsAreSetBeforeAnyoneIsWoken: whoever an ack wakes can
+// ask Core at once, so the ack's ask kinds are taken before the first wake. The
+// bins sign turns at this process's first ack and nudges the boards.
+func TestOnCoreAck_TheAskKindsAreSetBeforeAnyoneIsWoken(t *testing.T) {
+	t.Parallel()
+	e := testEngine(t, testEngineDB(t))
+	testutil.MustNoErr(t, e.ApplyNodeBinsSnapshot(protocol.NodeBinsSnapshot{Digest: "bins-1"}), "a snapshot before any ack")
+	e.asks.kinds = nil // no ack of this process has named them yet
+	woken, known := 0, false
+	e.Events.Subscribe(func(evt Event) {
+		if evt.Type == EventBoardNudge {
+			woken++
+			known = e.CoreAnswers(protocol.AskChangeoverLook)
+		}
+	})
+	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: []string{protocol.AskChangeoverLook}})
+	if woken != 1 || !known {
+		t.Errorf("woken %d times, Core's ask kinds known then: %v; want once, and known", woken, known)
 	}
 }

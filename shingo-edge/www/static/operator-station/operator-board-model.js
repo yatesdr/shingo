@@ -447,20 +447,54 @@ export function windowWords(tile, awaiting, hasActiveOrder) {
 // ── what the screen knows: the stale sign ────────────────────────────────────
 
 // binsKnown reports whether the view's bins are known: false while the Edge
-// holds no copy of Core's node bins from a Core that serves them, or when the
-// read over HTTP failed (view.bins.known). A view with no bins key is an
-// older Edge's and reads as known, as before. While bins are not known an
-// absent bin_state means nothing: no act whose offer reads it is offered, and
-// a tile says "could not look".
+// holds no copy of Core's node bins from a Core that serves them, before Core
+// has acked this Edge since it started, or when the read over HTTP failed
+// (view.bins.known). A view with no bins key is an older Edge's and reads as
+// known, as before. While bins are not known an absent bin_state means
+// nothing: no act whose offer reads it is offered, and a tile says "could
+// not look".
 export function binsKnown(view) {
     return !(view && view.bins && view.bins.known === false);
 }
 
+// binsWaiting reports whether the doors refuse on the bins until Core answers
+// (view.bins.waiting, the Edge's decision rule): the sign says so.
+export function binsWaiting(view) {
+    return !!(view && view.bins && view.bins.waiting);
+}
+
+// binsActable reports whether a door that decides on the bins copy may be
+// pressed: the bins known and the doors not waiting, the Edge's rule
+// (engine BinsActable). Otherwise the door answers engine BinsNotCurrent, so
+// it is drawn not pressable, saying CORE_NOT_ANSWERED, and lit again with the
+// next view once Core answers (no press asked twice). A door that asks Core
+// (CLEAR, PUSH, a request) is not gated on it: the ask waits for Core itself.
+// PIN: TestJSUnits/operator-loader-station.test.js (section 25)
+export function binsActable(view) {
+    return binsKnown(view) && !binsWaiting(view);
+}
+
+// CORE_NOT_ANSWERED is what a door not pressable by binsActable says: the
+// sign's words, and the start of the refusal behind it. Not "waiting": nothing
+// was asked of Core that it could still act on.
+export const CORE_NOT_ANSWERED = 'Core has not answered';
+
+// RESTARTING is what the station says while its Edge is away (operator.js
+// linkChanged): a restart, or a network that dropped, which looks the same
+// from here.
+export const RESTARTING = 'Station restarting';
+
 // staleSign is the station's sign, in the top line of every station: its
-// words and the header dot. link is {answering, dataAt} (operator-state.js
-// getLink); clock(iso) prints a time.
+// words and the header dot. link is {answering, away, dataAt}
+// (operator-state.js getLink); clock(iso) prints a time.
 //
+//   "Station restarting · data from <time>"   the Edge away (RESTARTING), and
+//                                        nothing else: what Core has not said
+//                                        is old news from a page cut off
 //   "Not answering · data from <time>"   a failed view fetch, or the stream down
+//   "Core has not answered"              the doors refuse on the bins until it
+//                                        does (binsWaiting), with "· bins as of
+//                                        <time>" when the copy is not current
 //   "Bins as of <time>"                  the held copy is not current
 //   "Bins not known yet"                 view.bins.known false
 //   "Containment not known yet"          view.containment.known false
@@ -473,9 +507,10 @@ export function binsKnown(view) {
 export function staleSign(view, link, clock) {
     const words = [];
     const answering = !link || link.answering !== false;
-    if (!answering) words.push('Not answering' + (link.dataAt ? ' · data from ' + clock(link.dataAt) : ''));
-    if (view) {
+    if (!answering) words.push((link.away ? RESTARTING : 'Not answering') + (link.dataAt ? ' · data from ' + clock(link.dataAt) : ''));
+    if (view && !(link && link.away)) {
         if (!binsKnown(view)) words.push('Bins not known yet');
+        else if (binsWaiting(view)) words.push(CORE_NOT_ANSWERED + (view.bins.as_of ? ' · bins as of ' + clock(view.bins.as_of) : ''));
         else if (view.bins && view.bins.as_of) words.push('Bins as of ' + clock(view.bins.as_of));
         if (view.containment && view.containment.known === false) words.push('Containment not known yet');
         if (view.catalog && view.catalog.known === false) words.push('Catalog not known yet');
@@ -1394,7 +1429,9 @@ export function boardModel(view, ui) {
 // one); PULL FROM MARKET on a loader with an outbound destination. Its request
 // is not offered while the bins are not known (whether a window holds a bin is
 // what it asks), nor at a stage-2 window (takesBare), which nothing is asked
-// into. PIN: TestJSUnits/operator-board-model.test.js
+// into. PULL FROM MARKET reads the market's bins on the copy, so it waits on
+// Core while the copy is not actable (binsActable).
+// PIN: TestJSUnits/operator-board-model.test.js
 function boardBar(tiles, kind, view) {
     if (kind !== 'payload') return null;
     const entry = tiles[0];
@@ -1416,7 +1453,10 @@ function boardBar(tiles, kind, view) {
         act: isProduce ? { kind: 'request-empty', node: entry.node.id } : { kind: 'request-full', node: entry.node.id, payload: payload },
     }];
     if (isProduce && loaderOf(entry).outbound_dest) {
-        buttons.push({ key: 'market', enabled: true, label: 'Pull from market', act: { kind: 'pull-from-market', node: entry.node.id } });
+        const actable = binsActable(view);
+        buttons.push({ key: 'market', enabled: actable,
+            label: actable ? 'Pull from market' : 'Pull from market — ' + CORE_NOT_ANSWERED,
+            act: { kind: 'pull-from-market', node: entry.node.id } });
     }
     return { buttons: buttons };
 }

@@ -103,7 +103,7 @@ type FlowPreview struct {
 	// count, which would also be true of a preview that failed to plan.
 	Running bool `json:"running,omitempty"`
 	// AlreadyDone names the nodes the styles change that already hold the
-	// incoming part (ApplyNodeState): a changeover planned again after a
+	// incoming part (ApplyAlreadyDone): a changeover planned again after a
 	// cancel. They move nothing, so a flow whose every change is already done
 	// fires no orders and is still a changeover to start — the style flips at
 	// cutover — not a flow that "changes nothing".
@@ -552,15 +552,11 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 	if err != nil {
 		return nil, err
 	}
-	// THE KEEP-STAGED SPOTS ARE DECIDED AS START DECIDES THEM (previewSpots),
-	// so on a keep-staged line Go names the place START takes. Where the bins
-	// table cannot answer for a spot START refuses, and the preview plans the
-	// claims' own legs.
-	diffs, tooling, _, err := e.previewSpots(plan)
+	tooling, err := e.toolingAsItStands(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
 	if err != nil {
 		return nil, err
 	}
-	orderPlan, skipped := BuildChangeoverPlanReporting(diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places)
+	orderPlan, skipped := BuildChangeoverPlanReporting(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places)
 
 	findings = append(findings, planFindings(orderPlan)...)
 
@@ -696,14 +692,14 @@ var ErrRunningPositionMove = domain.ErrRunningPositionMove
 
 // refuseRunningPositionMove is the one gate on a save to the running style
 // (docs/data-model.md, "Saving the running style's flow"). Sources,
-// destinations and routes save freely and take effect on the next trip:
-// every runtime reader resolves its claim when it needs one. A position may
-// change only when no bin is left behind: the diff runs over every node every
-// claim names (claimPlaces: head, paired position, stagings), and a node that
-// stops being named while it holds a bin is refused, as is a newly named node
-// holding another part's bin. The occupancy is read before the transaction
-// (runningMoveOccupancy) and handed in, so this is pure; a copy that cannot
-// answer is refused with a retry.
+// destinations and routes save freely and take effect on the next trip. A
+// position may change only when no bin is left behind: the diff runs over
+// every node every claim names (claimPlaces: head, paired position,
+// stagings), and a node that stops being named while it holds a bin is
+// refused, as is a newly named node holding another part's bin. The occupancy
+// is read before the transaction (runningMoveOccupancy) and handed in, so this
+// is pure; a copy that cannot answer is the Edge waiting on Core
+// (BinsNotCurrent), and a node Core has not said about is named as not known.
 // PIN: TestRunningMove_ABareLeavingPositionSaves, TestRunningMove_ALeavingPositionHoldingABinIsRefusedWithTheCoreFirstWords, TestRunningMove_AMoveOntoAnotherPartsBinIsRefused, TestRunningMove_AStagingChangeThatUnnamesACarrierIsRefused, TestRunningMove_NoCopyIsARetryNotAGuess
 func refuseRunningPositionMove(stored []processes.NodeClaim, draft flowDraft, occ runningOccupancy) error {
 	was := claimPlaces(stored)
@@ -726,15 +722,15 @@ func refuseRunningPositionMove(stored []processes.NodeClaim, draft flowDraft, oc
 	sort.Strings(arriving)
 	rows, err := occ.rows, occ.err
 	if err != nil {
-		return fmt.Errorf("%w: cannot tell whether %s hold a bin: %v",
-			ErrRunningPositionMove, strings.Join(append(append([]string(nil), leaving...), arriving...), ", "), err)
+		return fmt.Errorf("%w: %w", ErrRunningPositionMove, &BinsNotCurrent{
+			Node: strings.Join(append(append([]string(nil), leaving...), arriving...), ", "), Why: binsWhy(err)})
 	}
 	var problems []string
 	for _, n := range leaving {
 		r, ok := rows[n]
 		switch {
 		case !ok || (r.State != protocol.BinsStateEmpty && r.State != protocol.BinsStateOccupied):
-			problems = append(problems, fmt.Sprintf("cannot tell whether %s holds a bin — try again in a moment.", n))
+			problems = append(problems, fmt.Sprintf("Core has not said yet whether %s holds a bin.", n))
 		case r.Occupied:
 			move := "Move the bin in Core first (Bins → Move)"
 			if len(arriving) == 1 {
@@ -747,7 +743,7 @@ func refuseRunningPositionMove(stored []processes.NodeClaim, draft flowDraft, oc
 		r, ok := rows[n]
 		switch {
 		case !ok || (r.State != protocol.BinsStateEmpty && r.State != protocol.BinsStateOccupied):
-			problems = append(problems, fmt.Sprintf("cannot tell whether %s holds a bin — try again in a moment.", n))
+			problems = append(problems, fmt.Sprintf("Core has not said yet whether %s holds a bin.", n))
 		case r.Occupied && r.PayloadCode != "" && r.PayloadCode != now[n].PayloadCode:
 			problems = append(problems, fmt.Sprintf("%s holds %s of %s, which the position moving there does not run. Move it off in Core first (Bins → Move), then change the position here.",
 				n, binName(r), r.PayloadCode))

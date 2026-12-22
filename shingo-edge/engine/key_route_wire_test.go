@@ -34,14 +34,13 @@ func setClaimRouting(t *testing.T, db *store.DB, claim *processes.NodeClaim, rou
 	testutil.MustNoErr(t, err, "set claim routing")
 }
 
-func producePlanFor(claim *processes.NodeClaim) *ProducePlan {
-	return &ProducePlan{
-		Dispatch: &SwapDispatch{
-			ProcessNode: claim.CoreNodeName,
-			Orders: []SwapOrder{
-				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}}, DeliveryNode: "INDEX-B"},
-				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: claim.CoreNodeName}, {Action: "dropoff", Node: "MARKET"}}},
-			},
+// pairSwapFor is a swap of two legs at the claim's line.
+func pairSwapFor(claim *processes.NodeClaim) *SwapDispatch {
+	return &SwapDispatch{
+		ProcessNode: claim.CoreNodeName,
+		Orders: []SwapOrder{
+			{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}}, DeliveryNode: "INDEX-B"},
+			{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: claim.CoreNodeName}, {Action: "dropoff", Node: "MARKET"}}},
 		},
 	}
 }
@@ -60,12 +59,10 @@ func TestComplexOrder_CarriesTheClaimsKeyRoute(t *testing.T) {
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)
-	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	testutil.MustNoErr(t, err, "get runtime")
 	claim = requestedClaimAtNode(db, node)
 
-	_, err = eng.applyProducePlan(node, runtime, claim, producePlanFor(claim), ordermgr.Attached("episode-route"))
-	testutil.MustNoErr(t, err, "applyProducePlan")
+	_, err = eng.sendSwap(node, 1, pairSwapFor(claim), ordermgr.Attached("episode-route"))
+	testutil.MustNoErr(t, err, "sendSwap")
 
 	reqs := complexRequestsOnTheWire(t, db)
 	if len(reqs) != 2 {
@@ -99,11 +96,9 @@ func TestComplexOrder_NoClaimRouteSendsNothing(t *testing.T) {
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)
-	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	testutil.MustNoErr(t, err, "get runtime")
 
-	_, err = eng.applyProducePlan(node, runtime, claim, producePlanFor(claim), ordermgr.Attached("episode-plain"))
-	testutil.MustNoErr(t, err, "applyProducePlan")
+	_, err = eng.sendSwap(node, 1, pairSwapFor(claim), ordermgr.Attached("episode-plain"))
+	testutil.MustNoErr(t, err, "sendSwap")
 
 	for i, r := range complexRequestsOnTheWire(t, db) {
 		if len(r.KeyRoute) != 0 {

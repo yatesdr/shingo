@@ -113,7 +113,7 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		// A cancel this station did not ask for is announced; "did not ask"
 		// is read off the status before the mirror moves it, since AskCancel
 		// ends the station's own here before Core echoes it. One toast per
-		// dead swap: a partner whose sibling already ended is not toasted.
+		// dead swap (swapEndTold).
 		// PIN: TestHandleDispatchReply_Cancelled, TestHandleDispatchReply_CancelledEchoOfOwnAbort, TestHandleDispatchReply_OneToastPerDeadSwap
 		// The hold is per cancel, the toast per swap; the rank keeps the
 		// partner's retry from undoing the dead leg's idle hold
@@ -126,7 +126,7 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		if err := m.mirrorTransition(order.ID, StatusCancelled, statusDetail); err != nil {
 			return err
 		}
-		if wasLive && !m.siblingAlreadyEnded(order) {
+		if wasLive && !m.swapEndTold(order) {
 			m.emitter.EmitOrderCancelledByCore(order.ID, order.UUID, order.OrderType, statusDetail)
 		}
 		return nil
@@ -187,15 +187,17 @@ func (m *Manager) applyWaybill(order *orders.Order, waybillID, robotID, eta stri
 	return m.mirrorTransition(order.ID, StatusInTransit, fmt.Sprintf("waybill %s, ETA %s", waybillID, eta))
 }
 
-// siblingAlreadyEnded reports whether the order's swap sibling (the Edge's own
-// link) had already reached a terminal status. No link, or an unreadable
+// swapEndTold reports whether the order's swap sibling (the Edge's own link)
+// was already cancelled or failed, which told the station the swap is dead. A
+// skipped or finished sibling told it nothing. No link, or an unreadable
 // sibling, is false: the station is told, as it would be with no pair at all.
-func (m *Manager) siblingAlreadyEnded(order *orders.Order) bool {
+// PIN: TestHandleDispatchReply_APartnerThatToldNobodyDoesNotHideTheCancel
+func (m *Manager) swapEndTold(order *orders.Order) bool {
 	if order.SiblingOrderID == nil {
 		return false
 	}
 	sib, err := m.db.GetOrder(*order.SiblingOrderID)
-	return err == nil && sib != nil && IsTerminal(sib.Status)
+	return err == nil && sib != nil && (sib.Status == StatusCancelled || sib.Status == StatusFailed)
 }
 
 // mirrorJumpDetail prefixes the order_history detail written when the mirror

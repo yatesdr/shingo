@@ -42,6 +42,18 @@ func TestSessionTimeouts_AreHonouredByPostgres(t *testing.T) {
 	}
 }
 
+// TestSessionSettings_JITIsOff reads jit back out of a real server: off, so no
+// statement of Core's is compiled on a guessed cost (pgxConnConfig).
+func TestSessionSettings_JITIsOff(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	var got string
+	testutil.MustNoErr(t, db.QueryRow(`SELECT current_setting('jit')`).Scan(&got), "read jit")
+	if got != "off" {
+		t.Errorf("jit = %q, want off: pgxConnConfig sets it but the session does not", got)
+	}
+}
+
 // TestSessionTimeouts_LockWaitAbortsAsLockTimeout pins that a wait for a lock
 // aborts at lock_timeout (55P03, within 1s to 15s) rather than at
 // statement_timeout (57014, 30s). LOCK TABLE ... IN ACCESS EXCLUSIVE MODE takes

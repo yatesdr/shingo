@@ -1,6 +1,7 @@
 // Unit tests for sendBackCard (operator-modal.js): the tote press's SEND BACK
 // line as the board renders the server's decision. It decides nothing: every
-// state, word and flag comes from the view's send_back object.
+// state, word and flag comes from the view's send_back object, and whether the
+// doors wait on Core from the panel (binsActable).
 //
 // A case of TestJSUnits; the shipping functions of operator-modal.js run in a
 // vm.
@@ -39,8 +40,11 @@ function extractFn(src, name) {
 }
 
 const modalSrc = fs.readFileSync(path.join(SRC_DIR, 'operator-modal.js'), 'utf8');
-const ctx = vm.createContext({ posting: new Set(), esc: (s) => String(s) });
-for (const fn of ['actionBtn', 'sendBackCard']) {
+// The words a door says while Core is not answering, as the board model ships them.
+const said = /export const CORE_NOT_ANSWERED = '([^']*)';/.exec(
+    fs.readFileSync(path.join(SRC_DIR, 'operator-board-model.js'), 'utf8'));
+const ctx = vm.createContext({ posting: new Set(), esc: (s) => String(s), CORE_NOT_ANSWERED: said ? said[1] : '' });
+for (const fn of ['actionBtn', 'sendsAtTap', 'sendBackCard']) {
     vm.runInContext(extractFn(modalSrc, fn), ctx);
 }
 vm.runInContext('this.sendBackCard = sendBackCard;', ctx);
@@ -62,6 +66,22 @@ ok(!waiting.includes('/send-back"'), 'waiting offers no second SEND BACK');
 
 const moving = card({ state: 'waiting', outside: 'P7-OUT', can_cancel: false }, 41);
 ok(!moving.includes('/cancel'), 'no CANCEL when nothing unmoved is left');
+
+// While the doors wait on Core (binsActable false) the Edge refuses SEND BACK
+// (engine SendBack, BinsNotCurrent): an enabled one is drawn disabled with
+// "Core has not answered" under it. A disabled one keeps its own reason, and a SEND
+// BACK in progress keeps its CANCEL, which reads no bins. Changed: it was
+// pressable and refused.
+ok(said !== null && said[1] === 'Core has not answered', 'the board model ships CORE_NOT_ANSWERED');
+const waits = card({ state: 'enabled', outside: 'P7-OUT', bin: 'CART-12', outbound: 'UNLOAD-A' }, 41, true);
+ok(waits.includes(' disabled') && waits.includes('os-action-why">Core has not answered<'),
+    'Core not answering: SEND BACK disabled, "Core has not answered" under it');
+const blocked = card({ state: 'disabled', outside: 'P7-OUT', bin: 'CART-12', outbound: 'UNLOAD-A' }, 41, true);
+ok(blocked.includes('A swap or another delivery') && !blocked.includes('Core has not answered'),
+    'Core not answering, SEND BACK already disabled: its own reason');
+const cancelling = card({ state: 'waiting', outside: 'P7-OUT', can_cancel: true }, 41, true);
+ok(cancelling.includes('data-action="/api/process-nodes/41/send-back/cancel"') && !cancelling.includes(' disabled'),
+    'Core not answering: CANCEL SEND BACK stays live');
 
 console.log(passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

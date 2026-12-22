@@ -18,6 +18,9 @@ import (
 // field that stops being read should be deleted or rendered, not left
 // populated and ignored. PIN: TestQueueParams_EveryFieldIsRead
 type QueueParams struct {
+	// Say is the whole sentence of a wait on the bin at a position the line is
+	// fed from, when Core cannot take it home (plan.KeepSpot's; askFedPosition).
+	Say string
 	// Payload is the part code the order is waiting on material for. Empty for
 	// an empty-carrier wait, and empty when the capacity shape could not be
 	// classified (see QueueParams.Group and the unclassified note below).
@@ -241,8 +244,12 @@ func FormatQueueSentence(code protocol.QueueCode, p QueueParams) string {
 
 // outsideSentence is a swap leg holding for the carrier at a position its cell
 // depends on: one is coming there, or the one standing there is being moved
-// away (reserveHoldingForOutside). The part, when the order names one.
+// away (reserveHoldingForOutside). The part, when the order names one; Say in
+// place of both, when the carrier stays until a person acts.
 func outsideSentence(p QueueParams) string {
+	if p.Say != "" {
+		return p.Say
+	}
 	if p.Payload != "" {
 		return fmt.Sprintf("Waiting for outside material: %s", p.Payload)
 	}

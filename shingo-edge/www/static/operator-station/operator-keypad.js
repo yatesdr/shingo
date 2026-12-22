@@ -1,7 +1,10 @@
+import { SENDS } from './operator-util.js';
+
 const keypadModal = document.getElementById('keypad-modal');
 const keypadDisplay = document.getElementById('keypad-display');
 const keypadTitle = document.getElementById('keypad-title');
 const keypadNote = document.getElementById('keypad-note');
+const keypadOk = document.getElementById('keypad-ok');
 
 let keypadState = null;
 let onKeypadOk = null;
@@ -11,13 +14,15 @@ let keypadNoteFn = null;
 // opts.note(value) is the line under the number, redrawn on every key: what
 // the typed count makes, or that it is above the pack. It answers a string, or
 // {text, tone} with tone 'warn' for a count the box takes but flags; '' or null
-// hides the line.
+// hides the line. opts.sends marks an OK that posts the number (SENDS).
 export function openKeypad(nodeID, remaining, opts) {
     opts = opts || {};
     const initial = remaining > 0 ? String(remaining) : '0';
     keypadState = { nodeID, value: initial, dirty: false };
     onKeypadOk = opts.onOk || null;
     onKeypadCancel = opts.onCancel || null;
+    if (opts.sends) Object.assign(keypadOk.dataset, SENDS);
+    else delete keypadOk.dataset.sends;
     keypadNoteFn = typeof opts.note === 'function' ? opts.note : null;
     if (keypadTitle) {
         keypadTitle.textContent = opts.title || 'Enter Remaining Quantity';
@@ -70,7 +75,7 @@ document.getElementById('keypad-clear').addEventListener('click', () => {
     keypadState.value = '0';
     showValue('0');
 });
-document.getElementById('keypad-ok').addEventListener('click', async () => {
+keypadOk.addEventListener('click', async () => {
     if (!keypadState) return;
     const qty = parseInt(keypadState.value || '0', 10);
     const nodeID = keypadState.nodeID;

@@ -32,6 +32,9 @@ const (
 	// surplusReceipt is the surplus arm's (engine/kanban_surplus.go), a window or a
 	// source's slot alike.
 	surplusReceipt = "core_surplus_landed"
+	// spareReceipt is a kept spot's, its refill and its take-home alike
+	// (dispatch.KeepSpare).
+	spareReceipt = "core_spare_landed"
 )
 
 // stage2Puller tracks the trigger goroutines of both window pulls (stage 2's
@@ -207,9 +210,9 @@ func (e *Engine) onWindowLeft(fromNodeID int64) {
 	}
 }
 
-// landedReceipt is the receipt type Core files when it confirms a landed move
-// of one of its own window pulls or of the surplus arm, by the move's prefix, or
-// "" for any other order.
+// landedReceipt is the receipt type Core files when it confirms a landed order
+// of one of its own window pulls, of the surplus arm or of a kept spot, by the
+// order's prefix, or "" for any other order.
 func landedReceipt(edgeUUID string) string {
 	switch {
 	case strings.HasPrefix(edgeUUID, dispatch.Stage2EdgeUUIDPrefix):
@@ -218,35 +221,43 @@ func landedReceipt(edgeUUID string) string {
 		return drainReceipt
 	case strings.HasPrefix(edgeUUID, dispatch.SurplusEdgeUUIDPrefix):
 		return surplusReceipt
+	case strings.HasPrefix(edgeUUID, dispatch.SpareEdgeUUIDPrefix):
+		return spareReceipt
 	}
 	return ""
 }
 
 // onWindowPullOrderCompleted handles both halves of the completion event for
-// the window pulls. A core-s2-, core-dr- or core-sp- move that is DELIVERED is confirmed
-// here: the robot set the cart down on an empty window and there is no human
-// receipt to wait for — the reason the Edge's own U2/L2 moves are created
-// autoConfirm — while a delivered order stays non-terminal and keeps its bin's
-// claim, so the window would count in flight and the crew's CLEAR could not
-// source the cart until the auto-confirm sweep. And an order delivering into a
-// wait group, or into a draining unloader's inbound source, is a cart arriving
-// there, which may be pulled.
+// the window pulls. An order landedReceipt names that is DELIVERED is confirmed
+// here: nobody stands at a window, a kept spot or a bin's home to receive it,
+// and until the auto-confirm sweep a delivered order would hold its bin, so the
+// crew's CLEAR could not source the cart, nor the line's swap its spare. And an
+// order delivering into a wait group, or into a draining unloader's inbound
+// source, is a cart arriving there, which may be pulled: a kept spot's take-home
+// among them, once confirmed.
+// PIN: TestSpareKeep_FromAWrongBinToTheSpare
+// PIN: TestDrain_FiresOnPickupOnArrivalAndAtStartup
 func (e *Engine) onWindowPullOrderCompleted(ev OrderCompletedEvent) {
 	if receipt := landedReceipt(ev.EdgeUUID); receipt != "" {
 		order, err := e.db.GetOrder(ev.OrderID)
-		if err != nil || order == nil || order.Status != dispatch.StatusDelivered || e.dispatcher == nil {
+		if err != nil || order == nil || e.dispatcher == nil {
 			return
 		}
-		// On the tracked goroutine, so the confirm lands after this event's
-		// subscriber chain has finished — the same order the compound-child
-		// auto-confirm gets by running after MarkDelivered returns
-		// (wiring_vendor_status.go).
-		e.stage2.spawn(func() {
-			if _, err := e.dispatcher.Lifecycle().ConfirmReceipt(order, order.Requester(), receipt, 0); err != nil {
-				e.logFn("engine: confirm landed window pull %d: %v", order.ID, err)
-			}
-		})
-		return
+		if order.Status == dispatch.StatusDelivered {
+			// On the tracked goroutine, so the confirm lands after this event's
+			// subscriber chain has finished — the same order the compound-child
+			// auto-confirm gets by running after MarkDelivered returns
+			// (wiring_vendor_status.go).
+			e.stage2.spawn(func() {
+				if _, err := e.dispatcher.Lifecycle().ConfirmReceipt(order, order.Requester(), receipt, 0); err != nil {
+					e.logFn("engine: confirm landed order %d (%s): %v", order.ID, receipt, err)
+				}
+			})
+			return
+		}
+		if receipt != spareReceipt {
+			return
+		}
 	}
 	p, err := e.readWindowPulls()
 	if err != nil || p.none() {

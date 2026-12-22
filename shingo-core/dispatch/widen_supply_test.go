@@ -4,6 +4,7 @@ package dispatch
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"shingo/protocol"
@@ -164,7 +165,7 @@ func TestWidenSupplyPickups_ScopeMatrix(t *testing.T) {
 		t.Fatal("changed = true, want false — the skip matrix must leave steps byte-identical")
 	}
 	for i := range steps {
-		if widened[i] != steps[i] {
+		if !reflect.DeepEqual(widened[i], steps[i]) {
 			t.Errorf("step %d mutated: %+v -> %+v", i, steps[i], widened[i])
 		}
 	}
@@ -219,7 +220,7 @@ func TestWidenSupplyPickups_StopsAtWait(t *testing.T) {
 	if changed {
 		t.Fatal("changed = true, want false — pre-wait pickup already sits at its pool hit")
 	}
-	if widened[3] != steps[3] {
+	if !reflect.DeepEqual(widened[3], steps[3]) {
 		t.Errorf("post-wait pickup mutated: %+v", widened[3])
 	}
 }
@@ -255,7 +256,7 @@ func TestWidenSupplyPickups_OwnHoldSkipsFinder(t *testing.T) {
 	if changed {
 		t.Fatal("changed = true, want false — a held need is the reconcile's property")
 	}
-	if widened[0] != steps[0] {
+	if !reflect.DeepEqual(widened[0], steps[0]) {
 		t.Errorf("held step mutated: %+v", widened[0])
 	}
 

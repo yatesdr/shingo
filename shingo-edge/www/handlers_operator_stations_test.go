@@ -2,6 +2,7 @@ package www
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -45,11 +46,13 @@ func newOperatorStationsRouter(t *testing.T) (*Handlers, *chi.Mux) {
 		r.Get("/operator-stations/{id}/scene", h.apiStationScene)
 
 		r.Post("/process-nodes/{id}/request", h.apiRequestNodeMaterial)
+		r.Post("/process-nodes/{id}/request/cancel", h.apiCancelRequest)
 		r.Post("/process-nodes/{id}/release-empty", h.apiReleaseNodeEmpty)
 		r.Post("/process-nodes/{id}/release-staged", h.apiReleaseNodeStagedOrders)
 		r.Post("/process-nodes/{id}/finalize", h.apiRequestProduceSwap)
 		r.Post("/process-nodes/{id}/load-bin", h.apiLoadBin)
 		r.Post("/process-nodes/{id}/clear-bin", h.apiClearBin)
+		r.Post("/process-nodes/{id}/push-bin", h.apiPushBin)
 		r.Post("/process-nodes/{id}/request-empty", h.apiRequestEmptyBin)
 		r.Post("/process-nodes/{id}/request-full", h.apiRequestFullBin)
 		r.Post("/process-nodes/{id}/clear-orders", h.apiClearNodeOrders)
@@ -1617,6 +1620,21 @@ func TestOperatorStations_SwitchOperatorStationToTarget_Success(t *testing.T) {
 	assertJSONPath(t, resp, "status", "ok")
 }
 
+// TestOperatorStations_SwitchOperatorStationToTarget_ARefusalIsTheAnswer: the
+// engine's refusal of Complete Station (a changeover being cancelled,
+// TestChangeoverCancel_NoReleaseAtAPositionItChanges) is what the page reads,
+// not "ok".
+func TestOperatorStations_SwitchOperatorStationToTarget_ARefusalIsTheAnswer(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	refusal := "the changeover is being cancelled, so the line stays on the running style"
+	h.orchestration.(*stubEngine).switchStationErr = errors.New(refusal)
+
+	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/switch-station/2", nil, nil)
+	assertStatus(t, resp, http.StatusBadRequest)
+	assertJSONPath(t, resp, "error", refusal)
+}
+
 func TestOperatorStations_SwitchOperatorStationToTarget_InvalidStationID(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
@@ -1748,5 +1766,62 @@ func TestOperatorStations_AHeldRequestAnswersSent(t *testing.T) {
 		if !body.Pending || body.Notice != askPendingNotice {
 			t.Errorf("%s answered pending %v notice %q, want pending and %q", path, body.Pending, body.Notice, askPendingNotice)
 		}
+	}
+}
+
+// notRefused is an engine refusal that asks nothing of anyone: the thing asked
+// for is already under way (engine alreadySentError).
+type notRefused struct{ error }
+
+func (notRefused) Advisory() bool { return true }
+
+// A second press while Core has not taken the first answers as a notice, from
+// every request button and from its CANCEL: the first press is not lost, so
+// the station must not show an error.
+func TestOperatorStations_AlreadySentIsANoticeFromEveryButton(t *testing.T) {
+	t.Parallel()
+	sent := notRefused{errors.New("KS-LINE: already sent, waiting for Core")}
+	for path, set := range map[string]func(*stubEngine){
+		"/api/process-nodes/1/request":        func(s *stubEngine) { s.requestNodeMaterialErr = sent },
+		"/api/process-nodes/1/finalize":       func(s *stubEngine) { s.requestProduceSwapErr = sent },
+		"/api/process-nodes/1/request-empty":  func(s *stubEngine) { s.requestEmptyBinErr = sent },
+		"/api/process-nodes/1/request/cancel": func(s *stubEngine) { s.cancelRequestErr = sent },
+	} {
+		h, router := newOperatorStationsRouter(t)
+		set(h.orchestration.(*stubEngine))
+		resp := doRequest(t, router, "POST", path, map[string]any{}, nil)
+		assertStatus(t, resp, http.StatusBadRequest)
+		var body struct {
+			Error  string `json:"error"`
+			Notice bool   `json:"notice"`
+		}
+		testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&body), "decode "+path)
+		resp.Body.Close()
+		if !body.Notice || body.Error != sent.Error() {
+			t.Errorf("%s answered notice %v %q, want a notice and %q", path, body.Notice, body.Error, sent.Error())
+		}
+	}
+}
+
+// A PUSH whose ask Core has not answered within the tap's wait answers as
+// every other ask's door does (writeAskPending): 202 pending with the sent
+// notice, which the station holds for its ask's life, not a refusal it may
+// send again at once.
+func TestOperatorStations_APendingPushBinIsHeldAsAnAsk(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	h.orchestration.(*stubEngine).pushBinErr = fmt.Errorf("push bin: %w", engine.ErrAskPending)
+	resp := doRequest(t, router, "POST", "/api/process-nodes/1/push-bin", map[string]any{"bin_id": 42}, nil)
+	defer resp.Body.Close()
+	assertStatus(t, resp, http.StatusAccepted)
+	var body struct {
+		Pending bool   `json:"pending"`
+		Held    bool   `json:"held"`
+		Notice  string `json:"notice"`
+	}
+	testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&body), "decode")
+	if !body.Pending || body.Held || body.Notice != askPendingNotice {
+		t.Errorf("a pending PUSH answered pending %v held %v notice %q, want pending, not held, and %q",
+			body.Pending, body.Held, body.Notice, askPendingNotice)
 	}
 }

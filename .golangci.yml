@@ -732,9 +732,7 @@ linters:
         text: "OrderType is data, not a control-flow key"
         path-except: "shingo-core/(dispatch|fulfillment)/[^/]+\\.go$"
       # 10b. Legitimate OrderType touch-points INSIDE the scope:
-      #        dispatcher.go        — wire p.OrderType telemetry, a
-      #                               station's take_home normalized to the
-      #                               move Core issues (takeHomeMove) + the
+      #        dispatcher.go        — wire p.OrderType telemetry + the
       #                               RegisterPlanner(protocol.OrderType) type param
       #        emitter.go           — EmitOrderReceived(protocol.OrderType) type param
       #        order_provenance.go  — SourceIntentForType label→data conversion +

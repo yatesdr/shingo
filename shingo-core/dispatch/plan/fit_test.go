@@ -1,0 +1,326 @@
+package plan
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"shingo/protocol"
+	"shingo/shared/fitvectors"
+)
+
+// fitWords is a leg in words: each step's verb and node, a fetch with what it
+// brings, a wait with its purpose. A pickup's part is its own or the order's.
+func fitWords(steps []Step, orderPart string) string {
+	var out []string
+	for _, s := range steps {
+		switch s.Action {
+		case protocol.ActionPickup:
+			what := s.PayloadCode
+			if what == "" {
+				what = orderPart
+			}
+			if s.Empty {
+				what = "empty for " + what
+			}
+			out = append(out, fmt.Sprintf("lift %s (%s)", s.Node, what))
+		case protocol.ActionDropoff:
+			out = append(out, "set "+s.Node)
+		default:
+			out = append(out, fmt.Sprintf("wait %s (%s)", s.Node, s.Purpose))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func fitSteps(t *testing.T, l fitvectors.Leg) []Step {
+	t.Helper()
+	var steps []Step
+	if err := json.Unmarshal(l.Steps, &steps); err != nil {
+		t.Fatalf("decode a leg: %v", err)
+	}
+	return steps
+}
+
+// changeoverOnBare is a changeover's plan where the line holds no bin: READY is
+// never left out, and the bin comes the swap's way. %s is what the fetch
+// brings; the first form fetches from the source, the second takes the spare.
+var changeoverOnBare = map[string][2]string{
+	"single_robot": {"lift IN (%s), set AT, wait LINE (ready), lift AT (PART), set LINE",
+		"wait LINE (ready), lift SPOT (%s), set LINE"},
+	"single_robot/no staging": {"wait LINE (ready), lift IN (%s), set LINE"},
+	"two_robot": {"lift IN (%s), set AT, wait AT (ready), lift AT (), set LINE",
+		"wait SPOT (ready), lift SPOT (%s), set LINE"},
+	"two_robot/no staging": {"wait IN (ready), lift IN (%s), set LINE"},
+	"sequential":           {"wait LINE (ready), lift IN (%s), set LINE", "wait LINE (ready), lift SPOT (%s), set LINE"},
+	"index/one position":   {"wait LINE (ready), lift IN (%s), set LINE"},
+	"index/robot 1 refills": {"wait B (ready), lift B (BACK), set LINE | wait LINE (ready), lift IN (%s), set B",
+		"wait B (ready), lift B (BACK), set LINE | wait LINE (ready), lift SPOT (%s), set B"},
+	"index/robot 2 refills": {"wait B (ready), lift B (BACK), set LINE, lift IN (%s), set B",
+		"wait B (ready), lift B (BACK), set LINE, lift SPOT (%s), set B"},
+	"index/robot 3 refills": {"wait B (ready), lift B (BACK), set LINE", "wait B (ready), lift B (BACK), set LINE"},
+}
+
+// indexOnBare is an index swap where the front holds no bin: the back moves to
+// the front and the back is refilled. Both robots keep their waits only while
+// one refills the node the other lifts from.
+var indexOnBare = map[string][2]string{
+	"index/robot 1 refills": {"wait LINE (swap), lift IN (%s), set B | wait B (swap), lift B (BACK), set LINE",
+		"wait LINE (swap), lift SPOT (%s), set B | wait B (swap), lift B (BACK), set LINE"},
+	"index/robot 2 refills": {"lift B (BACK), set LINE, lift IN (%s), set B", "lift B (BACK), set LINE, lift SPOT (%s), set B"},
+	"index/robot 3 refills": {"lift B (BACK), set LINE", "lift B (BACK), set LINE"},
+}
+
+// fitWant is the plan a case wants, and why where it is not the Edge's own.
+func fitWant(t *testing.T, c fitvectors.Case) (want, why string) {
+	t.Helper()
+	bringsPart := map[string]string{"steady": "PART", "changeover": "NEXT"}[c.Moment]
+	brings, back := bringsPart, "PART"
+	if c.Role == string(protocol.ClaimRoleProduce) {
+		brings, back = "empty for "+bringsPart, "empty for PART"
+	}
+	written := func(forms [2]string) string {
+		w, at := forms[0], "IN-STG"
+		if c.Floor.Spot != "none" {
+			at = "SPOT"
+		}
+		if c.Floor.Spot == "right" {
+			w = forms[1]
+		}
+		w = strings.NewReplacer("%s", brings, "BACK", back, "AT", at).Replace(w)
+		return w
+	}
+	index := strings.HasPrefix(c.Shape, "index/robot")
+	switch {
+	case c.Floor.Spot == "coming" && strings.Contains(string(c.Sent[0].Steps)+string(c.Sent[len(c.Sent)-1].Steps), "spare_node"):
+		return "waits for SPOT", "a bin really on its way to the spot is waited for, by every swap type"
+	case c.Floor.Line == "empty" && c.Moment == "changeover":
+		return written(changeoverOnBare[c.Shape]), "a changeover keeps READY on an empty line, and may take the kept spare"
+	case c.Floor.Line == "empty" && index:
+		return written(indexOnBare[c.Shape]), "an empty front is filled from the back, and the back refilled"
+	case c.Floor.Line == "empty" && c.Shape == "sequential":
+		return "", "the first order has nothing to take away; the Edge makes the second when Core skips it"
+	}
+	var legs []string
+	for _, l := range c.Edge {
+		if l.Plain && c.Floor.Line == "full" {
+			why = "Core's bin reserve answers for an index back that is not ready, not an order of the Edge's"
+			continue
+		}
+		legs = append(legs, fitWords(fitSteps(t, l), l.Payload))
+	}
+	return strings.Join(legs, " | "), why
+}
+
+// TestFit_IsTheEdgesPlanOrADifferenceWrittenDown: over every swap type, role
+// and moment on every floor, the whole swap fitted to the floor is the plan the
+// Edge made with a perfect copy of Core's bins, but for the differences fitWant
+// writes out.
+func TestFit_IsTheEdgesPlanOrADifferenceWrittenDown(t *testing.T) {
+	t.Parallel()
+	cases, err := fitvectors.Cases()
+	if err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, %v: regenerate them from shingo-edge (TestFitVectors_AreTheEdgesPlans)", len(cases), err)
+	}
+	reasons := map[string]int{}
+	for _, c := range cases {
+		f := Floor{Line: "LINE", LineBare: c.Floor.Line == "empty", Spares: map[string]Spare{}}
+		switch c.Floor.Spot {
+		case "right":
+			f.Spares["SPOT"] = SpareStands
+		case "coming":
+			f.Spares["SPOT"] = SpareComes
+		}
+		plans := make([][]Step, 2)
+		for i, l := range c.Sent {
+			plans[i] = fitSteps(t, l)
+		}
+		before := fmt.Sprint(plans)
+		var legs []string
+		waits := ""
+		for i, l := range c.Sent {
+			f.Part = l.Payload
+			got, at := Fit(plans[i], plans[1-i], f)
+			if at != "" {
+				waits = "waits for " + at
+			}
+			if slices.ContainsFunc(got, func(s Step) bool { return s.Action == protocol.ActionPickup }) {
+				legs = append(legs, fitWords(got, l.Payload))
+			}
+		}
+		got := strings.Join(legs, " | ")
+		if waits != "" {
+			got = waits
+		}
+		want, why := fitWant(t, c)
+		if got != want {
+			t.Errorf("%s:\n got  %s\n want %s", c.Name, got, want)
+		}
+		if fmt.Sprint(plans) != before {
+			t.Errorf("%s: the fit changed the plan as sent", c.Name)
+		}
+		reasons[why]++
+	}
+	for why, n := range reasons {
+		t.Logf("%3d %s", n, map[bool]string{true: "the Edge's own plan", false: why}[why == ""])
+	}
+}
+
+// TestFit_AnOlderEdgesPlan: an Edge that names no kept spot plans from its own
+// copy of Core's bins, so what it sends for a floor is already that floor's
+// plan, and Core changes none of it.
+func TestFit_AnOlderEdgesPlan(t *testing.T) {
+	t.Parallel()
+	cases, err := fitvectors.Cases()
+	if err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	for _, c := range cases {
+		var legs []fitvectors.Leg
+		for _, l := range c.Edge {
+			if !l.Plain {
+				legs = append(legs, l)
+			}
+		}
+		for i, l := range legs {
+			var partner []Step
+			if len(legs) == 2 {
+				partner = fitSteps(t, legs[1-i])
+			}
+			sent := fitSteps(t, l)
+			got, at := Fit(sent, partner, Floor{Line: "LINE", LineBare: c.Floor.Line == "empty", Part: l.Payload})
+			if at != "" || !reflect.DeepEqual(got, sent) {
+				t.Errorf("%s leg %d: waits %q\n sent %s\n got  %s", c.Name, i, at, fitWords(sent, l.Payload), fitWords(got, l.Payload))
+			}
+		}
+	}
+}
+
+// TestFit_AnOldBinGoesWhereTheNewOneComesFrom: a line may send its old bins to
+// the place its new ones come from, one market for both. Every plan of the table
+// with the two made one node is fitted as it is with two.
+//
+// Scar: the fetch of the back's bin was read as the old bin lifted again, so a
+// bare index line's back was left bare, or one robot waited for a partner that
+// had gone.
+func TestFit_AnOldBinGoesWhereTheNewOneComesFrom(t *testing.T) {
+	t.Parallel()
+	cases, err := fitvectors.Cases()
+	if err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	oneMarket := func(steps []Step) []Step {
+		out := slices.Clone(steps)
+		for i := range out {
+			if out[i].Node == "OUT" {
+				out[i].Node = "IN"
+			}
+			out[i].Sent = nil
+		}
+		return out
+	}
+	for _, c := range cases {
+		plans := make([][]Step, 2)
+		for i, l := range c.Sent {
+			plans[i] = fitSteps(t, l)
+		}
+		for i, l := range c.Sent {
+			f := Floor{Line: "LINE", LineBare: c.Floor.Line == "empty", Part: l.Payload, Spares: map[string]Spare{}}
+			if c.Floor.Spot == "right" {
+				f.Spares["SPOT"] = SpareStands
+			}
+			two, _ := Fit(plans[i], plans[1-i], f)
+			one, _ := Fit(oneMarket(plans[i]), oneMarket(plans[1-i]), f)
+			if want := oneMarket(two); !reflect.DeepEqual(oneMarket(one), want) {
+				t.Errorf("%s leg %d:\n one market  %s\n two         %s", c.Name, i, fitWords(one, l.Payload), fitWords(want, l.Payload))
+			}
+		}
+	}
+}
+
+// TestFit_WhatTheTableCannotHold: a request that was old when Core first read
+// it keeps its wait at a line that reads bare; a fetch that names its bin (the
+// operator's pick) still names it where it takes it off the spot; the lift the
+// Edge sends at a line that holds a bin is never left out; and a robot held
+// under the bin it fetches is held at the spot when it takes the spare.
+func TestFit_WhatTheTableCannotHold(t *testing.T) {
+	t.Parallel()
+	step := func(action, node string) Step { return Step{Action: action, Node: node} }
+	wait := Step{Action: protocol.ActionWait, Node: "LINE", Purpose: "swap"}
+	fetch := Step{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT", BinID: 7}
+	swap := []Step{fetch, step("dropoff", "SPOT"), wait, step("pickup", "LINE"), step("dropoff", "PARK"),
+		step("pickup", "SPOT"), step("dropoff", "LINE"), step("pickup", "PARK"), step("dropoff", "OUT")}
+	bare := Floor{Line: "LINE", LineBare: true, Part: "PART"}
+	old := slices.Clone(swap)
+	old[2].KeepWait = true
+	spare := Floor{Line: "LINE", Part: "PART", Spares: map[string]Spare{"SPOT": SpareStands}}
+	held := []Step{{Action: protocol.ActionWait, Node: "IN", Purpose: "tooling_done"},
+		{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "LINE")}
+	for _, c := range []struct {
+		name string
+		sent []Step
+		f    Floor
+		want string
+	}{
+		{"a bare line", swap, bare, "lift IN (PART), set LINE"},
+		{"a bare line, an old request", old, bare, "lift IN (PART), set SPOT, wait LINE (swap), lift SPOT (PART), set LINE"},
+		{"the picked bin on the spot", swap, spare, "wait LINE (swap), lift LINE (PART), set PARK, lift SPOT (PART), set LINE, lift PARK (PART), set OUT"},
+		{"held at its source", held, spare, "wait SPOT (tooling_done), lift SPOT (PART), set LINE"},
+	} {
+		got, _ := Fit(c.sent, nil, c.f)
+		if w := fitWords(got, "PART"); w != c.want {
+			t.Errorf("%s:\n got  %s\n want %s", c.name, w, c.want)
+		}
+		if i := nextAt(got, 0, protocol.ActionPickup, "SPOT"); c.name == "the picked bin on the spot" && got[i].BinID != 7 {
+			t.Errorf("the lift off the spot names bin %d, want the pick, 7", got[i].BinID)
+		}
+	}
+}
+
+// TestAsSent_KeepsWhatWasChosenSince: a fitted plan goes back to the plan as
+// sent, the steps the floor had done included, and a slot chosen for a step
+// since stays on that step. The bin the fit took off the spot is not a choice:
+// the fetch goes back to its source.
+func TestAsSent_KeepsWhatWasChosenSince(t *testing.T) {
+	t.Parallel()
+	step := func(action, node string) Step { return Step{Action: action, Node: node} }
+	sent := []Step{{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "SPOT"),
+		{Action: protocol.ActionWait, Node: "LINE", Purpose: "swap"}, step("pickup", "LINE"), step("dropoff", "GROUP"),
+		step("pickup", "SPOT"), step("dropoff", "LINE")}
+	fitted, _ := Fit(sent, nil, Floor{Line: "LINE", Part: "PART", Spares: map[string]Spare{"SPOT": SpareStands}})
+	if w := fitWords(fitted, "PART"); w != "wait LINE (swap), lift LINE (PART), set GROUP, lift SPOT (PART), set LINE" {
+		t.Fatalf("fitted: %s", w)
+	}
+	raw, err := json.Marshal(fitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored []Step
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	stored[2].Node, stored[2].Group = "SLOT", "GROUP"
+	want := slices.Clone(sent)
+	want[4].Node, want[4].Group = "SLOT", "GROUP"
+	if got := AsSent(stored); !reflect.DeepEqual(got, want) {
+		t.Errorf("as sent:\n got  %+v\n want %+v", got, want)
+	}
+	atSource := []Step{{Action: protocol.ActionWait, Node: "IN"},
+		{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "LINE")}
+	moved, _ := Fit(atSource, nil, Floor{Line: "LINE", Part: "PART", Spares: map[string]Spare{"SPOT": SpareStands}})
+	if got := AsSent(moved); !reflect.DeepEqual(got, atSource) {
+		t.Errorf("a wait moved to the spot does not go back to its source: %+v", got)
+	}
+	if at, made := SentAt(stored, 2), SentAt(stored, 3); at != 4 || made != -1 {
+		t.Errorf("the drop at the slot is sent step %d, want 4; the lift off the spot is %d, want -1", at, made)
+	}
+	if got := AsSent(sent); !reflect.DeepEqual(got, sent) || SentAt(sent, 3) != 3 {
+		t.Errorf("a plan that was not fitted is not its own plan as sent: %+v", got)
+	}
+	if same, _ := Fit(sent, nil, Floor{Line: "LINE"}); !reflect.DeepEqual(same, sent) {
+		t.Errorf("a floor that has done nothing changed the plan: %+v", same)
+	}
+}

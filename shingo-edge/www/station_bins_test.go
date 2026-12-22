@@ -562,7 +562,9 @@ func TestStationView_BinsFromTheCopyOnly(t *testing.T) {
 	testutil.MustNoErr(t, rig.eng.ApplyNodeBinsSnapshot(snap), "apply")
 	v, calls = build()
 	h1 = tileByNode(t, v, "SMN_H1")
-	if len(calls) != 0 || jsonOf(t, v["bins"]) != `{"known":true}` {
+	// The snapshot answers no watch list, so the doors refuse on it
+	// (NotActableOtherList) and the sign waits on Core; the copy is drawn.
+	if len(calls) != 0 || jsonOf(t, v["bins"]) != `{"known":true,"waiting":true}` {
 		t.Errorf("copy held: calls %s bins %s", jsonOf(t, calls), jsonOf(t, v["bins"]))
 	}
 	if got := jsonOf(t, h1["bin_state"]); got != `{"bin_id":1,"bin_label":"BIN-1","bin_type_code":"KD-1","manifest_confirmed":false,"occupied":true,"payload_code":"PART-A","stocked":true}` {
@@ -577,11 +579,52 @@ func TestStationView_BinsFromTheCopyOnly(t *testing.T) {
 
 	rig.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: d}})
 	v, calls = build()
-	if len(calls) != 0 || jsonOf(t, v["bins"]) != `{"known":true}` || tileByNode(t, v, "SMN_H1")["bin_state"] == nil {
+	if len(calls) != 0 || jsonOf(t, v["bins"]) != `{"known":true,"waiting":true}` || tileByNode(t, v, "SMN_H1")["bin_state"] == nil {
 		t.Errorf("Core rolled back: calls %s bins %s, want the held copy drawn, no call", jsonOf(t, calls), jsonOf(t, v["bins"]))
 	}
 	if len(published) != 1 {
 		t.Errorf("published %d envelopes in all, want the one watch list", len(published))
+	}
+}
+
+// TestStationView_TheBinsSignBeforeThisEdgesFirstAck: the sign reads the
+// doors' rule (binsKnownOf over engine.NodeBinsState): not known before this
+// process's first ack, waiting on Core while the doors refuse, known and live
+// when they may decide. Through the view: Core's snapshot for the watch list
+// lands after the rig's ack (bridgeAsks), so the doors may decide and the
+// sign is live.
+func TestStationView_TheBinsSignBeforeThisEdgesFirstAck(t *testing.T) {
+	t.Parallel()
+	rig := newBinsRig(t)
+	own, err := protocol.BinWatchDigest(rig.eng.StationService().WatchedBinNodes())
+	testutil.MustNoErr(t, err, "watch list digest")
+	snap := protocol.NodeBinsSnapshot{ListDigest: own, Groups: []protocol.NodeBinsGroup{}, Rows: []protocol.NodeBinsRow{
+		{Node: "SMN_H1", Occupied: true, BinID: 1, State: protocol.BinsStateOccupied}}}
+	snap.Digest, err = protocol.NodeBinsDigest(snap)
+	testutil.MustNoErr(t, err, "digest")
+	testutil.MustNoErr(t, rig.eng.ApplyNodeBinsSnapshot(snap), "apply")
+	if ok, why := rig.eng.BinsActable(); !ok {
+		t.Fatalf("fixture: the snapshot after the rig's ack is not actable (%s)", why)
+	}
+	if got := jsonOf(t, rig.view(t, "LDR")["bins"]); got != `{"known":true}` {
+		t.Errorf("the doors may decide: bins %s, want known and live", got)
+	}
+	now := time.Now()
+	for _, c := range []struct {
+		name string
+		st   engine.NodeBinsState
+		want string
+	}{
+		{"held, no ack this process", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: engine.NotActableNoAck}, `{"known":false}`},
+		{"held, list moved, no ack", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: engine.NotActableOtherList}, `{"known":false}`},
+		{"the ack 100 s old", engine.NodeBinsState{Held: true, Acked: true, ReceivedAt: now, Why: engine.NotActableAckOld}, `{"known":true,"waiting":true}`},
+		{"not confirmed", engine.NodeBinsState{Held: true, Acked: true, ReceivedAt: now, Why: engine.NotActableNotConfirmed}, `{"known":true,"waiting":true}`},
+		{"the doors may decide", engine.NodeBinsState{Held: true, Acked: true, ReceivedAt: now}, `{"known":true}`},
+		{"nothing held", engine.NodeBinsState{Acked: true, Why: engine.NotActableNothingHeld}, `{"known":false}`},
+	} {
+		if got := jsonOf(t, binsKnownOf(c.st, now)); got != c.want {
+			t.Errorf("%s: bins %s, want %s", c.name, got, c.want)
+		}
 	}
 }
 

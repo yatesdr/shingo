@@ -2,7 +2,7 @@
 // this modal puts payload codes and node names inside attributes.
 import { esc } from '/static/shared/esc.js';
 import { UOP_WORD, countReading, countSaid } from '/static/shared/count-words.js';
-import { fillColor, postAction, formatETA, withQueueCause, distinctQueueCauses, stationID } from './operator-util.js';
+import { fillColor, postAction, formatETA, withQueueCause, distinctQueueCauses, SENDS, stationID } from './operator-util.js';
 import {
     confirmRefuseSupply, confirmUndoSupplyRefusal, REFUSE_LABEL, UNDO_LABEL,
 } from './operator-supply-refusal.js';
@@ -11,10 +11,11 @@ import {
     findNodeByID, isReplenishing,
 } from './operator-state.js';
 import { openLoadBin } from './operator-load-bin.js';
-import { openReleasePrompt, closeReleasePrompt } from './operator-release.js';
+import { openReleasePrompt, closeReleasePrompt, releasePostsAtPress } from './operator-release.js';
 import { isActive, isPreDispatch } from './order-status.js';
 import { emptyCarrierHeld, isOwnEmptyOut } from './operator-window-state.js';
 import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, clearHighlight, replacePartialPart, bringHomeOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
+import { binsActable, CORE_NOT_ANSWERED } from './operator-board-model.js';
 import { confirmUnloadSwap, confirmClearLoaderHome } from './operator-render.js';
 
 const nodeModal = document.getElementById('node-modal');
@@ -423,7 +424,7 @@ export function renderModal(entry) {
                 html += '<div class="os-demand-card" style="border-radius:8px;padding:12px 16px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;' + cardStyle + '"';
                 if (clickable) {
                     if (canRequest && !payloadDelivered && !parkedEmptyAtLoader) {
-                        html += ' data-action="' + esc(requestUrl) + '"';
+                        html += ' data-sends="1" data-action="' + esc(requestUrl) + '"';
                     } else {
                         html += ' data-action="demand-card:' + esc(code) + '"';
                     }
@@ -512,23 +513,25 @@ export function renderModal(entry) {
             const btn = cellCardAction(entry, claim, remaining);
             if (btn) {
                 html += actionBtn(btn.label, btn.cls, btn.enabled, btn.action, btn.why);
+                // The CANCEL of a request Core has not taken (coreWaitAction).
+                if (btn.cancel) html += actionBtn('CANCEL', 'empty-tools', true, btn.cancel);
             }
             // SEND BACK, secondary to the card's own action: the server
             // decides the line (send_back, domain.SendBackLine) and this
             // renders it.
             if (entry.send_back) {
-                html += sendBackCard(entry.send_back, entry.node.id);
+                html += sendBackCard(entry.send_back, entry.node.id, !binsActable(getView()));
             }
 
             // Quality containment: a produce node whose claim declares a
             // containment route can park the bin standing here into it, one
             // button on the present bin (the engine refuses when none is
             // there), shown beside the card's own action whenever the route is
-            // configured.
+            // configured. It waits on Core while the bins copy does (binsActable).
             if (claim && claim.role === 'produce' && claim.containment_destination &&
                 entry.bin_state && entry.bin_state.occupied) {
-                html += actionBtn('SEND TO QUALITY HOLD', 'empty-tools', true,
-                    '/api/process-nodes/' + entry.node.id + '/quality-hold');
+                html += actionBtn('SEND TO QUALITY HOLD', 'empty-tools', binsActable(getView()),
+                    '/api/process-nodes/' + entry.node.id + '/quality-hold', CORE_NOT_ANSWERED);
             }
         }
     } else if (entry.containment_release_target) {
@@ -536,13 +539,15 @@ export function renderModal(entry) {
         // and sourcing); the view stamps it because a producing claim names it
         // as a containment destination. Its one verb, Verify Good, walks a
         // checked bin to that claim's outbound; the release verb re-checks the
-        // bin still stands here, so a stale screen cannot move a taken bin.
+        // bin still stands here, so a stale screen cannot move a taken bin. It
+        // waits on Core as the bins do (binsActable; the view has no reading
+        // of the containment copy's own rule).
         const binState = entry.bin_state;
         if (binState && binState.occupied && binState.bin_id) {
             html += '<div style="font-size:12px;color:#999;margin-bottom:8px">Contained bin — releases to <strong style="color:#ccc">' +
                 esc(entry.containment_release_target) + '</strong></div>';
-            html += actionBtn('VERIFY GOOD — RELEASE TO FG', 'request', true,
-                'release-containment:' + entry.node.core_node_name + '|' + binState.bin_id);
+            html += actionBtn('VERIFY GOOD — RELEASE TO FG', 'request', binsActable(getView()),
+                'release-containment:' + entry.node.core_node_name + '|' + binState.bin_id, CORE_NOT_ANSWERED);
         } else {
             html += '<div style="padding:12px 16px;border-radius:8px;background:#1a1a1a;border:1px solid #444;color:#aab;font-size:14px;line-height:1.5">' +
                 'Quality containment position. No bin here — contained bins arrive by the quality divert or a Recall.</div>';
@@ -598,8 +603,24 @@ function loaderOffersClear(binState, remaining) {
     return !!binState.payload_code && !binState.stocked;
 }
 
+// SENT_LABEL is a line whose request this Edge has sent and Core has not taken:
+// no robot is coming for it yet.
+const SENT_LABEL = 'SENT, WAITING FOR CORE';
+
+// coreWaitAction is the card's button while Core has not taken the line's
+// request (core_wait, the server's one reading: engine coreWaitAt): the wait,
+// and beside it the CANCEL when the station can still call the request off.
+// When it cannot, the server's reason stands under the button.
+function coreWaitAction(entry) {
+    const wait = entry.core_wait;
+    const btn = { label: SENT_LABEL, cls: 'close', enabled: false, action: '', why: wait.why };
+    if (wait.can_cancel) btn.cancel = '/api/process-nodes/' + entry.node.id + '/request/cancel';
+    return btn;
+}
+
 // cellCardAction decides the one button a swap cell's card offers, as {label,
-// cls, enabled, action[, why]}, or null when the cell has nothing to offer. A
+// cls, enabled, action[, why][, cancel]}, or null when the cell has nothing to
+// offer; cancel is the url of a CANCEL drawn beside it (coreWaitAction). A
 // function and not an if/else inside renderModal, so the decision is pure
 // (entry, claim and remaining in, one button out) and a test drives the whole
 // ladder. The arm order is the contract: moving an arm moves a fix.
@@ -610,8 +631,10 @@ function cellCardAction(entry, claim, remaining) {
     // listed on the card as TO MARKET and drives nothing here: staged, inFlight
     // and swapPair take this list, so it cannot hold the cell busy. delivered
     // is the one exception (below).
+    // Nor does an order for another position (elsewhere, the server's word: a
+    // keep-staged spot's refill or take-home), which refuses no REQUEST.
     // PIN: TestJSUnits/operator-modal-departed.test.js (its story)
-    const active = orders.filter(o => isActive(o.status) && !o.departed);
+    const active = orders.filter(o => isActive(o.status) && !o.departed && !o.elsewhere);
     const staged = active.find(isStationReleasable);
     // delivered is the exception the filter above must not swallow: a
     // single_robot leg departs (step 8) before it is delivered (step 9), and its
@@ -619,7 +642,7 @@ function cellCardAction(entry, claim, remaining) {
     // for. !auto_confirm on both terms: an auto-confirming leg passes delivered
     // for a second and needs no tap. PIN: TestJSUnits/operator-modal-departed.test.js
     const delivered = active.find(o => o.status === 'delivered' && !o.auto_confirm)
-        || orders.find(o => o.status === 'delivered' && !o.auto_confirm);
+        || orders.find(o => o.status === 'delivered' && !o.auto_confirm && !o.elsewhere);
     const inFlight = active.find(o => !staged && !delivered);
 
     // FG light-curtain interlock (render half): curtain_ok === false greys the
@@ -646,6 +669,13 @@ function cellCardAction(entry, claim, remaining) {
         }
         return changeoverReleaseAction(entry, coPurpose);
     }
+    if (entry.release_refused && staged) {
+        // The server's refusal of every RELEASE here (a changeover being
+        // cancelled changes this position): the staged leg's RELEASE shows
+        // greyed in the words its door would answer, never a button it refuses.
+        // PIN: TestJSUnits/operator-modal-departed.test.js
+        return { label: releaseWord, cls: 'close', enabled: false, action: '', why: entry.release_refused };
+    }
     if (entry.swap_ready) {
         // Two-robot swap: lineside robot has reached its wait point.
         // One click releases both legs unconditionally regardless of
@@ -658,7 +688,16 @@ function cellCardAction(entry, claim, remaining) {
         return { label: releaseWord, cls: 'request', enabled: true,
             action: 'release-prompt:/api/process-nodes/' + entry.node.id + '/release-staged|pair' };
     }
-    if (entry.releases_as_pair && swapPair(active).length >= 2) {
+    const pairWaits = entry.releases_as_pair && swapPair(active).length >= 2;
+    if (entry.core_wait && (pairWaits || !(staged || delivered))) {
+        // Core has not taken all of what this line asked for: said before the
+        // pair's wait and the robot's, neither of which has begun. A leg parked
+        // for a RELEASE of its own, or a bin to CONFIRM, goes first: that the
+        // operator can do now.
+        // PIN: TestJSUnits/operator-safe-taps.test.js
+        return coreWaitAction(entry);
+    }
+    if (pairWaits) {
         // A pair released as one, both legs alive and swap_ready false: an
         // explicit wait, not a single leg's RELEASE or a mid-swap REQUEST. Keyed
         // on releases_as_pair (store.ReleasesAsPair) and the pair's own legs
@@ -696,6 +735,11 @@ function cellCardAction(entry, claim, remaining) {
         // well). The label says what holds it, Core's queue_reason (pushed by
         // OrderUpdate onto the Edge row) when there is one, so a queued order
         // does not pretend a robot is moving.
+        if (inFlight.cancel_sent) {
+            // The leg Core had taken when its request was called off here: it
+            // stays until Core says it is ended.
+            return { label: 'CANCEL SENT, WAITING FOR CORE', cls: 'close', enabled: false, action: '' };
+        }
         if (inFlight.status === 'queued') {
             return { label: inFlight.queue_reason ? 'IN QUEUE: ' + inFlight.queue_reason : 'IN QUEUE',
                 cls: 'close', enabled: false, action: '' };
@@ -916,6 +960,8 @@ function orderStatusChip(o) {
         return '<span class="os-order-departed" style="color:#777">' +
             esc(TO_MARKET_LABEL) + '</span>';
     }
+    // Not taken by Core yet, so its status word would be the Edge's own.
+    if (o.awaits_core) return esc(o.order_type + ': sent, waiting for Core');
     return esc(withQueueCause(o.order_type + ': ' + o.status, o));
 }
 
@@ -924,7 +970,9 @@ function orderStatusChip(o) {
 // whether CANCEL can act, and the pull's own queue reason). It spells no rule:
 // enabled and disabled differ only in the button, and waiting shows the pull's
 // sentence, Core's, when it has one. Amber, under the green REQUEST SWAP.
-function sendBackCard(sb, nodeID) {
+// waitsOnCore (binsActable false) disables an enabled SEND BACK, saying
+// CORE_NOT_ANSWERED: the Edge refuses it then (engine SendBack, BinsNotCurrent).
+function sendBackCard(sb, nodeID, waitsOnCore) {
     const base = '/api/process-nodes/' + nodeID + '/send-back';
     let html = '<div class="os-send-back" style="margin:10px 0;padding:10px 14px;border-radius:8px;' +
         'background:#2a2410;border:1px solid #6a5322;color:#ffd98a;font-size:13px;line-height:1.5">';
@@ -936,8 +984,9 @@ function sendBackCard(sb, nodeID) {
         }
     } else {
         html += '<div>Sends it to ' + esc(sb.outbound) + ' and brings tops &amp; bottoms</div>';
-        html += actionBtn('SEND BACK', 'empty-tools', sb.state === 'enabled', base,
-            'A swap or another delivery is on its way to this position or its outside');
+        const waits = sb.state === 'enabled' && !!waitsOnCore;
+        html += actionBtn('SEND BACK', 'empty-tools', sb.state === 'enabled' && !waits, base,
+            waits ? CORE_NOT_ANSWERED : 'A swap or another delivery is on its way to this position or its outside');
     }
     return html + '</div>';
 }
@@ -964,12 +1013,25 @@ function panelNote(cls, colours, text) {
 // its own state disables cannot be tapped, written under it: a touch panel has
 // no hover. A button whose request is in flight (posting) is drawn disabled, so
 // a repaint mid-request cannot put it back, and says nothing.
+// One that posts at the tap is marked (SENDS), for the page to grey while the
+// Edge is away.
 function actionBtn(label, cls, enabled, action, why) {
     const said = why && !enabled ? '<div class="os-action-why">' + esc(why) + '</div>' : '';
     enabled = enabled && !posting.has(action);
     return '<button type="button" class="os-action-btn ' + cls + '"' +
-        (!enabled ? ' disabled' : '') +
+        (!enabled ? ' disabled' : '') + (sendsAtTap(action) ? ' data-sends="1"' : '') +
         ' data-action="' + esc(action) + '">' + esc(label) + '</button>' + said;
+}
+
+// sendsAtTap reports whether a tap on the action posts with nothing asked
+// first: a url, Verify Good, a RELEASE with one outcome, and the swap that
+// fetches the held partials before it posts or asks which. Every other verb
+// opens a panel, whose own buttons are marked.
+function sendsAtTap(action) {
+    if (action.startsWith('/api/') || /^(release-containment|pick-partial):/.test(action)) return true;
+    if (!action.startsWith('release-prompt:')) return false;
+    const sid = getSelectedNodeID();
+    return releasePostsAtPress(sid !== null ? findNodeByID(sid) : null, action.slice(action.lastIndexOf('|') + 1));
 }
 
 // Verb dispatch table. Adding a new prefix-action means one entry here.
@@ -1126,7 +1188,8 @@ async function runModalAction(evt, action) {
 
     // Default branch: POST to action URL. url|body_json format encodes a
     // payload in the data-action string.
-    evt.currentTarget.disabled = true;
+    const btn = evt.currentTarget;
+    btn.disabled = true;
     let url = action;
     let body = undefined;
     if (action.includes('|')) {
@@ -1136,7 +1199,9 @@ async function runModalAction(evt, action) {
     }
     const from = opening;
     const ok = await postAction(url, body, loadViewRef);
+    // Refused or not answered: live again, on a view that may not redraw it.
     if (ok) closeModalFrom(from);
+    else btn.disabled = false;
 }
 
 nodeModal.addEventListener('click', evt => {
@@ -1173,6 +1238,7 @@ function pickHeldPartial(list, ratio, go) {
     });
     const send = document.createElement('button');
     send.className = 'os-co-picker-btn';
+    Object.assign(send.dataset, SENDS);
     send.textContent = 'REQUEST SWAP';
     send.addEventListener('click', function() { overlay.remove(); go(chosen); });
     panel.appendChild(send);

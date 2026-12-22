@@ -38,8 +38,8 @@ type bootCount struct {
 // replies. The boot sends what messaging.Heartbeater.SendBootBurst sends, then
 // runs StartupReconcile, which asks for no node list or catalog
 // (TestCoreSyncService_StartupReconcileAsksOnlyForOrders); the registered reply
-// asks nothing in an Edge's first 30 s and is not routed
-// (TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds).
+// asks nothing of a Core that answers feeds and is not routed
+// (TestBootAsks_TheRegisteredReplyAsksOnlyACoreKnownNotToAnswerFeeds).
 // serial: catalog.Generation is process-wide: another scenario's Edge writing its catalog would read as a rewrite here.
 func TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts(t *testing.T) {
 	const station = "edge.boot"

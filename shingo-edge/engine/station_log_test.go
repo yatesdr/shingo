@@ -712,14 +712,14 @@ func TestSeatLog_CartWordsAndCountsWriteTheirRows(t *testing.T) {
 
 // TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames: the Material page's
 // RELEASE writes its move's count as a count row naming the seat's cart and
-// generation, in the move's transaction, and the move names the row. A typed
-// count is a person's, as the count door's: the row names them; at a seat with
-// the cart it sets the seat's count in that generation, before the row, drops
-// the hold and lifts the stop by edge:recount, and the screens hear of it. At
-// a seat with no cart it sets nothing and names no one. Untyped (door 3's
-// ReleaseNodePartial, which no page sends), the count is the seat's at the
-// row, setting nothing; a seat at no number writes no row;
-// a refusing outbox leaves no order, no row and the seat as it was.
+// generation, in the move's transaction, and the move names the row and the
+// cart. A typed count is a person's, as the count door's: the row names them;
+// at a seat with the cart it sets the seat's count in that generation, before
+// the row, drops the hold and lifts the stop by edge:recount, and the screens
+// hear of it. At a seat with no cart it sets nothing and names no one. Untyped
+// (ReleaseNodePartial, which no page sends), the count is the seat's at the
+// row, setting nothing; a seat at no number writes no row; a refusing outbox
+// leaves no order, no row and the seat as it was.
 func TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames(t *testing.T) {
 	t.Parallel()
 	const (
@@ -826,6 +826,15 @@ func TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames(t *testing.T) {
 				t.Fatalf("%d moves from the seat in the outbox, want the RELEASE's one", len(moves))
 			}
 			m := moves[0]
+			// The move names the seat's cart, so Core lifts that one or refuses;
+			// a seat with none names none, and Core lifts what stands there.
+			wantCart := int64(0)
+			if c.seated {
+				wantCart = bin
+			}
+			if m.BinID != wantCart {
+				t.Errorf("the move names bin %d (0 is none), want %d", m.BinID, wantCart)
+			}
 			rows := countsAfter(t, db, head)
 			person := c.typed != nil && c.seated
 			// The seat after the release: the person's count where it lands,

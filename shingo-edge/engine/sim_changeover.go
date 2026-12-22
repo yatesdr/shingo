@@ -3,7 +3,6 @@
 package engine
 
 import (
-	"strings"
 	"time"
 
 	"shingoedge/config"
@@ -16,10 +15,10 @@ import (
 // offers (runRelease, with the changeover's purpose where the tile shows one),
 // and CUTOVER (CompleteProcessProductionCutover) once the gate reads complete
 // with no blockers. It reads what the screen reads and writes nothing itself.
-// A refusal is read as a person reads it: one that says to try again, or that
-// a start is already waiting on Core, is waited out and START pressed on the
-// next sweep; anything else names nothing to do from the screen, so it is
-// logged once and the changeover left.
+// A refusal is read by its type: one that ends when Core answers (WaitsOnCore:
+// Core not yet heard, a spot it has not said, a start already waiting on it)
+// is waited out and START pressed on the next sweep; anything else names
+// nothing to do from the screen, so it is logged once and the changeover left.
 
 type coState int
 
@@ -121,7 +120,7 @@ func (op *simOperator) pressStart(r *changeoverRun) {
 		return
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "try again") || strings.Contains(msg, "already waiting on Core") {
+	if WaitsOnCore(err) {
 		op.say(r, "START refused, waiting it out: "+msg)
 		return
 	}

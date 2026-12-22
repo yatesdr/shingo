@@ -74,8 +74,8 @@ func TestPushEmptyOut_UnreachableCoreSaysSoInsteadOfClaimingTheSlotIsEmpty(t *te
 	// and a table that cannot be decided from says so — the reason is the
 	// error's (BinsNotCurrent.Why), for the log.
 	var nc *BinsNotCurrent
-	if !errors.As(err, &nc) || err.Error() != "Core's picture of PUSH-NODE is not current — try again" {
-		t.Errorf("message = %q, want the not-current sentence", err)
+	if !errors.As(err, &nc) || err.Error() != "Core has not answered for PUSH-NODE, nothing was done" {
+		t.Errorf("message = %q, want the waiting-on-Core sentence", err)
 	}
 }
 
@@ -91,13 +91,12 @@ func TestLoadBin_UnreachableCoreDoesNotPrescribeAWrongFix(t *testing.T) {
 		t.Fatal("LoadBin succeeded with Core unreachable — it must fail closed")
 	}
 	if strings.Contains(err.Error(), "request an empty bin first") {
-		t.Errorf("message = %q. The request path refuses on the same failure (claimOccupancy "+
-			"assumes occupied), so following this instruction produces a second contradictory "+
-			"refusal.", err)
+		t.Errorf("message = %q. Core has not said what stands there, so an empty bin "+
+			"may be on it already.", err)
 	}
 	// CHANGED (site 4 of the reads): the window is read from the bins table,
 	// and a table that cannot be decided from says so (BinsNotCurrent).
-	if err.Error() != "Core's picture of LOAD-NODE is not current — try again" {
-		t.Errorf("message = %q, want the not-current sentence", err)
+	if err.Error() != "Core has not answered for LOAD-NODE, nothing was done" {
+		t.Errorf("message = %q, want the waiting-on-Core sentence", err)
 	}
 }

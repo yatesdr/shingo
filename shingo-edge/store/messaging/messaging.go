@@ -156,8 +156,7 @@ func notifyEnqueued() {
 
 // ListUnsentByType returns every un-sent outbox message matching one of
 // the given msg_type values. Caller decodes the payload — store stays
-// schema-agnostic. No production code calls it: its callers are tests, through
-// store.ListUnsentOutboxByType (store/outbox.go says why it is kept).
+// schema-agnostic. Its callers go through store.ListUnsentOutboxByType.
 func ListUnsentByType(db *sql.DB, msgTypes []string) ([]Message, error) {
 	if len(msgTypes) == 0 {
 		return nil, nil

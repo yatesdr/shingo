@@ -52,6 +52,28 @@ func writeAdvisoryRefusal(w http.ResponseWriter, msg string) {
 	json.NewEncoder(w).Encode(map[string]any{"error": msg, "notice": true})
 }
 
+// advisory reports whether err is a refusal that is the system working and not
+// a fault: what was asked for is already under way, or wants nothing of anyone
+// (an engine error whose Advisory answers true).
+func advisory(err error) bool {
+	var a interface{ Advisory() bool }
+	return errors.As(err, &a) && a.Advisory()
+}
+
+// writeRefusal writes an engine refusal: one that ends when Core answers
+// (engine.WaitsOnCore: Core has not answered this Edge, in the type's own
+// sentence) or that is advisory as a notice, which the station shows as a
+// notice and not an error (operator-util.js postAction); any other as
+// writeError with status.
+// PIN: TestWriteRefusal_WaitingOnCoreIsANotice, TestOperatorStations_AlreadySentIsANoticeFromEveryButton
+func writeRefusal(w http.ResponseWriter, status int, err error) {
+	if engine.WaitsOnCore(err) || advisory(err) {
+		writeAdvisoryRefusal(w, err.Error())
+		return
+	}
+	writeError(w, status, err.Error())
+}
+
 // actionExit is an inline recovery action attached to a refusal so the client
 // can offer it — and then retry the original request — instead of dead-ending.
 // Kind identifies the action for the client; URL is POSTed with an empty body
@@ -77,16 +99,15 @@ func parseID(r *http.Request, param string) (int64, error) {
 }
 
 // askPendingNotice is what a station shows when its tap went to Core as an ask
-// and Core had not answered within the tap's wait (engine.AskWait), and when a
-// REQUEST is held until Core says what stands on its kept spot. It should not
+// and Core had not answered within the tap's wait (engine.AskWait). It should not
 // say "failed": the request is out and the answer, when it comes, redraws the
 // tile. The station holds that action's button while the answer is out.
 //
 // OWNER-WORDS
 const askPendingNotice = "sent — waiting for Core"
 
-// writeAskPending answers an operator action whose ask is still out, or a
-// REQUEST held (err is engine.ErrAskPending): 202 with pending true and the
+// writeAskPending answers an operator action whose ask is still out (err is
+// engine.ErrAskPending): 202 with pending true and the
 // notice, which the station shows as a notice and not an error
 // (operator-util.js postAction). false, writing nothing, for any other error.
 func writeAskPending(w http.ResponseWriter, r *http.Request, err error) bool {

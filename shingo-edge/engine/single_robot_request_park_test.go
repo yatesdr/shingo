@@ -85,15 +85,14 @@ func requestFor(eng *Engine, role protocol.ClaimRole, nodeID int64) error {
 func TestSingleRobotRequest_LeavesOutboundStagingToCore(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name     string
-		role     protocol.ClaimRole
-		line     protocol.NodeBinInfo
-		wantLegs int
+		name string
+		role protocol.ClaimRole
+		line protocol.NodeBinInfo
 	}{
-		{"consume", protocol.ClaimRoleConsume, protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}, 1},
-		{"produce", protocol.ClaimRoleProduce, protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}, 1},
-		{"consume, line empty", protocol.ClaimRoleConsume, protocol.NodeBinInfo{}, 0},
-		{"produce, line empty", protocol.ClaimRoleProduce, protocol.NodeBinInfo{}, 0},
+		{"consume", protocol.ClaimRoleConsume, protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}},
+		{"produce", protocol.ClaimRoleProduce, protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}},
+		{"consume, line empty", protocol.ClaimRoleConsume, protocol.NodeBinInfo{}},
+		{"produce, line empty", protocol.ClaimRoleProduce, protocol.NodeBinInfo{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -108,8 +107,8 @@ func TestSingleRobotRequest_LeavesOutboundStagingToCore(t *testing.T) {
 				t.Errorf("the request moved %v: the Edge makes no move for a bin left on staging, Core takes it home",
 					moveNames(moves))
 			}
-			if legs, _ := liveLineRows(t, eng, nodeID); len(legs) != c.wantLegs {
-				t.Errorf("swap legs = %d, want %d", len(legs), c.wantLegs)
+			if legs, _ := liveLineRows(t, eng, nodeID); len(legs) != 1 {
+				t.Errorf("swap legs = %d, want the one", len(legs))
 			}
 			if got := calls(); len(got) != 0 {
 				t.Errorf("node-bins calls = %v, want none: the request reads the bins table", got)

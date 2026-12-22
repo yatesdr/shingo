@@ -140,6 +140,17 @@ type StationNodeView struct {
 	// for the pair released as one, and each live leg's order ID for its
 	// own RELEASE. The page renders an offer and decides nothing of it.
 	ReleaseOffers map[string]release.Offer `json:"release_offers,omitempty"`
+	// ReleaseRefused is why nothing at the node is offered RELEASE, in the
+	// words its door refuses a tap with: its changeover is being cancelled
+	// (release.ErrChangeoverCancelling). The card greys a staged leg's RELEASE
+	// with it (operator-modal.js cellCardAction). Omitted when "".
+	ReleaseRefused string `json:"release_refused,omitempty"`
+	// CoreWait is set while an order working this node's line has been sent and
+	// Core has not taken it (Order.AwaitsCore): the card's button says so, and
+	// whether CANCEL can call it off. Decided by the engine, which answers the
+	// CANCEL and a second REQUEST from the same reading (engine coreWaitAt).
+	// Nil otherwise, and on a loader tile.
+	CoreWait *CoreWait `json:"core_wait,omitempty"`
 	// CurtainOK is the FG light-curtain interlock's render half, read from
 	// the PLC poll cache, never WarLink directly: the button is UX, the gate
 	// at the click is the interlock. Nil (absent) when none of CurtainPoints
@@ -436,10 +447,15 @@ type TileAssignment struct {
 	NoneShort bool `json:"none_short,omitempty"`
 }
 
-// BinsKnown is whether a view's bins are known, and as of when.
+// BinsKnown is whether a view's bins are known (a copy held and this process
+// acked by Core), whether the doors wait on Core over them, and as of when.
 type BinsKnown struct {
-	Known bool       `json:"known"`
-	AsOf  *time.Time `json:"as_of,omitempty"`
+	Known bool `json:"known"`
+	// Waiting is the doors refusing on the copy until Core answers (the
+	// decision rule, engine.NodeBinsState.Why): the sign says "Core has not
+	// answered", never "Live".
+	Waiting bool       `json:"waiting,omitempty"`
+	AsOf    *time.Time `json:"as_of,omitempty"`
 }
 
 // BufferPartial is the buffer spot holding the partial a home's clear would
@@ -697,7 +713,10 @@ type stationOrder struct {
 	SiblingOrderID *int64             `json:"sibling_order_id,omitempty"`
 	LaneHeld       bool               `json:"lane_held"`
 	Departed       bool               `json:"departed"`
-	CreatedAt      time.Time          `json:"created_at"`
+	// Elsewhere: for another of the line's positions (Order.Elsewhere). Listed on
+	// the card, and holding no button there. Absent while false.
+	Elsewhere bool      `json:"elsewhere,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 	// FaultLine is a faulted order's sentence — "Replanning", or "Fault · <the
 	// fleet's reason> (<code>)" once Core's notice threshold has passed — built
 	// by protocol.BuildFaultLine, the same builder Core's board and the Edge's
@@ -729,6 +748,20 @@ type stationOrder struct {
 	// the order (Order.CancelRefused), which the tile's pill carries. Absent
 	// while "".
 	CancelRefused string `json:"cancel_refused,omitempty"`
+	// AwaitsCore: sent, and Core has not taken it (Order.AwaitsCore); the
+	// tile's pill and the card's status line say so in place of the status.
+	// Absent while false.
+	AwaitsCore bool `json:"awaits_core,omitempty"`
+}
+
+// CoreWait is what a line's card says while an order of the line's waits for
+// Core to take it (StationNodeView.CoreWait).
+type CoreWait struct {
+	// CanCancel: CANCEL calls the request off. False once a robot has moved for
+	// it, and on a changeover's own orders; Why is then the reason, shown under
+	// the button.
+	CanCancel bool   `json:"can_cancel"`
+	Why       string `json:"why,omitempty"`
 }
 
 func stationOrders(orders []Order) []stationOrder {
@@ -742,9 +775,9 @@ func stationOrders(orders []Order) []stationOrder {
 			ID: o.ID, OrderType: o.OrderType, Status: o.Status, PayloadCode: o.PayloadCode,
 			SourceNode: o.SourceNode, DeliveryNode: o.DeliveryNode, ETA: o.ETA, AutoConfirm: o.AutoConfirm,
 			QueueReason: o.QueueReason, QueueCode: o.QueueCode, SiblingOrderID: o.SiblingOrderID, LaneHeld: o.LaneHeld,
-			Departed: o.Departed, CreatedAt: o.CreatedAt, FaultLine: stationFaultLine(o, now),
+			Departed: o.Departed, Elsewhere: o.Elsewhere, CreatedAt: o.CreatedAt, FaultLine: stationFaultLine(o, now),
 			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, ReleaseUnsettled: o.ReleaseUnsettled, SentHome: o.SentHome,
-			CancelSent: o.CancelSent, CancelRefused: o.CancelRefused,
+			CancelSent: o.CancelSent, CancelRefused: o.CancelRefused, AwaitsCore: o.AwaitsCore(),
 		}
 	}
 	return out

@@ -42,6 +42,20 @@ type Step struct {
 	// scanner replay, not just on the intake pass, so losing it at any hop would
 	// silently un-reserve the node on the first retry.
 	ExclusiveSlot bool `json:"exclusive_slot,omitempty"`
+	// SpareNode mirrors protocol.ComplexOrderStep.SpareNode: the kept spot this
+	// fetch's bin may already stand on. Fit reads it.
+	SpareNode string `json:"spare_node,omitempty"`
+	// Purpose mirrors protocol.ComplexOrderStep.Purpose: the station decision a
+	// station wait belongs to. Fit leaves a swap's out when nothing is swapped.
+	Purpose string `json:"purpose,omitempty"`
+	// KeepWait is set on a wait whose request was already old when Core first
+	// read it: a person may have fed the line by hand since, so Fit keeps it.
+	KeepWait bool `json:"keep_wait,omitempty"`
+	// Sent is, on a fitted plan's first step, the plan as sent, and From is each
+	// step's place in it, counted from 1; 0 is a step Fit made. AsSent reads
+	// them: the next pass fits the plan as sent to the floor again.
+	Sent []Step `json:"sent,omitempty"`
+	From int    `json:"from,omitempty"`
 	// Credit is the credit a gate gave this set-down THIS PASS when its node
 	// stands occupied and the swap sibling's lift will clear it with the sibling
 	// waiting standing there (ClearAtStep, CreditStanding). It is not stamped:
@@ -171,6 +185,9 @@ type RedirectHold struct {
 	// it back (dispatch.supersededPress). For a turn or vacate hold Core kept
 	// the station but no envelope.
 	Supersedes *SettleHold `json:"supersedes,omitempty"`
+	// ToLine is a changeover CANCEL's: a bin set aside off the line goes back
+	// onto it (dispatch.homeRest), also when the rest is written on a later ask.
+	ToLine bool `json:"to_line,omitempty"`
 }
 
 // TransportLegs expresses a single-bin transport (retrieve, retrieve_empty or

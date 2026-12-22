@@ -50,7 +50,8 @@
         const a = it.action;
         if (a && a.kind === 'start_changeover') {
             return '<button class="pd-btn primary" data-act="ch-start" data-pid="' + esc(pid) + '" data-style="' +
-                esc(a.to_style_id) + '" data-name="' + esc(a.to_style_name) + '">Start changeover to ' +
+                esc(a.to_style_id) + '" data-name="' + esc(a.to_style_name) + '"' +
+                (a.waits ? ' disabled title="Core has not answered"' : '') + '>Start changeover to ' +
                 esc(a.to_style_name) + '</button>';
         }
         if (it.kind === 'unmapped_catid') {
@@ -87,7 +88,11 @@
             (acts ? '<span class="pd-ch-acts">' + acts + '</span>' : '') + '</div>';
     }
 
-    const api = { countHTML, itemHTML, needing };
+    // startWaits(items): an offered START is greyed until the Edge has heard
+    // Core (its action's waits), so the page reads the items again until it is.
+    function startWaits(items) { return items.some(it => !!(it.action && it.action.waits)); }
+
+    const api = { countHTML, itemHTML, needing, startWaits };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (typeof window !== 'undefined') window.CatidHealth = api;
 })();

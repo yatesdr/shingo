@@ -582,7 +582,9 @@ func main() {
 	// screens hear it as EventBinRowChanged (the Bins page's live UoP).
 	coreDataService.SetBinCountEmitter(eng.EmitBinRowChanged)
 	// The daily retention passes.
-	coreDataService.StartHeartbeatMaintenance()
+	retentionStop := make(chan struct{})
+	defer close(retentionStop)
+	coreDataService.StartHeartbeatMaintenance(retentionStop)
 
 	ingestor := protocol.NewIngestor(func(_ *protocol.RawHeader) bool { return true })
 	ingestor.DebugLog = dbg.Func("protocol")
@@ -606,7 +608,7 @@ func main() {
 	protoRouter, err := buildProtocolRouter(
 		coreHandler,
 		subjectRouter,
-		middleware.NewInboxDedup(db, dbg.Func("inbox_dedup")),
+		middleware.NewInboxDedup(db, msgClient.Hold, dbg.Func("inbox_dedup")),
 		dbg.Func("core_handler"),
 	)
 	if err != nil {

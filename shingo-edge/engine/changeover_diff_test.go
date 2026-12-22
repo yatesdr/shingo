@@ -613,23 +613,16 @@ func TestFanOutCrossMode_SingleRobotToPressIndex_PlansTheBackFromItsSeat(t *test
 		return out[1]
 	}
 
-	d := plan(SeatBin)
-	if d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil {
-		t.Fatalf("a bin on BACK: %q from %v to %v, want the Swap with both claims the incoming claim's", d.Situation, d.FromClaim, d.ToClaim)
-	}
-	if d.FromClaim.PayloadCode != "PART-B" || d.FromClaim.OutboundDestination != "DEST" || d.ToClaim.InboundSource != "MARKET" {
-		t.Errorf("BACK: from %+v to %+v, want both the incoming claim's", d.FromClaim, d.ToClaim)
-	}
-	if disp := BuildSwapChangeoverSteps(d.FromClaim, d.ToClaim, "", ""); disp.supply == nil && disp.evac == nil {
-		t.Errorf("BACK: the per-position Swap builds nothing")
-	}
-	for _, seat := range []Seat{SeatEmpty, SeatUnknown} {
-		// A synthesized claim clears InboundStaging so the Add routes through
-		// the direct-Retrieve fallback (delivery to the position node) rather
-		// than a stage order.
-		if d := plan(seat); d.Situation != SituationAdd || d.FromClaim != nil || d.ToClaim == nil || d.ToClaim.InboundStaging != "" {
-			t.Errorf("BACK %v: %q from %v to %+v, want the Add of the incoming claim alone with no inbound staging",
-				seat, d.Situation, d.FromClaim, d.ToClaim)
+	for _, seat := range []Seat{SeatBin, SeatEmpty, SeatUnknown} {
+		d := plan(seat)
+		if d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil {
+			t.Fatalf("BACK %v: %q from %v to %v, want the Swap with both claims the incoming claim's", seat, d.Situation, d.FromClaim, d.ToClaim)
+		}
+		if d.FromClaim.PayloadCode != "PART-B" || d.FromClaim.OutboundDestination != "DEST" || d.ToClaim.InboundSource != "MARKET" {
+			t.Errorf("BACK: from %+v to %+v, want both the incoming claim's", d.FromClaim, d.ToClaim)
+		}
+		if disp := BuildSwapChangeoverSteps(d.FromClaim, d.ToClaim, "", ""); disp.supply == nil && disp.evac == nil {
+			t.Errorf("BACK: the per-position Swap builds nothing")
 		}
 	}
 }

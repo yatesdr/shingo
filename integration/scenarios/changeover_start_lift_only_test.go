@@ -270,10 +270,9 @@ func TestScenario_ChangeoverStart_CancelsALiftOnlyOrderAtAChangingNode(t *testin
 
 // TestScenario_ChangeoverStart_WithAChangingPositionAlreadyEmpty: the bin was
 // released off a changing position from the Material page and lifted before
-// START. The position needs the new style's bin and has nothing to take away,
-// and the changeover runs to CUTOVER with a B bin on it. One case per position
-// shape; single_robot plans the same Add as two_robot (ApplyNodeState's empty
-// rule, per mode in TestApplyNodeState) and is not run here.
+// START. START sends the position its whole swap; Core, finding nothing there to
+// take away, sends the new style's bin alone, and the changeover runs to CUTOVER
+// with a B bin on it. One case per swap type.
 func TestScenario_ChangeoverStart_WithAChangingPositionAlreadyEmpty(t *testing.T) {
 	t.Parallel()
 	for _, m := range []struct {
@@ -281,6 +280,7 @@ func TestScenario_ChangeoverStart_WithAChangingPositionAlreadyEmpty(t *testing.T
 		opts ksrOpts
 	}{
 		{"sequential, the standby position", ksrOpts{mode: protocol.SwapModeSequential, pair: true}},
+		{"single_robot", ksrOpts{mode: protocol.SwapModeSingleRobot}},
 		{"two_robot", ksrOpts{mode: protocol.SwapModeTwoRobot}},
 		{"two_robot_press_index", ksrOpts{mode: protocol.SwapModeTwoRobotPressIndex}},
 	} {

@@ -10,7 +10,7 @@
 // decision, the confirm wording and the failure path, so those live here.
 
 import { toast } from '/static/shared/notice.js';
-import { postAction, STATION_TOASTS } from './operator-util.js';
+import { postAction, sendTap, SENDS, STATION_TOASTS } from './operator-util.js';
 
 // askConfirm is the HMI's own confirmation, in the changeover picker's overlay
 // furniture (os-co-picker-*), not the browser's window.confirm: that looks
@@ -39,6 +39,7 @@ function askConfirm(title, detail, confirmLabel, onConfirm) {
 
     const go = document.createElement('button');
     go.className = 'os-co-picker-btn';
+    Object.assign(go.dataset, SENDS);
     go.textContent = confirmLabel;
     go.addEventListener('click', function () { overlay.remove(); onConfirm(); });
     panel.appendChild(go);
@@ -113,18 +114,18 @@ export function confirmRestartKeeper(nodeID, line, keeper, onDone) {
     );
 }
 
-function doUndo(nodeID, code, onDone) {
+async function doUndo(nodeID, code, onDone) {
     // DELETE carries a body because the key is (node, part) and a part number
     // cannot ride the path without inventing an encoding for the ones with a
     // slash in them.
-    fetch(refusalURL(nodeID), {
+    const res = await sendTap(refusalURL(nodeID), {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ payload_code: code }),
-    }).then(function (res) {
-        if (!res.ok) { toast('Could not withdraw the refusal', 'error', STATION_TOASTS); return; }
-        if (onDone) onDone();
-    }).catch(function () { toast('Could not withdraw the refusal', 'error', STATION_TOASTS); });
+    });
+    if (!res) return;   // not answered, and said (sendTap)
+    if (!res.ok) { toast('Could not withdraw the refusal', 'error', STATION_TOASTS); return; }
+    if (onDone) onDone();
 }
 
 // standingRefusalFor answers "is this card already refused" from the board data

@@ -270,7 +270,7 @@ func (h *Handlers) apiQualityHoldNode(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	order, err := h.orchestration.SendBinToQualityHold(id, body.Actor)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]any{"status": "ok", "order_id": order.ID}, "refreshMaterial")
@@ -295,7 +295,7 @@ func (h *Handlers) apiContainmentRelease(w http.ResponseWriter, r *http.Request)
 	}
 	order, err := h.orchestration.ReleaseFromContainment(req.NodeName, req.BinID, req.Actor)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]any{"status": "ok", "order_id": order.ID}, "refreshMaterial")

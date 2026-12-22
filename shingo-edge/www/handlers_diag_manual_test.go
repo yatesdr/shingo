@@ -2,7 +2,9 @@ package www
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"shingo/protocol"
@@ -150,6 +152,34 @@ func TestApiSendManualMessage_EdgeHeartbeat_IsTheHeartbeatersOwn(t *testing.T) {
 	testutil.MustNoErr(t, err, "encode the heartbeater's")
 	if string(gotJSON) != string(wantJSON) {
 		t.Errorf("the page's heartbeat is %s, want the heartbeater's %s", gotJSON, wantJSON)
+	}
+}
+
+// TestApiSendManualMessage_TheEdgeTakesCoresAnswerToThePagesOwn pins that the
+// page's register and heartbeat each tell the engine their envelope id before
+// they are sent (engine.Engine.SentToCore), as the heartbeater's do, so the
+// Edge takes Core's answer to them; the page's other messages tell nothing.
+func TestApiSendManualMessage_TheEdgeTakesCoresAnswerToThePagesOwn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ typ, subject string }{
+		{"edge.register", protocol.SubjectEdgeRegister},
+		{"edge.heartbeat", protocol.SubjectEdgeHeartbeat},
+		{"node.list_request", ""},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			t.Parallel()
+			h, router := newDiagnosticsManualRouter(t)
+			stub := h.orchestration.(*stubEngine)
+			resp := sendManualPayload(t, router, tc.typ, map[string]any{})
+			assertStatus(t, resp, http.StatusOK)
+			var want []string
+			if tc.subject != "" {
+				want = []string{fmt.Sprintf("%s %s sent=false", tc.subject, stub.lastSendEnvelope.ID)}
+			}
+			if !reflect.DeepEqual(stub.sentToCore, want) {
+				t.Errorf("the engine was told %q, want %q", stub.sentToCore, want)
+			}
+		})
 	}
 }
 

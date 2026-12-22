@@ -67,7 +67,7 @@ func TestToolingPositionRefillNamesTheIncomingPayload(t *testing.T) {
 	to := pressClaim("PRESS", "PRESS_B", "PART-C")
 	to.InboundStaging = "IN-STAGE"
 
-	tc := planToolingChangeover([]processes.NodeClaim{from}, []processes.NodeClaim{to})
+	tc := planToolingChangeover([]processes.NodeClaim{from}, []processes.NodeClaim{to}, nil)
 	if len(tc.presses) != 1 {
 		t.Fatalf("expected one marked press, got %d", len(tc.presses))
 	}

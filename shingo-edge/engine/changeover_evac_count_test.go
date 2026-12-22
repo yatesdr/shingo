@@ -89,7 +89,7 @@ func TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown(t *testing.T) {
 	retrieve := func(staging string) []protocol.ComplexOrderStep {
 		a := changeover.NodeAction{CoreNodeName: "LINE", SupplyOrder: &changeover.OrderSpec{
 			Retrieve: &changeover.RetrieveOrderSpec{SourceNode: "IN", DeliveryNode: "LINE"}}}
-		holdInbound(&a, staging)
+		holdInbound(&a, staging, "")
 		return a.SupplyOrder.Complex.Steps
 	}
 	carry := changeover.NodeAction{CoreNodeName: "LINE"}

@@ -216,8 +216,8 @@ type OrderRequest struct {
 	// OrderUUID is the order's id, a UUID v4 the edge generates; every later
 	// message about the order carries it.
 	OrderUUID string `json:"order_uuid"`
-	// OrderType is one of retrieve, retrieve_empty, move, take_home or
-	// complex. Intake refuses a type no planner serves (TermUnknownType).
+	// OrderType is one of retrieve, retrieve_empty, move or complex. Intake
+	// refuses a type no planner serves (TermUnknownType).
 	OrderType OrderType `json:"order_type"`
 	// PayloadCode is the registered payload Core sources material by.
 	PayloadCode string `json:"payload_code,omitempty"`
@@ -225,8 +225,7 @@ type OrderRequest struct {
 	PayloadDesc string `json:"payload_desc,omitempty"`
 	// Quantity is the number of items or units asked for.
 	Quantity int64 `json:"quantity"`
-	// DeliveryNode is where to deliver; required for a retrieve and a move. A
-	// take_home names none: Core chooses where (OrderTypeTakeHome).
+	// DeliveryNode is where to deliver; required for a retrieve and a move.
 	DeliveryNode string `json:"delivery_node,omitempty"`
 	// SourceNode is where to pick up. Required for a move. Optional for a
 	// retrieve or retrieve_empty, where it names a supermarket group to pull
@@ -750,10 +749,18 @@ type ComplexOrderStep struct {
 	// PIN: TestComplexOrderStep_PayloadCode_MixedVersion
 	PayloadCode string `json:"payload_code,omitempty"`
 	// BinID names the one bin a pickup takes: the operator's pick of a held
-	// partial to finish, from the list a finish-later claim's REQUEST shows.
-	// Core lifts that bin where it stands, or the leg waits. 0 for every other
-	// pickup, which Core sources as before.
+	// partial to finish, from the list a finish-later claim's REQUEST shows, or
+	// the bin a QUALITY HOLD at a curtained line was pressed for. Core lifts
+	// that bin where it stands, or the leg waits. 0 for every other pickup,
+	// which Core sources as before.
 	BinID int64 `json:"bin_id,omitempty"`
+	// SpareNode names the kept spot the bin a pickup fetches may already stand
+	// on. Core takes it there when a right one stands on it as the robots are
+	// sent, waits for one on its way, and otherwise fetches from Node. Ignored
+	// on a dropoff or wait. An older Core ignores it: the swap comes from the
+	// source, and stages at the spot like any staging.
+	// PIN: TestComplexOrderStep_SpareNode_MixedVersion
+	SpareNode string `json:"spare_node,omitempty"`
 	// WaitKind declares who may advance a wait step, so a station can tell a
 	// wait it owns (one an operator ends) from one only Core advances, and
 	// Core's release fence keys on the same stamp. Values are WaitKindStation
@@ -764,9 +771,10 @@ type ComplexOrderStep struct {
 	WaitKind string `json:"wait_kind,omitempty"`
 	// Purpose names the station decision a station wait belongs to: which
 	// RELEASE lets the robot past it (the Edge's release.Purpose: swap, ready,
-	// tooling_done). The Edge authors it with the wait and reads it back from
-	// its own steps; Core carries steps as it receives them and decides nothing
-	// on it. Absent on a lane wait and on any step that is not a wait.
+	// tooling_done). The Edge authors it with the wait. Core leaves a swap's
+	// wait out when the line holds no bin to swap, and never another's. Absent
+	// on a lane wait and on any step that is not a wait.
+	// PIN: TestFit_IsTheEdgesPlanOrADifferenceWrittenDown
 	Purpose string `json:"purpose,omitempty"`
 	// ExclusiveSlot declares that this dropoff lands on a node that holds one
 	// bin at a time, so Core reserves it before the robot is sent. Core gates
@@ -824,7 +832,7 @@ type ComplexOrderRequest struct {
 	RemainingUOP *int `json:"remaining_uop,omitempty"`
 	// OriginID / OriginClass attribute this order to the demand episode that
 	// asked for it, as on OrderRequest. Both legs of a swap pair carry the same
-	// OriginID: one fire of applyConsumePlan is one demand served by two order
+	// OriginID: one request (Engine.sendSwap) is one demand served by two order
 	// rows, and counting two would read every swap-mode episode twice high.
 	OriginID    string `json:"origin_id,omitempty"`
 	OriginClass string `json:"origin_class,omitempty"`
@@ -1925,7 +1933,7 @@ type DemandOriginState struct {
 	Threshold   int `json:"threshold"`
 	// ExpectedOrders is the system's own stated intent, stamped once at the
 	// falling edge and not recomputed or accumulated per re-fire. For a cell
-	// episode it is the plan's order count (BuildConsumePlan), not the 1 bin
+	// episode it is the orders its swap makes (Engine.sendSwap), not the 1 bin
 	// RequestNodeMaterial is asked for. Nullable on purpose: the threshold
 	// kind divides by the catalog's UOPCapacity, and Core's sizing
 	// (dispatch.BinsToReachThreshold) refuses a capacity at or below 0, so an

@@ -335,7 +335,7 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 
 	// Reporting points (style_id + plc/tag), and the counter the owning
 	// process declares: the poller reads reporting_points, the rest of the
-	// engine the process's counter columns (binDrainedAtCoreNode gates on
+	// engine the process's counter columns (drainOf gates on
 	// them), so both are written. A point names a style, a style its process.
 	// PIN: TestSeedEdge_ProcessDeclaresItsCounter
 	type procCounter struct{ plc, tag, style string }

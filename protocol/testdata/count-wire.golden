@@ -8,7 +8,7 @@ full:  {"order_uuid":"OrderUUID","delivered_at":"2026-11-19T12:00:00Z","bin_id":
 
 ## ComplexOrderRequest
 empty: {"order_uuid":"","quantity":0,"steps":null}
-full:  {"order_uuid":"OrderUUID","payload_code":"PayloadCode","payload_desc":"PayloadDesc","quantity":803,"priority":803,"process_node":"ProcessNode","steps":[{"action":"Action","node":"Node","empty":true,"payload_code":"PayloadCode","bin_id":803,"wait_kind":"WaitKind","purpose":"Purpose","exclusive_slot":true}],"sibling_order_uuid":"SiblingOrderUUID","key_route":["KeyRoute"],"key_task":"KeyTask","remaining_uop":803,"origin_id":"OriginID","origin_class":"OriginClass"}
+full:  {"order_uuid":"OrderUUID","payload_code":"PayloadCode","payload_desc":"PayloadDesc","quantity":803,"priority":803,"process_node":"ProcessNode","steps":[{"action":"Action","node":"Node","empty":true,"payload_code":"PayloadCode","bin_id":803,"spare_node":"SpareNode","wait_kind":"WaitKind","purpose":"Purpose","exclusive_slot":true}],"sibling_order_uuid":"SiblingOrderUUID","key_route":["KeyRoute"],"key_task":"KeyTask","remaining_uop":803,"origin_id":"OriginID","origin_class":"OriginClass"}
 
 ## UOPDisposition
 empty: {"kind":""}

@@ -233,6 +233,7 @@ function boot() {
     setInterval(() => {
         void refreshRail();
         if (!S.processID) void refreshCatidHealth();
+        else void relightStart();
     }, 10000);
     if (S.processID) openProcess(S.processID);
     else {
@@ -376,6 +377,17 @@ async function refreshCatidHealth() {
         const box = $('pd-h-' + p.id);
         if (box) box.innerHTML = healthCount(p.id);
     }
+}
+
+// relightStart reads the open Settings tab's items again while one's START is
+// greyed until Core is heard (CatidHealth.startWaits), and draws the tab once
+// none is. The page's 10 s timer calls it.
+async function relightStart() {
+    const waits = () => S.processID && S.tab === 'settings' && window.CatidHealth &&
+        window.CatidHealth.startWaits(S.catidItems || []);
+    if (!waits()) return;
+    await loadCatidItems();
+    if (S.processID && S.tab === 'settings' && !waits()) drawSettings();
 }
 
 // healthCount is one list row's count, from the last summary read ('' before
@@ -5464,10 +5476,9 @@ function onSetNumber(e) {
 // when it asks for a swap, as the Edge's request-time builders make them
 // (BuildSwapDispatch's pair, BuildSequentialBackfillSteps' Order B,
 // carrierSpec's carrier). Nothing here decides a step: it draws the server's,
-// one robot per order, in the server's order, as Robot 1, 2, 3. What a
-// request can change is not drawn: an empty line's clear and prime, an index
-// press's backs being primed, a keep-staged spot with no spare, a partial
-// held for the line.
+// one robot per order, in the server's order, as Robot 1, 2, 3. What Core
+// leaves out or changes as it sends the robots is not drawn (an empty line, a
+// keep-staged spot with no spare), nor a partial held for the line.
 
 // WORK_STEP is a step's glyph and verb, by the action Core receives.
 const WORK_STEP = { pickup: ['↑', 'Pick up'], dropoff: ['↓', 'Drop'], wait: ['‖', 'Wait'] };

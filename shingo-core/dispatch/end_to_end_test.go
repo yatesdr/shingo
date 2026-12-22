@@ -1367,8 +1367,7 @@ func TestDispatcher_MoveOrder_NGRPSource(t *testing.T) {
 	env := testEnvelope()
 
 	// Submit a move order with SourceNode = NGRP name (the supermarket group).
-	// This is what the edge sends when requestNodeFromClaim detects an empty
-	// lineside node and downgrades to a simple delivery.
+	// An older Edge sends this for an empty lineside node.
 	d2.HandleOrderRequest(env, &protocol.OrderRequest{
 		OrderUUID:    "move-ngrp-1",
 		OrderType:    OrderTypeMove,

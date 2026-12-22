@@ -594,7 +594,7 @@ func TestDemandReconciler_LeavesKanbanEpisodesToTheKeeper(t *testing.T) {
 		btID, children[0].ID)
 	testutil.MustNoErr(t, err, "occupy the only position")
 
-	eng.KanbanKeeper().Tick()
+	eng.KanbanKeeper().Tick(t.Context())
 	st := mntState(t, eng.KanbanKeeper(), "MNT-RECON", "MNT-RC")
 	if st.OriginID == "" {
 		t.Fatal("setup: the keeper opened no episode despite a gap of one")

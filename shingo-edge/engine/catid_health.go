@@ -67,6 +67,9 @@ type CatidHealthAction struct {
 	Kind        string `json:"kind"`
 	ToStyleID   int64  `json:"to_style_id"`
 	ToStyleName string `json:"to_style_name"`
+	// Waits greys the button: this Edge has not heard Core since it started
+	// (NodeBinsState.Reading), so the verb would be refused.
+	Waits bool `json:"waits,omitempty"`
 }
 
 // catidActionStartChangeover is the wrong-part item's verb.
@@ -265,7 +268,7 @@ func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCA
 		// stands, and the item asks for the pin, yellow.
 		item.Severity = CatidHealthAmber
 		item.Headline = assumedHeadline(v, to.Name)
-		item.Action = &CatidHealthAction{Kind: catidActionStartChangeover, ToStyleID: to.ID, ToStyleName: to.Name}
+		item.Action = e.startAction(to)
 	case to != nil && !to.Pinned:
 		// No pin, no offer: the one-tap needs a person's pin to start from. The
 		// headline says which style to pin.
@@ -274,9 +277,15 @@ func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCA
 	case to != nil:
 		item.Headline = fmt.Sprintf("The PLC is on %s (%s); %s is active. Start a changeover to %s.", v, to.Name,
 			active.Name, to.Name)
-		item.Action = &CatidHealthAction{Kind: catidActionStartChangeover, ToStyleID: to.ID, ToStyleName: to.Name}
+		item.Action = e.startAction(to)
 	}
 	return []CatidHealthItem{item}
+}
+
+// startAction is the wrong-part item's one tap: START to the style to.
+func (e *Engine) startAction(to *styleCATIDEntry) *CatidHealthAction {
+	known, _ := e.LocalNodeBins().Reading()
+	return &CatidHealthAction{Kind: catidActionStartChangeover, ToStyleID: to.ID, ToStyleName: to.Name, Waits: !known}
 }
 
 // assumedHeadline is the strip's words for a part taken as the unpinned

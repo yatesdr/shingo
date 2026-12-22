@@ -44,6 +44,10 @@ type Scanner struct {
 	logFn    func(string, ...any)
 	debugLog func(string, ...any)
 
+	// catchingUp reports that Core is still reading what waited for it
+	// (HoldWhile); nil, as in most tests, is never.
+	catchingUp func() bool
+
 	scanMu lockcheck.Mutex[lockorder.Scan] // held by a pass, Door and AcquireOne
 	// pushRefusedThisPass is the (group, type) resolves this pass found no slot in,
 	// shared by every window's push it asks (plan.PushRefusals); nil outside a pass.
@@ -111,6 +115,14 @@ func NewScanner(
 		born:       time.Now(),
 	}
 }
+
+// HoldWhile has passes send nothing while catchingUp reports true, and the
+// wire's doors with them (dispatch.Acquirer.CatchingUp). Whoever ends the wait
+// calls Trigger. Set before the scanner starts, or under Door.
+func (s *Scanner) HoldWhile(catchingUp func() bool) { s.catchingUp = catchingUp }
+
+// CatchingUp is what HoldWhile was given.
+func (s *Scanner) CatchingUp() bool { return s.catchingUp != nil && s.catchingUp() }
 
 // mono is t on the worker marks' scale: never 0, which says "none".
 func (s *Scanner) mono(t time.Time) int64 { return int64(t.Sub(s.born)) + 1 }
@@ -326,6 +338,9 @@ func (s *Scanner) yieldLostHand(order *orders.Order, err error) {
 }
 
 func (s *Scanner) scan(untilStop bool) int {
+	if s.CatchingUp() {
+		return 0
+	}
 	orders, err := s.db.ListAcquiringOrders()
 	if err != nil {
 		log.Printf("fulfillment: list acquiring orders: %v", err)

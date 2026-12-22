@@ -192,7 +192,7 @@ func NewCore(t testing.TB, eng *engine.Engine, opts ...CoreOption) *Core {
 	}
 	var dedup router.Middleware
 	if !o.noDedup {
-		dedup = middleware.NewInboxDedup(db, nil)
+		dedup = middleware.NewInboxDedup(db, nil, nil)
 	}
 	protoRouter := buildProtocolRouter(coreHandler, subjectRouter, dedup, nil, o)
 	ingestor.Dispatch = func(env *protocol.Envelope) {
@@ -304,7 +304,7 @@ func NewTables(t testing.TB, db *store.DB, d messaging.Dispatcher, opts ...CoreO
 	ingestor := protocol.NewIngestor(func(_ *protocol.RawHeader) bool { return true })
 	var dedup router.Middleware
 	if !o.noDedup {
-		dedup = middleware.NewInboxDedup(db, nil)
+		dedup = middleware.NewInboxDedup(db, nil, nil)
 	}
 	protoRouter := buildProtocolRouter(coreHandler, subjectRouter, dedup, nil, o)
 	ingestor.Dispatch = func(env *protocol.Envelope) {

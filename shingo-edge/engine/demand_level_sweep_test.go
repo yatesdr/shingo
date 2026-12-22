@@ -476,7 +476,6 @@ func TestLevelSweep_APositionHoldingAnotherPartsBin(t *testing.T) {
 			e := testEngine(t, db)
 			nodeID, oldClaimID, newClaimID := residentClaimFixture(t, db)
 			runIncomingWithOutgoingCarrier(t, e, db, nodeID, oldClaimID, newClaimID)
-			bridgeCore(t, e, occupiedStub(t).URL)
 			_, err := db.DB.Exec(`UPDATE style_node_claims SET auto_reorder = 1, reorder_point = 20 WHERE id = ?`, newClaimID)
 			testutil.MustNoErr(t, err, "the claim armed at a level of 20")
 			testutil.MustNoErr(t, seatCount(db, nodeID, tc.count), "the carrier's count")

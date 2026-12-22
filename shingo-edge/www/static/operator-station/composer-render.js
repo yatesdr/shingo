@@ -31,6 +31,8 @@
 import { renderFlowPicture } from './operator-flow.js';
 import { esc } from '/static/shared/esc.js';
 import { HELD_SUB, robotLine, startChangeover } from '/static/js/changeover-start.js';
+import { postAnswer } from './operator-util.js';
+import { binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
 
 const M = () => window.ComposerModel;
 
@@ -400,7 +402,7 @@ function drawNewPart() {
         '<div class="os-comp-say">' +
         (np.say ? '<div class="' + np.say.cls + '">' + esc(np.say.text) + '</div>' : '') + '</div>' +
         '<div class="os-comp-acts"><button class="os-btn os-btn-quiet os-btn-lg" data-act="topart">Back</button>' +
-        '<button class="os-btn os-btn-primary os-btn-lg" data-act="npsend"' + (np.sending ? ' disabled' : '') +
+        '<button class="os-btn os-btn-primary os-btn-lg" data-sends="1" data-act="npsend"' + (np.sending ? ' disabled' : '') +
         '>Add part</button></div>' +
         '</div></div>';
 }
@@ -422,6 +424,12 @@ function npWire(s) {
     };
 }
 
+// PART_WAIT_MS is how long the page waits for Add part's answer: past the
+// door's own wait for Core (engine partCreateWait, 35 s), so the door's word
+// comes first.
+// PIN: TestComposerModalJS
+const PART_WAIT_MS = 45000;
+
 // sendNewPart is Add part. The button disables itself on the first tap and
 // the form says it waits for Core while the request is out: the door holds
 // the request until Core's word, early or late, for the ask's whole life
@@ -430,7 +438,7 @@ function npWire(s) {
 //     applied here; the picker opens again on it (npDone);
 //   - anything else: the server's sentence, and the form can be changed and
 //     sent again: Core's no (409), no answer in the ask's life (504), or the
-//     Edge's own refusal.
+//     Edge's own refusal, or nothing at all, which the page has said (sendTap).
 // A sheet closed while it waits takes nothing back: Core's yes is applied on
 // the Edge all the same, and the read the picker fetches next lists the part.
 async function sendNewPart() {
@@ -439,11 +447,11 @@ async function sendNewPart() {
     np.sending = true;
     np.say = { cls: 'os-comp-pending', text: 'Waiting for Core…' };
     drawNewPart();
-    const res = await postJSON('/api/processes/' + processID() + '/parts', npWire(np));
+    const res = await postAnswer('/api/processes/' + processID() + '/parts', npWire(np), PART_WAIT_MS);
     if (screen !== 'newpart' || !np) return;   // closed while it was out
     if (res.status === 200) { npDone(res.body); return; }
     np.sending = false;
-    np.say = { cls: 'os-comp-refusal', text: (res.body && res.body.error) || ('Core did not add the part (' + res.status + ').') };
+    np.say = res.said ? null : { cls: 'os-comp-refusal', text: (res.body && res.body.error) || ('Core did not add the part (' + res.status + ').') };
     drawNewPart();
 }
 
@@ -469,6 +477,16 @@ function onSaved(id) {
     go();
 }
 
+// startButton is START: grey and CORE_NOT_ANSWERED until this station's Edge has
+// heard Core since it started (binsKnown), as the Edge refuses it until then;
+// the view that says so lights it (setView).
+// PIN: TestComposerModalJS
+function startButton(words) {
+    const heard = binsKnown(view);
+    return '<button class="os-btn os-btn-primary os-btn-lg" data-sends="1" data-act="start"' + (heard ? '' : ' disabled') + '>' +
+        (heard ? words : CORE_NOT_ANSWERED) + '</button>';
+}
+
 // The confirm, setup off: the style's name, Back and Start. The running style
 // says so in the card's words and offers no Start. A refused start lands in
 // .os-comp-say (showRefusal).
@@ -482,7 +500,7 @@ function drawConfirm(s) {
         '</div></div>' +
         '<div class="os-comp-say"></div>' +
         '<div class="os-comp-acts"><button class="os-btn os-btn-quiet os-btn-lg" data-act="back">Back</button>' +
-        (running ? '' : '<button class="os-btn os-btn-primary os-btn-lg" data-act="start">Start</button>') +
+        (running ? '' : startButton('Start')) +
         '</div></div></div>';
 }
 
@@ -492,11 +510,11 @@ async function startSaved() {
     const s = styles().find(x => x.id === chosen) || { name: '' };
     const ui = startUI({ style_name: s.name });
     const url = '/api/processes/' + processID() + '/changeover/start';
-    const started = await startChangeover((body) => postJSON(url, body), {
+    const started = await startChangeover((body) => postAnswer(url, body), {
         to_style_id: chosen, called_by: stationName(),
     }, ui);
     if (started.cancelled) return;
-    if (!started.ok) { showRefusal(started.body, started.status); return; }
+    if (!started.ok) { showRefusal(started); return; }
     if (!ui.held) openStarted({ style_name: s.name });
 }
 
@@ -515,8 +533,9 @@ function startUI(res) {
                 '<div class="os-comp-setup on"><div class="os-comp-card os-comp-confirm" role="dialog" ' +
                 'aria-label="Confirm the changeover"><div class="top"><div><h2>Confirm the changeover</h2>' +
                 '<div class="os-confirm-sentence">' + esc(sentence) + '</div></div></div>' +
+                '<div class="os-comp-say"></div>' +
                 '<div class="os-comp-acts"><button class="os-btn os-btn-quiet os-btn-lg" data-act="cocancel">' +
-                'CANCEL</button><button class="os-btn os-btn-primary os-btn-lg" data-act="coconfirm">' +
+                'CANCEL</button><button class="os-btn os-btn-primary os-btn-lg" data-sends="1" data-act="coconfirm">' +
                 'CONFIRM</button></div></div></div>';
             confirmAnswer = resolve;
         }),
@@ -531,11 +550,15 @@ function startUI(res) {
 }
 
 // answerConfirm answers the open START confirm (startUI) once: CONFIRM greys
-// its button while the confirmed START is out, CANCEL goes back.
+// its button while the confirmed START is out, CANCEL goes back. CANCEL goes
+// back too once that START was refused or not answered, its card still up.
 function answerConfirm(yes) {
     const resolve = confirmAnswer;
     confirmAnswer = null;
-    if (!resolve) return;
+    if (!resolve) {
+        if (!yes) back();
+        return;
+    }
     if (yes) {
         const btn = root().querySelector('[data-act="coconfirm"]');
         if (btn) btn.disabled = true;
@@ -1097,7 +1120,7 @@ function drawGo() {
                 orders.map(o => '<tr><td class="r' + o.robot + '">Robot ' + o.robot + '</td><td>' +
                     esc(M().orderTrip(o)) + '</td></tr>').join('') + '</table>';
         }
-        acts = back + (pv.error ? '' : '<button class="os-btn os-btn-primary os-btn-lg" data-act="start">Start changeover</button>');
+        acts = back + (pv.error ? '' : startButton('Start changeover'));
     }
     // THE PRESS IT MAKES, ALWAYS DRAWN: the flow the changeover goes to, with
     // the parts on their spots, so the operator checks a picture rather than
@@ -1128,11 +1151,11 @@ function drawGo() {
 async function start() {
     const btn = root().querySelector('[data-act="start"]');
     if (btn) btn.disabled = true;
-    const minted = await postJSON('/api/processes/' + processID() + '/flow/mint', mintBody());
-    if (!minted.ok) { showRefusal(minted.body, minted.status); return; }
+    const minted = await postAnswer('/api/processes/' + processID() + '/flow/mint', mintBody());
+    if (!minted.ok) { showRefusal(minted); return; }
     const ui = startUI(minted.body);
     const url = '/api/processes/' + processID() + '/changeover/start';
-    const started = await startChangeover((body) => postJSON(url, body), {
+    const started = await startChangeover((body) => postAnswer(url, body), {
         to_style_id: minted.body.style_id, called_by: stationName(),
         flow_fingerprint: minted.body.fingerprint,
     }, ui);
@@ -1141,24 +1164,17 @@ async function start() {
     // by name on the screen the operator is standing on. A 409 naming a
     // confirm is Core's look, asked of the operator first (startUI).
     if (started.cancelled) return;
-    if (!started.ok) { showRefusal(started.body, started.status, minted.body.minted); return; }
+    if (!started.ok) { showRefusal(started, minted.body.minted); return; }
     if (!ui.held) openStarted(minted.body);
 }
 
-async function postJSON(url, body) {
-    try {
-        const res = await fetch(url, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        });
-        return { ok: res.ok, status: res.status, body: await res.json().catch(() => ({})) };
-    } catch (_) {
-        return { ok: false, status: 0, body: { error: 'Could not reach this edge.' } };
-    }
-}
-
-function showRefusal(json, status, minted) {
+// showRefusal says a START's refused answer (postAnswer) on the screen it was
+// pressed on and gives START back. One with no answer the page has said (sendTap).
+function showRefusal(answer, minted) {
+    const btn = root().querySelector('[data-act="start"]');
+    if (btn) btn.disabled = false;
     const say = root().querySelector('.os-comp-say');
-    if (!say) return;
+    if (!say || answer.said) return;
     let el = say.querySelector('.os-comp-refusal');
     if (!el) {
         el = document.createElement('div');
@@ -1166,9 +1182,7 @@ function showRefusal(json, status, minted) {
         say.appendChild(el);
     }
     el.textContent = (minted ? 'The style was made, and the changeover was refused: ' : '') +
-        ((json && json.error) || ('The changeover was refused (' + status + ')'));
-    const btn = root().querySelector('[data-act="start"]');
-    if (btn) btn.disabled = false;
+        (answer.body.error || ('The changeover was refused (' + answer.status + ')'));
 }
 
 // ── started ──────────────────────────────────────────────────────────────────
@@ -1296,9 +1310,17 @@ export function openFromHash() {
     return true;
 }
 
+// setView is the board's next view. A screen offering START is drawn again
+// only when Core was heard or no longer is (startButton): a START that is out
+// stays as its tap left it.
 export function setView(v) {
+    const heard = binsKnown(view);
     view = v;
     if (listing()) drawRows(($('os-comp-q') || {}).value || '');
+    if (binsKnown(view) === heard) return;
+    const s = styles().find(x => x.id === chosen);
+    if (screen === 'confirm' && s) drawConfirm(s);
+    else if (screen === 'go') drawGo();
 }
 
 // A page that throws renders the board underneath and photographs as a

@@ -11,7 +11,6 @@ import (
 
 	"shingo/protocol/testutil"
 	"shingoedge/store"
-	"shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
@@ -88,14 +87,6 @@ func TestSimStatementName_RealEdgeStatements(t *testing.T) {
 			_, _, _, err := db.ReleaseCount(processes.CarrierOf(&processes.RuntimeState{ProcessNodeID: 1}), nil, stationlog.Release{})
 			return err
 		}, "UPDATE process_node_runtime_states"},
-		{"orders.KeptSpotRowsQuery", func() error {
-			q, args := orders.KeptSpotRowsQuery(1, "S", "L")
-			rows, err := db.Query(q, args...)
-			if err != nil {
-				return err
-			}
-			return rows.Close()
-		}, "SELECT orders"},
 	}
 	for _, c := range cases {
 		counter.Reset()

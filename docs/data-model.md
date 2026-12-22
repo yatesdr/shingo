@@ -318,7 +318,6 @@ is the act between `pending` and `dispatched`, not a stored status.
 | `move` | `OrderTypeMove` | generic move; no manifest semantics |
 | `complex` | `OrderTypeComplex` | multi-step order composed of sub-steps |
 | `ingest` | `OrderTypeIngest` | edge-legacy: no longer minted (manifest-only ingest write); kept for historical order rows |
-| `take_home` | `OrderTypeTakeHome` | OrderTypeTakeHome is a station asking Core to take one bin home: the bin it names (OrderRequest.BinID) standing on its source, to where Core's chooser sends it (shingo-core dispatch.Dispatcher.TakeHome), so the station names no destination. Core issues it as a Move. A keep-staged spot's keeper sends it for a bin that is not the spot's spare. An older Core refuses it as a type it does not serve (TermUnknownType), so Core deploys first. |
 | `reshuffle_restore` | `OrderTypeReshuffleRestore` | OrderTypeReshuffleRestore is the retired restore-blockers housekeeping type: nothing creates one (blockers lie where a dig leaves them), and the constant stays so historical rows and Core's retirement sweep (store/orders.go) match a name rather than a raw string. |
 
 <!-- /generated -->
@@ -356,15 +355,16 @@ shapes:
 
 `simple` and `manual_swap` claims build no swap (`noSwapOfItsOwn`). The readers: the death rule reads
 `legTakesLineBin` to tell an evac from a supply (`HandleSwapPeerTerminal`), and so do the vacate hold's lifter
-check and the reserve's evac-is-moot arm; the reserve's moot arm (`len(assigned) == 0 && !anyMissWithBins`)
-excludes a filler with `!legPlacesLineBin`.
+check and the reserve's evac-is-moot arm. The reserve's other moot arm, a leg that found nothing at any of its
+pickups, spares a leg that brings the line a bin (`Allocator.bringsLineBin`): a filler, or a leg whose missing bin was
+to go to another of the line's positions. Its source not stocked yet is demand, so it waits.
 
-A self-contained leg is not excluded there, so the arm skips it, and that is safe. Its line pickup precedes its
-line dropoff, so `complexPickups` never marks it a relay; with a bin on the line the leg reserves it and holds
-(`TestReserve_SelfContainedLegWithALineBinAlreadyParks`). The arm is reached only with the line and every
-source empty: there is no bin to lift, the skip releases the partials, and the level keeper's next ask re-plans
-against an empty position as a plain delivery. A park would hold `waiting_for_material`, which the Edge's
-`ListActiveByProcessNode` counts, and the keeper would stay quiet while it sat.
+The roles are read off the plan as fitted to the floor ([order-builder-dispatch.md](order-builder-dispatch.md), "A
+swap is fitted to the floor"), so a self-contained leg whose line is empty reaches the reserve as a filler: the lift of
+the old bin is out of its plan, and it waits for its new bin like any other bring. An index line's Robot 1 whose front
+is empty has neither a pickup nor a dropoff there: what is left of its trip is the refill of the back. With a bin on
+the line, a self-contained leg reserves that bin and holds (`TestReserve_SelfContainedLegWithALineBinAlreadyParks`); its
+line pickup precedes its line dropoff, so `complexPickups` never marks it a relay.
 
 ### Manifest Confirmation
 

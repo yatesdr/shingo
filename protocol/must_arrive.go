@@ -151,7 +151,24 @@ var mustArrive = []MustArrive{
 	{
 		Name: SubjectDemandOrigin, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "an episode's open or close is missing at Core until the episode next changes; a zero-order episode may never show",
-		Late: "Core upserts on origin_id under a strictly rising revision (UpsertDemandOrigin), so a late copy loses the comparison",
+		Late: "Core upserts on origin_id under a strictly rising revision (UpsertDemandOrigin), so a late copy loses the comparison, and an open closes only an episode opened before it (SupersedeOpenEpisode)",
+	},
+	// A REQUEST, in the two messages it goes as. Core asks which bin at the
+	// moment it sends the robot, so a late one is not stale: a move that takes
+	// the bin that was there at the press names it (OrderRequest.BinID,
+	// ComplexOrderStep.BinID). An operator who no longer wants it cancels it.
+	// The exp is stamped at enqueue, so the change ships in the Edge's release:
+	// an older Edge's request still expires, and an older Core runs a late one.
+	// PIN: TestOrderRequest_LateMixedVersion
+	{
+		Name: TypeOrderRequest, Type: true, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
+		Lost: "the station shows an order Core never had, and no robot comes for it",
+		Late: "Core picks the bin when it sends the robot, lifts a named bin or none, and answers a second copy of an order it holds with nothing (Dispatcher.requestHeld)",
+	},
+	{
+		Name: TypeComplexOrderRequest, Type: true, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
+		Lost: "the station shows a swap Core never had, and no robot comes for it",
+		Late: "as order.request's, by the bin each step names (ComplexOrderStep.BinID)",
 	},
 	// An ingest is a produced bin's count.
 	{

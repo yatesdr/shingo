@@ -372,7 +372,7 @@ func TestHoldDrop_EachDropIsOneRow(t *testing.T) {
 	}{
 		{"the sweep", func(t *testing.T) *store.DB {
 			eng, _, sm, _, _, _, _ := sweepSeat(t, 3000)
-			sm.tick(time.Now())
+			sm.sweep()
 			return eng.db
 		}},
 		{"the cutover", func(t *testing.T) *store.DB {

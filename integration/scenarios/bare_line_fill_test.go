@@ -1,5 +1,5 @@
 // A line with no bin on it, filled end to end across the two modules by every
-// button, in two_robot and on the press.
+// button, in every swap mode.
 //
 //go:build docker
 
@@ -7,20 +7,29 @@ package scenarios
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
+	"shingo/integration/harness"
 	"shingo/protocol"
 
-	"shingoedge/domain"
+	corebins "shingocore/store/bins"
+
+	edgeconfig "shingoedge/config"
+	edgeengine "shingoedge/engine"
+	"shingoedge/engine/releasefake"
+	edgeharness "shingoedge/testharness"
 )
 
 // TestScenario_BareLine_EveryButtonFillsIt drives each button on a bare line
 // against the real Core engine and fleet simulator (the keep-staged recovery
-// cell without a staged spare) and carries what it made to the end: delivered,
-// confirmed at Core and a bin on every position. Every swap opens by lifting
-// the line's bin, so a bare line's answer is one plain order bringing a bin to
-// it (planVacantLine): a full to a consume line, an empty to a produce line,
-// and one more to each bare paired position of a press.
+// cell without a staged spare), in every swap mode, and carries what it made to
+// the end: one new bin on the line, and one on a press's paired position. The
+// button sends the line's whole swap and Core leaves out the lift of a bin that
+// is not there (dispatch fitToFloor). Core is told what a plant tells it, the
+// claims and the demand episodes, which it reads before it fetches for a bare
+// paired position.
 func TestScenario_BareLine_EveryButtonFillsIt(t *testing.T) {
 	t.Parallel()
 	type door struct {
@@ -43,78 +52,231 @@ func TestScenario_BareLine_EveryButtonFillsIt(t *testing.T) {
 		}},
 	}
 	for _, mode := range protocol.ConfigurableSwapModes() {
-		// Sequential and single_robot are not carried here: on a bare line every
-		// mode's answer is the one plain delivery (planVacantLine), so they put
-		// two_robot's orders on the bus. The Edge's decision per mode and door is
-		// TestRequestCensus's bare rows. The press makes a second delivery and
-		// stays.
-		if mode == protocol.SwapModeSequential || mode == protocol.SwapModeSingleRobot {
-			continue
-		}
 		for _, d := range doors {
 			t.Run(fmt.Sprintf("%s/%s", mode, d.name), func(t *testing.T) {
 				t.Parallel()
-				c := newKsrCell(t, ksrOpts{role: d.role, mode: mode, plain: true})
+				c := newKsrCell(t, ksrOpts{role: d.role, mode: mode, plain: true, mirror: true, episodes: true})
 				c.takeLineBinOff()
 				c.settle()
-
-				before := c.lastID()
-				if err := d.press(c); err != nil {
-					c.dump(d.name + " refused")
-					t.Fatalf("%s on a bare line refused: %v", d.name, err)
-				}
-				c.tick()
-				var toLine, toDeck []domain.Order
-				for _, o := range c.newRows(before) {
-					switch {
-					case o.OrderType == protocol.OrderTypeComplex:
-						c.dump(d.name)
-						t.Fatalf("a swap leg %d on a bare line, want a plain delivery", o.ID)
-					case o.DeliveryNode == ksrLine:
-						toLine = append(toLine, o)
-					case o.DeliveryNode == ksrDeck:
-						toDeck = append(toDeck, o)
-					}
-				}
-				wantDeck := 0
-				if mode == protocol.SwapModeTwoRobotPressIndex {
-					wantDeck = 1
-				}
-				if len(toLine) != 1 || len(toDeck) != wantDeck {
-					c.dump(d.name)
-					t.Fatalf("deliveries to the line %d and to the paired position %d, want 1 and %d",
-						len(toLine), len(toDeck), wantDeck)
-				}
-				made := append(toLine, toDeck...)
-				c.driveUntil(d.name+": every delivery landed and confirmed", func() bool {
-					c.fleetStep()
-					done := true
-					for _, o := range made {
-						if c.edgeRow(o.ID).Status == protocol.StatusDelivered {
-							mustNil(t, c.edge.Engine.OrderManager().ConfirmDelivery(o.ID, 1), "confirm")
-						}
-						if !protocol.IsTerminal(c.edgeRow(o.ID).Status) || !protocol.IsTerminal(c.coreOf(o).Status) {
-							done = false
-						}
-					}
-					return done
-				})
-				for _, o := range made {
-					if s := c.coreOf(o).Status; s != protocol.StatusConfirmed {
-						t.Errorf("delivery %d to %s ended %s at Core, want confirmed", o.ID, o.DeliveryNode, s)
-					}
-				}
-				bins, err := c.core.eng.DB().ListBins()
-				mustNil(t, err, "bins")
-				filled := map[string]int{}
-				for _, b := range bins {
-					filled[c.nodeName(b.NodeID)]++
-				}
-				if filled[ksrLine] != 1 || filled[ksrDeck] != wantDeck {
-					t.Errorf("bins on the line %d and on the paired position %d, want 1 and %d",
-						filled[ksrLine], filled[ksrDeck], wantDeck)
+				c.fill(d.name, func() { mustNil(t, d.press(c), d.name+" on a bare line") })
+				if on := c.binsAt(ksrDeck); mode == protocol.SwapModeTwoRobotPressIndex && len(on) != 1 {
+					t.Errorf("the paired position holds %d bins, want 1", len(on))
 				}
 			})
 		}
 	}
+}
+
+// TestScenario_BareLine_AWholeSwapStillFillsIt: the operator presses REQUEST
+// just after the Edge started, before it has heard Core, so the Edge cannot
+// tell that the line is bare and sends its whole swap. Stock stands at the
+// source. Once Core has scanned until nothing more moves, with the fleet
+// carrying what it is given and the operator releasing and confirming, a new
+// bin should stand on the line. The same press with the line's bin in place,
+// and the 2-Robot Swap on the bare line, are the controls.
+func TestScenario_BareLine_AWholeSwapStillFillsIt(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeSequential,
+		protocol.SwapModeTwoRobot} {
+		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+			for _, bare := range []bool{true, false} {
+				line := "the line's bin in place"
+				if bare {
+					line = "a bare line"
+				}
+				t.Run(fmt.Sprintf("%s/%s/%s", mode, role, line), func(t *testing.T) {
+					t.Parallel()
+					newKsrCell(t, ksrOpts{role: role, mode: mode, plain: true, bareSpot: true}).wholeSwapFills(line, bare)
+				})
+			}
+		}
+	}
+}
+
+// TestScenario_BarePairedPosition_AnIndexSwapStillFillsTheLine: the same press
+// on an Index Swap whose paired position is bare, with Core told what a plant
+// tells it. The index leg finds nothing to
+// lift there, so Core fetches it a bin from the claim's inbound source
+// (Allocator.reanchorVacantPickup) and a new bin should stand on the line,
+// whichever robot refills the paired position. When Robot 2 does, its one order
+// has both pickups at that source, and the bin fetched should be another than
+// the one its refill already holds. A leg whose claim or episode Core does not
+// hold is not fetched for (TestVacantPickup_PickupsTheFallbackLeavesAlone).
+func TestScenario_BarePairedPosition_AnIndexSwapStillFillsTheLine(t *testing.T) {
+	t.Parallel()
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		for _, flipped := range []bool{false, true} {
+			for _, bare := range []bool{true, false} {
+				refill, line := "Robot 1 refills", "the line's bin in place"
+				if flipped {
+					refill = "Robot 2 refills"
+				}
+				if bare {
+					line = "a bare line"
+				}
+				t.Run(fmt.Sprintf("%s/%s/%s", role, refill, line), func(t *testing.T) {
+					t.Parallel()
+					newKsrCell(t, ksrOpts{role: role, mode: protocol.SwapModeTwoRobotPressIndex, plain: true, bareSpot: true,
+						mirror: true, episodes: true, flipped: flipped}).wholeSwapFills(line+", the paired position bare", bare)
+				})
+			}
+		}
+	}
+}
+
+// TestScenario_WrongBinOnThePairedPosition_CoreTakesItHome: the same press
+// again, with a bin the line's claim cannot use on the paired position (another
+// part, or a full where an empty belongs). An Edge that has not heard Core does
+// not clear it, so the pair arrives alone. Core should take the wrong bin home,
+// fetch the index leg another from the claim's source, and a new bin should
+// stand on the line.
+func TestScenario_WrongBinOnThePairedPosition_CoreTakesItHome(t *testing.T) {
+	t.Parallel()
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		for _, flipped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/flipped=%t", role, flipped), func(t *testing.T) {
+				t.Parallel()
+				c := newKsrCell(t, ksrOpts{role: role, mode: protocol.SwapModeTwoRobotPressIndex, plain: true, bareSpot: true,
+					mirror: true, episodes: true, flipped: flipped})
+				part, carrier := ksrPartB, c.typeB
+				if role == protocol.ClaimRoleProduce {
+					part, carrier = ksrPartA, c.typeA
+				}
+				coreDB := c.core.eng.DB()
+				deck, err := coreDB.GetNodeByName(ksrDeck)
+				mustNil(t, err, "the paired position")
+				wrong := &corebins.Bin{BinTypeID: carrier.ID, Label: "KSR-WRONG", NodeID: &deck.ID, Status: "available"}
+				mustNil(t, coreDB.CreateBin(wrong), "the wrong bin")
+				mustNil(t, coreDB.SetBinManifest(wrong.ID, `{"items":[]}`, part, 40), "its manifest")
+				mustNil(t, coreDB.ConfirmBinManifest(wrong.ID, ""), "its confirm")
+
+				c.wholeSwapFills("the paired position holding a wrong bin", false)
+				on := c.binsAt(ksrDeck)
+				if len(on) != 1 || on[0].Label == wrong.Label || on[0].BinTypeID != c.typeA.ID {
+					c.dump("at rest")
+					t.Errorf("the paired position holds %d bins, want the one its refill brought", len(on))
+				}
+			})
+		}
+	}
+}
+
+// wholeSwapFills presses REQUEST on an Edge that has not heard Core, checks
+// that the whole swap went (no plain delivery) and fails unless a new bin
+// stands on the line at the end.
+func (c *ksrCell) wholeSwapFills(line string, bare bool) {
+	c.t.Helper()
+	if bare {
+		c.takeLineBinOff()
+		c.settle()
+		c.lineHolds("before the press")
+	}
+	before := c.lastID()
+	c.restartEdge(c.operatorRequest)
+	made := c.newRows(before)
+	for _, o := range made {
+		if o.OrderType != protocol.OrderTypeComplex {
+			c.dump("the press")
+			c.t.Fatalf("fixture: the press made a plain %s order %d, want the whole swap", o.OrderType, o.ID)
+		}
+	}
+	if len(made) == 0 {
+		c.t.Fatal("fixture: the press made no order")
+	}
+	passes := c.carryToRest(before)
+	on := c.binsAt(ksrLine)
+	if len(on) == 1 && on[0].Label != "KSR-LINE-BIN" && on[0].BinTypeID == c.typeA.ID {
+		return
+	}
+	c.dump("at rest")
+	var orders []string
+	for _, o := range c.newRows(before) {
+		orders = append(orders, c.legRow(fmt.Sprintf("order %d to %s", o.ID, o.DeliveryNode), o))
+	}
+	c.t.Fatalf("%s, stock at the source: nothing moves any more after %d passes and no new bin is on the line (it "+
+		"holds %d)\n%s", line, passes, len(on), strings.Join(orders, "\n"))
+}
+
+// restartEdge stops the Edge and boots another on the same database, runs
+// press before the new one has heard Core, then puts it on the bus as a booted
+// Edge is (its watch list, its heartbeat, its register).
+func (c *ksrCell) restartEdge(press func()) {
+	c.t.Helper()
+	db, kicks := c.edge.DB, newKickClock()
+	c.edge.Engine.Stop()
+	eng := edgeengine.New(edgeengine.Config{AppConfig: &edgeconfig.Config{StationUID: "edge.test"}, DB: db,
+		LogFunc: c.t.Logf, DemandReconcileClock: kicks})
+	eng.SetReleasePointSource(releasefake.DB{DB: db})
+	eng.Start()
+	c.t.Cleanup(eng.Stop)
+	c.kick = <-kicks.took
+	c.edge = edgeharness.WireEdge(c.t, eng, db, "edge.test")
+	if ok, _ := eng.BinsActable(); ok {
+		c.t.Fatal("fixture: the restarted Edge can read its bins copy before it has heard Core")
+	}
+	press()
+	c.bus = harness.NewBus(c.t,
+		harness.EdgeSide{EdgeStore: db, EdgeIngestor: c.edge.Ingestor},
+		harness.CoreSide{CoreStore: c.core.eng.DB(), CoreIngestor: c.side.Ingestor},
+	)
+	harness.StartBinsFeed(c.t, c.bus, c.side.Data, c.edge)
+	c.registerEdge()
+	c.settle()
+}
+
+// carryToRest runs the world until ten passes in a row change nothing, and
+// returns the passes it took: messages flow, Core scans, the fleet carries
+// every order it has, a leg staged at its wait is released and a delivered
+// order confirmed. It decides nothing: an order Core holds stays held.
+func (c *ksrCell) carryToRest(after int64) int {
+	c.t.Helper()
+	disp := edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"}
+	reads := func() string {
+		var b strings.Builder
+		for _, o := range c.newRows(after) {
+			co := c.coreOf(o)
+			fmt.Fprintln(&b, o.ID, o.Status, co.Status, co.QueueCause, c.vendorState(co.VendorOrderID))
+		}
+		return b.String()
+	}
+	pass, still := 0, 0
+	for last := ""; still < 10; pass++ {
+		if pass > 200 {
+			c.dump("no rest")
+			c.t.Fatal("the world still moves after 200 passes")
+		}
+		c.tick()
+		c.fleetStep()
+		for _, o := range c.newRows(after) {
+			edge, co := c.edgeRow(o.ID), c.coreOf(o)
+			if edge.Status == protocol.StatusDelivered {
+				mustNil(c.t, c.edge.Engine.OrderManager().ConfirmDelivery(o.ID, 1), "confirm")
+				continue
+			}
+			view := c.core.sim.GetOrder(co.VendorOrderID)
+			if o.OrderType != protocol.OrderTypeComplex || view == nil || protocol.IsTerminal(co.Status) {
+				continue
+			}
+			switch {
+			case view.State == "CREATED", view.State == "WAITING" && view.Complete:
+				c.drive(co, "RUNNING")
+			case view.State == "RUNNING" && view.Complete:
+				c.drive(co, "FINISHED")
+			case view.State == "RUNNING":
+				c.drive(co, "WAITING")
+			case view.State == "WAITING" && edge.Status == protocol.StatusStaged:
+				if err := c.edge.Engine.ReleaseOrderWithLineside(o.ID, disp); err != nil {
+					c.t.Logf("release of order %d: %v", o.ID, err)
+				}
+				c.settle()
+			}
+		}
+		if now := reads(); now != last {
+			last, still = now, 0
+		} else {
+			still++
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return pass
 }

@@ -6,7 +6,7 @@
 // is on the watch list, PIN: TestBoot_EverySeatIsOnTheWatchList), so not a
 // restart's first snapshots, which come before Core's first ack (the boot burst
 // ends with the heartbeat). The floor pass records and asks
-// (strandedMonitor.sweepAtBoot) once two confirmed copies have stood, one ask
+// (strandedMonitor.sweep) once two confirmed copies have stood, one ask
 // per seat, seatRepairAskCap a pass; a delivery its landing did not bind asks
 // at once (checkDeliveredCarrier), or on Core's first ack (askOwedDeliveries),
 // as does a seat just made (askMadeSeats; one a claim write made, behind its

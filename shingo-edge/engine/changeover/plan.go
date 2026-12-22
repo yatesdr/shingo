@@ -60,7 +60,7 @@ type NodeAction struct {
 	// CoreNodeName is the node's CORE name — the identity every routing
 	// decision is keyed by. NodeName is the Edge's display name and the two
 	// are free to differ, so what edits an action's legs by node
-	// (carryOutFirst, holdSpareInbound) has to read this one.
+	// (carryOutFirst, holdInbound) has to read this one.
 	CoreNodeName string
 	Situation    string
 	SupplyOrder  *OrderSpec           // "next material" — staging / delivery order. nil for drops.
@@ -273,7 +273,7 @@ func stepEnds(steps []protocol.ComplexOrderStep) (from, to string) {
 // same bin out to a staging and back), at the pickup that brought it there.
 // Every builder that holds for Tooling done writes one of these shapes
 // (toolChangeTrip.bringAndHold in engine/material_orders.go; holdInbound,
-// holdComplexInbound, holdComplexAtSource, holdSpareInbound,
+// holdComplexInbound, holdComplexAtSource,
 // setCarryoverRoundTrip and carryOutFirst in engine/changeover_tooling.go),
 // and this reads them as written rather than asking the claims again.
 // PIN: TestToolChange_ThePreviewSaysWhereEachNewBinWaits

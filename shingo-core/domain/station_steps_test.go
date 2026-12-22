@@ -16,7 +16,7 @@ func TestStationSteps_LeavesOutCoresWaitsAndNamesTheGroup(t *testing.T) {
 		{"action":"pickup","node":"GRP-A-3","group":"GRP-A","payload_code":"P1"},
 		{"action":"wait","node":"GRP-B-WAIT","wait_kind":"lane","wait_lane":7,"wait_group":6},
 		{"action":"wait","node":"TT-1","wait_kind":"turn"},
-		{"action":"wait","node":"LINE-1","wait_kind":"station","turn_held_at":"2026-01-02T03:04:05Z"},
+		{"action":"wait","node":"LINE-1","wait_kind":"station","purpose":"swap","turn_held_at":"2026-01-02T03:04:05Z"},
 		{"action":"wait","node":"LINE-1"},
 		{"action":"dropoff","node":"LINE-1","exclusive_slot":true,"vacate":{"node":"LINE-1","bin":9}},
 		{"action":"dropoff","node":"OUT-2","anchor":"OUT-1"}
@@ -24,7 +24,7 @@ func TestStationSteps_LeavesOutCoresWaitsAndNamesTheGroup(t *testing.T) {
 	got := StationSteps(stored, 4)
 	want := []protocol.ComplexOrderStep{
 		{Action: protocol.ActionPickup, Node: "GRP-A", PayloadCode: "P1"},
-		{Action: protocol.ActionWait, Node: "LINE-1", WaitKind: protocol.WaitKindStation},
+		{Action: protocol.ActionWait, Node: "LINE-1", WaitKind: protocol.WaitKindStation, Purpose: "swap"},
 		{Action: protocol.ActionWait, Node: "LINE-1"},
 		{Action: protocol.ActionDropoff, Node: "LINE-1", ExclusiveSlot: true},
 		{Action: protocol.ActionDropoff, Node: "OUT-2"},
@@ -38,7 +38,7 @@ func TestStationSteps_LeavesOutCoresWaitsAndNamesTheGroup(t *testing.T) {
 	// group the station named is not news to the station.
 	const replanned = `[
 		{"action":"pickup","node":"GRP-A-1","group":"GRP-A","payload_code":"P1"},
-		{"action":"wait","node":"LINE-1","wait_kind":"station"},
+		{"action":"wait","node":"LINE-1","wait_kind":"station","purpose":"swap"},
 		{"action":"wait","node":"LINE-1"},
 		{"action":"dropoff","node":"LINE-1","exclusive_slot":true},
 		{"action":"wait","node":"GRP-C-WAIT","wait_kind":"lane","wait_lane":8},
@@ -49,7 +49,7 @@ func TestStationSteps_LeavesOutCoresWaitsAndNamesTheGroup(t *testing.T) {
 	}
 	const moved = `[
 		{"action":"pickup","node":"GRP-A-1","group":"GRP-A","payload_code":"P1"},
-		{"action":"wait","node":"LINE-1","wait_kind":"station"},
+		{"action":"wait","node":"LINE-1","wait_kind":"station","purpose":"swap"},
 		{"action":"wait","node":"LINE-1"},
 		{"action":"dropoff","node":"LINE-1","exclusive_slot":true},
 		{"action":"dropoff","node":"HOME-1"}

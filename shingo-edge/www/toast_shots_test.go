@@ -892,6 +892,11 @@ const toastShotDriver = shotStream + `(function () {
     var notice = await import('/static/shared/notice.js');
     var say = function (m, l) { notice.toast(m, l, util.STATION_TOASTS); };
     var refuseLoad = async function () {
+      // CONFIRM LOAD waits on Core while the bins are not known, and this
+      // station has no Core: its view is told it knows them, so the press
+      // reaches the count's refusal.
+      var state = await import('/static/operator-station/operator-state.js');
+      if (state.getView()) state.getView().bins = { known: true };
       var load = await import('/static/operator-station/operator-load-bin.js');
       load.openLoadBin(0, ['SHOT-PART'], 0, { typedCount: true });
       for (var i = 0; i < 50 && !document.getElementById('os-load-uop-display'); i++) {
@@ -1482,6 +1487,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 		}
 		set(plays[process])
 	}
+	coreHeard(t, eng)
 	shotsCore(t, eng, func(kind string, ask protocol.ChangeoverAsk) *protocol.EdgeAnswer {
 		mu.Lock()
 		var p coPlay
@@ -1756,7 +1762,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 				"KEEP CHANGEOVER"}},
 		{file: "co-station-cancel-refused-1280.png", line: l1, shot: "cancel-sent",
 			before: func() { play(l1.name, func(p *coPlay) { p.cancelAct = refusal }) },
-			want:   []string{"cannot cancel changeover — Core refused it (" + refusal + "); nothing was changed, try again"},
+			want:   []string{"cannot cancel changeover — Core refused it (" + refusal + "); nothing was changed"},
 			never:  []string{"press CANCEL"}},
 		{file: "co-station-cancel-pending-1280.png", line: l1, shot: "cancel-sent",
 			before: func() { play(l1.name, func(p *coPlay) { p.cancelAct = "" }) },
@@ -1789,7 +1795,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			want: []string{"1 robot in process. It will be sent home with its bin.", "CONFIRM", "KEEP CHANGEOVER"}},
 		{file: "co-page-cancel-refused-1440.png", line: l2, desk: true, shot: "desk-cancel-sent",
 			before: func() { play(l2.name, func(p *coPlay) { p.cancelAct = refusal }) },
-			want:   []string{"cannot cancel changeover — Core refused it (" + refusal + "); nothing was changed, try again"},
+			want:   []string{"cannot cancel changeover — Core refused it (" + refusal + "); nothing was changed"},
 			never:  []string{"press CANCEL"}},
 		{file: "co-page-held-accepted-1440.png", line: l3, desk: true, shot: "desk-held", robot: "AMR-31",
 			before: func() {

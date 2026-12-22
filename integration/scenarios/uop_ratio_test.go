@@ -513,23 +513,22 @@ func (u *uopCell) consumeLine(line, part string, pack int) (proc, node, style in
 	return proc, node, style
 }
 
-// deliver is the operator's REQUEST at an empty assembly: one plain delivery,
-// carried by the fleet and confirmed. It returns the bin the seat then holds.
+// deliver is the operator's REQUEST at an empty assembly: its swap, less the
+// take-away Core skips, carried by the fleet and confirmed. It returns the bin
+// the seat then holds.
 func (u *uopCell) deliver(label string, node int64) int64 {
 	u.t.Helper()
 	res, err := u.edge.Engine.RequestNodeMaterial(node, 1)
 	mustNil(u.t, err, label)
-	if res == nil || res.Order == nil {
+	if res == nil || res.OrderA == nil || res.OrderB == nil {
 		u.dump(label)
-		u.t.Fatalf("%s made no delivery: %+v", label, res)
+		u.t.Fatalf("%s made no swap: %+v", label, res)
 	}
-	d := *res.Order
-	u.driveUntil(label+": delivered and confirmed", func() bool {
-		u.fleetStep()
-		if u.edgeRow(d.ID).Status == protocol.StatusDelivered {
-			mustNil(u.t, u.edge.Engine.OrderManager().ConfirmDelivery(d.ID, 1), label+": confirm")
-		}
-		return protocol.IsTerminal(u.edgeRow(d.ID).Status) && protocol.IsTerminal(u.coreOf(d).Status)
+	supply := *res.OrderA
+	u.land(label, supply)
+	mustNil(u.t, u.edge.Engine.OrderManager().ConfirmDelivery(supply.ID, 1), label+": confirm")
+	u.driveUntil(label+": both orders ended", func() bool {
+		return protocol.IsTerminal(u.coreOf(supply).Status) && protocol.IsTerminal(u.edgeRow(res.OrderB.ID).Status)
 	})
 	if _, bin := u.seat(node); bin != 0 {
 		return bin

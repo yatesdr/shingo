@@ -45,7 +45,6 @@ func newMirrorRig(t *testing.T) *mirrorRig {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
 	eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
-	eng.coreSync = newCoreSyncService(eng)
 	_, nodeID := seedProcessNode(t, db)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "the position's runtime row")

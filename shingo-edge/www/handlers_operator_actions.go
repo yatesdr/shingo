@@ -48,8 +48,7 @@ func writeMaterialRequestError(w http.ResponseWriter, nodeID int64, kind string,
 	// unchanged for every existing consumer; `notice` is additive and tells a
 	// client that knows about it to render this quietly rather than in the
 	// colour reserved for things that are broken.
-	var advisory interface{ Advisory() bool }
-	if errors.As(err, &advisory) && advisory.Advisory() {
+	if advisory(err) {
 		writeAdvisoryRefusal(w, err.Error())
 		return
 	}
@@ -162,7 +161,7 @@ func (h *Handlers) apiSendBack(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.orchestration.SendBack(id)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, result, "refreshMaterial")
@@ -179,6 +178,23 @@ func (h *Handlers) apiCancelSendBack(w http.ResponseWriter, r *http.Request) {
 	n, err := h.orchestration.CancelSendBack(id)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSONWithTrigger(w, r, map[string]int{"cancelled": n}, "refreshMaterial")
+}
+
+// apiCancelRequest is the CANCEL on a line's card while its request waits for
+// Core to take it (engine.CancelRequest). A shop-floor door like REQUEST, so
+// it calls off only what the station can still call off itself.
+func (h *Handlers) apiCancelRequest(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid node id")
+		return
+	}
+	n, err := h.orchestration.CancelRequest(id)
+	if err != nil {
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]int{"cancelled": n}, "refreshMaterial")

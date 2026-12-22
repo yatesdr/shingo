@@ -69,7 +69,6 @@ func TestRequest_AForeignCarrierIsAimedAtTheRequestedClaimsOutbound(t *testing.T
 	e := testEngine(t, db)
 	nodeID, oldClaimID, newClaimID := residentClaimFixture(t, db)
 	runIncomingWithOutgoingCarrier(t, e, db, nodeID, oldClaimID, newClaimID)
-	bridgeCore(t, e, occupiedStub(t).URL)
 
 	res, err := e.RequestNodeMaterial(nodeID, 1)
 	testutil.MustNoErr(t, err, "REQUEST")
@@ -97,7 +96,6 @@ func TestRequest_AForeignCarrierIsSwappedForTheRequestedClaimsPart(t *testing.T)
 	e := testEngine(t, db)
 	nodeID, oldClaimID, newClaimID := residentClaimFixture(t, db)
 	runIncomingWithOutgoingCarrier(t, e, db, nodeID, oldClaimID, newClaimID)
-	bridgeCore(t, e, occupiedStub(t).URL)
 
 	res, err := e.RequestNodeMaterial(nodeID, 1)
 	testutil.MustNoErr(t, err, "REQUEST")

@@ -16,6 +16,7 @@ import (
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/internal/askbridge"
+	"shingoedge/orders"
 	storemsg "shingoedge/store/messaging"
 )
 
@@ -281,12 +282,18 @@ func coreFor(t *testing.T, eng *Engine) *changeoverCore {
 	return c.(*changeoverCore)
 }
 
-// end is Core's order.cancelled for an order its act for process ended, in
-// the words Core's act writes (dispatch's changeoverAct).
+// end is Core's word on an order its act for process ended, in the words Core's
+// act writes (dispatch's changeoverAct): order.update cancelled when the row's
+// status is Core's versioned word, then order.cancelled.
 func (c *changeoverCore) end(t *testing.T, eng *Engine, process string, o protocol.ChangeoverOrder) {
 	t.Helper()
+	why := protocol.CancelReasonChangeoverPrefix + process + ": " + o.Why
+	if row, err := eng.db.GetOrderByUUID(o.OrderUUID); err == nil && row.CoreVersion > 0 {
+		testutil.MustNoErr(t, eng.orderMgr.ApplyCoreWord(o.OrderUUID, orders.CoreWord{Status: protocol.StatusCancelled,
+			Version: row.CoreVersion + 1, Detail: why}), "Core's order.update")
+	}
 	if err := eng.orderMgr.HandleCancelledNotice(&protocol.OrderCancelled{OrderUUID: o.OrderUUID,
-		Reason: protocol.CancelReasonChangeoverPrefix + process + ": " + o.Why, Code: protocol.TermNotNeeded}); err != nil {
+		Reason: why, Code: protocol.TermNotNeeded}); err != nil {
 		t.Logf("the changeover Core's cancel of %s: %v", o.OrderUUID, err)
 	}
 }
@@ -373,30 +380,73 @@ func (c *changeoverCore) answer(t *testing.T, eng *Engine) {
 	}
 }
 
-// outboxAct is a changeover act on an outbox, by its row.
-type outboxAct struct {
+// outboxAsk is one ask still on an outbox, unsent or its answer still to come,
+// by its row, with its body and its envelope.
+type outboxAsk[T any] struct {
 	id  int64
-	ask protocol.ChangeoverAsk
+	ask T
+	env protocol.Envelope
 }
 
-// actsOnOutbox is each changeover act still pending on eng's outbox: unsent,
-// or held by a Core whose answer is to come.
-func actsOnOutbox(t *testing.T, eng *Engine) []outboxAct {
+// asksOnOutbox is each ask of kind still pending on eng's outbox, in order.
+func asksOnOutbox[T any](t *testing.T, eng *Engine, kind string) []outboxAsk[T] {
 	t.Helper()
 	msgs, err := eng.db.ListPendingOutbox(100)
 	testutil.MustNoErr(t, err, "the outbox")
-	var out []outboxAct
+	var out []outboxAsk[T]
 	for _, m := range msgs {
 		var env protocol.Envelope
 		var data protocol.Data
 		var ask protocol.EdgeAsk
-		var body protocol.ChangeoverAsk
+		var body T
 		if m.MsgType != protocol.SubjectEdgeAsk || json.Unmarshal(m.Payload, &env) != nil ||
 			json.Unmarshal(env.Payload, &data) != nil || json.Unmarshal(data.Body, &ask) != nil ||
-			ask.Kind != protocol.AskChangeoverAct || json.Unmarshal(ask.Body, &body) != nil {
+			ask.Kind != kind || json.Unmarshal(ask.Body, &body) != nil {
 			continue
 		}
-		out = append(out, outboxAct{id: m.ID, ask: body})
+		out = append(out, outboxAsk[T]{id: m.ID, ask: body, env: env})
+	}
+	return out
+}
+
+// outboxAct is a changeover act on an outbox.
+type outboxAct = outboxAsk[protocol.ChangeoverAsk]
+
+// actsOnOutbox is each changeover act still pending on eng's outbox.
+func actsOnOutbox(t *testing.T, eng *Engine) []outboxAct {
+	t.Helper()
+	return asksOnOutbox[protocol.ChangeoverAsk](t, eng, protocol.AskChangeoverAct)
+}
+
+// coreKeepsSpots makes eng's Core one that answers spare.keep, as an ack naming
+// it would. spareAsks reads what it is asked; takeSpareAsks answers.
+func coreKeepsSpots(eng *Engine) {
+	eng.asks.mu.Lock()
+	defer eng.asks.mu.Unlock()
+	eng.asks.kinds[protocol.AskSpareKeep] = true
+}
+
+// spareAsks is every spare.keep eng has out and unanswered, in order.
+func spareAsks(t *testing.T, eng *Engine) []protocol.SpareKeepRequest {
+	t.Helper()
+	var out []protocol.SpareKeepRequest
+	for _, a := range asksOnOutbox[protocol.SpareKeepRequest](t, eng, protocol.AskSpareKeep) {
+		out = append(out, a.ask)
+	}
+	return out
+}
+
+// takeSpareAsks is spareAsks, each taken off the outbox and answered with did.
+func takeSpareAsks(t *testing.T, eng *Engine, did protocol.SpareKeepResponse) []protocol.SpareKeepRequest {
+	t.Helper()
+	raw, err := json.Marshal(did)
+	testutil.MustNoErr(t, err, "encode Core's answer")
+	var out []protocol.SpareKeepRequest
+	for _, a := range asksOnOutbox[protocol.SpareKeepRequest](t, eng, protocol.AskSpareKeep) {
+		testutil.MustNoErr(t, eng.db.AckOutbox(a.id), "take the ask off the outbox")
+		out = append(out, a.ask)
+		eng.HandleEdgeAnswer(answerTo(&a.env), &protocol.EdgeAnswer{Kind: protocol.AskSpareKeep,
+			Status: protocol.AnswerOK, Body: raw})
 	}
 	return out
 }

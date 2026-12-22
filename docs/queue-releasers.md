@@ -160,7 +160,7 @@ floor's record prints), and the finding's first sentence where the row has one.
 | `CauseLoaderParkNoSlot` | `loader-park-no-slot` | `acquiring` | the loader's home or one of its buffer slots frees |  |
 | `CauseNGRPResolve` | `ngrp-resolve` | `acquiring` | a child of the node group frees |  |
 | `CauseReserveHolding` | `reserve-holding` | `acquiring` | the rest of the reserve set becomes available |  |
-| `CauseHoldingForOutside` | `holding-for-outside` | `acquiring` | the carrier coming to the position lands, or the move naming the carrier there lifts it |  |
+| `CauseHoldingForOutside` | `holding-for-outside` | `acquiring` | the carrier coming to the position lands, the move naming the carrier there lifts it, or a person moves the carrier Core has said it cannot |  |
 | `CauseComplexSlotReserve` | `complex-slot-reserve` | `acquiring` | the remaining destination slots free |  |
 | `CauseContainmentCapacity` | `containment-capacity` | `acquiring` | a bin leaves the containment node — an earlier containment move completes, or a verified bin's release walks one out |  |
 | `CauseContainmentMember` | `containment-member` | `acquiring` | the claim's containment destination is corrected to the group or a node in no group, or containment is lifted |  |

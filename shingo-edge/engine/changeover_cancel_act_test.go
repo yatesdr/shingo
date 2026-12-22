@@ -209,8 +209,7 @@ func TestChangeoverCancel_ThroughCoresAct(t *testing.T) {
 	beforeAnyAck(eng)
 	// CANCEL's words name no button: the station's reads CANCEL, the
 	// Changeover page's Cancel Changeover.
-	want := "cannot cancel changeover — Core has not answered this station yet; nothing was changed, " +
-		"try again in a minute"
+	want := "cannot cancel changeover — Core has not answered, nothing was done"
 	if err := eng.CancelChangeover(processID, true); err == nil || err.Error() != want {
 		t.Errorf("CANCEL with a Core that does not answer the act = %v, want %q", err, want)
 	}
@@ -394,7 +393,7 @@ func TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear(t *testing.T) {
 		f := openCancelFx(t, false)
 		f.core.refuseCancels("Core is busy")
 		err := f.eng.CancelChangeover(f.processID, true)
-		want := "cannot cancel changeover — Core refused it (Core is busy); nothing was changed, try again"
+		want := "cannot cancel changeover — Core refused it (Core is busy); nothing was changed"
 		if err == nil || err.Error() != want {
 			t.Errorf("a refused CANCEL = %v, want %q", err, want)
 		}
@@ -516,6 +515,61 @@ func TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear(t *testing.T) {
 		f.core.answer(t, f.eng)
 		f.cancelled(t, "Core's refusal after the cancel")
 	})
+}
+
+// TestChangeoverCancel_AnExpiredActIsAskedAgainWhenCoreAnswers: CANCEL's act
+// sent, Core away past its life, and no second CANCEL. When Core answers again
+// the act is asked again by itself, once for the expiry, and the cancel
+// finishes: on Core's answer to the act it got too late (AnswerExpired,
+// nothing done, which is no refusal), or on Core's first ack once the act's
+// forget time passed unanswered (the act never reached it).
+func TestChangeoverCancel_AnExpiredActIsAskedAgainWhenCoreAnswers(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		back func(f cancelFx, sent protocol.Envelope)
+	}{
+		{"Core answers the act it got too late", func(f cancelFx, sent protocol.Envelope) {
+			f.eng.HandleEdgeAnswer(answerTo(&sent), &protocol.EdgeAnswer{Kind: protocol.AskChangeoverAct,
+				Status: protocol.AnswerExpired, Sentence: "the request reached Core too late — nothing was done"})
+		}},
+		{"Core's ack after the act's forget time", func(f cancelFx, _ protocol.Envelope) {
+			f.eng.asks.mu.Lock()
+			for _, p := range f.eng.asks.pending {
+				if p.cancels == f.co.ID {
+					p.expires = clock.Now().Add(-time.Second)
+				}
+			}
+			f.eng.asks.mu.Unlock()
+			ackHeld(f.eng)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := openCancelFx(t, false)
+			f.core.holdActs(true)
+			if err := f.eng.CancelChangeover(f.processID, true); !errors.Is(err, ErrCancelAwaitsCore) {
+				t.Fatalf("CANCEL with its legs still running = %v, want ErrCancelAwaitsCore", err)
+			}
+			acts := actsOnOutbox(t, f.eng)
+			if len(acts) != 1 {
+				t.Fatalf("fixture: %d act(s) on the outbox after CANCEL, want 1", len(acts))
+			}
+			testutil.MustNoErr(t, f.db.AckOutbox(acts[0].id), "the act, sent")
+			for i := 1; i <= 2; i++ {
+				c.back(f, acts[0].env)
+				if co, err := f.db.GetProcessChangeoverByID(f.co.ID); err != nil || co.State != domain.ChangeoverCancelling {
+					t.Fatalf("Core heard again (%d): the changeover reads %+v (%v), want still cancelling", i, co, err)
+				}
+				if n := len(actsOnOutbox(t, f.eng)); n != 1 {
+					t.Errorf("Core heard again (%d): %d act(s) asked again, want 1 for the one expiry", i, n)
+				}
+			}
+			f.core.holdActs(false)
+			f.core.answer(t, f.eng)
+			f.cancelled(t, "Core's answer to the act asked again")
+		})
+	}
 }
 
 // TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow: CANCEL's act is
@@ -645,6 +699,110 @@ func TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow(t *testing.T) {
 				t.Errorf("after the boot %d CANCEL act(s) for the changeover wait on the outbox, want 1", cancels)
 			}
 		})
+	}
+}
+
+// cancelledCoreAway is build, then a CANCEL whose act Core never answers: held
+// unanswered, then past its expiry (Core away past the act's TTL), so the
+// changeover stays cancelling with no act out and no door's Core window open.
+func cancelledCoreAway(build func(h *relHarness)) func(h *relHarness) {
+	return func(h *relHarness) {
+		build(h)
+		coreFor(h.t, h.eng).holdActs(true)
+		if err := h.eng.CancelChangeover(h.processID, true); !errors.Is(err, ErrCancelAwaitsCore) {
+			h.t.Fatalf("CANCEL with its legs staged = %v, want ErrCancelAwaitsCore", err)
+		}
+		h.eng.asks.mu.Lock()
+		for _, p := range h.eng.asks.pending {
+			p.expires = clock.Now().Add(-time.Second)
+		}
+		h.eng.asks.mu.Unlock()
+		if h.eng.actOut(func(*pendingAsk) bool { return true }) {
+			h.t.Fatal("fixture: an act is still out")
+		}
+		h.extra = nil
+	}
+}
+
+// TestChangeoverCancel_NoReleaseAtAPositionItChanges: the changeover is being
+// cancelled, Core never answering its act. At the position it changes, its
+// pair staged, nothing is offered RELEASE (no ready purpose, no offer, not
+// swap-ready) and the tile names why; a tap at the pair's or the order's door
+// is refused in the same words having written nothing, and Complete Station
+// answers the cancel's refusal rather than reporting the station done. The
+// neighbour it leaves unchanged is still offered its pair, and releases it.
+func TestChangeoverCancel_NoReleaseAtAPositionItChanges(t *testing.T) {
+	t.Parallel()
+	S := protocol.StatusStaged
+	h := newRelHarness(t)
+	cancelledCoreAway(coAt(coSpec{mode: protocol.SwapModeTwoRobot, neighbour: true},
+		"evac", S, "supply", S, "nevac", S, "nsupply", S))(h)
+	want := release.ErrChangeoverCancelling.Error()
+
+	purposes, offers, err := h.eng.stationService.NodeReleaseOffers(h.nodeID)
+	testutil.MustNoErr(t, err, "the changing position's offers")
+	for _, p := range purposes {
+		if p.Ready || p.Offer != nil {
+			t.Errorf("RELEASE %s is offered at the changing position while the changeover is cancelled", p.Purpose)
+		}
+	}
+	if len(offers) != 0 {
+		t.Errorf("the changing position offers RELEASE for %v while the changeover is cancelled", offers)
+	}
+	view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
+	testutil.MustNoErr(t, err, "the station's view")
+	for i := range view.Nodes {
+		tile := view.Nodes[i]
+		if tile.Node.ID != h.nodeID {
+			continue
+		}
+		if tile.SwapReady {
+			t.Error("the changing position's tile is swap-ready while the changeover is cancelled")
+		}
+		if tile.ReleaseRefused != want {
+			t.Errorf("the changing position's tile says %q of its RELEASE, want %q", tile.ReleaseRefused, want)
+		}
+	}
+	page, refused := h.eng.stationService.OrderReleaseOffers([]storeorders.Order{*h.order("supply"), *h.order("nsupply")})
+	if id := h.leg("supply"); page[id] != nil || refused[id] != want {
+		t.Errorf("the Orders page's row at the changing position: offer %v, refusal %q, want none and %q", page[id], refused[id], want)
+	}
+	if id := h.leg("nsupply"); page[id] == nil || refused[id] != "" {
+		t.Errorf("the Orders page's row at the unchanged neighbour: offer %v, refusal %q, want an offer and none", page[id], refused[id])
+	}
+	if _, nb, err := h.eng.stationService.NodeReleaseOffers(h.partnerID); err != nil || nb["pair"].Buttons == nil {
+		t.Errorf("the unchanged neighbour's pair offer = %v (%v), want one", nb, err)
+	}
+
+	disp := ReleaseDisposition{CalledBy: "test"}
+	for _, door := range []struct {
+		name string
+		tap  func() error
+	}{
+		{"the pair's", func() error { return h.eng.ReleaseStagedOrders(h.nodeID, disp) }},
+		{"the order's", func() error { return h.eng.ReleaseOrderWithLineside(h.leg("supply"), disp) }},
+	} {
+		if err := door.tap(); err == nil || err.Error() != want {
+			t.Errorf("RELEASE at %s door while the changeover is cancelled = %v, want %q", door.name, err, want)
+		}
+		for _, leg := range []string{"evac", "supply"} {
+			if o := h.order(leg); o.Status != S || o.ReleaseIntent != "" {
+				t.Errorf("RELEASE at %s door left the %s %s with intent %q, want staged with none",
+					door.name, leg, o.Status, o.ReleaseIntent)
+			}
+		}
+	}
+	if err := h.eng.SwitchOperatorStationToTarget(h.processID, h.stationID); err == nil ||
+		!strings.Contains(err.Error(), "being cancelled") {
+		t.Errorf("Complete Station while the changeover is cancelled = %v, want the cancel's refusal", err)
+	}
+	if err := h.eng.ReleaseStagedOrders(h.partnerID, disp); err != nil {
+		t.Errorf("RELEASE of the unchanged neighbour's pair = %v, want released", err)
+	}
+	for _, leg := range []string{"nevac", "nsupply"} {
+		if o := h.order(leg); o.Status != protocol.StatusInTransit {
+			t.Errorf("the neighbour's %s is %s after its RELEASE, want in_transit", leg, o.Status)
+		}
 	}
 }
 
@@ -804,17 +962,15 @@ func tileClaimPart(tile domain.StationNodeView) string {
 // TestChangeoverCancel_ASpotALegSetABinDownOnIsCores: a supply leg set its new
 // bin down on the kept spot (its staging) and waits there with its rest still
 // to lift it (decision 21). The cancel waits for Core to take the bin off the
-// spot with its order, and, the bins copy still showing it there, orders no
-// return of it. The leg not yet with the fleet set nothing down, and once Core
-// ends the legs the bin there is the spot's own, decided by the cancel as at
-// any decision point.
+// spot with its order, and asks nothing for the spot until then; whatever the
+// bins copy still shows there, Core is then asked for the staying part, and
+// decides on its own rows. A leg not yet with the fleet set nothing down.
 func TestChangeoverCancel_ASpotALegSetABinDownOnIsCores(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		flown   bool
-		returns int
-	}{{"set down and waiting", true, 0}, {"not yet with the fleet", false, 1}} {
+		name  string
+		flown bool
+	}{{"set down and waiting", true}, {"not yet with the fleet", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c := pinCase{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, read: readBare, staging: true}
@@ -845,6 +1001,9 @@ func TestChangeoverCancel_ASpotALegSetABinDownOnIsCores(t *testing.T) {
 			if err := fx.eng.CancelProcessChangeover(fx.processID); !errors.Is(err, ErrCancelAwaitsCore) {
 				t.Fatalf("CANCEL with its legs running = %v, want ErrCancelAwaitsCore", err)
 			}
+			takeSpareAsks(t, fx.eng, protocol.SpareKeepResponse{})
+			fx.eng.sweepCellLevels()
+			wantSpotAsks(t, fx.eng, "the CANCEL still waiting", pinSpot)
 			for _, o := range changeoverLegs(t, fx) {
 				if o.ID != leg.ID || !tc.flown {
 					core.end(t, fx.eng, "KSCO-PROC", protocol.ChangeoverOrder{OrderUUID: o.UUID})
@@ -858,9 +1017,7 @@ func TestChangeoverCancel_ASpotALegSetABinDownOnIsCores(t *testing.T) {
 				t.Fatalf("the changeover reads %+v (%v) once its legs are off the cell, want cancelled", co, err)
 			}
 
-			if _, returns := liveSpot(t, fx, pinSpot); len(returns) != tc.returns {
-				t.Errorf("returns from %s after the CANCEL = %+v, want %d", pinSpot, returns, tc.returns)
-			}
+			wantSpotAsks(t, fx.eng, "after the CANCEL", pinSpot, "keep PART-OLD for L1")
 		})
 	}
 }

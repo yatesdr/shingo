@@ -1,6 +1,6 @@
 // operator-modal-departed.test.js, a case of TestJSUnits: which ONE button a
 // swap cell's card offers (cellCardAction, operator-modal.js), and what a
-// DEPARTED leg does to that choice. A departed leg is still LISTED (the
+// DEPARTED leg, or a changeover being cancelled, does to that choice. A departed leg is still LISTED (the
 // operator sees the tote leaving, labelled TO MARKET) and drives NOTHING:
 // control goes, information stays, as operator-modal-lane-held.test.js holds
 // for RELEASE. The real functions run in a vm.
@@ -101,7 +101,7 @@ function card(orders, opts) {
     opts = opts || {};
     return cellCardAction(
         { node: NODE, orders, swap_ready: !!opts.swapReady, releases_as_pair: !!opts.releasesAsPair,
-            bin_state: opts.binState, release_short: opts.releaseShort },
+            bin_state: opts.binState, release_short: opts.releaseShort, release_refused: opts.releaseRefused },
         opts.claim || PRODUCE,
         opts.remaining != null ? opts.remaining : 40);
 }
@@ -280,6 +280,30 @@ eq(btn.label, 'RELEASE: READY', 'a changeover tile reads its decision, not RELEA
 const stagedDeparted = Object.assign({}, stagedLeg, { departed: true });
 btn = card([stagedDeparted]);
 eq(btn.label, 'REQUEST SWAP', 'a departed staged leg does not offer RELEASE');
+
+// ── A CHANGEOVER BEING CANCELLED ─────────────────────────────────────────
+//
+// The server's release_refused (StationNodeView.ReleaseRefused): a changeover
+// being cancelled changes this position, and every door here refuses a tap.
+// A staged leg's RELEASE shows greyed in the door's words; the rest of the card
+// is what it was, and an absent field is today's card.
+
+const REFUSED = 'the changeover is being cancelled, so nothing is released where it changes the line';
+btn = card([stagedLeg], { releaseRefused: REFUSED });
+eq(btn.label, 'RELEASE', 'a staged leg at a position being cancelled still names its RELEASE');
+eq(btn.enabled, false, 'greyed: its door refuses a tap');
+eq(btn.why, REFUSED, 'and it says why in the words the door answers');
+eq(btn.action, '', 'and it posts nothing');
+btn = card([stagedLeg, { id: 302, status: 'staged', sibling_order_id: 301 }],
+    { releaseRefused: REFUSED, releasesAsPair: true, claim: { swap_mode: 'two_robot', role: 'produce' } });
+eq(btn.enabled, false, 'a pair parked there is not offered its RELEASE either');
+eq(btn.why, REFUSED, 'and says why');
+btn = card([undepartedR1], { releaseRefused: REFUSED });
+eq(btn.label, 'ROBOT IN TRANSIT', 'with nothing staged the card is what it was');
+btn = card([], { releaseRefused: REFUSED });
+eq(btn.label, 'REQUEST SWAP', 'and an idle cell keeps its own arm');
+btn = card([stagedLeg]);
+eq(btn.enabled, true, 'no release_refused: the staged leg offers its RELEASE, as before');
 
 // ── CONFIRM ──────────────────────────────────────────────────────────────
 //

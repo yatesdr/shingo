@@ -97,14 +97,15 @@ type AskDoor struct {
 }
 
 // AskDoors is every kind Core answers (protocol.AskKinds, in its order), each
-// over its body. Two kinds replay. The home clear refuses a second clear of a
+// over its body. Four kinds replay. The home clear refuses a second clear of a
 // live one ("already being cleared", engine/clear_home.go), so a repeat must
-// get its first answer, not that refusal. The part create writes a part: a
-// repeat that arrives expired would be told that nothing was done, over a part
-// that was made. Every other kind's repeat is harmless (the reads, the reseat's
-// re-announce), refused by the assertion fields its request carries (bin_id,
-// epoch, expect), or bounded by the windows and what is already coming (the
-// loader retrieve: ReplenishLoader under its loader's lock).
+// get its first answer, not that refusal. The loader retrieve authors orders,
+// and an unattributed ask subtracts nothing (episodeOutstanding), so a repeat
+// would order again. The part create writes a part, and the changeover act
+// cancels and redirects orders: a late repeat must not read "nothing was done".
+// Every other kind's repeat is harmless (the reads, the reseat's re-announce, a
+// kept spot decided again) or refused by the assertion fields its request
+// carries (bin_id, epoch, expect).
 // PIN: TestCensus_AskKinds
 func (d *Doors) AskDoors() []AskDoor {
 	return []AskDoor{
@@ -119,10 +120,11 @@ func (d *Doors) AskDoors() []AskDoor {
 		{protocol.AskHeldPartials, d.AskHeldPartials, false},
 		{protocol.AskReseat, d.AskReseat, false},
 		{protocol.AskSeatRepair, d.AskSeatRepair, false},
-		{protocol.AskLoaderRetrieve, d.AskLoaderRetrieve, false},
+		{protocol.AskLoaderRetrieve, d.AskLoaderRetrieve, true},
 		{protocol.AskPartCreate, d.AskPartCreate, true},
 		{protocol.AskChangeoverLook, d.AskChangeoverLook, false},
 		{protocol.AskChangeoverAct, d.AskChangeoverAct, true},
+		{protocol.AskSpareKeep, d.AskSpareKeep, false},
 	}
 }
 
@@ -301,6 +303,21 @@ func (d *Doors) AskChangeoverLook(station string, raw json.RawMessage) asks.Resu
 func (d *Doors) AskChangeoverAct(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.ChangeoverAsk) asks.Result {
 		return d.changeoverOrders(station, req, true)
+	})
+}
+
+// AskSpareKeep answers protocol.AskSpareKeep: what a kept spot needs now, and at
+// most one order made for it (dispatch.Dispatcher.KeepSpare).
+func (d *Doors) AskSpareKeep(station string, raw json.RawMessage) asks.Result {
+	return askDoor(raw, errText, func(req protocol.SpareKeepRequest) asks.Result {
+		if req.Spot == "" {
+			return badRequest("spot is required")
+		}
+		kept, err := d.engine.Dispatcher().KeepSpare(station, req)
+		if err != nil {
+			return refused(http.StatusInternalServerError, "Core could not read what stands at "+req.Spot+": "+err.Error())
+		}
+		return accepted(kept)
 	})
 }
 

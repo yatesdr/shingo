@@ -48,7 +48,7 @@ func TestBinDrainState_UnwiredCounterIsUnknownNotDrained(t *testing.T) {
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 0)
 
 	eng := testEngine(t, db)
-	if got := eng.binDrainedAtCoreNode(processID)("PLN_01"); got != DrainUnknown {
+	if got := eng.nodeStateAt(processID)("PLN_01").Drain; got != DrainUnknown {
 		t.Errorf("drain state at an unwired press = %v, want unknown — a counter that was never wired is not a counter reading zero", got)
 	}
 	// A NodeState built without a reading must not say drained either.
@@ -68,7 +68,7 @@ func TestBinDrainState_CounterEnabledButNoTagIsUnknown(t *testing.T) {
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 0)
 
 	eng := testEngine(t, db)
-	if got := eng.binDrainedAtCoreNode(processID)("PLN_01"); got != DrainUnknown {
+	if got := eng.nodeStateAt(processID)("PLN_01").Drain; got != DrainUnknown {
 		t.Errorf("drain state with a half-configured counter = %v, want unknown", got)
 	}
 }
@@ -81,12 +81,12 @@ func TestBinDrainState_WiredCounterAnswersDrainedAndNotDrained(t *testing.T) {
 	bin := int64(1)
 
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 0)
-	if got := eng.binDrainedAtCoreNode(processID)("PLN_01"); got != Drained {
+	if got := eng.nodeStateAt(processID)("PLN_01").Drain; got != Drained {
 		t.Errorf("wired counter reading 0 = %v, want drained", got)
 	}
 
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 5)
-	if got := eng.binDrainedAtCoreNode(processID)("PLN_01"); got != NotDrained {
+	if got := eng.nodeStateAt(processID)("PLN_01").Drain; got != NotDrained {
 		t.Errorf("wired counter reading 5 = %v, want not drained", got)
 	}
 }
@@ -101,7 +101,7 @@ func TestBinDrainState_NoBinBoundIsUnknown(t *testing.T) {
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, nil, 0)
 
 	eng := testEngine(t, db)
-	if got := eng.binDrainedAtCoreNode(processID)("PLN_01"); got != DrainUnknown {
+	if got := eng.nodeStateAt(processID)("PLN_01").Drain; got != DrainUnknown {
 		t.Errorf("drain state with no bin bound = %v, want unknown", got)
 	}
 }
@@ -111,7 +111,7 @@ func TestBinDrainState_UnknownNodeIsUnknown(t *testing.T) {
 	db := testEngineDB(t)
 	processID, _, _ := seedDrainStateProcess(t, db, "PLC-1", "TAG-1", true)
 	eng := testEngine(t, db)
-	if got := eng.binDrainedAtCoreNode(processID)("NOT-A-NODE"); got != DrainUnknown {
+	if got := eng.nodeStateAt(processID)("NOT-A-NODE").Drain; got != DrainUnknown {
 		t.Errorf("drain state at a node with no process_nodes row = %v, want unknown", got)
 	}
 }

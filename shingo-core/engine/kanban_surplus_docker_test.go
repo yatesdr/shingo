@@ -148,7 +148,7 @@ func (r *surplusRig) zone(t *testing.T, name string, n int, levels map[int64]int
 func (r *surplusRig) tick(t *testing.T) *KanbanKeeper {
 	t.Helper()
 	m := r.eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	return m
 }
 
@@ -416,7 +416,7 @@ func TestKanbanSurplus_TheAsksAreNetted(t *testing.T) {
 	testutil.MustNoErr(t, err, "free a child")
 
 	// Two carts of three still lift: 1 landed, 2 live; all three lit totes.
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "SP-K", "SP-TOTES")
 	if st.Gap != 0 || st.Created != 0 {
 		t.Errorf("three lit against a short of three: %+v, want gap 0 and nothing asked", st)
@@ -427,7 +427,7 @@ func TestKanbanSurplus_TheAsksAreNetted(t *testing.T) {
 
 	// The want rises by one: the keeper asks the one the carts do not cover.
 	r.level(t, r.k, r.totes, 4)
-	m.Tick()
+	m.Tick(t.Context())
 	st = mntState(t, m, "SP-K", "SP-TOTES")
 	if st.Gap != 1 || st.Created != 1 {
 		t.Errorf("want 4, three lit: %+v, want gap 1 and one ask", st)
@@ -630,7 +630,7 @@ func TestKanbanSurplus_R2Shape(t *testing.T) {
 	}
 
 	// Lit: the gap is spoken for.
-	m.Tick()
+	m.Tick(t.Context())
 	tt = mntState(t, m, "SP-K", "SP-TOTES")
 	if tt.Gap != 0 || tt.Created != 0 {
 		t.Errorf("totes with one at the windows: %+v, want gap 0 and no ask", tt)

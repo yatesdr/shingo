@@ -72,10 +72,8 @@ func ppCellOf(t *testing.T, o ksrOpts, class ppClass, finishLater bool) *ksrCell
 		"A's template")
 
 	if mode == protocol.SwapModeTwoRobotPressIndex {
-		// A produce press holds an empty on deck, not a full, and the Edge's
-		// table says so: the request judges the on-deck by the carrier it
-		// holds there (chainReadiness), and a full of the part there is a
-		// wrong carrier on a produce press.
+		// A produce line holds an empty on deck: a full of the part there is a
+		// wrong bin, which Core takes home before it sends the swap.
 		_, err = db.DB.Exec(`UPDATE bins SET payload_code='', manifest=NULL, uop_remaining=0,
 			manifest_confirmed=false WHERE label='KSR-A-DECK'`)
 		mustNil(t, err, "an empty on deck")
@@ -286,7 +284,7 @@ func ppRows() []ppRow {
 			// reads no swap mode, and only registration crosses the bus, so
 			// two_robot carries it for both classes; the Edge holds the other
 			// modes' (TestRequestCensus' count-0 rows,
-			// TestRequest_ColdPressWithFullCell for the press).
+			// TestRequestOnce_NothingCountedFinalizesNothing for the index line).
 			rows = append(rows,
 				ppRow{door: "request", mode: mode, class: ppEmpty, today: "refused", after: "refused"},
 				ppRow{door: "request", mode: mode, class: ppBare, today: "refused", after: "refused"},

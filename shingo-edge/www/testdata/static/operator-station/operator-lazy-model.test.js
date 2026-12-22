@@ -309,6 +309,7 @@ const ctx = vm.createContext({
     window: win,
     Node: FakeEl,
     EventSource: FakeEventSource,
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     location: { reload() {} },
     fetch: fetchStub,
     openKeypad() {},

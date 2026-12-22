@@ -20,6 +20,25 @@ type KeptSpot struct {
 	Spot    string
 }
 
+// SpotKeeper is the process node and the claim that keep a spare on spot now:
+// the style's a process runs, or, from a changeover's START to its cutover, the
+// style's it is changing to. Zeros when no line keeps it.
+// PIN: TestSpotKeeper
+func SpotKeeper(db DBTX, spot string) (nodeID, claimID int64, err error) {
+	if spot == "" {
+		return 0, 0, nil
+	}
+	err = db.QueryRow(`SELECT n.id, c.id FROM style_node_claims c
+		JOIN processes p ON c.style_id = COALESCE(p.target_style_id, p.active_style_id)
+		JOIN process_nodes n ON n.process_id = p.id AND n.core_node_name = c.core_node_name AND n.deleted_at IS NULL
+		WHERE c.keep_staged_node = ? AND c.retired_at IS NULL
+		ORDER BY c.id LIMIT 1`, spot).Scan(&nodeID, &claimID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, nil
+	}
+	return nodeID, claimID, err
+}
+
 // CheckKeepStagedSpots is the dedicated-spot rule over the finished table, run
 // once after a claim-writing transaction's last write and before its commit
 // (mid-transaction, a spot the composer moves is named by both cells). A

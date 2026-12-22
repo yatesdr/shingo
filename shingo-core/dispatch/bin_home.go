@@ -25,7 +25,8 @@ import (
 //     line position (a station's quality-hold move), else nowhere: never
 //     where a line would source it;
 //  1. a set-aside bin whose plan brings it back where it was lifted goes back
-//     there (a tool change's round trip);
+//     there (a tool change's round trip), but onto a line position only when
+//     its order was cancelled or its changeover was (redirectHome's toLine);
 //  2. the by-contents arms RELEASE asks (dropByContents): another part's
 //     outbound, a partial home, an empty's kanban;
 //  3. a bin the order fetched (lifted off no line position) goes back where
@@ -42,16 +43,22 @@ import (
 // Each answer names a real place the bin can drop on now.
 // PIN: TestBinHome_EachRuleInItsOrder (engine)
 func (d *Dispatcher) BinHome(bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string, error) {
+	return d.binHome(bin, carrier, true)
+}
+
+// binHome is BinHome; toLine false skips rule 1 for a bin lifted off a line
+// position, which then goes by what it holds.
+func (d *Dispatcher) binHome(bin *bins.Bin, carrier *orders.Order, toLine bool) (*nodes.Node, string, error) {
 	if bin == nil {
 		return nil, "", errors.New("no bin")
 	}
 	lift, planned, asked := cartTrip(carrier, bin.ID)
 	line := lift != "" && d.liftedOffLine(lift, carrier)
 	if bin.QualityHold {
-		return d.heldHome(bin, lift, planned, line)
+		return d.heldHome(bin, carrier, lift, planned, line)
 	}
-	if lift != "" && planned == lift {
-		n, why := d.dropAt(lift, bin)
+	if lift != "" && planned == lift && (toLine || !line) {
+		n, why := d.dropAt(lift, bin, carrier)
 		if n != nil {
 			return n, "back on " + lift + ", which it was set aside from", nil
 		}
@@ -195,7 +202,7 @@ func (d *Dispatcher) backWhereLifted(lift string, bin *bins.Bin, carrier *orders
 		}
 		return nil, ""
 	}
-	if dest, _ := d.dropAt(n.Name, bin); dest != nil {
+	if dest, _ := d.dropAt(n.Name, bin, nil); dest != nil {
 		return dest, "back to " + n.Name + ", where it was fetched from"
 	}
 	return nil, ""
@@ -203,8 +210,10 @@ func (d *Dispatcher) backWhereLifted(lift string, bin *bins.Bin, carrier *orders
 
 // dropAt is a single node the bin can be set down on now: enabled, not a
 // robot's or Core's own, taking its carrier, with room. The string says why
-// not.
-func (d *Dispatcher) dropAt(name string, bin *bins.Bin) (*nodes.Node, string) {
+// not. own is the order whose set-down there is this bin's (its planned last
+// drop), which takes no room from it; nil when name is another place.
+// PIN: TestRedirectHome_TheActByWhereEachBinIs
+func (d *Dispatcher) dropAt(name string, bin *bins.Bin, own *orders.Order) (*nodes.Node, string) {
 	n, err := d.db.GetNodeByDotName(name)
 	if err != nil || n == nil {
 		return nil, "it names no node Core knows"
@@ -216,7 +225,11 @@ func (d *Dispatcher) dropAt(name string, bin *bins.Bin) (*nodes.Node, string) {
 	if ok, err := binresolver.CarrierAllowedAt(reads, n.ID, bin.BinTypeID); err != nil || !ok {
 		return nil, n.Name + " does not take its carrier"
 	}
-	if blocked, block := CheckDropoffCapacityForType(d.db, n.Name, 0, binresolver.KnownCarrier(bin)); blocked {
+	var ownID int64
+	if own != nil {
+		ownID = own.ID
+	}
+	if blocked, block := CheckDropoffCapacityForType(d.db, n.Name, ownID, binresolver.KnownCarrier(bin)); blocked {
 		return nil, fmt.Sprintf("%s has no room (%s)", n.Name, block.Cause)
 	}
 	return n, ""
@@ -244,7 +257,7 @@ func (d *Dispatcher) containmentHome(bin *bins.Bin, lift string, line bool, held
 		}
 		return slot, joinWhy("to containment at "+route, why), nil
 	}
-	slot, why := d.dropAt(dest.Name, bin)
+	slot, why := d.dropAt(dest.Name, bin, nil)
 	if slot == nil {
 		return nil, "", errors.New(held + ", and containment at " + route + " refused it: " + why)
 	}
@@ -253,12 +266,12 @@ func (d *Dispatcher) containmentHome(bin *bins.Bin, lift string, line bool, held
 
 // heldHome is rule 0: the line's containment destination, else the drop its
 // order was taking it to when that is no line position and takes it now.
-func (d *Dispatcher) heldHome(bin *bins.Bin, lift, planned string, line bool) (*nodes.Node, string, error) {
+func (d *Dispatcher) heldHome(bin *bins.Bin, carrier *orders.Order, lift, planned string, line bool) (*nodes.Node, string, error) {
 	n, why, err := d.containmentHome(bin, lift, line, "it is on quality hold")
 	if err == nil || planned == "" || planned == lift || d.liftedOffLine(planned, nil) {
 		return n, why, err
 	}
-	if dest, _ := d.dropAt(planned, bin); dest != nil {
+	if dest, _ := d.dropAt(planned, bin, carrier); dest != nil {
 		return dest, "on quality hold, on to " + planned + ", where its order was taking it", nil
 	}
 	return nil, "", err

@@ -33,8 +33,7 @@ type stationStepJSON struct {
 //   - Core's marks on a step (vacate stamps, held marks, a lane's identity) are
 //     not part of the wire step and are not read.
 //
-// The station's purpose on a wait (ComplexOrderStep.Purpose) is not stored by
-// Core and is never set here. A text that is not a plan reads as no steps.
+// A text that is not a plan reads as no steps.
 // PIN: TestStationSteps_LeavesOutCoresWaitsAndNamesTheGroup
 func StationSteps(stepsJSON string, done int) protocol.OrderSteps {
 	out := protocol.OrderSteps{Steps: []protocol.ComplexOrderStep{}}

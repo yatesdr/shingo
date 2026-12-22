@@ -49,6 +49,7 @@ import (
 //	03-count.png                       how the line runs one part
 //	04-which-one.png                   two recipes fit a new pair
 //	05-positions.png                   the Spots step
+//	05a-confirm-core-not-heard.png     the confirm before Core is heard: START grey
 //	05b-confirm-saved.png              a saved style tapped: the confirm
 //	05c-spots-deck-selected.png        the Spots step with an on-deck spot selected
 //	06-go-mint.png                     Go for a pair no style runs
@@ -385,7 +386,11 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 	modal("01-saved.png", "#compose=saved", "styles", "data-act=\"saved\"")
-	// Setup off, a style tapped: the confirm, not the card.
+	// Setup off, a style tapped: the confirm, not the card. START is grey until
+	// Core is heard.
+	modal("05a-confirm-core-not-heard.png", fmt.Sprintf("#compose=confirm;style=%d", seeded.Styles[idx]),
+		"Change over to "+idx+"?", `data-act="start" disabled="">Core has not answered<`)
+	coreHeard(t, eng)
 	modal("05b-confirm-saved.png", fmt.Sprintf("#compose=confirm;style=%d", seeded.Styles[idx]),
 		"Change over to "+idx+"?", `data-act="start">Start<`)
 	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, true), "turn HMI setup on")

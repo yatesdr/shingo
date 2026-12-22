@@ -21,8 +21,7 @@ both roles, the two styles on the same positions, apart, or one position ahead o
 or not, the same or another bin type. Its rows come from the swap-type list, so a new type gets its rows and fails
 the table until its answers are checked in (`engine/testdata/changeover-rules-table.golden.txt`). Each row seats the
 line (a bin on every leaving position, none elsewhere, or none at all on the empty-seat axis) and seeds Core's bins
-record to say the same, so it plans as at a plant, where the one answer to "is there a bin on this node" reads Core's
-record. Its `check:`
+record to say the same, as at a plant. Its `check:`
 column is rule 12, its `spots:` column the step of rule 6 each spot-holding swap took, its `alt:` column the other
 reading of rule 7, its `end:` column whether every position the entering style uses ends with the right kind of
 bin (an empty on a produce position, a full of the entering part on a consume one), read from the plan's orders; a
@@ -43,12 +42,10 @@ pair into a press on its two nodes) is one such position: swapped once, its bin 
 and the entering style's set down. At a back both presses share across a front that moves, the bin stays only when
 it is right for the entering style (an empty the entering part may ride, by the carrier rule under "Reading the
 line"); else it is swapped. A press position only
-the entering style uses is brought its bin (a plain delivery), or swapped when the one answer to "is there a bin on
-this node" (`binOnNode`, from Core's bins record) reads a bin there; where the Edge's copy of Core's record cannot
-answer, it is swapped only when the Edge's seat binds a bin there, as before: no lift first at a node the Edge cannot
-see. Tests:
+the entering style uses is swapped whatever the Edge's copy says stands there: Core leaves out the lift of a bin that
+is not there. Tests:
 `TestDiffStyleClaims_Swap`, `_Drop`, `_Add`, `_Unchanged`; `TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions`,
-`TestPressPositions_ANewPositionReadsCoresRecord`, `TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound`,
+`TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays`,
 `TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped`,
 `TestChangeoverRules_2_ASharedBackStaysOnlyWhenTheEnteringPartRidesItsBin`; the table, whose rows rule 12 checks.
 
@@ -144,8 +141,8 @@ style wants a bin on ends with one (the plan sets one down, a follow-on brings i
 untouched); nothing is set down on a position of the leaving style whose bin the plan does not lift. A robot's own
 set-down and pick-up at one node does not count. A plan that breaks it puts every action handling that position in
 error, so START refuses it (rule 13); a position no action handles gets an action of its own in error. The line is
-read by the one answer to "is there a bin on this node" (`binOnNode`: Core's bins record and this Edge's landing just
-now; unsure reads a bin), REQUEST's, never the seat alone. A bin on a position only the entering style uses is Core's
+read from the Edge's copy of Core's bins record and the seat: a position counts as bare only when the record says so
+and the seat binds no bin; unsure reads a bin. A bin on a position only the entering style uses is Core's
 to see (its capacity check for the node), as it always was. Tests: `TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused`,
 `TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused`; the table's `check:` column.
 
@@ -166,7 +163,7 @@ and the entering claim (`swap` in `material_orders.go`: `singleRobot`, `twoRobot
 for a Sequential position), and a normal swap passes its claim as both (`normalSwap`). The two differ in three
 places, none inside a builder: the wait's release (Swap, or a changeover's Ready); where the new bin waits, which is
 rule 6 for both, a normal swap asking it with its claim on both sides (`normalWaitsAt`), with Core's node kinds as the
-request holds them (`Deck.Kinds`); and how the orders are packaged (a normal swap's receipt is `confirmPolicy`'s, a
+Edge holds them (`Engine.CoreNodeKinds`); and how the orders are packaged (a normal swap's receipt is `confirmPolicy`'s, a
 changeover's is the cutover, `assignSwap`). A Sequential position's normal swap is its out and its in as two
 orders, the in made at the out's release; a changeover chains them in one order, and at the parked side of a produce
 pair lifts the on-deck empty. Tests: `TestParkVectors_AreTheBuildersShapes`, `TestSwapWireGolden`,
@@ -195,8 +192,8 @@ bin and lifts it on the release. A position the entering style adds holds the sa
 for it, else its source. Nothing picked is not refused: the save takes a claim with marks and no staging, and START
 plans it (owner, fifth answers, rule 2). Tests: `TestToolChange_ThePairedPositionWaitsAtItsPick`,
 `TestToolChange_NothingPickedWaitsAtTheSource`, `TestValidateNodeClaim_AToolChangeWithNoPickSaves`. A kept spare on the node a position
-holds on: the entering style's is its incoming bin, lifted and held there (decided as every leg decides a spare,
-`withSpots`); a leaving style's that the changeover sends back is carried out by that leg before its hold, and START
+holds on: the entering style's is its incoming bin, lifted and held there (the fetch names the spot, and Core
+takes the spare); a leaving style's that the changeover sends back is carried out by that leg before its hold, and START
 orders no return for it; the keeper orders the next spare once the leg has moved the held one to the line. The
 table's end column (`rulesHeldAtOnce`) counts the Tooling done holds and kept spares standing on each staging node at
 that release and finds at most one. It does not count a carry-over's carts: on a two-position press a carry-over sets
@@ -204,8 +201,10 @@ both positions' carts down at one staging node today.
 
 ## Reading the line
 
-A plan reads what stands on each changing node once (`ApplyNodeState`, over `nodeStateAt`), after the press positions
-are decided, so each position is judged by its own seat.
+START sends every changing position its whole trip, full or empty. Core fits each trip to what stands on the floor as
+it sends the robots (`fitToFloor`, `plan.Fit`), so a position that is empty by then is only brought its bin, and one
+that was filled since START is cleared first. The plan reads each changing node's state once (`nodeStateAt`), for the
+two questions below and rule 12.
 
 **The carrier rule.** Whether a bin the plan leaves for the entering style is one its part may ride is Core's rule,
 `protocol.MayRide`, asked on the Edge over the catalog Core sends with the node list (`ridesStanding`, beside
@@ -216,18 +215,17 @@ the leaving part could ride, so the entering part must ride every carrier the le
 parked side ask it (`ridesBinAt`). Before Core's catalog arrives an Index changeover is refused and a Sequential
 parked side is swapped.
 
-**Empty is add.** A Swap whose seat says its carrier has gone becomes an Add: a swap's legs lift before they set
-down, and a lift at an empty node holds its reserve at Core with no limit. One press position's tooling Evacuate is
-treated the same, and the tool change holds the Add's carrier at staging until the tooling is done
-(`toolingAt.holdIncoming`).
+**A carried-over position that is empty is refilled.** A tool change takes a carried-over part's bin out and brings
+the same bin back. With no bin there, that round trip would bring nothing, so the position is cleared and refilled as
+any other marked position. Test: `TestCarryover_AVacantPositionIsRefilledNotRoundTripped`.
 
 **Already the new part is done.** A Swap or Add whose node already holds the entering style's part is planned
 Unchanged and AlreadyDone, so a changeover planned again after a cancel does not swap again a node the first attempt
 finished. The rule is narrow: consume on both sides (a consume carrier is labelled with its part on delivery; a
-produce empty belongs to no style), one position (a paired claim is decided for the cell), there (the one answer,
-`binOnNode`, reads a bin; a seat naming the part where Core reads none is a carrier moved off by hand), and known and
+produce empty belongs to no style), one position (a paired claim is decided for the cell), there (a seat naming
+the part where Core's record reads none is a carrier moved off by hand), and known and
 not drained (an unknown carrier plans the swap, and a drained consume carrier is a starved line). Tests:
-`TestApplyNodeState`, `TestApplyNodeState_EmptyIsAdd_ThreeAnswers`.
+`TestApplyAlreadyDone`.
 
 ## Not built
 

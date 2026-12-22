@@ -545,7 +545,6 @@ func TestProduceRelease_EveryReaderReadsTheSeatAsEmpty(t *testing.T) {
 	testutil.MustNoErr(t, err, "the supply leg's steps")
 	steps, err := decodeSteps(stepsJSON)
 	testutil.MustNoErr(t, err, "decode the supply leg's steps")
-	now := time.Now()
 	for _, r := range []struct {
 		reader, want string
 		answer       func() string
@@ -565,13 +564,9 @@ func TestProduceRelease_EveryReaderReadsTheSeatAsEmpty(t *testing.T) {
 		{"cartOfThePart", "false", func() string { return fmt.Sprint(cartOfThePart(rt, claim)) }},
 		{"seatEpoch", "0", func() string { return fmt.Sprint(seatEpoch(rt, fxBin)) }},
 		{"drainOf", fmt.Sprint(DrainUnknown), func() string { return fmt.Sprint(drainOf(rt, true)) }},
-		{"nodeStateOf", fmt.Sprint(SeatEmpty, DrainUnknown, false, false), func() string {
-			st := nodeStateOf(rt, true, map[string]binAnswer{}, fxPress, now)
-			return fmt.Sprint(st.Seat, st.Drain, st.Empty, st.Answered)
-		}},
-		{"landedHere", "false", func() string { return fmt.Sprint(landedHere(rt, now)) }},
-		{"binOnNode", fmt.Sprint(binUnanswered), func() string {
-			return fmt.Sprint(binOnNode(map[string]binAnswer{}, fxPress, rt, now))
+		{"nodeStateOf", fmt.Sprint(SeatEmpty, DrainUnknown), func() string {
+			st := nodeStateOf(rt, true)
+			return fmt.Sprint(st.Seat, st.Drain)
 		}},
 		{"cellPlacementOutstanding", "true", func() string {
 			return fmt.Sprint(h.eng.cellPlacementOutstanding(node, claim, steps))

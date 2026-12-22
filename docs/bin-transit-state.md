@@ -249,7 +249,8 @@ concrete node, free            → not blocked
 
 `excludeOrderID` excludes the calling order's own row from the
 in-flight count, which counts orders holding a claimed bin
-(`orders.InFlightForDropoffSQL`). Callers dispatching an order pass its
+(`orders.InFlightForDropoffSQL`) that will set one down at the node, at
+their last drop or on the way (`orders.settingDownSQL`). Callers dispatching an order pass its
 `order.ID`, so an order re-checking after it has claimed does not count itself.
 Callers with no order of their own to exclude pass 0: the preview route.
 
@@ -277,8 +278,8 @@ The ladder an order climbs (`pending` → `dispatched`, or `pending` → `queued
 with a cause) and the doors that hold the scanner's lock across their issue and
 one acquire are [order-lifecycle.md](order-lifecycle.md). What makes the gate
 safe under that lock: the in-flight tally counts an order that HOLDS a claimed
-bin bound for the dropoff (`orders.InFlightForDropoffSQL` — a holder, not a
-status), so of two concurrent intakes for one dropoff the first to claim is
+bin it will set down at the dropoff (`orders.InFlightForDropoffSQL` — a holder,
+not a status), so of two concurrent intakes for one dropoff the first to claim is
 counted and the second sees in-flight=1 and waits.
 
 ### What re-asks a queued order
@@ -299,6 +300,9 @@ when the upstream order delivers.
 While a leg works a cell, the station card (`cellCardAction`) offers no new
 request; its disabled label says why:
 
+- `SENT, WAITING FOR CORE` — Core has not taken the order, or has taken one leg
+  of a pair (`Order.AwaitsCore`), with a CANCEL while the station can still call
+  the request off (`coreWaitAt`); a second press answers the same
 - `IN QUEUE: <reason>` — Core holds the order, with its queue reason
 - `ROBOT IN TRANSIT` — order dispatched, robot moving
 - `WAITING FOR OTHER ROBOT` — a pair released as one, not yet releasable: the

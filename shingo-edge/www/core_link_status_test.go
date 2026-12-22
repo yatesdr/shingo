@@ -32,6 +32,7 @@ type stubCoreLink struct {
 	ackLocal, ackServer time.Time
 	received, confirmed map[string]time.Time
 	flags               []string
+	ignored             int64
 }
 
 func (s *stubEngine) LastCoreAck() (time.Time, time.Time) {
@@ -43,6 +44,8 @@ func (s *stubEngine) FeedTimes(key string) (time.Time, time.Time) {
 }
 
 func (s *stubEngine) FeedFlags() []string { return s.statusCoreLink.flags }
+
+func (s *stubEngine) IgnoredCoreAnswers() int64 { return s.statusCoreLink.ignored }
 
 // TestStatus_CoreLink_BeforeAck: before Core has answered, the keys are
 // there and say "never" (null), not zero.
@@ -59,6 +62,9 @@ func TestStatus_CoreLink_BeforeAck(t *testing.T) {
 	if _, ok := body["expired_drops"].(float64); !ok {
 		t.Errorf("expired_drops = %v, want a number", body["expired_drops"])
 	}
+	if n, ok := body["ignored_acks"].(float64); !ok || n != 0 {
+		t.Errorf("ignored_acks = %v, want 0", body["ignored_acks"])
+	}
 	feeds, ok := body["feed_confirmed_age_seconds"].(map[string]any)
 	if !ok {
 		t.Fatalf("feed_confirmed_age_seconds = %v, want an object", body["feed_confirmed_age_seconds"])
@@ -74,7 +80,7 @@ func TestStatus_CoreLink_BeforeAck(t *testing.T) {
 }
 
 // TestStatus_CoreLink_AfterAck: an ack 10 s ago stamped 3 s ahead of this
-// Edge's clock, containment confirmed 20 s ago, one flag.
+// Edge's clock, containment confirmed 20 s ago, one flag, three acks ignored.
 func TestStatus_CoreLink_AfterAck(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)
@@ -86,8 +92,12 @@ func TestStatus_CoreLink_AfterAck(t *testing.T) {
 		ackServer: ackAt.Add(3 * time.Second).UTC(),
 		confirmed: map[string]time.Time{protocol.FeedContainment: now.Add(-20 * time.Second)},
 		flags:     []string{"claims not converging: sent 3 times"},
+		ignored:   3,
 	}
 	body := getStatus(t, h, r)
+	if n, _ := body["ignored_acks"].(float64); n != 3 {
+		t.Errorf("ignored_acks = %v, want the engine's 3", body["ignored_acks"])
+	}
 	if off, _ := body["core_clock_offset_ms"].(float64); off != 3000 {
 		t.Errorf("core_clock_offset_ms = %v, want 3000", body["core_clock_offset_ms"])
 	}
@@ -265,11 +275,12 @@ func TestDiagnostics_ShowsTheStationLog(t *testing.T) {
 	}
 }
 
-// TestCoreLinkSummary_BeforeAck: no ack yet says so, and still shows drops.
+// TestCoreLinkSummary_BeforeAck: no ack yet says so, and still shows drops
+// and the acks ignored (a restart's leftovers come before its first ack).
 func TestCoreLinkSummary_BeforeAck(t *testing.T) {
 	t.Parallel()
-	got := coreLinkSummary(coreLinkStatus{ExpiredDrops: 4})
-	if got != "No heartbeat ack from Core yet | expired drops 4" {
+	got := coreLinkSummary(coreLinkStatus{ExpiredDrops: 4, IgnoredAcks: 2})
+	if got != "No heartbeat ack from Core yet | expired drops 4 | ignored acks 2" {
 		t.Errorf("summary = %q", got)
 	}
 }

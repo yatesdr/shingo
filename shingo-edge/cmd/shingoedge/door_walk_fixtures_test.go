@@ -36,6 +36,11 @@ func routeFixtures() map[string]routeFixture {
 			return "/api/confirm-delivery/" + id(w.orderID(w.freshOrder("delivered"))), map[string]any{}
 		})},
 		"POST /api/process-nodes/{id}/request": {want: 400, req: on(func(w *walk) (string, any) { return pn(w) + "/request", map[string]any{} })},
+		// CANCEL of a request Core has not taken: the walk's press has none
+		// waiting, so it answers so, nothing changed.
+		"POST /api/process-nodes/{id}/request/cancel": {want: 400, req: on(func(w *walk) (string, any) {
+			return pn(w) + "/request/cancel", map[string]any{}
+		})},
 		// A post with no count is refused, nothing changed: a release declares
 		// its count (the route requires partial_count).
 		"POST /api/process-nodes/{id}/release-empty": {want: 400, req: on(func(w *walk) (string, any) {
@@ -432,10 +437,10 @@ func subjectFixtures() map[string]subjectFixture {
 		}},
 
 		"data:" + protocol.SubjectEdgeRegistered: {env: func(w *walk) *protocol.Envelope {
-			return w.dataEnv(protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{Message: "ok"})
+			return w.answerEnv(protocol.SubjectEdgeRegister, protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{Message: "ok"})
 		}},
 		"data:" + protocol.SubjectEdgeHeartbeatAck: {env: func(w *walk) *protocol.Envelope {
-			return w.dataEnv(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC()})
+			return w.answerEnv(protocol.SubjectEdgeHeartbeat, protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC()})
 		}},
 		"data:" + protocol.SubjectNodeListResponse: {moves: true, env: func(w *walk) *protocol.Envelope {
 			// The loader's replenishment changed: the loader tile reads it.

@@ -432,10 +432,10 @@ func (w *declRig) outage(row declRow) (deadLettered bool) {
 	return w.coreRow(row.id).retries >= outbox.MaxRetries
 }
 
-// pass runs one pass of Core's drainer with the broker up (bar the rows it
-// refuses) and returns what the broker took in it, oldest first: every row
-// pending when it starts is offered once. A second pass slipping in before the
-// stop offers a refused row once more, well inside its retries.
+// pass runs Core's drainer with the broker up (bar the rows it refuses) until
+// every row pending when it starts has been offered, and returns what the
+// broker took, oldest first. That is one pass; behind a refused announcement,
+// which never dead-letters, it is the outbox.MaxRetries it holds the rest for.
 func (w *declRig) pass() [][]byte {
 	w.t.Helper()
 	pending, err := w.core.ListPendingOutbox(1000)
@@ -447,7 +447,7 @@ func (w *declRig) pass() [][]byte {
 		before[string(m.Payload)] = w.broker.offered(m.Payload)
 	}
 	if len(pending) > 0 {
-		w.drainUntil(100*time.Millisecond, "the end of one pass", func() bool {
+		w.drainUntil(5*time.Millisecond, "the last row pending", func() bool {
 			for _, m := range pending {
 				if w.broker.offered(m.Payload) <= before[string(m.Payload)] {
 					return false
@@ -468,9 +468,9 @@ func (w *declRig) edgeReads(taken [][]byte) {
 
 // declBroker is the broker Core's drainer publishes to: down, or up and
 // refusing the payloads in refused while the rest go, and keeps what it took,
-// in order, for the Edge. A publish failing on one row while the drainer goes
-// on to the next is the drainer's own behaviour.
-// PIN: TestPin_P0c_PartialFailureReordersAScope
+// in order, for the Edge. That the rest do go, past a row that never
+// dead-letters, is the drainer's own behaviour.
+// PIN: TestDrainer_ARowTheBrokerNeverTakesIsSteppedPast
 type declBroker struct {
 	mu      sync.Mutex
 	down    bool
@@ -726,8 +726,8 @@ func TestScenario_CountDecl_AFencedCountLateIsRebasedToCores(t *testing.T) {
 // TestScenario_CountDecl_ALateResetIsRebasedToCores is case (d), for each
 // declarer. The station has counted 2 (98 at E) when Core resets the carrier
 // to 60 at E+1, declared at the row of the station's log it has applied. The
-// station draws 4, which Core counts on the 60 (56); the broker refuses the
-// announcement while it takes the rest, so the reset's correction as of its
+// station draws 4, which Core counts on the 60 (56); the broker goes on refusing
+// the announcement while it takes the rest, so the reset's correction as of its
 // row overtakes it: the Edge rebases it on the 4 (56) and both count 3 (53).
 // Then the announcement lands, late: both books should stay 53 at E+1, and a
 // stroke after it counts once.
@@ -795,10 +795,10 @@ func TestScenario_CountDecl_ALateResetIsRebasedToCores(t *testing.T) {
 // a person loads the carrier at Core's bins page, 60 at E+1 of a part the
 // station's claim does not take, declared PayloadKnown at the row of the
 // station's log Core has applied. The station's next 4 count on the 60 (56);
-// the broker refuses the announcement, so the load's correction overtakes it.
-// Then the announcement lands: the station records the carrier as that part,
-// known, by the operator, both books stay 56, and its next stroke, of the
-// claim's part on another part's cart, is logged, not charged.
+// the broker goes on refusing the announcement, and the load's correction goes
+// past it. Then it lands: the station records the carrier as that part, known,
+// by the operator, both books stay 56, and its next stroke, of the claim's part
+// on another part's cart, is logged, not charged.
 //
 // Scar: the fenced arm recorded no part, so the stroke was charged to the cart
 // as the claim's part and Core refused it as a payload mismatch.

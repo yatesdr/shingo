@@ -50,7 +50,7 @@ const ctx = vm.createContext({
         querySelectorAll: () => [],
         body: { appendChild: function (n) { mounted.push(n); return n; } },
     },
-    el: el,
+    el: el, SENDS: {},
     getView: function () { return view; },
     postAction: function (url, body) { posts.push({ url: url, body: body });
 // The count's arithmetic and words, real (the discard line reads them).

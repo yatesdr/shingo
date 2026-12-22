@@ -294,6 +294,8 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 
 			// Process node operations (material request, release, produce, bin ops)
 			r.Post("/process-nodes/{id}/request", h.apiRequestNodeMaterial)
+			// CANCEL on a line whose request Core has not taken (apiCancelRequest).
+			r.Post("/process-nodes/{id}/request/cancel", h.apiCancelRequest)
 			r.Post("/process-nodes/{id}/release-empty", h.apiReleaseNodeEmpty)
 			r.Post("/process-nodes/{id}/release-staged", h.apiReleaseNodeStagedOrders)
 			r.Post("/process-nodes/{id}/keepers/{keeper}/restart", h.apiRestartKeeper)

@@ -430,8 +430,13 @@ func readWatch(q interface {
 	if err != nil {
 		return r, fmt.Errorf("bins: read orders inbound to watched places: %w", err)
 	}
+	last := map[int64]int64{} // the last order listed for each place: a plan may name one by both its names
 	for _, in := range inbound {
-		id := byName[in.DeliveryNode]
+		id := byName[in.Node]
+		if last[id] == in.OrderID {
+			continue
+		}
+		last[id] = in.OrderID
 		r.inbound[id] = append(r.inbound[id], protocol.NodeBinsInbound{OrderUUID: in.EdgeUUID})
 	}
 	atNodes, err := bins.ListByNodes(q, binsReadIDs(places, groups))
@@ -482,9 +487,10 @@ func (r watchRead) placeNodes(names []string) map[int64]*nodes.Node {
 	return out
 }
 
-// deliveryNames is every name an order's delivery_node may carry that resolves
-// to one of these nodes (as nodes.GetByDotName resolves it): the node's own
-// name, when it holds no dot, and "parent.name", when its parent's holds none.
+// deliveryNames is every name an order's delivery_node or step may carry that
+// resolves to one of these nodes (as nodes.GetByDotName resolves it): the
+// node's own name, when it holds no dot, and "parent.name", when its parent's
+// holds none.
 func deliveryNames(places map[int64]*nodes.Node) map[string]int64 {
 	out := make(map[string]int64, 2*len(places))
 	for id, n := range places {

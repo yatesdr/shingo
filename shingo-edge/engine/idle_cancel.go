@@ -186,7 +186,7 @@ func (e *Engine) noteLinePart(processID int64, part, now time.Time, idle time.Du
 func (e *Engine) sendBackParked(processID int64, node *processes.Node, g parkedGroup, since, now time.Time, idle time.Duration) {
 	unlock := e.lockNode(node.ID)
 	defer unlock()
-	cell := e.primeNodeLock(&processes.NodeClaim{CoreNodeName: node.CoreNodeName})
+	cell := e.cellLockFor(&processes.NodeClaim{CoreNodeName: node.CoreNodeName})
 	if !cell.TryLock() {
 		e.logFn("idle-cancel: node %s: the cell is being decided (its lock is held) — this pass sends nothing back, the next re-asks", node.Name)
 		return

@@ -165,9 +165,14 @@ type legLoad struct {
 	toClaim  *processes.NodeClaim
 	claimErr error
 	nodeTask *processes.NodeTask
-	partner  *processes.Node // the flip's target
-	press    string
-	point    release.StaticPoint
+	// coTask is the node's task in its process's open changeover, nil with
+	// none, as the act's changeover group read it (loadCancelling); coRead,
+	// it did, so NeedKind takes it rather than reading the rows again.
+	coTask  *processes.NodeTask
+	coRead  bool
+	partner *processes.Node // the flip's target
+	press   string
+	point   release.StaticPoint
 	// flipped / finalized: the act's press paperwork already did these.
 	flipped, finalized bool
 }
@@ -265,7 +270,9 @@ func (e *Engine) loadLeg(act *releaseAct, ll *legLoad, need release.Need) {
 			s.Drop = true
 			break
 		}
-		if co, err := e.db.GetActiveProcessChangeover(ll.node.ProcessID); err == nil {
+		if ll.coRead {
+			ll.nodeTask = ll.coTask
+		} else if co, err := e.db.GetActiveProcessChangeover(ll.node.ProcessID); err == nil {
 			ll.nodeTask, _ = e.db.GetChangeoverNodeTaskByNode(co.ID, ll.node.ID)
 		}
 		s.ClaimResolved = ll.toClaim != nil
@@ -284,6 +291,62 @@ func (e *Engine) loadLeg(act *releaseAct, ll *legLoad, need release.Need) {
 		s.Offer, s.OfferErr = e.offerFacts(act, ll)
 	}
 	s.Loaded |= need
+}
+
+// loadCancelling is the act's changeover group (release.NeedChangeover): each
+// leg's node (its NeedNode, read once for both), and once per node its
+// process's open changeover and its task there (positionTask), kept on the leg
+// for NeedKind. Cancelling is domain.Changeover.CancellingAt over them; a row
+// that cannot be read is ChangeoverErr, never "not cancelling".
+func (e *Engine) loadCancelling(act *releaseAct, lls []*legLoad) {
+	type rows struct {
+		co   *processes.Changeover
+		task *processes.NodeTask
+	}
+	byNode := map[int64]rows{}
+	for _, ll := range lls {
+		s := &ll.snap
+		if s.ReadErr != nil || !s.HasProcessNode {
+			continue
+		}
+		if !s.Loaded.Has(release.NeedNode) {
+			e.loadLeg(act, ll, release.NeedNode)
+		}
+		if ll.node == nil {
+			continue // the trunk refuses it (G4)
+		}
+		r, read := byNode[ll.node.ID]
+		if !read {
+			var err error
+			if r.co, r.task, err = e.positionTask(ll.node); err != nil {
+				act.actFacts.ChangeoverErr = err
+				return
+			}
+			byNode[ll.node.ID] = r
+		}
+		ll.coTask, ll.coRead = r.task, true
+		act.actFacts.Cancelling = act.actFacts.Cancelling || r.co.CancellingAt(r.task)
+	}
+}
+
+// positionTask is node's process's open changeover and node's task in it,
+// each nil when there is none, and an error when either cannot be read.
+func (e *Engine) positionTask(node *processes.Node) (*processes.Changeover, *processes.NodeTask, error) {
+	co, err := e.db.GetActiveProcessChangeover(node.ProcessID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("node %s: read its process's changeover: %w", node.Name, err)
+	}
+	task, err := e.db.GetChangeoverNodeTaskByNode(co.ID, node.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return co, nil, nil
+	}
+	if err != nil {
+		return co, nil, fmt.Errorf("node %s: read its changeover task: %w", node.Name, err)
+	}
+	return co, task, nil
 }
 
 // takeOrder is the order group (release.NeedOrder) from the leg's row: what
@@ -881,7 +944,10 @@ func (e *Engine) loadChangeover(act *releaseAct, processID, onlyNodeID int64, di
 		return cl
 	}
 	cl.coID = changeover.ID
-	cl.snap.Cancelling = changeover.State == domain.ChangeoverCancelling
+	// The act's G10 fact, off this row: the act is the changeover's own
+	// release, so it is being cancelled wherever the act releases.
+	act.actFacts.Cancelling = changeover.State == domain.ChangeoverCancelling
+	act.actFacts.Loaded |= release.NeedChangeover
 	tasks, err := e.db.ListChangeoverNodeTasks(changeover.ID)
 	if err != nil {
 		cl.snap.ReadErr = err

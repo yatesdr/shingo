@@ -46,7 +46,7 @@ func TestKanbanPin_TheKeeperFollowsTheDeclaredLevel(t *testing.T) {
 	}
 	m := eng.KanbanKeeper()
 
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "KPW", "KPW-T")
 	if st.Want != 1 || st.Created != 1 {
 		t.Fatalf("at a level of 1: want %d, created %d; want 1 and 1", st.Want, st.Created)
@@ -59,7 +59,7 @@ func TestKanbanPin_TheKeeperFollowsTheDeclaredLevel(t *testing.T) {
 	}
 
 	testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: grpID, BinTypeID: btID, Want: 3}), "raise")
-	m.Tick()
+	m.Tick(t.Context())
 	st = mntState(t, m, "KPW", "KPW-T")
 	if st.Want != 3 || st.Created != 2 || st.OriginID != origin {
 		t.Errorf("raised to 3: want %d, created %d, origin %s; want 3, 2, the same episode %s", st.Want, st.Created, st.OriginID, origin)
@@ -72,7 +72,7 @@ func TestKanbanPin_TheKeeperFollowsTheDeclaredLevel(t *testing.T) {
 	terminaliseAsks(t, db, origin)
 	landCarrier(t, db, btID, freePosition(t, db, grpID), "KPW-LANDED")
 	testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: grpID, BinTypeID: btID, Want: 1}), "lower")
-	m.Tick()
+	m.Tick(t.Context())
 	st = mntState(t, m, "KPW", "KPW-T")
 	if st.Want != 1 || st.OriginID != "" {
 		t.Errorf("lowered to what stands there: want %d, origin %q; want 1 and the episode closed", st.Want, st.OriginID)
@@ -115,7 +115,7 @@ func TestKanbanPin_ALevelZeroRowRefusesEveryStore(t *testing.T) {
 	// The keeper: the line stands, at 0, with nothing asked.
 	mntOutsideEmpty(t, db, types["KPZ-ZERO"], "KPZ-OUT")
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "KPZ", "KPZ-ZERO")
 	if st.Want != 0 || st.Gap != 0 || st.Created != 0 || st.OriginID != "" {
 		t.Errorf("the keeper at 0: %+v, want a line with nothing short, asked or open", st)
@@ -170,7 +170,7 @@ func TestKanbanPin_TheKeepersAskIsBornWithNoSource(t *testing.T) {
 	bin := landAt(t, db, btID, lendSlot.ID, "KPB-LENT")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "KPB", "KPB-T")
 	asks := kanbanAsksOf(t, db, st.OriginID)
 	if st.Created != 1 || len(asks) != 1 {

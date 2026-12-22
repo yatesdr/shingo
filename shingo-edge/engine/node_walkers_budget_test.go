@@ -3,7 +3,6 @@ package engine
 import (
 	"fmt"
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -119,7 +118,7 @@ func TestStrandedMonitor_StatementsPerPass(t *testing.T) {
 			sm := &strandedMonitor{eng: eng}
 
 			counter.Reset()
-			sm.tick(time.Now())
+			sm.sweep()
 			checkBudget(t, size, counter.Count(),
 				"node list + process list + claims-for-styles + runtimes-for-nodes = 4")
 		})
@@ -165,7 +164,7 @@ func TestStrandedMonitor_StatementsPerPass(t *testing.T) {
 			sm := &strandedMonitor{eng: eng}
 
 			counter.Reset()
-			sm.tick(time.Now())
+			sm.sweep()
 			if got := counter.Count(); got != tc.want {
 				t.Errorf("%d statements, pinned at %d (4 + one placing read per unbound holding produce seat)", got, tc.want)
 			}

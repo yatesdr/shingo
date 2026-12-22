@@ -90,6 +90,7 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 		debugFn: func(string, ...any) {},
 	}
 	eng.hourlyTracker = NewHourlyTracker(db)
+	eng.coreSync = newCoreSyncService(eng)
 	// Each ask kind's answer applied as engine.New applies it.
 	eng.askAppliers = askAppliersByKind()
 	// A Core that answers a changeover's look and act, picking nothing: a
@@ -99,6 +100,8 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 	eng.points = dbPoints{db: db}
 	eng.stationService = service.NewStationService(db)
 	eng.stationService.SetChangeoverActResolver(func(node string) bool { return eng.actOutAt(node) })
+	eng.stationService.SetCoreWaitResolver(cardCoreWait)
+	eng.stationService.SetWorksLineResolver(worksTheCell)
 	eng.changeoverService = service.NewChangeoverService(db)
 	// As engine.New wires them: a write that makes a seat asks the seat repair.
 	eng.stationService.SetSeatsMade(eng.askMadeSeats)

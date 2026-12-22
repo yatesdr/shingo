@@ -294,7 +294,7 @@ func TestKanbanArm_AtTheReserve(t *testing.T) {
 		t.Errorf("pre-confirm: the re-pointed evac has cart rows %v, want a row for its cart %d",
 			testdb.CartRowBins(t, c.db, o.ID), b.ID)
 	}
-	counts, err := c.db.ReadKanbanCounts([]int64{c.grp})
+	counts, err := c.db.ReadKanbanCounts(t.Context(), []int64{c.grp})
 	testutil.MustNoErr(t, err, "the keeper's count")
 	lc := counts.Level(store.KanbanLevel{GroupNodeID: c.grp, BinTypeID: c.kd, BinTypeCode: "MTV-KD", Want: 1}, 0)
 	if lc.Coming != 1 || lc.Short() != 0 {

@@ -188,10 +188,13 @@ func (e *Engine) commitPairDoor(p release.PairPlan) error {
 
 // ── The act's loads ───────────────────────────────────────────────────────
 
-// loadAct reads an act-level group: Core's point for the act's live legs, in
-// one round trip (G3 when it fails).
+// loadAct reads an act-level group: the legs' changeover rows (G10), or
+// Core's point for the act's live legs, in one round trip (G3 when it fails).
 func (e *Engine) loadAct(act *releaseAct, lls []*legLoad, need release.Need) {
-	if need == release.NeedPoint {
+	switch need {
+	case release.NeedChangeover:
+		e.loadCancelling(act, lls)
+	case release.NeedPoint:
 		e.loadPoints(act, lls)
 	}
 	act.actFacts.Loaded |= need
@@ -527,6 +530,7 @@ func (e *Engine) startIntentWorker() {
 				return
 			case <-t.C:
 				e.wakeIntentNodes("floor")
+				e.lookAtSign()
 			}
 		}
 	})

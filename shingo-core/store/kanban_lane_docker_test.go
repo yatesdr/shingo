@@ -173,7 +173,7 @@ func TestKanbanLane_TheLevelCountsEveryEmptyInTheLane(t *testing.T) {
 	if n != 3 {
 		t.Errorf("the finder's count = %d, want every empty in the lane, 3", n)
 	}
-	counts, err := db.ReadKanbanCounts([]int64{r.k.ID})
+	counts, err := db.ReadKanbanCounts(t.Context(), []int64{r.k.ID})
 	testutil.MustNoErr(t, err, "the keeper's read")
 	levels, err := db.ListKanbanLevels(r.k.ID)
 	testutil.MustNoErr(t, err, "the level")

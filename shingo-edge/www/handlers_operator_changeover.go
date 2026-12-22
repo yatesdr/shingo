@@ -42,7 +42,7 @@ func (h *Handlers) apiPreviewProcessChangeover(w http.ResponseWriter, r *http.Re
 	}
 	plan, err := h.orchestration.PreviewChangeoverPlan(processID, req.ToStyleID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	dto := struct {
@@ -96,7 +96,7 @@ func (h *Handlers) apiStartProcessChangeover(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: co})
@@ -149,7 +149,7 @@ func (h *Handlers) apiCancelProcessChangeover(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	// The stations are told by the engine as it finishes the cancel
@@ -377,7 +377,7 @@ func (h *Handlers) apiReplanChangeoverNode(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := h.orchestration.ReplanChangeoverNode(processID, nodeID); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("replan-node", processID)})

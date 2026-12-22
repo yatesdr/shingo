@@ -9,6 +9,17 @@
             "ProcessNode": "LINE",
             "Steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "payload_code": "P-TO",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "STG-IN",
+                "exclusive_slot": true
+              },
+              {
                 "action": "wait",
                 "node": "LINE",
                 "wait_kind": "station",
@@ -25,8 +36,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "payload_code": "P-TO"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -62,6 +72,16 @@
             "ProcessNode": "LINE",
             "Steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "STG-IN",
+                "exclusive_slot": true
+              },
+              {
                 "action": "wait",
                 "node": "LINE",
                 "wait_kind": "station",
@@ -78,8 +98,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "payload_code": "P-FROM"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -118,6 +137,16 @@
             "quantity": 1,
             "steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-IN"
+              },
+              {
                 "action": "wait",
                 "node": "LINE",
                 "purpose": "swap",
@@ -134,8 +163,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "payload_code": "P-FROM"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -198,6 +226,17 @@
             "ProcessNode": "LINE",
             "Steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "payload_code": "P-TO",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "STG-IN",
+                "exclusive_slot": true
+              },
+              {
                 "action": "wait",
                 "node": "STG-IN",
                 "wait_kind": "station",
@@ -205,8 +244,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "payload_code": "P-TO"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -259,6 +297,16 @@
             "ProcessNode": "LINE",
             "Steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "STG-IN",
+                "exclusive_slot": true
+              },
+              {
                 "action": "wait",
                 "node": "STG-IN",
                 "wait_kind": "station",
@@ -266,8 +314,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "payload_code": "P-FROM"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -295,6 +342,16 @@
             "sibling_order_uuid": "B",
             "steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-IN"
+              },
+              {
                 "action": "wait",
                 "node": "STG-IN",
                 "purpose": "swap",
@@ -302,8 +359,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "payload_code": "P-FROM"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -359,6 +415,18 @@
             "ProcessNode": "LINE",
             "Steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "empty": true,
+                "payload_code": "P-TO",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "STG-IN",
+                "exclusive_slot": true
+              },
+              {
                 "action": "wait",
                 "node": "LINE",
                 "wait_kind": "station",
@@ -375,9 +443,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "empty": true,
-                "payload_code": "P-TO"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -413,6 +479,17 @@
             "ProcessNode": "LINE",
             "Steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "empty": true,
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "STG-IN",
+                "exclusive_slot": true
+              },
+              {
                 "action": "wait",
                 "node": "LINE",
                 "wait_kind": "station",
@@ -429,9 +506,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "empty": true,
-                "payload_code": "P-FROM"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -470,6 +545,17 @@
             "quantity": 1,
             "steps": [
               {
+                "action": "pickup",
+                "empty": true,
+                "node": "SRC",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-IN"
+              },
+              {
                 "action": "wait",
                 "node": "LINE",
                 "purpose": "swap",
@@ -486,9 +572,7 @@
               },
               {
                 "action": "pickup",
-                "empty": true,
-                "node": "STG-IN",
-                "payload_code": "P-FROM"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -551,6 +635,18 @@
             "ProcessNode": "LINE",
             "Steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "empty": true,
+                "payload_code": "P-TO",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "STG-IN",
+                "exclusive_slot": true
+              },
+              {
                 "action": "wait",
                 "node": "STG-IN",
                 "wait_kind": "station",
@@ -558,9 +654,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "empty": true,
-                "payload_code": "P-TO"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -613,6 +707,17 @@
             "ProcessNode": "LINE",
             "Steps": [
               {
+                "action": "pickup",
+                "node": "SRC",
+                "empty": true,
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "STG-IN",
+                "exclusive_slot": true
+              },
+              {
                 "action": "wait",
                 "node": "STG-IN",
                 "wait_kind": "station",
@@ -620,9 +725,7 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN",
-                "empty": true,
-                "payload_code": "P-FROM"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",
@@ -650,6 +753,17 @@
             "sibling_order_uuid": "B",
             "steps": [
               {
+                "action": "pickup",
+                "empty": true,
+                "node": "SRC",
+                "spare_node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-IN"
+              },
+              {
                 "action": "wait",
                 "node": "STG-IN",
                 "purpose": "swap",
@@ -657,9 +771,7 @@
               },
               {
                 "action": "pickup",
-                "empty": true,
-                "node": "STG-IN",
-                "payload_code": "P-FROM"
+                "node": "STG-IN"
               },
               {
                 "action": "dropoff",

@@ -349,7 +349,7 @@ func TestToolChange_TheTable(t *testing.T) {
 		// and each action (whose situation START records and the card reads),
 		// is evacuate exactly where planToolingChangeover clears the position.
 		cleared := map[string]bool{}
-		for _, p := range planToolingChangeover(cell.from, cell.to).presses {
+		for _, p := range planToolingChangeover(cell.from, cell.to, nil).presses {
 			for _, pos := range p.positions {
 				if p.expandsPositions() {
 					cleared[pos] = true

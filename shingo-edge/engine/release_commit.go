@@ -653,7 +653,7 @@ func (e *Engine) commitMaterial(p release.MaterialPlan, ml *materialLoad, qty in
 	// part as Core told it (Core's by-contents choice may send it to its own
 	// claim's outbound), joins the cell's episode the inbound delivery opened
 	// (cellEpisodeOrigin) and carries its count as a row of the log written
-	// with it (materialCount).
+	// with it, and the seat's bin (materialCount).
 	order, err := e.orderMgr.CreateMoveOrderWithUOP(&nodeID, qty, claim.CoreNodeName, claim.OutboundDestination,
 		string(runtime.LinesidePayloadCode), e.materialCount(node, overrideRemainingUOP, actor), claim.AutoConfirm || e.cfg.AutoConfirm(),
 		e.cellEpisodeOrigin(node, claim))
@@ -671,9 +671,11 @@ func (e *Engine) commitMaterial(p release.MaterialPlan, ml *materialLoad, qty in
 	return refreshed, nil
 }
 
-// materialCount is the count the Material page's move carries for the cart on
-// the seat node, written as a count row about the seat in the transaction that
-// creates the move (orders.CountRow), naming the seat's cart and generation:
+// materialCount is the cart on the seat node, which the Material page's move
+// names, and the count it carries for it, written as a count row about the seat
+// in the transaction that creates the move (orders.CountRow), naming the seat's
+// cart and generation. At a seat holding no cart the move names none, and Core
+// lifts what stands there when it sends the robot. The count is:
 //   - typed, a person's count by actor, as the count door's: at a seat holding
 //     a cart it sets the seat's count at the cart's generation, with no new
 //     one, before the row, so the row's after carries it
@@ -700,37 +702,37 @@ func (e *Engine) materialCount(node *processes.Node, typed *int, actor string) *
 		heard *UOPAdjustedEvent
 	)
 	return &ordermgr.CountRow{
-		Write: func(tx *sql.Tx) (*int, stationlog.Ref, error) {
+		Write: func(tx *sql.Tx) (int64, *int, stationlog.Ref, error) {
 			rt, err := processes.GetRuntime(tx, node.ID)
 			if err != nil {
-				return nil, stationlog.Ref{}, fmt.Errorf("read seat %d: %w", node.ID, err)
-			}
-			if person != nil && rt.ActiveBinID != nil {
-				at, deferred, told, err := e.personsMaterialCount(tx, node, rt, *person, actor)
-				if err != nil {
-					return nil, stationlog.Ref{}, err
-				}
-				after, heard = deferred, told
-				return person, at, nil
-			}
-			count := person
-			if count == nil {
-				if rt.RemainingUOPCached < 0 {
-					return nil, stationlog.Ref{}, nil
-				}
-				v := rt.RemainingUOPCached
-				count = &v
+				return 0, nil, stationlog.Ref{}, fmt.Errorf("read seat %d: %w", node.ID, err)
 			}
 			var cart int64
 			if rt.ActiveBinID != nil {
 				cart = *rt.ActiveBinID
 			}
+			if person != nil && cart != 0 {
+				at, deferred, told, err := e.personsMaterialCount(tx, node, rt, *person, actor)
+				if err != nil {
+					return 0, nil, stationlog.Ref{}, err
+				}
+				after, heard = deferred, told
+				return cart, person, at, nil
+			}
+			count := person
+			if count == nil {
+				if rt.RemainingUOPCached < 0 {
+					return cart, nil, stationlog.Ref{}, nil
+				}
+				v := rt.RemainingUOPCached
+				count = &v
+			}
 			at, err := stationlog.AppendSeat(tx, stationlog.KindCount, node.ID, stationlog.Change{Seat: node.ID, Cart: cart,
 				Gen: rt.ActiveBinEpoch, Count: count, Reason: "material_page"})
 			if err != nil {
-				return nil, stationlog.Ref{}, err
+				return 0, nil, stationlog.Ref{}, err
 			}
-			return count, at, nil
+			return cart, count, at, nil
 		},
 		Under: func(create func() error) error {
 			err := func() error {

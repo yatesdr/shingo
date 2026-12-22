@@ -25,11 +25,11 @@ import (
 // verdict by what its robot has done (changeoverVerdict). Never picked: an
 // order already sent home (RedirectedHome), a recovery, a compound's own leg,
 // an order of the asking changeover's own episode (ask.Origin), or, for a
-// CANCEL (ask.OnlyOrigin), every order but that episode's. The act sends
-// home first and cancels after, so a redirected supply has departed when its
-// partner's cancel asks the pair rule (resolveSwapPeer). Its cancels are coded
-// protocol.TermNotNeeded: the station holds no keeper for them.
+// CANCEL (ask.OnlyOrigin), every order but that episode's. The act sends home
+// first and cancels after, its cancels coded protocol.TermNotNeeded: the
+// station holds no keeper for them.
 // PIN: TestChangeoverOrders_EachOrderByWhatItsRobotHasDone
+// PIN: TestFedPosition_ThePairEndedBeforeItsTakeHomeIsSent (engine)
 func (d *Dispatcher) ChangeoverOrders(station string, ask protocol.ChangeoverAsk, act bool) ([]protocol.ChangeoverOrder, error) {
 	live, err := d.db.ListActiveOrdersByStation(station)
 	if err != nil {
@@ -62,10 +62,14 @@ func (d *Dispatcher) ChangeoverOrders(station string, ask protocol.ChangeoverAsk
 	if !act {
 		return out, nil
 	}
+	// Home first, so a redirected supply has departed when its partner's cancel
+	// asks the pair rule (resolveSwapPeer). Oldest first in each round, so a pair
+	// ends before the take-home a pass made for it (askFedPosition) and no pass
+	// makes it again: the station's orders are listed newest first.
 	for _, home := range []bool{true, false} {
-		for i, o := range picked {
+		for i, o := range slices.Backward(picked) {
 			if (out[i].Verdict == protocol.ChangeoverRedirect) == home {
-				out[i].Verdict, out[i].Why = d.changeoverAct(o, out[i].Verdict, out[i].Why, ask.Process)
+				out[i].Verdict, out[i].Why = d.changeoverAct(o, out[i].Verdict, out[i].Why, ask)
 			}
 		}
 	}
@@ -142,7 +146,7 @@ func parkedWaitKind(o *orders.Order) string {
 }
 
 // changeoverAct does the verdict to the order and answers what was done: a
-// redirect through the redirect home (RedirectHome), which falls back to the
+// redirect through the redirect home (redirectHome), which falls back to the
 // recovery where it cannot send the robot home and is refused where the order
 // moved on since it was judged (then cancelled for the recovery too); every
 // other verdict through the cancel door (CancelOrderWithCascade). The reason
@@ -151,18 +155,18 @@ func parkedWaitKind(o *orders.Order) string {
 // (shingoedge's endedByCancelsAct); a cancel the redirect home writes carries
 // its own.
 // PIN: TestChangeoverOrders_EachOrderByWhatItsRobotHasDone
-func (d *Dispatcher) changeoverAct(o *orders.Order, verdict, why, process string) (string, string) {
+func (d *Dispatcher) changeoverAct(o *orders.Order, verdict, why string, ask protocol.ChangeoverAsk) (string, string) {
 	cause := CancelCause{Code: protocol.TermNotNeeded}
-	reason := protocol.CancelReasonChangeoverPrefix + process + ": " + why
+	reason := protocol.CancelReasonChangeoverPrefix + ask.Process + ": " + why
 	if verdict == protocol.ChangeoverRedirect {
-		switch v, said := d.RedirectHome(o.ID, cause); v {
+		switch v, said := d.redirectHome(o.ID, cause, ask.OnlyOrigin); v {
 		case RedirectSent, RedirectHeld:
 			return verdict, why
 		case RedirectCancelled:
 			return protocol.ChangeoverRecover, said
 		default:
 			verdict, why, reason = protocol.ChangeoverRecover, "not sent home ("+said+"); the recovery takes its bins",
-				protocol.CancelReasonChangeoverPrefix+process+": not sent home: "+said
+				protocol.CancelReasonChangeoverPrefix+ask.Process+": not sent home: "+said
 		}
 	}
 	// Read again: the cancel writes from the status it reads, and the order

@@ -169,14 +169,12 @@ type Pair struct {
 }
 
 // Changeover is what the loader has read for the changeover's release of its
-// nodes (doors 5 and 6).
+// nodes (doors 5 and 6). Whether it is being cancelled is the act's fact
+// (ActFacts.Cancelling), read off the same row.
 type Changeover struct {
 	ReadErr error // the changeover or its tasks could not be read
 	Sweep   bool  // every node, not one
-	// Cancelling is a changeover a CANCEL has marked: PlanChangeover
-	// refuses it (ErrChangeoverCancelling).
-	Cancelling bool
-	Tasks      []Task
+	Tasks   []Task
 }
 
 // Task is one node task of the changeover.

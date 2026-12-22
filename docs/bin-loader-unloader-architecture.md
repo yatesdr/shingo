@@ -161,11 +161,13 @@ offline; Core decides what, if anything, to order.
 ### The dropoff gate
 
 Before dispatching, the scanner's dropoff gate (`dispatch.CheckDropoffCapacity`, `plan.DropoffCapacity`) refuses a
-node that is not physically free: a bin standing there (the operator has not cleared it yet), or another order
-delivering there that holds a claimed bin (`orders.InFlightForDropoffSQL` — a holder, not a status). An order counts
-from the moment it claims its bin, and the gate runs again before every re-dispatch, so two orders that were both
-parked — both refused by the fleet and demoted, for instance — cannot both go
-(`TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes`). A read it cannot make blocks.
+node that is not physically free: a bin standing there (the operator has not cleared it yet), or another order that
+holds a claimed bin (`orders.InFlightForDropoffSQL` — a holder, not a status) and will set one down there, at its last
+drop or at a drop on the way still ahead of it (`orders.settingDownSQL`): a swap staging at the node counts until that
+drop is done (`TestASwapStagingAtTheSpotAndARefillOfIt_OnlyOneIsSent`). An order counts from the moment it claims its
+bin, and the gate runs again before every re-dispatch, so two orders that were both parked — both refused by the fleet
+and demoted, for instance — cannot both go (`TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes`). A read it
+cannot make blocks.
 
 ---
 

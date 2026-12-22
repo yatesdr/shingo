@@ -440,8 +440,8 @@ type ChangeoverPlan struct {
 }
 
 // PlanChangeover decides which tasks a changeover release covers; one being
-// cancelled releases nothing (ErrChangeoverCancelling). A task `unchanged`, or
-// not the clicked node, is out of scope. A sweep declines, and names, a
+// cancelled (the act's f.Cancelling, G10) releases nothing. A task `unchanged`,
+// or not the clicked node, is out of scope. A sweep declines, and names, a
 // position the line pulls from (G5) or whose pull state cannot be read; a
 // click at the node leaves it to the trunk, which moves the line. Each covered
 // task's legs are then the act's (PlanAct). The count (Slot.Count) rides the
@@ -449,11 +449,11 @@ type ChangeoverPlan struct {
 // release ships no count (its ingest is the bin's count), so a produce task's
 // evac keeps the count and its supply none: a supply's U1 would ask for the
 // order's part, on a sequential press's parked position the incoming style's.
-func PlanChangeover(c Changeover) ChangeoverPlan {
+func PlanChangeover(c Changeover, f ActFacts) ChangeoverPlan {
 	if c.ReadErr != nil {
 		return ChangeoverPlan{Refusal: c.ReadErr}
 	}
-	if c.Cancelling {
+	if f.Cancelling {
 		return ChangeoverPlan{Refusal: ErrChangeoverCancelling}
 	}
 	out := ChangeoverPlan{Tasks: make([]TaskPlan, 0, len(c.Tasks))}

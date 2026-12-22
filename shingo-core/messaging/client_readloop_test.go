@@ -1,9 +1,13 @@
 package messaging
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"log"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -81,7 +85,12 @@ func (r *orderRecordingReader) snapshot() []string {
 // then stops the client and lets readLoop exit through its stop branch.
 func runReadLoopOver(t *testing.T, r *orderRecordingReader, handler MessageHandler) {
 	t.Helper()
-	c := NewClient(&config.MessagingConfig{})
+	runClientReadLoopOver(t, NewClient(&config.MessagingConfig{}), r, handler)
+}
+
+// runClientReadLoopOver is runReadLoopOver on the test's own client.
+func runClientReadLoopOver(t *testing.T, c *Client, r *orderRecordingReader, handler MessageHandler) {
+	t.Helper()
 	done := make(chan struct{})
 	go func() {
 		c.readLoop("shingo.orders", r, handler)
@@ -146,6 +155,132 @@ func TestReadLoop_HandlerPanicIsRecoveredAndTheLoopMovesOn(t *testing.T) {
 	want := []string{"fetch:poison", "handle:poison", "commit:poison", "fetch:m2", "handle:m2", "commit:m2"}
 	if got := r.snapshot(); !reflect.DeepEqual(got, want) {
 		t.Errorf("readLoop call order = %v, want %v", got, want)
+	}
+}
+
+// TestReadLoop_CatchingUpUntilWhatWaitedIsRead: with several messages waiting
+// when the reader starts, Core is catching up while each of those is handled,
+// and the pass is asked for once, after the last; what arrives meanwhile does
+// not lengthen it. One message alone waits for nothing, and a reader that never
+// gets the rest holds robots no longer than the limit.
+// MUTATION: compare each message with its own high-water mark: the message that
+// came meanwhile is counted too.
+func TestReadLoop_CatchingUpUntilWhatWaitedIsRead(t *testing.T) {
+	t.Parallel()
+	msg := func(offset, end int64) kafka.Message {
+		return kafka.Message{Topic: "shingo.orders", Offset: offset, HighWaterMark: end, Value: []byte("m")}
+	}
+	for _, tc := range []struct {
+		name  string
+		msgs  []kafka.Message
+		limit time.Duration
+		begun bool // an earlier reader began the wait and lost its broker
+		want  []string
+	}{
+		{"three waited, and a fourth came meanwhile", []kafka.Message{msg(5, 8), msg(6, 8), msg(7, 9), msg(8, 9)}, time.Minute, false,
+			[]string{"catching up", "catching up", "catching up", "pass", "caught up"}},
+		{"one alone", []kafka.Message{msg(5, 6), msg(6, 7)}, time.Minute, false, []string{"caught up", "caught up"}},
+		{"the rest never came", []kafka.Message{msg(5, 8)}, 0, false, []string{"caught up"}},
+		{"the next reader finds one left", []kafka.Message{msg(7, 8), msg(8, 9)}, time.Minute, true,
+			[]string{"catching up", "pass", "caught up"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := NewClient(&config.MessagingConfig{})
+			c.catchUpWait = tc.limit
+			if tc.begun {
+				c.catchingUpUntil.Store(time.Now().Add(tc.limit).UnixNano())
+			}
+			var got []string
+			c.CaughtUp = func() { got = append(got, "pass") }
+			runClientReadLoopOver(t, c, newOrderRecordingReader(tc.msgs...), func(string, []byte) {
+				got = append(got, map[bool]string{true: "catching up", false: "caught up"}[c.CatchingUp()])
+			})
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("handled as %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestHold_KeepsTheMessageUntilTheReadAnswers: a gate that cannot read holds
+// its message where it is. The handler runs once the read answers, nothing
+// behind the message is fetched before that, and the log says it is holding once
+// and going on once, however many reads failed. Not parallel: it reads the log.
+func TestHold_KeepsTheMessageUntilTheReadAnswers(t *testing.T) {
+	var out bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(io.MultiWriter(prev, &out))
+	defer log.SetOutput(prev)
+
+	r := newOrderRecordingReader(
+		kafka.Message{Topic: "shingo.orders", Value: []byte("m1")},
+		kafka.Message{Topic: "shingo.orders", Value: []byte("m2")},
+	)
+	c := NewClient(&config.MessagingConfig{})
+	runClientReadLoopOver(t, c, r, func(_ string, payload []byte) {
+		if string(payload) == "m1" {
+			tries := 0
+			c.Hold("read m1", errors.New("no answer"), func() error {
+				if tries++; tries < 3 {
+					r.record("no answer")
+					return errors.New("no answer")
+				}
+				return nil
+			})
+		}
+		r.record("handle:" + string(payload))
+	})
+
+	want := []string{"fetch:m1", "no answer", "no answer", "handle:m1", "commit:m1", "fetch:m2", "handle:m2", "commit:m2"}
+	if got := r.snapshot(); !reflect.DeepEqual(got, want) {
+		t.Errorf("readLoop call order = %v, want %v", got, want)
+	}
+	for _, line := range []string{"messaging: holding the message in hand", "messaging: going on after"} {
+		if n := strings.Count(out.String(), line); n != 1 {
+			t.Errorf("%q logged %d time(s) over three failed reads, want once", line, n)
+		}
+	}
+}
+
+// TestHold_AStopLeavesTheMessageForTheNextReader: a stop ends a hold at once.
+// Close returns well inside the limit it gives a handler, the read loop ends,
+// and the held message is neither handled nor committed, nor is one that fails
+// its read after the stop.
+func TestHold_AStopLeavesTheMessageForTheNextReader(t *testing.T) {
+	t.Parallel()
+	for _, when := range []string{"holding at the stop", "held after the stop"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			r := newOrderRecordingReader(kafka.Message{Topic: "shingo.orders", Value: []byte("m1")})
+			c := NewClient(&config.MessagingConfig{})
+			taken, done := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(done)
+				c.readLoop("shingo.orders", r, func(string, []byte) {
+					close(taken)
+					if when == "held after the stop" {
+						<-c.stopChan
+					}
+					c.Hold("read m1", errors.New("no answer"), func() error { return errors.New("no answer") })
+					r.record("handle:m1")
+				})
+			}()
+			<-taken
+			start := time.Now()
+			c.Close()
+			if took := time.Since(start); took > closeWaitLimit/10 {
+				t.Errorf("Close waited %s for a held message, want it at once", took)
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the read loop did not end after its Close")
+			}
+			if got, want := r.snapshot(), []string{"fetch:m1"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("readLoop call order = %v, want %v: the message stays for the next reader", got, want)
+			}
+		})
 	}
 }
 

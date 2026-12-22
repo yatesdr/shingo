@@ -144,8 +144,8 @@ function releaseFullPromptHTML(entry) {
     html += '<div class="modal-payload">RELEASE FULL books it as ' + esc(packWords) + ' and logs the count.</div>';
     html += '</div>';
     html += '<div class="modal-actions">';
-    html += '<button type="button" class="os-action-btn release-empty" data-action="release-short-partial">RELEASE PARTIAL</button>';
-    html += '<button type="button" class="os-action-btn request" data-action="release-short-full">RELEASE FULL</button>';
+    html += '<button type="button" class="os-action-btn release-empty" data-sends="1" data-action="release-short-partial">RELEASE PARTIAL</button>';
+    html += '<button type="button" class="os-action-btn request" data-sends="1" data-action="release-short-full">RELEASE FULL</button>';
     html += '<button type="button" class="os-action-btn close" data-action="release-cancel">CANCEL</button>';
     html += '</div>';
     return html;
@@ -170,6 +170,13 @@ function linesideSoftThresholdForEntry(entry) {
     if (!claim) return 0;
     const v = parseInt(claim.lineside_soft_threshold, 10);
     return isNaN(v) || v < 0 ? 0 : v;
+}
+
+// releasePostsAtPress reports whether that RELEASE has nothing to ask, so its
+// button posts at the press (openReleasePrompt).
+export function releasePostsAtPress(entry, key) {
+    const offer = releaseOfferOf(entry, key);
+    return !!offer && offer.header !== 'short' && !offer.asks;
 }
 
 // openReleasePrompt opens what the release a button names (key,
@@ -284,7 +291,8 @@ function releaseButtonHTML(button) {
     };
     if (!labels[button]) return '';
     const action = button === 'bin_empty' ? 'release-underpack-confirm' : 'release-submit:' + button;
-    return '<button type="button" class="os-action-btn release-empty" data-action="' + action + '">' +
+    return '<button type="button" class="os-action-btn release-empty"' + (button === 'bin_empty' ? '' : ' data-sends="1"') +
+        ' data-action="' + action + '">' +
         labels[button] + '</button>';
 }
 
@@ -321,7 +329,7 @@ function releasePromptStep1HTML(state) {
         });
         html += '</div>';
         html += '<button type="button" class="os-action-btn request"' +
-            ' data-action="release-submit-parts">PULL PARTS LINESIDE, RELEASE</button>';
+            ' data-sends="1" data-action="release-submit-parts">PULL PARTS LINESIDE, RELEASE</button>';
         html += '</div>';
     }
 
@@ -374,7 +382,7 @@ function renderReleasePromptUnderpackConfirm() {
     html += '<div class="modal-actions">';
     html += '<button type="button" class="os-action-btn close" data-action="release-back">BACK</button>';
     html += '<button type="button" class="os-action-btn release-empty"' +
-        ' data-action="release-submit-underpack">DECLARE EMPTY</button>';
+        ' data-sends="1" data-action="release-submit-underpack">DECLARE EMPTY</button>';
     html += '</div>';
 
     nodeModalContent.innerHTML = html;

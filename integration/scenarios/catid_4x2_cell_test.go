@@ -1426,12 +1426,21 @@ func (c *w6Cell) posOf(nodeID int64) int {
 }
 
 // confirmedAll fails unless every order of the process ended confirmed at
-// Core (the deliveries ledger).
+// Core (the deliveries ledger), or was skipped there beside a confirmed sibling:
+// the take-away of a REQUEST at a position with no cart yet.
 func (c *w6Cell) confirmedAll(label string) int {
 	c.t.Helper()
 	n := 0
+	confirmed := map[int64]bool{}
 	for _, o := range c.rows() {
-		if s := c.coreOf(o).Status; s != protocol.StatusConfirmed {
+		confirmed[o.ID] = c.coreOf(o).Status == protocol.StatusConfirmed
+	}
+	for _, o := range c.rows() {
+		s := c.coreOf(o).Status
+		if s == protocol.StatusSkipped && o.SiblingOrderID != nil && confirmed[*o.SiblingOrderID] {
+			continue
+		}
+		if s != protocol.StatusConfirmed {
 			c.dump(label)
 			c.t.Fatalf("%s: order %d (%s -> %s) ended %s at Core, want confirmed", label, o.ID, o.SourceNode, o.DeliveryNode, s)
 		}

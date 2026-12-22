@@ -4,27 +4,29 @@
 //
 // The board does not poll. It fetches its view when the stream says something
 // it draws changed (an event it takes, or the Edge's coalesced nudge after a
-// write: nudgeAfterWrite, EventBoardNudge), on every connect, on a frame it
-// never received (the bus's stream-gap), when the screen becomes visible, and
-// after the operator's own taps; a stream with no frame for 75 s is treated as
-// dead, and an idle board makes no request. PIN: TestJSUnits/operator-refresh.test.js
+// write: nudgeAfterWrite, EventBoardNudge), on every connect, on every drop
+// and failed reconnect of the stream, on a frame it never received (the bus's
+// stream-gap), when the screen becomes visible, and after the operator's own
+// taps; a stream with no frame for 75 s is treated as dead, and an idle board
+// makes no request. PIN: TestJSUnits/operator-refresh.test.js
 
-import { stationID, STATION_TOASTS, friendlyOrderError, postAction, el, fetchWithTimeout, takeExitAs } from './operator-util.js';
+import { stationID, STATION_TOASTS, SENDS, friendlyOrderError, postAction, el, fetchWithTimeout, takeExitAs, setEdgeAway, keepLostTap } from './operator-util.js';
 import {
     getView, setView, getSelectedNodeID,
     getLastViewJSON, setLastViewJSON,
     findNodeByID,
     getCellPicture, setCellPicture, getCellPictureVersion,
-    eventConcerns, claimedNodes, setLink,
+    eventConcerns, claimedNodes, getLink, setLink,
 } from './operator-state.js';
 import {
     renderHeader, renderGrid, renderFooter, setRenderRefs, openComposerPicker, stationSign, cancelChangeoverAt,
+    syncWaitingDoors,
 } from './operator-render.js';
-import { isBoard } from './operator-board-model.js';
+import { isBoard, RESTARTING } from './operator-board-model.js';
 import {
     openModal, closeModal, renderModal, setModalLoadView, modalOpening, closeModalFrom,
 } from './operator-modal.js';
-import { openLoadBin, setLoadView } from './operator-load-bin.js';
+import { openLoadBin, setLoadView, syncLoadDoor } from './operator-load-bin.js';
 import { setReleaseRefs, isReleasePromptOpen } from './operator-release.js';
 import { syncRobotPanel, robotPanelToggle, robotPanelLinkBack } from './operator-robot-panel.js';
 import { serverNow } from '/static/shared/clock.js';
@@ -115,21 +117,47 @@ let viewETag = '';
 // heartbeat (the server's, every 30 s), and only while it keeps failing. The
 // sign is redrawn only when what it says changed: the header, and on the
 // board its top band.
+//
+// The Edge is away while the stream is down and the view has not answered
+// since it dropped: what sends is greyed (setEdgeAway) and the sign says
+// RESTARTING. The view is what tells an Edge that is gone from a stream that
+// alone is broken: each drop, and each reconnect the bus fails, fetches it
+// once, so an Edge that answered on its way down is caught at the next one, and
+// a station whose stream will not open is not greyed for good.
+// PIN: TestJSUnits/operator-refresh.test.js (the Edge away)
 let fetchOK = true;
 let streamUp = true;
+let heard = true;
 let shownSign = '';
 
-function fetchAnswered(ok) {
+// linkChanged takes the link's facts to what shows them; the connection's
+// banner is redrawn on each drop, and when the Edge goes or answers between.
+function linkChanged(change, dropped) {
+    const away = !streamUp && !heard;
+    const flipped = away !== getLink().away;
+    setEdgeAway(away ? RESTARTING : '');
+    setLink(Object.assign({ answering: fetchOK && streamUp, away: away }, change));
+    if (!streamUp && (dropped || flipped)) {
+        showLostConnectionBanner('edge', sseStatus().lastFrameAt, away ? RESTARTING : '');
+    }
+}
+
+// viewAnswered records one view fetch; the caller redraws.
+function viewAnswered(ok) {
     fetchOK = ok;
-    const change = { answering: ok && streamUp };
-    if (ok) change.dataAt = new Date(serverNow()).toISOString();
-    setLink(change);
+    if (ok || !streamUp) heard = ok;
+    linkChanged(ok ? { dataAt: new Date(serverNow()).toISOString() } : {});
+}
+
+function fetchAnswered(ok) {
+    viewAnswered(ok);
     redrawSign();
 }
 
 function streamChanged(up) {
+    if (up !== streamUp) heard = up;
     streamUp = up;
-    setLink({ answering: fetchOK && up });
+    linkChanged({}, !up);
     redrawSign();
 }
 
@@ -169,8 +197,7 @@ async function doLoadView() {
         if (text === getLastViewJSON()) { fetchAnswered(true); checkPostCutoverFlag(); return; }
         setLastViewJSON(text);
         setView(JSON.parse(text));
-        fetchOK = true;
-        setLink({ answering: streamUp, dataAt: new Date(serverNow()).toISOString() });
+        viewAnswered(true);
         shownSign = JSON.stringify(stationSign());
         // The view carries cell_version, not the picture: ensureCellPicture
         // puts the held one back on the view every renderer reads, fetching it
@@ -228,6 +255,10 @@ function renderAll() {
     // The robot panel shows, goes, or takes the new view
     // (operator-robot-panel.js).
     syncRobotPanel(getView());
+    // An open load form's CONFIRM LOAD, and an open panel's PUSH EMPTY, wait
+    // on Core or light with this view (syncLoadDoor, syncWaitingDoors).
+    syncLoadDoor();
+    syncWaitingDoors();
     checkPostCutoverFlag();
     const sid = getSelectedNodeID();
     if (sid !== null) {
@@ -337,8 +368,8 @@ function removeAlert(key) {
 }
 
 // showAlert draws one alert, in place of any with the same key. tone is red
-// (a problem on the press) or plain; buttons are [{label, primary, onClick}],
-// each handed its own button.
+// (a problem on the press) or plain; buttons are [{label, primary, sends,
+// onClick}], each handed its own button; sends is one whose tap posts (SENDS).
 function showAlert(key, tone, text, buttons) {
     removeAlert(key);
     const alert = el('div', { id: 'os-alert-' + key, className: 'os-alert os-alert--' + tone });
@@ -346,7 +377,7 @@ function showAlert(key, tone, text, buttons) {
     const row = el('div', { className: 'os-alert-actions' });
     buttons.forEach(function (b) {
         const btn = el('button', { type: 'button', className: 'os-alert-btn' + (b.primary ? ' os-alert-btn--primary' : ''),
-            textContent: b.label });
+            textContent: b.label, dataset: b.sends ? SENDS : null });
         btn.addEventListener('click', function () { b.onClick(btn); });
         row.appendChild(btn);
     });
@@ -478,7 +509,7 @@ function clearPostCutoverFlag(data) {
 // dismiss) and takes the banner down when it lands. A refused or unanswered
 // POST gives the button back.
 function clearFlagButton(pid, label, route) {
-    return { label: label, onClick: async function (btn) {
+    return { label: label, sends: true, onClick: async function (btn) {
         btn.disabled = true;
         const ok = await postAction('/api/processes/' + pid + '/post-cutover-flag/' + route, {}, loadView);
         if (!ok) { btn.disabled = false; return; }
@@ -517,7 +548,8 @@ setReleaseRefs({ renderModal, modalOpening, closeModalFrom, loadView });
 // The station takes its events from the shared bus (shared/bus.js onSSE): one
 // EventSource for every type, reconnecting after 1 s and doubling to 10 s,
 // back to 1 s on each connect, and reloading the kiosk when a connect or a
-// heartbeat names a new build (setSSEReloadOnBuild). Every type is subscribed
+// heartbeat names another start of the Edge, a new build or the same one
+// (setSSEReloadOnBuild). Every type is subscribed
 // here, before the bus's first connect, so the stream opens once. The stream
 // names this station (the Edge marks its screen online on connect and on every
 // heartbeat), asks only for the types below (?topics=), and is treated as dead
@@ -575,13 +607,14 @@ onSSE('connected', function () {
     // A robot panel its stream's {available: false} hid is tried again.
     robotPanelLinkBack();
 });
-// The stream dropped, or its watchdog found it silent: the sign says the
-// server is not answering until it is back (the bus reconnects by itself),
-// and the notice's banner says when the Edge last answered. The station shows
-// this banner and no new-build one: it reloads on a new build.
+// The stream dropped, its watchdog found it silent, or a reconnect failed (the
+// bus reconnects by itself): the sign says so until it is back, the notice's
+// banner says when the Edge last answered (linkChanged), and the view is asked
+// whether the Edge is there. The station shows this banner and no new-build
+// one: it reloads when the Edge has started again.
 onSSE('disconnected', function () {
     streamChanged(false);
-    showLostConnectionBanner('edge', sseStatus().lastFrameAt);
+    loadView();
 });
 // A frame the server queued never arrived (the heartbeat's number is ahead of
 // the last one seen): fetch what it would have said.
@@ -596,6 +629,7 @@ document.addEventListener('visibilitychange', function () {
 
 // ─── Init ───
 
+keepLostTap();
 loadView();
 
 // Re-layout on resize (orientation change, window resize).
