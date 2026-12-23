@@ -658,7 +658,7 @@ var causeReleasers = []causeReleaser{
 			"operator pressed before this leg got here is kept on the row as the Edge's release intent " +
 			"and goes once the leg is moving: Core posts the blocks past the wait to the order, and the " +
 			"robot goes to its wait and drives in. A row standing under this cause with an intent was " +
-			"held by the Edge when it fired (the board's release chip says why); with none, a " +
+			"held by the Edge when it fired (the position's panel says why); with none, a " +
 			"person presses the leg's own RELEASE, or cancels it (Core's engineer " +
 			"release refuses a station wait). Core does not advance it and must not — a station wait is never " +
 			"floored, and a partner that finished does not change whose fact the precondition is. A " +
@@ -988,13 +988,6 @@ var causeReleasers = []causeReleaser{
 		cause:       CauseCapacityCheckFailed,
 		populations: []WaitPopulation{PopAcquiring},
 		what:        "the capacity read succeeds — undetermined, not full",
-	},
-
-	// ── Intake ────────────────────────────────────────────────────────────
-	{
-		cause:       CauseIntakeResolve,
-		populations: []WaitPopulation{PopAcquiring},
-		what:        "the step's node group resolves on a later scan",
 	},
 }
 

@@ -115,9 +115,9 @@ func (db *DB) UpsertDemandOrigin(o DemandOrigin) error {
 }
 
 // SupersedeOpenEpisode closes any episode opened before this one still holding
-// this place open: the outbox drainer does not stop at a failed message, so B's
-// open can arrive at a key A's unpublished close still holds. Edge cannot mint B
-// while A is open (episode_key is demand_origins_open's primary key), so B
+// this place open: the outbox steps past a message the broker keeps refusing
+// (outbox.Drainer), so B's open can arrive before A's close. The Edge cannot mint
+// B while A is open (episode_key is demand_origins_open's primary key), so B
 // proves A ended, and nothing about an episode opened after it (A's open read
 // again must not close B). The revision stays, so A's real close still wins. A
 // forecast at the key is promoted, not superseded: re-keyed to the Edge's

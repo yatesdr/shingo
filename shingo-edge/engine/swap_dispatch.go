@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 
 	"shingo/protocol"
@@ -180,12 +181,13 @@ func finalDropoff(steps []protocol.ComplexOrderStep) string {
 // already in the swap. A steady swap's builders need no call (refillPickup sets
 // the flag); a changeover's legs call it for carrierFor, what the leg says of
 // its carrier: blank where the order's payload answers, so the wire is
-// unchanged, else the entering style's (refillCarrierPayload decides).
+// unchanged, else the entering style's (refillCarrierPayload decides). A leg
+// that names its carrier already keeps it.
 func markInboundEmpty(steps []protocol.ComplexOrderStep, inboundSource, carrierFor string) {
 	for i := range steps {
 		if steps[i].Action == protocol.ActionPickup && steps[i].Node == inboundSource {
 			steps[i].Empty = true
-			steps[i].PayloadCode = carrierFor
+			steps[i].PayloadCode = cmp.Or(steps[i].PayloadCode, carrierFor)
 		}
 	}
 }

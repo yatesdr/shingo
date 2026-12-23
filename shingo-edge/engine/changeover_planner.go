@@ -260,12 +260,12 @@ func planClearingAction(action changeover.NodeAction, at toolingAt, diff Changeo
 	}
 	action.Situation = string(SituationEvacuate)
 	action.NextState = domain.NodeTaskStagingRequested
-	if at.roundTrip != "" {
-		setCarryoverRoundTrip(&action, at.roundTrip, from.PayloadCode)
-		return action
-	}
 	if at.incoming != nil {
 		to = at.incoming
+	}
+	if at.roundTrip != "" {
+		setCarryoverRoundTrip(&action, at.roundTrip, from, to)
+		return action
 	}
 	trip := toolChangeTrip{position: diff.CoreNodeName, from: from, to: to, holdAt: at.holdAt}
 	if from.ABPartner() != "" && from.Role == protocol.ClaimRoleProduce {

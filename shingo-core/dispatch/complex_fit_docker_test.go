@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -51,6 +52,53 @@ func (r fitRig) stand(node *nodes.Node, part string) *bins.Bin {
 	return createTestBinAtNode(r.t, r.db, part, node.ID, "B-"+node.Name)
 }
 
+// standAt is stand at a node laid before, by its name.
+func (r fitRig) standAt(name, part string) *bins.Bin {
+	r.t.Helper()
+	node, err := r.db.GetNodeByDotName(name)
+	testutil.MustNoErr(r.t, err, name)
+	return r.stand(node, part)
+}
+
+// onItsWay is another order's robot bringing a bin of part to a node.
+func (r fitRig) onItsWay(prefix, to, part string) {
+	r.t.Helper()
+	market := prNode(r.t, r.db, prefix+"MARKET")
+	b := r.stand(market, part)
+	o := &orders.Order{EdgeUUID: prefix + "refill", StationUID: "line-1", OrderType: OrderTypeRetrieve, Status: StatusInTransit,
+		Quantity: 1, SourceNode: market.Name, DeliveryNode: to}
+	testutil.MustNoErr(r.t, r.db.CreateOrder(o), "the refill on its way")
+	testdb.ClaimBinForTest(r.t, r.db, b.ID, o.ID)
+}
+
+// land sets the bin of onItsWay's order down at its node, which ends the order.
+func (r fitRig) land(on interface {
+	Exec(string, ...any) (sql.Result, error)
+}, prefix string) {
+	r.t.Helper()
+	for _, q := range []string{
+		`UPDATE bins SET claimed_by=NULL, node_id=(SELECT n.id FROM nodes n JOIN orders o ON o.delivery_node=n.name WHERE o.edge_uuid=$1)
+			WHERE claimed_by=(SELECT id FROM orders WHERE edge_uuid=$1)`,
+		`DELETE FROM reservations WHERE order_id=(SELECT id FROM orders WHERE edge_uuid=$1)`,
+		`UPDATE orders SET status='confirmed' WHERE edge_uuid=$1`,
+	} {
+		_, err := on.Exec(q, prefix+"refill")
+		testutil.MustNoErr(r.t, err, "land the refill")
+	}
+}
+
+// clear takes away whatever stands at a node.
+func (r fitRig) clear(name string) {
+	r.t.Helper()
+	node, err := r.db.GetNodeByDotName(name)
+	testutil.MustNoErr(r.t, err, name)
+	standing, err := r.db.ListBinsByNode(node.ID)
+	testutil.MustNoErr(r.t, err, "the bins at "+name)
+	for _, b := range standing {
+		testutil.MustNoErr(r.t, r.db.DeleteBin(b.ID), "take the bin off "+name)
+	}
+}
+
 // lay makes c's nodes, named with prefix, and stands on them what its floor
 // says. The source is stocked only where the spare does not do.
 func (r fitRig) lay(prefix string, c fitvectors.Case) {
@@ -59,13 +107,7 @@ func (r fitRig) lay(prefix string, c fitvectors.Case) {
 	for _, name := range []string{"IN", "IN-STG", "SPOT", "LINE", "B", "OUT-STG", "OUT"} {
 		at[name] = prNode(r.t, r.db, prefix+name)
 	}
-	brings, holds := "PART", "PART"
-	if c.Moment == "changeover" {
-		brings = "NEXT"
-	}
-	if c.Role == string(protocol.ClaimRoleProduce) {
-		brings, holds = "", ""
-	}
+	brings := broughtBy(c)
 	if c.Floor.Line == "full" {
 		r.stand(at["LINE"], "PART")
 	} else {
@@ -77,7 +119,7 @@ func (r fitRig) lay(prefix string, c fitvectors.Case) {
 		r.stand(at["OUT"], "OTHER")
 	}
 	if c.Floor.Back == "right" {
-		r.stand(at["B"], holds)
+		r.stand(at["B"], brings)
 	}
 	switch c.Floor.Spot {
 	case "right":
@@ -85,12 +127,7 @@ func (r fitRig) lay(prefix string, c fitvectors.Case) {
 	case "wrong":
 		r.stand(at["SPOT"], "OTHER")
 	case "coming":
-		market := prNode(r.t, r.db, prefix+"MARKET")
-		b := r.stand(market, brings)
-		o := &orders.Order{EdgeUUID: prefix + "refill", StationUID: "line-1", OrderType: OrderTypeRetrieve, Status: StatusInTransit,
-			Quantity: 1, SourceNode: market.Name, DeliveryNode: at["SPOT"].Name}
-		testutil.MustNoErr(r.t, r.db.CreateOrder(o), "the refill on its way")
-		testdb.ClaimBinForTest(r.t, r.db, b.ID, o.ID)
+		r.onItsWay(prefix, at["SPOT"].Name, brings)
 	}
 	if c.Floor.Spot != "right" {
 		r.stand(at["IN"], brings)
@@ -109,7 +146,7 @@ func (r fitRig) send(prefix string, c fitvectors.Case, env *protocol.Envelope) [
 		var steps []protocol.ComplexOrderStep
 		testutil.MustNoErr(r.t, json.Unmarshal(l.Steps, &steps), "decode "+c.Name)
 		for j := range steps {
-			for _, n := range []*string{&steps[j].Node, &steps[j].SpareNode} {
+			for _, n := range []*string{&steps[j].Node, &steps[j].SpareNode, &steps[j].ElseFrom} {
 				if *n != "" {
 					*n = prefix + *n
 				}
@@ -164,13 +201,16 @@ func storedPlan(t *testing.T, o *orders.Order) []resolvedStep {
 // skipped, or waits with its partner; an order that waits for a bin on its way
 // to the spot, or for a wrong one to leave it, keeps the plan as sent. The source
 // is bare wherever the spare does, so a plan that still asked for it would wait.
+// A tool change's cases are left out: lay stands no leaving style's spare.
+// cost: every other swap of the table, a database a swap type, laid out, sent and read back: the fit's own
+// table shows the plan, not that Core reads the floor right.
 func TestFitToFloor_TheFloorIsReadFromCoresRows(t *testing.T) {
 	t.Parallel()
 	cases, err := fitvectors.Cases()
 	testutil.MustNoErr(t, err, "the table")
 	byShape := map[string][]fitvectors.Case{}
 	for _, c := range cases {
-		if (c.Floor.Back == "" || c.Floor.Back == "right") && c.Floor.Spot != "bare" {
+		if c.Tool == nil && (c.Floor.Back == "" || c.Floor.Back == "right") && c.Floor.Spot != "bare" {
 			byShape[c.Shape] = append(byShape[c.Shape], c)
 		}
 	}
@@ -336,6 +376,37 @@ func TestFitToFloor_ASpareOnItsSpotDigsForNothing(t *testing.T) {
 			}
 			if !spare && o.Status != StatusReshuffling {
 				t.Errorf("control: with the spot bare the order is %s (%s), want it digging", o.Status, o.QueueReason)
+			}
+		})
+	}
+}
+
+// TestFitToFloor_ASpareOnItsSpotWaitsForNoStock: the source is a group with no
+// bin at all, and the swap's bin already stands on its spot, so the robot goes.
+// With the spot bare the order waits for material.
+func TestFitToFloor_ASpareOnItsSpotWaitsForNoStock(t *testing.T) {
+	t.Parallel()
+	for _, spare := range []bool{true, false} {
+		t.Run(fmt.Sprintf("spare on its spot %v", spare), func(t *testing.T) {
+			t.Parallel()
+			r := newFitRig(t)
+			grp, _, _, part := setupNodeGroup(t, r.db)
+			line, spot, out := prNode(t, r.db, "LINE"), prNode(t, r.db, "SPOT"), prNode(t, r.db, "OUT")
+			createTestBinAtNode(t, r.db, part.Code, line.ID, "OLD")
+			if spare {
+				createTestBinAtNode(t, r.db, part.Code, spot.ID, "SPARE")
+			}
+			fetch := prPick(grp.Name)
+			fetch.SpareNode = spot.Name
+			prSubmitLeg(r.d, "dry-or-not", "", part.Code, line.Name, fetch, prDropExcl(spot.Name), prWait(line.Name),
+				prPick(line.Name), prDrop(out.Name), prPick(spot.Name), prDrop(line.Name))
+			prScanPass(t, r.d, r.db, "dry-or-not")
+			o := prReloadUUID(t, r.db, "dry-or-not")
+			if spare && o.VendorOrderID == "" {
+				t.Errorf("its bin stands on the spot, and the order is %s (%s): it waits for a bin it does not fetch", o.Status, o.QueueReason)
+			}
+			if !spare && (o.Status != StatusQueued || o.QueueCode != string(protocol.QueueWaitingForMaterial)) {
+				t.Errorf("control: with the spot bare the order is %s (%s), want it waiting for material", o.Status, o.QueueReason)
 			}
 		})
 	}

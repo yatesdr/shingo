@@ -301,11 +301,11 @@ func TestBuildView_FannedOutPositionStillRenders(t *testing.T) {
 		t.Fatal("fanned-out stationless position is absent from the board running its changeover — " +
 			"its parked robot would have no tile to release from (HK 2026-07-28)")
 	}
-	// It owns real work, so it must carry its task: isReleaseReady reads
-	// changeover_task and bails without it, so no task means no blue
-	// release-ready glow no matter how the tile renders.
+	// It owns real work, so it must carry its task: cellCardAction offers a
+	// changeover's RELEASE by changeover_task, so no task means no blue tile no
+	// matter what stands there.
 	if position.ChangeoverTask == nil {
-		t.Fatal("fanned-out position has no ChangeoverTask — the release-ready glow keys on it")
+		t.Fatal("fanned-out position has no ChangeoverTask — the tile's RELEASE keys on it")
 	}
 	// Owning its own task, it is nobody's child; naming itself its own parent
 	// would be meaningless.

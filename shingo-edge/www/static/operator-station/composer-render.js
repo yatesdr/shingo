@@ -431,7 +431,7 @@ function npWire(s) {
 const PART_WAIT_MS = 45000;
 
 // sendNewPart is Add part. The button disables itself on the first tap and
-// the form says it waits for Core while the request is out: the door holds
+// the form says the request is sent while the request is out: the door holds
 // the request until Core's word, early or late, for the ask's whole life
 // (engine CreatePart). The outcomes:
 //   - 200, done: Core made the part (or had, from this cell) and it is
@@ -445,7 +445,7 @@ async function sendNewPart() {
     if (!np || np.sending) return;
     npRead();
     np.sending = true;
-    np.say = { cls: 'os-comp-pending', text: 'Waiting for Core…' };
+    np.say = { cls: 'os-comp-pending', text: 'Request sent' };
     drawNewPart();
     const res = await postAnswer('/api/processes/' + processID() + '/parts', npWire(np), PART_WAIT_MS);
     if (screen !== 'newpart' || !np) return;   // closed while it was out

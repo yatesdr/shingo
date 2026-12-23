@@ -162,13 +162,15 @@ func TestDispatcher_ComplexOrder_QueuesOnDryEmptyPool(t *testing.T) {
 		},
 	})
 
+	prScanPass(t, d, db, "empty-dry-1") // the door's one acquire
+
 	// The order must exist at Core and be WAITING — NOT rejected via sendError.
 	order, err := db.GetOrderByUUID("empty-dry-1")
 	if err != nil {
 		t.Fatalf("get order: %v — a dry empty pool must create the order waiting, not reject it at intake", err)
 	}
-	// `queued` is the rung: a dry pool is a hand that is short, and the intake
-	// knows it waits, so it parks with its cause.
+	// `queued` is the rung: a dry pool is a hand that is short, so the acquire
+	// parks it with its cause.
 	if order.Status != StatusQueued {
 		t.Errorf("status = %q, want %q (a dry empty pool is sourceable-eventually — it must wait, not fail)", order.Status, StatusQueued)
 	}

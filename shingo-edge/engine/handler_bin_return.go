@@ -16,8 +16,8 @@ import (
 
 // HandleBinReturn stores Core's BinReturn notice. Best-effort — failures log
 // and continue. Out-of-order arrival is handled by the store's precedence
-// rule (store.BinReturnSupersedes): a late returning never replaces a final
-// returned or held.
+// rule (store.BinReturnSupersedes): nothing replaces a returned but another,
+// and between returning and held the one Core said last stands.
 //
 // An order uuid this station does not know is still stored: the row is
 // display-only and costs nothing if nothing ever joins to it.
@@ -36,7 +36,7 @@ func (e *Engine) HandleBinReturn(br protocol.BinReturn) {
 		return
 	}
 	if !wrote {
-		e.logFn("bin_return: order=%s state=%s arrived after a final state; kept the stored one",
+		e.logFn("bin_return: order=%s state=%s arrived behind the stored one; kept that",
 			br.OrderUUID, br.State)
 	}
 }

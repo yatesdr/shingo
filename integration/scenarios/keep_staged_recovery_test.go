@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,6 +80,49 @@ func (k *kickClock) NewTicker(time.Duration) clock.Ticker {
 	return kt
 }
 
+// ── a tap's wait for Core ────────────────────────────────────────────────────
+
+// tapWait is the clock a cell's Edge waits on for Core's answer. The wait of a
+// tap the scenario carries (harness.Tap) ends when the scenario ends it
+// (runOut), or after a minute, and never because the machine was slow. Every
+// other wait is the real one.
+type tapWait struct {
+	clock.Clock
+	mu      sync.Mutex
+	waiting []chan time.Time
+}
+
+func newTapWait() *tapWait { return &tapWait{Clock: clock.Real()} }
+
+func (w *tapWait) After(d time.Duration) <-chan time.Time {
+	if d <= 0 || !harness.InTap() {
+		return w.Clock.After(d)
+	}
+	ch := make(chan time.Time, 1)
+	time.AfterFunc(time.Minute, func() { endWait(ch) })
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.waiting = append(w.waiting, ch)
+	return ch
+}
+
+// runOut ends every wait begun so far.
+func (w *tapWait) runOut() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, ch := range w.waiting {
+		endWait(ch)
+	}
+	w.waiting = nil
+}
+
+func endWait(wait chan time.Time) {
+	select {
+	case wait <- time.Time{}:
+	default: // ended already
+	}
+}
+
 // ── the cell ────────────────────────────────────────────────────────────────
 
 const (
@@ -115,6 +159,7 @@ type ksrCell struct {
 	// on the others: each settle ships what the log holds past Core's row.
 	ship      *logship.Shipper
 	kick      *kickTicker
+	taps      *tapWait
 	role      protocol.ClaimRole
 	mode      protocol.SwapMode
 	processID int64
@@ -418,7 +463,10 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 
 	// ── Edge ──
 	kicks := newKickClock()
-	c.edge = edgeharness.NewEdge(t, "edge.test", func(ec *edgeengine.Config) { ec.DemandReconcileClock = kicks })
+	c.taps = newTapWait()
+	c.edge = edgeharness.NewEdge(t, "edge.test", func(ec *edgeengine.Config) {
+		ec.DemandReconcileClock, ec.AskClock = kicks, c.taps
+	})
 	// The level keeper's loop has started on its own goroutine: wait for its
 	// ticker.
 	select {
@@ -941,14 +989,14 @@ func (c *ksrCell) fleetStep() int {
 
 // quiet lets the world run with nobody touching anything: messages flow,
 // Core's scanner passes, the fleet carries what it has, until nothing moves.
-// A spare that has landed and that Core has not confirmed yet is still moving:
-// the engine confirms its own on a goroutine (engine/window_pulls.go).
+// An order of Core's own that has landed and is not confirmed yet is still
+// moving: the engine confirms those on a goroutine (engine/window_pulls.go).
 func (c *ksrCell) quiet() {
 	c.t.Helper()
 	still := 0
 	for i := 0; i < 80 && still < 2; i++ {
 		c.tick()
-		if c.fleetStep() == 0 && !c.spareUnconfirmed() {
+		if c.fleetStep() == 0 && !c.ownUnconfirmed() {
 			still++
 		} else {
 			still = 0
@@ -956,14 +1004,16 @@ func (c *ksrCell) quiet() {
 	}
 }
 
-// spareUnconfirmed reports an order Core made for the spot (KeepSpare) that
-// has set its bin down and is not confirmed.
-func (c *ksrCell) spareUnconfirmed() bool {
+// ownUnconfirmed reports an order Core made for the spot (KeepSpare), or for a
+// LOAD or a CLEAR at a window (SendOutWith), that has set its bin down and is
+// not confirmed.
+func (c *ksrCell) ownUnconfirmed() bool {
 	c.t.Helper()
 	active, err := c.core.eng.DB().ListActiveOrders()
 	mustNil(c.t, err, "core active orders")
 	return slices.ContainsFunc(active, func(o *coreorders.Order) bool {
-		return o.Status == protocol.StatusDelivered && strings.HasPrefix(o.EdgeUUID, dispatch.SpareEdgeUUIDPrefix)
+		return o.Status == protocol.StatusDelivered && (strings.HasPrefix(o.EdgeUUID, dispatch.SpareEdgeUUIDPrefix) ||
+			strings.HasPrefix(o.EdgeUUID, dispatch.SendOutEdgeUUIDPrefix))
 	})
 }
 

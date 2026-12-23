@@ -9132,8 +9132,8 @@ No assertion read any of the twelve.
 
 ### STRENGTHEN — `TestKanbanPin_LandedReceiptConfirmsThreePrefixesOnly`
 - test: `TestKanbanPin_LandedReceiptConfirmsThreePrefixesOnly` · pkg `shingocore/engine` · run `-run '^TestKanbanPin_LandedReceiptConfirmsThreePrefixesOnly$'` · `shingo-core/engine/kanban_pins_test.go:17` @ `896b4cbb` · tags `none`
-- code: STRENGTHEN (renamed `TestKanbanPin_LandedReceiptConfirmsFourPrefixesOnly`, same file: a kept spot's orders are the fourth prefix Core confirms as they land)
-- assertion map: every old row kept, unchanged. Added: `core-ks-` files `core_spare_landed`, and the literal check of the prefixes names it, so no two arms share one
+- code: STRENGTHEN (renamed `TestKanbanPin_LandedReceiptConfirmsFivePrefixesOnly`, same file: a kept spot's orders are the fourth prefix Core confirms as they land, and the move out a LOAD or a CLEAR orders the fifth)
+- assertion map: every old row kept, unchanged. Added: `core-ks-` files `core_spare_landed` and `core-out-` files `core_out_landed`, and the literal check of the prefixes names both, so no two arms share one
 - mutation: drop the `core-ks-` arm from `landedReceipt` → `landedReceipt("core-ks-1") = "", want "core_spare_landed"`
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: `SurplusEdgeUUIDPrefix`'s comment (`shingo-core/store/kanban_unloader_reads.go`) named the old test; it names the new one
@@ -9512,6 +9512,132 @@ No assertion read any of the twelve.
 - test: `TestProduceHoldSweep_TheScanDropsAStandingPile` · pkg `shingoedge/engine` · run `-run '^TestProduceHoldSweep_TheScanDropsAStandingPile$'` · `shingo-edge/engine/uop_stranded_monitor_test.go:52` @ `923112a1` · tags `none`
 - code: DUP
 - assertion map: the boot pass and the scan are one method (`strandedMonitor.sweep`), so a standing pile dropped with one sweep row → `TestProduceHoldSweep_BootDropsAStandingPileAndTheNextBindTakesOne`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChangeoverPress_PlansEachPositionFromItsOwnSeat`
+- test: `TestChangeoverPress_PlansEachPositionFromItsOwnSeat` · pkg `shingoedge/engine` · run `-run '^TestChangeoverPress_PlansEachPositionFromItsOwnSeat$'` · `shingo-edge/engine/changeover_bare_position_test.go:54` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: a bare position no longer splits an index press's changeover; the same five floors, each one swap → `TestChangeoverPress_IsOneSwapWhateverStandsAtIt`; Core's half → `TestElseFrom_ABareBackIsFetchedForOnEveryFloor`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCarryover_AVacantPositionIsRefilledNotRoundTripped`
+- test: `TestCarryover_AVacantPositionIsRefilledNotRoundTripped` · pkg `shingoedge/engine` · run `-run '^TestCarryover_AVacantPositionIsRefilledNotRoundTripped$'` · `shingo-edge/engine/changeover_carryover_test.go:168` @ `cbab579b` · tags `none`
+- code: STALE
+- assertion map: START no longer reads the position: a vacant one makes the round trip, whose lift back names where to fetch → `TestCarryover_TheTripBackNamesWhereToFetch`; that the robot then fetches a bin after Tooling done → Core's `TestFit_IsTheEdgesPlanOrADifferenceWrittenDown` and `TestFitToFloor_AToolChangeGoesOnEveryFloor`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestToolChange_ItsLegCarriesAWrongSpareOut`
+- test: `TestToolChange_ItsLegCarriesAWrongSpareOut` · pkg `shingoedge/engine` · run `-run '^TestToolChange_ItsLegCarriesAWrongSpareOut$'` · `shingo-edge/engine/keep_staged_carrier_test.go:62` @ `cbab579b` · tags `none`
+- code: STALE
+- assertion map: the leg clears the spot whatever the bins copy shows, but where a person stopped keep-staged → `TestToolChange_ItsLegClearsTheSpotItHoldsOn`; that a wrong bin goes and a right one stays → Core's `TestFitToFloor_AToolChangeGoesOnEveryFloor`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DUP — `TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles`
+- test: `TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles` · pkg `shingocore/dispatch` · run `-run '^TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles$'` · `shingo-core/dispatch/complex_no_shuffle_slot_docker_test.go:147` @ `896b4cbb` · tags `docker`
+- code: DUP
+- assertion map: intake's own burial entry is gone, and a buried request goes to the acquire as every other does. The wait, its cause, nothing held and the dig once a slot frees → `TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles`; the station told once, through the door → `TestQueueReason_EachIntakePathSendsOneMessage`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DUP — `TestComplexIntake_PlannerFaultStillFails`
+- test: `TestComplexIntake_PlannerFaultStillFails` · pkg `shingocore/dispatch` · run `-run '^TestComplexIntake_PlannerFaultStillFails$'` · `shingo-core/dispatch/complex_no_shuffle_slot_docker_test.go:218` @ `896b4cbb` · tags `docker`
+- code: DUP
+- assertion map: the same entry: a geometry fault fails the parent → `TestComplexReplay_PlannerFaultStillFails`, which now also asserts the one failed event
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestOperatorStations_AHeldRequestAnswersSent`
+- test: `TestOperatorStations_AHeldRequestAnswersSent` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_AHeldRequestAnswersSent$'` · `shingo-edge/www/handlers_operator_stations_test.go:1749` @ `79245bf5` · tags `none`
+- code: DEAD
+- assertion map: its two doors answered a stub engine's `ErrAskPending`; the engine makes no ask for a REQUEST, so neither door is answered so and both arms are gone. The answer itself → `TestWriteAskPending_SaysSentNotFailed`; at a door that asks → `TestOperatorStations_APendingPushBinIsHeldAsAnAsk`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestCreateComplexOrderSibling_CarriesSiblingUUID`
+- test: `TestCreateComplexOrderSibling_CarriesSiblingUUID` · pkg `shingoedge/orders` · run `-run '^TestCreateComplexOrderSibling_CarriesSiblingUUID$'` · `shingo-edge/orders/manager_db_test.go:161` @ `79245bf5` · tags `none`
+- code: FOLD
+- assertion map: renamed with the door the code uses: the creator it called had no caller but this test. Every assertion kept → `TestCreateComplexOrderPaired_CarriesSiblingUUID`, which also asserts the leg goes out and is stored under the uuid minted for it
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` on `CreateComplexOrderPaired`
+- verified at: the commit that adds this row
+
+### FOLD — `TestStillTheProcesss`
+- test: `TestStillTheProcesss` · pkg `shingocore/dispatch` · run `-run '^TestStillTheProcesss$'` · `shingo-core/dispatch/swap_peer_test.go:242` @ `79245bf5` · tags `docker`
+- code: FOLD
+- assertion map: renamed with the rule it pins (`stillWorksTheProcess`); every case and assertion kept → `TestStillWorksTheProcess`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: two `PIN:` lines in `swap_peer.go`
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount`
+- test: `TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount` · pkg `shingoedge/engine` · run `-run '^TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount$'` · `shingo-edge/engine/side_cycle_pins_test.go:575` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN (renamed `TestPinConfirmL1_OldestDeliveredAtTheCoreNode`, same file: the receipt goes ahead of the LOAD's ask, so it has no count to say)
+- assertion map: which order is confirmed, through a sibling row and past a delivered full, kept unchanged. The receipt's count: the LOAD's → 0
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `docs/scars.md`, edge-engine-l2-guard-sibling-row
+- verified at: the commit that adds this row
+
+### DEAD — `TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote`
+- test: `TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote` · pkg `shingoedge/engine` · run `-run '^TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote$'` · `shingo-edge/engine/lineside_carrier_doorway_test.go:112` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the early record of a LOAD's part and its undo are deleted: the empty is received before the ask, so nothing of the LOAD is written ahead of Core's answer → `TestLoadBin_TheEmptysReceiptGoesAheadOfTheAsk`, `TestLoadBin_ARefusedLoadRecordsNoIdentity`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestJSUnits`, the station tile's and panel's cases
+- test: `TestJSUnits` (kept) · pkg `shingoedge/www` · run `-run 'TestJSUnits/operator-(tile|modal-waiting|modal-pair-wait|modal-departed|queue-cause|render-drain|render-state-words|release-purpose|board-model|loader-station).test.js'` · `shingo-edge/www/jsunits_test.go:17` @ `4be56102` · tags `none`
+- code: STRENGTHEN: the cases of what the tile and its panel no longer draw are gone from the scripts, each with a successor in the new `operator-tile.test.js` or in its own script
+- assertion map: `waitingLabel`, `blockerPhrase` and `pairWaitingLabel`'s one long label → how many of the two robots are parked on the button, each cause once under it (operator-modal-pair-wait, operator-modal-waiting). `withQueueCause` → the cause under the button (operator-queue-cause). `orderStatusChip`'s words, no raw status → `ordersSaid` (operator-modal-departed). `isReleaseReady`'s glow → the tile is blue exactly when the card has a RELEASE (operator-release-purpose, operator-tile). `appendETAPills`, `unloaderWindowColour`, `windowWords`, the chips and their confirm, the held keeper's paragraph → `tileView`'s one status and the panel's rows (operator-tile, operator-loader-station section 21)
+- mutation: 11 rules of `operator-tile.js` and `operator-modal.js` removed one at a time, each red
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` lines on `pairWaitAction`, `ordersSaid` and `moves`
+- verified at: the commit that adds this row
+
+### FOLD — `TestReorderHoldChip`
+- test: `TestReorderHoldChip` · pkg `shingoedge/domain` · run `-run '^TestReorderHoldChip$'` · `shingo-edge/domain/reorder_hold_words_test.go:14` @ `4be56102` · tags `none`
+- code: FOLD
+- assertion map: renamed with the function: the tile says one word for both keepers ("off", "paused") and nothing where the header says it → `TestKeeperChip`, every hold kept. The reorder point the chip carried, the pack of a produce claim and the parts in brackets → `TestReorderPointNote`. Which cause, who and when → `TestAutoReorderHeld`, `TestKeepStagedHeld`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestStageOperatorEmpty_NilLoader`
+- test: `TestStageOperatorEmpty_NilLoader` · pkg `shingoedge/engine` · run `-run '^TestStageOperatorEmpty_NilLoader$'` · `shingo-edge/engine/loader_retrieve_ask_test.go:169` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: `stageOperatorEmpty` is folded into its one caller, `maybeStageLoaderEmpty`, whose two callers never pass a nil loader (`rePushOwnLoader` returns on one, `SweepPushLoaders` ranges over the loaders); the nil guard went with it
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestStageOperatorEmpty_NoInboundTracePrefix`
+- test: `TestStageOperatorEmpty_NoInboundTracePrefix` · pkg `shingoedge/engine` · run `-run '^TestStageOperatorEmpty_NoInboundTracePrefix$'` · `shingo-edge/engine/loader_retrieve_ask_test.go:179` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: renamed `TestLoaderPush_NoInboundTracePrefix` with the function it calls; the skip still asks nothing and says so under the same prefix, without the payload, which the push never names
 - mutation: none run
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none

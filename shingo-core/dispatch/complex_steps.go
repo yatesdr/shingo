@@ -54,8 +54,9 @@ func stepsAsResolved(steps []protocol.ComplexOrderStep) []resolvedStep {
 	out := make([]resolvedStep, 0, len(steps))
 	for _, s := range steps {
 		out = append(out, resolvedStep{Action: s.Action, Node: s.Node, Empty: s.Empty,
-			PayloadCode: s.PayloadCode, BinID: s.BinID, SpareNode: s.SpareNode, ExclusiveSlot: s.ExclusiveSlot,
-			WaitKind: s.WaitKind, Purpose: s.Purpose})
+			PayloadCode: s.PayloadCode, BinID: s.BinID, SpareNode: s.SpareNode, ElseFrom: s.ElseFrom, IfThere: s.IfThere,
+			ExclusiveSlot: s.ExclusiveSlot,
+			WaitKind:      s.WaitKind, Purpose: s.Purpose})
 	}
 	return out
 }
@@ -418,7 +419,7 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 			continue
 		}
 		anchor := anchorFor(step)
-		if anchor == "" {
+		if anchor == "" || step.BinID != 0 { // a bin it names is looked for nowhere else
 			continue
 		}
 		n, err := d.db.GetNodeByDotName(anchor)
@@ -449,7 +450,7 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 			continue // no cart to lift where the return could land: the group pick's choice stands, and the return waits
 		}
 		if MapFinderOutcome(res) == OutcomeWait {
-			if src, _ := d.allocator.dependentSource(order, step); src != "" {
+			if src, _ := d.allocator.elseFrom(order, step); src != "" {
 				continue // a paired position with nothing to take: the reserve waits for its bin or fetches one (missPickup)
 			}
 		}

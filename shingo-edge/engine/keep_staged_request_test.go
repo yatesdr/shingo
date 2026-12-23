@@ -279,6 +279,13 @@ func forgetBins(eng *Engine) {
 	eng.feeds.mu.Unlock()
 }
 
+// binsNotBack is an Edge restart whose first ack has come and whose bins copy
+// has not.
+func binsNotBack(eng *Engine) {
+	forgetBins(eng)
+	ackHeld(eng)
+}
+
 // coreSilent is a Core that stopped answering: the last ack is older than
 // ActableAckWithin on the feeds' clock.
 func coreSilent(eng *Engine) {

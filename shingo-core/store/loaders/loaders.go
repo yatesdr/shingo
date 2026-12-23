@@ -519,6 +519,25 @@ func GetHomeByPositionNode(db *sql.DB, positionNodeID int64) (*Home, error) {
 	return &h, nil
 }
 
+// WindowRules is what a live loader's window asks of what is loaded there; the
+// zero value is a node that is no loader's window.
+type WindowRules struct {
+	Holds     bool // the loader holds what it loads (hold_loaded)
+	TakesBare bool // TakesBareSQL: a stage 2, whose LOAD sends its cart out as a CLEAR does
+}
+
+// WindowRulesAt is the rules of the loader window at a node, in one read.
+func WindowRulesAt(db *sql.DB, positionNodeID int64) (WindowRules, error) {
+	var w WindowRules
+	err := db.QueryRow(`SELECT l.hold_loaded, `+TakesBareSQL("l")+`
+		FROM bin_loader_homes h JOIN bin_loaders l ON l.id = h.loader_id
+		WHERE h.position_node_id=$1 AND l.archived_at IS NULL`, positionNodeID).Scan(&w.Holds, &w.TakesBare)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return WindowRules{}, fmt.Errorf("read the loader window at node %d: %w", positionNodeID, err)
+	}
+	return w, nil
+}
+
 // GetHomeAndLayoutByPositionNode is GetHomeByPositionNode with its loader's
 // layout, in one statement: the source finder's loader tier decides from the
 // layout whether to rank a pool (dedicated) or fall through (a shared window).

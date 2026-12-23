@@ -1,6 +1,6 @@
 # Bin Loader / Unloader
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 This document covers the bin loader and unloader: the forklift-worked staging points where material enters and
 leaves the AMR system. Loaders bring material in (an operator fills empties); unloaders take it out (an operator
@@ -60,9 +60,14 @@ its claim says so (`NodeClaim.IsLoaderNode`); `Loader.SynthClaim` builds the in-
 | Name | What it is | Who makes it |
 |---|---|---|
 | **L1** | a loader's empty-in: a `retrieve_empty` to a loader window | Core, by the loader decision |
-| **L2** | the loaded full's move out to the loader's `outbound_dest` | the Edge, filed by the operator's LOAD (`loadedSendOut`) |
+| **L2** | the loaded full's move out to the loader's `outbound_dest` | Core, in the LOAD's own transaction (`Dispatcher.SendOutWith`) |
 | **U1** | an unloader's full-in: a `retrieve` of a full to an unloader window | Core, by the loader decision |
-| **U2** | the cleared empty's move out | the Edge, filed by the operator's CLEAR (`createUnloaderEmptyOut`) |
+| **U2** | the cleared empty's move out | Core, in the CLEAR's own transaction (`Dispatcher.SendOutWith`) |
+
+The LOAD's and the CLEAR's ask says where the bin goes (`send_to`, the Edge's `sendsTo`) and the answer names the
+order Core made (`sent_order`). The tap stands when Core cannot make the order. An answer that names none, then or
+from an older Core, leaves the move to the Edge, which files it as an order of its own (`loadedSendOut`,
+`createUnloaderEmptyOut`).
 
 ### A multi-order queue
 
@@ -80,8 +85,9 @@ not hold the others.
 (`Engine.LoadBin`). The Edge refuses a part outside the loader's loadable set (`loadablePayloads`), a load on a
 paired or on-deck position (which holds only an empty carrier), and a load on a window whose bin is not empty; the
 bin it checked is the bin the request names. Core writes the manifest and the count (the operator's, or the
-payload's standard pack when none was declared) and answers; the follow-up (`afterLoad`) confirms the L1, seats
-Core's count on the node, and files the L2.
+payload's standard pack when none was declared), orders the L2 with it and answers; the follow-up (`afterLoad`)
+seats Core's count on the node and shows the L2 as the window's next order. The tap itself is the L1's receipt, sent
+ahead of the ask. The bin leaves whether or not the answer reaches the Edge.
 
 **The load modal needs no request until LOAD.** The station view carries, for each part the board's load modal
 can open on (a loader tile's parts, a stage 2's partial and full parts), the part's load template from the Edge's
@@ -94,8 +100,8 @@ for. A request that carries a manifest (the Production page, whose counts a pers
 modal falls back to `GET /api/payload/{code}/manifest` only for a part the view did not carry.
 
 **Unloader.** A robot delivers a full to a window (a U1, sent with `SkipAutoConfirm` so Core does not confirm it on
-arrival). The operator CLEARs it — the `bin.clear` ask (`Engine.ClearBin`) — and Core clears the manifest; the U2
-takes the empty out. With no outbound destination the clear still commits, and the operator is told the carrier is
+arrival). The operator CLEARs it — the `bin.clear` ask (`Engine.ClearBin`) — and Core clears the manifest and
+orders the U2, which takes the empty out. With no outbound destination the clear still commits, and the operator is told the carrier is
 staying.
 
 A loader node's claim always auto-confirms its deliveries (`NodeClaim.IsLoaderNode` forces it; `Loader.SynthClaim`
@@ -188,7 +194,7 @@ An order a claim sends straight to a loader window (a changeover's retrieve, a c
 
 **What the Edge does.** The Edge says *when* to ask, from triggers only it sees, and decides nothing about a loader's windows. It sends `loader.retrieve` (`protocol/ask.go`: `LoaderRetrieveRequest`, `LoaderRetrieveResponse`) with an origin, and the orders Core makes reach it as projections. It holds no loader lock and no transaction around them, because it creates none of them. The askers (`shingo-edge/engine/loader_retrieve_ask.go`):
 
-- **Loader side:** `RequestEmptyBin` at a loader window, and the window-free push (`maybeStageLoaderEmpty` → `stageOperatorEmpty`, from `rePushOwnLoader` on a produce CLEAR or an L2's landing, and `SweepPushLoaders` at startup), both through `askLoaderEmpties`, origin `operator`.
+- **Loader side:** `RequestEmptyBin` at a loader window, and the window-free push (`maybeStageLoaderEmpty`, from `rePushOwnLoader` on a produce CLEAR or an L2's landing, and `SweepPushLoaders` at startup), both with `loaderEmptiesAsk`, origin `operator`. The push does not wait for the answer: a landing calls it on the thread that reads Core's messages, the answer's included.
 - **A person's full:** `RequestFullBin` at a consume window, origin `operator`.
 - **The manual retrieve:** `CreateRetrieveForAPI` forwards a retrieve to a node a loader or unloader owns (`loaderOwning`) as a person's ask; when Core makes nothing, the caller gets Core's sentence as a 409 (`LoaderRetrieveRefused`). A destination no loader owns is created directly (`createRetrieveDirect`).
 - **The unloader's U1:** `offerUnloaderFulls` sends one ask per unloader, naming the parts it serves in order, origin `side_cycle`, and does not wait; until Core answers, the unloader's first window on this Edge carries a pending note on the board. Its triggers are a produce release carrying `capture_lineside` (`MaybeCreateUnloaderFullIn`, from the release commit), the auto_push re-pull of the node's own unloader (`rePushOwnUnloader` / `rePushOwnUnloaderIfUncovered`: CLEAR, PUSH EMPTY, the U2's pickup, and the U2's landing as a fallback), and the startup sweep (`SweepPushUnloaders`). An unloader with no inbound source, or with no window on this Edge (`ownWindow`), is not asked for.

@@ -41,7 +41,7 @@ func TestLooseSave_KeepsAClaimedBackRow(t *testing.T) {
 	testutil.MustNoErr(t, err, "a person's curtain and counter at the back")
 	for _, k := range domain.Keepers {
 		_, err = processes.HoldKeeper(db.DB, back.ID, processes.KeeperHoldRow{Keeper: k, Held: domain.HoldPerson,
-			At: time.Now(), By: "SYN", Why: "cancelled order 7"})
+			At: time.Now(), By: "SYN", Why: "Cancelled an order"})
 		testutil.MustNoErr(t, err, "a person's hold at the back")
 	}
 

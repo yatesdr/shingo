@@ -10,6 +10,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/internal/testdb"
 	"shingocore/store"
 )
 
@@ -104,6 +105,64 @@ func TestReleaseEcho(t *testing.T) {
 			r := newReleaseRig(t)
 			rlLeg(t, r.db, "echo-leg", c.status, c.waitIndex, string(mustJSON(t, c.steps)))
 			if got := r.echoOutcome(t, "echo-leg", c.echo); got != c.want {
+				t.Errorf("got  %s\nwant %s", got, c.want)
+			}
+		})
+	}
+}
+
+// TestReleaseEcho_ACopyForAWaitTheRobotLeftReleasesNothing: the station's
+// RELEASE twice for one station wait, the copy under another envelope id and
+// with another count, as an Edge that heard no answer sends it. Core releases
+// the wait once. The copy, whether the robot is still driving to its next wait
+// or parked there, appends nothing, writes no count and is not refused; parked,
+// the station is told the wait the robot stands at.
+func TestReleaseEcho_ACopyForAWaitTheRobotLeftReleasesNothing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		parked bool // the robot has reached its next station wait
+		want   string
+	}{
+		{"driving to its next wait", false, "appends=0 wait_index=1 status=in_transit errors=[] restaged=[] bin=0"},
+		{"parked at its next wait", true, "appends=0 wait_index=1 status=staged errors=[] restaged=[station:1] bin=0"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newReleaseRig(t)
+			const uuid = "copy-leg"
+			line := prNode(t, r.db, "SYN-PRESS")
+			leg := rlLeg(t, r.db, uuid, StatusStaged, 0, string(mustJSON(t, rlChangeoverLeg())))
+			bin := testdb.CreateBinAtNode(t, r.db, "PART-A", line.ID, "SYN-COPY-BIN")
+			testdb.ClaimBinForTest(t, r.db, bin.ID, leg.ID)
+			testutil.MustNoErr(t, r.db.UpdateOrderSourceNode(leg.ID, line.Name), "the line the count is about")
+
+			release := func(envID string, count int, kind protocol.UOPDispositionKind) {
+				env, wait := r.d.syntheticEnvelope("line-1"), 0
+				env.ID = envID
+				r.d.HandleOrderRelease(env, &protocol.OrderRelease{OrderUUID: uuid, StationWait: &wait, RemainingUOP: &count,
+					Disposition: &protocol.UOPDisposition{Kind: kind, Count: count}, CalledBy: "SYN-OPERATOR"})
+			}
+			release("env-first", 0, protocol.DispositionReleaseEmpty)
+			moved := prReload(t, r.db, leg.ID)
+			if n := len(r.backend.ReleaseCalls()); n != 1 || moved.WaitIndex != 1 || moved.Status != StatusInTransit {
+				t.Fatalf("fixture: the first release appended %d segments and left the leg %s at wait index %d, want 1, in_transit at 1",
+					n, moved.Status, moved.WaitIndex)
+			}
+			if c.parked {
+				testutil.MustNoErr(t, r.d.lifecycle.MarkStaged(moved, "fleet", protocol.OrderUpdate{}), "the robot parks at its next wait")
+			}
+			staged := len(stagedReplies(t, r.db, uuid))
+
+			release("env-copy", 20, protocol.DispositionReleasePartial)
+
+			o := prReload(t, r.db, leg.ID)
+			b, err := r.db.GetBin(bin.ID)
+			testutil.MustNoErr(t, err, "the bin")
+			got := fmt.Sprintf("appends=%d wait_index=%d status=%s errors=[%s] restaged=[%s] bin=%d",
+				len(r.backend.ReleaseCalls())-1, o.WaitIndex, o.Status, strings.Join(orderErrorCodes(t, r.db, uuid), ","),
+				strings.Join(stagedReplies(t, r.db, uuid)[staged:], ","), b.UOPRemaining)
+			if got != c.want {
 				t.Errorf("got  %s\nwant %s", got, c.want)
 			}
 		})

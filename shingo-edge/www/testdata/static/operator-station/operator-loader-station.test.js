@@ -265,8 +265,10 @@ function loadModule(name) {
     let src = fs.readFileSync(path.join(SRC_DIR, name), 'utf8');
     src = src.replace(/^import\s[\s\S]*?from\s+['"][^'"]+['"];?[ \t]*$/gm, '');
     // vm has no module loader: a module the station imports on first use is
-    // one loaded here, its exports already this vm's globals.
-    src = src.replace(/\bimport\((['"])\/static\/js\/changeover-start\.js\1\)/g, 'Promise.resolve(globalThis)');
+    // one loaded here, its exports already this vm's globals, until a case
+    // drops the file (startFileLost).
+    src = src.replace(/\bimport\((['"])\/static\/js\/changeover-start\.js\1\)/g,
+        "(globalThis.startFileLost ? Promise.reject(new TypeError('Failed to fetch dynamically imported module')) : Promise.resolve(globalThis))");
     const exported = [];
     src = src.replace(/^export\s+(async\s+function|function|const|let)\s+(\w+)/gm, function (_, kw, n) {
         exported.push(n);
@@ -283,13 +285,13 @@ function loadModule(name) {
     mods[name] = out.fns;
 }
 ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
-    'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js', 'operator-modal.js',
+    'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js', 'operator-tile.js', 'operator-modal.js',
     '../js/changeover-start.js', 'operator-render.js',
 ].forEach(loadModule);
 
 const R = mods['operator-render.js'];
 let viewLoads = 0;
-ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: async () => { viewLoads++; } });
+ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: async () => { viewLoads++; }, cardAction: ctx.cellCardAction });
 ctx.setModalLoadView(async () => { viewLoads++; });
 
 // ── view builders ────────────────────────────────────────────────────────────
@@ -408,6 +410,12 @@ function slotTiles() { return grid.children.filter(n => n.classList.contains('os
 function slotTile(name) {
     return slotTiles().find(t => t.children.some(k => k.classList.contains('os-node-name') && k.textContent === name)) || null;
 }
+// What a tile of the node grid is filled as, and its statuses, an amber one starred.
+function tileFill(name) { return (/os-node-btn--(\w+)/.exec(slotTile(name).className) || ['', ''])[1]; }
+function tileSays(name) {
+    return slotTile(name).descendants().filter(k => k.classList.contains('os-node-say'))
+        .map(k => (k.classList.contains('os-node-say--warn') ? '*' : '') + k.textContent);
+}
 // The board (operator-board.js): its cards, its zones, its top line and bar.
 function pcCards() { return grid.descendants().filter(n => n.classList.contains('os-pc-card') && !n.classList.contains('os-pc-more')); }
 const LEAVES = ['os-pc-spot-name', 'os-pc-state-words', 'os-pc-spot-words', 'os-pc-spot-code', 'os-pc-headline', 'os-pc-also', 'os-pc-word',
@@ -495,7 +503,7 @@ function spyLoadBin() {
     // The board reaches it through setRenderRefs, the node modal through its
     // import (a global here).
     ctx.openLoadBin = spy;
-    ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: spy, loadView: async () => { viewLoads++; } });
+    ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: spy, loadView: async () => { viewLoads++; }, cardAction: ctx.cellCardAction });
 }
 spyLoadBin();
 
@@ -1013,13 +1021,26 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tap(headerButton('CANCEL'));
     await tapOverlay('CANCEL CHANGEOVER');
     eq(toastsAfter(seen), [['error', REFUSED]], 'CANCEL refused: the error toast with its sentence');
+    // Its file lost on the way: nothing was posted and the question is already
+    // down, so the lost-tap notice is up, and a refused request that offered it
+    // is not sent again.
+    render();
+    seen = toastsUp();
+    ctx.startFileLost = true;
+    await tap(headerButton('CANCEL'));
+    await tapOverlay('CANCEL CHANGEOVER').catch(() => {});
+    const LOST = [['warning', 'That tap may not have gone through. Check the tile.']];
+    eq([posts().length, toastsAfter(seen)], [0, LOST], 'CANCEL whose file was lost: nothing posted, the lost-tap notice');
+    eq(await ctx.cancelChangeoverAt('/api/processes/1/changeover/cancel').catch(() => 'threw'), false, 'its exit: not cancelled');
+    ctx.startFileLost = false;
+    toastsUp().filter(n => seen.indexOf(n) < 0).forEach(n => n.remove());
     // No answer: the lost-tap notice, and no second sentence calling it refused.
     render();
     seen = toastsUp();
     scripted = ['reject'];
     await tap(headerButton('CANCEL'));
     await tapOverlay('CANCEL CHANGEOVER');
-    eq([posts().length, toastsAfter(seen)], [1, [['warning', 'That tap may not have gone through. Check the tile.']]],
+    eq([posts().length, toastsAfter(seen)], [1, LOST],
         'CANCEL not answered: sent once, the lost-tap notice alone');
 }
 {
@@ -1035,13 +1056,11 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const parent = order(300, 'reshuffling', { order_type: 'move', source_node: 'SMN_A1', delivery_node: 'SMN_A1', payload_code: 'PART-A' });
     const partialMove = order(302, 'queued', { order_type: 'move', source_node: 'LDR.SMN_B1', delivery_node: 'SMN_A1', payload_code: 'PART-A' });
     const home = loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: EMPTY, orders: [parent, partialMove] });
-    const tileWords = (name) => slotTile(name).children.filter(k => k.classList.contains('os-node-remaining') ||
-        k.classList.contains('os-node-partial')).map(k => k.textContent);
+    const tileWords = (name) => [part(slotTile(name), 'os-node-remaining')].concat(tileSays(name));
     setView([press, home]);
     render();
     eq(slotTiles().length, 2, 'clear on a home beside a press: the node grid');
-    eq(tileWords('SMN_A1'), ['CLEARING', CLEAR_RUNNING_WORDS],
-        'clear on a home beside a press: the tile says the job (changed: AWAITING BIN)');
+    eq(tileWords('SMN_A1'), ['CLEARING'], 'clear on a home beside a press: the tile says it');
     let m = ctx.cardModel(home, 'PART-A');
     eq([m.statusText, m.action, m.loadNow, m.detail], ['CLEARING', '', false, CLEAR_RUNNING_WORDS],
         'clear on a home beside a press: cardModel offers no LOAD and says the job (changed: LOAD)');
@@ -1049,12 +1068,14 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     ctx.openModal(1);
     eq(modalActions().map(a => a.dataset.action).filter(a => a.indexOf('demand-card') === 0), [],
         'clear on a home beside a press: the node modal offers no load on the held empty');
+    eq(document.getElementById('node-modal-content').innerHTML.includes('<div class="os-panel-why">' + CLEAR_RUNNING_WORDS + '</div>'), true,
+        'and says the job (changed: the tile did)');
 
-    // The empty lifted: nothing held, so no job words (the clear's rows still
-    // run, so the tile awaits a bin as before).
+    // The empty lifted: nothing held, so no CLEARING; the clear's partial is
+    // still to come.
     setView([press, Object.assign({}, home, { bin_state: NONE })]);
     render();
-    eq(tileWords('SMN_A1'), ['AWAITING BIN'], 'clear on a home beside a press, empty lifted: AWAITING BIN, as before');
+    eq(tileWords('SMN_A1'), ['NO BIN', 'In queue'], 'clear on a home beside a press, empty lifted: its partial waits in the queue (changed: AWAITING BIN)');
 
     // A delivered empty pull's carrier: no hold, LOAD is back.
     const l1 = order(310, 'delivered', { order_type: 'retrieve_empty', source_node: 'LDR.SUPER', delivery_node: 'SMN_A1', payload_code: 'PART-A' });
@@ -1063,7 +1084,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([m.statusText, m.action], ['DELIVERED', 'load'], 'a delivered pull beside a press: LOAD is back');
     setView([press, delivered]);
     render();
-    eq(tileWords('SMN_A1'), ['AWAITING BIN'], 'a delivered pull beside a press: no job words');
+    eq(tileWords('SMN_A1'), ['EMPTY', 'Tap to load'], 'a delivered pull beside a press: an empty to load (changed: AWAITING BIN)');
     resetDOM();
     ctx.openModal(1);
     eq(modalActions().map(a => a.dataset.action).filter(a => a.indexOf('demand-card') === 0), ['demand-card:PART-A'],
@@ -1097,6 +1118,13 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tapOverlay('YES — I CAN SUPPLY');
     eq(posts(), [{ method: 'DELETE', url: '/api/process-nodes/1/supply-refusal', body: { payload_code: 'PART-B' } }],
         'UNDO deletes supply-refusal with the part');
+
+    // The part's own card says a call Core has not taken in the tile's words.
+    setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE,
+        orders: [order(400, 'submitted', { payload_code: 'PART-A', awaits_core: true })] })]);
+    resetDOM();
+    ctx.openModal(1);
+    eq(/REQUEST SENT|QUEUED/.exec(document.getElementById('node-modal-content').innerHTML), ['REQUEST SENT'], 'a call Core has not taken: the part card');
 
     // Delivered empty: the demand card loads, CONFIRM DELIVERY posts its order.
     setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE,
@@ -1588,9 +1616,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         orders: [order(1702, 'in_transit', { order_type: 'move', source_node: 'ST1_B1', delivery_node: 'ST2_B4' })] });
     setView([press, bare, held, idle, coming]);
     render();
-    const words = (name) => slotTile(name).children.filter(k => k.classList.contains('os-node-remaining')).map(k => k.textContent);
-    eq([slotTile('ST2_B1').className, words('ST2_B3'), words('ST2_B4')], ['os-node-btn os-drain-idle', ['NO BIN'], ['AWAITING FULL']],
-        'stage 2 beside a press: an unloader slot, its words');
+    const words = (name) => [part(slotTile(name), 'os-node-remaining')].concat(tileSays(name));
+    eq([tileFill('ST2_B1'), words('ST2_B1'), words('ST2_B3'), words('ST2_B4')], ['act', ['EMPTY', 'Tap to load'], ['NO BIN'], ['NO BIN', 'Bin on its way']],
+        'stage 2 beside a press: an unloader slot, its words (changed: AWAITING FULL)');
     await tap(slotTile('ST2_B2'));
     eq(overlayButtons(), ['PARTIAL OFF · EMPTY ON', 'COUNT', 'CANCEL'], 'stage 2 slot, a held partial: PARTIAL OFF · EMPTY ON (changed)');
     render();
@@ -1737,8 +1765,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         ['500 from a panic (Recoverer, empty body): a sentence, never an empty toast', { status: 500, raw: '' }, [['error', 'Server error (500)']], true, 0],
         ['fetch rejects: the lost-tap notice, and the board read again', 'reject',
             [['warning', 'That tap may not have gone through. Check the tile.']], true, 1],
-        ['pending (writeAskPending 202)', { status: 202, body: { status: 'pending', pending: true, notice: 'sent — waiting for Core' } },
-            [['info', 'sent — waiting for Core']], false, 1],
+        ['pending (writeAskPending 202)', { status: 202, body: { status: 'pending', pending: true, notice: 'Request sent' } },
+            [['info', 'Request sent']], false, 1],
     ];
     for (const [what, answer, shown, stillOpen, loads] of answers) {
         setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE })]);
@@ -1756,7 +1784,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const seen = toastEls();
     ctx.openModal(1);
     await tapModal(ASK);
-    eq([posts(), toastsSince(seen)], [[], [['info', 'sent — waiting for Core']]],
+    eq([posts(), toastsSince(seen)], [[], [['info', 'Request sent']]],
         'REQUEST EMPTY pending: the same card inside the hold posts nothing and says the notice');
     scripted = [];
 }
@@ -1785,116 +1813,102 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([buttons(), rowsText()], [[], 'Select a payload above'], 'load modal, no parts: no button');
 }
 
-// ── 21. A press tile's chips, its panel and the line's switch ─────────────
+// ── 21. A line's tile, its panel and the line's switch ────────────────────
 {
-    // The node grid's press tiles beside a loader: the chips a tile draws,
-    // what its tap's panel says, the header's switch for the line, and the
-    // partial line; each "changed" below names what the board drew before.
-    // The chip's words are the server's (auto_reorder_chip,
-    // domain.ReorderHoldChip): the board draws them and spells no rule.
-    const pressTile = (id, core, o) => Object.assign({
+    // The node grid's line tiles beside a loader: what holds a line's two
+    // keepers on the tile and in the panel its tap opens, each with its RESTART,
+    // and the header's switch for the line. The words are the server's
+    // (auto_reorder_chip and _note, keep_staged_chip and _note: domain.KeeperChip,
+    // domain.KeeperHeld); the board draws them and spells no rule. Which status a
+    // tile picks is operator-tile.test.js's.
+    const lineTile = (id, core, o) => Object.assign({
         node: { id: id, process_id: 1, core_node_name: core, name: core },
         runtime: { remaining_uop_cached: 10, active_bin_id: 1 }, orders: [],
         active_claim: { id: id, core_node_name: core, role: 'consume', swap_mode: 'single_robot',
             payload_code: 'PART-A', uop_capacity: 20, reorder_point: 6, auto_reorder: true },
     }, o || {});
-    const chips = name => slotTile(name).children.filter(k => k.classList.contains('os-node-alarm'))
-        .map(k => [k.textContent, k.title || '']);
-    const partials = name => slotTile(name).children.filter(k => k.classList.contains('os-node-partial'))
-        .map(k => k.textContent);
     const modalHTML = () => document.getElementById('node-modal-content').innerHTML;
-    const OFF_NOTE = 'Auto-reorder is off: the line counted no part for 1 hour and the robots waiting here were sent back. ' +
-        'It comes back on when the line counts a part after a stop, or on REQUEST.';
-    const LINE_NOTE = 'Auto-reorder is off: the line\'s auto-reorder was switched off by LINE-OPS at 13:24.';
-    const PARTIAL_BIN = { occupied: true, payload_code: 'PART-A', stocked: true, bin_label: 'BIN-A', bin_type_code: 'TOTE-1',
-        uop_capacity: 20 };
-    const HELD_BIN = Object.assign({}, PARTIAL_BIN, { bin_label: 'BIN-H', held_since: '2026-10-29T10:00:00Z',
-        held_for: 'P400', held_uop: 8 });
+    // rows is the panel's lines as drawn: [bold, why, then..., RESTART's url].
+    const rows = () => modalHTML().split('<div class="os-panel-row').slice(1).map(r => {
+        const said = (r.match(/<div class="os-panel-(?:bold|why)">[^<]*/g) || []).map(x => x.replace(/^[^>]*>/, ''));
+        const url = /class="os-panel-restart" data-sends="1" data-action="restart:([^"]*)"/.exec(r);
+        return (/^ os-panel-row--stop/.test(r) ? ['STOP'] : []).concat(said, url ? [url[1]] : []);
+    });
+    const panel = id => { resetDOM(); ctx.openModal(id); return rows(); };
+    const LINE_NOTE = 'Switched off for the line by LINE-OPS at 13:24.';
 
     // The idle rule's hold at one position, the other held only by the line's
-    // switch, the header reading off. The server sends the line's switch no
-    // chip there: the header says it.
-    const idle = pressTile(21, 'WLN_21', { bin_state: PARTIAL_BIN, auto_reorder_chip: 'REORDER AT 6: LINE IDLE',
-        auto_reorder_note: OFF_NOTE });
-    const person = pressTile(22, 'WLN_22', { auto_reorder_note: LINE_NOTE });
-    const home = loaderTile(23, 'SMN_H1', { bin: HELD_BIN });
-    setView([idle, person, home], { auto_reorder_switch: { on: false } });
+    // switch, the header reading off: the server sends the second no word for its
+    // tile, since the header says it. Its panel says it all the same.
+    const idle = lineTile(21, 'WLN_21', { auto_reorder_chip: 'off', auto_reorder_restart: true,
+        auto_reorder_note: 'No parts counted for an hour. Reorder point 6.' });
+    const switched = lineTile(22, 'WLN_22', { auto_reorder_note: LINE_NOTE + ' Reorder point 6.', keep_staged_note: LINE_NOTE });
+    setView([idle, switched, loaderTile(23, 'SMN_H1')], { auto_reorder_switch: { on: false } });
     render();
-    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: OFF', 'REFRESH'],
-        'the line switched off: the header names the line\'s switch (changed: AUTO-REORDER: OFF)');
-    eq(chips('WLN_21'), [['REORDER AT 6: LINE IDLE', '']],
-        'an idle off: the chip is the server\'s, its point and cause, no hover (changed: AUTO-REORDER OFF, the sentence on hover)');
-    eq(chips('WLN_22'), [],
-        'the line switched off under a header that says off: no chip (changed: AUTO-REORDER SWITCHED OFF, the sentence on hover)');
-    eq(partials('WLN_21'), [], 'a partial at its line: no tile line (changed: PARTIAL — 10 of PART-A, finishing)');
-    eq(partials('SMN_H1'), [], 'a held partial at a home: no tile line (changed: PARTIAL — 8 of PART-A, held for P400, since …)');
-    resetDOM();
-    ctx.openModal(21);
-    eq(modalHTML().includes(ctx.esc(OFF_NOTE)), true, 'an idle off: the tap\'s panel says the sentence (changed: it did not)');
-    resetDOM();
-    ctx.openModal(22);
-    eq(modalHTML().includes(ctx.esc(LINE_NOTE)), true, 'the line switched off: the panel says who and when, the chip gone');
+    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: OFF', 'REFRESH'], 'the line switched off: the header names the line\'s switch');
+    eq([tileFill('WLN_21'), tileSays('WLN_21')], ['', ['*Auto-reorder off']], 'an idle off: amber words on a dark tile (changed: a chip over its name)');
+    eq(tileSays('WLN_22'), [], 'the line switched off under a header that says off: nothing on the tile');
+    eq(panel(21), [['Auto-reorder is off', 'No parts counted for an hour. Reorder point 6.', '/api/process-nodes/21/keepers/auto_reorder/restart']],
+        'its panel: what, why, and RESTART beside it (changed: a paragraph, and the restart on the chip)');
+    eq(panel(22), [['Auto-reorder and keep-staged are off', LINE_NOTE + ' Reorder point 6.']],
+        'one switch stopped both: said once, and with no RESTART, which is the header\'s');
     render();
     await tap(headerButton('LINE AUTO-REORDER: OFF'));
-    eq(overlayTexts()[0], 'Turn line auto-reorder on for LDR?',
-        'the switch\'s confirm names the line\'s (changed: Turn auto-reorder on for …)');
+    eq(overlayTexts()[0], 'Turn line auto-reorder on for LDR?', 'the switch\'s confirm names the line\'s');
     await tapOverlay('CANCEL');
 
-    // The switch not on the board: the tile's chip is the board's only word
-    // that the line is switched off, so the server sends it.
-    setView([pressTile(22, 'WLN_22', { auto_reorder_chip: 'REORDER AT 6: SWITCHED OFF', auto_reorder_note: LINE_NOTE })]);
+    // The switch not on the board: the tile is the board's only word that the
+    // line is switched off, so the server sends it one.
+    setView([lineTile(22, 'WLN_22', { auto_reorder_chip: 'off', auto_reorder_note: LINE_NOTE })]);
     render();
-    eq([headerButtons(), chips('WLN_22')], [['CHANGEOVER', 'REFRESH'], [['REORDER AT 6: SWITCHED OFF', '']]],
-        'the line switched off with no switch on the header: the chip says it');
-
-    setView([idle, person], { auto_reorder_switch: { on: true } });
+    eq([headerButtons(), tileSays('WLN_22')], [['CHANGEOVER', 'REFRESH'], ['*Auto-reorder off']],
+        'the line switched off with no switch on the header: the tile says it');
+    setView([idle], { auto_reorder_switch: { on: true } });
     render();
-    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: ON', 'REFRESH'], 'the line on: the header (changed: AUTO-REORDER: ON)');
+    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: ON', 'REFRESH'], 'the line on: the header');
 
-    // Every other chip on a tile: no hover; each reason is in the panel.
-    const REFUSAL = { loader_node: 'SMN_A1', payload_code: 'PART-A', refused_by: 'Loader one', answered: true };
-    const KEEPER = 'Keep-staged cannot keep SLN_1: its spot is blocked.';
-    const WAITS = 'The line is on WLN_24; its parts wait for WLN_24\'s bin lands.';
-    const CONTAINED = 'This payload is quality-contained — its finished-goods deliveries divert to the hold spot until released.';
-    const busy = pressTile(24, 'WLN_24', { supply_refused_for_me: REFUSAL, keep_staged_note: KEEPER,
-        keep_staged_chip: 'SPOT BLOCKED', count_waits: WAITS,
-        containment_flagged: true, send_back: { state: 'disabled', outside: 'OUT-1', outbound: 'DOCK' } });
+    // Both held at one position: the pair on the tile, a line and a RESTART each.
+    setView([lineTile(25, 'WLN_25', { keep_staged_note: 'Stopped by Pat at 13:42.', keep_staged_chip: 'off', keep_staged_restart: true,
+        auto_reorder_note: 'Until 13:52. An order failed. Reorder point 6.', auto_reorder_chip: 'paused', auto_reorder_restart: true })]);
+    render();
+    eq(tileSays('WLN_25'), ['*Auto-reorder paused', '*Keep-staged off'], 'both held: both on the tile');
+    eq(panel(25), [['Auto-reorder is paused', 'Until 13:52. An order failed. Reorder point 6.', '/api/process-nodes/25/keepers/auto_reorder/restart'],
+        ['Keep-staged is off', 'Stopped by Pat at 13:42.', '/api/process-nodes/25/keepers/keep_staged/restart']], 'each with its own RESTART');
+    await tapModal('restart:/api/process-nodes/25/keepers/keep_staged/restart');
+    eq([posts(), overlayButtons()], [[{ method: 'POST', url: '/api/process-nodes/25/keepers/keep_staged/restart', body: {} }], []],
+        'RESTART posts to the keeper\'s restart, with nothing asked first: two taps from the board, as from the chip');
+
+    // A bin only a person can move off the spot: which, where, why, and what to
+    // do after, on the one red line. Its order waits for the spot, which is not
+    // said again under the button.
+    const stuck = 'Bin BIN-9 on SPOT-1 is locked. Move it by hand.';
+    setView([lineTile(26, 'WLN_26', { spot_blocked: { bin: 'BIN-9', spot: 'SPOT-1', why: 'It is locked.' },
+        orders: [order(601, 'queued', { order_type: 'complex', queue_code: 'waiting_for_outside', queue_reason: stuck })] })]);
+    render();
+    eq([tileFill('WLN_26'), tileSays('WLN_26')], ['stop', ['Move bin off spot']], 'a blocked spot: a red tile');
+    eq(panel(26), [['STOP', 'Move bin BIN-9 off SPOT-1', 'It is locked.', 'Then record the move in Core.']],
+        'its panel: which bin, which spot, why, and what to do after');
+    eq(modalHTML().includes('os-action-why'), false, 'and the reason once, not under the button too');
+
+    // Every other reason a line's tile can have, each its own line.
+    const busy = lineTile(24, 'WLN_24', {
+        supply_refused_for_me: { loader_node: 'SMN_A1', payload_code: 'PART-A', refused_by: 'Loader one', answered: true },
+        keep_staged_note: 'Core needs updating.', keep_staged_chip: 'waiting', count_waits: 'The line is on WLN_25 and no bin has landed.',
+        containment_flagged: true, last_release_error: 'Core rejected release: no.',
+        send_back: { state: 'disabled', outside: 'OUT-1', outbound: 'DOCK' } });
     setView([busy]);
     render();
-    eq(chips('WLN_24'), [['NO PART-A', ''], ['SPOT BLOCKED', ''], ['NO BIN: STROKES LOGGED', ''], ['CONTAINED', '']],
-        'every other chip: no hover (changed: each carried its reason as a title)');
-    resetDOM();
-    ctx.openModal(24);
-    eq([KEEPER, WAITS, 'SMN_A1 cannot supply PART-A — Loader one', CONTAINED].map(s => modalHTML().includes(ctx.esc(s))),
-        [true, true, true, true], 'the panel says every chip\'s sentence (changed: count_waits\'s alone)');
+    eq(tileSays('WLN_24'), ['*No parts at loader'], 'many reasons: the most important on the tile (changed: four chips)');
+    eq(panel(24), [['Release', 'Core rejected release: no.'], ['Keep-staged is waiting', 'Core needs updating.'],
+        ['No parts at loader', 'PART-A at SMN_A1, said by Loader one'], ['Parts are logged', 'The line is on WLN_25 and no bin has landed.'],
+        ['Goes to quality hold', 'This part goes to the hold spot until it is released.']], 'and every one in the panel');
     eq([modalHTML().includes(' title='),
         modalHTML().includes('<div class="os-action-why">A swap or another delivery is on its way to this position or its outside</div>')],
-        [false, true], 'a disabled SEND BACK: its reason under it (changed: on hover)');
-    setView([pressTile(24, 'WLN_24', { send_back: { state: 'enabled', outside: 'OUT-1', outbound: 'DOCK' } })]);
-    resetDOM();
-    ctx.openModal(24);
+        [false, true], 'a disabled SEND BACK: its reason under it');
+    setView([lineTile(24, 'WLN_24', { send_back: { state: 'enabled', outside: 'OUT-1', outbound: 'DOCK' } })]);
+    panel(24);
     eq(modalHTML().includes('os-action-why'), false, 'an enabled SEND BACK: no reason line');
-
-    // A held keep-staged keeper a person may restart: its chip says so, and
-    // its tap asks to restart it (keep_staged_restart). A blocked spot's chip
-    // (above) offers nothing.
-    setView([pressTile(25, 'WLN_25', { keep_staged_note: 'Keep-staged was stopped here by Pat.',
-        keep_staged_chip: 'KEEP-STAGED: STOPPED', keep_staged_restart: true })]);
-    render();
-    eq(chips('WLN_25'), [['KEEP-STAGED: STOPPED - TAP TO RESTART', '']], 'a held keeper: the chip offers the restart');
-    await tap(slotTile('WLN_25').children.find(k => k.classList.contains('os-node-alarm')));
-    eq(overlayTexts()[0], 'RESTART KEEP-STAGED ON WLN_25?', 'the chip\'s tap asks to restart the keeper');
-    await tapOverlay('CANCEL');
-
-    // A held auto-reorder a person may restart: the same, from its own chip
-    // (auto_reorder_restart). The line's switch's chip (above) offers nothing.
-    setView([pressTile(26, 'WLN_26', { auto_reorder_note: 'Auto-reorder is off: stopped here by Pat.',
-        auto_reorder_chip: 'REORDER AT 6: STOPPED', auto_reorder_restart: true })]);
-    render();
-    eq(chips('WLN_26'), [['REORDER AT 6: STOPPED - TAP TO RESTART', '']], 'a held auto-reorder: the chip offers the restart');
-    await tap(slotTile('WLN_26').children.find(k => k.classList.contains('os-node-alarm')));
-    eq(overlayTexts()[0], 'RESTART AUTO-REORDER ON WLN_26?', 'the chip\'s tap asks to restart auto-reorder');
-    await tapOverlay('CANCEL');
+    eq(modalHTML().includes('[REP]'), false, 'no [REP] on the panel');
 }
 
 // ── 22. The node grid's rows hold every tile (the HOP 4X2 fifth tile) ─────

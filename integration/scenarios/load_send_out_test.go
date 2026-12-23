@@ -1,0 +1,831 @@
+//go:build docker
+
+package scenarios
+
+// The trip a LOAD or a CLEAR owes its bin: a loader's window sends the bin it
+// filled to the loader's outbound, an unloader's sends the one it emptied. Both
+// sides real: the taps go through the Edge's own doors, Core answers them as
+// asks, and the fleet simulator carries what Core sends. By hand: when the
+// station hears Core's answer, which is the wire between them.
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"shingo/integration/harness"
+	"shingo/protocol"
+
+	"shingocore/service"
+	corebins "shingocore/store/bins"
+	corenodes "shingocore/store/nodes"
+	coreorders "shingocore/store/orders"
+
+	"shingoedge/domain"
+	edgeengine "shingoedge/engine"
+	edgemessaging "shingoedge/messaging"
+	edgeorders "shingoedge/store/orders"
+	"shingoedge/store/processes"
+)
+
+const lsoWindow = "LSO-W1"
+
+// lsoDoor is one of the two taps that leave a bin with nowhere to be but on its
+// way out: what brings the bin to the window, and the tap.
+type lsoDoor struct {
+	name string
+	role protocol.ClaimRole
+	in   string // the loader's inbound source
+	out  string // its outbound
+	left int    // what the bin holds once the tap is applied
+	// bring asks for the bin the tap is made on, as the operator does.
+	bring func(e *edgeengine.Engine, window int64) (*edgeorders.Order, error)
+	tap   func(e *edgeengine.Engine, window int64) error
+}
+
+var (
+	lsoLoad = lsoDoor{name: "LOAD", role: protocol.ClaimRoleProduce, in: ksrDest, out: ksrMktA, left: 40,
+		bring: func(e *edgeengine.Engine, window int64) (*edgeorders.Order, error) {
+			return e.RequestEmptyBin(window, ksrPartA)
+		},
+		tap: func(e *edgeengine.Engine, window int64) error {
+			pack := int64(40)
+			return e.LoadBin(window, ksrPartA, &pack, nil)
+		}}
+	lsoClear = lsoDoor{name: "CLEAR", role: protocol.ClaimRoleConsume, in: ksrMktA, out: ksrDest, left: 0,
+		bring: func(e *edgeengine.Engine, window int64) (*edgeorders.Order, error) {
+			return e.RequestFullBin(window, ksrPartA)
+		},
+		tap: func(e *edgeengine.Engine, window int64) error { return e.ClearBin(window, "", false, nil) }}
+)
+
+// lsoRig is a one-window loader or unloader beside a consume line that asks for
+// nothing, with the bin its door works standing on the window.
+type lsoRig struct {
+	*ksrCell
+	door     lsoDoor
+	window   int64 // the window's process node on the Edge
+	windowID int64 // and its node on Core
+	brought  *edgeorders.Order
+	bin      *corebins.Bin
+}
+
+// newLsoRig makes the loader with edit's settings over the door's, and brings
+// the bin to its window. The order that brought it is delivered and not yet
+// received.
+func newLsoRig(t *testing.T, door lsoDoor, edit func(*service.LoaderCreate)) *lsoRig {
+	t.Helper()
+	r := &lsoRig{door: door, ksrCell: newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume,
+		mode: protocol.SwapModeSequential, plain: true, bareSpot: true, nodeList: true, mirror: true})}
+	coreDB := r.core.eng.DB()
+
+	w := &corenodes.Node{Name: lsoWindow, Enabled: true}
+	mustNil(t, coreDB.CreateNode(w), "the window")
+	r.windowID = w.ID
+	slot, err := coreDB.GetNodeByName(ksrDest + "-1")
+	mustNil(t, err, "an empties slot")
+	mustNil(t, coreDB.CreateBin(&corebins.Bin{BinTypeID: r.typeA.ID, Label: "LSO-EMPTY", NodeID: &slot.ID,
+		Status: "available"}), "an empty")
+
+	in := service.LoaderCreate{Name: "LSO-LOADER", Role: string(door.role), InboundSource: door.in, OutboundDest: door.out,
+		Replenishment: protocol.LoaderReplenishmentOperator}
+	if edit != nil {
+		edit(&in)
+	}
+	loaders := r.core.eng.LoaderService()
+	id, err := loaders.CreateLoader(in)
+	mustNil(t, err, "the loader")
+	mustNil(t, loaders.SetPayload(id, ksrPartA, 0), "its part")
+	mustNil(t, loaders.SetHome(id, w.ID, "", "home", 0), "its window")
+	r.askNodeList()
+	r.settle()
+
+	proc, err := r.edge.DB.CreateProcess("LSO-OPS", "the loader's screen", "", "", false)
+	mustNil(t, err, "the loader's process")
+	board, err := r.edge.Engine.StationService().CreateLoaderBoard(fmt.Sprintf("loader:%d", id), proc)
+	mustNil(t, err, "the loader's screen")
+	windows, err := r.edge.DB.ListProcessNodesByStation(board)
+	mustNil(t, err, "the screen's windows")
+	if len(windows) != 1 || windows[0].CoreNodeName != lsoWindow {
+		t.Fatalf("fixture: the loader's screen has windows %+v, want %s alone", windows, lsoWindow)
+	}
+	r.window = windows[0].ID
+	r.bus.PushBins()
+	r.settle()
+
+	mustNil(t, r.bus.Asking(func() error {
+		r.brought, err = door.bring(r.edge.Engine, r.window)
+		return err
+	}), "ask for the bin")
+	r.driveUntil("the bin on the window", func() bool {
+		r.fleetStep()
+		on := r.binsAt(lsoWindow)
+		if len(on) == 1 {
+			r.bin = on[0]
+		}
+		return len(on) == 1
+	})
+	r.settle()
+	if o := r.broughtRow(); o.Status != protocol.StatusDelivered {
+		t.Fatalf("fixture: the order that brought the bin is %s at Core, want delivered", o.Status)
+	}
+	return r
+}
+
+func (r *lsoRig) broughtRow() *coreorders.Order {
+	r.t.Helper()
+	o, err := r.core.eng.DB().GetOrderByUUID(r.brought.UUID)
+	mustNil(r.t, err, "the order that brought the bin")
+	return o
+}
+
+// coreReceives has Core's sweep confirm the delivered order that brought the
+// bin, as it does when nobody at the window has.
+func (r *lsoRig) coreReceives() {
+	r.t.Helper()
+	time.Sleep(2 * time.Millisecond) // past the sweep's cutoff
+	_, err := r.core.eng.Reconciliation().AutoConfirmStuckDeliveredOrders(time.Millisecond)
+	mustNil(r.t, err, "Core's sweep")
+	r.settle()
+	if o := r.broughtRow(); o.Status != protocol.StatusConfirmed {
+		r.t.Fatalf("fixture: the order that brought the bin is %s after Core's sweep, want confirmed", o.Status)
+	}
+}
+
+// tapUnanswered taps, carries the ask to Core and keeps Core's answer in Core's
+// outbox until the station has given up waiting for it.
+func (r *lsoRig) tapUnanswered() {
+	r.t.Helper()
+	r.giveUpOnce("held back", func() bool {
+		r.bus.PumpEdgeOutbox()
+		return r.answersHeld() == 1
+	})
+	r.applied()
+}
+
+// giveUpOnce taps, calls answered until it says Core has answered, and then
+// ends the station's wait, which must not have heard it.
+func (r *lsoRig) giveUpOnce(how string, answered func() bool) {
+	r.t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		done <- harness.Tap(func() error { return r.door.tap(r.edge.Engine, r.window) })
+	}()
+	for start := time.Now(); !answered(); time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > 30*time.Second {
+			r.t.Fatalf("fixture: Core has not answered the %s", r.door.name)
+		}
+	}
+	// Core may answer before the tap has begun to wait: end the wait until the
+	// tap returns.
+	for {
+		r.taps.runOut()
+		select {
+		case err := <-done:
+			if !errors.Is(err, edgeengine.ErrAskPending) {
+				r.t.Fatalf("fixture: the %s with its answer %s returned %v, want %v", r.door.name, how, err, edgeengine.ErrAskPending)
+			}
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// answersHeld counts the answers Core has given that the station has not heard.
+func (r *lsoRig) answersHeld() int {
+	r.t.Helper()
+	var n int
+	mustNil(r.t, r.core.eng.DB().QueryRow(`SELECT count(*) FROM outbox WHERE sent_at IS NULL AND msg_type = $1`,
+		"data.reply."+protocol.SubjectEdgeAnswer).Scan(&n), "the answers in Core's outbox")
+	return n
+}
+
+// applied holds that Core has done what the tap asked: the bin on the window
+// holds what the door leaves in it.
+func (r *lsoRig) applied() {
+	r.t.Helper()
+	part := ""
+	if r.door.left > 0 {
+		part = ksrPartA
+	}
+	b, err := r.core.eng.DB().GetBin(r.bin.ID)
+	mustNil(r.t, err, "the bin")
+	if b.PayloadCode != part || b.UOPRemaining != r.door.left {
+		r.t.Fatalf("fixture: after the %s Core holds %s with %d of %q, want %d of %q", r.door.name, b.Label,
+			b.UOPRemaining, b.PayloadCode, r.door.left, part)
+	}
+}
+
+// trips is every order Core holds that leaves the window, oldest first.
+func (r *lsoRig) trips() []*coreorders.Order {
+	r.t.Helper()
+	db := r.core.eng.DB()
+	rows, err := db.Query(`SELECT id FROM orders WHERE source_node = $1 ORDER BY id`, lsoWindow)
+	mustNil(r.t, err, "the orders leaving the window")
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		mustNil(r.t, rows.Scan(&id), "scan")
+		ids = append(ids, id)
+	}
+	mustNil(r.t, rows.Err(), "the orders leaving the window")
+	var out []*coreorders.Order
+	for _, id := range ids {
+		o, err := db.GetOrder(id)
+		mustNil(r.t, err, "order")
+		out = append(out, o)
+	}
+	return out
+}
+
+// stands is the world as a failure prints it: the bin, the trips, and the order
+// that brought it.
+func (r *lsoRig) stands() string {
+	r.t.Helper()
+	b, err := r.core.eng.DB().GetBin(r.bin.ID)
+	mustNil(r.t, err, "the bin")
+	var trips []string
+	for _, o := range r.trips() {
+		trips = append(trips, fmt.Sprintf("%d %s to %s", o.ID, o.Status, o.DeliveryNode))
+	}
+	brought := "none"
+	if r.brought != nil {
+		brought = string(r.broughtRow().Status)
+	}
+	return fmt.Sprintf("bin %s at %s holds %d of %q; orders leaving %s: %v; the order that brought the bin: %s", b.Label,
+		r.binAt(b.Label), b.UOPRemaining, b.PayloadCode, lsoWindow, trips, brought)
+}
+
+// wantTrip fails unless one order took the bin from the window to the loader's
+// outbound, the station holds that order as the window's, and the receipt of
+// the order that brought the bin, however late, moves nothing. A loader's
+// window is then free for its next empty, which the station asks for when the
+// trip lands.
+func (r *lsoRig) wantTrip(when string) {
+	r.t.Helper()
+	out := func() bool { return len(r.trips()) == 1 && strings.HasPrefix(r.binAt(r.bin.Label), r.door.out+"-") }
+	if !out() {
+		r.t.Fatalf("%s: want one order to take the bin to %s; %s", when, r.door.out, r.stands())
+	}
+	row, err := r.edge.DB.GetOrderByUUID(r.trips()[0].EdgeUUID)
+	mustNil(r.t, err, "the station's row of the trip")
+	if row.ProcessNodeID == nil || *row.ProcessNodeID != r.window {
+		r.t.Errorf("%s: the station's row of the trip names process node %v, want the window's (%d)", when,
+			row.ProcessNodeID, r.window)
+	}
+	if r.door.role == protocol.ClaimRoleProduce {
+		r.driveUntil("the window's next empty asked for", func() bool { return r.nextEmpties() == 1 })
+	}
+	r.coreReceives()
+	if !out() {
+		r.t.Errorf("%s: want the bin left at %s by the receipt of the order that brought it; %s", when, r.door.out,
+			r.stands())
+	}
+}
+
+// nextEmpties counts the empties coming to the window beside the order that
+// brought the bin.
+func (r *lsoRig) nextEmpties() int {
+	r.t.Helper()
+	var n int
+	mustNil(r.t, r.core.eng.DB().QueryRow(`SELECT count(*) FROM orders WHERE delivery_node = $1 AND edge_uuid <> $2
+		AND status NOT IN ('confirmed', 'cancelled', 'failed', 'skipped')`, lsoWindow, r.brought.UUID).Scan(&n),
+		"the empties coming to the window")
+	return n
+}
+
+// wantStay fails unless the bin is on the window and nothing leaves it.
+func (r *lsoRig) wantStay(when string) {
+	r.t.Helper()
+	if n := len(r.trips()); n != 0 || r.binAt(r.bin.Label) != lsoWindow {
+		r.t.Errorf("%s: want the bin to stay and no order; %s", when, r.stands())
+	}
+}
+
+// lsoAnswers are the ways the station can hear Core's answer to its tap.
+var lsoAnswers = []struct {
+	name string
+	hear func(r *lsoRig)
+}{
+	{"answered in the tap's wait", func(r *lsoRig) {
+		mustNil(r.t, r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) }), "the tap")
+		r.applied()
+	}},
+	{"answered late", func(r *lsoRig) {
+		r.tapUnanswered()
+		r.settle()
+	}},
+	{"restarted before the answer", func(r *lsoRig) {
+		r.tapUnanswered()
+		r.restartEdge(func() {})
+		if n := r.answersHeld(); n != 0 {
+			r.t.Fatalf("fixture: %d answers still wait in Core's outbox after the restart, want none", n)
+		}
+	}},
+}
+
+// TestScenario_LoaderWindow_TheBinLeavesHoweverTheAnswerComes: the operator
+// taps LOAD at a loader's window, or CLEAR at an unloader's, and Core applies
+// it. The bin goes to the loader's outbound with nobody pressing again: when
+// Core's answer comes inside the tap's wait, when it comes after it, and when
+// the station restarts in between, so the answer finds nobody who asked. A LOAD
+// is run with the empty's order received by Core's sweep before the tap, and
+// with it delivered and not received. A CLEAR is itself the full's receipt.
+//
+// Scar: in a simulation a station was restarted between a LOAD's tap and its
+// answer. The full bin stood on the window for good, which also kept the next
+// empty out, and the line its part fed ran dry with six orders waiting.
+// cost: 9 leaves, each its own Core, Edge and databases, some with a station restart: when Core's answer
+// comes, against the tap that asked, is the case.
+func TestScenario_LoaderWindow_TheBinLeavesHoweverTheAnswerComes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		door     lsoDoor
+		brought  string
+		received bool
+	}{
+		{lsoLoad, "the empty's order received", true},
+		{lsoLoad, "the empty's order delivered", false},
+		{lsoClear, "the full's order delivered", false},
+	} {
+		for _, answer := range lsoAnswers {
+			t.Run(fmt.Sprintf("%s/%s/%s", tc.door.name, tc.brought, answer.name), func(t *testing.T) {
+				t.Parallel()
+				r := newLsoRig(t, tc.door, nil)
+				if tc.received {
+					r.coreReceives()
+				}
+				answer.hear(r)
+				r.quiet()
+				r.wantTrip(answer.name)
+			})
+		}
+	}
+}
+
+// TestScenario_LoaderWindow_OneTripForOneLoad: a bin loaded once leaves once. A
+// second LOAD on it makes no second order, whether the station heard the first
+// one's answer or restarted before it; and when a person cancels the trip, the
+// bin stands on the window and nothing makes the trip again but the person,
+// with another LOAD.
+// cost: 4 leaves, each its own Core, Edge and databases: either side could make a second trip, so that one is
+// made takes both.
+func TestScenario_LoaderWindow_OneTripForOneLoad(t *testing.T) {
+	t.Parallel()
+	for _, answer := range lsoAnswers {
+		t.Run("a second LOAD/"+answer.name, func(t *testing.T) {
+			t.Parallel()
+			r := newLsoRig(t, lsoLoad, nil)
+			r.coreReceives()
+			answer.hear(r)
+			err := r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) })
+			t.Logf("the second LOAD: %v", err)
+			r.quiet()
+			r.wantTrip("a second LOAD")
+		})
+	}
+	t.Run("a cancelled trip", func(t *testing.T) {
+		t.Parallel()
+		r := newLsoRig(t, lsoLoad, nil)
+		r.coreReceives()
+		mustNil(t, r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) }), "the LOAD")
+		r.settle()
+		trips := r.trips()
+		if len(trips) != 1 {
+			t.Fatalf("fixture: want one trip after the LOAD; %s", r.stands())
+		}
+		row, err := r.edge.DB.GetOrderByUUID(trips[0].EdgeUUID)
+		mustNil(t, err, "the station's row of the trip")
+		mustNil(t, r.edge.Engine.OrderManager().CancelOrder(row.ID), "a person cancels the trip")
+		r.quiet()
+		r.sweep()
+		r.quiet()
+		if trips = r.trips(); len(trips) != 1 || trips[0].Status != protocol.StatusCancelled ||
+			r.binAt(r.bin.Label) != lsoWindow {
+			t.Fatalf("want the one trip cancelled and the bin on the window; %s", r.stands())
+		}
+		mustNil(t, r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) }), "a second LOAD")
+		r.quiet()
+		if trips = r.trips(); len(trips) != 2 || !strings.HasPrefix(r.binAt(r.bin.Label), ksrMktA+"-") {
+			t.Errorf("want the second LOAD to send the bin again; %s", r.stands())
+		}
+	})
+}
+
+// TestScenario_LoaderWindow_AHeldBinLeavesAtThePush: at a loader that holds what
+// it loads, the loaded bin's trip waits behind the hold, and the operator's PUSH
+// sends it, whether the station heard the LOAD's answer or restarted before it.
+// cost: 3 leaves, each its own Core, Edge and databases, one with a station restart: the PUSH is the station's
+// and the trip that waits for it Core's.
+func TestScenario_LoaderWindow_AHeldBinLeavesAtThePush(t *testing.T) {
+	t.Parallel()
+	for _, answer := range lsoAnswers {
+		t.Run(answer.name, func(t *testing.T) {
+			t.Parallel()
+			r := newLsoRig(t, lsoLoad, nil)
+			r.holdLoaded()
+			answer.hear(r)
+			r.quiet()
+			r.push()
+			r.wantTrip("after the PUSH")
+		})
+	}
+}
+
+// TestScenario_LoaderWindow_NoTripWhereNothingIsOwed: a loader with no outbound
+// sends nothing out, and one pulled directly keeps its bin for the line to take,
+// whether the station heard the answer or restarted before it.
+// cost: 9 leaves, each its own Core, Edge and databases: either side could make the trip, so that none is made
+// takes both.
+func TestScenario_LoaderWindow_NoTripWhereNothingIsOwed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		door lsoDoor
+		edit func(*service.LoaderCreate)
+	}{
+		{"LOAD, no outbound", lsoLoad, func(in *service.LoaderCreate) { in.OutboundDest = "" }},
+		{"LOAD, pulled directly", lsoLoad, func(in *service.LoaderCreate) { in.PulledDirectly = true }},
+		{"CLEAR, pulled directly", lsoClear, func(in *service.LoaderCreate) { in.PulledDirectly = true }},
+	} {
+		for _, answer := range lsoAnswers {
+			t.Run(tc.name+"/"+answer.name, func(t *testing.T) {
+				t.Parallel()
+				r := newLsoRig(t, tc.door, tc.edit)
+				answer.hear(r)
+				r.quiet()
+				r.wantStay(tc.name)
+			})
+		}
+	}
+}
+
+// holdLoaded has the loader hold what it loads until the operator's PUSH.
+func (r *lsoRig) holdLoaded() {
+	r.t.Helper()
+	loaders := r.core.eng.LoaderService()
+	all, err := loaders.List()
+	mustNil(r.t, err, "the loader")
+	if len(all) != 1 {
+		r.t.Fatalf("fixture: %d loaders, want one", len(all))
+	}
+	mustNil(r.t, loaders.Update(service.LoaderUpdate{ID: all[0].ID, Name: all[0].Name, OutboundDest: all[0].OutboundDest,
+		InboundSource: all[0].InboundSource, HoldLoaded: true}), "the hold")
+	r.settle()
+}
+
+// push is the operator's PUSH of the held bin, which must be on the window.
+func (r *lsoRig) push() {
+	r.t.Helper()
+	if at := r.binAt(r.bin.Label); at != lsoWindow {
+		r.t.Fatalf("the held bin left before the PUSH: it is at %s; %s", at, r.stands())
+	}
+	mustNil(r.t, r.bus.Asking(func() error { return r.edge.Engine.PushBin(r.bin.ID) }), "PUSH")
+	r.quiet()
+}
+
+// load is the operator's LOAD of n, and what follows with nobody touching
+// anything.
+func (r *lsoRig) load(n int64) {
+	r.t.Helper()
+	mustNil(r.t, r.bus.Asking(func() error { return r.edge.Engine.LoadBin(r.window, ksrPartA, &n, nil) }),
+		fmt.Sprintf("the LOAD of %d", n))
+	r.quiet()
+}
+
+// partialHome has the line that makes the loader's part keep its unfinished
+// bins in a home of their own.
+func (r *lsoRig) partialHome() {
+	r.t.Helper()
+	db := r.core.eng.DB()
+	ngrp, err := db.GetNodeTypeByCode("NGRP")
+	mustNil(r.t, err, "NGRP type")
+	home := &corenodes.Node{Name: ksrHome, IsSynthetic: true, NodeTypeID: &ngrp.ID, Enabled: true}
+	mustNil(r.t, db.CreateNode(home), "the partial home")
+	mustNil(r.t, db.CreateNode(&corenodes.Node{Name: ksrHome + "-1", ParentID: &home.ID, Enabled: true}), "its slot")
+	_, err = r.edge.Engine.StyleService().UpsertClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+		StyleID: r.styleA, CoreNodeName: lsoWindow, Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSequential,
+		PayloadCode: ksrPartA, UOPCapacity: 40, ReorderPoint: 10, InboundSource: ksrDest, InboundStaging: ksrSpot,
+		OutboundStaging: ksrOutStg, OutboundDestination: ksrMktA, PartialDestination: ksrHome,
+		KeepStagedNode: domain.Ptr(""), AutoReorder: domain.Ptr(true)})
+	mustNil(r.t, err, "the line that makes the part")
+	mustNil(r.t, edgemessaging.NewPlantClaimsPublisher(r.edge.DB, "edge.test", 0).PublishChanged(r.processID), "its claims")
+	r.settle()
+	r.bus.PushBins()
+	r.settle()
+}
+
+// fillMarket stands a bin in every free slot of the loader's outbound and
+// returns the last one's.
+func (r *lsoRig) fillMarket() (last *corebins.Bin) {
+	r.t.Helper()
+	for i := 1; i <= 8; i++ {
+		if slot := fmt.Sprintf("%s-%d", ksrMktA, i); len(r.binsAt(slot)) == 0 {
+			last = r.standAt(slot)
+		}
+	}
+	return last
+}
+
+// standAt stands an empty of the part's carrier on a node.
+func (r *lsoRig) standAt(node string) *corebins.Bin {
+	r.t.Helper()
+	db := r.core.eng.DB()
+	n, err := db.GetNodeByName(node)
+	mustNil(r.t, err, node)
+	b := &corebins.Bin{BinTypeID: r.typeA.ID, Label: "LSO-AT-" + node, NodeID: &n.ID, Status: "available"}
+	mustNil(r.t, db.CreateBin(b), "a bin at "+node)
+	return b
+}
+
+// wantOne fails unless one order took the bin, holding count, to a place whose
+// name starts with to.
+func (r *lsoRig) wantOne(to string, count int) {
+	r.t.Helper()
+	b, err := r.core.eng.DB().GetBin(r.bin.ID)
+	mustNil(r.t, err, "the bin")
+	if len(r.trips()) != 1 || !strings.HasPrefix(r.binAt(b.Label), to) || b.UOPRemaining != count {
+		r.t.Errorf("want one order to take the bin with %d to %s; %s", count, to, r.stands())
+	}
+}
+
+// lsoSendTo is the name a LOAD's or a CLEAR's ask says its bin's outbound by.
+var lsoSendTo = regexp.MustCompile(`,"send_to":"[^"]*"`)
+
+// lsoWires are who makes the trip. Core does when both sides know the ask's
+// send_to. Where one is older the station does, as every station once did: an
+// older station sends none, and an older Core reads none, so taking it off the
+// wire is either.
+var lsoWires = []struct {
+	name   string
+	byCore bool
+}{{"Core makes the trip", true}, {"one side is older, the station makes it", false}}
+
+func (r *lsoRig) wire(byCore bool) {
+	if !byCore {
+		r.bus.RewriteEdgeToCore(func(raw []byte) []byte { return lsoSendTo.ReplaceAll(raw, nil) })
+	}
+}
+
+// eachWire runs f on a rig of door's under each wire.
+func eachWire(t *testing.T, door lsoDoor, f func(r *lsoRig)) {
+	t.Helper()
+	for _, wire := range lsoWires {
+		t.Run(door.name+"/"+wire.name, func(t *testing.T) {
+			t.Parallel()
+			r := newLsoRig(t, door, nil)
+			r.wire(wire.byCore)
+			f(r)
+			for _, o := range r.trips() {
+				if byCore := strings.HasPrefix(o.EdgeUUID, "core-out-"); byCore != wire.byCore {
+					t.Errorf("order %d (%s) was made by Core %v, want %v", o.ID, o.EdgeUUID, byCore, wire.byCore)
+				}
+			}
+		})
+	}
+}
+
+// TestScenario_LoaderWindow_EitherSideOlder: a station and a Core of different
+// ages send the bin on, once, as two of an age do.
+// cost: 4 leaves, each its own Core, Edge and databases: what an older side leaves off the ask or its answer
+// shows only with the other side there.
+func TestScenario_LoaderWindow_EitherSideOlder(t *testing.T) {
+	t.Parallel()
+	for _, door := range []lsoDoor{lsoLoad, lsoClear} {
+		eachWire(t, door, func(r *lsoRig) {
+			lsoAnswers[0].hear(r)
+			r.quiet()
+			r.wantTrip("the tap")
+		})
+	}
+}
+
+// TestScenario_LoaderWindow_AShortLoadGoesWhereItsLineKeepsPartials: a bin loaded
+// with less than a full one goes to the partial home of the line that makes its
+// part, and to the loader's outbound where the line has none. Behind the
+// window's hold it goes to the outbound at the PUSH, home or not. The same
+// whoever makes the trip.
+// cost: 6 leaves, each its own Core, Edge and databases: the station says where a partial goes and Core sends
+// it there, or the station files the trip itself.
+func TestScenario_LoaderWindow_AShortLoadGoesWhereItsLineKeepsPartials(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		home, held bool
+		to         string
+	}{
+		{"a partial home", true, false, ksrHome + "-1"},
+		{"no partial home", false, false, ksrMktA + "-"},
+		{"a partial home, behind the hold", true, true, ksrMktA + "-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			eachWire(t, lsoLoad, func(r *lsoRig) {
+				if tc.home {
+					r.partialHome()
+				}
+				if tc.held {
+					r.holdLoaded()
+				}
+				r.load(10)
+				if tc.held {
+					r.push()
+				}
+				r.wantOne(tc.to, 10)
+			})
+		})
+	}
+}
+
+// TestScenario_LoaderWindow_ASecondLoadBeforeTheRobot: until a robot is on its
+// way for a loaded bin the operator may load it again, and the one trip takes
+// it with the second count: behind the window's hold, and while the outbound is
+// full. A trip that held its bin would refuse the second LOAD.
+// cost: 4 leaves, each its own Core, Edge and databases: the second LOAD is asked by the station and must meet
+// the trip Core made for the first.
+func TestScenario_LoaderWindow_ASecondLoadBeforeTheRobot(t *testing.T) {
+	t.Parallel()
+	t.Run("behind the hold", func(t *testing.T) {
+		t.Parallel()
+		eachWire(t, lsoLoad, func(r *lsoRig) {
+			r.partialHome()
+			r.holdLoaded()
+			r.load(10)
+			r.load(40)
+			r.push()
+			r.wantOne(ksrMktA+"-", 40)
+		})
+	})
+	t.Run("the outbound full", func(t *testing.T) {
+		t.Parallel()
+		eachWire(t, lsoLoad, func(r *lsoRig) {
+			last := r.fillMarket()
+			r.load(10)
+			r.load(40)
+			elsewhere, err := r.core.eng.DB().GetNodeByName(ksrDest + "-6")
+			mustNil(r.t, err, "a slot elsewhere")
+			r.moveByHand(last, elsewhere.ID, "a bin off the outbound")
+			r.quiet()
+			r.wantOne(ksrMktA+"-", 40)
+		})
+	})
+}
+
+// TestScenario_LoaderWindow_ADropTakenWhileTheBinWaits: the trip waits behind
+// the window's hold with the slot it chose, and another bin takes that slot. At
+// the PUSH the bin goes to another slot of the outbound, whoever made the trip.
+// cost: 2 leaves, each its own Core, Edge and databases: the hold and the PUSH are the station's, the trip and
+// its slot Core's.
+func TestScenario_LoaderWindow_ADropTakenWhileTheBinWaits(t *testing.T) {
+	t.Parallel()
+	eachWire(t, lsoLoad, func(r *lsoRig) {
+		r.holdLoaded()
+		r.load(40)
+		trips := r.trips()
+		if len(trips) != 1 || !strings.HasPrefix(trips[0].DeliveryNode, ksrMktA+"-") {
+			r.t.Fatalf("fixture: want one trip waiting with a slot of %s; %s", ksrMktA, r.stands())
+		}
+		taken := trips[0].DeliveryNode
+		r.standAt(taken)
+		r.push()
+		r.wantOne(ksrMktA+"-", 40)
+		if at := r.binAt(r.bin.Label); at == taken {
+			r.t.Errorf("the bin went to %s, where another bin stands", at)
+		}
+	})
+}
+
+// TestScenario_LoaderWindow_TheAnswerIsLost: Core's answer never reaches the
+// station, and the station's ask reaches Core a second time. Core sends its
+// first answer again, which names the trip it made, and makes no second one.
+func TestScenario_LoaderWindow_TheAnswerIsLost(t *testing.T) {
+	t.Parallel()
+	for kind, door := range map[string]lsoDoor{protocol.AskBinLoad: lsoLoad, protocol.AskBinClear: lsoClear} {
+		t.Run(door.name, func(t *testing.T) {
+			t.Parallel()
+			r := newLsoRig(t, door, nil)
+			var ask []byte
+			var answers []string
+			r.bus.RewriteEdgeToCore(func(raw []byte) []byte {
+				if lsoSendTo.Match(raw) {
+					ask = raw
+				}
+				return raw
+			})
+			lost := true
+			r.bus.RewriteCoreToEdge(func(raw []byte) []byte {
+				if !strings.Contains(string(raw), `"subject":"`+protocol.SubjectEdgeAnswer+`","data":{"kind":"`+kind+`"`) {
+					return raw
+				}
+				answers = append(answers, string(raw))
+				if lost {
+					return []byte("lost") // a header the Edge's reader cannot read: dropped
+				}
+				return raw
+			})
+			r.giveUpOnce("lost", func() bool {
+				r.bus.PumpAll()
+				return len(answers) == 1
+			})
+			lost = false
+			r.side.Ingestor.HandleRaw(ask)
+			r.quiet()
+			r.wantTrip("the ask sent twice")
+			if names := `"sent_order":"` + r.trips()[0].EdgeUUID + `"`; len(answers) != 2 || answers[0] != answers[1] ||
+				!strings.Contains(answers[0], names) {
+				t.Errorf("Core answered %q, want one answer twice, with %s", answers, names)
+			}
+		})
+	}
+}
+
+// newLsoPair is a two-stage unloader beside the line: a full stands on stage 1's
+// window, stage 1's carts wait in a group, and stage 2 works lsoWindow, sending
+// its carts to ksrDest. It returns stage 1's window on the station.
+func newLsoPair(t *testing.T) (r *lsoRig, stage1 int64) {
+	t.Helper()
+	r = &lsoRig{ksrCell: newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume,
+		mode: protocol.SwapModeSequential, plain: true, bareSpot: true, nodeList: true, mirror: true})}
+	db, loaders := r.core.eng.DB(), r.core.eng.LoaderService()
+	ngrp, err := db.GetNodeTypeByCode("NGRP")
+	mustNil(t, err, "NGRP type")
+	wait := &corenodes.Node{Name: "LSO-WAIT", IsSynthetic: true, NodeTypeID: &ngrp.ID, Enabled: true}
+	mustNil(t, db.CreateNode(wait), "the wait group")
+	one, two := &corenodes.Node{Name: "LSO-S1", Enabled: true}, &corenodes.Node{Name: lsoWindow, Enabled: true}
+	for _, n := range []*corenodes.Node{one, two, {Name: "LSO-WAIT-1", ParentID: &wait.ID, Enabled: true},
+		{Name: "LSO-WAIT-2", ParentID: &wait.ID, Enabled: true}} {
+		mustNil(t, db.CreateNode(n), n.Name)
+	}
+	r.windowID = two.ID
+	s1, s2, err := loaders.CreateTwoStage(service.TwoStageCreate{Name: "LSO-PAIR"})
+	mustNil(t, err, "the pair")
+	mustNil(t, loaders.SetPayload(s1, ksrPartA, 0), "stage 1's part")
+	mustNil(t, loaders.SetPayload(s2, ksrPartA, 0), "stage 2's part")
+	mustNil(t, loaders.SetHome(s1, one.ID, "", "", 0), "stage 1's window")
+	mustNil(t, loaders.SetHome(s2, two.ID, "", "", 0), "stage 2's window")
+	second, err := loaders.Get(s2)
+	mustNil(t, err, "stage 2")
+	mustNil(t, loaders.Update(service.LoaderUpdate{ID: s2, Name: second.Name, InboundSource: wait.Name,
+		OutboundDest: ksrDest}), "stage 2 pulls from the wait group")
+	r.bin = &corebins.Bin{BinTypeID: r.typeA.ID, Label: "LSO-FULL", NodeID: &one.ID, Status: "available"}
+	mustNil(t, db.CreateBin(r.bin), "a full")
+	mustNil(t, db.SetBinManifest(r.bin.ID, `{"items":[]}`, ksrPartA, 40), "its parts")
+	mustNil(t, db.ConfirmBinManifest(r.bin.ID, ""), "its count")
+	r.askNodeList()
+	r.settle()
+
+	proc, err := r.edge.DB.CreateProcess("LSO-OPS", "the loader's screen", "", "", false)
+	mustNil(t, err, "the loader's process")
+	window := func(loader int64) int64 {
+		board, err := r.edge.Engine.StationService().CreateLoaderBoard(fmt.Sprintf("loader:%d", loader), proc)
+		mustNil(t, err, "the stage's screen")
+		windows, err := r.edge.DB.ListProcessNodesByStation(board)
+		mustNil(t, err, "the screen's windows")
+		if len(windows) != 1 {
+			t.Fatalf("fixture: the stage's screen has windows %+v, want one", windows)
+		}
+		return windows[0].ID
+	}
+	stage1, r.window = window(s1), window(s2)
+	r.bus.PushBins()
+	r.settle()
+	return r, stage1
+}
+
+// TestScenario_LoaderWindow_ATwoStageUnloader: a CLEAR at stage 1 sends the bare
+// cart to the wait group, and its landing there has stage 2 pull it, as nobody
+// stands at the group to receive it. At stage 2 the operator sends the cart on
+// empty (CLEAR) or with parts on it (LOAD), and either goes to stage 2's
+// outbound however the answer comes.
+// cost: 6 leaves, each its own Core, Edge and databases: the cart's landing at stage 1's group has to reach
+// the station for stage 2 to pull it.
+func TestScenario_LoaderWindow_ATwoStageUnloader(t *testing.T) {
+	t.Parallel()
+	partialOn := lsoLoad
+	partialOn.out = ksrDest
+	for _, door := range []lsoDoor{lsoClear, partialOn} {
+		for _, answer := range lsoAnswers {
+			t.Run(door.name+"/"+answer.name, func(t *testing.T) {
+				t.Parallel()
+				r, stage1 := newLsoPair(t)
+				r.door = door
+				mustNil(t, r.bus.Asking(func() error { return r.edge.Engine.ClearBin(stage1, "", false, nil) }), "stage 1's CLEAR")
+				r.driveUntil("stage 2's pull of the cart", func() bool {
+					r.fleetStep()
+					return r.binAt(r.bin.Label) == lsoWindow
+				})
+				r.quiet()
+				answer.hear(r)
+				r.quiet()
+				r.wantOne(ksrDest+"-", door.left)
+				if trips := r.trips(); len(trips) == 1 && trips[0].NamedBinID == nil {
+					t.Errorf("order %d names no bin; an unloader's window sends the bin it finished and no other", trips[0].ID)
+				}
+			})
+		}
+	}
+}

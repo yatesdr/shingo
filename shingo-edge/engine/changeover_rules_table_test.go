@@ -1289,7 +1289,9 @@ func rulesStartBins(leave []domain.NodeClaim, places changeoverPlaces, activePul
 //     resolves the claim target style first, orders.Manager.resolveClaimForNode):
 //     the entering claim's at the action's position, else the leaving claim's.
 //     A lift at a node the same order set a bin down on earlier is that bin (a
-//     park, a relay through staging). A lift at a line position is the bin
+//     park, a relay through staging). A bin in the way (IfThere) is none of
+//     these: Core takes it home, wherever its set-down says. A lift at a line
+//     position is the bin
 //     that stood there at START (start), whatever the step's flags: a flag
 //     filters the lift, it does not fill the bin. So every lift at a line
 //     position is read as coming before any other order's set-down there, the
@@ -1339,8 +1341,11 @@ func rulesEndBins(plan changeover.Plan, start map[string]rulesBin, line map[stri
 			case spec.Complex != nil:
 				var held rulesBin
 				parked := map[string][]rulesBin{} // this order's set-downs not lifted again, by node
+				clears := false                   // the bin in hand is one Core takes home
 				for _, st := range spec.Complex.Steps {
 					switch here := parked[st.Node]; {
+					case st.IfThere || (clears && st.Action == protocol.ActionDropoff):
+						clears = st.IfThere
 					case st.Action == protocol.ActionDropoff:
 						parked[st.Node] = append(here, held)
 						held = rulesBin{}
@@ -1792,7 +1797,7 @@ func TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions(t *testing.T)
 	leave := rulesClaimsOn(1, idx, protocol.ClaimRoleProduce, "LINE", "PART-L", false)
 	enter := rulesClaimsOn(2, idx, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
 	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 9",
-		"[wait@LINE_B(ready) pickup@LINE_B+empty dropoff@LINE]",
+		"[wait@LINE_B(ready) pickup@LINE_B+empty{PART-E} dropoff@LINE]",
 		"[wait@LINE(ready) pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E+empty{PART-E} dropoff@LINE_B]")
 }
 

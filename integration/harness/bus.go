@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,13 +166,34 @@ func (b *Bus) pumpBoth() int {
 func (b *Bus) Asking(door func() error) error {
 	b.t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- door() }()
+	go func() { done <- Tap(door) }()
 	for {
 		select {
 		case err := <-done:
 			return err
 		case <-time.After(10 * time.Millisecond):
 			b.PumpAll()
+		}
+	}
+}
+
+// Tap runs door, an Edge door whose messages the scenario carries meanwhile on
+// another goroutine (Asking, or its own loop).
+func Tap(door func() error) error { return door() }
+
+// InTap reports that the caller runs under Tap. A wait there ends with the
+// answer the scenario brings; one in a message's handler, or in a door nobody
+// carries for, gets no answer before it returns.
+func InTap() bool {
+	pcs := make([]uintptr, 128)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		f, more := frames.Next()
+		if strings.HasSuffix(f.Function, "integration/harness.Tap") {
+			return true
+		}
+		if !more {
+			return false
 		}
 	}
 }
@@ -182,6 +205,13 @@ func (b *Bus) Asking(door func() error) error {
 func (b *Bus) RewriteCoreToEdge(f func(raw []byte) []byte) {
 	b.t.Helper()
 	b.corePub.rewrite = f
+}
+
+// RewriteEdgeToCore is RewriteCoreToEdge the other way: every later Edge → Core
+// message, and Core's ingestor the bytes f returns.
+func (b *Bus) RewriteEdgeToCore(f func(raw []byte) []byte) {
+	b.t.Helper()
+	b.edgePub.rewrite = f
 }
 
 // EdgeFailNext arms the Edge → Core publisher to fail its next Publish call

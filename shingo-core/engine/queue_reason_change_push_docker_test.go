@@ -90,10 +90,8 @@ func TestQueueReason_AChangedCauseIsPushedOnce(t *testing.T) {
 }
 
 // ONE MESSAGE PER CHANGE. Each row is a request as the station sends it: the
-// intake parks the order (or acquires it once under the scan lock) and tells the
-// station, and where the intake parked its own wait the next scan re-asks it and
-// tells the station only of a change (C1: the door parks a wait decision without
-// an acquire, so the re-park is the next pass's, run here by hand). Every
+// intake's one acquire parks the order and tells the station, and the next scan,
+// run here by hand, asks again and tells the station only of a change. Every
 // order.update Core queued for the order is counted, whichever path sent it.
 func TestQueueReason_EachIntakePathSendsOneMessage(t *testing.T) {
 	t.Parallel()
@@ -133,7 +131,7 @@ func TestQueueReason_EachIntakePathSendsOneMessage(t *testing.T) {
 		}
 	})
 
-	t.Run("parked at intake, the scan re-parks under a new cause with the same sentence", func(t *testing.T) {
+	t.Run("parked at intake, the scan finds the same wait", func(t *testing.T) {
 		t.Parallel()
 		db := testdb.Open(t)
 		sd := testdb.SetupStandardData(t, db)
@@ -146,8 +144,8 @@ func TestQueueReason_EachIntakePathSendsOneMessage(t *testing.T) {
 
 		o := testdb.RequireOrder(t, db, "qr-same")
 		if o.QueueCause != string(dispatch.CauseNGRPResolve) {
-			t.Fatalf("queue_cause = %q (status %s), want %q — the scan did not re-park it", o.QueueCause,
-				o.Status, dispatch.CauseNGRPResolve)
+			t.Fatalf("queue_cause = %q (status %s), want %q — the fixture is not parked on the full group",
+				o.QueueCause, o.Status, dispatch.CauseNGRPResolve)
 		}
 		if got := queueUpdates(t, db, "qr-same"); len(got) != 1 || got[0] != o.QueueReason {
 			t.Errorf("order.update messages = %q, want one carrying %q", got, o.QueueReason)
@@ -173,7 +171,7 @@ func TestQueueReason_EachIntakePathSendsOneMessage(t *testing.T) {
 			SourceNode: shape.SourceNode, DeliveryNode: shape.DeliveryNode, StepsJSON: shape.StepsJSON,
 			Coordinated: true}
 		testutil.MustNoErr(t, db.CreateOrder(o), "the intake row")
-		eng.Dispatcher().SetQueueReason(o, protocol.QueueWaitingForMaterial, dispatch.CauseIntakeResolve,
+		eng.Dispatcher().SetQueueReason(o, protocol.QueueWaitingForMaterial, dispatch.CauseNGRPResolve,
 			dispatch.QueueParams{Payload: sd.Payload.Code})
 		intakeSentence := o.QueueReason
 		before := len(queueUpdates(t, db, "qr-vis"))

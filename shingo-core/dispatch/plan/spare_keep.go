@@ -1,6 +1,10 @@
 package plan
 
-import "fmt"
+import (
+	"fmt"
+
+	"shingo/protocol"
+)
 
 // spare_keep.go: what a kept spot needs, decided from what Core's rows say of it.
 
@@ -104,7 +108,7 @@ func (f SpotFacts) standing() (SpotAct, string) {
 	case b.Held:
 		return SpotLeave, fmt.Sprintf("An order holds bin %s on %s.", b.Label, f.Spot)
 	case b.Failed:
-		return SpotLeave, fmt.Sprintf("Bin %s was not taken off %s. Move it by hand.", b.Label, f.Spot)
+		return SpotLeave, protocol.StuckBin{Label: b.Label, Spot: f.Spot, Why: protocol.StuckNotTaken}.Say()
 	}
 	return SpotTakeHome, ""
 }

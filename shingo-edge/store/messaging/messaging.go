@@ -75,7 +75,8 @@ func Enqueue(db *sql.DB, payload []byte, msgType string) (int64, error) {
 // Everything else stays off it: bin_uop_delta is a sequenced increment (a
 // dropped one is a permanently wrong count), a lineside_bucket_level is one
 // pile's level among many, production.tick and demand.origin are discrete
-// events, and every order.* is operator intent that exists once.
+// events, and an order.* is one word about one order, which no later message
+// repeats. Only its own CANCEL takes back a REQUEST (TakeBackRequestIn).
 // PIN: TestEnqueueSnapshot_RefusesNonSnapshotSubjects
 var coalescableSubjects = map[string]bool{
 	protocol.SubjectLinesideLevelReport: true,
@@ -128,6 +129,18 @@ func EnqueueSnapshot(db *sql.DB, payloads [][]byte, msgType string) error {
 
 	notifyEnqueued()
 	return nil
+}
+
+// TakeBackRequestIn deletes the REQUEST of an order from the outbox in tx, the
+// transaction its CANCEL is queued in, unless the broker has taken it. A
+// drainer that has already read the row may still send it, and marks a row
+// that is gone, so the caller sends the CANCEL all the same.
+// PIN: TestCancelRequest_TakesBackTheRequestAlone
+func TakeBackRequestIn(tx *sql.Tx, orderUUID string) error {
+	_, err := tx.Exec(`DELETE FROM outbox WHERE sent_at IS NULL AND msg_type IN (?, ?)
+		AND json_extract(CAST(payload AS TEXT), '$.p.order_uuid') = ?`,
+		protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, orderUUID)
+	return err
 }
 
 // enqueueNotifier is the drainer's doorbell, set once at wiring time. It lives

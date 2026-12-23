@@ -101,10 +101,9 @@ func parseID(r *http.Request, param string) (int64, error) {
 // askPendingNotice is what a station shows when its tap went to Core as an ask
 // and Core had not answered within the tap's wait (engine.AskWait). It should not
 // say "failed": the request is out and the answer, when it comes, redraws the
-// tile. The station holds that action's button while the answer is out.
-//
-// OWNER-WORDS
-const askPendingNotice = "sent — waiting for Core"
+// tile. The station holds that action's button while the answer is out. The
+// same two words are the tile's, the panel's and the loader card's.
+const askPendingNotice = "Request sent"
 
 // writeAskPending answers an operator action whose ask is still out (err is
 // engine.ErrAskPending): 202 with pending true and the

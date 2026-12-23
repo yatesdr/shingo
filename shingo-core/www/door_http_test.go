@@ -58,7 +58,9 @@ func (h *Handlers) apiTelemetryHeldPartials(w http.ResponseWriter, r *http.Reque
 // POST /api/telemetry/bin-load — the adapter over Doors.binLoad, which the
 // bin.load ask answers through too.
 func (h *Handlers) apiBinLoad(w http.ResponseWriter, r *http.Request) {
-	serveDoor(w, r, errText, h.doors().binLoad)
+	serveDoor(w, r, errText, func(req protocol.BinLoadRequest) asks.Result {
+		return h.doors().binLoad("", req)
+	})
 }
 
 // apiBinCount records a count an operator made at the line, against the bin at
@@ -92,7 +94,9 @@ func (h *Handlers) apiBinCount(w http.ResponseWriter, r *http.Request) {
 //
 // cleared_bin_type_code is the cart's type as an operator knows it, never a marker.
 func (h *Handlers) apiBinClear(w http.ResponseWriter, r *http.Request) {
-	serveDoor(w, r, errText, h.doors().binClear)
+	serveDoor(w, r, errText, func(req protocol.BinClearRequest) asks.Result {
+		return h.doors().binClear("", req)
+	})
 }
 
 // apiClearHome clears a dedicated loader's home: Core declares its carrier

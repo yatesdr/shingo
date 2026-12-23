@@ -63,6 +63,7 @@ func TestJSUnits(t *testing.T) {
 		"testdata/static/operator-station/operator-render-state-words.test.js",
 		"testdata/static/operator-station/operator-robot-panel.test.js",
 		"testdata/static/operator-station/operator-safe-taps.test.js",
+		"testdata/static/operator-station/operator-tile.test.js",
 		"testdata/static/operator-station/operator-window-state.test.js",
 	} {
 		t.Run(path.Base(script), func(t *testing.T) {

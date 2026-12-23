@@ -15,7 +15,7 @@ func TestBuildView_UnloaderAskResolverPopulatesNote(t *testing.T) {
 	db, stationID, pressNodeID, positionNodeID, _ := positionScenario(t)
 	svc := NewStationService(db)
 
-	const note = "A full of PART-A is asked of Core; no answer yet"
+	const note = "Request sent: PART-A"
 	svc.SetUnloaderAskResolver(func(coreNodeName string) string {
 		if coreNodeName == "PLN_A1" {
 			return note

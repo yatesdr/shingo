@@ -297,6 +297,63 @@ func TestLeftSpot_APersonsStopLeavesTheBin(t *testing.T) {
 	}
 }
 
+// TestLeftSpot_ARestartAsksForItAgain: the spot a changeover left with no line to
+// keep it is asked clear by an Edge that stopped before Core had cleared it, with
+// the changeover open, cut over or cancelled. One Core has nothing to do at is
+// asked once and no more. A changeover that ended long ago is not asked about: a
+// bin on its spot now is a person's. A switch of the running style with no
+// changeover moves no bin, and a restart after it asks for none.
+func TestLeftSpot_ARestartAsksForItAgain(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		do   func(*testing.T, *coFixture)
+		want map[string][]string
+	}{
+		{"open", func(t *testing.T, fx *coFixture) { startKSChangeover(t, fx) },
+			map[string][]string{"SPOT-1": {"left by L1"}, "SPOT-2": {"keep PART-B for L2"}}},
+		{"cut over", func(t *testing.T, fx *coFixture) { cutOver(t, fx, startKSChangeover(t, fx)) },
+			map[string][]string{"SPOT-1": {"left by L1"}, "SPOT-2": {"keep PART-B for L2"}}},
+		{"cancelled", func(t *testing.T, fx *coFixture) {
+			startKSChangeover(t, fx)
+			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+		}, map[string][]string{"SPOT-1": {"keep PART-A for L1"}, "SPOT-2": {"left by L2"}}},
+		{"cut over long ago", func(t *testing.T, fx *coFixture) {
+			cutOver(t, fx, startKSChangeover(t, fx))
+			_, err := fx.db.Exec(`UPDATE process_changeovers SET completed_at = datetime('now', '-2 hours')`)
+			testutil.MustNoErr(t, err, "end it earlier")
+		}, map[string][]string{"SPOT-1": nil, "SPOT-2": {"keep PART-B for L2"}}},
+		{"switched with no changeover", func(t *testing.T, fx *coFixture) {
+			testutil.MustNoErr(t, fx.eng.SetProcessActiveStyle(fx.processID, &fx.toStyleID), "switch")
+		}, map[string][]string{"SPOT-1": nil, "SPOT-2": {"keep PART-B for L2"}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fx := seedDroppedLine(t)
+			c.do(t, fx)
+			fx.eng.sweepCellLevels()
+			takeSpareAsks(t, fx.eng, protocol.SpareKeepResponse{Say: "Bin BIN-W on the spot has nowhere to go. Move it by hand."})
+
+			eng := New(Config{AppConfig: fx.eng.cfg, DB: fx.db, LogFunc: t.Logf})
+			eng.Start()
+			t.Cleanup(eng.Stop)
+			ackHeld(eng)
+			coreKeepsSpots(eng)
+			eng.sweepCellLevels()
+			for _, spot := range []string{"SPOT-1", "SPOT-2"} {
+				wantSpotAsks(t, eng, "after the restart", spot, c.want[spot]...)
+			}
+			takeSpareAsks(t, eng, protocol.SpareKeepResponse{})
+			eng.sweepCellLevels()
+			for _, a := range spareAsks(t, eng) {
+				if a.PayloadCode == "" {
+					t.Errorf("Core had nothing to do at %s and was asked again", a.Spot)
+				}
+			}
+		})
+	}
+}
+
 // A CANCEL'S SPOT NO LINE KEEPS ANY MORE. A line the incoming style adds keeps a
 // spot the staying style keeps for nobody. Its spare, right for the added line, is
 // a bin no claim wants once the CANCEL ends: the spot is asked clear, whether the
@@ -423,8 +480,8 @@ func TestKeepStagedChangeover_ACancelAsksForTheStayingPart(t *testing.T) {
 
 // A SAVE THAT LEAVES THE SPOT ASKS CORE TO CLEAR IT: clearing the flag on the
 // running style's claim, or dropping the claim. A style not running has no spare
-// there, and a person's stop leaves the bin. The bins copy is not read: one that
-// may not be decided from asks the same.
+// there, and a person's stop leaves the bin. The bins copy is not read: with none
+// held it asks the same.
 func TestKeepStagedSave_LeavingTheSpotAsksCoreToClearIt(t *testing.T) {
 	t.Parallel()
 	drop := func(t *testing.T, fx *coFixture, claim *processes.NodeClaim) {
@@ -446,7 +503,7 @@ func TestKeepStagedSave_LeavingTheSpotAsksCoreToClearIt(t *testing.T) {
 	}{
 		{"clear the name on the running style", true, nil, clearFlag, []string{"left by L1"}},
 		{"drop the claim on the running style", true, nil, drop, []string{"left by L1"}},
-		{"drop it with the bins copy too old to decide from", true, func(_ *testing.T, fx *coFixture) { coreSilent(fx.eng) }, drop,
+		{"drop it with no bins copy since a restart", true, func(_ *testing.T, fx *coFixture) { binsNotBack(fx.eng) }, drop,
 			[]string{"left by L1"}},
 		{"clear the name on a style that is not running", false, nil, clearFlag, nil},
 		{"drop the claim where a person stopped keep-staged", true, func(t *testing.T, fx *coFixture) {
@@ -580,10 +637,7 @@ func waitParkedOnCellLock(t *testing.T, gid string, done <-chan error) {
 // with the changing nodes, and Core's act ends a refill still coming to it
 // (here testEngine's Core); nothing in flight refuses START. The legs are
 // planned once the act is answered, so the leg does not stage on a spot the
-// refill is about to land on. It replaces
-// TestKeepStagedChangeover_AFlyingRefillRefusesStart (the Edge refused) and
-// replaces TestKeepStagedChangeover_AQueuedRefillIsCancelledAtStart (the Edge
-// cancelled).
+// refill is about to land on.
 func TestKeepStagedChangeover_ARefillOutIsCoresAtStart(t *testing.T) {
 	t.Parallel()
 	for _, flown := range []bool{false, true} {
@@ -620,8 +674,7 @@ func TestKeepStagedChangeover_ARefillOutIsCoresAtStart(t *testing.T) {
 // spots of the lines it changes, not every spot either style keeps: a refill
 // out to the changing line's spot is ended by Core's act, and one out to the
 // spot of a line both styles run for the same part is left running, the
-// keeper's traffic there untouched (SHAPE section 7: "the changing positions
-// and changing spots together").
+// keeper's traffic there untouched.
 func TestKeepStagedChangeover_OnlyAChangingLinesSpotIsCoresAtStart(t *testing.T) {
 	t.Parallel()
 	produce, twoRobot := protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot

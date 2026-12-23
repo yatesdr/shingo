@@ -253,11 +253,9 @@ func TestPairRule_PressIndexBothOrNeitherInEitherCreationOrder(t *testing.T) {
 
 // ── census 9: a partner goes moot inside the leader's pass ──────────────────
 
-// TestPairRule_MootPartnerInThePassReleasesTheLeader pins that when the evac's
-// reserve goes moot (the resident it comes to lift is not there) and it skips
-// inside the leader's pass, the supply survives (it should still put a carrier
-// back) and does not sit out the pass holding the bin and slot it acquired for a
-// dispatch that did not happen.
+// TestPairRule_MootPartnerInThePassReleasesTheLeader pins that when the evac is
+// moot (the resident it comes to lift is not there), the supply is sent in the
+// leader's pass, since it should still put a carrier back, and the evac skips.
 func TestPairRule_MootPartnerInThePassReleasesTheLeader(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -287,14 +285,7 @@ func TestPairRule_MootPartnerInThePassReleasesTheLeader(t *testing.T) {
 			"what puts a carrier back on the line", supply.Status)
 	}
 	if supply.VendorOrderID == "" {
-		prAssertHoldsNothing(t, db, supply, "the leader after its partner went moot in the same pass")
-	}
-
-	// And it proceeds: the partner is terminal, so the next pass runs it solo.
-	prScanPass(t, d, db, "pr9-supply")
-	supply = prReloadUUID(t, db, "pr9-supply")
-	if supply.VendorOrderID == "" {
-		t.Fatalf("the supply never went to the fleet after its evac went moot (status %q, cause %q)",
+		t.Fatalf("the supply did not go to the fleet in the pass its evac went moot (status %q, cause %q)",
 			supply.Status, supply.QueueCause)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/dispatch"
-	"shingocore/fleet"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -20,7 +19,7 @@ import (
 
 // The engine's half of the drift guard in dispatch/slot_chooser_drift_docker_test.go:
 // no chooser offers a slot its own claim door refuses. The chooser here,
-// chooseHome (the carried-bin return's: a cancelled order's automatic
+// BinHome (the carried-bin return's: a cancelled order's automatic
 // return and the bins page's Return button), picks a destination before an
 // order exists, in a claim's source group through dispatch StoreInto, and hands it to an
 // order that claims through the dispatcher's ReserveStorageDropoff
@@ -112,7 +111,7 @@ var engDriftChoosers = []engDriftChooser{
 			seedClaim(t, db, "PROC-"+fx.prefix, "STY", "LINE-"+fx.prefix, fx.payload, grp.Name, true)
 			bin, carrier := seedCancelledCarry(t, db, "AMR-"+fx.prefix, fx.payload, "LINE-"+fx.prefix)
 			return func() *nodes.Node {
-				dest, _, err := eng.chooseHome(bin, fleet.RobotStatus{}, carrier)
+				dest, _, err := eng.dispatcher.BinHome(bin, carrier)
 				if err != nil {
 					return nil // the chooser held the bin: it offered nothing
 				}

@@ -453,7 +453,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 // order.error invalid_state is a refused release, and its rollback reads the
 // row's status for whether a release went out: on an in_transit row (the
 // RELEASE tap's write) it rolls back to staged, clears the intent and writes the
-// sentence the release chip shows; on a staged row it changes nothing, intent
+// sentence the position's panel shows; on a staged row it changes nothing, intent
 // and all.
 //
 // Expected to flip when the RELEASE tap stops writing in_transit for an order

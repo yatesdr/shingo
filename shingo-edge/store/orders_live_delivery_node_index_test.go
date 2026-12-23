@@ -70,25 +70,37 @@ func TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead(t *testing.T) {
 	}
 }
 
-// TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex pins that the produce
-// hold's question, "is a live order placing a carrier at this node", is one statement
-// that walks only the live rows: through idx_orders_live_process_node, the
-// partial index whose WHERE is the terminal list, never a scan of every order
-// the Edge has held. The statement is taken from the counting driver as issued.
+// TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex: the produce hold's
+// question, "is a live order placing a carrier at this node", is one statement
+// that walks the live rows alone.
 func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 	t.Parallel()
-	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "placing.db"))
+	walksTheLiveRows(t, func(db *DB) error { _, err := db.LiveOrderPlacing("A"); return err }, "A")
+}
+
+// TestListActiveNaming_ReadsTheLiveRowsAlone: the orders a line's REQUEST reads
+// come by one statement that walks the live rows alone.
+func TestListActiveNaming_ReadsTheLiveRowsAlone(t *testing.T) {
+	t.Parallel()
+	walksTheLiveRows(t, func(db *DB) error { _, err := orders.ListActiveNaming(db.DB, 1, "A"); return err }, int64(1), "A")
+}
+
+// walksTheLiveRows fails unless read is one statement that goes through
+// idx_orders_live_process_node, the partial index whose WHERE is the terminal
+// list, never a scan of every order the Edge has held. The statement is taken
+// from the counting driver as issued.
+func walksTheLiveRows(t *testing.T, read func(*DB) error, args ...any) {
+	t.Helper()
+	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "live.db"))
 	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 	counter.Reset()
-	if _, err := db.LiveOrderPlacing("A"); err != nil {
-		t.Fatalf("placing: %v", err)
-	}
+	testutil.MustNoErr(t, read(db), "the read")
 	stmts := counter.Statements()
 	if len(stmts) != 1 {
 		t.Fatalf("statements = %q, want exactly one", stmts)
 	}
-	rows, err := db.DB.Query(`EXPLAIN QUERY PLAN `+stmts[0], "A")
+	rows, err := db.DB.Query(`EXPLAIN QUERY PLAN `+stmts[0], args...)
 	testutil.MustNoErr(t, err, "explain")
 	defer rows.Close()
 	var plan []string
@@ -100,7 +112,7 @@ func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 	}
 	joined := strings.Join(plan, "\n")
 	if !strings.Contains(joined, "idx_orders_live_process_node") || strings.Contains(joined, "SCAN o\n") || strings.HasSuffix(joined, "SCAN o") {
-		t.Errorf("the placing read does not walk the live rows through idx_orders_live_process_node. Plan:\n%s", joined)
+		t.Errorf("the read does not walk the live rows through idx_orders_live_process_node. Plan:\n%s", joined)
 	}
 }
 

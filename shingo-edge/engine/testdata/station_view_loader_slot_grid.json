@@ -57,7 +57,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Slots",
         "role": "consume",
         "layout": "shared_window",
         "replenishment": "operator",
@@ -152,7 +151,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Slots",
         "role": "consume",
         "layout": "shared_window",
         "replenishment": "operator",
@@ -202,7 +200,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Slots",
         "role": "consume",
         "layout": "shared_window",
         "replenishment": "operator",

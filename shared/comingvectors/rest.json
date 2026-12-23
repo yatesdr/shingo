@@ -2168,7 +2168,9 @@
       },
       {
         "action": "pickup",
-        "node": "B"
+        "node": "B",
+        "payload_code": "NEXT",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -2344,7 +2346,9 @@
       },
       {
         "action": "pickup",
-        "node": "B"
+        "node": "B",
+        "payload_code": "NEXT",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -2555,7 +2559,8 @@
       },
       {
         "action": "pickup",
-        "node": "B"
+        "node": "B",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -2799,7 +2804,8 @@
       },
       {
         "action": "pickup",
-        "node": "B"
+        "node": "B",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -3012,7 +3018,9 @@
       {
         "action": "pickup",
         "node": "B",
-        "empty": true
+        "empty": true,
+        "payload_code": "NEXT",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -3189,7 +3197,9 @@
       {
         "action": "pickup",
         "node": "B",
-        "empty": true
+        "empty": true,
+        "payload_code": "NEXT",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -3402,7 +3412,8 @@
       {
         "action": "pickup",
         "node": "B",
-        "empty": true
+        "empty": true,
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -3649,7 +3660,8 @@
       {
         "action": "pickup",
         "node": "B",
-        "empty": true
+        "empty": true,
+        "else_from": "IN"
       },
       {
         "action": "dropoff",

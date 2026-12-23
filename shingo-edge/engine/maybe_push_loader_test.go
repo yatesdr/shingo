@@ -34,6 +34,7 @@ func TestRePushOwnLoader_StagesOneEmptyForOperatorDrivenLoaderOnly(t *testing.T)
 	// Configured threshold loader → no opportunistic staging (Core's threshold
 	// monitor supplies it).
 	eng.rePushOwnLoader(mustNode(t, db, nodeID))
+	awaitAsks(t, eng)
 	if got := countEmpties(); got != 0 {
 		t.Fatalf("configured threshold loader must not auto-stage, got %d", got)
 	}
@@ -41,11 +42,13 @@ func TestRePushOwnLoader_StagesOneEmptyForOperatorDrivenLoaderOnly(t *testing.T)
 	// Mark operator-driven (replenishment=operator) → one empty staged.
 	seedCoreLoader(t, eng, sharedLoaderInfo("PUSH-LOADER", "produce", "operator", "PART-P", 0, 0))
 	eng.rePushOwnLoader(mustNode(t, db, nodeID))
+	awaitAsks(t, eng)
 	if got := countEmpties(); got != 1 {
 		t.Fatalf("transitional loader should stage exactly 1 empty, got %d", got)
 	}
 	// Idempotent while one is in flight.
 	eng.rePushOwnLoader(mustNode(t, db, nodeID))
+	awaitAsks(t, eng)
 	if got := countEmpties(); got != 1 {
 		t.Errorf("must not stage a 2nd empty while one is in flight, got %d", got)
 	}
@@ -76,6 +79,7 @@ func TestSweepPushLoaders_OnlyOperatorStagedLoaders(t *testing.T) {
 		sharedLoaderInfo("P-LOADER", "produce", "threshold", "PART-B", 0, 100))
 
 	eng.SweepPushLoaders()
+	awaitAsks(t, eng)
 
 	countEmpties := func(nodeID int64) int {
 		ords, _ := db.ListActiveOrdersByProcessNode(nodeID)
@@ -110,6 +114,7 @@ func TestRePushOwnLoader_ThresholdLoaderIsNotFedByThePush(t *testing.T) {
 	seedCoreLoader(t, eng, sharedLoaderInfo("FB-LOADER", "produce", "threshold", "PART-F", 0, 0))
 
 	eng.rePushOwnLoader(mustNode(t, db, nodeID))
+	awaitAsks(t, eng)
 
 	n := 0
 	ords, _ := db.ListActiveOrdersByProcessNode(nodeID)

@@ -399,7 +399,7 @@ function bootPage(opts) {
     ctx.clearLostConnectionBanner = () => {};
     ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
         'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js',
-        'operator-release.js', 'operator-modal.js', 'operator-render.js'].forEach(n => loadModule(n));
+        'operator-release.js', 'operator-tile.js', 'operator-modal.js', 'operator-render.js'].forEach(n => loadModule(n));
     loadModule('operator-robot-panel.js', true);
     loadModule('operator.js');
     h.ctx = ctx;

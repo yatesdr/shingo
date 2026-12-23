@@ -248,9 +248,9 @@ func TestBuildView_AHeldPositionShowsItsChip(t *testing.T) {
 			if tile.AutoReorderHold != tc.want || (tile.AutoReorderNote != "") != (tc.want != "") {
 				t.Fatalf("tile hold = %q, note %q; want hold %q", tile.AutoReorderHold, tile.AutoReorderNote, tc.want)
 			}
-			wantNote := domain.AutoReorderHeld(tile.ActiveClaim, nil, tile.Runtime, time.Now()).Sentence
-			if tile.AutoReorderNote != wantNote {
-				t.Errorf("tile note %q, want the decider's %q", tile.AutoReorderNote, wantNote)
+			held := domain.AutoReorderHeld(tile.ActiveClaim, nil, tile.Runtime, time.Now())
+			if want := held.Sentence + " " + domain.ReorderPointNote(tile.ActiveClaim); held.Holds() && tile.AutoReorderNote != want {
+				t.Errorf("tile note %q, want the decider's reason and the reorder point, %q", tile.AutoReorderNote, want)
 			}
 		})
 	}

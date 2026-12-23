@@ -33,8 +33,20 @@ type Floor struct {
 	LineBare bool
 	// Spares is each kept spot a fetch of the plan names (Step.SpareNode).
 	Spares map[string]Spare
+	// InTheWay is each node a lift of the plan is to clear (Step.IfThere) that a
+	// bin stands in the way on.
+	InTheWay map[string]InTheWay
 	// Part is the order's own part, which a fetch that names none brings.
 	Part string
+}
+
+// InTheWay is a bin that stands where a robot is to hold: the one the lift there
+// takes, and the home it is set down at; or Say, the operator's sentence for one
+// that cannot be moved yet, for which the plan waits.
+type InTheWay struct {
+	Bin  int64
+	Home string
+	Say  string
 }
 
 // AsSent is the plan steps was fitted from, with what was chosen for each step
@@ -57,8 +69,8 @@ func AsSent(steps []Step) []Step {
 	return sent
 }
 
-// SentAt is where step i of steps stands in the plan as sent, -1 for a step Fit
-// made.
+// SentAt is where step i of steps stands in the plan as sent, -1 for one Fit
+// made or moved to another node.
 func SentAt(steps []Step, i int) int {
 	if !slices.ContainsFunc(steps, func(s Step) bool { return s.Sent != nil }) {
 		return i
@@ -68,35 +80,43 @@ func SentAt(steps []Step, i int) int {
 
 // Fit leaves out of a plan each step the floor has already done:
 //
-//   - a fetch whose bin stands on the kept spot it names: the plan's own lift
-//     there takes that bin, or the fetch itself moves to the spot;
+//   - a lift that clears a node (Step.IfThere), and its set-down, where nothing
+//     stands in the way; where a bin does, they take that bin home;
 //   - the lift of an old bin the line does not hold, with every later step that
 //     carries it, and then the swap's waits, unless the two legs still meet at
 //     a node (legsMeet) or the wait is marked to stay (Step.KeepWait);
-//   - a set-down whose lift now follows at once.
+//   - a fetch whose bin stands on the kept spot it names: the plan's own lift
+//     there takes that bin, or the fetch itself moves to the spot;
+//   - a set-down whose own lift now follows at once.
 //
-// partner is the other leg of a pair as sent, nil for none: each leg is fitted
-// knowing what the other keeps. waitsAt names the spot a bin is on its way to,
-// where the plan waits for it. steps is not changed, and is what comes back when
-// the floor has done nothing of it; a plan it changed carries steps (Step.Sent).
-//
-// It never asks the swap type.
+// partner is the other leg of a pair as sent, nil for none. waitsAt names a node
+// the plan waits for: a bin is on its way there, or one there cannot be moved yet.
+// steps is not changed, and comes back where nothing of it is done; a plan Fit
+// changed carries it (Step.Sent), with the bin and the home chosen. It never asks
+// the swap type.
 //
 // PIN: TestFit_IsTheEdgesPlanOrADifferenceWrittenDown
 func Fit(steps, partner []Step, f Floor) (fitted []Step, waitsAt string) {
-	for _, s := range steps {
-		if s.Action == protocol.ActionPickup && s.SpareNode != "" && f.Spares[s.SpareNode] == SpareComes {
-			return steps, s.SpareNode
-		}
+	steps, waitsAt = namesInTheWay(steps, f)
+	if waitsAt != "" {
+		return steps, waitsAt
 	}
 	out := slices.Clone(steps)
 	for i := range out {
 		out[i].From = i + 1
 	}
+	out = withoutClearing(out, f)
+	left := false
+	if f.LineBare {
+		out, left = withoutOldBin(out, f.Line)
+	}
+	for _, s := range out {
+		if namesSpare(s) && f.Spares[s.SpareNode] == SpareComes {
+			return steps, s.SpareNode
+		}
+	}
 	out = takeSpares(out, f)
 	if f.LineBare {
-		var left bool
-		out, left = withoutOldBin(out, f.Line)
 		other, otherLeft := withoutOldBin(partner, f.Line)
 		if (left || otherLeft) && !legsMeet(out, other) {
 			out = slices.DeleteFunc(out, func(s Step) bool {
@@ -112,6 +132,61 @@ func Fit(steps, partner []Step, f Floor) (fitted []Step, waitsAt string) {
 		out[0].Sent = steps
 	}
 	return out, ""
+}
+
+// namesInTheWay is steps with each bin that stands in the way named: its lift
+// (Step.IfThere) takes that bin, and the set-down after it is that bin's home.
+// waitsAt is the first node whose bin cannot be moved yet, or that one is on its
+// way to.
+func namesInTheWay(steps []Step, f Floor) (out []Step, waitsAt string) {
+	out = steps
+	for i, s := range steps {
+		if s.Action != protocol.ActionPickup || !s.IfThere {
+			continue
+		}
+		b, there := f.InTheWay[s.Node]
+		if b.Say != "" || (!there && f.Spares[s.Node] == SpareComes) {
+			return steps, s.Node
+		}
+		if set := nextAt(steps, i+1, protocol.ActionDropoff, ""); there && set >= 0 {
+			out = slices.Clone(out)
+			out[i].BinID, out[set].Node, out[set].Group = b.Bin, b.Home, ""
+		}
+	}
+	return out, ""
+}
+
+// withoutClearing leaves out each lift that clears a node nothing stands in the
+// way on, with its set-down.
+func withoutClearing(steps []Step, f Floor) []Step {
+	var gone []int
+	for i, s := range steps {
+		if _, there := f.InTheWay[s.Node]; s.Action == protocol.ActionPickup && s.IfThere && !there {
+			gone = append(gone, i, nextAt(steps, i+1, protocol.ActionDropoff, ""))
+		}
+	}
+	return without(steps, gone...)
+}
+
+// namesSpare reports a fetch whose bin may stand on a kept spot. The lift that
+// brings a bin back (ElseFrom) is none while the plan carries that bin out.
+func namesSpare(s Step) bool {
+	return s.Action == protocol.ActionPickup && s.SpareNode != "" && s.ElseFrom == ""
+}
+
+// MoveLift is steps with lift i at node: this pass's choice of where the bin
+// comes from, not the plan's. It is marked as Fit marks a step of its own, so
+// AsSent gives the lift back as sent. steps is not changed.
+func MoveLift(steps []Step, i int, node string) []Step {
+	out := slices.Clone(steps)
+	if !slices.ContainsFunc(steps, func(s Step) bool { return s.Sent != nil }) {
+		for j := range out {
+			out[j].From = j + 1
+		}
+		out[0].Sent = steps
+	}
+	out[i].Node, out[i].Group, out[i].From = node, "", 0
+	return out
 }
 
 // AsksOfLine reports whether Fit asks if line is bare for a plan: it lifts a bin
@@ -130,17 +205,14 @@ func AsksOfLine(steps []Step, line string) bool {
 func takeSpares(steps []Step, f Floor) []Step {
 	for i := 0; i < len(steps); i++ {
 		fetch := steps[i]
-		if fetch.Action != protocol.ActionPickup || fetch.SpareNode == "" || f.Spares[fetch.SpareNode] != SpareStands {
+		if !namesSpare(fetch) || f.Spares[fetch.SpareNode] != SpareStands {
 			continue
 		}
 		take := Step{Action: protocol.ActionPickup, Node: fetch.SpareNode, SpareNode: fetch.SpareNode,
 			Empty: fetch.Empty, PayloadCode: cmp.Or(fetch.PayloadCode, f.Part), BinID: fetch.BinID}
 		set := nextAt(steps, i+1, protocol.ActionDropoff, "")
 		if set < 0 || steps[set].Node != fetch.SpareNode {
-			if i > 0 && steps[i-1].Action == protocol.ActionWait && steps[i-1].Node == fetch.Node {
-				steps[i-1].Node, steps[i-1].Group, steps[i-1].From = fetch.SpareNode, "", 0
-			}
-			steps[i] = take
+			moveFetch(steps, i, take)
 			continue
 		}
 		if lift := nextAt(steps, set+1, protocol.ActionPickup, fetch.SpareNode); lift >= 0 {
@@ -152,15 +224,27 @@ func takeSpares(steps []Step, f Floor) []Step {
 	return steps
 }
 
+// moveFetch makes lift i of steps the lift to, which Fit made, and moves a wait
+// under the bin it fetches with it.
+func moveFetch(steps []Step, i int, to Step) {
+	if i > 0 && steps[i-1].Action == protocol.ActionWait && steps[i-1].Node == steps[i].Node {
+		steps[i-1].Node, steps[i-1].Group, steps[i-1].From = to.Node, "", 0
+	}
+	to.From = 0
+	steps[i] = to
+}
+
 // withoutOldBin leaves out the lift of the bin line does not hold and every
 // later step that carries it: its set-down, and its lift and set-down again
 // where the plan parks it while the robot sets the new bin on the line. A lift
-// at its set-down's node before that is another bin's: the new one fetched from
-// where the old ones go. left reports that there was one.
+// at its set-down's node before that is another bin's, the new one fetched from
+// where the old ones go; or the lift that was to bring this one back, which
+// fetches one from where it names (Step.ElseFrom). left reports that there was
+// one. steps is not changed.
 // PIN: TestFit_AnOldBinGoesWhereTheNewOneComesFrom
 func withoutOldBin(steps []Step, line string) (out []Step, left bool) {
 	lift := nextAt(steps, 0, protocol.ActionPickup, line)
-	if set := nextAt(steps, 0, protocol.ActionDropoff, line); line == "" || lift < 0 || (set >= 0 && set < lift) {
+	if line == "" || lift < 0 {
 		return steps, false
 	}
 	var gone []int
@@ -171,6 +255,12 @@ func withoutOldBin(steps []Step, line string) (out []Step, left bool) {
 			break
 		}
 		gone = append(gone, set)
+		if back := nextAt(steps, set+1, protocol.ActionPickup, steps[set].Node); back >= 0 && steps[back].ElseFrom != "" {
+			steps = slices.Clone(steps)
+			fetch := steps[back]
+			fetch.Node, fetch.Group, fetch.ElseFrom = fetch.ElseFrom, "", ""
+			moveFetch(steps, back, fetch)
+		}
 		filled := nextAt(steps, set+1, protocol.ActionDropoff, line)
 		if filled < 0 {
 			break
@@ -191,12 +281,16 @@ func legsMeet(a, b []Step) bool {
 	return meets(a, b) || meets(b, a)
 }
 
-// withoutIdleStops leaves out a set-down and the lift of the same bin right
-// after it: with nothing between them the robot goes straight on.
+// withoutIdleStops leaves out a set-down and the plan's own lift of that bin
+// right after it: with nothing between them the robot goes straight on. The
+// plan's own lift names nothing. One that names a part, an empty, a bin or a
+// kept spot fetches another bin, from the market the first was taken to.
+// PIN: TestFit_IsTheEdgesPlanOrADifferenceWrittenDown, TestFit_WhatTheTableCannotHold
 func withoutIdleStops(steps []Step) []Step {
 	for i := 0; i+1 < len(steps); i++ {
-		if steps[i].Action == protocol.ActionDropoff && steps[i+1].Action == protocol.ActionPickup &&
-			steps[i].Node == steps[i+1].Node {
+		lift := steps[i+1]
+		if steps[i].Action == protocol.ActionDropoff && lift.Action == protocol.ActionPickup && steps[i].Node == lift.Node &&
+			lift.PayloadCode == "" && !lift.Empty && lift.BinID == 0 && lift.SpareNode == "" {
 			steps = without(steps, i, i+1)
 			i--
 		}

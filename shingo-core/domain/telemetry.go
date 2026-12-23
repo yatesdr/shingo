@@ -525,10 +525,9 @@ func ClassifyTermCode(status protocol.Status, code protocol.TermCode) (string, b
 	switch code {
 	case protocol.TermOperatorCancelled, protocol.TermNotNeeded, protocol.TermPeerTerminal, protocol.TermAbandoned:
 		// Deliberate or unnecessary, not failures. TermPeerTerminal is a leg
-		// unwound with its sibling (one dead swap is not two failures);
-		// TermAbandoned is the Edge's idle send-back, the design working.
-		// Uncoded "abandoned:" rows still read failed by their prose
-		// (classifyCancelByDetail).
+		// unwound with its sibling; TermAbandoned the Edge's idle send-back, or
+		// a send home Core gave up on. Uncoded "abandoned:" rows still read
+		// failed by their prose (classifyCancelByDetail).
 		if status == protocol.StatusSkipped {
 			return OutcomeSkipped, true
 		}

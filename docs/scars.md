@@ -1,6 +1,6 @@
 # Scars
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 The incidents behind a rule in the code that no test pins yet. This is the one record page under `docs/`
 ([ground rules](ground-rules.md), "Comments and scars"): an incident a test pins is told in that test's doc, and a
@@ -173,7 +173,7 @@ Owes a test: a claim whose outbound differs from its Core loader's files the L2 
 ### edge-engine-l2-guard-sibling-row
 The L1 confirm once looked up by the process node tapped at and missed a
 shared loader's order tracked at a sibling row (told in
-TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount). The L2
+TestPinConfirmL1_OldestDeliveredAtTheCoreNode). The L2
 guard keys on the core node for the same reason: an L2 filed at a sibling row
 is the slot's bin leaving (outboundMoveInFlight).
 Owes a test: an outbound move tracked at a sibling process row of the same core node reads as in flight.

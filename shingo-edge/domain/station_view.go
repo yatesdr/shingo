@@ -54,7 +54,7 @@ type CurtainPoint struct {
 // StationNodeView is the per-node section of an OperatorStationView —
 // pairs the persisted process Node and its RuntimeState with the
 // claim-and-orders context needed for the HMI's node tile, plus the
-// release sentence surfaced as a chip when a leg has one.
+// release sentence, a line in the tile's panel when a leg has one.
 type StationNodeView struct {
 	Node    Node          `json:"node"`
 	Runtime *RuntimeState `json:"runtime,omitempty"`
@@ -188,17 +188,21 @@ type StationNodeView struct {
 	LinesideStranded []LinesideBucket `json:"lineside_stranded,omitempty"`
 	// LastReleaseError is the release sentence of every live leg at the node
 	// (orders.release_held, joined by service.releaseHeld): a hold's, Core's
-	// rejection's or Core's hand-back's. The operator modal shows it as the
-	// "Release:" chip. Empty when no leg has one.
+	// rejection's or Core's hand-back's. The position's panel shows it as its
+	// "Release" line. Empty when no leg has one.
 	LastReleaseError string `json:"last_release_error,omitempty"`
-	// KeepStagedNote is the keep-staged keeper's sentence for this line: that
-	// it is held and who held it, or why it cannot keep its spot, in the
-	// tile's panel, verbatim. Empty when there is nothing to say.
-	// KeepStagedChip is its chip (KeepStagedChip); KeepStagedRestart: the hold
-	// is a row's (KeeperHeld.Restartable), so the chip offers the restart.
+	// KeepStagedNote is the keep-staged keeper's reason at this line: who held
+	// it, or what it waits for, a line in the tile's panel, verbatim. Empty when
+	// there is nothing to say, and when SpotBlocked says it. KeepStagedChip is
+	// how it stands in one word (KeepStagedChip); KeepStagedRestart: the hold is
+	// a row's (KeeperHeld.Restartable), so the panel offers RESTART beside it.
 	KeepStagedNote    string `json:"keep_staged_note,omitempty"`
 	KeepStagedChip    string `json:"keep_staged_chip,omitempty"`
 	KeepStagedRestart bool   `json:"keep_staged_restart,omitempty"`
+	// SpotBlocked is a bin on the line's spot that stays until a person moves it
+	// (BlockedSpot): the tile is red on it, and the panel says which bin, which
+	// spot and why. Absent for none.
+	SpotBlocked *SpotBlocked `json:"spot_blocked,omitempty"`
 	// AskPending is the sentence for an unloader window whose unloader has a
 	// full (U1) asked of Core and not yet answered: the ask went without
 	// waiting, from a release or the window's own taps, and Core's answer clears
@@ -206,23 +210,21 @@ type StationNodeView struct {
 	// when no ask is out.
 	AskPending string `json:"ask_pending,omitempty"`
 	// CountWaits is the sentence for a sequential position the line has moved
-	// onto before its bin arrived: "The line is on <node>; its parts wait for
-	// <node>'s bin lands." Its strokes are logged, since no cart of the part
-	// stands there. Empty otherwise.
+	// onto before its bin arrived: "The line is on <node> and no bin has
+	// landed." Its strokes are logged until one does. Empty otherwise.
 	CountWaits string `json:"count_waits,omitempty"`
 	// AutoReorderHold and AutoReorderNote are what holds this position's
 	// automatic ask, decided by AutoReorderHeld, the decider the demand sweep
 	// reads, from the runtime row, the line's switch and the claim the view
-	// already holds: the kind and the sentence, which the tile's panel shows
-	// verbatim. Empty when nothing holds it. The kind is not serialised: the
-	// board reads the chip.
+	// already holds: the kind, and the reason with the level it asks at
+	// (ReorderPointNote), a line in the tile's panel, verbatim. Empty when
+	// nothing holds it. The kind is not serialised: the board reads the chip.
 	AutoReorderHold KeeperHold `json:"-"`
 	AutoReorderNote string     `json:"auto_reorder_note,omitempty"`
-	// AutoReorderChip is the held tile's chip, verbatim (ReorderHoldChip): the
-	// point the claim asks at and the cause. Empty when nothing holds, and for
-	// the line's switch where the board's header carries it.
-	// AutoReorderRestart: the hold is a row's (KeeperHeld.Restartable), so the
-	// chip offers the restart.
+	// AutoReorderChip is how the held ask stands in one word, "off" or "paused"
+	// (KeeperChip). Empty when nothing holds, and for the line's switch where the
+	// board's header carries it. AutoReorderRestart: the hold is a row's
+	// (KeeperHeld.Restartable), so the panel offers RESTART beside it.
 	AutoReorderChip    string `json:"auto_reorder_chip,omitempty"`
 	AutoReorderRestart bool   `json:"auto_reorder_restart,omitempty"`
 	// ContainmentReleaseTarget marks this node as a QUALITY CONTAINMENT
@@ -329,13 +331,6 @@ type OperatorStationView struct {
 	// (Process.AutoReorderSwitchHMI). The board posts its flip to
 	// /operator-stations/{id}/auto-reorder.
 	AutoReorderSwitch *StationAutoReorderSwitch `json:"auto_reorder_switch,omitempty"`
-	// Stage2Wants is the stage-2 banner's data: what the loader's group is
-	// kept stocked with, from the bins feed's group lines - the bin types and
-	// the counts the pulling lines' levels ask for. Empty when the loader is
-	// not a stage 2, its group is unlevelled, or the feed holds no line for
-	// it. The board draws it as the banner above the tiles: the operator
-	// loading a cart reads what the line wants before choosing the bin.
-	Stage2Wants []protocol.NodeBinsWant `json:"stage2_wants,omitempty"`
 	// CellVersion is the cell picture's version; the picture itself is not on
 	// the poll. The page fetches it from GET …/cell when this string stops
 	// matching the version on the picture it holds (CellPictureVersion says
@@ -520,9 +515,6 @@ type EmptiesRow struct {
 // loader the node belongs to, at this node. It replaces the synthesised claim
 // on the station's JSON and the loader fields that used to ride beside it.
 type TileLoader struct {
-	// Name is the loader's own name - the stage-2 banner matches the bins
-	// feed's group lines by it, the group being named after this loader.
-	Name string `json:"name,omitempty"`
 	// Role is Core's: produce (a loader filling cells) or consume (an
 	// unloader emptying them).
 	Role string `json:"role"`
@@ -734,22 +726,23 @@ type stationOrder struct {
 	// Absent while false.
 	ReleaseSent bool `json:"release_sent,omitempty"`
 	// ReleaseUnsettled: the release went out and Core holds it until the fleet
-	// says whether it took it (Order.ReleaseUnsettled); the tile's pill says
-	// so. Absent while false.
+	// says whether it took it (Order.ReleaseUnsettled); the tile says
+	// "Released" and the panel that it waits on the robot system. Absent while
+	// false.
 	ReleaseUnsettled bool `json:"release_unsettled,omitempty"`
 	// SentHome: Core's changeover act sends the leg home with its bins
-	// (Order.SentHome); the tile's pill says "Going home". Absent while false.
+	// (Order.SentHome); the tile says "Robot going home". Absent while false.
 	SentHome bool `json:"sent_home,omitempty"`
 	// CancelSent: this station's cancel of the order is out and Core has not
 	// answered (Order.CancelSent); the order keeps Core's status until Core's
-	// word ends it, and the tile's pill says "Cancel sent". Absent while false.
+	// word ends it, and the tile says "Cancel sent". Absent while false.
 	CancelSent bool `json:"cancel_sent,omitempty"`
 	// CancelRefused is Core's sentence when it answered that it cannot cancel
-	// the order (Order.CancelRefused), which the tile's pill carries. Absent
-	// while "".
+	// the order (Order.CancelRefused): the tile says "Not cancelled" and the
+	// panel the sentence. Absent while "".
 	CancelRefused string `json:"cancel_refused,omitempty"`
 	// AwaitsCore: sent, and Core has not taken it (Order.AwaitsCore); the
-	// tile's pill and the card's status line say so in place of the status.
+	// tile and the panel say "Request sent" in place of the status.
 	// Absent while false.
 	AwaitsCore bool `json:"awaits_core,omitempty"`
 }

@@ -34,7 +34,7 @@ func TestDigParent_TakesTheLaneInItsHandAndKeepsItUntilItsPickup(t *testing.T) {
 	demand, err = db.GetOrder(demand.ID)
 	testutil.MustNoErr(t, err, "reload the demand with its origin")
 
-	d.handleComplexBuriedOnReplay(demand, &BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
+	d.handleComplexBurial(demand, &BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
 	// (1) At plan time: the lane is the demand's, as a dig lock, and no robot is
 	// committed to the demand.

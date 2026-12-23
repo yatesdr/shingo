@@ -7,17 +7,18 @@ import (
 
 // wireEventHandlers subscribes the engine's own reactions to its bus, each a
 // thin closure over a handler in a sibling file, and sets the order manager's
-// message callbacks (onStagedMessage, onDeliveredMessage, onCoreDeparted) and
-// its reading of a new plan Core sends (planRowOf). Registration order is
-// delivery order. In a plant build these are every subscription the engine
-// package makes (a sim build adds the sim operator's two, StartSimOperator),
-// not every one on the bus: www subscribes its own (robot_stream.go, and
-// sse.go's SetupEngineListeners, which hears every event), and cmd/shingoedge
-// none. status_event_census_test.go holds the subscribers of the four
-// status-derived events; nothing holds the rest.
+// message callbacks (onStagedMessage, onReleaseLost, onDeliveredMessage,
+// onCoreDeparted) and its reading of a new plan Core sends (planRowOf).
+// Registration order is delivery order. In a plant build these are every
+// subscription the engine package makes (a sim build adds the sim operator's
+// two, StartSimOperator), not every one on the bus: www subscribes its own
+// (robot_stream.go, and sse.go's SetupEngineListeners, which hears every
+// event), and cmd/shingoedge none. status_event_census_test.go holds the
+// subscribers of the four status-derived events; nothing holds the rest.
 func (e *Engine) wireEventHandlers() {
 	if e.orderMgr != nil {
 		e.orderMgr.OnStagedMessage = e.onStagedMessage
+		e.orderMgr.OnReleaseLost = e.onReleaseLost
 		e.orderMgr.OnDeliveredMessage = e.onDeliveredMessage
 		e.orderMgr.PlanRowOf = e.planRowOf
 		e.orderMgr.OnDeparted = e.onCoreDeparted

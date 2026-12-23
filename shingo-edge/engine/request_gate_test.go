@@ -172,11 +172,11 @@ func TestRequest_RefusedWhileTheLinesOrdersCannotBeRead(t *testing.T) {
 	eng, db, nodeID := spokenForFixture(t, true)
 	node, _, claim, err := loadActiveNode(db, nodeID)
 	testutil.MustNoErr(t, err, "load the line")
-	testutil.MustNoErr(t, eng.gateLineRows(node, claim), "the gate with nothing on its way")
+	testutil.MustNoErr(t, eng.binComing(node, claim), "the gate with nothing on its way")
 
 	_, err = db.DB.Exec(`ALTER TABLE orders RENAME TO orders_hidden`)
 	testutil.MustNoErr(t, err, "hide the orders")
-	if err := eng.gateLineRows(node, claim); err == nil {
+	if err := eng.binComing(node, claim); err == nil {
 		t.Error("the gate let the request through without reading the line's orders")
 	}
 }
@@ -195,8 +195,8 @@ func assertRequestRefusedAsComing(t *testing.T, eng *Engine, db *store.DB, nodeI
 	if err == nil {
 		t.Fatalf("the request was taken with a bin still to be set down on the line; it made %v", newOrdersSince(t, db, before))
 	}
-	if !strings.Contains(err.Error(), "still working this position") || !strings.Contains(err.Error(), "already on its way") {
-		t.Errorf("refusal = %q, want it to name the order still working the position and say a bin is on its way", err)
+	if !strings.Contains(err.Error(), "is already bringing a bin to ALN_004") {
+		t.Errorf("refusal = %q, want it to name the order bringing the line a bin", err)
 	}
 	if got := newOrdersSince(t, db, before); len(got) != 0 {
 		t.Errorf("a refused request made %v", got)
@@ -278,6 +278,8 @@ func copyAnswers(rows map[string]protocol.NodeBinInfo) []copySays {
 // Scar: the request chose between a swap and a plain delivery from the copy. A
 // copy a moment behind sent a plain bin onto a full line, and one that could not
 // answer after a restart held the request until it was dropped.
+// cost: 16 leaves, each its own Edge and database: what is sent is read off the outbox, for every swap type
+// and role, with a kept spot and without.
 func TestRequest_SendsTheWholeSwapWhateverTheCopySays(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
@@ -334,7 +336,7 @@ func ordersSent(t *testing.T, db *store.DB, nodeID int64) []string {
 // window runs a multi-order queue on purpose — CanAcceptOrders returns true for
 // one while its own orders are in flight — so holding it to one bin at a time
 // would stall the empties it exists to supply. The same exemption
-// guardStyleTransition and guardCatidMismatch carry.
+// guardChangeover and guardCatidMismatch carry.
 func TestRequest_LoaderWindowIsExempt(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := spokenForFixture(t, false)

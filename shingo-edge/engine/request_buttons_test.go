@@ -7,17 +7,22 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/outbox"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/catalog"
+	"shingoedge/store/messaging"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
 )
@@ -221,10 +226,9 @@ func (w *buttonWorld) press(door string) buttonAnswer {
 	return got
 }
 
-// sibling is a process node of another process on the line's own core node,
-// with the same claim: a second station sharing one physical position. Its
-// order, a bin on its way to the line, is returned.
-func (w *buttonWorld) sibling() int64 {
+// siblingNode is a process node of another process on the line's own core node,
+// with the same claim: a second station sharing one physical position.
+func (w *buttonWorld) siblingNode() int64 {
 	w.t.Helper()
 	db := w.db
 	proc, err := db.CreateProcess("SIBLING-PROC", "", "", "", false)
@@ -248,6 +252,25 @@ func (w *buttonWorld) sibling() int64 {
 	}
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 	testutil.MustNoErr(w.t, err, "sibling claim")
+	return sib
+}
+
+// siblingSwap is the sibling's own REQUEST at the line, its orders at status.
+func (w *buttonWorld) siblingSwap(status protocol.Status) {
+	w.t.Helper()
+	line := w.node
+	w.node = w.siblingNode()
+	w.request()
+	for _, o := range w.live() {
+		w.setStatus(o.ID, status)
+	}
+	w.node = line
+}
+
+// sibling is a bin on its way to the line for the sibling: its order.
+func (w *buttonWorld) sibling() int64 {
+	w.t.Helper()
+	db, sib := w.db, w.siblingNode()
 	id, err := db.CreateOrder("uuid-sibling", orders.TypeRetrieve, &sib, w.role == protocol.ClaimRoleProduce, 1,
 		ksLine, "", ksMarket, protocol.Height{}, false, ksPart, "", "")
 	testutil.MustNoErr(w.t, err, "the sibling's bin")
@@ -319,7 +342,7 @@ type lineState struct {
 const (
 	swapBusy    = "a swap is already in progress — wait for it to finish"
 	armed       = "A changeover to EX-TO is armed on this process — cancel it to request EX-FROM material."
-	sent        = "already sent, waiting for Core"
+	sent        = "request already sent"
 	onItsWay    = "order 1 is already bringing a bin to KS-LINE — wait for it to land"
 	noClaimText = "has no active claim"
 )
@@ -329,6 +352,10 @@ func lineStates() []lineState {
 	tr := []protocol.SwapMode{protocol.SwapModeTwoRobot}
 	seq := []protocol.SwapMode{protocol.SwapModeSequential}
 	pairs := []protocol.SwapMode{protocol.SwapModeTwoRobot, protocol.SwapModeTwoRobotPressIndex}
+	// The modes whose first order brings the line its bin; an index swap's second
+	// does, and a sequential removal brings none.
+	firstBrings := []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeTwoRobot}
+	index := []protocol.SwapMode{protocol.SwapModeTwoRobotPressIndex}
 	cell := func(setup func(w *buttonWorld)) func(*testing.T, protocol.ClaimRole, protocol.SwapMode) *buttonWorld {
 		return func(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode) *buttonWorld {
 			w := newButtonWorld(t, role, mode)
@@ -390,6 +417,16 @@ func lineStates() []lineState {
 			w.request()
 			w.setStatus(w.live()[0].ID, protocol.StatusQueued)
 		}), buttonAnswer{refused: "KS-LINE: " + sent}},
+		// A cancelled changeover leaves the swap's orders and clears the line's slots.
+		{"the line's own swap, its slots cleared, Core has taken the leg that brings a bin", pairs, cell(func(w *buttonWorld) {
+			w.request()
+			for _, o := range w.live() {
+				if w.eng.orderPlacesBinAtAny(&o, []string{ksLine}) {
+					w.setStatus(o.ID, protocol.StatusQueued)
+				}
+			}
+			testutil.MustNoErr(w.t, w.db.UpdateProcessNodeRuntimeOrders(w.node, nil, nil), "clear the slots")
+		}), buttonAnswer{refused: "KS-LINE: " + sent}},
 		{"the line's own swap working it", all, cell(func(w *buttonWorld) {
 			w.request()
 			w.taken()
@@ -419,6 +456,16 @@ func lineStates() []lineState {
 		{"another station's bin sent to the bare line, Core has not taken it", all, cell(func(w *buttonWorld) {
 			w.bare(ksLine)
 			w.setStatus(w.sibling(), protocol.StatusSubmitted)
+		}), buttonAnswer{refused: "KS-LINE: " + sent}},
+		// Its swap brings one too, whatever node the swap ends at.
+		{"another station's swap bringing the line a bin", firstBrings, cell(func(w *buttonWorld) {
+			w.siblingSwap(protocol.StatusInTransit)
+		}), buttonAnswer{refused: "node KS-LINE: " + onItsWay}},
+		{"another station's index swap bringing the line a bin", index, cell(func(w *buttonWorld) {
+			w.siblingSwap(protocol.StatusInTransit)
+		}), buttonAnswer{refused: "node KS-LINE: " + strings.Replace(onItsWay, "order 1", "order 2", 1)}},
+		{"another station's swap sent, Core has not taken it", append(firstBrings, index...), cell(func(w *buttonWorld) {
+			w.siblingSwap(protocol.StatusSubmitted)
 		}), buttonAnswer{refused: "KS-LINE: " + sent}},
 		{"another station's bin delivered, not confirmed", all, cell(func(w *buttonWorld) {
 			w.setStatus(w.sibling(), protocol.StatusDelivered)
@@ -587,6 +634,8 @@ func coreWaitStates() []coreWaitState {
 // swap mode, through the station's own view: set while an order working the
 // line has been sent and Core has not taken it, with CANCEL until a robot has
 // moved for it. A pair of which Core took one leg reads as the pair does.
+// cost: 42 leaves, each its own Edge and database: the card's word is read through the station's view, for
+// every state, swap mode and role.
 func TestCoreWait_WhatTheCardSays(t *testing.T) {
 	t.Parallel()
 	for _, st := range coreWaitStates() {
@@ -634,9 +683,12 @@ func TestCoreWait_AChangeoversOrderIsNotCalledOffHere(t *testing.T) {
 }
 
 // TestCancelRequest_CallsOffWhatCoreHasNotTaken: the card's CANCEL, for both
-// roles in every swap mode: every order of the request ends at the tap, Core
-// is told of each, and the line takes the next REQUEST at once. After it, a
-// repeat finds nothing waiting and says so as a notice.
+// roles in every swap mode: every order of the request ends at the tap, its
+// message is taken back off the outbox unsent, Core is told of each cancel, and
+// the line takes the next REQUEST at once. After it, a repeat finds nothing
+// waiting and says so as a notice.
+// cost: 32 leaves, each its own Edge and database: the orders, the outbox and the keeper are ended in one
+// transaction, for every swap mode, role and bare position.
 func TestCancelRequest_CallsOffWhatCoreHasNotTaken(t *testing.T) {
 	t.Parallel()
 	for _, mode := range protocol.ConfigurableSwapModes() {
@@ -649,11 +701,17 @@ func TestCancelRequest_CallsOffWhatCoreHasNotTaken(t *testing.T) {
 					w.bare(bare...)
 					w.request()
 					sent := len(w.live())
+					if n := len(w.unsentRequests()); n != sent {
+						t.Fatalf("fixture: %d requests on the outbox for %d orders", n, sent)
+					}
 
 					n, err := w.eng.CancelRequest(w.node)
 					testutil.MustNoErr(t, err, "CANCEL")
 					if n != sent || len(w.live()) != 0 {
 						t.Errorf("CANCEL called off %d with %d still live, want the %d of the request", n, len(w.live()), sent)
+					}
+					if left := w.unsentRequests(); len(left) != 0 {
+						t.Errorf("%d of the called-off request's messages are still to be sent to Core, want none", len(left))
 					}
 					msgs, err := w.db.ListUnsentOutboxByType([]string{protocol.TypeOrderCancel})
 					testutil.MustNoErr(t, err, "outbox")
@@ -670,6 +728,233 @@ func TestCancelRequest_CallsOffWhatCoreHasNotTaken(t *testing.T) {
 			}
 		}
 	}
+}
+
+// unsentRequests is every request message the broker has not taken.
+func (w *buttonWorld) unsentRequests() []messaging.Message {
+	w.t.Helper()
+	msgs, err := w.db.ListUnsentOutboxByType([]string{protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest})
+	testutil.MustNoErr(w.t, err, "the requests on the outbox")
+	return msgs
+}
+
+// TestCancelRequest_TakesBackTheRequestAlone: CANCEL takes back its own
+// orders' requests and nothing else on the outbox: not a count, a release or a
+// confirm of the same orders, not the demand they were made for, and not
+// another order's request. The request goes even once the outbox has given up
+// on it.
+func TestCancelRequest_TakesBackTheRequestAlone(t *testing.T) {
+	t.Parallel()
+	w := newButtonWorld(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot)
+	w.request()
+	legs := w.live()
+	testutil.MustNoErr(t, w.db.MarkOutboxExhausted(w.unsentRequests()[0].ID, "given up"), "the outbox gives up on a request")
+	put := func(msgType, uuid string) {
+		t.Helper()
+		env, err := protocol.NewEnvelope(msgType, protocol.Address{Role: protocol.RoleEdge, Station: "test.station"},
+			protocol.Address{Role: protocol.RoleCore}, map[string]any{"order_uuid": uuid})
+		testutil.MustNoErr(t, err, msgType)
+		raw, err := json.Marshal(env)
+		testutil.MustNoErr(t, err, msgType)
+		_, err = w.db.EnqueueOutbox(raw, msgType)
+		testutil.MustNoErr(t, err, "queue "+msgType)
+	}
+	for _, o := range legs {
+		for _, m := range []string{protocol.TypeOrderIngest, protocol.TypeOrderRelease, protocol.TypeOrderReceipt} {
+			put(m, o.UUID)
+		}
+	}
+	put(protocol.TypeOrderRequest, "another-lines-order")
+	put(protocol.TypeComplexOrderRequest, "another-lines-swap")
+	others := func() (keep []string) {
+		t.Helper()
+		rows, err := w.db.DB.Query(`SELECT id, msg_type, CAST(payload AS TEXT) FROM outbox WHERE sent_at IS NULL ORDER BY id`)
+		testutil.MustNoErr(t, err, "the outbox")
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			var msgType, payload string
+			testutil.MustNoErr(t, rows.Scan(&id, &msgType, &payload), "an outbox row")
+			mine := strings.Contains(payload, legs[0].UUID) || strings.Contains(payload, legs[1].UUID)
+			if !mine || msgType != protocol.TypeOrderRequest && msgType != protocol.TypeComplexOrderRequest {
+				keep = append(keep, fmt.Sprintf("%d %s", id, msgType))
+			}
+		}
+		testutil.MustNoErr(t, rows.Err(), "the outbox")
+		return keep
+	}
+	want := others()
+	if !slices.ContainsFunc(want, func(s string) bool { return strings.HasSuffix(s, protocol.SubjectDemandOrigin) }) {
+		t.Fatalf("fixture: the outbox holds %v, want the request's demand on it", want)
+	}
+
+	_, err := w.eng.CancelRequest(w.node)
+	testutil.MustNoErr(t, err, "CANCEL")
+	left := others()
+	if len(left) < len(want) || !slices.Equal(left[:len(want)], want) {
+		t.Errorf("after CANCEL the outbox holds %v, want everything it held but the request: %v", left, want)
+	}
+	if reqs := w.unsentRequests(); len(reqs) != 2 {
+		t.Errorf("%d requests are still to be sent, want the other line's two alone", len(reqs))
+	}
+}
+
+// drainedOutbox is the drainer's store over the Edge's database, as the Edge's
+// own adapter builds it.
+type drainedOutbox struct{ *store.DB }
+
+func (s drainedOutbox) ListPendingOutbox(limit int) ([]outbox.Message, error) {
+	rows, err := s.DB.ListPendingOutbox(limit)
+	out := make([]outbox.Message, len(rows))
+	for i, m := range rows {
+		out[i] = outbox.Message{ID: m.ID, Payload: m.Payload, MsgType: m.MsgType, Retries: m.Retries}
+	}
+	return out, err
+}
+
+func (s drainedOutbox) PurgeOldOutbox(delivered, deadLetter time.Duration) (int, error) {
+	n, err := s.DB.PurgeOldOutbox(delivered, deadLetter)
+	return int(n), err
+}
+
+// slowBroker hands the drainer's first request to inHand, and does with it what
+// inHand says; it takes every other message. read is what Core reads, in order.
+type slowBroker struct {
+	mu     sync.Mutex
+	inHand func() (taken bool, err error)
+	read   []string
+}
+
+func (b *slowBroker) IsConnected() bool { return true }
+
+func (b *slowBroker) Publish(_ string, payload []byte) error {
+	var env protocol.Envelope
+	var p struct {
+		OrderUUID string `json:"order_uuid"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil {
+		return err
+	}
+	if err := env.DecodePayload(&p); err != nil {
+		return err
+	}
+	taken, err := true, error(nil)
+	if b.inHand != nil && (env.Type == protocol.TypeOrderRequest || env.Type == protocol.TypeComplexOrderRequest) {
+		hold := b.inHand
+		b.inHand = nil
+		taken, err = hold()
+	}
+	if taken {
+		b.mu.Lock()
+		b.read = append(b.read, env.Type+" "+p.OrderUUID)
+		b.mu.Unlock()
+	}
+	return err
+}
+
+// TestCancelRequest_WithTheRequestInTheDrainersHand: CANCEL lands while the
+// drainer is handing the broker the request's first message. Whatever the
+// broker makes of it (takes it, refuses it, or takes it and does not say so),
+// Core reads every order's cancel after whatever it reads of its request, and
+// the outbox is left with neither. A request refused is not offered again.
+func TestCancelRequest_WithTheRequestInTheDrainersHand(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		taken bool
+		err   error
+		reads int // requests Core reads
+	}{
+		{"the broker takes it", true, nil, 2}, // the drainer read the pair's other message in the same pass
+		{"the broker refuses it", false, errors.New("broker unreachable"), 0},
+		{"the broker takes it and the answer is lost", true, errors.New("timed out"), 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := newButtonWorld(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot)
+			w.request()
+			legs := w.live()
+			b := &slowBroker{inHand: func() (bool, error) {
+				if n, err := w.eng.CancelRequest(w.node); err != nil || n != len(legs) {
+					t.Errorf("CANCEL with the request in the drainer's hand called off %d (%v), want the %d legs", n, err, len(legs))
+				}
+				return c.taken, c.err
+			}}
+			d := outbox.NewDrainer(drainedOutbox{w.db}, b, "orders", time.Millisecond, 50)
+			d.Start()
+			cancels := func() int {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				n := 0
+				for _, r := range b.read {
+					if strings.HasPrefix(r, protocol.TypeOrderCancel) {
+						n++
+					}
+				}
+				return n
+			}
+			for deadline := time.Now().Add(30 * time.Second); cancels() < len(legs) && time.Now().Before(deadline); {
+				time.Sleep(time.Millisecond)
+			}
+			d.Stop()
+
+			reads := 0
+			for _, o := range legs {
+				request := slices.IndexFunc(b.read, func(r string) bool {
+					return strings.HasSuffix(r, " "+o.UUID) && !strings.HasPrefix(r, protocol.TypeOrderCancel)
+				})
+				cancel := slices.Index(b.read, protocol.TypeOrderCancel+" "+o.UUID)
+				if cancel < 0 || cancel < request {
+					t.Errorf("order %d: Core reads its request at %d and its cancel at %d of %v, want the cancel last",
+						o.ID, request, cancel, b.read)
+				}
+				if request >= 0 {
+					reads++
+				}
+			}
+			if reads != c.reads {
+				t.Errorf("Core reads %d of the request's messages (%v), want %d", reads, b.read, c.reads)
+			}
+			left, err := w.db.ListUnsentOutboxByType([]string{protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest,
+				protocol.TypeOrderCancel})
+			testutil.MustNoErr(t, err, "the outbox")
+			if len(left) != 0 {
+				t.Errorf("%d messages of the request and its cancel are left on the outbox, want none", len(left))
+			}
+		})
+	}
+}
+
+// TestCancelRequest_CoreNeverHadIt: Core answers the cancel of an order whose
+// request was taken back: it holds no such order. The row the tap ended is
+// ended already, so nothing is written and nothing is said.
+func TestCancelRequest_CoreNeverHadIt(t *testing.T) {
+	t.Parallel()
+	w := newButtonWorld(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot)
+	w.request()
+	legs := w.live()
+	_, err := w.eng.CancelRequest(w.node)
+	testutil.MustNoErr(t, err, "CANCEL")
+	msgs, err := w.db.ListUnsentOutboxByType([]string{protocol.TypeOrderCancel})
+	testutil.MustNoErr(t, err, "the cancels")
+	names := map[int64]string{}
+	for i, o := range legs {
+		names[o.ID] = fmt.Sprintf("leg %d", i+1)
+	}
+	trail := trailOf(w.eng, names)
+	h := newEdgeHandlerFor(w.eng)
+	for i, m := range msgs {
+		var env protocol.Envelope
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "a cancel")
+		before, history := orderRow(t, w.db, legs[i].ID), orderHistory(t, w.db, legs[i].ID)
+		h.HandleOrderError(&protocol.Envelope{CorID: env.ID}, &protocol.OrderError{OrderUUID: legs[i].UUID,
+			ErrorCode: "not_found", Detail: "order not found or access denied"})
+		if after := orderRow(t, w.db, legs[i].ID); after.Status != protocol.StatusCancelled || !reflect.DeepEqual(after, before) {
+			t.Errorf("Core's answer moved the row from %+v to %+v", before, after)
+		}
+		expectRows(t, "history", orderHistory(t, w.db, legs[i].ID), history)
+	}
+	trail.expect(t, "Core's answers")
 }
 
 // TestCancelRequest_AHalfTakenPair: Core took one leg and not the other. CANCEL

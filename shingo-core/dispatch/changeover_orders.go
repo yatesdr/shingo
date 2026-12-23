@@ -13,11 +13,11 @@ import (
 // changeover_orders.go — a changeover's question to Core and its act: which of
 // the station's orders are still the process's at a node the changeover
 // changes (a step still to run sets a bin there or lifts one), and what Core
-// does with each, by what its robot has done. The look writes
-// nothing; the act does it, on what is true when it arrives. Each order is
-// judged by its own steps and bins (stage 2's per-bin read), never by claims,
-// tool marks or pair links: a swap's partner follows its leg by the death rule
-// (resolveSwapPeer), which leaves an evac that has lifted.
+// does with each, by what its robot has done. The look writes nothing; the act
+// does it, on what is true when it arrives. An order is judged by its own steps
+// and where its bins are (store.DB.OrderCartTrips), not by claims, tool marks or
+// pair links: a swap's partner follows its leg by the death rule
+// (resolveSwapPeer), which leaves one that has departed the line.
 
 // ChangeoverOrders answers a changeover's look (act false) or does its act (act
 // true): each live order of the station not yet departed from ask.Nodes
@@ -92,12 +92,7 @@ func changeoverNodeOf(o *orders.Order, nodes []string) string {
 	if protocol.IsTerminal(o.Status) || o.ParentOrderID != nil || o.RecoversOrderID != nil || RedirectedHome(o) {
 		return ""
 	}
-	plan := domain.OrderPlan(o)
-	done := min(max(o.StepsDone, 0), len(plan))
-	rest := make([]protocol.ComplexOrderStep, 0, len(plan)-done)
-	for _, s := range plan[done:] {
-		rest = append(rest, protocol.ComplexOrderStep{Action: s.Action, Node: s.Node})
-	}
+	rest := restOf(domain.OrderPlan(o), o.StepsDone)
 	for _, n := range nodes {
 		if n != "" && !protocol.Departed(rest, n) {
 			return n
@@ -107,11 +102,12 @@ func changeoverNodeOf(o *orders.Order, nodes []string) string {
 }
 
 // changeoverVerdict is what Core does with a picked order, by what its robot
-// has done (SHAPE section 7's table): faulted, cancelled with the recovery
-// tried; no robot yet, or nothing lifted, cancelled; parked at a station wait
-// with a bin set down short or carried, redirected home; parked at Core's own
-// lane, vacate or turn wait with one, or moving with one, cancelled for the
-// recovery to take its bins (the redirect handles station waits only).
+// has done: faulted, cancelled with the recovery tried; no robot yet, or
+// nothing lifted, cancelled; parked at a station wait with a bin set down short
+// or carried, redirected home; parked at Core's own lane, vacate or turn wait
+// with one, or moving with one, cancelled for the recovery to take its bins (the
+// redirect handles station waits only).
+// PIN: TestChangeoverOrders_EachOrderByWhatItsRobotHasDone
 func changeoverVerdict(o *orders.Order, carts []domain.CartTrip) (string, string) {
 	lifted := slices.ContainsFunc(carts, func(c domain.CartTrip) bool {
 		return c.Trip == domain.TripCarried || c.Trip == domain.TripSetDownShort
@@ -149,15 +145,15 @@ func parkedWaitKind(o *orders.Order) string {
 // redirect through the redirect home (redirectHome), which falls back to the
 // recovery where it cannot send the robot home and is refused where the order
 // moved on since it was judged (then cancelled for the recovery too); every
-// other verdict through the cancel door (CancelOrderWithCascade). The reason
-// of a cancel written here opens protocol.CancelReasonChangeoverPrefix, which
-// the station reads as its CANCEL's act on a changeover's own leg
-// (shingoedge's endedByCancelsAct); a cancel the redirect home writes carries
-// its own.
+// other verdict through the cancel door (CancelOrderWithCascade), with an audit
+// row on an order this ends. The reason of a cancel written here opens with the
+// process the changeover is of; a cancel the redirect home writes carries its own.
 // PIN: TestChangeoverOrders_EachOrderByWhatItsRobotHasDone
+// PIN: TestFedPosition_ThePairEndedBeforeItsTakeHomeIsSent (engine)
 func (d *Dispatcher) changeoverAct(o *orders.Order, verdict, why string, ask protocol.ChangeoverAsk) (string, string) {
 	cause := CancelCause{Code: protocol.TermNotNeeded}
-	reason := protocol.CancelReasonChangeoverPrefix + ask.Process + ": " + why
+	of := "changeover of process " + ask.Process + ": "
+	reason := of + why
 	if verdict == protocol.ChangeoverRedirect {
 		switch v, said := d.redirectHome(o.ID, cause, ask.OnlyOrigin); v {
 		case RedirectSent, RedirectHeld:
@@ -166,7 +162,7 @@ func (d *Dispatcher) changeoverAct(o *orders.Order, verdict, why string, ask pro
 			return protocol.ChangeoverRecover, said
 		default:
 			verdict, why, reason = protocol.ChangeoverRecover, "not sent home ("+said+"); the recovery takes its bins",
-				protocol.CancelReasonChangeoverPrefix+ask.Process+": not sent home: "+said
+				of+"not sent home: "+said
 		}
 	}
 	// Read again: the cancel writes from the status it reads, and the order
@@ -174,8 +170,12 @@ func (d *Dispatcher) changeoverAct(o *orders.Order, verdict, why string, ask pro
 	if fresh, err := d.db.GetOrder(o.ID); err == nil && fresh != nil {
 		o = fresh
 	}
-	log.Printf("dispatch: order %d cancelled for a changeover: %s", o.ID, reason)
-	d.db.AppendAudit("order", o.ID, "changeover_cancelled", "", reason, "system")
+	// One that ended since, as a swap's second leg does with its first
+	// (resolveSwapPeer), is not cancelled here: the door only ends its legs.
+	if !protocol.IsTerminal(o.Status) {
+		log.Printf("dispatch: order %d cancelled for a changeover: %s", o.ID, reason)
+		d.db.AppendAudit("order", o.ID, "changeover_cancelled", "", reason, "system")
+	}
 	d.CancelOrderWithCascade(o, o.Requester(), reason, cause)
 	return verdict, why
 }

@@ -9,6 +9,7 @@
 package dispatch
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -501,7 +502,7 @@ func promisedHolder(err error) int64 {
 // free to park the blockers (no_shuffle_slot). Callers wait and retry; demand
 // does not terminate for congestion. A sentinel, so callers outside the
 // package and their tests can match it with errors.Is and construct it.
-// PIN: TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles
+// PIN: TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles
 var ErrReshuffleWait = errors.New("reshuffle not plannable yet")
 
 // dispatchToFleet sends the order and acks the station that asked, when that
@@ -686,15 +687,11 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 	}
 	// A gated order's plan is persisted (buildUnsealedCreate), so its carts'
 	// rows are written against it by the walk; so is a plan that gained a turn
-	// wait. The cause goes on the row here: a caller reads an error it has no
-	// arm for as a fleet refusal (it yields to MovedUnderThePass), so only here
-	// is the real cause known.
+	// wait.
 	turned := hasTurnWait(spliced)
 	if gated || turned {
 		if rErr := d.recordCartsForPlan(order, spliced); rErr != nil {
-			log.Printf("dispatch: order %d — could not write its carts against the spliced plan: %v", order.ID, rErr)
-			d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
-			return "", rErr
+			return "", planNotWritten(order.ID, fmt.Errorf("write the carts of order %d against its spliced plan: %w", order.ID, rErr))
 		}
 	}
 	loadSeq := d.loadSequenceForPayload(payloadCode)
@@ -927,15 +924,20 @@ func (d *Dispatcher) checkOwnership(env *protocol.Envelope, order *orders.Order)
 	return env.Src.Station == order.Requester()
 }
 
-// getOwnedOrder fetches an order by UUID and checks ownership. Returns the
-// order and true on success, or nil and false if the order was not found or
-// the sender does not own it (with appropriate logging in both cases).
-// Callers handle the false case with their own error response.
-func (d *Dispatcher) getOwnedOrder(env *protocol.Envelope, orderUUID string) (*orders.Order, bool) {
+// getOwnedOrder is the sender's order orderUUID, or why there is none, logged:
+// sql.ErrNoRows when Core holds no such order for this sender (there is none,
+// or it is another's), any other error a read that failed (readFailed), which
+// is no answer about the order. A caller answers the two apart.
+// PIN: TestPinDispatch_AFailedReadIsNotAnOrderCoreDoesNotHold
+func (d *Dispatcher) getOwnedOrder(env *protocol.Envelope, orderUUID string) (*orders.Order, error) {
 	order, err := d.db.GetOrderByUUID(orderUUID)
+	if readFailed(err) {
+		log.Printf("dispatch: order %s, asked about by %s, could not be read: %v", orderUUID, env.Src.Station, err)
+		return nil, err
+	}
 	if err != nil {
 		d.dbg("order %s not found: %v", orderUUID, err)
-		return nil, false
+		return nil, err
 	}
 	if !d.checkOwnership(env, order) {
 		// Say which rule refused it: a compound child carries its parent's
@@ -947,9 +949,18 @@ func (d *Dispatcher) getOwnedOrder(env *protocol.Envelope, orderUUID string) (*o
 		} else {
 			d.dbg("station %s does not own order %s (owner: %s)", env.Src.Station, orderUUID, order.Requester())
 		}
-		return nil, false
+		return nil, sql.ErrNoRows
 	}
-	return order, true
+	return order, nil
+}
+
+// refusedOrder is the detail of a door's refusal with no order to act on
+// (getOwnedOrder's err).
+func refusedOrder(err error) string {
+	if readFailed(err) {
+		return "Core could not read the order"
+	}
+	return "order not found or access denied"
 }
 
 // HandleOrderCancel processes a cancellation request from ShinGo Edge. A
@@ -964,9 +975,14 @@ func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.Order
 	stationID := env.Src.Station
 	d.dbg("cancel request: station=%s uuid=%s reason=%s asks=%t", stationID, p.OrderUUID, p.Reason, p.Intent)
 
-	order, ok := d.getOwnedOrder(env, p.OrderUUID)
-	if !ok {
-		d.replies.SendError(env, p.OrderUUID, "not_found", "order not found or access denied")
+	order, err := d.getOwnedOrder(env, p.OrderUUID)
+	if readFailed(err) {
+		// not_found would end the station's row with the robot still working the
+		// order. Unanswered, the station asks its cancel again.
+		return
+	}
+	if err != nil {
+		d.replies.SendError(env, p.OrderUUID, "not_found", refusedOrder(err))
 		return
 	}
 	// Coded by who decided it: an Edge door is a person's (operator_cancelled,
@@ -1130,8 +1146,8 @@ func (d *Dispatcher) HandleOrderReceipt(env *protocol.Envelope, p *protocol.Orde
 	stationID := env.Src.Station
 	d.dbg("delivery receipt: station=%s uuid=%s type=%s count=%d", stationID, p.OrderUUID, p.ReceiptType, p.FinalCount)
 
-	order, ok := d.getOwnedOrder(env, p.OrderUUID)
-	if !ok {
+	order, err := d.getOwnedOrder(env, p.OrderUUID)
+	if err != nil {
 		return
 	}
 	if _, err := d.lifecycle.ConfirmReceipt(order, stationID, p.ReceiptType, p.FinalCount); err != nil {
@@ -1151,9 +1167,13 @@ func (d *Dispatcher) HandleOrderReceipt(env *protocol.Envelope, p *protocol.Orde
 func (d *Dispatcher) HandleOrderRedirect(env *protocol.Envelope, p *protocol.OrderRedirect) {
 	d.dbg("redirect: uuid=%s new_dest=%s", p.OrderUUID, p.NewDeliveryNode)
 
-	order, ok := d.getOwnedOrder(env, p.OrderUUID)
-	if !ok {
-		d.replies.SendError(env, p.OrderUUID, "not_found", "order not found or access denied")
+	order, err := d.getOwnedOrder(env, p.OrderUUID)
+	if err != nil {
+		code := "not_found"
+		if readFailed(err) {
+			code = "invalid_state" // which ends nothing on the Edge
+		}
+		d.replies.SendError(env, p.OrderUUID, code, refusedOrder(err))
 		return
 	}
 

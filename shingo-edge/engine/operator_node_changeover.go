@@ -160,7 +160,7 @@ func (e *Engine) replanInputsOf(co *processes.Changeover) (*replanInputs, error)
 	}
 	in.toClaims = toClaims
 	state := e.nodeStateAt(co.ProcessID)
-	in.tooling = planToolingChangeover(in.fromClaims, toClaims, state)
+	in.tooling = planToolingChangeover(in.fromClaims, toClaims)
 	if in.diffs, err = e.applyChangeoverDiffPostProcessorsAt(co.ProcessID, state, DiffStyleClaims(in.fromClaims, toClaims)); err != nil {
 		return nil, err
 	}
@@ -176,18 +176,13 @@ func (in *replanInputs) lockedLines() []string {
 }
 
 // replanOf is START's whole plan for an open changeover from its inputs: the
-// tool change as PreviewChangeoverPlan reads it (toolingAsItStands), built by
+// tool change as PreviewChangeoverPlan reads it (toolingWithCarryOuts), built by
 // BuildChangeoverPlan with the pull bits as they stand and the tool change's
 // facts of the two styles. Retry takes one node's action from it, and the
 // changeover's one point its clear waiting positions' (planClearPositions).
 // Its refusal names no button: a waiting position's note shows it too.
 func (e *Engine) replanOf(in *replanInputs) (changeover.Plan, error) {
-	// A retry orders no spot return of its own, so a leaving spare it would
-	// carry out first is carried by its leg as at START.
-	tooling, err := e.toolingAsItStands(in.tooling, in.fromClaims, in.toClaims, in.nodes)
-	if err != nil {
-		return changeover.Plan{}, err
-	}
+	tooling := e.toolingWithCarryOuts(in.tooling, in.fromClaims, in.toClaims, in.nodes)
 	return BuildChangeoverPlan(in.diffs, in.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(in.nodes),
 		tooling, e.changeoverPlaces(in.fromClaims, in.toClaims)), nil
 }

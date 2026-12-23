@@ -155,24 +155,24 @@ func decodeOnlyOutboxPayload(t *testing.T, db *store.DB, msgType string, target 
 // The create family.
 // ═══════════════════════════════════════════════════════════════════════
 
-// TestCreateComplexOrderSibling_CarriesSiblingUUID verifies the removal leg
-// of a two-robot swap ships its supply sibling's UUID on the
+// TestCreateComplexOrderPaired_CarriesSiblingUUID: one leg of a pair goes out
+// under the uuid minted for it and names its partner's on the
 // ComplexOrderRequest, so Core can pair the legs at intake.
-func TestCreateComplexOrderSibling_CarriesSiblingUUID(t *testing.T) {
+func TestCreateComplexOrderPaired_CarriesSiblingUUID(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, &capturingEmitter{}, "edge.station")
 
-	const supplyUUID = "supply-uuid-abc123"
-	evac, err := mgr.CreateComplexOrderSibling(nil, 1, "AMR Supermarket", "ALN_003",
+	supplyUUID, evacUUID := NewOrderUUID(), NewOrderUUID()
+	evac, err := mgr.CreateComplexOrderPaired(nil, 1, "AMR Supermarket", "ALN_003",
 		[]protocol.ComplexOrderStep{{Action: "pickup", Node: "ALN_003"}, {Action: "dropoff", Node: "AMR Supermarket"}},
-		true, "", supplyUUID, NoDemand())
+		true, "", supplyUUID, evacUUID, NoDemand())
 	testutil.MustNoErr(t, err, "create evac leg")
 
 	var req protocol.ComplexOrderRequest
 	decodeOnlyOutboxPayload(t, db, protocol.TypeComplexOrderRequest, &req)
-	if req.OrderUUID != evac.UUID {
-		t.Errorf("OrderUUID: got %s, want %s", req.OrderUUID, evac.UUID)
+	if req.OrderUUID != evacUUID || evac.UUID != evacUUID {
+		t.Errorf("OrderUUID: sent %s, stored %s, want %s", req.OrderUUID, evac.UUID, evacUUID)
 	}
 	if req.SiblingOrderUUID != supplyUUID {
 		t.Errorf("SiblingOrderUUID: got %q, want %q", req.SiblingOrderUUID, supplyUUID)
@@ -1621,8 +1621,8 @@ func TestSubmitOrder_MissingOrder(t *testing.T) {
 	}
 }
 
-// TestCreateComplexOrder_AutoConfirmSplit: CreateComplexOrderWithAutoConfirm
-// sets the flag, so handleDelivered confirms the order at its delivery
+// TestCreateComplexOrder_AutoConfirmSplit: a complex order asked for with
+// autoConfirm keeps the flag, so handleDelivered confirms it at its delivery
 // (Manager.ConfirmDelivery); CreateComplexOrder keeps the manual confirm of a
 // delivery to the line.
 //
@@ -1646,10 +1646,10 @@ func TestCreateComplexOrder_AutoConfirmSplit(t *testing.T) {
 		t.Errorf("CreateComplexOrder: AutoConfirm=true, want false (lineside delivery requires operator press)")
 	}
 
-	auto, err := mgr.CreateComplexOrderWithAutoConfirm(nil, 1, "", "LINE1", steps, NoDemand())
-	testutil.MustNoErr(t, err, "CreateComplexOrderWithAutoConfirm")
+	auto, err := mgr.CreateComplexOrderPaired(nil, 1, "", "LINE1", steps, true, "", NewOrderUUID(), NewOrderUUID(), NoDemand())
+	testutil.MustNoErr(t, err, "CreateComplexOrderPaired")
 	if !auto.AutoConfirm {
-		t.Errorf("CreateComplexOrderWithAutoConfirm: AutoConfirm=false, want true. " +
+		t.Errorf("CreateComplexOrderPaired: AutoConfirm=false, want true. " +
 			"Bug 2a regression: evac legs to the supermarket would sit in delivered until " +
 			"manually confirmed, re-opening the FINISHED→CONFIRMED race window where " +
 			"the fulfillment scanner re-claims the bin and the late confirm teleports it back.")

@@ -77,8 +77,7 @@ func (e *Engine) cellEpisodeOrigin(node *processes.Node, claim *processes.NodeCl
 	key := protocol.CellEpisodeKey(name, string(claim.PayloadCode), claim.Role)
 	originID, _, err := e.joinOpenCellEpisode(key, protocol.EpisodeTriggerAutoreorder)
 	if err != nil {
-		// Attribution never blocks transport. Log and create unattributed, which
-		// is exactly what happens today.
+		// The order goes out all the same, unattributed.
 		e.logFn("demand_episode: join %s episode for backfill at node=%s: %v", claim.Role, node.Name, err)
 		return ordermgr.Origin{}
 	}
@@ -163,8 +162,9 @@ func (e *Engine) openCellEpisode(
 	// well as changeovers and thresholds.
 	e.logFn("demand_episode: OPENED kind=%s origin=%s key=%s trigger=%s expected_orders=%d opened_total=%d discretionary=%v",
 		row.Kind, row.OriginID, key, trigger, expected, openedTotal, discretionary)
-	// Ignored deliberately — see emitOriginState. A lost OPEN self-heals: the
-	// row is durable and the close carries the whole episode.
+	// Ignored deliberately: an open the outbox refused is missing at Core only
+	// until the episode next changes, as each change sends the whole row
+	// (emitOriginState).
 	_ = e.emitOriginState(row, nil, "", "")
 	return row.OriginID, false, nil
 }

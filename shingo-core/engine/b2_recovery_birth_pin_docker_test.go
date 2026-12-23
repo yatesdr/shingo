@@ -17,7 +17,7 @@ import (
 // robotRefreshLoop fills, and the golden stops that loop. Here cacheRobot fills
 // it, and the same AFTER INSERT trigger catches the row as the INSERT wrote it:
 // a `move` born `pending`, station-less, from the robot's carrier node to the
-// slot chooseHome picks in a claim's declared source group, carrying the bin
+// slot BinHome picks in a claim's declared source group, carrying the bin
 // and its payload, source intent on_deck, origin no_demand, and no projection.
 func TestB2Pin_RecoveryBirth(t *testing.T) {
 	t.Parallel()

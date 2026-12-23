@@ -78,7 +78,7 @@ func TestCarryover_OutboundStagingWalksTheSameBinOutAndBack(t *testing.T) {
 		map[string]string{"PART-A": "BIG"}, "PRESS", "PRESS_B")
 
 	got := stepString(actionFor(t, plan, "PRESS").SupplyOrder)
-	want := "pickup@PRESS,dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE,dropoff@PRESS"
+	want := "pickup@PRESS,dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE(empty),dropoff@PRESS"
 	if got != want {
 		t.Errorf("outbound_staging shape wrong.\n got = %s\nwant = %s", got, want)
 	}
@@ -113,7 +113,7 @@ func TestCarryover_OutAndBackOnEverySwapType(t *testing.T) {
 			InboundSource: "EMPTIES", OutboundDestination: "MARKET"}
 	}
 	const (
-		outAndBack = "pickup@LINE,dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE,dropoff@LINE | <nil>"
+		outAndBack = "pickup@LINE,dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE(empty),dropoff@LINE | <nil>"
 		freshBin   = "pickup@LINE,dropoff@MARKET,pickup@EMPTIES(empty),wait@IN-STAGE,dropoff@LINE | <nil>"
 	)
 	for _, tc := range []struct {
@@ -157,31 +157,29 @@ func TestCarryover_OutAndBackOnEverySwapType(t *testing.T) {
 	}
 }
 
-// TestCarryover_AVacantPositionIsRefilledNotRoundTripped: a vacant carry-over
-// position has no bin to walk out. outbound_staging hops the bin standing there
-// out and back; with none it gets the tool change's own trip, which clears it
-// and brings the part's bin, held for the release: Core leaves the clearance out
-// and the bin still comes, where a round trip of nothing would leave the
-// position bare. The occupied position still walks its bin out and back. The vacant one is the
-// press's paired position, with no spot of its own, so its bin is held at its
-// source.
-func TestCarryover_AVacantPositionIsRefilledNotRoundTripped(t *testing.T) {
+// TestCarryover_TheTripBackNamesWhereToFetch: START sends the round trip whatever
+// it knows of the position, and the lift that brings the bin back names its part,
+// the claim's source and its kept spot, so Core can fetch one for a position with
+// no bin to walk out.
+func TestCarryover_TheTripBackNamesWhereToFetch(t *testing.T) {
 	t.Parallel()
 	from, to := carryoverPress(domain.CarryoverOutboundStaging)
-	plan := toolingTestPlanSeated(t, []processes.NodeClaim{from}, []processes.NodeClaim{to},
-		map[string]string{"PART-A": "BIG"}, seats(map[string]Seat{"PRESS": SeatBin, "PRESS_B": SeatEmpty}),
-		"PRESS", "PRESS_B")
-
-	vacant := allSteps(actionFor(t, plan, "PRESS_B"))
-	if strings.Contains(vacant, "OUT-STAGE") {
-		t.Errorf("the vacant position is round-tripped: %s", vacant)
-	}
-	if !strings.Contains(vacant, "wait@EMPTIES,pickup@EMPTIES") {
-		t.Errorf("the vacant position's bin is not held at its source: %s", vacant)
-	}
-	if got, want := stepString(actionFor(t, plan, "PRESS").SupplyOrder),
-		"pickup@PRESS,dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE,dropoff@PRESS"; got != want {
-		t.Errorf("the occupied position's round trip changed.\n got = %s\nwant = %s", got, want)
+	to.InboundStaging, to.KeepStagedNode = "SPOT", "SPOT"
+	for name, state := range map[string]func(string) NodeState{"unread": nil, "both bare": seats(map[string]Seat{"PRESS": SeatEmpty, "PRESS_B": SeatEmpty}),
+		"both full": seats(map[string]Seat{"PRESS": SeatBin, "PRESS_B": SeatBin})} {
+		plan := toolingTestPlanSeated(t, []processes.NodeClaim{from}, []processes.NodeClaim{to},
+			map[string]string{"PART-A": "BIG"}, state, "PRESS", "PRESS_B")
+		for position, spot := range map[string]string{"PRESS": "SPOT", "PRESS_B": ""} { // the spot is the front's
+			a := actionFor(t, plan, position)
+			if got, want := allSteps(a), "pickup@"+position+",dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE(empty),dropoff@"+position+" | <nil>"; got != want {
+				t.Fatalf("%s: %s is planned as\n got  %s\n want %s", name, position, got, want)
+			}
+			want := protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: "OUT-STAGE", Empty: true, PayloadCode: "PART-A",
+				ElseFrom: "EMPTIES", SpareNode: spot}
+			if back := a.SupplyOrder.Complex.Steps[3]; back != want {
+				t.Errorf("%s: %s's lift back is %+v, want %+v", name, position, back, want)
+			}
+		}
 	}
 }
 

@@ -57,7 +57,7 @@ const (
 	CauseLaneOccupied QueueCause = "lane-occupied"
 	// CauseLaneLocked — the reshuffle planner found the lane already dug by another.
 	CauseLaneLocked QueueCause = "lane-locked"
-	// CauseIntakeBuried — the target was buried at intake; the arms after it
+	// CauseIntakeBuried — a complex order's target is buried; the arms after it
 	// narrow to a more specific cause when they can.
 	CauseIntakeBuried QueueCause = "intake-buried"
 	// CauseDugLaneHeld — the order's dig is done and the lane it opened is still
@@ -462,12 +462,6 @@ const (
 	// configuration wait: a person adds a tote carrier to the part's carriers,
 	// or the pull is cancelled.
 	CauseFinderNoToteCarrier QueueCause = "finder-no-tote-carrier"
-
-	// ── Intake ────────────────────────────────────────────────────────────
-
-	// CauseIntakeResolve — a complex order's steps could not be resolved at
-	// intake; it queues and the scanner re-resolves.
-	CauseIntakeResolve QueueCause = "intake-resolve"
 
 	// ── Dropoff capacity (capacity.go) ────────────────────────────────────
 	// CapacityBlock.Cause carries one of these.

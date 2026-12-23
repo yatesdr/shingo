@@ -410,7 +410,7 @@ func (s *StationService) OrderReleaseOffers(list []orders.Order) (map[int64]*rel
 	return offers, refused
 }
 
-// releaseHeld is the chip: the hold or rejection sentence of every live leg at
+// releaseHeld is the panel's Release line: the hold or rejection sentence of every live leg at
 // the node (L9), not only the runtime's active order's.
 func releaseHeld(legs []orders.Order) string {
 	var out []string

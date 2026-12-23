@@ -110,7 +110,7 @@ func TestKeepStagedKeeper_CancelPausesAndRequestResumes(t *testing.T) {
 	if asks := sweeps(t, eng, 3); len(asks) != 0 {
 		t.Fatalf("asked %+v after a cancel, want nothing", asks)
 	}
-	if w := eng.KeepStagedNote(ksLine); !strings.Contains(w.Note, "stopped here by Pat") || w.Hold != domain.HoldPerson {
+	if w := eng.KeepStagedNote(ksLine); !strings.Contains(w.Note, "Stopped by Pat") || w.Hold != domain.HoldPerson {
 		t.Fatalf("board word = %+v, want it to say Pat stopped the keeper", w)
 	}
 	_, err := eng.RequestNodeMaterial(nodeID, 1)
@@ -157,7 +157,7 @@ func TestKeepStagedKeeper_APersonsCancelOfARefillHoldsOnlyKeepStaged(t *testing.
 		t.Errorf("asked %+v after the cancel, want nothing", asks)
 	}
 	ks, ar := keptSpotHeld(t, db, nodeID)
-	if want := "cancelled order " + itoa(refill.ID); ks.Held != domain.HoldPerson || ks.By != "Pat" || ks.Why != want {
+	if want := "Cancelled an order"; ks.Held != domain.HoldPerson || ks.By != "Pat" || ks.Why != want {
 		t.Errorf("after the refill's cancel keep-staged holds %+v, want a person's by Pat (%q)", ks, want)
 	}
 	if ar.Held != domain.HoldNone {

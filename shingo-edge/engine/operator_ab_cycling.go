@@ -19,7 +19,7 @@ import (
 // holds an empty of the running style's carrier.
 //
 //	UNCHANGED      the plan moves nothing at this side (DiffStyleClaims, the
-//	               reuse shortcuts, ApplyAlreadyDone)
+//	               reuse shortcuts, applyAlreadyDone)
 //	DELIVERED      its changeover order delivered or confirmed; a consume side
 //	               must also hold the incoming style's material
 //	ENDED WITHOUT  failed, cancelled or skipped: no carrier came, so the

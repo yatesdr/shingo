@@ -341,7 +341,7 @@ type Engine struct {
 	keepStagedNotes sync.Map
 	// leftSpots is each keep-staged spot no line keeps any more, and the
 	// process node of the line that kept it, until Core has cleared it
-	// (leaveSpots, clearLeftSpot).
+	// (leaveSpots, recallLeftSpots, clearLeftSpot).
 	leftSpots sync.Map
 	// lineStops is what the idle rule remembers of each line between passes
 	// (process id -> lineStop): its last part and whether it was stopped, so
@@ -427,6 +427,9 @@ type Config struct {
 	// nothing else: the time a pass records is the process clock's, so the
 	// watch keeps one clock with the monitor beside it (runSlotWatch).
 	SlotWatchClock clock.Clock
+	// AskClock is the same for a tap's wait for Core's answer (askBook.waitsOn),
+	// but nil is the wall clock, sim or not.
+	AskClock clock.Clock
 	// CatidStableWindow, when set, is the CATID monitor's stability window in
 	// place of its 60 s. Production leaves it zero (PIN:
 	// TestCatidWindow_SixtySecondsOnEveryTracker). A duration and not a clock:
@@ -463,6 +466,7 @@ func New(c Config) *Engine {
 		strandedClock:     c.StrandedClock,
 		slotWatchClock:    c.SlotWatchClock,
 		catidStableWindow: c.CatidStableWindow,
+		asks:              askBook{waitClock: c.AskClock},
 		Events:            NewEventBus(),
 		stopChan:          make(chan struct{}),
 		cutoverPokes:      make(chan int64, 64),
@@ -483,7 +487,7 @@ func New(c Config) *Engine {
 	e.stationService.SetLoaderResolver(stationLoaderResolver{e})
 	e.stationService.SetKeepStagedResolver(e.KeepStagedNote)
 	e.stationService.SetUnloaderAskResolver(e.UnloaderAskNote)
-	// The card's SENT, WAITING FOR CORE: the reading CANCEL and a second REQUEST decide by.
+	// The card's REQUEST SENT: the reading CANCEL and a second REQUEST decide by.
 	e.stationService.SetCoreWaitResolver(cardCoreWait)
 	e.stationService.SetWorksLineResolver(worksTheCell)
 	// The RELEASE window: a waiting position while a changeover act naming it is out.
@@ -586,6 +590,7 @@ func (e *Engine) Start() {
 
 	// Reconcile any in-progress changeover against order statuses
 	e.restoreChangeoverState()
+	e.recallLeftSpots()
 
 	// Core's loaders as this Edge holds them, and the take run once without a
 	// send: the positions they hold marked as loader windows (the rows from

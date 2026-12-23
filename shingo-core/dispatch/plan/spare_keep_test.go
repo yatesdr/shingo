@@ -1,10 +1,15 @@
 package plan
 
-import "testing"
+import (
+	"testing"
+
+	"shingo/protocol"
+)
 
 // TestKeepSpot is the kept spot's decision, a row per thing that can stand
 // there or still be on its way. A wrong bin a queued swap waits to set down
 // behind goes home, and a spot nothing will fill is never left without a word.
+// The sentence that needs a person, and no other, ends as the station looks for.
 // MUTATION: treat a queued order as a sent one in standing; the wrong bin stays
 // under the swap that waits for it to go.
 func TestKeepSpot(t *testing.T) {
@@ -18,6 +23,7 @@ func TestKeepSpot(t *testing.T) {
 		idle   bool // no bin may be brought
 		act    SpotAct
 		say    string
+		person bool // the sentence needs a person
 	}{
 		{name: "bare", act: SpotBring},
 		{name: "bare, nothing to be brought", idle: true},
@@ -49,11 +55,14 @@ func TestKeepSpot(t *testing.T) {
 			orders: []SpotOrder{{NeedsBin: true, Takes: true, Away: true}}, say: "An order is taking bin B1 off SPOT."},
 		{name: "a wrong bin another order holds", bin: wrong(true, false), say: "An order holds bin B1 on SPOT."},
 		{name: "a wrong bin whose take-home failed", bin: wrong(false, true),
-			say: "Bin B1 was not taken off SPOT. Move it by hand."},
+			say: "Bin B1 was not taken off SPOT. Move it by hand.", person: true},
 	} {
 		act, say := KeepSpot(SpotFacts{Spot: "SPOT", Fill: !c.idle, Bin: c.bin, Orders: c.orders})
 		if act != c.act || say != c.say {
 			t.Errorf("%s: act %d %q, want %d %q", c.name, act, say, c.act, c.say)
+		}
+		if _, got := protocol.ReadStuckBin(say); got != c.person {
+			t.Errorf("%s: %q reads as needing a person: %v, want %v", c.name, say, got, c.person)
 		}
 	}
 }

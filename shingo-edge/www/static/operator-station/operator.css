@@ -14,7 +14,6 @@
     --os-amber: #b8860b;
     --os-red: #c0392b;
     --os-blue: #2970d6;
-    --os-purple: #7b5ea7;
     --os-orange: #d4712a;
     --os-gray: #3a3f47;
     --os-gray-light: #4a5060;
@@ -200,7 +199,7 @@ body {
    as a loader/logistics action, distinct from CHANGEOVER (orange) / CUTOVER (green). */
 .os-header-btn.pull-full-home { background: #1f6b5a; color: #fff; }
 /* AUTO-REORDER ON/OFF — the line's switch, where Processes shows it. Off is
-   amber, the tile chip's colour: the line asks for nothing on its own. */
+   amber, as the tile says it: the line asks for nothing on its own. */
 .os-header-btn.auto-reorder { background: #2d4060; }
 .os-header-btn.auto-reorder.off { background: #ffd98a; color: #1a1204; }
 /* ROBOTS — the robot panel's toggle (operator-robot-panel.js), off until an
@@ -335,55 +334,68 @@ body {
 
 /* ===== Node Button ===== */
 
+/* A tile of the node grid (operator-render.js createNodeButton; what it says is
+   operator-tile.js). Dark, with its level as a bar; filled only for a person's
+   move: blue the operator's own, red a stop someone has to clear. Its rows
+   stand one under the other, so nothing is drawn over the name or the count.
+   --fit is set on a name, a count or a part too wide for the tile (fitTiles). */
 .os-node-btn {
-    position: relative;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    border: 3px solid transparent;
+    align-items: stretch;
+    background: var(--os-surface);
+    border: 1px solid var(--os-border);
     border-radius: var(--os-btn-radius);
-    padding: 10px 14px;
+    padding: 8px 14px 10px;
     cursor: pointer;
     touch-action: manipulation;
     overflow: hidden;
     transition: border-color 0.3s, background-color 0.3s;
 }
 .os-node-btn:active { opacity: 0.85; }
+.os-node-btn--act { background: var(--os-blue); border-color: var(--os-blue); }
+.os-node-btn--stop { background: var(--os-red); border-color: var(--os-red); }
 
-/* Node button content */
 .os-node-name {
-    position: absolute;
-    top: 8px;
-    left: 12px;
-    font-size: 16px;
+    flex: none;
+    font-size: calc(16px * var(--fit, 1));
+    line-height: 20px;
     font-weight: 700;
-    color: rgba(255,255,255,0.92);
+    color: var(--os-text);
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: calc(100% - 48px);
 }
 
-.os-node-icon {
-    position: absolute;
-    top: 8px;
-    right: 10px;
-    font-size: 18px;
-    opacity: 0.85;
+.os-node-middle {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
+.os-node-count {
+    flex: none;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    line-height: 1.1;
 }
 
 .os-node-remaining {
-    font-size: 42px;
+    font-size: calc(42px * var(--fit, 1));
     font-weight: 700;
-    line-height: 1.1;
-    color: #fff;
+    color: var(--os-text);
 }
+.os-node-remaining--word { font-size: calc(32px * var(--fit, 1)); }
 
-.os-node-capacity {
-    font-size: 16px;
-    color: rgba(255,255,255,0.55);
-    margin-top: -2px;
+/* The pack, and the parts of a count shown in UoP (a part used more than one a
+   cycle, tileCount), beside the count and quieter than it. */
+.os-node-capacity,
+.os-node-parts {
+    margin-left: 8px;
+    font-size: calc(18px * var(--fit, 1));
+    color: var(--os-text-muted);
 }
 
 /* The parts beside a count shown in UoP, for a part used more than one a
@@ -394,172 +406,66 @@ body {
     color: var(--os-text-muted);
 }
 
-/* A tile's parts, under its count in UoP, for a part used more than one a
-   cycle (tileCount): as quiet as the capacity. */
-.os-node-parts {
-    font-size: 16px;
-    font-weight: 600;
-    color: rgba(255,255,255,0.8);
-}
-
+/* The tile's one status, or the two holds, which stand side by side. */
 .os-node-status {
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    margin-top: 4px;
-    max-width: calc(100% - 16px);
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 14px;
+    font-size: 17px;
+    line-height: 22px;
+    text-align: center;
+    color: var(--os-text-muted);
 }
-
-.os-node-status-chip {
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: rgba(255,255,255,0.95);
-    background: rgba(0,0,0,0.32);
-    border-radius: 10px;
-    padding: 2px 8px;
-    line-height: 1.3;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/* A loader home's clear running with its empty still on it (CLEAR_RUNNING):
-   one line above the bin's label. */
-.os-node-partial {
-    position: absolute;
-    bottom: 40px;
-    left: 12px;
-    right: 12px;
-    font-size: 15px;
-    font-weight: 700;
-    color: #ffd27a;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
+.os-node-say--warn { color: var(--warning); font-weight: 600; }
 
 .os-node-payload {
-    position: absolute;
-    bottom: 8px;
-    left: 12px;
-    right: 12px;
-    font-size: 22px;
+    flex: none;
+    font-size: calc(22px * var(--fit, 1));
+    line-height: 26px;
+    min-height: 26px;
     font-weight: 700;
-    color: rgba(255,255,255,0.92);
+    color: var(--os-text);
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
     text-align: center;
 }
+/* A loader window's is its bin's label. */
+.os-node-payload--bin { font-size: calc(14px * var(--fit, 1)); font-weight: 600; }
 
-/* ETA pill row — one pill per active in-transit order. Two-robot swap
-   stacks two pills (Order A on top, Order B below). Sits between the UoP
-   count and the bottom-anchored payload code. Only rendered when at least
-   one order on the tile is in_transit/staged; hidden otherwise so idle
-   tiles stay clean. */
-.os-node-eta {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    margin-top: 6px;
-    max-width: calc(100% - 16px);
+/* --level is how full the bin is and --level-color the step it is on
+   (operator-util.js fillColor). An empty one keeps a red end, so it does not
+   read as a tile with no level. */
+.os-node-level {
+    flex: none;
+    height: 8px;
+    margin-top: 4px;
+    border-radius: 4px;
+    background: var(--bg-dark);
+    overflow: hidden;
+}
+.os-node-level-fill {
+    width: var(--level);
+    min-width: 8px;
+    height: 100%;
+    border-radius: 4px;
+    background: var(--level-color);
 }
 
-.os-node-eta-pill {
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: 0.3px;
-    color: #fff;
-    background: rgba(0, 0, 0, 0.34);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 12px;
-    padding: 3px 12px;
-    line-height: 1.2;
-    white-space: nowrap;
-}
+/* Tiles too low for their rows (fitTiles): the count and its status side by side. */
+.os-grid--short .os-node-middle { flex-direction: row; align-items: center; gap: 18px; }
+.os-grid--short .os-node-count { flex: 0 1 auto; }
+.os-grid--short .os-node-status { flex: none; }
 
-/* Overdue: now > eta + grace. Honest "running late" cue rather than a
-   countdown ticking past zero. Amber matches the existing low-stock /
-   warning palette so it reads as "something to keep an eye on", not
-   alarm-level. */
-.os-node-eta-pill.overdue {
-    background: var(--os-amber);
-    color: #fff;
-    border-color: rgba(255, 255, 255, 0.4);
-}
-
-/* Fill level colors */
-.os-node-btn.os-full { background: var(--os-green); }
-.os-node-btn.os-mid { background: var(--os-amber); }
-.os-node-btn.os-low { background: var(--os-red); }
-.os-node-btn.os-empty { background: var(--os-red); animation: os-pulse 1.5s ease-in-out infinite; }
-.os-node-btn.os-unclaimed { background: var(--os-gray); opacity: 0.5; cursor: default; }
-
-/* Drain (consume unloader) slot palette — the loader-board card colors, not the
-   saturated fills. Empty/idle is neutral dark (NOT a fault), inbound full is amber,
-   parked full is green. Drawn where an unloader window sits beside a press;
-   a station of loader tiles is the board (.os-pc-*). */
-.os-node-btn.os-drain-idle     { background: var(--os-surface); border-color: var(--os-border); }
-.os-node-btn.os-drain-awaiting { background: #2a2a1a; border-color: #5a5a2a; }
-.os-node-btn.os-drain-ready    { background: #1a3a1a; border-color: #2a5a2a; }
-
-@keyframes os-pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.55; }
-}
-
-/* Replenishing — blue inset ring stays as a "robot in motion at this
-   node" cue. Doesn't conflict with the priority states below since it's
-   an inset ring (border-style), not a background. */
-.os-node-btn.os-replenishing {
-    box-shadow: inset 0 0 0 4px var(--os-blue);
-}
-
-/* Priority states — solid backgrounds replace the fill-level color so
-   the operator gets one clear cue per tile. Pulse draws the eye toward
-   the node that needs action. CSS priority: release-ready and changeover
-   are mutually exclusive (the JS picks one; release-ready wins) and
-   override the .os-full / .os-mid / .os-low background rules above by
-   selector specificity (single-class to single-class — JS controls which
-   class is on the element). */
-.os-node-btn.os-changeover {
-    background: var(--os-orange);
-}
-
-/* Release-ready: solid blue + pulse. "Click to release now" cue. */
-.os-node-btn.os-release-ready {
-    background: var(--os-blue);
-    animation: os-pulse 1.6s ease-in-out infinite;
-}
-
-/* In-transit: purple. Priority sits between changeover (orange) and the
-   fill-state colors — when a robot is en route the operator's eye should
-   leave fill level behind and lock onto "stock is coming". CO and
-   release-ready still override (they need a click). The UoP number stays
-   visible in text so fill level isn't lost, just demoted. */
-.os-node-btn.os-in-transit {
-    background: var(--os-purple);
-}
-
-/* Banner label rendered inside the tile under the node name when the
-   tile is in a priority state. Sized to grab attention without
-   obscuring the count below. */
-.os-node-banner {
-    display: block;
-    margin: 4px 0 8px;
-    padding: 4px 10px;
-    font-size: 14px;
-    font-weight: 800;
-    letter-spacing: 1px;
-    color: #fff;
-    background: rgba(0, 0, 0, 0.28);
-    border-radius: 6px;
-    text-align: center;
-}
+/* On a filled tile everything is white: the fill is what speaks. */
+.os-node-btn--act .os-node-status,
+.os-node-btn--stop .os-node-status { font-size: 21px; font-weight: 700; color: var(--os-text); }
+.os-node-btn--act .os-node-capacity, .os-node-btn--act .os-node-parts,
+.os-node-btn--stop .os-node-capacity, .os-node-btn--stop .os-node-parts { color: rgba(255, 255, 255, 0.8); }
+.os-node-btn--act .os-node-level,
+.os-node-btn--stop .os-node-level { background: rgba(0, 0, 0, 0.28); }
+.os-node-btn--act .os-node-level-fill,
+.os-node-btn--stop .os-node-level-fill { background: var(--os-text); }
 
 /* ===== Modal Backdrop ===== */
 
@@ -682,6 +588,50 @@ body {
     color: var(--os-orange);
     margin-bottom: 4px;
 }
+/* An order whose bin is leaving: listed, and nothing to act on. */
+.os-order-departed { color: var(--os-text-dim); }
+
+/* ===== The position's problems, one line each (operator-modal.js panelRows) ===== */
+
+.os-panel-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 0;
+    border-top: 1px solid var(--os-border);
+}
+.os-panel-say { flex: 1; min-width: 0; }
+.os-panel-bold { font-size: 19px; line-height: 1.3; font-weight: 700; }
+.os-panel-row--stop {
+    margin: 0 -8px;
+    padding: 12px 8px;
+    border-radius: 10px;
+    border-top: none;
+    background: var(--os-red);
+}
+.os-panel-why { font-size: 16px; line-height: 1.35; color: var(--os-text-muted); }
+.os-panel-why::first-letter { text-transform: uppercase; }
+.os-panel-row--stop .os-panel-why { color: var(--os-text); }
+.os-panel-restart {
+    flex: none;
+    min-height: var(--os-touch-min);
+    padding: 0 20px;
+    border: 1px solid var(--os-text-dim);
+    border-radius: 12px;
+    background: none;
+    color: var(--os-text);
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.os-panel-restart:active { opacity: 0.8; }
+.os-panel-restart:disabled { opacity: 0.4; cursor: default; }
+
+/* What holds a loader's waiting orders: under the part it holds, or above the
+   parts when it holds several. */
+.os-demand-why { font-size: 14px; line-height: 1.35; white-space: pre-line; margin-bottom: 8px; color: var(--os-text-muted); }
+.os-demand-card .os-demand-why { margin: 2px 0 0; }
 
 /* ===== Lineside Bar + Stranded Chips (phase 4) ===== */
 
@@ -845,7 +795,7 @@ body {
     cursor: default;
 }
 /* A button whose own words are the news: how the line stands (the grey one,
-   operator-modal.js cellCardAction: SENT, WAITING FOR CORE), or that it waits
+   operator-modal.js cellCardAction: REQUEST SENT), or that it waits
    on Core (CONFIRM LOAD, operator-load-bin.js drawSubmit; PUSH EMPTY,
    operator-render.js waitingDoor). An outline with readable text, not dimmed. */
 .os-action-btn.close:disabled,
@@ -856,10 +806,11 @@ body {
 /* Why the button above cannot be tapped (actionBtn): a touch panel has no
    hover to carry it. */
 .os-action-why {
-    font-size: 13px;
-    line-height: 1.4;
-    color: #aab;
-    margin-top: -4px;
+    font-size: 16px;
+    line-height: 1.35;
+    text-align: center;
+    white-space: pre-line;
+    color: var(--os-text-muted);
 }
 
 .os-action-btn.request { background: var(--os-blue); }
@@ -1154,13 +1105,14 @@ body.os-edge-away [data-sends] {
     .os-health-badge { width: 10px; height: 10px; }
     .os-header-right { gap: 6px; }
 
-    .os-node-name { font-size: 14px; top: 6px; left: 8px; }
-    .os-node-icon { font-size: 15px; top: 6px; right: 8px; }
-    .os-node-remaining { font-size: 36px; }
-    .os-node-capacity { font-size: 14px; }
-    .os-node-payload { font-size: 19px; bottom: 6px; left: 8px; right: 8px; }
-    .os-node-eta-pill { font-size: 15px; padding: 2px 10px; }
-    .os-node-btn { padding: 8px 10px; border-radius: 10px; }
+    .os-node-name { font-size: calc(14px * var(--fit, 1)); line-height: 18px; }
+    .os-node-remaining { font-size: calc(34px * var(--fit, 1)); }
+    .os-node-remaining--word { font-size: calc(26px * var(--fit, 1)); }
+    .os-node-capacity, .os-node-parts { font-size: calc(15px * var(--fit, 1)); }
+    .os-node-status { font-size: 15px; line-height: 18px; }
+    .os-node-btn--act .os-node-status, .os-node-btn--stop .os-node-status { font-size: 17px; }
+    .os-node-payload { font-size: calc(18px * var(--fit, 1)); line-height: 21px; min-height: 21px; }
+    .os-node-btn { padding: 6px 10px 8px; border-radius: 10px; }
 
     .modal--touch .modal { padding: 16px; border-radius: 14px; }
     .modal--touch .modal-node-name { font-size: 20px; }
@@ -1231,10 +1183,14 @@ body.os-edge-away [data-sends] {
     .os-header-style { padding: 3px 8px; min-height: 32px; max-width: 160px; }
     .os-header-style-label { font-size: 8px; letter-spacing: 0.5px; }
     .os-header-style-value { font-size: 12px; }
-    .os-node-remaining { font-size: 30px; }
-    .os-node-name { font-size: 12px; }
-    .os-node-payload { font-size: 16px; }
-    .os-node-eta-pill { font-size: 13px; padding: 2px 8px; }
+    .os-node-name { font-size: calc(12px * var(--fit, 1)); line-height: 15px; }
+    .os-node-remaining { font-size: calc(28px * var(--fit, 1)); }
+    .os-node-remaining--word { font-size: calc(22px * var(--fit, 1)); }
+    .os-node-btn { padding: 4px 8px 5px; }
+    .os-node-level { height: 6px; margin-top: 2px; }
+    .os-node-status { font-size: 13px; line-height: 16px; }
+    .os-node-btn--act .os-node-status, .os-node-btn--stop .os-node-status { font-size: 15px; }
+    .os-node-payload { font-size: calc(15px * var(--fit, 1)); line-height: 18px; min-height: 18px; }
 
     .os-keypad { width: min(96vw, 360px); padding: 10px; }
     .os-keypad-display { font-size: 26px; padding: 10px; margin-bottom: 6px; }

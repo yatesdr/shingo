@@ -1,18 +1,16 @@
-import { el, fillColor, postAction, postAnswer, SENDS, STATION_TOASTS, fetchWithTimeout, formatETA } from './operator-util.js';
+import { el, postAction, postAnswer, sayLostTap, SENDS, STATION_TOASTS, fetchWithTimeout } from './operator-util.js';
 import { formatClock } from '/static/shared/clock.js';
 import { toast } from '/static/shared/notice.js';
 import { countBracketed, typedNote } from '/static/shared/count-words.js';
-import { getView, claimedNodes, isReplenishing, getLink } from './operator-state.js';
-import { isActive } from './order-status.js';
-import { ROLE_WORDS, clearRunning, CLEAR_RUNNING } from './operator-window-state.js';
-import { loaderOf, tileRole, takesBare, stageTwoOn, carriersOf, isDedicated, isUnloaderWindow, boardLayout, isBoard, staleSign } from './operator-board-model.js';
+import { getView, claimedNodes, getLink } from './operator-state.js';
+import { tileView } from './operator-tile.js';
+import { loaderOf, takesBare, stageTwoOn, carriersOf, isDedicated, isUnloaderWindow, boardLayout, isBoard, staleSign } from './operator-board-model.js';
 import { clearChoices, choiceLabel, heightWords, isLit, clearHighlight } from './operator-board-model.js';
-import { windowWords, tileCount, ratioFor, tilePart } from './operator-board-model.js';
+import { ratioFor } from './operator-board-model.js';
 import { binsActable, binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
 import { renderBoard, resetBoard } from './operator-board.js';
 import { mountFlowPanel, openFlowPanel, syncFlowPanel } from './operator-flow.js';
 import { ensureComposer } from './composer-boot.js';
-import { confirmRestartKeeper } from './operator-supply-refusal.js';
 import { openKeypad } from './operator-keypad.js';
 
 const grid = document.getElementById('os-grid');
@@ -24,9 +22,11 @@ const footerBadge = document.getElementById('os-footer-badge');
 let openModalRef = null;
 let openLoadBinRef = null;
 let loadViewRef = null;
+let cardActionRef = null;
 
 export function setRenderRefs(refs) {
     openModalRef = refs.openModal;
+    cardActionRef = refs.cardAction;
     openLoadBinRef = refs.openLoadBin;
     loadViewRef = refs.loadView;
 }
@@ -115,8 +115,8 @@ export function renderHeader() {
     }
 
     // The line's auto-reorder switch, where Processes shows it on the station
-    // (view.auto_reorder_switch), named as the line's: a tile's chip is its
-    // own position's (auto_reorder_chip, "REORDER AT 110: ..."). The server
+    // (view.auto_reorder_switch), named as the line's: a tile's word is its own
+    // position's (auto_reorder_chip, "Auto-reorder off"). The server
     // refuses turning it on without a readable counter and says why.
     if (view.auto_reorder_switch) {
         const on = !!view.auto_reorder_switch.on;
@@ -208,10 +208,17 @@ async function confirmCancelChangeover() {
 // will be sent home with its bin (changeover-start.js cancelChangeover), then
 // what came of it, said (cancelOutcome); it resolves true once the changeover
 // is cancelled. changeover-start.js loads on the first CANCEL, as for the
-// composer, not on the board's cold boot.
+// composer, not on the board's cold boot; one that does not load is a lost tap.
+// PIN: TestJSUnits/operator-loader-station.test.js
 export function cancelChangeoverAt(url) {
     return (async () => {
-        const { cancelChangeover, cancelOutcome, KEEP } = await import('/static/js/changeover-start.js');
+        const start = await import('/static/js/changeover-start.js').catch((err) => {
+            console.error('changeover-start.js', err);
+            sayLostTap();
+            return null;
+        });
+        if (!start) return false;
+        const { cancelChangeover, cancelOutcome, KEEP } = start;
         const answer = await cancelChangeover((body) => postAnswer(url, body), {},
             (sentence) => confirmCancelSentence(sentence, KEEP));
         if (answer.said) {
@@ -396,6 +403,7 @@ export function renderGrid() {
     for (const entry of nodes) {
         grid.appendChild(createNodeButton(entry));
     }
+    fitTiles();
 }
 
 // confirmUnloadHeld is a held partial's tap: no plain CLEAR, because the count
@@ -962,212 +970,42 @@ function gridDimensions() {
     return { cols: cols, rows: Math.max(2, Math.ceil(count / cols)) };
 }
 
-// unloaderWindowColour maps an unloader window (isUnloaderWindow) to the
-// loader-board card palette (not the saturated fill colors): full parked = green,
-// full inbound = amber, empty = neutral.
-function unloaderWindowColour(entry) {
-    const bs = entry.bin_state;
-    const awaiting = (entry.orders || []).some(o => isActive(o.status));
-    if (bs && bs.occupied && bs.payload_code) return 'os-drain-ready';
-    if (awaiting) return 'os-drain-awaiting';
-    return 'os-drain-idle';
-}
-
+// createNodeButton draws one tile: what it says is tileView's (operator-tile.js);
+// a tap opens its panel, or at an unloader window the panel its bin calls for.
 function createNodeButton(entry) {
     const claim = entry.active_claim;
     const loader = loaderOf(entry);
-    const runtime = entry.runtime || {};
-    const remaining = runtime.remaining_uop_cached != null ? runtime.remaining_uop_cached : 0;
-    const capacity = claim ? claim.uop_capacity : 0;
+    const left = entry.runtime && entry.runtime.remaining_uop_cached != null ? entry.runtime.remaining_uop_cached : 0;
+    // A child tile's panel offers no act, and neither does its tile.
+    const card = claim && !loader && !entry.child_of_node ? cardActionRef(entry, claim, left) : null;
+    const tile = tileView(entry, card);
+    const btn = el('div', { className: 'os-node-btn' + (tile.kind ? ' os-node-btn--' + tile.kind : '') });
 
-    // Tile background by priority: release-ready (blue) > changeover (orange)
-    // > in-transit (purple) > fill state, one cue per tile, not a stack of
-    // overlays; replenishing stays an inset ring. In-transit covers staged (a
-    // robot parked at its wait point in a two-robot swap, still inbound), so
-    // the tile does not flicker colour as the robot comes closest.
-    const releaseReady = isReleaseReady(entry);
-    const inChangeover = !!entry.changeover_task;
-    // Dispatched is inbound too (a robot is being sent), so it is purple.
-    const inboundOrders = (entry.orders || []).filter(o =>
-        o.status === 'in_transit' || o.status === 'staged' || o.status === 'dispatched'
-    );
-    const unloaderWindow = isUnloaderWindow(entry);
-    let stateClass;
-    if (unloaderWindow) {
-        // An unloader window owns its palette (idle/awaiting/ready): an
-        // in_transit order there is the outbound empty leaving after a clear,
-        // not a full arriving, so purple (inbound) would be a lie.
-        // unloaderWindowColour maps any active order to amber 'awaiting', an
-        // AMR-fed unloader's inbound full included.
-        stateClass = unloaderWindowColour(entry);
-    } else if (releaseReady) {
-        stateClass = 'os-release-ready';
-    } else if (inChangeover) {
-        stateClass = 'os-changeover';
-    } else if (inboundOrders.length > 0) {
-        stateClass = 'os-in-transit';
-    } else {
-        stateClass = nodeColorClass(entry);
-    }
-    const btn = el('div', { className: 'os-node-btn ' + stateClass });
-
-    if (isReplenishing(entry)) btn.classList.add('os-replenishing');
-
-    btn.appendChild(el('span', { className: 'os-node-name', textContent: entry.node.name }));
-
-    // The residue of a refusal, once it has been answered. NOT the alert — the
-    // modal was the alert, and it is gone. This is what answers "why is this cell
-    // stopped" for the operator who walks up ten minutes later, for the incoming
-    // shift, and for the team lead, without ever interrupting again. Who
-    // refused is in the tile's panel (renderModal): a touch panel has no hover.
-    var refusedForMe = entry.supply_refused_for_me;
-    if (refusedForMe && refusedForMe.answered) {
-        const chip = el('span', {
-            className: 'os-node-alarm',
-            textContent: 'NO ' + refusedForMe.payload_code,
+    btn.appendChild(el('span', { className: 'os-node-name', textContent: tile.name }));
+    const middle = el('div', { className: 'os-node-middle' });
+    const count = el('div', { className: 'os-node-count' });
+    count.appendChild(el('span', { className: 'os-node-remaining' + (tile.word ? ' os-node-remaining--word' : ''), textContent: tile.count }));
+    if (tile.of) count.appendChild(el('span', { className: 'os-node-capacity', textContent: tile.of }));
+    if (tile.parts) count.appendChild(el('span', { className: 'os-node-parts', textContent: tile.parts }));
+    middle.appendChild(count);
+    if (tile.says.length > 0) {
+        const status = el('div', { className: 'os-node-status' });
+        tile.says.forEach(function (w) {
+            status.appendChild(el('span', { className: 'os-node-say' + (w.warn ? ' os-node-say--warn' : ''), textContent: w.text }));
         });
-        chip.style.cssText = 'position:absolute;bottom:4px;right:4px;font-size:11px;' +
-            'font-weight:700;color:#1a1204;background:#ffd98a;padding:2px 6px;border-radius:4px';
-        btn.appendChild(chip);
+        middle.appendChild(status);
+    }
+    btn.appendChild(middle);
+    btn.appendChild(el('span', { className: 'os-node-payload' + (loader ? ' os-node-payload--bin' : ''), textContent: tile.part }));
+    if (tile.level) {
+        const bar = el('div', { className: 'os-node-level' });
+        bar.style.setProperty('--level', tile.level.pct + '%');
+        bar.style.setProperty('--level-color', tile.level.color);
+        bar.appendChild(el('div', { className: 'os-node-level-fill' }));
+        btn.appendChild(bar);
     }
 
-    // Keep-staged keeper: held (its keeper row or the line's switch) or unable
-    // to keep its spot, in the server's words (keep_staged_chip,
-    // domain.KeepStagedChip). Amber, because it asks someone to do something;
-    // the sentence is the server's (keep_staged_note), in the tile's panel.
-    // Top-left, so it does not sit on the bottom-left chips.
-    if (entry.keep_staged_chip) {
-        const restart = !!entry.keep_staged_restart;
-        const ks = el('span', {
-            className: 'os-node-alarm',
-            textContent: entry.keep_staged_chip + (restart ? ' - TAP TO RESTART' : ''),
-        });
-        ks.style.cssText = 'position:absolute;top:4px;left:4px;font-size:11px;' +
-            'font-weight:700;padding:2px 6px;border-radius:4px;color:#1a1204;background:#ffd98a';
-        // A held keeper restarts from its own chip (keep_staged_restart): the
-        // tap is the chip's, not the tile's, so it does not open the node.
-        if (restart) {
-            ks.style.cursor = 'pointer';
-            ks.addEventListener('click', function (evt) {
-                evt.stopPropagation();
-                confirmRestartKeeper(entry.node.id, entry.node.name, 'keep_staged', loadViewRef);
-            });
-        }
-        btn.appendChild(ks);
-    }
-
-    // The position's automatic ask is held: its reorder point and the cause in
-    // the server's words (auto_reorder_chip, domain.ReorderHoldChip), "REORDER
-    // AT 110: LINE IDLE". None for the line's switch where the header carries
-    // it. Amber, below the tile's name and the keeper's chip; the sentence
-    // (auto_reorder_note) is in the panel. A hold a person may end restarts
-    // from the chip (auto_reorder_restart), as the keep-staged chip does.
-    if (entry.auto_reorder_chip) {
-        const restart = !!entry.auto_reorder_restart;
-        const ar = el('span', {
-            className: 'os-node-alarm',
-            textContent: entry.auto_reorder_chip + (restart ? ' - TAP TO RESTART' : ''),
-        });
-        ar.style.cssText = 'position:absolute;left:4px;top:32px;font-size:11px;' +
-            'font-weight:700;padding:2px 6px;border-radius:4px;color:#1a1204;background:#ffd98a';
-        if (restart) {
-            ar.style.cursor = 'pointer';
-            ar.addEventListener('click', function (evt) {
-                evt.stopPropagation();
-                confirmRestartKeeper(entry.node.id, entry.node.name, 'auto_reorder', loadViewRef);
-            });
-        }
-        btn.appendChild(ar);
-    }
-
-    // The line moved onto this sequential position before its bin arrived:
-    // its strokes are logged until the bin lands. Informational; the sentence
-    // is the server's (count_waits), in the tile's panel.
-    if (entry.count_waits) {
-        const waits = el('span', { className: 'os-node-alarm', textContent: 'NO BIN: STROKES LOGGED' });
-        waits.style.cssText = 'position:absolute;bottom:4px;left:4px;font-size:11px;' +
-            'font-weight:700;padding:2px 6px;border-radius:4px;color:#dbe7f5;background:#2b3a4d';
-        btn.appendChild(waits);
-    }
-
-    // CONTAINED chip: the bin on this tile carries a payload whose quality
-    // containment flag is active, so its next FG-bound delivery diverts to the
-    // hold spot. Red, and it asks nothing of anyone (the system working), so an
-    // operator watching the tile sees the divert coming; what it means is in
-    // the tile's panel.
-    if (entry.containment_flagged) {
-        const chip = el('span', {
-            className: 'os-node-alarm',
-            textContent: 'CONTAINED',
-        });
-        chip.style.cssText = 'position:absolute;top:4px;right:4px;font-size:11px;' +
-            'font-weight:700;color:#fff;background:#842029;padding:2px 6px;border-radius:4px';
-        btn.appendChild(chip);
-    }
-
-    // Banner label for the priority states. The full-tile background
-    // already signals "something is up"; the label says what.
-    if (releaseReady && !unloaderWindow) {
-        btn.appendChild(el('span', { className: 'os-node-banner', textContent: 'RELEASE READY' }));
-    } else if (inChangeover && !unloaderWindow) {
-        btn.appendChild(el('span', { className: 'os-node-banner', textContent: 'CHANGEOVER' }));
-    }
-
-    // [REP] corner badge stays for replenishing (different signal — bin
-    // move in flight). [CO] badge is suppressed because the full-tile
-    // CHANGEOVER banner makes it redundant.
-    const icon = statusIcon(entry);
-    if (icon && icon === '[REP]') {
-        btn.appendChild(el('span', { className: 'os-node-icon', textContent: icon }));
-    }
-
-    if (loader) {
-        const binState = entry.bin_state;
-        const binLabel = binState && binState.bin_label ? binState.bin_label : '';
-        // "Awaiting stock" = any non-terminal order: the words go on saying it
-        // while the order moves through its statuses (windowWords).
-        const hasActiveOrder = (entry.orders || []).some(o => isActive(o.status));
-        const awaiting = (ROLE_WORDS[tileRole(entry)] && ROLE_WORDS[tileRole(entry)].awaiting) || 'STOCK';
-        const statusText = windowWords(entry, awaiting, hasActiveOrder);
-        btn.appendChild(el('span', { className: 'os-node-remaining', textContent: statusText }));
-        // A home whose clear runs with its empty still on it says the job above
-        // the bin's label; the board's card says the same.
-        if (tileRole(entry) === 'produce' && clearRunning(entry)) {
-            btn.appendChild(el('span', { className: 'os-node-partial', textContent: CLEAR_RUNNING }));
-        }
-        if (binLabel) {
-            const labelEl = el('span', { className: 'os-node-payload', textContent: binLabel });
-            labelEl.style.cssText = 'font-size:14px;font-weight:600;color:#fff';
-            btn.appendChild(labelEl);
-        } else {
-            btn.appendChild(el('span', { className: 'os-node-payload', textContent: 'Manual Swap' }));
-        }
-    } else {
-        // NO BIN, not 0: a claimed node with no carrier bound has nothing to
-        // count, and a bare 0 reads as a slot that has run out, which the
-        // operator acts on. The claim's capacity is not put in the count: Core
-        // reads that field as a physical measurement (SwitchNode).
-        const noCarrier = claim && runtime.active_bin_id == null;
-        // The count and the pack in UoP above a ratio of 1, the parts under
-        // them; at 1 the tile as it always was (tileCount).
-        const shown = tileCount(claim, remaining, capacity, noCarrier, entry.bin_ratio);
-        btn.appendChild(el('span', {
-            className: 'os-node-remaining',
-            textContent: claim ? (noCarrier ? 'NO BIN' : String(shown.count)) : '--'
-        }));
-        if (claim && capacity > 0 && !noCarrier) {
-            btn.appendChild(el('span', {
-                className: 'os-node-capacity',
-                textContent: '/ ' + shown.capacity
-            }));
-        }
-        if (shown.parts) btn.appendChild(el('span', { className: 'os-node-parts', textContent: shown.parts }));
-        const payloadText = claim ? (tilePart(entry) || 'Unassigned') : '';
-        appendETAPills(btn, inboundOrders, entry.bin_state, (entry.orders || []).some(o => o.awaits_core));
-        btn.appendChild(el('span', { className: 'os-node-payload', textContent: payloadText }));
-    }
-
-    if (unloaderWindow) {
+    if (isUnloaderWindow(entry)) {
         // Unloader window tap logic:
         //   full parked  → confirm-swap panel (with optional carrier picker)
         //   empty parked → push-empty confirmation panel
@@ -1177,12 +1015,13 @@ function createNodeButton(entry) {
             const fullPresent = bs && bs.occupied && bs.payload_code;
             const emptyPresent = bs && bs.occupied && !bs.payload_code;
             if (bs && bs.held_since) { confirmUnloadHeld(entry.node.id, bs.held_for, bs.held_uop, takesBare(entry), bs.uop_capacity, bs.payload_code); return; }
-            // The panel lights what the window should go back as (clearHighlight).
+            // The panel lights what the window should go back as (clearHighlight),
+            // and offers the types of the bin's own family (clearChoices).
             const lit = loader.leaves_bare ? null : clearHighlight(entry, getView().serves);
             if (fullPresent) confirmUnloadSwap(entry.node.id, carriersOf(entry),
-                entry.runtime && entry.runtime.remaining_uop_cached, !!loader.leaves_bare, lit);
+                entry.runtime && entry.runtime.remaining_uop_cached, !!loader.leaves_bare, lit, bs.bin_type_code);
             else if (emptyPresent) confirmPushEmpty(entry.node.id, carriersOf(entry), !!bs.bare, lit,
-                bs.bare && takesBare(entry) ? stageTwoOn(entry) : null);
+                bs.bare && takesBare(entry) ? stageTwoOn(entry) : null, bs.bin_type_code);
         });
     } else {
         btn.addEventListener('click', () => openModalRef(entry.node.id));
@@ -1190,117 +1029,20 @@ function createNodeButton(entry) {
     return btn;
 }
 
-// Renders one pill for a request Core has not taken (untaken: awaits_core on
-// any of the tile's orders, said once for a pair; no robot is coming for it
-// yet, so it is no inbound order and does not colour the tile), then one per
-// inbound order, by its state:
-//   - this station's cancel sent       → "Cancel sent" (the order keeps
-//     Core's status until Core's word ends it)
-//   - Core refused the cancel          → "Not cancelled", Core's sentence its title
-//   - dispatched                       → the robot's name, "Dispatched" until the
-//     fleet names one (Core tells dispatched before any robot moves)
-//   - in_transit + no bin at this node → ETA countdown ("ETA: ~3 min")
-//   - staged, released here, and Core  → "Released, waiting on the robot
-//     holds it until the robot system    system" (release_unsettled)
-//     says whether it took it
-//   - staged, released here and sent   → "Released · sent" (the robot
-//     leaves when Core says so)
-//   - staged, sent home by Core's      → "Going home"
-//     changeover act (sent_home)
-//   - staged                           → "Arrived" (robot at the spot)
-//   - in_transit + bin already at node → skip (the order has reverted
-//     to in_transit on the back half of a two-robot swap — partner
-//     robot leaving with the old bin; operator already had their
-//     moment when the bin first landed)
-//
-// inboundOrders is the same list used by the color-priority decision in
-// createNodeButton so the pill row and the background color can't
-// disagree. binAtNode discriminates the approach half from the depart
-// half of a swap; without it the pill would tick into "Running late"
-// even though the robot has been at the spot for minutes.
-function appendETAPills(btn, inboundOrders, binState, untaken) {
-    const binAtNode = !!(binState && binState.occupied);
-    const pills = untaken ? [{ text: 'Sent, waiting for Core', overdue: false }] : [];
-    (inboundOrders || []).forEach(o => {
-        if (o.cancel_sent) {
-            // This station's cancel is out; the order keeps Core's status
-            // until Core's word ends it (or says it cannot).
-            pills.push({ text: 'Cancel sent', overdue: false });
-        } else if (o.cancel_refused) {
-            // Core said it cannot cancel; its sentence is the pill's title.
-            pills.push({ text: 'Not cancelled', overdue: true, title: o.cancel_refused });
-        } else if (o.status === 'dispatched') {
-            pills.push({ text: o.robot_id || 'Dispatched', overdue: false });
-        } else if (o.status === 'staged' && o.sent_home) {
-            // Core's changeover act sends the robot home with its bin.
-            pills.push({ text: 'Going home', overdue: false });
-        } else if (o.status === 'staged' && o.release_unsettled) {
-            // Released here; the robot system has not said whether it took it.
-            pills.push({ text: 'Released, waiting on the robot system', overdue: false });
-        } else if (o.status === 'staged' && o.release_sent) {
-            // Released here and sent; the robot leaves when Core says so.
-            pills.push({ text: 'Released · sent', overdue: false });
-        } else if (o.status === 'staged') {
-            pills.push({ text: 'Arrived', overdue: false });
-        } else if (o.status === 'faulted') {
-            // The pill is one word ("Fault" / "Replanning"); the reason is in
-            // the node's panel. Red once it is a fault, not a replan.
-            const word = (o.fault_line || 'Replanning').split(' · ')[0];
-            pills.push({ text: word, overdue: word !== 'Replanning' });
-        } else if (o.status === 'in_transit' && !binAtNode) {
-            const d = formatETA(o.eta);
-            if (!d.empty) pills.push(d);
-        }
+// fitTiles keeps what a tile says inside it: a word cut short is one the operator
+// cannot read. On a screen whose tiles are too low for their rows the count and
+// its status stand side by side (os-grid--short), and then a name, a count or a
+// part wider than its tile is stepped down in size until it fits.
+// PIN: TestJSUnits/operator-tile.test.js
+function fitTiles() {
+    grid.classList.remove('os-grid--short');
+    const low = Array.from(grid.querySelectorAll('.os-node-middle')).some(function (m) { return m.scrollHeight > m.clientHeight; });
+    if (low) grid.classList.add('os-grid--short');
+    const wide = [];
+    grid.querySelectorAll('.os-node-name, .os-node-count, .os-node-payload').forEach(function (n) {
+        if (n.scrollWidth > n.clientWidth) wide.push([n, n.clientWidth / n.scrollWidth]);
     });
-    if (pills.length === 0) return;
-    const row = el('div', { className: 'os-node-eta' });
-    pills.forEach(p => {
-        row.appendChild(el('span', {
-            className: 'os-node-eta-pill' + (p.overdue ? ' overdue' : ''),
-            textContent: p.text,
-            title: p.title,
-        }));
-    });
-    btn.appendChild(row);
-}
-
-// isReleaseReady drives the os-release-ready blue glow.
-// Production: swap_ready (store.ComputeSwapReady), the pair released as one.
-// Changeover: a leg parked at a station wait of a purpose the server offers a
-// changeover RELEASE of (release_purposes' offer: ready or tooling done, at a
-// node the changeover changes), the button changeoverReleasePurpose draws.
-// The act at the click decides what goes and what holds, and a supply that
-// cannot go yet is held with an intent that goes by itself, so the glow does
-// not wait on the supply. A node the changeover leaves unchanged keeps its
-// production glow.
-function isReleaseReady(entry) {
-    if (entry.swap_ready) return true;
-    return (entry.release_purposes || []).some(p => p.ready && p.offer);
-}
-
-function nodeColorClass(entry) {
-    const claim = entry.active_claim;
-    const remaining = entry.runtime ? entry.runtime.remaining_uop_cached : 0;
-    if (loaderOf(entry)) {
-        const hasActiveOrder = entry.orders && entry.orders.some(o => isActive(o.status));
-        if (hasActiveOrder) return 'os-mid';
-        return remaining > 0 ? 'os-full' : 'os-empty';
-    }
-    if (!claim) return 'os-unclaimed';
-    const capacity = claim.uop_capacity || 1;
-    if (remaining <= 0) return 'os-empty';
-    const pct = remaining / capacity;
-    if (pct < 0.33) return 'os-low';
-    if (pct < 0.66) return 'os-mid';
-    return 'os-full';
-}
-
-function statusIcon(entry) {
-    if (entry.changeover_task && entry.changeover_task.state !== 'switched') {
-        return '[CO]';
-    }
-    if (isReplenishing(entry)) return '[REP]';
-    return null;
+    wide.forEach(function (w) { w[0].style.setProperty('--fit', String(Math.floor(w[1] * 100) / 100)); });
 }
 
 // ─── Footer ───
@@ -1310,27 +1052,7 @@ export function renderFooter() {
     const co = view.active_changeover;
 
     if (co) {
-    const nodes = claimedNodes();
-
-    // THE STAGE-2 BANNER: what the pulling lines' levels ask for, above the
-    // board - the operator loading a cart reads the bin type before choosing.
-    // The data rides the view (Stage2Wants, the bins feed's group lines); a
-    // board that is not a stage 2 hides the strip.
-    let banner = document.getElementById('stage2-banner');
-    if (!banner) {
-        banner = el('div', { id: 'stage2-banner', className: 'stage2-banner' });
-        grid.parentNode.insertBefore(banner, grid);
-    }
-    const wants = (getView().Stage2Wants) || [];
-    if (wants.length) {
-        banner.textContent = 'This stage 2 feeds: ' + wants.map(function(w) {
-            return w.bin_type + ' \u00d7 ' + w.want;
-        }).join('   \u00b7   ');
-        banner.style.display = '';
-    } else {
-        banner.style.display = 'none';
-    }
-
+        const nodes = claimedNodes();
         const coNodes = nodes.filter(n => n.changeover_task);
         // Done is the server's answer (changeover_done: the task's IsTerminal,
         // what the cutover gate reads), not a state list of the footer's own.
@@ -1353,10 +1075,6 @@ export function renderFooter() {
     if (changing) footerBadge.classList.add('changeover');
     if (!changing && current) footerBadge.classList.add('producing');
 }
-
-// Expose fillColor so the modal module can render the fill bar without
-// re-importing it from operator-util.
-export { fillColor };
 
 
 // ─── The customer's side of a supply refusal ─────────────────────────────

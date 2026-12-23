@@ -85,3 +85,28 @@ func TestSeatRepair_WireShape(t *testing.T) {
 		}
 	}
 }
+
+// TestStuckBin_ReadsBackWhatCoreSays: the station reads which bin, where and why
+// out of Core's sentence for each reason, a label with " on " in it too; a reason
+// it does not know is a stuck bin still, said in Core's words; and any other
+// sentence is none.
+// MUTATION: build one sentence without moveByHand.
+func TestStuckBin_ReadsBackWhatCoreSays(t *testing.T) {
+	t.Parallel()
+	for _, label := range []string{"B-7", "SPARE on loan"} {
+		for _, why := range []StuckWhy{StuckLocked, StuckOnHold, StuckNoHome, StuckNotTaken} {
+			b := StuckBin{Label: label, Spot: "GRP.SPOT-1", Why: why}
+			if got, ok := ReadStuckBin(b.Say()); !ok || got != b {
+				t.Errorf("%q reads back as %+v (%v), want %+v", b.Say(), got, ok, b)
+			}
+		}
+	}
+	if got, ok := ReadStuckBin("Bin B-7 on SPOT-1 leaks. Move it by hand."); !ok || got != (StuckBin{Why: "Bin B-7 on SPOT-1 leaks"}) {
+		t.Errorf("a reason the station does not know reads as %+v (%v)", got, ok)
+	}
+	for _, say := range []string{"", "A robot is still at SPOT-1.", "Bin B-7 on SPOT-1 is locked.", "Move it by hand"} {
+		if got, ok := ReadStuckBin(say); ok {
+			t.Errorf("%q reads as a stuck bin %+v", say, got)
+		}
+	}
+}

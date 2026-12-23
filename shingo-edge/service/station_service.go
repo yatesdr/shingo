@@ -1919,13 +1919,19 @@ func (s *StationService) askedOfCore(nv *store.StationNodeView, node processes.N
 }
 
 // keepStagedTile draws the keep-staged keeper's word on a line's tile: its
-// sentence, its chip (domain.KeepStagedChip), and whether tapping the chip
-// restarts the keeper (a hold a person may end).
+// reason, how it stands (domain.KeepStagedChip), and whether the panel offers
+// its restart (a hold a person may end); and the bin a person must move off the
+// line's spot (domain.BlockedSpot), in place of the keeper's word where that is
+// what it says.
 func (s *StationService) keepStagedTile(nv *store.StationNodeView, coreNode string, switchOnBoard bool) {
-	if s.keepStaged == nil {
+	var w domain.KeepStagedWord
+	if s.keepStaged != nil {
+		w = s.keepStaged(coreNode)
+	}
+	nv.SpotBlocked = domain.BlockedSpot(w, nv.Orders)
+	if domain.BlockedSpot(w, nil) != nil {
 		return
 	}
-	w := s.keepStaged(coreNode)
 	nv.KeepStagedNote = w.Note
 	nv.KeepStagedChip = domain.KeepStagedChip(w, switchOnBoard)
 	nv.KeepStagedRestart = domain.KeeperHeld{Hold: w.Hold, Sentence: w.Note}.Restartable()
@@ -1933,18 +1939,19 @@ func (s *StationService) keepStagedTile(nv *store.StationNodeView, coreNode stri
 
 // autoReorderTile draws a held automatic ask on a position's tile: the sweep's
 // own decider (domain.AutoReorderHeld) on the claim, row and line switch in
-// hand, on the engine's clock, which stamped the hold; its sentence for the
-// panel, its chip, and whether tapping the chip restarts the keeper. The
-// line's switch draws no chip where the header carries it (ReorderHoldChip);
-// the panel still says it.
+// hand, on the engine's clock, which stamped the hold; its reason and reorder
+// point for the panel, how it stands, and whether the panel offers its restart.
+// The line's switch puts no word on the tile where the header carries it
+// (KeeperChip); the panel still says it.
 // PIN: TestBuildView_AHeldTileCarriesItsChip
 func autoReorderTile(nv *store.StationNodeView, process *processes.Process, runtime *processes.RuntimeState) {
 	held := domain.AutoReorderHeld(nv.ActiveClaim, process.AutoReorderOff(), runtime, clock.Now())
 	if !held.Holds() {
 		return
 	}
-	nv.AutoReorderHold, nv.AutoReorderNote = held.Hold, held.Sentence
-	nv.AutoReorderChip = domain.ReorderHoldChip(nv.ActiveClaim, held.Hold, runtime.AutoReorder.By, process.AutoReorderSwitchHMI)
+	nv.AutoReorderHold = held.Hold
+	nv.AutoReorderNote = held.Sentence + " " + domain.ReorderPointNote(nv.ActiveClaim)
+	nv.AutoReorderChip = domain.KeeperChip(held.Hold, process.AutoReorderSwitchHMI)
 	nv.AutoReorderRestart = held.Restartable()
 }
 
@@ -2099,9 +2106,6 @@ func (s *StationService) tileLoader(l *domain.Loader, coreNode string) *domain.T
 		parts = append(parts, domain.TileLoaderPart{Code: c})
 	}
 	tl := &domain.TileLoader{
-		// Name is the loader's own - the stage-2 banner matches the bins
-		// feed's group lines by it (the group is named after this loader).
-		Name:               l.Name(),
 		Role:               string(l.Role()),
 		Layout:             string(l.Layout()),
 		Replenishment:      string(l.Replenishment()),
@@ -2159,5 +2163,5 @@ func countWaits(coreNode string, claim *processes.NodeClaim, rt *processes.Runti
 	if rt == nil || !rt.ActivePull || rt.ActiveBinID != nil {
 		return ""
 	}
-	return fmt.Sprintf("The line is on %s; its parts are logged until %s's bin lands.", coreNode, coreNode)
+	return fmt.Sprintf("The line is on %s and no bin has landed.", coreNode)
 }

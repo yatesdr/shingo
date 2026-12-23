@@ -67,7 +67,7 @@ func dispatchableRobot(id string) fleet.RobotStatus {
 	return fleet.RobotStatus{VehicleID: id, Connected: true, Available: true}
 }
 
-// THE BUTTON IS THE SAME CHOOSER AS THE CANCEL-RETURN WATCH (chooseHome).
+// THE BUTTON IS THE SAME CHOOSER AS THE CANCEL-RETURN WATCH (BinHome).
 // A FULL bin goes to the inbound source a claim names for its payload, and the
 // order is the pinned unload-only one.
 func TestRecoverCarriedBin_AFullBinGoesToItsClaimsSourceGroup(t *testing.T) {

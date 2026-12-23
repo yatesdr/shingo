@@ -14,18 +14,19 @@ import (
 )
 
 // changeover_orders_docker_test.go — a changeover's look and act
-// (changeover_orders.go), on one cell holding an order in each state of SHAPE
-// section 7's table, built with the redirect's fixtures (rdLeg, rdBin).
+// (changeover_orders.go), on one line holding an order in each state
+// changeoverVerdict tells apart, built with the redirect's fixtures (rdLeg, rdBin).
 
 // TestChangeoverOrders_EachOrderByWhatItsRobotHasDone: the look picks the
 // station's orders whose rest sets a bin on the changing node and answers each
 // by what its robot has done, writing nothing; the act does it: the waiting
 // robot with a bin is sent home, every other picked order is cancelled, coded
-// not_needed, with the act's reason. An evac that has not lifted is the process's and is picked; one
-// that has lifted, an order to a node the ask does not name, and the asking
-// changeover's own order, are not; a CANCEL's look (OnlyOrigin) picks that own
-// order alone. After the act a second look picks nothing, and the act asked
-// again writes nothing but the end of an old order that reached Core since.
+// not_needed, with the act's reason. An evac that has not lifted is the
+// process's and is picked; one that has lifted, an order to a node the ask does
+// not name, and the asking changeover's own order, are not; a CANCEL's look
+// (OnlyOrigin) picks that own order alone. After the act a second look picks
+// nothing, and the act asked again writes nothing but the end of an old order
+// that reached Core since.
 func TestChangeoverOrders_EachOrderByWhatItsRobotHasDone(t *testing.T) {
 	t.Parallel()
 	c := newRPCell(t, "COA", protocol.ClaimRoleConsume, "COA-OUT", "")
@@ -144,8 +145,7 @@ func TestChangeoverOrders_EachOrderByWhatItsRobotHasDone(t *testing.T) {
 		if o.Status != protocol.StatusCancelled || code != string(protocol.TermNotNeeded) {
 			t.Errorf("%s: %s coded %q, want cancelled coded not_needed", uuid, o.Status, code)
 		}
-		// The station reads this opening as its CANCEL's act (endedByCancelsAct).
-		if !strings.HasPrefix(detail, protocol.CancelReasonChangeoverPrefix+ask.Process+": ") {
+		if !strings.HasPrefix(detail, "changeover of process "+ask.Process+": ") {
 			t.Errorf("%s: cancelled with %q, want the act's reason, opening \"changeover of process %s: \"", uuid,
 				detail, ask.Process)
 		}

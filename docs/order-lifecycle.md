@@ -1,6 +1,6 @@
 # Order Status Lifecycle
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 **What this is:** the order lifecycle status vocabulary — every status × who
 writes it × who reads it × what the operator sees — then the swap modes that
@@ -685,14 +685,14 @@ AND not departed). They must never disagree:
 |---|---|
 | `CanAcceptOrders` | the runtime slots |
 | `hasActiveSwap` | the runtime slots |
-| `gateLineRows` (REQUEST: an order still to set a bin down here) | the durable rows at the node |
+| `binComing` (REQUEST: an order still to set a bin down here) | the live rows that name the line, from any process node |
 | `sweepNodeLevel` (auto-reorder) | the durable rows at the node |
 | Station card (`cellCardAction`) | the orders it lists, as `!o.departed && !o.elsewhere` |
 | `clearTasks` (a changeover's waiting position, `planClearPositions`) | the process's live rows at the position's positions, the changeover's own left out |
 | `finishCancelIfClear` (a cancelling changeover) | the process's live rows of the changeover's own origin, at the positions it changes |
 
-REQUEST, auto-reorder and the card excuse an order for another of the line's
-positions (`worksTheCell`): a bin coming to its keep-staged spot or to a position
+Auto-reorder and the card excuse an order for another of the line's positions
+(`worksTheCell`), and REQUEST passes it over, as it brings the line none: a bin coming to its keep-staged spot or to a position
 behind an index line's front, or a wrong bin going home off that spot. None
 touches the line or departs, and any may wait at Core for hours. The server marks
 them for the card (`Order.Elsewhere`).
@@ -768,7 +768,8 @@ reconcile.
 **Edge → Core:**
 
 - Order submission (the envelope in Edge's outbox).
-- `order.cancel` (a cancel; it asks, `OrderCancel.Intent`, for an order Core has told), `order.redirect` (delivery-node change),
+- `order.cancel` (a cancel; it asks, `OrderCancel.Intent`, for an order Core has told, and it takes the order's
+  submission back off the outbox if that has not been sent), `order.redirect` (delivery-node change),
   `order.release` (release-from-staging), and the delivery receipt
   (`order.receipt`, confirmed with final count).
 

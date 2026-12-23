@@ -187,6 +187,17 @@ func (ll *legLoad) echo() *int {
 	return &n
 }
 
+// marks is the changeover task this release moves to released: the position's,
+// none while it waits. A waiting position has no leg of its own yet, so the leg
+// released is the leaving style's, and the position is planned once that is gone.
+// PIN: TestChangeoverStart_AReleaseOfTheOldPairLeavesThePositionToPlan
+func (ll *legLoad) marks() *processes.NodeTask {
+	if ll.nodeTask == nil || ll.nodeTask.State == domain.NodeTaskWaiting {
+		return nil
+	}
+	return ll.nodeTask
+}
+
 func newLegLoad(orderID int64, label, taskNode string, disp ReleaseDisposition) *legLoad {
 	return &legLoad{
 		snap: release.Leg{OrderID: orderID, Label: label, TaskNode: taskNode, Mode: string(disp.Mode), Pulled: pulledToBench(disp)},

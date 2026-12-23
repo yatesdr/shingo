@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -103,7 +104,7 @@ func boardFixture() domain.OperatorStationView {
 			SupplyRefusals: map[string]domain.SupplyRefusal{"PART-A": {}},
 			// The board's alarm sentences: a card's note.
 			ContainmentFlagged: true,
-			AskPending:         "A full of PART-A is asked of Core; no answer yet",
+			AskPending:         "Request sent: PART-A",
 			// A line's request Core has not taken (coreWaitAction).
 			CoreWait: &domain.CoreWait{CanCancel: true, Why: "w"},
 		}},
@@ -131,9 +132,22 @@ func objectKeys(t *testing.T, raw json.RawMessage) map[string]json.RawMessage {
 	return m
 }
 
+// jsonTags are a struct's own JSON keys, whatever a value of it leaves out.
+func jsonTags(typ reflect.Type) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	for i := 0; i < typ.NumField(); i++ {
+		if name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			out[name] = nil
+		}
+	}
+	return out
+}
+
 // TestStationView_ModelReadsAreWireKeys is the check: every read the glass
 // makes of a loader tile is a key of the station's JSON, the loader tile
-// carries no claim, and its bin carries stocked and no count.
+// carries no claim, and its bin carries stocked and no count. What the node
+// grid's tile and the panel read of any tile (entry.x) is a key of
+// StationNodeView, a line's included.
 func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 	t.Parallel()
 	raw, err := json.Marshal(boardFixture())
@@ -151,6 +165,8 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 		"row":    objectKeys(t, rows[0]),
 		"bin":    objectKeys(t, tile["bin_state"]),
 		"wait":   objectKeys(t, tile["core_wait"]),
+		"entry":  jsonTags(reflect.TypeOf(domain.StationNodeView{})),
+		"stuck":  jsonTags(reflect.TypeOf(domain.SpotBlocked{})),
 	}
 
 	if _, ok := tile["active_claim"]; ok {
@@ -170,7 +186,7 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 		`\bbin\.([a-z_]+)`:    "bin",
 		`\bview\.([a-z_]+)`:   "view",
 	})
-	for _, name := range []string{"operator-render.js", "operator-modal.js", "operator-window-state.js"} {
+	for _, name := range []string{"operator-render.js", "operator-modal.js", "operator-tile.js", "operator-window-state.js"} {
 		reads = append(reads, readsIn(readJS(t, name), map[string]string{
 			`\bloader\.([a-z_]+)`:                   "loader",
 			`loaderOf\([a-z]+\)\.([a-z_]+)`:         "loader",
@@ -180,7 +196,11 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 	reads = append(reads, readsIn(readJS(t, "operator-modal.js"), map[string]string{
 		`\bentry\.(core_wait)\b`: "tile",
 		`\bwait\.([a-z_]+)`:      "wait",
+		`\bstuck\.([a-z_]+)`:     "stuck",
 	})...)
+	for _, name := range []string{"operator-modal.js", "operator-tile.js"} {
+		reads = append(reads, readsIn(readJS(t, name), map[string]string{`\bentry\.([a-z_]+)`: "entry"})...)
+	}
 	if len(reads) < 10 {
 		t.Fatalf("found %d reads; the extraction has stopped seeing the model: %v", len(reads), reads)
 	}
@@ -240,7 +260,7 @@ func fullOrder() domain.Order {
 }
 
 // stationOrderKeys are the keys of a tile's order row on the station's JSON:
-// the ones the glass reads (operator-modal.js, operator-window-state.js,
+// the ones the glass reads (operator-modal.js, operator-tile.js, operator-window-state.js,
 // operator-render.js, operator-board-model.js, operator-state.js,
 // operator-util.js, operator-robot-panel.js, operator-robot-map.js): robot_id
 // is the robot panel's (whether an order has a robot at all). The rest of
@@ -280,7 +300,7 @@ func TestStationView_OrderRowsCarryTheKeysTheGlassReads(t *testing.T) {
 	}
 	re := `\b(?:o|order|inFlight|blocker|anchor|sibling|delivered|leftover)\.([a-z_]+)\b(?:[^(a-zA-Z_]|$)`
 	reads := 0
-	for _, name := range []string{"operator-modal.js", "operator-window-state.js", "operator-render.js",
+	for _, name := range []string{"operator-modal.js", "operator-tile.js", "operator-window-state.js", "operator-render.js",
 		"operator-board-model.js", "operator-util.js", "operator-release.js"} {
 		for _, r := range readsIn(readJS(t, name), map[string]string{re: "order"}) {
 			reads++

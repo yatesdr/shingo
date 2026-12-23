@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine"
+	"shingoedge/engine/releasefake"
 	"shingoedge/internal/testdb"
+	"shingoedge/messaging"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
 	"shingoedge/uop"
@@ -134,6 +137,99 @@ func TestBoard_AHealthyLineDrawsAsItDoes(t *testing.T) {
 		holdBoardGolden(t, filepath.Join(dir, line.name+"-drawn.txt"), drawn, "the board's drawing of a healthy "+line.name+" line")
 	}
 }
+
+// TestBoard_AReleaseReadsReleasedUntilItsRobotLeaves: from the RELEASE tap until
+// the robots leave, the line's tile says Released, over the order rows the tap
+// leaves: both legs still staged at Core's version, and nothing heard from Core.
+// When the release is lost on its way out, that is all the board has until the
+// station sends it again. Once one robot has left and the other still stands,
+// it is Released still; once both have left, the tile says what comes.
+func TestBoard_AReleaseReadsReleasedUntilItsRobotLeaves(t *testing.T) {
+	t.Parallel()
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH; the board's drawing is what this reads")
+	}
+	db := testdb.Open(t)
+	_, router, eng := realFlowRouterEngine(t, db)
+	// Core's points of the act, which the release asks before it goes.
+	eng.SetReleasePointSource(releasefake.DB{DB: db})
+	processID, err := db.CreateProcess("SYN-RELEASE-LINE", "", "", "", false)
+	testutil.MustNoErr(t, err, "process")
+	stationID, err := db.CreateOperatorStation(stations.Input{ProcessID: processID, Code: "SYN-RELEASE-SCREEN",
+		Name: "SYN-RELEASE-SCREEN", Enabled: true})
+	testutil.MustNoErr(t, err, "screen")
+	_, err = eng.StationService().SetNodes(stationID, []string{"SYN-REL-1"})
+	testutil.MustNoErr(t, err, "the screen's position")
+	styleID, err := db.CreateStyle("SYN-RELEASE-STYLE", "", processID)
+	testutil.MustNoErr(t, err, "style")
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "run the style")
+	_, err = eng.StyleService().UpsertClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+		StyleID: styleID, CoreNodeName: "SYN-REL-1", Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+		PayloadCode: "SYN-PART-IN", UOPCapacity: 50, InboundSource: "SYN-MARKET", InboundStaging: "SYN-STAGE-IN",
+		OutboundStaging: "SYN-STAGE-OUT", OutboundDestination: "SYN-EMPTIES",
+	})
+	testutil.MustNoErr(t, err, "claim")
+	nodes, err := db.ListProcessNodesByStation(stationID)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("the screen's position: %v (%d)", err, len(nodes))
+	}
+	node := nodes[0].ID
+
+	post := func(url string, body any) {
+		t.Helper()
+		assertStatus(t, doRequest(t, router, "POST", url, body, nil), http.StatusOK)
+	}
+	tile := func(when, status string, release bool) {
+		t.Helper()
+		resp := doRequest(t, router, "GET", "/api/operator-stations/"+itoa(stationID)+"/view", nil, nil)
+		assertStatus(t, resp, http.StatusOK)
+		view, err := io.ReadAll(resp.Body)
+		testutil.MustNoErr(t, err, "read /view")
+		drawn := string(drawBoard(t, nodePath, view))
+		var said []string
+		for _, m := range boardSays.FindAllStringSubmatch(drawn, -1) {
+			said = append(said, m[1])
+		}
+		if len(said) != 1 || said[0] != status {
+			t.Errorf("%s: the tile says %q, want %q", when, said, status)
+		}
+		if got := strings.Contains(drawn, "os-node-btn--act"); got != release {
+			t.Errorf("%s: a RELEASE offered on the tile: %v, want %v", when, got, release)
+		}
+	}
+
+	post("/api/process-nodes/"+itoa(node)+"/request", nil)
+	legs, err := db.ListActiveOrders()
+	if err != nil || len(legs) != 2 {
+		t.Fatalf("the swap's two orders: %v (%d)", err, len(legs))
+	}
+	core := messaging.NewEdgeHandler(eng.OrderManager())
+	say := func(leg int, status protocol.Status, version int64) {
+		core.HandleOrderUpdate(&protocol.Envelope{}, &protocol.OrderUpdate{OrderUUID: legs[leg].UUID, Status: string(status), Version: version})
+	}
+	first := 0
+	for leg := range legs {
+		say(leg, protocol.StatusStaged, 2)
+		core.HandleOrderStaged(&protocol.Envelope{}, &protocol.OrderStaged{OrderUUID: legs[leg].UUID, StationWait: &first, WaitKind: protocol.WaitKindStation})
+	}
+	tile("both robots parked", "Tap to release", true)
+
+	post("/api/process-nodes/"+itoa(node)+"/release-staged", map[string]any{"called_by": "SYN-OPERATOR", "disposition": "capture_lineside"})
+	for _, o := range legs {
+		if row, err := db.GetOrder(o.ID); err != nil || row.Status != protocol.StatusStaged || row.CoreVersion != 2 || !row.ReleaseSent {
+			t.Fatalf("after the tap order %d is %+v (%v), want staged at Core's version 2 with its release sent", o.ID, row, err)
+		}
+	}
+	tile("released, Core not heard", "Released", false)
+	say(0, protocol.StatusInTransit, 3)
+	tile("one robot gone, the other still here", "Released", false)
+	say(1, protocol.StatusInTransit, 3)
+	tile("both gone", "Bin on its way", false)
+}
+
+// boardSays is each status a drawn tile shows.
+var boardSays = regexp.MustCompile(`os-node-say[^\n]*?"([^"\n]*)"\n`)
 
 // holdHealthyFeeds holds Core's three feeds the board reads, as a heard Core
 // sends them: the bins copy (a stocked cart of each line's part at each of its

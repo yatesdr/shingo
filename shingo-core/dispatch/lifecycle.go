@@ -190,10 +190,10 @@ var actionMap = map[transitionKey][]Action{
 	{from: StatusFaulted, to: StatusFailed}:    {fireFailed},
 	{from: StatusFaulted, to: StatusCancelled}: {fireCancelled},
 
-	// Failure paths notify engine wiring via the EventBus failure event.
-	// Delivered → Failed covers the rare post-delivery failure (crash
-	// recovery, late detection of bad delivery). No return order follows a
-	// failure (engine/wiring.go: a failed order's bin is not returned).
+	// Failure paths notify engine wiring via the EventBus failure event, which
+	// sends home a bin the failed order had set down short of its last drop
+	// (engine returnSetDownBins). Delivered → Failed covers the rare
+	// post-delivery failure (crash recovery, late detection of bad delivery).
 	{from: StatusPending, to: StatusFailed}:      {fireFailed},
 	{from: StatusSourcing, to: StatusFailed}:     {fireFailed},
 	{from: StatusQueued, to: StatusFailed}:       {fireFailed},

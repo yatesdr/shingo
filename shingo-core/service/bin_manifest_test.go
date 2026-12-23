@@ -1460,7 +1460,7 @@ func TestLoadAtLine_NeverStamps(t *testing.T) {
 	svc := NewBinManifestService(db, EpochAnnounce{})
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-LOAD-NOSTAMP", "", 0)
 	declared := int64(3)
-	if _, _, err := svc.LoadAtLine(bin.ID, `{"items":[{"part_number":"P1"}]}`, sd.Payload.Code, &declared); err != nil {
+	if _, _, err := svc.LoadAtLine(bin.ID, `{"items":[{"part_number":"P1"}]}`, sd.Payload.Code, &declared, nil); err != nil {
 		t.Fatalf("LoadAtLine: %v", err)
 	}
 	var n int

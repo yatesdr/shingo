@@ -82,7 +82,39 @@ func (s *LifecycleService) dbg(format string, args ...any) {
 // CreateInboundOrder issues the order a station sent. decide is the planner's
 // question for this order, asked after the ref-checks and before the INSERT so
 // the pick rides the row (orders.plan; B3's first item); nil asks nothing.
-func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.OrderRequest, decide func(order *orders.Order, payloadCode string, cart *bins.Bin) plan.Plan) (*orders.Order, string, *lifecycleError) {
+func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.OrderRequest, decide decideFunc) (*orders.Order, string, *lifecycleError) {
+	// A move may name its one bin (createInbound).
+	var cart *bins.Bin
+	if p.OrderType == OrderTypeMove && p.BinID > 0 {
+		var err error
+		if cart, err = s.db.GetBin(p.BinID); err != nil {
+			return nil, "", lifecycleErr("internal_error", fmt.Sprintf("read bin %d: %v", p.BinID, err), err)
+		}
+		if cart == nil {
+			lerr := lifecycleErr(string(protocol.TermNoSourceBin),
+				(&NotAtSourceError{BinID: p.BinID, Source: p.SourceNode}).Error(), nil)
+			lerr.Touched = []string{p.SourceNode}
+			return nil, "", lerr
+		}
+	}
+	return s.createInbound(stationID, p, cart, decide, func(order *orders.Order, need Need, pl plan.Plan) (Taken, error) {
+		return s.issue(order, need, pl)
+	})
+}
+
+// decideFunc is the planner's question for an order about to be issued; cart is
+// the bin its door read for it, nil for none.
+type decideFunc func(order *orders.Order, payloadCode string, cart *bins.Bin) plan.Plan
+
+// writeFunc issues an admitted order in a transaction and leaves order as
+// written.
+type writeFunc func(order *orders.Order, need Need, p plan.Plan) (Taken, error)
+
+// createInbound is a station's plain order from its request to its projection.
+// cart is the bin it is for, as its door read it, nil for none; write is the
+// transaction it is issued in: its own, or that of the act it goes with
+// (Dispatcher.SendOutWith).
+func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequest, cart *bins.Bin, decide decideFunc, write writeFunc) (*orders.Order, string, *lifecycleError) {
 	payloadCode := p.PayloadCode
 	// Wire-protocol normalization: edge may send OrderTypeRetrieve + RetrieveEmpty=true.
 	// Promote that pair to the canonical OrderTypeRetrieveEmpty so downstream code
@@ -147,29 +179,18 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 	// (reservations.NamedBinSQL), so a parked move keeps its cart and the pick
 	// is that cart. A station's move is a person's act, so it takes a stranger's
 	// pending hold out loud. Another type's named bin is ignored.
-	var cart *bins.Bin
-	if orderType == OrderTypeMove && p.BinID > 0 {
-		b, err := s.db.GetBin(p.BinID)
-		if err != nil {
-			return nil, "", lifecycleErr("internal_error", fmt.Sprintf("read bin %d: %v", p.BinID, err), err)
+	named := cart != nil && p.BinID == cart.ID
+	if named {
+		if cart.Locked {
+			return nil, "", lifecycleErr(string(protocol.TermNoSourceBin), fmt.Sprintf("bin %s is locked", cart.Label), nil)
 		}
-		if b == nil {
-			lerr := lifecycleErr(string(protocol.TermNoSourceBin),
-				(&NotAtSourceError{BinID: p.BinID, Source: p.SourceNode}).Error(), nil)
-			lerr.Touched = []string{p.SourceNode}
-			return nil, "", lerr
-		}
-		if b.Locked {
-			return nil, "", lifecycleErr(string(protocol.TermNoSourceBin), fmt.Sprintf("bin %s is locked", b.Label), nil)
-		}
-		cart = b
-		order.NamedBinID = &b.ID
+		order.NamedBinID = &cart.ID
 	}
 	// A station sending the bin to containment asks for its hold with the move
 	// (protocol.OrderRequest.QualityHoldBy): the issue sets the marker on the
 	// cart in its own transaction. Without a cart there is nothing to hold.
 	holdBy := ""
-	if cart != nil {
+	if named {
 		holdBy = p.QualityHoldBy
 	}
 	// Issued once admission has checked. The need is what the station stated,
@@ -201,7 +222,7 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 			By:              Person(stationID),
 			Want:            order.Want,
 		}
-		if cart != nil {
+		if named {
 			need.Cart = cart.ID
 			// And its drop, when the decision settled it on a position that takes
 			// one carrier at a time (OneCarrierAt): the move's window, held from
@@ -219,7 +240,7 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 			}
 		}
 		var err error
-		taken, err = s.issue(order, need, pl)
+		taken, err = write(order, need, pl)
 		return cartRefusal(err, cart, order.SourceNode)
 	}); lerr != nil {
 		return nil, "", lerr

@@ -90,7 +90,7 @@ func TestScenario_KeepStagedWrongSpare_APersonsStopHoldsItUntilTheRestart(t *tes
 	legs := c.wrongBinUnderTheQueuedSwap(before)
 
 	// ── THE HELD INTERVAL: the keeper's passes move nothing ──
-	want := "Keep-staged is stopped and bin " + ksrWrongLabel + " blocks " + ksrSpot + ". Move it, or restart keep-staged."
+	want := "Bin " + ksrWrongLabel + " blocks " + ksrSpot + ". Move it, or restart."
 	c.sweep()
 	c.eventually("the line's tile to name the bin on the spot", func() bool {
 		return c.edge.Engine.KeepStagedNote(ksrLine).Note == want

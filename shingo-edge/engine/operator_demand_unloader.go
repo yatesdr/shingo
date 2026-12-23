@@ -214,9 +214,9 @@ func (e *Engine) UnloaderAskNote(coreNodeName string) string {
 	case 0:
 		return ""
 	case 1:
-		return fmt.Sprintf("A full of %s is asked of Core; no answer yet", parts[0])
+		return "Request sent: " + parts[0]
 	}
-	return fmt.Sprintf("Fulls of %d parts are asked of Core; no answer yet", len(parts))
+	return fmt.Sprintf("Request sent: %d parts", len(parts))
 }
 
 // pushUnloaders is the unloaders' startup sweep: it asks Core, once per consume

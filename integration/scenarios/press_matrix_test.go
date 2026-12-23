@@ -855,7 +855,7 @@ func pmDouble(p *pmCell) {
 	p.swap(label, func() {
 		before := p.lastID()
 		p.mustTap(label + ": the first")
-		p.refusedTap(label+": the second", "already sent, waiting for Core")
+		p.refusedTap(label+": the second", "request already sent")
 		p.theSwap(label, before)
 	})
 	p.lineBinOut(label)
@@ -949,7 +949,7 @@ func pmChangeoverIntoVacant(p *pmCell) {
 // paired position is vacant. START plans the press Unchanged and makes no
 // order at it. The press runs the same part under both styles, so a tap while
 // the changeover is armed is taken (the request guard refuses by position:
-// guardStyleTransition, changesNothingAt) and behaves as case 1 on A's claim,
+// guardChangeover, changesNothingAt) and behaves as case 1 on A's claim,
 // which leaves the next carrier on the paired position; CUTOVER; then one tap,
 // on B's claim, swaps that carrier onto the line.
 func pmUnchanged(p *pmCell) {

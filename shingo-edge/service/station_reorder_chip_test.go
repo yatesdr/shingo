@@ -14,13 +14,13 @@ import (
 	"shingoedge/store/stations"
 )
 
-// TestBuildView_AHeldTileCarriesItsChip: a held tile's JSON carries the chip
-// (domain.ReorderHoldChip) and the decider's sentence for its panel, and not
-// the kind, which the board no longer reads. The chip reads the keeper row
-// (an idle hold by the idle rule says LINE IDLE, a person's says STOPPED), the
-// line's switch and the process's switch flag (the line switched off draws no
-// chip where the header carries the switch; the sentence stays). A row's hold
-// offers the restart on its chip (auto_reorder_restart); the line's does not.
+// TestBuildView_AHeldTileCarriesItsChip: a held tile's JSON carries how it
+// stands (domain.KeeperChip) and, for its panel, the decider's reason with the
+// reorder point; and not the kind, which the board does not read. The chip reads
+// the keeper row, the line's switch and the process's switch flag (the line
+// switched off says nothing where the header carries the switch; the reason
+// stays). A row's hold offers its restart (auto_reorder_restart); the line's
+// does not.
 func TestBuildView_AHeldTileCarriesItsChip(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -32,9 +32,9 @@ func TestBuildView_AHeldTileCarriesItsChip(t *testing.T) {
 		chip     any
 		restart  any
 	}{
-		{"the idle rule's hold", domain.HoldIdle, "the idle rule", false, false, "REORDER AT 110: LINE IDLE", true},
-		{"a person's hold", domain.HoldPerson, "Pat", false, true, "REORDER AT 110: STOPPED", true},
-		{"the line switched off, no switch on the board", domain.HoldNone, "", true, false, "REORDER AT 110: SWITCHED OFF", nil},
+		{"the idle rule's hold", domain.HoldIdle, "the idle rule", false, false, "off", true},
+		{"a person's hold", domain.HoldPerson, "Pat", false, true, "off", true},
+		{"the line switched off, no switch on the board", domain.HoldNone, "", true, false, "off", nil},
 		{"the line switched off, the switch on the board", domain.HoldNone, "", true, true, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -94,8 +94,8 @@ func TestBuildView_AHeldTileCarriesItsChip(t *testing.T) {
 			p, err := db.GetProcess(processID)
 			testutil.MustNoErr(t, err, "the process")
 			want := domain.AutoReorderHeld(view.Nodes[0].ActiveClaim, p.AutoReorderOff(), view.Nodes[0].Runtime, time.Now()).Sentence
-			if got := tile["auto_reorder_note"]; want == "" || got != want {
-				t.Errorf("auto_reorder_note = %v, want the decider's %q", got, want)
+			if got := tile["auto_reorder_note"]; want == "" || got != want+" Reorder point 110." {
+				t.Errorf("auto_reorder_note = %v, want the decider's %q and the reorder point", got, want)
 			}
 			if _, ok := tile["auto_reorder_hold"]; ok {
 				t.Error("the tile's JSON carries auto_reorder_hold; the board reads the chip")

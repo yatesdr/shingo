@@ -14,12 +14,12 @@ type ComplexPlan struct {
 	// dispatcher persists this as StepsJSON so HandleOrderRelease can replay
 	// per-segment.
 	ResolvedSteps []resolvedStep
-	// Reanchored: the reserve moved a vacant dependent pickup to a carrier at
-	// its claim's inbound source (Allocator.reanchorVacantPickup). The caller
-	// persists ResolvedSteps, as it does a widened plan.
-	Reanchored bool
-	// InTheWay is the pickup at a position the order's line is fed from where a
-	// bin stands that the leg cannot take and no live move is taking away
+	// Repointed: the reserve moved a set-down to where its bin's contents go
+	// (place_by_contents.go). The caller persists ResolvedSteps, as it does a
+	// widened plan.
+	Repointed bool
+	// InTheWay is the pickup that names where to fetch from (elseFrom) at whose
+	// node a bin stands that the leg cannot take and no live move is taking away
 	// (Allocator.missPickup): the dispatcher asks for its take-home
 	// (askFedPosition) once the reserve is done. nil for none.
 	InTheWay *pickupNeed

@@ -11,7 +11,7 @@
 
 'use strict';
 
-import { cardModel, emptyCarrierHeld, clearRunning, CLEAR_RUNNING, isActiveStatus, leavesAsDemand, windowRole } from './operator-window-state.js';
+import { cardModel, emptyCarrierHeld, CLEAR_RUNNING, isActiveStatus, leavesAsDemand, windowRole } from './operator-window-state.js';
 import { countBracketed, countOfSaid, countReading } from '/static/shared/count-words.js';
 import { uopRatio } from '/static/shared/count.js';
 
@@ -417,33 +417,6 @@ export function isLit(choice, lit) {
     return a === b;
 }
 
-// ── a window's words on the node grid ────────────────────────────────────────
-
-// windowWords is what a loader window's slot says, from what stands in it:
-//
-//   an unloader window holding a full: the part (a next full on its way does
-//   not hide the one to clear);
-//   a loader home whose clear runs with its empty still on it: CLEARING (the
-//   tile adds the job, CLEAR_RUNNING, below; clearRunning);
-//   a live order: AWAITING and what it waits for (awaiting, by role);
-//   a bin with a part: the part; counted parts with no bin read: LOADED;
-//   an empty: EMPTY; nothing there: NO BIN;
-//   and no bin read at all (Core could not be asked): COULD NOT LOOK (a bug
-//   fixed: it read NO BIN, a fact nobody had established).
-export function windowWords(tile, awaiting, hasActiveOrder) {
-    const bin = tile.bin_state;
-    const binPayload = bin && bin.payload_code ? bin.payload_code : '';
-    const remaining = tile.runtime && tile.runtime.remaining_uop_cached != null ? tile.runtime.remaining_uop_cached : 0;
-    if (isUnloaderWindow(tile) && bin && bin.occupied && binPayload) return binPayload;
-    if (tileRole(tile) === 'produce' && clearRunning(tile)) return 'CLEARING';
-    if (hasActiveOrder) return 'AWAITING ' + awaiting;
-    if (binPayload) return binPayload;
-    if (remaining > 0) return 'LOADED';
-    if (bin && bin.occupied) return 'EMPTY';
-    if (!bin) return 'COULD NOT LOOK';
-    return 'NO BIN';
-}
-
 // ── what the screen knows: the stale sign ────────────────────────────────────
 
 // binsKnown reports whether the view's bins are known: false while the Edge
@@ -605,8 +578,8 @@ function clearMoves(tile) {
 }
 
 // CLEAR_RUNNING (the job a home's card says while its clear runs) and
-// clearRunning are declared beside cardModel, so the node grid's tile says the
-// same words from the same rule.
+// clearRunning are declared beside cardModel, so the home's panel says the same
+// words from the same rule.
 
 // clearRow is the home's clear while it runs: a live move that delivers TO the
 // home (Core's clear pushes its parent, home to home, and the partial's move,

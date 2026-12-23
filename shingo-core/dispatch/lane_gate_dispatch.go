@@ -544,7 +544,7 @@ func (d *Dispatcher) buildUnsealedCreate(order *orders.Order, plan []resolvedSte
 	// The plan goes through the door (storePlan): a plan that changed since
 	// this pass read the order refuses the create, and nothing is sent.
 	if err := storePlan(d.db, order, plan, planWrite{}); err != nil {
-		return req, nil, fmt.Errorf("persist %s plan for order %d: %w", what, order.ID, err)
+		return req, nil, planNotWritten(order.ID, fmt.Errorf("persist %s plan for order %d: %w", what, order.ID, err))
 	}
 
 	preWait, hasWait := splitAtWait(plan)

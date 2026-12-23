@@ -114,8 +114,7 @@ func TestUOP_OwnersExample_StoresPartsReadsUOP(t *testing.T) {
 	empty, err := coreDB.GetBin(first)
 	mustNil(t, err, "the press's bin")
 	c.bus.PushBins()
-	mustNil(t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, 0), "the press's count")
-	mustNil(t, c.edge.DB.SetProcessNodeActiveBinIDAndEpoch(c.nodeID, &first, empty.DeltaEpoch), "the seat holds the bin")
+	mustNil(t, c.edge.DB.SetProcessNodeRuntimeWithBinAndEpoch(c.nodeID, &c.claimA, &first, empty.DeltaEpoch, 0), "the seat holds the bin")
 
 	// 3 (run first, so the oldest bin in the storeroom is this one). The press
 	// makes 404 and the operator pulls the bin: 404 parts in both books, read

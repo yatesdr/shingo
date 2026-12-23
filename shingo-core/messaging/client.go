@@ -443,11 +443,11 @@ func (c *Client) readLoop(topic string, reader kafkaReader, handler MessageHandl
 		if last {
 			c.caughtUp()
 		}
-		// Committed whether the handler returned or panicked: MessageHandler
-		// reports no error, and a message that panics every time must not
-		// wedge the partition. One whose gate did not read is held (Hold). A failed commit is not a loss: the message was
-		// handled, the next message's commit moves the offset past it, and if
-		// the process dies first the message is delivered once more.
+		// Committed whether the handler returned or panicked: a message that
+		// panics every time must not wedge the partition. One whose gate did not
+		// read is held (Hold). A failed commit is not a loss: the message was
+		// handled, the next one's commit moves the offset past it, and if the
+		// process dies first it is delivered once more.
 		if err := reader.CommitMessages(context.Background(), msg); err != nil {
 			log.Printf("kafka commit error: topic=%s offset=%d: %v", topic, msg.Offset, err)
 		}

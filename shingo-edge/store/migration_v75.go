@@ -260,9 +260,9 @@ func v75MoveKeepStaged(tx *sql.Tx) error {
 	return nil
 }
 
-// stopped is the keeper's stop as it was decided before v75 (the engine's
-// spotPause): an order of the line made after the end, or a save of the claim
-// after it, re-armed it; so did a resume stamp no earlier than it.
+// stopped is the keeper's stop as it was decided before v75: an order of the
+// line made after the end, or a save of the claim after it, re-armed it; so did
+// a resume stamp no earlier than it.
 func (l v75KeptLine) stopped() bool {
 	ended := helpers.ScanTime(l.lastEnded)
 	for _, at := range []string{l.newestOtherNew, l.claimSaved} {

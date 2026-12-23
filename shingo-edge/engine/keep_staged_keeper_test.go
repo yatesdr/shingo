@@ -180,7 +180,7 @@ func TestKeepSpot_ARightSpareAsksNothing(t *testing.T) {
 			{"the spare standing, the line's swap on its way", onDeckCarrier(role), nil, protocol.StatusInTransit, 0},
 			{"bare", protocol.NodeBinInfo{}, nil, "", 1},
 			{"a wrong bin", ksWrongBin, nil, "", 1},
-			{"not known since a restart", onDeckCarrier(role), forgetBins, "", 1},
+			{"not known since a restart, Core heard", onDeckCarrier(role), binsNotBack, "", 1},
 		} {
 			t.Run(string(role)+"/"+c.name, func(t *testing.T) {
 				t.Parallel()
@@ -233,15 +233,15 @@ func TestKeepSpot_WhatEachSwitchAsks(t *testing.T) {
 		asks int // to take the bin home; none asks for a refill
 		note string
 	}{
-		{"a person's stop, bare", hold(domain.HoldPerson, "Pat"), domain.HoldPerson, protocol.NodeBinInfo{}, 0, "stopped here by Pat"},
+		{"a person's stop, bare", hold(domain.HoldPerson, "Pat"), domain.HoldPerson, protocol.NodeBinInfo{}, 0, "Stopped by Pat"},
 		{"a person's stop, a wrong bin", hold(domain.HoldPerson, "Pat"), domain.HoldPerson, ksWrongBin, 0,
-			"Keep-staged is stopped and bin BIN-W blocks KS-SPOT. Move it, or restart keep-staged."},
-		{"a retry, bare", hold(domain.HoldRetry, domain.KeeperByCore), domain.HoldRetry, protocol.NodeBinInfo{}, 0, "is paused until"},
-		{"a retry, a wrong bin", hold(domain.HoldRetry, domain.KeeperByCore), domain.HoldRetry, ksWrongBin, 1, "is paused until"},
-		{"idle, bare", hold(domain.HoldIdle, domain.KeeperByCore), domain.HoldIdle, protocol.NodeBinInfo{}, 0, "is off"},
-		{"idle, a wrong bin", hold(domain.HoldIdle, domain.KeeperByCore), domain.HoldIdle, ksWrongBin, 1, "is off"},
-		{"the line off, bare", lineOff, domain.HoldLineOff, protocol.NodeBinInfo{}, 0, "switched off by Pat"},
-		{"the line off, a wrong bin", lineOff, domain.HoldLineOff, ksWrongBin, 1, "switched off by Pat"},
+			"Bin BIN-W blocks KS-SPOT. Move it, or restart."},
+		{"a retry, bare", hold(domain.HoldRetry, domain.KeeperByCore), domain.HoldRetry, protocol.NodeBinInfo{}, 0, "Until "},
+		{"a retry, a wrong bin", hold(domain.HoldRetry, domain.KeeperByCore), domain.HoldRetry, ksWrongBin, 1, "Until "},
+		{"idle, bare", hold(domain.HoldIdle, domain.KeeperByCore), domain.HoldIdle, protocol.NodeBinInfo{}, 0, "fixture"},
+		{"idle, a wrong bin", hold(domain.HoldIdle, domain.KeeperByCore), domain.HoldIdle, ksWrongBin, 1, "fixture"},
+		{"the line off, bare", lineOff, domain.HoldLineOff, protocol.NodeBinInfo{}, 0, "Switched off for the line by Pat"},
+		{"the line off, a wrong bin", lineOff, domain.HoldLineOff, ksWrongBin, 1, "Switched off for the line by Pat"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -268,14 +268,13 @@ func TestKeepSpot_CoresSentenceIsTheTiles(t *testing.T) {
 	t.Parallel()
 	eng, _, _ := keeperCell(t)
 	const say = "An order is still bringing a bin to KS-SPOT."
-	want := "Keep-staged waits: " + say
 	eng.sweepCellLevels()
 	takeSpareAsks(t, eng, protocol.SpareKeepResponse{Say: say})
-	if w := eng.KeepStagedNote(ksLine); w.Note != want || w.Hold != domain.HoldNone {
-		t.Fatalf("board word = %+v, want %q", w, want)
+	if w := eng.KeepStagedNote(ksLine); w.Note != say || w.Hold != domain.HoldNone {
+		t.Fatalf("board word = %+v, want %q", w, say)
 	}
 	eng.sweepCellLevels()
-	if w := eng.KeepStagedNote(ksLine); w.Note != want {
+	if w := eng.KeepStagedNote(ksLine); w.Note != say {
 		t.Errorf("board word = %+v with the next ask unanswered, want it as it was", w)
 	}
 	takeSpareAsks(t, eng, protocol.SpareKeepResponse{Made: []string{"core-refill"}})
@@ -290,7 +289,7 @@ func TestKeepSpot_CoresSentenceIsTheTiles(t *testing.T) {
 // nothing is said.
 func TestKeepSpot_ACoreThatDoesNotAnswerIt(t *testing.T) {
 	t.Parallel()
-	const old = "Keep-staged waits: Core needs updating. REQUEST still works."
+	const old = "Core needs updating."
 	for name, spot := range map[string]protocol.NodeBinInfo{"bare": {}, "the spare standing": {Occupied: true, PayloadCode: ksPart}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -311,6 +310,37 @@ func TestKeepSpot_ACoreThatDoesNotAnswerIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestKeepSpot_ACoreThatIsAwayIsNotAsked: with Core quiet for longer than a
+// heartbeat, no pass puts an ask on the outbox, for the spot a line keeps or for
+// one it has left, and the tile keeps the word it has. The first pass after
+// Core's next ack asks for both.
+func TestKeepSpot_ACoreThatIsAwayIsNotAsked(t *testing.T) {
+	t.Parallel()
+	const left = "SPOT-LEFT"
+	eng, _, nodeID := keeperCell(t)
+	eng.leftSpots.Store(left, nodeID)
+	sweeps(t, eng, 1)
+	if asks := takeSpareAsks(t, eng, protocol.SpareKeepResponse{Say: "The market has none."}); len(asks) != 2 {
+		t.Fatalf("fixture: with Core heard a pass asked %+v, want one ask for each spot", asks)
+	}
+	word := eng.KeepStagedNote(ksLine)
+
+	heard := eng.feeds.now
+	coreSilent(eng)
+	if asks := sweeps(t, eng, 3); len(asks) != 0 {
+		t.Errorf("three passes with Core away put %d asks on the outbox (%+v), want none", len(asks), asks)
+	}
+	if got := eng.KeepStagedNote(ksLine); got != word || word.Note == "" {
+		t.Errorf("the tile reads %+v with Core away, want the word it had: %+v", got, word)
+	}
+
+	eng.feeds.now = heard
+	ackHeld(eng)
+	sweeps(t, eng, 1)
+	wantSpotAsks(t, eng, "Core back", ksSpot, "keep "+ksPart+" for "+ksLine)
+	wantSpotAsks(t, eng, "Core back", left, "left by "+ksLine)
 }
 
 // TestKeepSpot_TheLiftAsksWhateverTheCopyShows: Core's word that a bin was lifted

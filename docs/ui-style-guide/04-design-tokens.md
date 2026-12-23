@@ -1,6 +1,6 @@
 ## Design tokens
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 ### Naming
 
@@ -190,7 +190,6 @@ The operator station's own `:root` block
 | `--os-amber` | `#b8860b` |
 | `--os-red` | `#c0392b` |
 | `--os-blue` | `#2970d6` |
-| `--os-purple` | `#7b5ea7` |
 | `--os-orange` | `#d4712a` |
 | `--os-gray` | `#3a3f47` |
 | `--os-gray-light` | `#4a5060` |

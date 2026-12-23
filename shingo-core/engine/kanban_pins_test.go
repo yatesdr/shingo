@@ -11,18 +11,19 @@ import (
 
 // kanban_pins_test.go — characterization pins with no database.
 
-// TestKanbanPin_LandedReceiptConfirmsFourPrefixesOnly: Core confirms a landed order
-// of its own two window pulls, of the surplus arm and of a kept spot, by prefix, and
-// no other order it asked for: every other ask waits for its receipt or the
+// TestKanbanPin_LandedReceiptConfirmsFivePrefixesOnly: Core confirms a landed order
+// of its own two window pulls, of the surplus arm, of a kept spot and of a LOAD's or
+// a CLEAR's move out, by prefix, and no other order it asked for: every other ask waits for its receipt or the
 // auto-confirm sweep. Each prefix is its own: an order read as another arm's is
 // counted as that arm's.
-func TestKanbanPin_LandedReceiptConfirmsFourPrefixesOnly(t *testing.T) {
+func TestKanbanPin_LandedReceiptConfirmsFivePrefixesOnly(t *testing.T) {
 	t.Parallel()
 	for uuid, want := range map[string]string{
 		dispatch.Stage2EdgeUUIDPrefix + "1":  stage2Receipt,
 		dispatch.DrainEdgeUUIDPrefix + "1":   drainReceipt,
 		dispatch.SurplusEdgeUUIDPrefix + "1": surplusReceipt,
 		dispatch.SpareEdgeUUIDPrefix + "1":   spareReceipt,
+		dispatch.SendOutEdgeUUIDPrefix + "1": sendOutReceipt,
 		"core-mnt-1":                         "",
 		"core-l1-1":                          "",
 		"edge-order-1":                       "",
@@ -33,9 +34,10 @@ func TestKanbanPin_LandedReceiptConfirmsFourPrefixesOnly(t *testing.T) {
 		}
 	}
 	if dispatch.Stage2EdgeUUIDPrefix != "core-s2-" || dispatch.DrainEdgeUUIDPrefix != "core-dr-" || dispatch.SurplusEdgeUUIDPrefix != "core-sp-" ||
-		dispatch.SpareEdgeUUIDPrefix != "core-ks-" {
-		t.Errorf("prefixes %q, %q, %q and %q, want core-s2-, core-dr-, core-sp- and core-ks-",
-			dispatch.Stage2EdgeUUIDPrefix, dispatch.DrainEdgeUUIDPrefix, dispatch.SurplusEdgeUUIDPrefix, dispatch.SpareEdgeUUIDPrefix)
+		dispatch.SpareEdgeUUIDPrefix != "core-ks-" || dispatch.SendOutEdgeUUIDPrefix != "core-out-" {
+		t.Errorf("prefixes %q, %q, %q, %q and %q, want core-s2-, core-dr-, core-sp-, core-ks- and core-out-",
+			dispatch.Stage2EdgeUUIDPrefix, dispatch.DrainEdgeUUIDPrefix, dispatch.SurplusEdgeUUIDPrefix, dispatch.SpareEdgeUUIDPrefix,
+			dispatch.SendOutEdgeUUIDPrefix)
 	}
 }
 

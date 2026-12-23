@@ -124,7 +124,7 @@ export function leavesAsDemand(entry, o) {
 
 // CLEAR_RUNNING is a loader home's words while its clear runs and the emptied
 // carrier still stands on it: the job, in place of a LOAD the carrier's order
-// would have refused. The board's card and the node grid's tile both say it.
+// would have refused. The board's card and the home's panel both say it.
 export const CLEAR_RUNNING = 'Robot on its way for the empty · partial follows';
 
 // clearRunning reports whether a home's clear is running with its empty still

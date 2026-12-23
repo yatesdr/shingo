@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -451,6 +452,45 @@ func TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead(t *testing.T) {
 				t.Errorf("the seat holds bin %d at %d, want bin %d (0: none) at %d", bin, rt.RemainingUOPCached, c.wantBin, c.wantCount)
 			}
 		})
+	}
+}
+
+// TestLoadBin_TheEmptysReceiptGoesAheadOfTheAsk: the LOAD tap is the receipt of
+// the delivered empty, and it is on its way before Core is asked to load: Core
+// hears it first, and hears it when the station never learns the LOAD's answer.
+// A LOAD Core refuses has received the empty all the same, which stands there.
+//
+// Scar: the receipt waited for the LOAD's answer. A station restarted in
+// between never sent it, and the window's next empty was refused as one
+// already owed until Core's sweep received the first.
+func TestLoadBin_TheEmptysReceiptGoesAheadOfTheAsk(t *testing.T) {
+	t.Parallel()
+	probe := &loadBinWireProbe{resolvedUOP: 40}
+	eng, db, nodeID := loadBinTestEngine(t, probe.server(t))
+	l1 := scDeliveredRetrieve(t, db, "l1-receipt-first", protocol.OrderTypeRetrieveEmpty, nodeID, true, "LOADER")
+	received := func() string {
+		o, err := db.GetOrder(l1)
+		msgs, oerr := db.ListPendingOutbox(100)
+		if err != nil || oerr != nil {
+			return fmt.Sprintf("%v, %v", err, oerr)
+		}
+		n := 0
+		for _, m := range msgs {
+			if m.MsgType == protocol.TypeOrderReceipt {
+				n++
+			}
+		}
+		return fmt.Sprintf("%s, receipts queued %d", o.Status, n)
+	}
+	var atTheAsk string
+	probe.during = func() { atTheAsk = received() }
+	_ = eng.LoadBin(nodeID, "PART-A", nil, []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
+	const want = "confirmed, receipts queued 1"
+	if atTheAsk != want {
+		t.Errorf("the empty's order while Core holds the LOAD: %s; want %s", atTheAsk, want)
+	}
+	if after := received(); after != want {
+		t.Errorf("the empty's order after the LOAD: %s; want %s", after, want)
 	}
 }
 

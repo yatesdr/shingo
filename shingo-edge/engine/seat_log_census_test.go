@@ -46,11 +46,11 @@ var seatLogExempt = map[string]string{
 	// seat draws under, the generation alone, the A/B side bit, and the
 	// lineside identity written on its own (beside a bind or a leave it rides
 	// that row's transaction where the caller shares one).
-	"store/processes/processes.go:SetRuntimeClaim":      "the claim pointer (active_claim_id) only (W3)",
-	"store/claim_quarantine.go:QuarantineLoaderClaims":  "the claim pointer of a quarantined loader's claims only (W4)",
-	"store/processes/processes.go:RefreshEpoch":         "the generation (active_bin_epoch) alone, forward only (W7)",
-	"store/processes/processes.go:SetActivePull":        "the A/B side bit (active_pull) only (W24); a flip rides its RELEASE",
-	"store/processes/processes.go:writeRuntimeLineside": "the lineside identity (lineside_payload_*, lineside_source, lineside_at) only (W15)",
+	"store/processes/processes.go:SetRuntimeClaim":           "the claim pointer (active_claim_id) only (W3)",
+	"store/claim_quarantine.go:QuarantineLoaderClaims":       "the claim pointer of a quarantined loader's claims only (W4)",
+	"store/processes/processes.go:RefreshEpoch":              "the generation (active_bin_epoch) alone, forward only (W7)",
+	"store/processes/processes.go:SetActivePull":             "the A/B side bit (active_pull) only (W24); a flip rides its RELEASE",
+	"store/processes/processes.go:SetRuntimeLinesidePayload": "the lineside identity (lineside_payload_*, lineside_source, lineside_at) only (W15)",
 	// A hold set to none beside its drops: the caller's transaction writes each
 	// drop's hold_dropped row (engine writeSeatAndDropsIn), which is the hold's
 	// end; a hold kept, or one with no drop, is SetSeatHold's own row.

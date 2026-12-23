@@ -425,22 +425,13 @@ func matchLoaderEmptyIn(ctx *orderCompletionCtx) bool {
 
 // applyLoaderEmptyIn is the L1's bookkeeping: no runtime pointer keeps naming
 // a confirmed order, and no outbound move is filed. The L2 is the operator's
-// LOAD's (fileLoadedOutbound), which knows what the carrier holds; Core
-// confirms a Core-born empty minutes after it lands, filled or not. When LOAD
-// is the confirmer it moves the pointer itself, so a known part on the row
-// (LOAD's hand) writes nothing here; any other confirmer clears the pointer
-// when it names the L1. It is its own row because normal_replenishment reads
-// the Edge's spelling of the type only, and an echoed L1 is retrieve_empty.
+// LOAD's (fileLoadedOutbound), which knows what the carrier holds: a confirm,
+// the LOAD's own included, comes before the load. It is its own row because
+// normal_replenishment reads the Edge's spelling of the type only, and an
+// echoed L1 is retrieve_empty.
 // PIN: TestPinEcho_SharedWindowL1ToASiblingWindow, TestHandleLoaderEmptyInCompletion_FilesNoL2
 func applyLoaderEmptyIn(e *Engine, ctx *orderCompletionCtx) bool {
-	rt := ctx.runtime
-	if rt == nil || (rt.LinesidePayloadKnown && rt.LinesidePayloadCode != "") {
-		return true
-	}
 	id := ctx.order.ID
-	if (rt.ActiveOrderID == nil || *rt.ActiveOrderID != id) && (rt.StagedOrderID == nil || *rt.StagedOrderID != id) {
-		return true
-	}
 	if err := e.db.ClearProcessNodeRuntimeOrderRefs(id); err != nil {
 		log.Printf("side-cycle: clear runtime pointers to loader L1 %d: %v", id, err)
 	}
@@ -652,7 +643,7 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 	// on a retry). The note is the order's own cancel reason from Core.
 	// PIN: TestChangeover_OrphanCancelStampsTask
 	newState := domain.NodeTaskAbandoned
-	note := fmt.Sprintf("order %d cancelled", order.ID)
+	note := "order cancelled"
 	if why := e.orderEndReason(order.ID, orders.StatusCancelled); why != "" {
 		note += ": " + why
 	}

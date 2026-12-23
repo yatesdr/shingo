@@ -26,8 +26,7 @@ function eq(got, want, label) {
     console.error('FAIL: ' + label + '\n   got:  ' + JSON.stringify(got) + '\n   want: ' + JSON.stringify(want));
 }
 
-// Same brace-matching extraction the waitingLabel tests use, and for the same
-// reason: exercise the SHIPPING source rather than a copy that can drift.
+// Brace matching, to exercise the SHIPPING source rather than a copy that can drift.
 // operator-modal.js cannot be loaded wholesale — it touches the DOM at module
 // scope — but isStationReleasable is pure.
 function extractFn(src, name) {

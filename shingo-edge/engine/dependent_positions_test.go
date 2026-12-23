@@ -67,33 +67,6 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 		}
 	})
 
-	t.Run("pressHasVacantPosition (changeover.go): the front and every extension are read", func(t *testing.T) {
-		t.Parallel()
-		d := ChangeoverNodeDiff{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: press, ToClaim: press}
-		vacantAt := func(names ...string) func(string) NodeState {
-			return func(n string) NodeState {
-				if slices.Contains(names, n) {
-					// Vacant by Core's record, as the seat says too.
-					return NodeState{Seat: SeatEmpty, Empty: true}
-				}
-				return NodeState{Seat: SeatBin}
-			}
-		}
-		for _, c := range []struct {
-			vacant []string
-			want   bool
-		}{{nil, false}, {[]string{"LINE"}, true}, {[]string{"B"}, true}} {
-			if got := pressHasVacantPosition(d, vacantAt(c.vacant...)); got != c.want {
-				t.Errorf("vacant %v: %v, want %v", c.vacant, got, c.want)
-			}
-			evac := d
-			evac.Situation = SituationEvacuate
-			if got := pressHasVacantPosition(evac, vacantAt(c.vacant...)); got != c.want {
-				t.Errorf("a tooling evacuation, vacant %v: %v, want %v", c.vacant, got, c.want)
-			}
-		}
-	})
-
 	t.Run("PlanPressPositions (changeover.go): a press's positions on either side", func(t *testing.T) {
 		t.Parallel()
 		situations := func(diffs []ChangeoverNodeDiff) map[string]ChangeoverSituation {
@@ -133,15 +106,12 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 	})
 }
 
-// TestGuardLineRequest_TheLineIsReadByDeliveryNodeNotBySteps is E3's line
-// half. The dependent positions are asked by what the steps place there
-// (PlacingAt); the line itself is asked by the live rows whose delivery_node
-// is the line, excused when departed or delivered. A complex leg's
-// delivery_node is the one written at its creation, and its steps are not
-// read here: a leg with a blank delivery_node whose steps set a bin on the
-// line is not seen coming, and a leg named for the line whose steps set no
-// bin there is.
-func TestGuardLineRequest_TheLineIsReadByDeliveryNodeNotBySteps(t *testing.T) {
+// TestGuardLineRequest_AnotherStationsLegIsReadByItsSteps: whether another
+// station's leg is bringing the line a bin is read off its steps
+// (protocol.OrderPlacesBinAt), never off its delivery node, which on a complex
+// leg is where its robot ends. A departed leg and a delivered one bring none. A
+// leg whose steps were never stored refuses only the line it is named for.
+func TestGuardLineRequest_AnotherStationsLegIsReadByItsSteps(t *testing.T) {
 	t.Parallel()
 	toLine := []protocol.ComplexOrderStep{
 		{Action: protocol.ActionPickup, Node: "MARKET-EMPTIES"},
@@ -162,8 +132,11 @@ func TestGuardLineRequest_TheLineIsReadByDeliveryNodeNotBySteps(t *testing.T) {
 		{"named for the line, its steps set a bin there", toLine, "PRESS", protocol.StatusInTransit, false, true},
 		{"named for the line, departed", toLine, "PRESS", protocol.StatusInTransit, true, false},
 		{"named for the line, delivered", toLine, "PRESS", protocol.StatusDelivered, false, false},
-		{"named for the line, its steps set no bin there", elsewhere, "PRESS", protocol.StatusInTransit, false, true},
-		{"no delivery_node, its steps set a bin on the line", toLine, "", protocol.StatusInTransit, false, false},
+		{"named for the line, its steps set no bin there", elsewhere, "PRESS", protocol.StatusInTransit, false, false},
+		{"no delivery_node, its steps set a bin on the line", toLine, "", protocol.StatusInTransit, false, true},
+		{"named for the market, its steps set a bin on the line", toLine, "MARKET", protocol.StatusInTransit, false, true},
+		{"named for the line, no steps stored", nil, "PRESS", protocol.StatusInTransit, false, true},
+		{"named for the market, no steps stored", nil, "MARKET", protocol.StatusInTransit, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -178,11 +151,13 @@ func TestGuardLineRequest_TheLineIsReadByDeliveryNodeNotBySteps(t *testing.T) {
 			id, err := db.CreateOrder("leg-at-the-line", protocol.OrderTypeComplex, nil, false, 1, c.deliveryNode, "", "",
 				protocol.Height{}, false, "", "", "")
 			testutil.MustNoErr(t, err, "create leg")
-			facts, err := release.FactsFromSteps(c.steps, "PRESS").Encode()
-			testutil.MustNoErr(t, err, "facts")
-			raw, err := json.Marshal(c.steps)
-			testutil.MustNoErr(t, err, "steps")
-			testutil.MustNoErr(t, db.UpdateOrderStepsAndFacts(id, string(raw), facts), "store steps")
+			if c.steps != nil {
+				facts, err := release.FactsFromSteps(c.steps, "PRESS").Encode()
+				testutil.MustNoErr(t, err, "facts")
+				raw, err := json.Marshal(c.steps)
+				testutil.MustNoErr(t, err, "steps")
+				testutil.MustNoErr(t, db.UpdateOrderStepsAndFacts(id, string(raw), facts), "store steps")
+			}
 			testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(c.status)), "status")
 			if c.departed {
 				_, err := db.MarkOrderDeparted(id, time.Now().UTC())

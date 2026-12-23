@@ -1,6 +1,6 @@
 # UOP Architecture
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 UOP (Unit of Production) is one assembly cycle's worth of a part: what one cycle of the assembly that consumes it
 takes. **Shingo never stores it.** Every stored count is what is physically there: a bin's, a lineside pile's, a pack,
@@ -109,7 +109,7 @@ Engine and other callers route every UOP state mutation through a named verb on 
 | Sub-interface | Covers | Verbs |
 |---|---|---|
 | **Ticker** | the PLC tick path's pile marks (`tick.go`), called from `wiring_counter_delta.go`; a stroke reaches Core as its draw row in the station log | `Consumed` (marks the active piles' drains), `Produced` (marks nothing: a produce node has no pile), `Fallthrough` (the pile drains, when no active-pull consume node is visible) |
-| **SlotWriter** | `process_node_runtime_states` writes, one store statement each | `Land` (bind the carrier Core placed, refusing an older placement: `processes.BindLanding`), `BindActiveBin`, `CountFromCore` (Core's count and generation for the carrier it names, only while it is bound; binds nothing), `BindStagedUnlessDeparted` (into a seat still empty), `LeaveSeat` (pointer and count together, only while the seat holds the cart the act read; claim and `active_order_id` left alone; the pickup's also stamps the lift), `SetClaim` (the claim only, never the count), `SetClaimCountAndEpoch` (the clear shape), `ManualLoad` (a LOAD, with Core's count) |
+| **SlotWriter** | `process_node_runtime_states` writes, one store statement each | `Land` (bind the carrier Core placed, refusing an older placement: `processes.BindLanding`), `CountFromCore` (Core's count and generation for the carrier it names, only while it is bound; binds nothing), `BindStagedUnlessDeparted` (into a seat still empty), `LeaveSeat` (pointer and count together, only while the seat holds the cart the act read; claim and `active_order_id` left alone; the pickup's also stamps the lift), `SetClaim` (the claim only, never the count), `SetClaimCountAndEpoch` (the clear shape), `ManualLoad` (a LOAD, with Core's count) |
 | **Capturer** | the release's capture (`capture.go`) | `CaptureToLineside`: add each part's qty to its active pile (never a stranded one) and mark its level; the bin's reduction reaches Core as the release's capture row in the station log |
 | **Piles** | pile writes made outside the capture and the tick (`piles.go`) | `PilesChanged` (the caller wrote the rows — the cutover's strand, the admin Clear, a node retire and so a process delete), `ResendLevels` (boot: every row's level, unconditionally) |
 | **Pickup** | the robot's lift | `OnBinPickedUp` (flush the pile levels before the seat lets the carrier go) |
@@ -605,7 +605,8 @@ Consumer lag (Core) and the report episodes are the signals for the counting pip
 
 **A LOAD's follow-up runs in the process that asked.** A LOAD is an ask (`bin.load`); Core commits the imprint and
 answers, and the Edge seats Core's count on the node when the answer comes (`afterLoad`). An Edge restart between
-Core's commit and the answer's arrival leaves the seat without Core's count. The window is one ask round-trip.
+Core's commit and the answer's arrival leaves the seat without Core's count. The window is one ask round-trip. The
+bin's move out is not in it: Core orders that with the imprint.
 
 ## What is not in scope
 

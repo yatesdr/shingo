@@ -399,7 +399,7 @@ ctx.clearLostConnectionBanner = () => { bannerCalls.push('clear'); };
 const FNS = {};
 ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
     'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js',
-    'operator-release.js', 'operator-modal.js', 'operator-render.js', 'operator-robot-panel.js',
+    'operator-release.js', 'operator-tile.js', 'operator-modal.js', 'operator-render.js', 'operator-robot-panel.js',
 ].forEach(function (name) { FNS[name] = loadModule(name); });
 const OP = loadModule('operator.js');
 // The toasts up, oldest first, as the notice's stack holds them (none before
@@ -640,15 +640,15 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     served = eta;
     fire('order-update', { order_id: 502, process_node_id: 2 });
     await advance(600);
-    const pill = () => grid.descendants().filter(n => n.classList.contains('os-node-eta-pill')).map(n => n.textContent);
-    eq(pill(), ['ETA: ~5 min'], 'the ETA pill as the view arrives');
+    const said = () => grid.children[1].descendants().filter(n => n.classList.contains('os-node-say')).map(n => n.textContent);
+    eq(said(), ['Bin in 5 min'], 'the arrival on the tile as the view arrives');
     const before = viewGets.length;
-    // Past the second minute tick from here: the pill says what it says at
+    // Past the second minute tick from here: the tile says what it says at
     // that tick.
     const tick = nextTick() + 60000;
     await idle(tick - now + 10);
     const left = Math.round((Date.parse(eta.nodes[1].orders[0].eta) - tick) / 60000);
-    eq(pill(), ['ETA: ~' + left + ' min'], 'two minute ticks on, the tick has redrawn it from the held view');
+    eq(said(), ['Bin in ' + left + ' min'], 'two minute ticks on, the tick has redrawn it from the held view');
     eq(viewGets.length - before, 0, 'and fetched nothing in those two minutes');
     served = pressView();
     await settle();

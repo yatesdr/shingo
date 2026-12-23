@@ -96,6 +96,70 @@ func TestPinDispatch_ChildOrderRefusal(t *testing.T) {
 	}
 }
 
+// TestPinDispatch_AFailedReadIsNotAnOrderCoreDoesNotHold: when Core cannot read
+// the order, no door says it holds none: not_found ends the station's row while
+// a robot works the order. The cancel and the receipt say nothing (the station
+// asks its cancel again at the next reconcile, and Core's stuck-delivered sweep
+// confirms); the release and the redirect answer invalid_state, which ends
+// nothing, with the reason. The order is untouched, and the same message does
+// its work once the read answers.
+func TestPinDispatch_AFailedReadIsNotAnOrderCoreDoesNotHold(t *testing.T) {
+	t.Parallel()
+	const unread = "invalid_state: Core could not read the order"
+	for _, c := range []struct {
+		door string
+		ask  func(d *Dispatcher, env *protocol.Envelope, uuid string)
+		want []string
+	}{
+		{"cancel", func(d *Dispatcher, env *protocol.Envelope, uuid string) {
+			d.HandleOrderCancel(env, &protocol.OrderCancel{OrderUUID: uuid, Reason: "pin", Intent: true})
+		}, nil},
+		{"receipt", func(d *Dispatcher, env *protocol.Envelope, uuid string) {
+			d.HandleOrderReceipt(env, &protocol.OrderReceipt{OrderUUID: uuid, ReceiptType: "confirmed", FinalCount: 1})
+		}, nil},
+		{"release", func(d *Dispatcher, env *protocol.Envelope, uuid string) {
+			d.HandleOrderRelease(env, &protocol.OrderRelease{OrderUUID: uuid})
+		}, []string{unread}},
+		{"redirect", func(d *Dispatcher, env *protocol.Envelope, uuid string) {
+			d.HandleOrderRedirect(env, &protocol.OrderRedirect{OrderUUID: uuid, NewDeliveryNode: "PIN-NEW"})
+		}, []string{unread}},
+	} {
+		t.Run(c.door, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			testdb.SetupTestData(t, db)
+			d, _ := newTestDispatcher(t, db, testdb.NewFailingBackend())
+			o := testdb.CreateOrder(t, db, func(o *orders.Order) {
+				o.EdgeUUID, o.StationUID, o.Status = "pin-unread-"+c.door, "line-1", StatusStaged
+			})
+			_, err := db.Exec(`ALTER TABLE orders RENAME TO orders_unreadable`)
+			testutil.MustNoErr(t, err, "hide the orders table")
+			c.ask(d, testdb.Envelope(), o.EdgeUUID)
+			_, err = db.Exec(`ALTER TABLE orders_unreadable RENAME TO orders`)
+			testutil.MustNoErr(t, err, "show it again")
+
+			var said []string
+			for _, p := range orderErrors(t, db, o.EdgeUUID) {
+				said = append(said, p.ErrorCode+": "+p.Detail)
+			}
+			if !reflect.DeepEqual(said, c.want) {
+				t.Errorf("a read that failed was answered %q, want %q", said, c.want)
+			}
+			got, err := db.GetOrder(o.ID)
+			testutil.MustNoErr(t, err, "the order")
+			if got.Status != StatusStaged {
+				t.Errorf("the order reads %s, want it untouched", got.Status)
+			}
+			if c.door == "cancel" {
+				c.ask(d, testdb.Envelope(), o.EdgeUUID)
+				if got, err = db.GetOrder(o.ID); err != nil || got.Status != StatusCancelled {
+					t.Errorf("the cancel asked again left the order %v (%v), want it cancelled", got.Status, err)
+				}
+			}
+		})
+	}
+}
+
 // TestPinDispatch_ForeignStationRefusal: an order that is not a compound leg,
 // refused because another station owns it, keeps the does-not-own line and
 // its not_found reply.

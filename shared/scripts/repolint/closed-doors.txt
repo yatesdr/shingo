@@ -51,7 +51,7 @@ caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/sequenti
 caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/swap_ingest_and_epoch_test.go 1
 caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/two_robot_home_test.go 4
 caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/two_robot_release_test.go 1
-caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/uop_ratio_test.go 2
+caller shingo-edge/store DB.SetProcessNodeRuntime integration/scenarios/uop_ratio_test.go 1
 caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/cmd/shingoedge/running_cost_test.go 1
 caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/carrier_handoff_pins_test.go 1
 caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/changeover_flow_test.go 5

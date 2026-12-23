@@ -45,6 +45,12 @@ type Step struct {
 	// SpareNode mirrors protocol.ComplexOrderStep.SpareNode: the kept spot this
 	// fetch's bin may already stand on. Fit reads it.
 	SpareNode string `json:"spare_node,omitempty"`
+	// ElseFrom mirrors protocol.ComplexOrderStep.ElseFrom: where this pickup's
+	// bin is fetched from when none is at Node. The reserve reads it.
+	ElseFrom string `json:"else_from,omitempty"`
+	// IfThere mirrors protocol.ComplexOrderStep.IfThere: this lift clears the
+	// node for the robot to hold at, if a bin is in its way. Fit reads it.
+	IfThere bool `json:"if_there,omitempty"`
 	// Purpose mirrors protocol.ComplexOrderStep.Purpose: the station decision a
 	// station wait belongs to. Fit leaves a swap's out when nothing is swapped.
 	Purpose string `json:"purpose,omitempty"`

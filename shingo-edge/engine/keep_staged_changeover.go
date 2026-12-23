@@ -3,6 +3,7 @@ package engine
 import (
 	"slices"
 	"sort"
+	"time"
 
 	"shingoedge/domain"
 	"shingoedge/store/processes"
@@ -13,8 +14,8 @@ import (
 // changeover moves nothing at a spot itself. From START the keeper asks for the
 // entering claim (keptFor), so a bin that suits both styles stays and any other
 // goes home, and a spot the changeover leaves with no line to keep it is asked
-// clear (leaveSpots). The one exception is a tool change, whose own leg carries
-// the leaving spare out (leavingSpares).
+// clear (leaveSpots). The one exception is a tool change, whose own leg takes
+// what stands on the spot it holds at off it first (withCarryOuts).
 // PIN: TestKeepStagedChangeover_TwoLinesHandOneSpot, TestKeepStagedChangeover_APartChangeAsksForTheEnteringPart
 
 // spotChange is one spot through a changeover.
@@ -149,8 +150,10 @@ func (e *Engine) cancelledChangeoverSpots(co *processes.Changeover) []spotChange
 }
 
 // leaveSpots remembers each spot of changes that no claim keeps from now, by
-// the line that kept it, until Core has cleared it (clearLeftSpot). In memory:
-// an Edge that stops first leaves the bin where it stands.
+// the line that kept it, until Core has cleared it (clearLeftSpot). In memory: a
+// start finds a changeover's again (recallLeftSpots). One a save left
+// (spotsCleared) is in no row, the save having written over the claim that named
+// it, and an Edge that stops first leaves its bin where it stands.
 func (e *Engine) leaveSpots(changes []spotChange) {
 	for _, ch := range changes {
 		if ch.keeper == nil && ch.leaverNode != nil {
@@ -159,30 +162,46 @@ func (e *Engine) leaveSpots(changes []spotChange) {
 	}
 }
 
-// leavingSpares is the spots a tool change's legs clear on their way in: one
-// the leaving style kept, that the bins copy shows holding a bin which is not
-// the entering claim's spare, that no order of live takes and no person
-// stopped. The leg holds its own bin on the robot at the spot, and nothing on
-// Core keeps a robot away from a spot it only waits on, so the leg lifts what
-// stands there first.
-func (e *Engine) leavingSpares(changes []spotChange, live []domain.Order) []spotChange {
-	var out []spotChange
-	for _, ch := range changes {
-		if ch.leaver == nil || e.stoppedByAPerson(ch) || slices.ContainsFunc(live, func(o domain.Order) bool {
-			return isSpotReturn(&o, ch.leaver)
-		}) {
-			continue
-		}
-		row, err := e.binsRowAt(ch.spot)
-		if err != nil {
-			e.logFn("keep-staged: spot %s at a tool change: the bins table cannot answer (%s) — no leg clears it", ch.spot, binsWhy(err))
-			continue
-		}
-		if row.BinID != 0 && !(ch.keeper != nil && spareIsRight(ch.keeper, row, e.PayloadBinTypes())) {
-			out = append(out, ch)
-		}
+// leftSpotRecall is how long after a changeover ended a start still asks for the
+// spots it left. No row says whether Core has cleared one since, so past it a
+// bin standing there is taken for one a person parked.
+const leftSpotRecall = time.Hour
+
+// recallLeftSpots remembers again, at a start, what each process's last
+// changeover left (leaveSpots), from its row and its two styles' claims, while
+// it is open or ended within leftSpotRecall. A spot Core has cleared is asked
+// once more and forgotten at the answer. A switch with no changeover (recordSwitch) has a
+// row too, with no episode: it moves no bin, and leaves nothing.
+// PIN: TestLeftSpot_ARestartAsksForItAgain
+func (e *Engine) recallLeftSpots() {
+	procs, err := e.db.ListProcesses()
+	if err != nil {
+		e.logFn("keep-staged: read the processes at the start: %v — spots their changeovers left are not cleared", err)
+		return
 	}
-	return out
+	for i := range procs {
+		last, err := processes.ListRecentChangeovers(e.db.DB, procs[i].ID, 1)
+		if err != nil {
+			e.logFn("keep-staged: process %s: read its last changeover: %v — a spot it left is not cleared", procs[i].Name, err)
+			continue
+		}
+		if len(last) == 0 || e.changeoverOrigin(last[0].ID).ID == "" {
+			continue
+		}
+		if ended := last[0].CompletedAt; ended != nil && e.reconcilerClock().Now().Sub(*ended) > leftSpotRecall {
+			continue
+		}
+		if last[0].State == domain.ChangeoverCancelled {
+			e.leaveSpots(e.cancelledChangeoverSpots(&last[0]))
+			continue
+		}
+		in, err := e.replanInputsOf(&last[0])
+		if err != nil {
+			e.logFn("keep-staged: changeover %d: read its styles: %v — a spot it left is not cleared", last[0].ID, err)
+			continue
+		}
+		e.leaveSpots(changeoverSpots(in.fromClaims, in.toClaims, in.nodes))
+	}
 }
 
 // stoppedByAPerson reports a person's stop of keep-staged at a line that keeps

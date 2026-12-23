@@ -1037,8 +1037,8 @@ func TestScenario_ForcedCutover_SendsHomeARobotBringingTheOldPart(t *testing.T) 
 }
 
 // TestScenario_TwoRobotSwap_AReleaseBehindTheConfirmedStartIsRefused: at a
-// two-robot swap (ORC FLAG 1, through the station's doors) the supply has
-// set its bin down on staging and both legs stand at their station waits.
+// two-robot swap, through the station's doors, the supply has set its bin
+// down on staging and both legs stand at their station waits.
 // START asks to confirm, naming the supply as sent home with its bin; CONFIRM
 // sends Core's act, and the operator's RELEASE of the position, tapped before
 // Core answers the act, is refused at the station having written nothing: the

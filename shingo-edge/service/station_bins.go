@@ -281,25 +281,6 @@ func BoardBinsFromCopy(rows map[string]protocol.NodeBinsRow) map[string]BoardBin
 // is stamped.
 func (s *StationService) StampBins(view *domain.OperatorStationView, rows map[string]BoardBin, read bool, groups []protocol.NodeBinsGroup) {
 	held := s.heldBinNodes()
-	// THE STAGE-2 BANNER: the loader's group's wants, from the feed's group
-	// lines - what the pulling lines' levels ask for, the bin types the
-	// operator loads before choosing. Stage 2 only; the group's name is the
-	// stage-2 loader's own, carried on its tiles.
-	var stage2Name string
-	for i := range view.Nodes {
-		if tl := view.Nodes[i].Loader; tl != nil && tl.TakesBare && tl.Name != "" {
-			stage2Name = tl.Name
-			break
-		}
-	}
-	if stage2Name != "" {
-		for _, g := range groups {
-			if g.Group == stage2Name {
-				view.Stage2Wants = g.Wants
-				break
-			}
-		}
-	}
 	stripped := map[domain.LoaderID]bool{}
 	for i := range view.Nodes {
 		tile := &view.Nodes[i]

@@ -83,12 +83,10 @@ type Engine struct {
 	// (cancel_return.go). Beside the drop maps, under dropObsMu, pruned with
 	// them, because both hosts of the watch write it.
 	returnAttempted map[int64]int64
-	// setDownGaveUp is the set-down returns this process gave up on
-	// (giveUpSetDownReturn), by setDownReturnRef, so each is held once: such a
-	// bin is on no carrier node, so returnAttempted's prune drops it every
-	// sweep. Not pruned: it holds only failures whose robot stayed busy for the
-	// whole window.
-	setDownGaveUp sync.Map
+	// setDownHeld is the set-down bins this process has said are held
+	// (holdSetDownBin), by setDownReturnRef, so each is said once while the
+	// sweep goes on asking for its home. Not pruned: one entry per held bin.
+	setDownHeld sync.Map
 	// onDeckMu serializes the on-deck door (orderCarriedBinDown) across the
 	// button and both hosts of the watch, so one caller's chosen slot is
 	// reserved before the next caller chooses. See the door.

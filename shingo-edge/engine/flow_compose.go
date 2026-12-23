@@ -103,7 +103,7 @@ type FlowPreview struct {
 	// count, which would also be true of a preview that failed to plan.
 	Running bool `json:"running,omitempty"`
 	// AlreadyDone names the nodes the styles change that already hold the
-	// incoming part (ApplyAlreadyDone): a changeover planned again after a
+	// incoming part (applyAlreadyDone): a changeover planned again after a
 	// cancel. They move nothing, so a flow whose every change is already done
 	// fires no orders and is still a changeover to start — the style flips at
 	// cutover — not a flow that "changes nothing".
@@ -552,10 +552,7 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 	if err != nil {
 		return nil, err
 	}
-	tooling, err := e.toolingAsItStands(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
-	if err != nil {
-		return nil, err
-	}
+	tooling := e.toolingWithCarryOuts(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
 	orderPlan, skipped := BuildChangeoverPlanReporting(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places)
 
 	findings = append(findings, planFindings(orderPlan)...)

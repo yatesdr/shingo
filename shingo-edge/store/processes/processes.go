@@ -1506,28 +1506,6 @@ func writeTellSeats(db DBTX, coreNode string, seq int64) (moved bool, err error)
 	return n > 0, err
 }
 
-// SetActiveBinIDAndEpoch writes active_bin_id and active_bin_epoch
-// together without touching claim or count. Its caller is BindActiveBin (L1
-// retrieve confirm at a loader, epoch from Core's LoadBin reply, count already
-// set by the delivery handler); test fixtures seed with it. The epoch is
-// subject to epochAssignOnBind.
-func SetActiveBinIDAndEpoch(db *sql.DB, processNodeID int64, activeBinID *int64, deltaEpoch int64) error {
-	var cart int64
-	if activeBinID != nil {
-		cart = *activeBinID
-	}
-	_, err := logged(db, func(ex DBTX) (bool, error) {
-		args := []any{activeBinID}
-		args = append(args, epochArgs(activeBinID, deltaEpoch)...)
-		args = append(args, processNodeID)
-		return oneRow(ex.Exec(`UPDATE process_node_runtime_states SET
-		active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, updated_at=datetime('now')
-		WHERE process_node_id=?`, args...))
-	}, seatRow(stationlog.KindBind, processNodeID, stationlog.Change{Seat: processNodeID, Cart: cart, Gen: deltaEpoch,
-		Reason: "load_confirmed", By: "edge:load-confirm"}))
-	return err
-}
-
 // SetRuntimeLinesidePayload records what the carrier standing at this node is,
 // as told by Core on the delivery envelope. Pass "" to forget it — which the
 // carrier leaving must do, or the next occupant inherits its identity. db is a
@@ -1536,71 +1514,12 @@ func SetActiveBinIDAndEpoch(db *sql.DB, processNodeID int64, activeBinID *int64,
 // process clock's, as a changeover's started_at is: the flip compares the two
 // (a seat bound since the changeover it completes started).
 func SetRuntimeLinesidePayload(db DBTX, processNodeID int64, payloadCode string, known bool, source string) error {
-	_, err := writeRuntimeLineside(db, processNodeID, newLineside(payloadCode, known, source), nil)
-	return err
-}
-
-// Lineside is a seat's identity as its four columns store it, lineside_at
-// unparsed, so RestoreRuntimeLinesidePayload puts one back exactly.
-type Lineside struct {
-	Code   string
-	Known  bool
-	Source string
-	At     string
-}
-
-func newLineside(payloadCode string, known bool, source string) Lineside {
-	return Lineside{Code: payloadCode, Known: known, Source: source, At: clock.Now().UTC().Format(helpers.TimeLayout)}
-}
-
-// writeRuntimeLineside is the one statement that writes a seat's identity
-// (TestArch_ResidentPayloadHasOneDoorway): put, over whatever is there, or
-// (ifHolds not nil) only while the seat holds ifHolds. It reports a write.
-func writeRuntimeLineside(db DBTX, processNodeID int64, put Lineside, ifHolds *Lineside) (bool, error) {
-	guarded, held := 0, Lineside{}
-	if ifHolds != nil {
-		guarded, held = 1, *ifHolds
-	}
-	res, err := db.Exec(`UPDATE process_node_runtime_states SET
+	_, err := db.Exec(`UPDATE process_node_runtime_states SET
 		lineside_payload_code=?, lineside_payload_known=?, lineside_source=?, lineside_at=?,
 		updated_at=datetime('now')
-		WHERE process_node_id=? AND (?=0 OR
-			(lineside_payload_code, lineside_payload_known, lineside_source, lineside_at) = (?, ?, ?, ?))`,
-		put.Code, put.Known, put.Source, put.At,
-		processNodeID, guarded, held.Code, held.Known, held.Source, held.At)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
-}
-
-// SwapRuntimeLinesidePayload is SetRuntimeLinesidePayload that returns, from
-// one transaction, the identity it replaced (was) and the one it wrote.
-func SwapRuntimeLinesidePayload(db *sql.DB, processNodeID int64, payloadCode string, known bool, source string) (was, wrote Lineside, err error) {
-	wrote = newLineside(payloadCode, known, source)
-	tx, err := db.Begin()
-	if err != nil {
-		return was, wrote, err
-	}
-	defer tx.Rollback()
-	if err := tx.QueryRow(`SELECT lineside_payload_code, lineside_payload_known, lineside_source, lineside_at
-		FROM process_node_runtime_states WHERE process_node_id=?`, processNodeID).
-		Scan(&was.Code, &was.Known, &was.Source, &was.At); err != nil {
-		return was, wrote, err
-	}
-	if _, err := writeRuntimeLineside(tx, processNodeID, wrote, nil); err != nil {
-		return was, wrote, err
-	}
-	return was, wrote, tx.Commit()
-}
-
-// RestoreRuntimeLinesidePayload undoes a SwapRuntimeLinesidePayload: it puts
-// was back only while the seat still holds wrote, so an identity written
-// since stays, and reports whether it put it back.
-// PIN: TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote
-func RestoreRuntimeLinesidePayload(db DBTX, processNodeID int64, was, wrote Lineside) (bool, error) {
-	return writeRuntimeLineside(db, processNodeID, was, &wrote)
+		WHERE process_node_id=?`,
+		payloadCode, known, source, clock.Now().UTC().Format(helpers.TimeLayout), processNodeID)
+	return err
 }
 
 // UpdateRuntimeOrders writes both order pointers on a runtime row, NULL

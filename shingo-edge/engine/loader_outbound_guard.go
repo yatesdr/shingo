@@ -11,8 +11,9 @@ import (
 // ── ONE BIN LEAVES A LOADER ONCE ──────────────────────────────────────────
 //
 // A loader window is one slot holding one bin, so one outbound move at a time
-// is owed. LOAD files it (fileLoadedOutbound), the act that knows what the
-// carrier holds; the empty's confirm files none, whoever confirmed it.
+// is owed, by the LOAD; the empty's confirm files none, whoever confirmed it.
+// The LOAD's ask says where the bin goes (sendsTo) and Core orders the move
+// with it; this Edge files it (fileLoadedOutbound) when the answer names none.
 // PIN: TestLoaderOutbound_IsFiledAtTheLoad_CoreBorn, TestLoaderOutbound_IsFiledAtTheLoad_EdgeBorn, TestLoaderOutbound_ConfirmAndLoadTogetherFileOne
 //
 // A second LOAD on one bin (a double tap, a stale board) meets the guard
@@ -62,12 +63,21 @@ func (e *Engine) outboundDest(node *processes.Node, claim *processes.NodeClaim, 
 	return outbound
 }
 
-// hasOutbound reports whether a loader window sends what it loads somewhere
-// (an L2): false at a home, whose outbound is blank or itself. The LOAD's
-// refusal words ask it; nothing is logged.
-func (e *Engine) hasOutbound(node *processes.Node, claim *processes.NodeClaim) bool {
-	out := e.outboundDest(node, claim, domain.RoleProduce)
-	return out != "" && out != node.CoreNodeName
+// sendsTo is where a tap at a window sends its bin: outboundFor's answer with
+// nothing logged, "" for nowhere, as at a home, whose outbound is blank or
+// itself, and at a stage 2 whose finished carts the process pulls off the
+// window. A LOAD's and a CLEAR's ask carry it (BinLoadRequest.SendTo), and the
+// LOAD's refusal words ask it.
+// PIN: TestSendsTo_WhatTheTapsAskCarries
+func (e *Engine) sendsTo(node *processes.Node, claim *processes.NodeClaim, role domain.LoaderRole) string {
+	if role == domain.RoleConsume && claim.PulledDirectly {
+		return ""
+	}
+	out := e.outboundDest(node, claim, role)
+	if out == node.CoreNodeName {
+		return ""
+	}
+	return out
 }
 
 // outboundMoveInFlight reports whether this loader's slot already owes an

@@ -164,7 +164,7 @@ func TestOriginPropagation_ReshuffleChildrenInheritFromTheBuriedParent(t *testin
 		OriginClass: protocol.OriginClassAttached,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(parent), "seed buried complex parent")
-	d.planBuriedReshuffleAtIntake(parent, bp.Code, "line-1",
+	d.handleComplexBurial(parent,
 		&BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
 	parent, err := db.GetOrderByUUID("uuid-buried-origin")

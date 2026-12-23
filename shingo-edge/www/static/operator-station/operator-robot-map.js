@@ -639,8 +639,7 @@ export function createRobotMap(opts) {
         return over;
     }
 
-    // etaWords is a row's words for shown robot r, as the tile's pill words its
-    // order (operator-render.js appendETAPills): the fault's first word when
+    // etaWords is a row's words for shown robot r: the fault's first word when
     // faulted; Going home when Core's changeover act sends it home, Arrived
     // when staged and not drawn driving; else the order's ETA
     // words (formatETA) when it comes to this screen's nodes, an ETA Core

@@ -1,6 +1,6 @@
 ## Timestamps — plant-local, one clock
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 **Storage is UTC, the wire is RFC3339-UTC, and every rendered timestamp is
 plant-local and labeled. The server's first paint is correct and final — no

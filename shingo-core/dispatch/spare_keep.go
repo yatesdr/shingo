@@ -48,7 +48,7 @@ func (d *Dispatcher) keepSpare(station string, req protocol.SpareKeepRequest, lo
 		return out, nil
 	}
 	req.Spot = spot.Name
-	facts, bin, err := d.spotFacts(spot, req)
+	facts, bin, err := d.spotFacts(spot, req, nil)
 	if err != nil {
 		return out, err
 	}
@@ -75,24 +75,44 @@ func (d *Dispatcher) keepSpare(station string, req protocol.SpareKeepRequest, lo
 	return out, nil
 }
 
-// spotTakeHome is the move that takes bin home (TakeHome), or why it stays.
+// spotTakeHome is the move that takes bin home (spotHome), or why it stays.
 func (d *Dispatcher) spotTakeHome(bin *bins.Bin, req protocol.SpareKeepRequest, logf func(string, ...any)) (*protocol.OrderRequest, string) {
-	if bin.Locked {
-		return nil, fmt.Sprintf("Bin %s on %s is locked.", bin.Label, bin.NodeName)
+	dest, why, say := d.spotHome(bin, logf)
+	if say != "" {
+		return nil, say
 	}
-	dest, why, _, err := d.TakeHome(bin)
-	if err == nil && dest.Name != bin.NodeName {
-		log.Printf("dispatch: spare.keep: bin %s off %s to %s (%s)", bin.Label, bin.NodeName, dest.Name, why)
-		return &protocol.OrderRequest{OrderUUID: SpareEdgeUUIDPrefix + uuid.New().String(), OrderType: protocol.OrderTypeMove,
-			BinID: bin.ID, SourceNode: bin.NodeName, DeliveryNode: dest.Name, ProcessNode: req.Line,
-			PayloadCode: bin.PayloadCode, PayloadDesc: fmt.Sprintf("bin %s off %s", bin.Label, bin.NodeName), Quantity: 1,
-			OriginID: req.OriginID, OriginClass: req.OriginClass}, ""
+	log.Printf("dispatch: spare.keep: bin %s off %s to %s (%s)", bin.Label, bin.NodeName, dest, why)
+	return &protocol.OrderRequest{OrderUUID: SpareEdgeUUIDPrefix + uuid.New().String(), OrderType: protocol.OrderTypeMove,
+		BinID: bin.ID, SourceNode: bin.NodeName, DeliveryNode: dest, ProcessNode: req.Line,
+		PayloadCode: bin.PayloadCode, PayloadDesc: fmt.Sprintf("bin %s off %s", bin.Label, bin.NodeName), Quantity: 1,
+		OriginID: req.OriginID, OriginClass: req.OriginClass}, ""
+}
+
+// spotHome is where a bin standing on a kept spot goes (TakeHome) and why there,
+// or say, the operator's sentence for why it stays.
+func (d *Dispatcher) spotHome(bin *bins.Bin, logf func(string, ...any)) (dest, why, say string) {
+	if bin.Locked {
+		return "", "", spotStays(bin)
+	}
+	home, why, err := d.TakeHome(bin)
+	if err == nil && home.Name != bin.NodeName {
+		return home.Name, why, ""
 	}
 	logf("dispatch: spare.keep: bin %s stays on %s: no home with room: %v", bin.Label, bin.NodeName, err)
-	if bin.QualityHold {
-		return nil, fmt.Sprintf("Bin %s on %s is on quality hold. Move it by hand.", bin.Label, bin.NodeName)
+	return "", "", spotStays(bin)
+}
+
+// spotStays is the operator's sentence for a bin Core has no move for.
+// PIN: TestSpotStays_EverySentenceNeedsAPerson
+func spotStays(bin *bins.Bin) string {
+	stuck := protocol.StuckBin{Label: bin.Label, Spot: bin.NodeName, Why: protocol.StuckNoHome}
+	switch {
+	case bin.Locked:
+		stuck.Why = protocol.StuckLocked
+	case bin.QualityHold:
+		stuck.Why = protocol.StuckOnHold
 	}
-	return nil, fmt.Sprintf("Bin %s on %s has nowhere to go. Move it by hand.", bin.Label, bin.NodeName)
+	return stuck.Say()
 }
 
 // spotRefill is the retrieve of one right bin to the spot, or why there is none.
@@ -124,8 +144,11 @@ func (d *Dispatcher) spotRefill(req protocol.SpareKeepRequest) (*protocol.OrderR
 
 // spotFacts reads what plan.KeepSpot asks of the spot, and the bin it is about.
 // The orders are read before the bins, so a bin landing between the two reads is
-// seen still coming, standing, or both.
-func (d *Dispatcher) spotFacts(spot *nodes.Node, req protocol.SpareKeepRequest) (plan.SpotFacts, *bins.Bin, error) {
+// seen still coming, standing, or both. asker is the order that asks for its own
+// robot (inTheWay), nil for a station: it and its partner are left out, and a bin
+// it holds is held by nobody.
+// PIN: TestFloorReads_ABinLandingBetweenTheTwoReadsIsSeen
+func (d *Dispatcher) spotFacts(spot *nodes.Node, req protocol.SpareKeepRequest, asker *orders.Order) (plan.SpotFacts, *bins.Bin, error) {
 	f := plan.SpotFacts{Spot: spot.Name, Fill: req.Fill && req.PayloadCode != ""}
 	live, err := d.db.ListLiveOrdersNaming(spot.Name)
 	if err != nil {
@@ -147,7 +170,8 @@ func (d *Dispatcher) spotFacts(spot *nodes.Node, req protocol.SpareKeepRequest) 
 		}
 	}
 	if bin != nil {
-		f.Bin = &plan.SpotBin{Label: bin.Label, Right: right, Held: binHolder(bin) != 0}
+		by := binHolder(bin)
+		f.Bin = &plan.SpotBin{Label: bin.Label, Right: right, Held: by != 0 && (asker == nil || by != asker.ID)}
 		if !right && !f.Bin.Held {
 			if f.Bin.Failed, err = d.failedTakeHome(bin); err != nil {
 				return f, nil, err
@@ -155,6 +179,9 @@ func (d *Dispatcher) spotFacts(spot *nodes.Node, req protocol.SpareKeepRequest) 
 		}
 	}
 	for _, o := range live {
+		if asker != nil && (o.ID == asker.ID || (asker.SiblingOrderUUID != "" && o.EdgeUUID == asker.SiblingOrderUUID)) {
+			continue
+		}
 		so, there, err := d.orderAtSpot(o, live, bin, req)
 		if err != nil {
 			return f, nil, err
@@ -227,8 +254,9 @@ func (d *Dispatcher) orderAtSpot(o *orders.Order, live []*orders.Order, bin *bin
 	// An order clearing a lane for its bin has sent no robot of its own: the
 	// dig's legs have, and a leg bound for the spot is in live itself.
 	sent := !o.AwaitingFleet() && o.Status != protocol.StatusReshuffling
-	so = plan.SpotOrder{Sent: sent, SetsDown: drops, NeedsBin: lifts, Stands: standsWithBin(o, req.Spot)}
-	if !lifts && !drops && !so.Stands {
+	holds, stands := holdsAt(o, req.Spot)
+	so = plan.SpotOrder{Sent: sent, SetsDown: drops, NeedsBin: lifts, Stands: stands}
+	if !lifts && !drops && !holds {
 		return so, false, nil
 	}
 	plain := !IsCoordinated(o)
@@ -273,23 +301,26 @@ func touches(o *orders.Order, node string) (lifts, drops bool) {
 	return lifts, drops
 }
 
-// standsWithBin reports that o's robot has lifted a bin at node and waits there
-// with it: no bin stands on the node, and the robot does.
-func standsWithBin(o *orders.Order, node string) bool {
+// holdsAt reports whether o's robot has a wait still to come at node (holds), and
+// whether it stands there now, with a bin (stands). No bin stands on the node
+// then, and the robot does or will.
+// PIN: TestSpareKeep_ARobotThatIsToHoldAtTheSpotKeepsTheRefillOff
+func holdsAt(o *orders.Order, node string) (holds, stands bool) {
 	steps, ok := decodeSteps(o.StepsJSON)
 	if !ok {
-		return false
+		return false, false
 	}
-	at := waitPosition(steps, o.WaitIndex)
-	if at < 0 || steps[at].Node != node {
-		return false
-	}
-	for i := at - 1; i >= 0; i-- {
-		if steps[i].Action != protocol.ActionWait {
-			return steps[i].Action == protocol.ActionPickup && steps[i].Node == node && o.StepsDone > i
+	for i := o.WaitIndex; ; i++ {
+		at := waitPosition(steps, i)
+		if at < 0 {
+			return holds, stands
+		}
+		if steps[at].Node == node {
+			holds = true
+			stands = stands || (i == o.WaitIndex && at > 0 && o.StepsDone >= at &&
+				(steps[at-1].Node == node || o.Status == StatusStaged))
 		}
 	}
-	return false
 }
 
 // wouldLift reports whether waiting order o's lift at the bin's node would take it.
@@ -303,6 +334,9 @@ func (d *Dispatcher) wouldLift(o *orders.Order, bin *bins.Bin) (bool, error) {
 	i := slices.IndexFunc(needs, func(pk pickupNeed) bool { return pk.step.Node == bin.NodeName })
 	if i < 0 {
 		return false, nil
+	}
+	if needs[i].step.IfThere {
+		return true, nil // it takes whatever stands in its way
 	}
 	if o.SourceIntent == SourceIntentLocal {
 		needs[i].kind = pickupRemoval

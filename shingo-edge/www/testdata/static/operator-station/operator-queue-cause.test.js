@@ -1,10 +1,7 @@
-// operator-queue-cause.test.js, a case of TestJSUnits: withQueueCause and
-// distinctQueueCauses (operator-util.js), the shared shape behind "a parked
-// order says why". Core writes a typed cause sentence onto the Edge order
-// row; "retrieve: queued" cannot tell a capacity gate from a missing bin, and
-// the sentence can. THE STATUS WORD STAYS: distinct statuses are not merged,
-// renamed or collapsed (`queued` and `staged` below), and every assertion
-// keeps the label it was handed and only appends.
+// operator-queue-cause.test.js, a case of TestJSUnits: distinctQueueCauses
+// (operator-util.js), the shared shape behind "a parked order says why". Core
+// writes a typed cause sentence onto the Edge order row; "queued" cannot tell a
+// capacity gate from a missing bin, and the sentence can.
 
 'use strict';
 
@@ -43,38 +40,7 @@ const ctx = vm.createContext({
     serverNow: () => Date.now(),
 });
 vm.runInContext(utilSrc, ctx);
-const { withQueueCause, distinctQueueCauses } = ctx;
-
-const DASH = ' — ';
-const REASON = 'Waiting for material: SYN-PART07A.06';
-
-// ── withQueueCause ────────────────────────────────────────────────────────
-
-// The cause is APPENDED. The label the surface built is still there in full.
-eq(withQueueCause('retrieve: queued', { queue_reason: REASON }),
-    'retrieve: queued' + DASH + REASON,
-    'cause is appended to the label, not substituted for it');
-
-// The status word survives for two waiting statuses, separately. They are not
-// merged, and a helper that normalised them would show up here.
-eq(withQueueCause('retrieve: queued', { queue_reason: REASON }),
-    'retrieve: queued' + DASH + REASON, 'queued keeps its own word');
-eq(withQueueCause('retrieve: staged', { queue_reason: REASON }),
-    'retrieve: staged' + DASH + REASON, 'staged keeps its own word');
-eq(withQueueCause('retrieve: queued', { queue_reason: REASON })
-    === withQueueCause('retrieve: staged', { queue_reason: REASON }),
-    false, 'queued and staged do not render identically');
-
-// No cause: the label comes back untouched. No dangling dash on an order Core
-// said nothing about.
-eq(withQueueCause('retrieve: queued', { queue_reason: '' }), 'retrieve: queued', 'empty reason → bare label');
-eq(withQueueCause('retrieve: queued', {}), 'retrieve: queued', 'absent reason → bare label');
-eq(withQueueCause('retrieve: queued', null), 'retrieve: queued', 'null order → bare label');
-eq(withQueueCause('retrieve: queued', undefined), 'retrieve: queued', 'undefined order → bare label');
-
-// The separator is the em-dash the other surfaces already use, so the two new
-// sites read the same as waitingLabel.
-eq(withQueueCause('X', { queue_reason: 'Y' }), 'X — Y', 'separator is a spaced em-dash');
+const { distinctQueueCauses } = ctx;
 
 // ── distinctQueueCauses ───────────────────────────────────────────────────
 

@@ -120,6 +120,17 @@ func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrder
 	return step
 }
 
+// liftOrFetch is "lift the bin at node, or fetch one like it where there is
+// none": the entering claim's own fetch (refillPickup), asked at node first.
+// Core reads the floor as it sends the robots. The spare on a kept spot is not
+// this lift's: another step of the swap fetches it.
+// PIN: TestPressIndex_TheLiftAtTheBackNamesWhereToFetch
+func liftOrFetch(node string, from, to *processes.NodeClaim) protocol.ComplexOrderStep {
+	step := refillPickup(from, to)
+	step.Node, step.ElseFrom, step.SpareNode = node, step.Node, ""
+	return step
+}
+
 // stageSteps is how a swap that stages its incoming carrier gets it: prefix
 // fetches it to at, where the new cart waits (rule 6,
 // changeoverPlaces.newBinWaitsAt), and collect lifts it from there later. relay
@@ -282,11 +293,7 @@ func (s swap) pressIndex() (r1, r2 []protocol.ComplexOrderStep) {
 	front, back := s.from.CoreNodeName, s.from.PairedCoreNode
 	refill := []protocol.ComplexOrderStep{refillPickup(s.from, s.to), {Action: "dropoff", Node: back}}
 	r1 = s.out()
-	r2 = []protocol.ComplexOrderStep{
-		s.wait(back),
-		{Action: "pickup", Node: back, Empty: s.from.Role == protocol.ClaimRoleProduce},
-		{Action: "dropoff", Node: front},
-	}
+	r2 = []protocol.ComplexOrderStep{s.wait(back), liftOrFetch(back, s.from, s.to), {Action: "dropoff", Node: front}}
 	switch s.from.RefillBy.OrDefault() {
 	case protocol.RefillByIndexRobot:
 		r2 = append(r2, refill...)
@@ -677,6 +684,10 @@ func (c toolChangeTrip) takeOut() []protocol.ComplexOrderStep {
 // then the pickup at the same node).
 func (c toolChangeTrip) bringAndHold() []protocol.ComplexOrderStep {
 	refill := refillPickup(c.from, c.to)
+	// It names its part, the same one too: a produce pair's parked side has an
+	// order that names none, and a leg may take a spare to the market this bin
+	// comes from just before.
+	refill.PayloadCode = c.to.PayloadCode
 	if c.holdAt == "" {
 		return []protocol.ComplexOrderStep{
 			stationWait(refill.Node, release.PurposeToolingDone),

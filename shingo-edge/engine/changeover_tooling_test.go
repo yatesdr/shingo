@@ -115,20 +115,20 @@ func toolingTestPlan(t *testing.T, from, to []processes.NodeClaim, binTypes map[
 }
 
 // toolingTestPlanSeated is toolingTestPlan with the seats the planner reads
-// (nodeStateAt): the vacancy fan-out and ApplyAlreadyDone run as planChangeover
+// (nodeStateAt): the vacancy fan-out and applyAlreadyDone run as planChangeover
 // runs them. nil reads no seat, which changes nothing.
 func toolingTestPlanSeated(t *testing.T, from, to []processes.NodeClaim, binTypes map[string]string,
 	state func(string) NodeState, nodeNames ...string) changeover.Plan {
 	t.Helper()
 	diffs := DiffStyleClaims(from, to)
 	diffs = PlanPressPositions(diffs, ksCatalog(binTypes), state)
-	diffs = ApplyAlreadyDone(diffs, state)
+	diffs = applyAlreadyDone(diffs, state)
 
 	nodes := make([]processes.Node, 0, len(nodeNames))
 	for i, n := range nodeNames {
 		nodes = append(nodes, processes.Node{ID: int64(i + 1), CoreNodeName: n, Name: n})
 	}
-	return BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(from, to, state), changeoverPlaces{})
+	return BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(from, to), changeoverPlaces{})
 }
 
 // clearingAction is the planner's action at a position its tool change clears
@@ -244,7 +244,7 @@ func TestToolingSurvivesTheDiffPipeline(t *testing.T) {
 	diffs, err := eng.applyChangeoverDiffPostProcessorsAt(1, drainedFront, DiffStyleClaims(fromClaims, toClaims))
 	testutil.MustNoErr(t, err, "the diff pipeline")
 	nodes := []processes.Node{{ID: 1, CoreNodeName: "PRESS", Name: "PRESS"}, {ID: 2, CoreNodeName: "PRESS_B", Name: "PRESS_B"}}
-	plan := BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims, nil), changeoverPlaces{})
+	plan := BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims), changeoverPlaces{})
 
 	a := actionFor(t, plan, "PRESS")
 	if a.Err != nil || a.Situation != string(SituationEvacuate) || !a.ClearsAtStart {

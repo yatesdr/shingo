@@ -13,8 +13,8 @@ import (
 )
 
 // orderPlacesBinAtAny reports whether a live order will place a bin at any of
-// the given nodes: the destination question the changeover start gates and a
-// landing's stranger test (strangerBy) ask, answered by
+// the given nodes: the destination question the changeover start gates, a line's
+// REQUEST (binComing) and a landing's stranger test (strangerBy) ask, answered by
 // protocol.OrderPlacesBinAt, the one rule both modules read (a complex order by
 // its steps, any other by its delivery node; the orders table's delivery_node
 // comment in shingo-edge/store/schema/baseline.sql says which column answers
@@ -115,7 +115,7 @@ const (
 // name: the seat, the carrier's part and the counter's drain answer, all from
 // the node's one runtime row, and the bin's type from Core's record. It is the
 // one reader behind the changeover planner's passes (the carrier rule, the
-// reuse shortcut, ApplyAlreadyDone, rule 12): the process and its nodes are read
+// reuse shortcut, applyAlreadyDone, rule 12): the process and its nodes are read
 // once, and each node's row at most once, however many passes ask. A node the process does
 // not own answers the zero NodeState: seat, part, drain and type unknown.
 func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {

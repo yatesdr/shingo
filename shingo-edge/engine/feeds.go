@@ -638,6 +638,14 @@ func (e *Engine) reconcileAfterGap(reconcile func() error) {
 // to be decided from: one heartbeat (messaging.Heartbeater's 60 s) plus slack.
 const ActableAckWithin = 75 * time.Second
 
+// coreHeardLately reports whether the last heartbeat ack is within
+// ActableAckWithin. An ask a pass repeats waits on it: with Core away each one
+// would sit on the outbox behind the last, all to be read when Core is back.
+func (e *Engine) coreHeardLately() bool {
+	ack, _ := e.LastCoreAck()
+	return !ack.IsZero() && e.feeds.clock().Sub(ack) <= ActableAckWithin
+}
+
 // Why a held copy is not actable (Actable's reason). Each is a state the
 // copy's reader can name; none of them is a guess at what Core holds.
 const (

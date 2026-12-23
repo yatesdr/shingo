@@ -580,6 +580,8 @@ func TestChangeoverCancel_AnExpiredActIsAskedAgainWhenCoreAnswers(t *testing.T) 
 // on the style it was leaving: at boot, or when Core's ends of its legs arrive
 // after it. At boot a CANCEL whose act was sent and not answered is asked
 // again; one whose act still waits on the outbox is not asked twice.
+// cost: 6 leaves, each its own Edge and database, stopped and booted again: what a restart reads back is only
+// what the row holds.
 func TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow(t *testing.T) {
 	t.Parallel()
 	// restartCancelling CANCELs with Core's answer held, runs before on the
@@ -961,7 +963,7 @@ func tileClaimPart(tile domain.StationNodeView) string {
 
 // TestChangeoverCancel_ASpotALegSetABinDownOnIsCores: a supply leg set its new
 // bin down on the kept spot (its staging) and waits there with its rest still
-// to lift it (decision 21). The cancel waits for Core to take the bin off the
+// to lift it. The cancel waits for Core to take the bin off the
 // spot with its order, and asks nothing for the spot until then; whatever the
 // bins copy still shows there, Core is then asked for the staying part, and
 // decides on its own rows. A leg not yet with the fleet set nothing down.

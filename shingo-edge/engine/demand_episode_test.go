@@ -521,7 +521,7 @@ func TestBackfillCellOrigin_JoinsTheProduceCellsEpisode(t *testing.T) {
 		t.Fatalf("read the process node: %v", err)
 	}
 
-	// The produce cell opens its episode as openEpisodeForProduce does.
+	// The produce cell opens its episode as its request does (requestOrigin).
 	want, _, err := eng.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerAutoreorder, 1, 40, false)
 	testutil.MustNoErr(t, err, "open the produce cell's episode")

@@ -11,8 +11,7 @@ import (
 
 // recordLinesideCarrier is the doorway for the lineside identity, the carrier
 // standing on a node (process_node_runtime_states.lineside_payload_code): every
-// write should come through it (or its In and Undoably forms) and name its
-// source. A count never reaches it, because a count is about parts. An
+// write should come through it (or its In form) and name its source. A count never reaches it, because a count is about parts. An
 // operator's answer is recorded like any other: on a manual load no envelope
 // arrives ahead of the person. An unknown carrier clears the field, since a
 // held-over identity is a confident wrong answer about the next occupant. The
@@ -35,32 +34,6 @@ func (e *Engine) recordLinesideCarrier(nodeID int64, nodeName string, carrier do
 		e.debugFn("lineside carrier: node=%d (%s) is empty, source=%s", nodeID, nodeName, src)
 	default:
 		e.debugFn("lineside carrier: node=%d (%s) is %s, source=%s", nodeID, nodeName, payload, src)
-	}
-}
-
-// recordLinesideCarrierUndoably is the doorway for a write made ahead of the
-// step it describes (a LOAD's part before the L1's confirm): it records
-// carrier and returns the write's undo (nil when nothing was written), which
-// puts back the identity it replaced unless one was written since.
-// PIN: TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote
-func (e *Engine) recordLinesideCarrierUndoably(nodeID int64, nodeName string, carrier domain.LinesideCarrier, src domain.CarrierSource) (undo func()) {
-	payload, known := carrier.Recorded()
-	was, wrote, err := processes.SwapRuntimeLinesidePayload(e.db.DB, nodeID, string(payload), known, string(src))
-	if err != nil {
-		e.logFn("lineside carrier: record node=%d (%s) source=%s: %v", nodeID, nodeName, src, err)
-		return nil
-	}
-	e.debugFn("lineside carrier: node=%d (%s) is %s (known=%v), source=%s", nodeID, nodeName, payload, known, src)
-	return func() {
-		put, err := processes.RestoreRuntimeLinesidePayload(e.db.DB, nodeID, was, wrote)
-		switch {
-		case err != nil:
-			e.logFn("lineside carrier: put back node=%d (%s) %q from %s: %v", nodeID, nodeName, was.Code, was.Source, err)
-		case put:
-			e.debugFn("lineside carrier: node=%d (%s) put back to %q from %s", nodeID, nodeName, was.Code, was.Source)
-		default:
-			e.debugFn("lineside carrier: node=%d (%s) not put back: written since", nodeID, nodeName)
-		}
 	}
 }
 

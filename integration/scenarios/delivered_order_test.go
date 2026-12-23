@@ -548,7 +548,7 @@ func TestDeliveredOrder_WireCancel(t *testing.T) {
 	if told := r.toldSince(m, d.UUID); len(told) != 0 {
 		t.Errorf("after the refused cancel the station was told %v, want nothing", told)
 	}
-	if !refused.lists(d.ID, protocol.StatusDelivered) || strings.Contains(refused.AutoReorderNote, "cancelled order") {
+	if !refused.lists(d.ID, protocol.StatusDelivered) || refused.AutoReorderNote != "" {
 		t.Errorf("the tile after the refused cancel: %s; want the order still drawn delivered (its CONFIRM) and no "+
 			"hold", refused)
 	}
@@ -630,12 +630,11 @@ func TestDeliveredOrder_WireCancel(t *testing.T) {
 	post := r.tile()
 	postSeat, postCount := post.seat()
 	t.Logf("after: tile %s", post)
-	const personNote = "by a person at "
-	cancelNote := fmt.Sprintf("cancelled order %d (%s)", d.ID, dloRawReason)
+	const personNote = "Stopped by a person at "
 	if len(post.Orders) != 0 || postSeat != preSeat || postCount != preCount || preSeat != b.ID ||
-		!strings.Contains(post.AutoReorderNote, personNote) || !strings.Contains(post.AutoReorderNote, cancelNote) {
+		!strings.Contains(post.AutoReorderNote, personNote) {
 		t.Errorf("the tile after: %s; want no order drawn, the seat still bin %d at %d (it was bin %d at %d), and "+
-			"the position's auto-reorder held as a person's (%q)", post, b.ID, preCount, preSeat, preCount, cancelNote)
+			"the position's auto-reorder held as a person's (%q)", post, b.ID, preCount, preSeat, preCount, personNote)
 	}
 }
 

@@ -155,6 +155,11 @@ type Manifest struct {
 	Items []ManifestEntry `json:"items"`
 }
 
+// OnHold is whether the bin hold locks the bin: its marker, which a person's
+// lock never carries (bins.LockForHold).
+// PIN: TestBinHold_TheHoldTakesOnlyAFreeCart
+func (b *Bin) OnHold() bool { return b.LockedBy == "hold" }
+
 // ParseManifest decodes the bin's manifest JSON into a Manifest. A
 // nil or empty manifest pointer returns an empty, non-nil Manifest so
 // callers can append to m.Items unconditionally.

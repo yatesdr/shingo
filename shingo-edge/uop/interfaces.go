@@ -17,7 +17,6 @@ type Ticker interface {
 // SlotWriter is the writes on process_node_runtime_states: each verb is one
 // store call, named for its plant event at the call site.
 type SlotWriter interface {
-	BindActiveBin(nodeID, binID int64, deltaEpoch int64) error
 	CountFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error)
 	BindStagedUnlessDeparted(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error)
 	LeaveSeat(ex processes.DBTX, nodeID int64, l processes.Leave) (landed, wasBound bool, err error)

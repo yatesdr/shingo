@@ -74,11 +74,6 @@ func reloadStatus(t *testing.T, db *store.DB, orderID int64) protocol.Status {
 // at any status a robot can be in, neither refuses START nor is cancelled by
 // the Edge: START writes its row with Core's act, and Core acts on the order
 // (here a Core that picks nothing, so what the Edge does shows alone).
-// It inverts TestChangeoverStart_LeavesBlockingOrdersAlone, and replaces
-// TestStartChangeover_RefusesWhileNodeHasOrderInFlight (START refused a
-// carrier in motion), and inverts
-// TestChangeoverStart_CancelsPreDispatchAtParticipant (START cancelled a
-// queued one itself).
 func TestChangeoverStart_NothingInFlightRefusesIt(t *testing.T) {
 	t.Parallel()
 	for _, status := range []protocol.Status{orders.StatusQueued, orders.StatusPending, orders.StatusInTransit,
@@ -109,9 +104,7 @@ func TestChangeoverStart_NothingInFlightRefusesIt(t *testing.T) {
 // TestChangeoverStart_TheEdgeCancelsNeitherLegOfAPair: a queued leg's linked
 // sibling, whatever it is doing, is left to Core: its act cancels the leg its
 // rest brings a bin to, and the death rule takes the partner unless it has
-// lifted (resolveSwapPeer). It inverts
-// TestChangeoverStart_CancelsAQueuedLegsSiblingAtAnyStatus (the Edge cancelled
-// both), which replaced TestChangeoverStart_CancelsBothSwapSiblings.
+// departed the line or set its bin down (resolveSwapPeer).
 func TestChangeoverStart_TheEdgeCancelsNeitherLegOfAPair(t *testing.T) {
 	t.Parallel()
 	for _, status := range []protocol.Status{orders.StatusInTransit, orders.StatusStaged} {
@@ -149,8 +142,6 @@ func TestChangeoverStart_TheEdgeCancelsNeitherLegOfAPair(t *testing.T) {
 // the post-cutover flag standing, the queued order as it was, no act asked. A
 // Core that will not answer the act refuses START the same way, in the
 // operator's words.
-// It inverts TestChangeoverStart_ARefusedStartHasAlreadyWritten (START
-// cancelled and cleared the flag before its gate refused it).
 func TestChangeoverStart_ARefusedStartHasWrittenNothing(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -243,7 +234,7 @@ func TestChangeoverStart_ARefusedStartHasWrittenNothing(t *testing.T) {
 // there leaves nothing behind: here the first changeover of a marked press,
 // whose paired position has no process_nodes row, with nowhere for the leaving
 // bins to go. No row is made for the position, no changeover opens, and Core is
-// asked nothing (SHAPE section 7 step 1).
+// asked nothing.
 func TestChangeoverConfirm_ARefusalAtItsDecideHasWrittenNothing(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -921,40 +912,63 @@ func TestChangeoverStart_CoresAnswerToTheActPlansNothing(t *testing.T) {
 	}
 }
 
-// TestChangeoverStart_APositionPutBackToWaitingIsPlannedWhenItsOldOrderEnds:
-// the put-back strand after Core's answer. Core has answered START's act,
-// leaving the old swap pair running, so the position waits on it; the
-// position's RELEASE of the pair parked at its waits marks the task released;
-// Core refuses the RELEASE, and the put-back returns the task to waiting. When
-// the old pair has ended, the position is planned, with no Retry.
-func TestChangeoverStart_APositionPutBackToWaitingIsPlannedWhenItsOldOrderEnds(t *testing.T) {
+// TestChangeoverStart_AReleaseOfTheOldPairLeavesThePositionToPlan: Core has
+// answered START's act, or refused it, and the old swap pair is still parked
+// at the changing position, so RELEASE is offered there. The tap is the old
+// pair's: the position keeps waiting, the cutover with it, and is planned once
+// the pair has ended, however that goes: Core's cancel ahead of its answer to
+// the RELEASE, a RELEASE refused first, or one taken and the pair run out.
+//
+// Scar: in a simulation RELEASE was tapped between Core's answer and its
+// cancel of the old robot. The tap marked the changeover's position released.
+// No robot was sent for it, and the cutover went through with the old part
+// still on the line.
+func TestChangeoverStart_AReleaseOfTheOldPairLeavesThePositionToPlan(t *testing.T) {
 	t.Parallel()
 	spec := pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume}
-	h := newRelHarness(t)
-	h.steadyPair(spec)
-	h.coreStagesAt("supply", 0)
-	h.coreStagesAt("evac", 0)
-	coreFor(t, h.eng).orders = pickNothing
-	co := h.startOver(spec)
-	if tk := h.positionTask(co); tk.State != domain.NodeTaskWaiting {
-		t.Fatalf("after Core's answer, the old pair still working the cell, the position reads %s; "+
-			"want waiting", taskReads(tk))
-	}
-	testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, ReleaseDisposition{CalledBy: "test"}),
-		"the position's RELEASE")
-	if tk := h.positionTask(co); tk.State != domain.NodeTaskReleased {
-		t.Fatalf("fixture: the RELEASE left the position %s, want released", tk.State)
-	}
-	h.coreRefuses("supply", "invalid_state")
-	h.coreRefuses("evac", "invalid_state")
-	if tk := h.positionTask(co); tk.State != domain.NodeTaskWaiting {
-		t.Fatalf("fixture: Core's refusal put the position to %s, want waiting as before the tap", tk.State)
-	}
-	h.coreEnds("evac")
-	h.coreEnds("supply")
-	if tk := h.positionTask(co); !positionPlanned(tk) {
-		t.Errorf("the old pair ended, the position put back to waiting reads %s; want it planned",
-			taskReads(tk))
+	ended := func(h *relHarness) { h.coreEnds("evac"); h.coreEnds("supply") }
+	for _, c := range []struct {
+		name    string
+		refused bool // Core refuses START's act
+		ends    func(h *relHarness)
+	}{
+		{"Core's cancel comes first", false, ended},
+		{"Core refuses the RELEASE first", false, func(h *relHarness) {
+			h.coreRefuses("supply", "invalid_state")
+			h.coreRefuses("evac", "invalid_state")
+			ended(h)
+		}},
+		{"Core refused the act and the pair runs out", true, func(h *relHarness) {
+			h.coreConfirms("evac")
+			h.coreConfirms("supply")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			h.steadyPair(spec)
+			h.coreStagesAt("supply", 0)
+			h.coreStagesAt("evac", 0)
+			if core := coreFor(t, h.eng); c.refused {
+				core.refuseAct = "Core is busy"
+			} else {
+				core.orders = pickNothing
+			}
+			co := h.startOver(spec)
+			h.mark()
+			testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, ReleaseDisposition{CalledBy: "test"}),
+				"the position's RELEASE")
+			if sent := h.releasedSinceMark(); len(sent) != 2 {
+				t.Fatalf("fixture: the RELEASE sent %v, want both of the old pair", sent)
+			}
+			if tk := h.positionTask(co); tk.State != domain.NodeTaskWaiting {
+				t.Errorf("RELEASE of the old pair moved the changeover's position to %s, want it still waiting", taskReads(tk))
+			}
+			c.ends(h)
+			if tk := h.positionTask(co); !positionPlanned(tk) {
+				t.Errorf("the old pair ended, the position reads %s; want it planned", taskReads(tk))
+			}
+		})
 	}
 }
 

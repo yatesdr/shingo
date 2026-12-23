@@ -189,13 +189,6 @@ func (m *Manager) CreateHoldMoveOrder(processNodeID *int64, sourceNode, delivery
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, payloadCode, nil, true, false, namedBin{id: binID, holdBy: heldBy}, "", origin)
 }
 
-// CreateMoveOrderCarryingTo moves the carrier standing on sourceNode to a
-// line, named by what it carries (CreateMoveOrderForBin's carried): the line's
-// own confirm policy applies, since an operator may be there to receive it.
-func (m *Manager) CreateMoveOrderCarryingTo(processNodeID *int64, sourceNode, deliveryNode, carried string, autoConfirm bool, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, autoConfirm, true, namedBin{}, "", origin)
-}
-
 // createMoveOrder is the one body behind every move variant, so a field every
 // move carries (the origin) is carried by construction.
 //
@@ -314,9 +307,8 @@ func (m *Manager) createAndQueueIn(msgType string, under func(func() error) erro
 }
 
 // CreateComplexOrder creates a multi-step order with auto_confirm off: a
-// delivery to the line, where an operator confirms it (a delivery with no one
-// there is CreateComplexOrderWithAutoConfirm's). deliveryNode is stored on the
-// row. processNodeName is the dot-name of the line node the order serves
+// delivery to the line, where an operator confirms it. deliveryNode is stored on
+// the row. processNodeName is the dot-name of the line node the order serves
 // (ComplexOrderRequest.ProcessNode, usually the claim's CoreNodeName), from
 // which Core picks the line's bin; "" when there is none. origin is required
 // (Origin).
@@ -324,35 +316,22 @@ func (m *Manager) CreateComplexOrder(processNodeID *int64, quantity int64, deliv
 	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, false, "", "", "", origin)
 }
 
-// CreateComplexOrderWithAutoConfirm creates a complex order confirmed on this
-// Edge at its delivery (handleDelivered): a supermarket or outbound staging
-// destination, with no operator to press CONFIRM, and no window in which a
-// delivered bin waits for one. origin is required (Origin).
-// PIN: TestCreateComplexOrder_AutoConfirmSplit
-func (m *Manager) CreateComplexOrderWithAutoConfirm(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, origin Origin) (*orders.Order, error) {
-	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, true, "", "", "", origin)
-}
-
 // CreateComplexOrderWithPayload is CreateComplexOrder with the confirm policy
-// and the payload named. origin is required (Origin).
+// and the payload named. autoConfirm confirms the order on this Edge at its
+// delivery (handleDelivered), for a supermarket or outbound staging destination
+// with no operator to press CONFIRM. origin is required (Origin).
+// PIN: TestCreateComplexOrder_AutoConfirmSplit
 func (m *Manager) CreateComplexOrderWithPayload(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode string, origin Origin) (*orders.Order, error) {
 	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, "", "", origin)
-}
-
-// CreateComplexOrderSibling creates a complex order and records the
-// two-robot swap sibling UUID on the outbound ComplexOrderRequest, so Core
-// can pair the legs at intake — before the removal leg's synchronous
-// dispatch claims the line bin. siblingUUID is the *other* leg's edge UUID,
-// or "" for a leg with none. origin is required (Origin).
-func (m *Manager) CreateComplexOrderSibling(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode, siblingUUID string, origin Origin) (*orders.Order, error) {
-	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, siblingUUID, "", origin)
 }
 
 // CreateComplexOrderPaired creates one leg of a swap whose two uuids were both
 // minted before either create (NewOrderUUID), so each leg names its partner:
 // neither leg is ever unpaired, and which is created first does not decide the
 // pairing. It still decides which leg Core sees first, since the outbox drains
-// in id order: that is which robot is asked for first.
+// in id order: that is which robot is asked for first. siblingUUID goes on the
+// request, so Core pairs the legs at intake; "" for a leg with no partner.
+// PIN: TestCreateComplexOrderPaired_CarriesSiblingUUID
 func (m *Manager) CreateComplexOrderPaired(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode, siblingUUID, orderUUID string, origin Origin) (*orders.Order, error) {
 	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, siblingUUID, orderUUID, origin)
 }

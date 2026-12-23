@@ -50,7 +50,7 @@ func c2bRankTake(t *testing.T, prefix string, demandPriority int) (*Dispatcher, 
 	testutil.MustNoErr(t, err, "reload the demand")
 
 	dig := func() {
-		d.handleComplexBuriedOnReplay(demand, &BuriedError{Bin: target, Slot: dugSlots[1], LaneID: dug.ID})
+		d.handleComplexBurial(demand, &BuriedError{Bin: target, Slot: dugSlots[1], LaneID: dug.ID})
 	}
 	return d, db, holder, demand, dig
 }
@@ -154,7 +154,7 @@ func askRankTake(t *testing.T, prefix string, demandPriority int, flat bool) (*D
 	demand, err = db.GetOrder(demand.ID)
 	testutil.MustNoErr(t, err, "reload the demand")
 	dig := func() {
-		d.handleComplexBuriedOnReplay(demand, &BuriedError{Bin: target, Slot: dugSlots[1], LaneID: dug.ID})
+		d.handleComplexBurial(demand, &BuriedError{Bin: target, Slot: dugSlots[1], LaneID: dug.ID})
 	}
 	return d, db, ask, demand, window, dig
 }

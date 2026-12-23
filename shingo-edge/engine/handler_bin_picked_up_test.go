@@ -747,7 +747,7 @@ func TestBinPickedUp_AClaimantWithoutTheOrderLeavesItsSeatByPlace(t *testing.T) 
 // the real landing and pickup doors: a swap's empty for the line (PLN_03)
 // landed at the press's back position (PLN_02) to wait, was lifted there and
 // landed at the line. After the lift the back position reads empty to the
-// planner, which plans a plain delivery (pressHasVacantPosition).
+// planner.
 //
 // Scar: the pickup found its seat by order, so a carrier set down at a stop on
 // its way was bound there and never let go. At Hopkinsville a swap's empties

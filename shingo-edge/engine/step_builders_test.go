@@ -196,7 +196,7 @@ func TestBuildSwapChangeoverSteps_PressIndex_2Pos(t *testing.T) {
 
 	wantR2 := []protocol.ComplexOrderStep{
 		stationWait("BACK", release.PurposeReady),
-		{Action: "pickup", Node: "BACK"},
+		{Action: "pickup", Node: "BACK", ElseFrom: "MARKET"},
 		{Action: "dropoff", Node: "FRONT"},
 	}
 	if len(r2) != len(wantR2) {
@@ -695,15 +695,9 @@ func TestRefillPickup_ConsumeChangeoverAsksForTheIncomingPayload(t *testing.T) {
 }
 
 // TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift: a changeover R2's
-// on-deck pickup is the steady-state R2's, for both roles, flipped and
-// unflipped: Empty and naming no part on a produce
-// press (it indexes an empty), naming no part and not Empty on a consume one
-// (it indexes a full of the part the order carries, the outgoing style's).
-// Core binds what a pickup's step says it lifts (rule 5: a pickup naming a
-// part takes stock of it), so the produce pickup that named the outgoing part
-// held for good under that rule; and Core leaves a changeover's leg out of its
-// vacant-pickup fetch by its episode's kind, so the step carries no label for
-// that.
+// on-deck pickup asks for the bin the line is to run on, for both roles, flipped
+// and unflipped: an empty for the entering part on a produce press, a full of it
+// on a consume one. The steady-state R2 names no part: the order's is its own.
 func TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
@@ -728,8 +722,8 @@ func TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift(t *testing.T) {
 					continue
 				}
 				onDeck++
-				if want := role == protocol.ClaimRoleProduce; s.Empty != want || s.PayloadCode != "" {
-					t.Errorf("%s flipped=%v: pickup at %s is Empty=%v naming %q; want Empty=%v naming nothing",
+				if want := role == protocol.ClaimRoleProduce; s.Empty != want || s.PayloadCode != "NEW" {
+					t.Errorf("%s flipped=%v: pickup at %s is Empty=%v naming %q; want Empty=%v naming NEW",
 						role, flipped, s.Node, s.Empty, s.PayloadCode, want)
 				}
 			}

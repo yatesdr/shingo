@@ -14,6 +14,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
+	"shingocore/store/nodes"
 	"shingocore/store/orders"
 )
 
@@ -35,6 +36,13 @@ func rdBin(c rpCell, label, part string, nodeID int64, count int) *bins.Bin {
 	testutil.MustNoErr(c.t, c.db.SetBinManifest(b.ID, `{"items":[]}`, part, count), "manifest")
 	testutil.MustNoErr(c.t, c.db.ConfirmBinManifest(b.ID, ""), "confirm")
 	return b
+}
+
+// rdClaim sets columns of the line's claim.
+func rdClaim(c rpCell, set string) {
+	c.t.Helper()
+	_, err := c.db.Exec(`UPDATE style_claims SET ` + set)
+	testutil.MustNoErr(c.t, err, "the claim: "+set)
 }
 
 // rdLeg is a complex order staged at its first wait with plan steps, its rows
@@ -68,13 +76,12 @@ func rdRest(t *testing.T, o *orders.Order, at int) string {
 	return shape(steps[at+1:])
 }
 
-// TestRedirectHome_TheActByWhereEachBinIs: SHAPE section 4's table at a station
-// wait. A bin carried in is set down at home; one set down short is lifted
-// where it stands and set down at home; one carried out keeps its path. An
-// order that moved no bin,
-// whose bin has no room at home, or that stands at Core's own wait is not
-// redirected: cancelled, or refused. Each redirect is written with rows that
-// match its plan and sent: the robot is on its way.
+// TestRedirectHome_TheActByWhereEachBinIs: at a station wait, a bin carried in
+// is set down at home; one set down short is lifted where it stands and set down
+// at home; one carried out keeps its path. An order that moved no bin, whose bin
+// has no room at home, or that stands at Core's own wait is not redirected:
+// cancelled, or refused. Each redirect is written with rows that match its plan
+// and sent: the robot is on its way.
 func TestRedirectHome_TheActByWhereEachBinIs(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -125,6 +132,31 @@ func TestRedirectHome_TheActByWhereEachBinIs(t *testing.T) {
 					vsPick(stg.Name), vsDrop(out.Name)}, map[int]int64{0: a.ID}, map[int64]string{a.ID: stg.Name})
 				testutil.MustNoErr(c.t, c.d.holdDrop(out, o.ID), "the drop it holds since it was sent")
 				return o, 2
+			}},
+		{name: "a contained part set down short goes on to containment, where its order was taking it", prefix: "RDM",
+			want: RedirectSent, wantRest: "pickup@RDM-STG dropoff@RDM-CONT",
+			leg: func(c rpCell) (*orders.Order, int) {
+				stg, cont := prNode(c.t, c.db, "RDM-STG"), prNode(c.t, c.db, "RDM-CONT")
+				rdClaim(c, "containment_destination='RDM-CONT'")
+				testutil.MustNoErr(c.t, c.db.SetPayloadContainment(c.part, "alert", "tester", true), "contain the part")
+				a := rdBin(c, "RDM-A", c.part, c.line.ID, 100)
+				o := rdLeg(c, "rdm", []resolvedStep{vsPick(c.line.Name), vsDrop(stg.Name), rlWait(stg.Name, WaitKindStation),
+					vsPick(stg.Name), vsDrop(cont.Name)}, map[int]int64{0: a.ID}, map[int64]string{a.ID: stg.Name})
+				testutil.MustNoErr(c.t, c.d.holdDrop(cont, o.ID), "the drop it holds since it was sent")
+				return o, 2
+			}},
+		{name: "a partial set down short, its partial home taken, goes by what it is", prefix: "RDP",
+			want: RedirectSent, wantRest: "pickup@RDP-STG dropoff@RDP-FG-1",
+			leg: func(c rpCell) (*orders.Order, int) {
+				stg, out, ph := prNode(c.t, c.db, "RDP-STG"), prNode(c.t, c.db, "RDP-OUT"), prNode(c.t, c.db, "RDP-PH")
+				fg, err := c.db.CreateNodeGroup("RDP-FG")
+				testutil.MustNoErr(c.t, err, "the finished group")
+				testutil.MustNoErr(c.t, c.db.CreateNode(&nodes.Node{Name: "RDP-FG-1", Enabled: true, ParentID: &fg}), "its slot")
+				rdClaim(c, "role='produce', outbound_destination='RDP-FG', partial_destination='RDP-PH'")
+				rdBin(c, "RDP-SITTER", c.part, ph.ID, 10)
+				a := rdBin(c, "RDP-A", c.part, c.line.ID, 40)
+				return rdLeg(c, "rdp", []resolvedStep{vsPick(c.line.Name), vsDrop(stg.Name), rlWait(stg.Name, WaitKindStation),
+					vsPick(stg.Name), vsDrop(out.Name)}, map[int]int64{0: a.ID}, map[int64]string{a.ID: stg.Name}), 2
 			}},
 		{name: "an order that moved no bin is cancelled", prefix: "RDE", want: RedirectCancelled,
 			leg: func(c rpCell) (*orders.Order, int) {
@@ -242,7 +274,7 @@ func TestRedirectHome_AFetchNotMadeLetsItsBinGo(t *testing.T) {
 // TestRedirectHome_ASwapPartnerCancelledAfterLeavesItRunning: of a two-robot
 // pair, the supply staged with its bin set down short is redirected home, then
 // its evac is cancelled. The pair rule cancels a partner only while it is
-// still the process's (stillTheProcesss), and a redirected supply has
+// still the process's (stillWorksTheProcess), and a redirected supply has
 // departed: it runs on. The same pair not redirected loses its supply.
 func TestRedirectHome_ASwapPartnerCancelledAfterLeavesItRunning(t *testing.T) {
 	t.Parallel()

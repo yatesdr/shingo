@@ -1276,33 +1276,6 @@ func (r *costRig) purgeOutbox(what string) {
 	testutil.MustNoErr(r.t, err, what)
 }
 
-// rigOutbox is the drainer's store over the rig's database, as the Edge's own
-// adapter (messaging's edgeOutboxStore) builds it.
-type rigOutbox struct{ db *store.DB }
-
-func (s rigOutbox) ListPendingOutbox(limit int) ([]outbox.Message, error) {
-	msgs, err := s.db.ListPendingOutbox(limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]outbox.Message, len(msgs))
-	for i, m := range msgs {
-		out[i] = outbox.Message{ID: m.ID, Payload: m.Payload, MsgType: m.MsgType, Retries: m.Retries}
-	}
-	return out, nil
-}
-
-func (s rigOutbox) AckOutbox(id int64) error              { return s.db.AckOutbox(id) }
-func (s rigOutbox) IncrementOutboxRetries(id int64) error { return s.db.IncrementOutboxRetries(id) }
-func (s rigOutbox) MarkOutboxExhausted(id int64, reason string) error {
-	return s.db.MarkOutboxExhausted(id, reason)
-}
-
-func (s rigOutbox) PurgeOldOutbox(delivered, deadLetter time.Duration) (int, error) {
-	n, err := s.db.PurgeOldOutbox(delivered, deadLetter)
-	return int(n), err
-}
-
 // rigBroker takes every publish.
 type rigBroker struct{ n atomic.Int64 }
 
@@ -1314,7 +1287,7 @@ func (b *rigBroker) IsConnected() bool            { return true }
 func (r *costRig) drain(want int64) int64 {
 	r.t.Helper()
 	b := &rigBroker{}
-	d := outbox.NewDrainer(rigOutbox{r.db}, b, "orders", time.Hour, messaging.DrainBatchSize)
+	d := outbox.NewDrainer(drainedOutbox{r.db}, b, "orders", time.Hour, messaging.DrainBatchSize)
 	d.Start()
 	defer d.Stop()
 	for sent := int64(0); sent < want; {

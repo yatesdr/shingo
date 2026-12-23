@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"slices"
@@ -14,10 +15,12 @@ import (
 
 // complex_fit.go: a swap is sent whole, and each pass fits it to the floor
 // (plan.Fit). An order that waits keeps the plan as sent (waitingPlan); the
-// fitted one is written when the robots are sent (storeFitted).
+// fitted one is written when the robots are sent (storeFitted), and never for a
+// leg left nothing to take away, which is skipped (skipMoot).
 
 // oldRequest is how old a request may be when Core first reads it for its waits
 // to go by what the line holds: past it, a person may have fed the line by hand.
+// How long a request has since waited at Core is not looked at.
 const oldRequest = 10 * time.Minute
 
 // keepWaitsOfOldRequest marks the waits of a request sent more than oldRequest
@@ -31,16 +34,11 @@ func keepWaitsOfOldRequest(steps []resolvedStep, env *protocol.Envelope) {
 	}
 }
 
-// namesKeptSpot reports a request with a fetch whose bin may stand on a kept spot.
-func namesKeptSpot(steps []protocol.ComplexOrderStep) bool {
-	return slices.ContainsFunc(steps, func(s protocol.ComplexOrderStep) bool { return s.SpareNode != "" })
-}
-
 // fitToFloor is the plan this pass works: sent, the plan as sent, fitted to what
 // stands on the floor (plan.Fit). done is an order that goes no further this
-// pass: a bin is on its way to the kept spot it takes from, the floor left it
-// nothing to lift (skipped, as the reserve skips a leg with nothing to take), or
-// the floor could not be read.
+// pass: a bin is on its way to the kept spot it takes from, one stands in its way
+// that cannot be moved yet, the floor left it nothing to lift (moot, the caller's
+// to skip), or the floor could not be read.
 func (d *Dispatcher) fitToFloor(order *orders.Order, sent []resolvedStep, pc *pairPass) ([]resolvedStep, dispatchStep) {
 	floor, partner, err := d.floorOf(order, sent, pc)
 	if err != nil {
@@ -51,14 +49,30 @@ func (d *Dispatcher) fitToFloor(order *orders.Order, sent []resolvedStep, pc *pa
 	fitted, waitsAt := plan.Fit(sent, partner, floor)
 	switch {
 	case waitsAt != "":
-		d.setQueueReason(order, protocol.QueueWaitingForOutside, CauseHoldingForOutside, QueueParams{Payload: order.PayloadCode})
-		d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order), "complex: order %d waits for the bin on its way to %s", order.ID, waitsAt)
-		return nil, dispatchStep{done: true, err: fmt.Errorf("complex order %d waits for the bin on its way to %s", order.ID, waitsAt)}
+		say := floor.InTheWay[waitsAt].Say
+		d.setQueueReason(order, protocol.QueueWaitingForOutside, CauseHoldingForOutside, QueueParams{Payload: order.PayloadCode, Say: say})
+		why := cmp.Or(say, "a bin is on its way there")
+		d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order), "complex: order %d waits at %s: %s", order.ID, waitsAt, why)
+		return nil, dispatchStep{done: true, err: fmt.Errorf("complex order %d waits at %s: %s", order.ID, waitsAt, why)}
 	case hasPickup(sent) && !hasPickup(fitted):
-		d.skipOrderInternal(order, codeNoSourceBin, fmt.Sprintf("complex order %d: %s holds no bin to take away", order.ID, order.ProcessNode))
-		return nil, dispatchStep{done: true, err: fmt.Errorf("complex order %d moot — skipped", order.ID)}
+		return nil, dispatchStep{done: true, moot: true}
+	}
+	if isFitted(fitted) {
+		// A bin an earlier pass held for a lift the floor has since left out or
+		// moved goes first: the finders pass over a held bin, the order's own too.
+		if err := d.allocator.letGoOfStrays(order, fitted); err != nil {
+			return nil, dispatchStep{done: true, err: err}
+		}
 	}
 	return fitted, dispatchStep{}
+}
+
+// skipMoot skips a leg that found no old bin to take away, and returns what its
+// pass answers.
+func (d *Dispatcher) skipMoot(order *orders.Order) error {
+	err := fmt.Errorf("complex order %d: %s holds no bin to take away", order.ID, order.ProcessNode)
+	d.skipOrderInternal(order, codeNoSourceBin, err.Error())
+	return err
 }
 
 func hasPickup(steps []resolvedStep) bool {
@@ -69,20 +83,29 @@ func hasPickup(steps []resolvedStep) bool {
 // plan as sent where the line is bare. A plan that names no kept spot and swaps
 // nothing at the line reads nothing.
 func (d *Dispatcher) floorOf(order *orders.Order, sent []resolvedStep, pc *pairPass) (f plan.Floor, partner []resolvedStep, err error) {
-	f = plan.Floor{Line: order.ProcessNode, Part: order.PayloadCode, Spares: map[string]plan.Spare{}}
-	for _, s := range sent {
-		if s.Action != protocol.ActionPickup || s.SpareNode == "" {
-			continue
-		}
-		if f.Spares[s.SpareNode], err = d.spareAt(order, sent, s.SpareNode); err != nil {
+	f = plan.Floor{Line: order.ProcessNode, Part: order.PayloadCode, Spares: map[string]plan.Spare{}, InTheWay: map[string]plan.InTheWay{}}
+	if plan.AsksOfLine(sent, f.Line) {
+		if f.LineBare, err = d.lineBare(order, pc); err != nil {
 			return f, nil, err
 		}
 	}
-	if !plan.AsksOfLine(sent, f.Line) {
-		return f, nil, nil
+	for i, s := range sent {
+		if s.Action != protocol.ActionPickup {
+			continue
+		}
+		if s.SpareNode != "" {
+			if f.Spares[s.SpareNode], err = d.spareAt(order, sent, s.SpareNode, f.LineBare); err != nil {
+				return f, nil, err
+			}
+		}
+		if s.IfThere {
+			if err = d.inTheWay(order, sent, i, &f); err != nil {
+				return f, nil, err
+			}
+		}
 	}
-	if f.LineBare, err = d.lineBare(order, pc); err != nil || !f.LineBare {
-		return f, nil, err
+	if !f.LineBare {
+		return f, nil, nil
 	}
 	if _, steps, ok := d.siblingLeg(order, pc).get(); ok {
 		partner = plan.AsSent(withoutInsertedWaits(steps))
@@ -95,8 +118,9 @@ func (d *Dispatcher) floorOf(order *orders.Order, sent []resolvedStep, pc *pairP
 // lineBare reports that no bin stands on the order's line and none is on its
 // way there, its partner's own aside. What is coming is read before what stands,
 // so a bin landing between the two reads is seen as one or the other: read bare,
-// the leg that takes the old bin away is skipped for good. It is read once for a
-// pair's two legs, so both are fitted to one floor.
+// a solo leg that takes the old bin away is skipped for good. It is read once for
+// a pair's two legs, so both are fitted to one floor.
+// PIN: TestFloorReads_ABinLandingBetweenTheTwoReadsIsSeen
 func (d *Dispatcher) lineBare(order *orders.Order, pc *pairPass) (bool, error) {
 	line := order.ProcessNode
 	if pc != nil && pc.line == line {
@@ -122,28 +146,53 @@ func (d *Dispatcher) lineBare(order *orders.Order, pc *pairPass) (bool, error) {
 }
 
 // binComing reports whether an order that holds a bin will still set it down at
-// node, on the way or at its end, the asker and its partner aside. An order with
-// no bin yet is not coming: waiting for one could be waiting for this order.
+// node, on the way or at its end, the asker and its partner aside, by either
+// link: one may never have been written. An order with no bin yet is not coming:
+// waiting for one could be waiting for this order.
+// PIN: TestFitToFloor_ALegDoesNotWaitForItsPartnersBin
 func (d *Dispatcher) binComing(order *orders.Order, node string) (bool, error) {
 	coming, err := d.db.ListSettingDownAt(node)
 	if err != nil {
 		return false, fmt.Errorf("orders setting down at %s: %w", node, err)
 	}
-	return slices.ContainsFunc(coming, func(in orders.DropoffInbound) bool {
-		return in.OrderID != order.ID && (order.SiblingOrderUUID == "" || in.EdgeUUID != order.SiblingOrderUUID)
-	}), nil
+	for _, in := range coming {
+		if in.OrderID == order.ID || (order.SiblingOrderUUID != "" && in.EdgeUUID == order.SiblingOrderUUID) {
+			continue
+		}
+		partner, err := d.db.OrderSiblingUUID(in.OrderID)
+		if err != nil {
+			return false, fmt.Errorf("the partner of order %d, setting down at %s: %w", in.OrderID, node, err)
+		}
+		if partner == "" || partner != order.EdgeUUID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // spareAt is what the kept spot offers the order's fetch. It asks the reserve's
 // own question of the very pickup the fitted plan would make there: a bin the
-// order holds already, or one findAvailableForNeed would bind.
+// order holds already, or one findAvailableForNeed would bind. What is coming is
+// read first, as lineBare reads it, and answers only where no such bin stands.
+// PIN: TestFloorReads_ABinLandingBetweenTheTwoReadsIsSeen
 // PIN: TestFitToFloor_ACarrierThePartMayNotRideIsNoSpare
 // PIN: TestFitToFloor_APickedPartialIsTheBinTaken
-func (d *Dispatcher) spareAt(order *orders.Order, sent []resolvedStep, spot string) (plan.Spare, error) {
-	taken, _ := plan.Fit(sent, nil, plan.Floor{Part: order.PayloadCode, Spares: map[string]plan.Spare{spot: plan.SpareStands}})
+// PIN: TestFitToFloor_AToolChangeGoesOnEveryFloor
+func (d *Dispatcher) spareAt(order *orders.Order, sent []resolvedStep, spot string, lineBare bool) (plan.Spare, error) {
+	taken, _ := plan.Fit(sent, nil, plan.Floor{Line: order.ProcessNode, LineBare: lineBare, Part: order.PayloadCode,
+		Spares: map[string]plan.Spare{spot: plan.SpareStands}})
+	coming, err := d.binComing(order, spot)
+	if err != nil {
+		return plan.SpareNone, err
+	}
 	held, err := d.allocator.heldReservations(order.ID)
 	if err != nil {
 		return plan.SpareNone, err
+	}
+	for _, s := range sent {
+		if hb := matchHeldToNeed(held, s, pickupPartSupply); s.IfThere && s.BinID != 0 && hb != nil {
+			hb.used = true // held to be carried off the spot: never the bin to fetch there
+		}
 	}
 	for _, pk := range complexPickups(taken, order.ProcessNode) {
 		if pk.step.SpareNode != spot || pk.step.Node != spot {
@@ -163,14 +212,69 @@ func (d *Dispatcher) spareAt(order *orders.Order, sent []resolvedStep, spot stri
 			return plan.SpareNone, nil // a picked bin, which stands elsewhere: what is coming is another
 		}
 	}
-	coming, err := d.binComing(order, spot)
-	if err != nil {
-		return plan.SpareNone, err
-	}
 	if coming {
 		return plan.SpareComes, nil
 	}
 	return plan.SpareNone, nil
+}
+
+// inTheWay reads into f what lift i of sent is to clear off its node: the bin
+// standing there with its home, or why it stays, and that one is on its way
+// there. It is what a kept spot needs where no bin is to be brought to it
+// (plan.KeepSpot, TakeHome), the order and its partner left out: a bin the
+// order's own fetch would take there is the right one, and in nobody's way.
+// PIN: TestIfThere_WhatStandsOnTheSpotIsSeenTo
+func (d *Dispatcher) inTheWay(order *orders.Order, sent []resolvedStep, i int, f *plan.Floor) error {
+	node := sent[i].Node
+	spot, err := d.db.GetNodeByDotName(node)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", node, err)
+	}
+	req := protocol.SpareKeepRequest{Spot: spot.Name, Line: order.ProcessNode}
+	for _, s := range sent {
+		if s.Action == protocol.ActionPickup && s.SpareNode == node {
+			req.PayloadCode, req.Empty = resolvedStepPayload(s, order.PayloadCode), s.Empty
+		}
+	}
+	coming, err := d.binComing(order, node) // before what stands, as lineBare reads it
+	if err != nil {
+		return err
+	}
+	facts, bin, err := d.spotFacts(spot, req, order)
+	if err != nil {
+		return err
+	}
+	if bin == nil {
+		if coming {
+			f.Spares[node] = plan.SpareComes
+		}
+		return nil
+	}
+	act, say := plan.KeepSpot(facts)
+	if act != plan.SpotTakeHome {
+		if say != "" {
+			f.InTheWay[node] = plan.InTheWay{Say: say}
+		}
+		return nil
+	}
+	// The home an earlier pass chose for this bin stays while it has room: the
+	// order may hold it, and the chooser would read its own hold as no room. Not
+	// when that pass gave the slot to another of the plan's set-downs too: then
+	// that is the hold, and the chooser should pass it over.
+	// PIN: TestIfThere_TwoSetDownsInOneMarketTakeTwoSlots
+	chosen, _, err := d.loadPlan(order, false)
+	if err != nil {
+		return err
+	}
+	if i+1 < len(sent) && sent[i].BinID == bin.ID && !tripSetsDownAt(chosen, sent[i+1].Node, i+1) {
+		if home, _ := d.dropAt(sent[i+1].Node, bin, order); home != nil {
+			f.InTheWay[node] = plan.InTheWay{Bin: bin.ID, Home: home.Name}
+			return nil
+		}
+	}
+	home, _, say := d.spotHome(bin, func(format string, args ...any) { d.allocator.say(order.ID, outsideWait, format, args...) })
+	f.InTheWay[node] = plan.InTheWay{Bin: bin.ID, Home: home, Say: say}
+	return nil
 }
 
 // waitingPlan is what an order that waits is stored as when this pass works

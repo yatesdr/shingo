@@ -93,27 +93,6 @@ export function confirmUndoSupplyRefusal(nodeID, code, onDone) {
     );
 }
 
-// RESTART_KEEPER is what restarting each held keeper does, for its confirm.
-const RESTART_KEEPER = {
-    keep_staged: ['KEEP-STAGED', 'The staging spot is refilled. Nothing is sent to the line.'],
-    auto_reorder: ['AUTO-REORDER', 'It asks for a bin again at its reorder point. Nothing is sent now.'],
-};
-
-// confirmRestartKeeper is the board's restart of a held keeper (keep_staged or
-// auto_reorder) at a position, from its chip. It sends nothing to the line,
-// which is the point: a REQUEST would restart it too, but by starting a swap
-// the operator did not ask for.
-export function confirmRestartKeeper(nodeID, line, keeper, onDone) {
-    const words = RESTART_KEEPER[keeper];
-    if (!words) return;
-    askConfirm(
-        'RESTART ' + words[0] + ' ON ' + line + '?',
-        words[1],
-        'YES — RESTART',
-        function () { postAction('/api/process-nodes/' + nodeID + '/keepers/' + keeper + '/restart', {}, onDone); },
-    );
-}
-
 async function doUndo(nodeID, code, onDone) {
     // DELETE carries a body because the key is (node, part) and a part number
     // cannot ride the path without inventing an encoding for the ones with a

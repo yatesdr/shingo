@@ -64,7 +64,7 @@ func TestApplyAlreadyDone(t *testing.T) {
 		{"drop, Core reads no bin: still a drop", SituationDrop, from, nil, NodeState{Seat: SeatEmpty, Empty: true}, SituationDrop, false},
 	} {
 		diffs := []ChangeoverNodeDiff{{CoreNodeName: "N", Situation: tc.situation, FromClaim: tc.from, ToClaim: tc.to}}
-		got := ApplyAlreadyDone(diffs, func(string) NodeState { return tc.state })[0]
+		got := applyAlreadyDone(diffs, func(string) NodeState { return tc.state })[0]
 		if got.Situation != tc.want || got.AlreadyDone != tc.done {
 			t.Errorf("%s: situation %s done %v, want %s done %v", tc.name, got.Situation, got.AlreadyDone, tc.want, tc.done)
 		}

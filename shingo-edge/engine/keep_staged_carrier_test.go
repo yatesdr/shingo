@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -55,20 +57,30 @@ func TestSpareIsRight(t *testing.T) {
 	}
 }
 
-// A TOOL CHANGE'S LEG CARRIES A WRONG SPARE OUT. The leg holds its new carrier on
-// the spot, so it takes the bin standing there back to the source first
-// (leavingSpares). Here the line changes over and its part does not: the empty
-// there was always of a carrier the part does not ride.
-func TestToolChange_ItsLegCarriesAWrongSpareOut(t *testing.T) {
+// A TOOL CHANGE'S LEG CLEARS THE SPOT IT HOLDS ON, WHATEVER START KNOWS OF IT:
+// it lifts what is in the way there first, and Core says what that is. A person's
+// stop of keep-staged leaves the bin where it stands.
+func TestToolChange_ItsLegClearsTheSpotItHoldsOn(t *testing.T) {
 	t.Parallel()
-	fx := seedKeepStagedChangeover(t,
-		[]coClaim{{"L1", "SPOT", "SRC", "PART-A", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, true}},
-		[]coClaim{{"L1", "SPOT", "SRC", "PART-A", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, false}},
-		map[string]protocol.NodeBinInfo{"L1": {Occupied: true}, "SPOT": {Occupied: true, BinTypeCode: ksTypeB}})
-	fx.eng.SetPayloadBinTypes(ksCatalog(map[string]string{"PART-A": ksTypeA}))
-	startKSChangeover(t, fx)
-	if !legCarriesSpotTo(t, fx, "L1", "SPOT", "SRC") {
-		t.Fatal("no leg of L1 lifts the wrong empty off SPOT and sets it down at SRC before holding on SPOT")
+	for name, spot := range map[string]protocol.NodeBinInfo{"a wrong bin": {Occupied: true, BinTypeCode: ksTypeB},
+		"the right one": {Occupied: true, BinTypeCode: ksTypeA}, "bare": {}} {
+		for _, stopped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stopped %v", name, stopped), func(t *testing.T) {
+				t.Parallel()
+				fx := seedKeepStagedChangeover(t,
+					[]coClaim{{"L1", "SPOT", "SRC", "PART-A", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, true}},
+					[]coClaim{{"L1", "SPOT", "SRC", "PART-A", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, false}},
+					map[string]protocol.NodeBinInfo{"L1": {Occupied: true}, "SPOT": spot})
+				fx.eng.SetPayloadBinTypes(ksCatalog(map[string]string{"PART-A": ksTypeA}))
+				if stopped {
+					holdAt(t, fx.eng, fx.nodeIDs["L1"], domain.KeeperKeepStaged, domain.HoldPerson, time.Now(), "Pat")
+				}
+				startKSChangeover(t, fx)
+				if got := legClearsSpot(t, fx, "L1", "SPOT", "SRC"); got == stopped {
+					t.Fatalf("L1's leg lifts what is in the way off SPOT before it holds there: %v, want %v", got, !stopped)
+				}
+			})
+		}
 	}
 }
 
@@ -100,10 +112,9 @@ func mustActive(t *testing.T, fx *coFixture) []domain.Order {
 	return live
 }
 
-// legCarriesSpotTo reports whether a live leg of line lifts the bin off spot,
-// sets it down at dest, and later holds on spot: the tool change's leg moving
-// a leaving style's spare out before its own hold (carryOutFirst).
-func legCarriesSpotTo(t *testing.T, fx *coFixture, line, spot, dest string) bool {
+// legClearsSpot reports whether a live leg of line lifts what is in the way off
+// spot (IfThere), sets it down at dest, and later holds on spot (carryOutFirst).
+func legClearsSpot(t *testing.T, fx *coFixture, line, spot, dest string) bool {
 	t.Helper()
 	live, err := fx.db.ListActiveOrders()
 	testutil.MustNoErr(t, err, "orders")
@@ -118,7 +129,7 @@ func legCarriesSpotTo(t *testing.T, fx *coFixture, line, spot, dest string) bool
 		lifted, setDown := false, false
 		for _, s := range steps {
 			switch {
-			case s.Action == protocol.ActionPickup && s.Node == spot && !lifted:
+			case s.IfThere && s.Action == protocol.ActionPickup && s.Node == spot && !lifted:
 				lifted = true
 			case lifted && !setDown && s.Action == protocol.ActionDropoff && s.Node == dest:
 				setDown = true

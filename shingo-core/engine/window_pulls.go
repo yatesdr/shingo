@@ -35,6 +35,9 @@ const (
 	// spareReceipt is a kept spot's, its refill and its take-home alike
 	// (dispatch.KeepSpare).
 	spareReceipt = "core_spare_landed"
+	// sendOutReceipt is that of the move a LOAD or a CLEAR owes its bin
+	// (dispatch.SendOutWith).
+	sendOutReceipt = "core_out_landed"
 )
 
 // stage2Puller tracks the trigger goroutines of both window pulls (stage 2's
@@ -211,8 +214,8 @@ func (e *Engine) onWindowLeft(fromNodeID int64) {
 }
 
 // landedReceipt is the receipt type Core files when it confirms a landed order
-// of one of its own window pulls, of the surplus arm or of a kept spot, by the
-// order's prefix, or "" for any other order.
+// of one of its own window pulls, of the surplus arm, of a kept spot or of a tap
+// at a window, by the order's prefix, or "" for any other order.
 func landedReceipt(edgeUUID string) string {
 	switch {
 	case strings.HasPrefix(edgeUUID, dispatch.Stage2EdgeUUIDPrefix):
@@ -223,18 +226,21 @@ func landedReceipt(edgeUUID string) string {
 		return surplusReceipt
 	case strings.HasPrefix(edgeUUID, dispatch.SpareEdgeUUIDPrefix):
 		return spareReceipt
+	case strings.HasPrefix(edgeUUID, dispatch.SendOutEdgeUUIDPrefix):
+		return sendOutReceipt
 	}
 	return ""
 }
 
 // onWindowPullOrderCompleted handles both halves of the completion event for
 // the window pulls. An order landedReceipt names that is DELIVERED is confirmed
-// here: nobody stands at a window, a kept spot or a bin's home to receive it,
-// and until the auto-confirm sweep a delivered order would hold its bin, so the
-// crew's CLEAR could not source the cart, nor the line's swap its spare. And an
-// order delivering into a wait group, or into a draining unloader's inbound
-// source, is a cart arriving there, which may be pulled: a kept spot's take-home
-// among them, once confirmed.
+// here: nobody stands at a window, a kept spot, a bin's home or a market to
+// receive it, and until the auto-confirm sweep a delivered order would stay
+// live, so its place would read as awaiting a bin (its bin is free from the
+// landing). And an order delivering into a wait group, or into a draining
+// unloader's inbound source, is a cart arriving there, which may be pulled: a
+// kept spot's take-home and a stage 1's cleared cart among them, once confirmed.
+// PIN: TestScenario_LoaderWindow_ATwoStageUnloader (integration/scenarios)
 // PIN: TestSpareKeep_FromAWrongBinToTheSpare
 // PIN: TestDrain_FiresOnPickupOnArrivalAndAtStartup
 func (e *Engine) onWindowPullOrderCompleted(ev OrderCompletedEvent) {
@@ -255,7 +261,7 @@ func (e *Engine) onWindowPullOrderCompleted(ev OrderCompletedEvent) {
 			})
 			return
 		}
-		if receipt != spareReceipt {
+		if receipt != spareReceipt && receipt != sendOutReceipt {
 			return
 		}
 	}

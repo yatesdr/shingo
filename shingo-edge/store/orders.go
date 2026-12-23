@@ -291,7 +291,7 @@ func (db *DB) MarkReleaseIntentUnsettled(id int64, sentAt string) (bool, error) 
 	return orders.MarkReleaseIntentUnsettled(db.DB, id, sentAt)
 }
 
-// SetOrderReleaseHeld writes the chip's sentence for an order's held release.
+// SetOrderReleaseHeld writes the panel's sentence for an order's held release.
 func (db *DB) SetOrderReleaseHeld(id int64, sentence string) error {
 	return orders.SetReleaseHeld(db.DB, id, sentence)
 }

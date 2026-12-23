@@ -311,8 +311,8 @@ func (e *Engine) completeCutoverLocked(processID, changeoverID int64, by string,
 	return blockers, e.finalizeChangeoverRow(processID, changeover.ID, triggeredBy, notes)
 }
 
-// actBeforeForcedFlip is a forced cutover's Core act (SHAPE section 7), queued
-// ahead of the flip and not waited on, as a forced cutover is not a question:
+// actBeforeForcedFlip is a forced cutover's Core act, queued ahead of the flip
+// and not waited on, as a forced cutover is not a question:
 // START's ask for the changeover (changeoverAskOfOpen), whose own orders Core
 // leaves alone, so an order still bringing the outgoing part to its nodes is
 // turned back while what the changeover put in motion carries on. Core not

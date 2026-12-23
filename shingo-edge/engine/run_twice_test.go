@@ -1186,6 +1186,7 @@ func feedSubjectRows() []twiceRow {
 					w.eng.OfferEphemeralTopic("")
 					w.eng.SweepPushUnloaders()
 					w.eng.SweepPushLoaders()
+					awaitAsks(t, w.eng)
 				}
 			}},
 		// Its other effects are memory: the ack clock, Core's digests and ask

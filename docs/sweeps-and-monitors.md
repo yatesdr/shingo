@@ -1,6 +1,6 @@
 # Sweeps, monitors and re-evaluation paths
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 The inventory of every recurring or event-driven thing that can cause
 replenishment to be re-evaluated, or that sweeps state on a timer. This is the
@@ -196,7 +196,7 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 | `restoreChangeoverState` | `engine/changeover_restore.go` | Start | boot once |
 | `sweepChangeovers` / `actAskedAgain` | `engine/changeover_act_again.go` | `reconcileDemand` looks: a waiting position nothing old works is planned, and a changeover still waiting on an order owes its act / the next heartbeat ack asks Core for it again | 60s / per ack that finds one owed |
 | `applyHoldAndReplay` | `engine/wiring_counter_delta.go` | counter delta with no bound bin | per tick |
-| `askAboutLiveOrders` / `EndOrdersCoreDoesNotHold` | `engine/core_sync_service.go` | `reconcileDemand` asks Core about the live orders / its answer ends one Core says twice, a pass apart, it does not hold, once its request has left the outbox | **5m** (`orderAskEvery`) while an order is live and Core is heard / per answer |
+| `askAboutLiveOrders` / `EndOrdersCoreDoesNotHold` | `engine/core_sync_service.go` | `reconcileDemand` asks Core about the live orders / its answer ends one Core says twice, a pass apart, it does not hold, once its request has left the outbox | **5m** (`orderAskEvery`) while an order is live and Core is heard, and each pass while a release may be lost (`orders.UnansweredRelease`), whose answer ends nothing / per answer |
 | `StartupReconcile` (the order reconcile alone) | `engine/reconciliation.go` | boot, Core's register request, `edge.stale`, the first ack after `feedAckGap` | per event |
 | owned-map floor (`buildAllOwned`) | `engine/owned.go` | Start, then the heartbeat's quote (`OwnedDigests`) | boot once; **5m** (`ownedFloor`): every Edge-owned family (claims, watch list, cells) read again, under their save hooks |
 

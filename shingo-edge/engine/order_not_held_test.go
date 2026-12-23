@@ -12,6 +12,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/orders"
+	"shingoedge/release"
 )
 
 // order_not_held_test.go: a live order Core does not hold is ended, on Core's
@@ -330,5 +331,119 @@ func TestOrderNotHeld_ThePassAsksOnlyWithALiveOrderAndCoreHeard(t *testing.T) {
 	passes("no live order", 0)
 	if at := r.eng.coreSync.ask.at; clock.Now().Sub(at) < orderAskEvery {
 		t.Errorf("fixture: an ask was not due (the last at %v)", at)
+	}
+}
+
+// lostTap is a two-robot line whose evac's RELEASE was sent and is old enough
+// to be lost, a regular ask behind it and its answer in.
+func lostTap(t *testing.T) (*relHarness, *orderAsker) {
+	t.Helper()
+	h := versionedPairAtItsWaits(t)
+	requestsTaken(t, h.eng)
+	core := newOrderAsker(t, h.eng)
+	core.ask(0)
+	testutil.MustNoErr(t, h.eng.ReleaseOrderWithLineside(h.leg("evac"), dispPull(20)), "the tap")
+	releaseIsOld(t, h)
+	ackHeld(h.eng)
+	return h, core
+}
+
+// passAsks runs one minute pass and returns how many times it asked Core.
+func (a *orderAsker) passAsks() int {
+	n := len(a.asks)
+	a.eng.reconcileDemand()
+	return len(a.asks) - n
+}
+
+// TestLostRelease_ThePassAsksAtOnce: with a RELEASE out, the leg still staged
+// and the release past an ask's whole life, the next minute pass asks Core, and
+// every pass after it until the release is sent again; it does not wait out
+// orderAskEvery. Nothing else is asked early.
+func TestLostRelease_ThePassAsksAtOnce(t *testing.T) {
+	t.Parallel()
+	t.Run("a lost release is sent again on that answer", func(t *testing.T) {
+		t.Parallel()
+		h, core := lostTap(t)
+		for pass := 1; pass <= 2; pass++ {
+			if got := core.passAsks(); got != 1 {
+				t.Fatalf("pass %d asked %d times with a release lost, want 1", pass, got)
+			}
+		}
+		for _, leg := range []string{"evac", "supply"} {
+			if ask := core.asks[len(core.asks)-1]; !slices.Contains(ask.uuids, h.order(leg).UUID) {
+				t.Errorf("the ask names %v, want every live order, the %s too", ask.uuids, leg)
+			}
+		}
+		h.mark()
+		reconciled(h, protocol.StatusStaged, 2)
+		expectRows(t, "sent again", h.releasedSinceMark(), []string{"evac"})
+		if got := core.passAsks(); got != 0 {
+			t.Errorf("with the copy on its way the pass asked %d times, want 0", got)
+		}
+	})
+	for name, since := range map[string]func(t *testing.T, h *relHarness){
+		"the release is still on its way": func(t *testing.T, h *relHarness) {
+			_, err := h.db.DB.Exec(`UPDATE orders SET release_intent = json_set(release_intent, '$.sent_at', ?) WHERE id = ?`,
+				clock.Now().UTC().Format(time.RFC3339Nano), h.leg("evac"))
+			testutil.MustNoErr(t, err, "a fresh release")
+		},
+		"no release was sent": func(t *testing.T, h *relHarness) {
+			testutil.MustNoErr(t, h.db.SetOrderReleaseIntent(h.leg("evac"), ""), "no release")
+		},
+		"the robot moves": func(_ *testing.T, h *relHarness) {
+			coreWord(h.handler, h.order("evac").UUID, protocol.StatusInTransit, 3)
+		},
+		"Core holds it while the fleet settles it": func(t *testing.T, h *relHarness) {
+			o := h.order("evac")
+			in, err := release.DecodeIntent(o.ReleaseIntent)
+			testutil.MustNoErr(t, err, "decode the intent")
+			h.handler.HandleOrderStaged(&protocol.Envelope{CorID: in.Env}, &protocol.OrderStaged{OrderUUID: o.UUID,
+				Detail: "held", WaitKind: protocol.WaitKindSettle})
+			if o := h.order("evac"); !o.ReleaseUnsettled {
+				t.Fatalf("fixture: the evac's intent is %s, want it held by Core", o.ReleaseIntent)
+			}
+		},
+		"Core sends the robot home": func(t *testing.T, h *relHarness) {
+			testutil.MustNoErr(t, h.db.MarkOrderSentHome(h.order("evac").UUID), "Core sends it home")
+		},
+		"the station has asked to cancel it": func(t *testing.T, h *relHarness) {
+			testutil.MustNoErr(t, h.eng.orderMgr.CancelOrderWithReason(h.leg("evac"), "cancelled by operator"), "CANCEL")
+		},
+		"Core has gone quiet": func(_ *testing.T, h *relHarness) {
+			h.eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, core := lostTap(t)
+			since(t, h)
+			if got := core.passAsks(); got != 0 {
+				t.Errorf("the pass asked %d times, want 0 until orderAskEvery", got)
+			}
+		})
+	}
+}
+
+// TestLostRelease_AnEarlyAskEndsNoOrder: Core holds no order the lost release
+// was for, and says so to an ask a minute. The order is ended when it would be
+// with no early ask: on the second regular answer, orderAskEvery after the
+// first, which the early ones neither bring forward nor put off.
+func TestLostRelease_AnEarlyAskEndsNoOrder(t *testing.T) {
+	t.Parallel()
+	h, core := lostTap(t)
+	core.answers(core.asks[0], nil, nil)
+	const passes = int(orderAskEvery / (60 * time.Second))
+	for pass := 1; pass <= passes; pass++ {
+		if s := h.order("evac").Status; protocol.IsTerminal(s) {
+			t.Fatalf("the evac reads %s %d min after the first answer, want it live until %v", s, pass-1, orderAskEvery)
+		}
+		core.after(60 * time.Second)
+		if got := core.passAsks(); got != 1 {
+			t.Fatalf("pass %d asked %d times, want 1", pass, got)
+		}
+		core.answers(core.asks[len(core.asks)-1], nil, nil)
+	}
+	if s := h.order("evac").Status; s != protocol.StatusCancelled {
+		t.Errorf("the evac reads %s %v after the first answer, want cancelled", s, orderAskEvery)
 	}
 }

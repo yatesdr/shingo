@@ -539,7 +539,7 @@ const vacatedHoldBound = "10 minutes"
 // reserve-holding at a press fed from behind (the active claim at the leg's
 // station and process node, bins.FedClaimSQL) while the claim's paired
 // position, the one Core's vacant fallback re-anchors (dispatch
-// Allocator.dependentSource), holds no bin, once the leg's last history row is
+// Allocator.elseFrom), holds no bin, once the leg's last history row is
 // older than vacatedHoldBound on the sim clock (the newest history row), and
 // the oldest such age in sim-minutes; -1 when the query fails. The bar is zero:
 // such a pair should re-anchor to its claim's inbound source or hold for a

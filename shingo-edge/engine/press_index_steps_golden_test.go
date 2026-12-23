@@ -24,7 +24,7 @@ func TestPressIndexPair_StepsGolden(t *testing.T) {
 		liftPress = `{"action":"pickup","node":"PRESS"}`
 		toMarket  = `{"action":"dropoff","node":"MARKET"}`
 		fetch     = `{"action":"pickup","node":"MARKET-EMPTIES","empty":true}`
-		liftB     = `{"action":"pickup","node":"INDEX-B","empty":true}`
+		liftB     = `{"action":"pickup","node":"INDEX-B","empty":true,"else_from":"MARKET-EMPTIES"}`
 		toPress   = `{"action":"dropoff","node":"PRESS"}`
 		toB       = `{"action":"dropoff","node":"INDEX-B"}`
 	)

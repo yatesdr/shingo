@@ -110,7 +110,7 @@ func AsSimClock() *SimClock {
 // envelope is stamped in: protocol's NewEnvelope and NewDataEnvelope stamp exp
 // from Now. Under a SimClock at speed S a sim TTL T is T/S of wall time, short
 // enough for a pipeline hiccup to expire order-lifecycle messages (order.ack,
-// order.update, order.staged) and strand their orders; scaling by S keeps the
+// order.update, order.delivered) and strand their orders; scaling by S keeps the
 // real budget at T. It reads Speed, not the rate Now advances at, so once a
 // clamping clock has caught up to wall every TTL is S times the configured one:
 // over-generous, which strands nothing. With no SimClock installed, or speed

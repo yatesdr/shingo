@@ -68,7 +68,7 @@ func (m *Manager) ReleaseOrderWithDisposition(orderID int64, remainingUOP *int, 
 		if _, err := store.EnqueueOutboxIn(tx, data, env.Type); err != nil {
 			return err
 		}
-		return orders.MarkReleaseIntentSent(tx, orderID, time.Now().UTC().Format(time.RFC3339Nano), env.ID)
+		return orders.MarkReleaseIntentSent(tx, orderID, clock.Now().UTC().Format(time.RFC3339Nano), env.ID)
 	}); err != nil {
 		return fmt.Errorf("enqueue release: %w", err)
 	}
@@ -138,8 +138,8 @@ func (m *Manager) SetOrderRobotID(uuid, robotID string) error {
 }
 
 // SetOrderETA persists the ETA a version-0 order.update carries, apart from
-// the status write, so the ETA pill moves even when the status mapping writes
-// nothing.
+// the status write, so the arrival time the station shows moves even when the
+// status mapping writes nothing.
 func (m *Manager) SetOrderETA(uuid, eta string) error {
 	order, err := m.db.GetOrderByUUID(uuid)
 	if err != nil {
@@ -204,12 +204,8 @@ func (m *Manager) cancelOrder(orderID int64, reason string, a CancelAsk) error {
 	// The cancel is queued before the row ends: a failed enqueue leaves the
 	// order as it was, to retry, rather than cancelled here with a robot
 	// still working it.
-	if err := m.sender.Queue(protocol.TypeOrderCancel, &protocol.OrderCancel{
-		OrderUUID: order.UUID,
-		Reason:    reason,
-		Actor:     a.Actor,
-	}); err != nil {
-		return fmt.Errorf("enqueue cancel message: %w", err)
+	if err := m.sendCancel(&protocol.OrderCancel{OrderUUID: order.UUID, Reason: reason, Actor: a.Actor}, nil); err != nil {
+		return err
 	}
 	if a.By == domain.CancelByPerson {
 		m.holdPersonAt(order, a.Who)
@@ -284,9 +280,32 @@ func (m *Manager) askCancel(order *orders.Order, reason string, a CancelAsk) err
 		m.DebugLog.Log("cancel asked: id=%d already sent and unanswered; nothing sent", order.ID)
 		return nil
 	}
-	env, err := m.sender.build(protocol.TypeOrderCancel, &protocol.OrderCancel{
-		OrderUUID: order.UUID, Reason: reason, Actor: a.Actor, Intent: true,
-	})
+	if err := m.sendCancel(&protocol.OrderCancel{OrderUUID: order.UUID, Reason: reason, Actor: a.Actor, Intent: true}, func(tx *sql.Tx, envID string) error {
+		intent, err := domain.CancelIntent{Reason: reason, Actor: a.Actor, By: a.By, Who: a.Who, Env: envID,
+			SentAt: clock.Now().UTC().Format(time.RFC3339Nano)}.Encode()
+		if err != nil {
+			return err
+		}
+		wrote, err := orders.AskCancel(tx, order.ID, intent, string(order.Status), order.CoreVersion)
+		if err == nil && !wrote {
+			err = errCancelRowMoved
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	m.emitter.EmitOrderTouched(order.ID, order.UUID, order.ProcessNodeID)
+	return nil
+}
+
+// sendCancel queues a CANCEL for Core. In the same transaction it takes the
+// order's REQUEST back off the outbox if the broker has not taken it, and row,
+// when not nil, writes what the order's row keeps of the cancel sent as
+// envelope envID. The CANCEL goes even when the REQUEST is taken back: the
+// drainer may have the REQUEST in hand, or have sent it without hearing so.
+// PIN: TestCancelRequest_WithTheRequestInTheDrainersHand
+func (m *Manager) sendCancel(c *protocol.OrderCancel, row func(tx *sql.Tx, envID string) error) error {
+	env, err := m.sender.build(protocol.TypeOrderCancel, c)
 	if err != nil {
 		return fmt.Errorf("enqueue cancel message: %w", err)
 	}
@@ -294,31 +313,21 @@ func (m *Manager) askCancel(order *orders.Order, reason string, a CancelAsk) err
 	if err != nil {
 		return fmt.Errorf("enqueue cancel message: marshal envelope: %w", err)
 	}
-	intent, err := domain.CancelIntent{Reason: reason, Actor: a.Actor, By: a.By, Who: a.Who, Env: env.ID,
-		SentAt: clock.Now().UTC().Format(time.RFC3339Nano)}.Encode()
-	if err != nil {
+	if err := m.db.InTx(func(tx *sql.Tx) error {
+		if err := storemsg.TakeBackRequestIn(tx, c.OrderUUID); err != nil {
+			return fmt.Errorf("take back the request: %w", err)
+		}
+		if _, err := store.EnqueueOutboxIn(tx, data, env.Type); err != nil {
+			return fmt.Errorf("enqueue cancel message: %w", err)
+		}
+		if row == nil {
+			return nil
+		}
+		return row(tx, env.ID)
+	}); err != nil {
 		return err
 	}
-	if err := m.db.InTx(func(tx *sql.Tx) error {
-		if _, err := store.EnqueueOutboxIn(tx, data, env.Type); err != nil {
-			return err
-		}
-		wrote, err := orders.AskCancel(tx, order.ID, intent, string(order.Status), order.CoreVersion)
-		if err != nil {
-			return err
-		}
-		if !wrote {
-			return errCancelRowMoved
-		}
-		return nil
-	}); err != nil {
-		if errors.Is(err, errCancelRowMoved) {
-			return err
-		}
-		return fmt.Errorf("enqueue cancel message: %w", err)
-	}
 	storemsg.NotifyEnqueued()
-	m.emitter.EmitOrderTouched(order.ID, order.UUID, order.ProcessNodeID)
 	return nil
 }
 
@@ -369,7 +378,7 @@ func (m *Manager) ConfirmDelivery(orderID int64, finalCount int64) error {
 
 // RollbackForRetry undoes a release Core refused with a recoverable error
 // (manifest_sync_failed), so the operator presses release again: the intent
-// is cleared and detail written for the chip (domain.StationNodeView's
+// is cleared and detail written for the panel (domain.StationNodeView's
 // LastReleaseError). A versioned order's tap wrote no status, so that is all;
 // a version-0 order, at in_transit since the tap, is forced back to staged.
 // The caller has judged the rollback right, from Core's error code. As
@@ -405,7 +414,7 @@ func (m *Manager) RollbackForRetry(corID, orderUUID, detail string) error {
 // went out has the intent cleared and RELEASE offered again; one with no sent
 // release ignores it. A version-0 order is rolled back to staged only from
 // in_transit: a staged leg is already retryable, and a terminal or pre-release
-// leg is not moved. The chip's sentence is composed here, where the order is
+// leg is not moved. The panel's sentence is composed here, where the order is
 // in hand (releaseRejectionDetail).
 // PIN: TestRollbackReleaseRejection_InTransitRollsBack, TestRollbackReleaseRejection_TerminalIgnored
 func (m *Manager) RollbackReleaseRejection(orderUUID, coreDetail string) error {
@@ -417,7 +426,7 @@ func (m *Manager) RollbackReleaseRejection(orderUUID, coreDetail string) error {
 }
 
 // rollbackRelease is RollbackReleaseRejection on the order in hand, with the
-// chip's sentence.
+// panel's sentence.
 func (m *Manager) rollbackRelease(order *orders.Order, sentence string) error {
 	if versioned(order) {
 		// The rejection keys on the sent intent: the tap wrote no status.
@@ -501,7 +510,7 @@ func (m *Manager) HoldRelease(corID, orderUUID string) (bool, error) {
 	return true, nil
 }
 
-// releaseRejectionDetail builds the chip's sentence for a refused release
+// releaseRejectionDetail builds the panel's sentence for a refused release
 // (orders.release_held, clearIntentForRejection). When Core has said why the
 // order waits (its QueueReason and QueueCode on the row) the blocker is named
 // and no retry is offered, since the release fails the same way until it
@@ -542,7 +551,7 @@ const ReleasedFromStagingDetail = "released from staging"
 // (store.DB.PutBackReleasedNodeTask);
 // the intent is cleared, in its own statement, before the rollback's status
 // emit (so the emit cannot wake a re-fire of the release Core just refused);
-// and the rejection's sentence is written for the chip.
+// and the rejection's sentence is written for the panel.
 func (m *Manager) clearIntentForRejection(order *orders.Order, sentence string) {
 	if in, _ := release.DecodeIntent(order.ReleaseIntent); in != nil && in.TaskID != 0 && in.TaskWas != "" {
 		if err := m.db.PutBackReleasedNodeTask(in.TaskID, order.ID, domain.NodeTaskState(in.TaskWas)); err != nil {
@@ -559,7 +568,7 @@ func (m *Manager) clearIntentForRejection(order *orders.Order, sentence string) 
 
 // NoteReleaseHeld records in the order's history why its release is held at a
 // live light curtain, as an order_history row with no status change. The
-// board's chip reads the sentence from orders.release_held, which the engine
+// position's panel reads the sentence from orders.release_held, which the engine
 // writes beside it.
 func (m *Manager) NoteReleaseHeld(orderID int64, sentence string) error {
 	return m.NoteRelease(orderID, sentence)

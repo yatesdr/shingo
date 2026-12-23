@@ -72,62 +72,31 @@ func changesNode(d ChangeoverNodeDiff) bool {
 	return d.Situation != SituationUnchanged || d.AlreadyDone
 }
 
-// cancelSendBackAtStart aborts SEND BACK's unmoved orders on a fed outside
-// (sendBackAtStart) at CONFIRM: the one cancel START still makes itself, kept
-// as it was beside Core's act.
+// cancelSendBackAtStart asks Core to cancel SEND BACK's unmoved orders on a fed
+// outside (sendBackAtStart) at CONFIRM: the one cancel START makes itself,
+// beside Core's act. It decides the orders' spot (domain.CancelByDecided: their
+// completion leaves the keep-staged keeper's pass to the start). One failure is
+// logged and the rest proceed; an order already ended, or whose cancel is
+// already out, is not asked for again.
 func (e *Engine) cancelSendBackAtStart(plan *changeoverPlan, sendBack []int64) {
-	c := e.newStartCancel()
 	for _, id := range sendBack {
-		c.abort(id, changeoverStartCancelReason+" (SEND BACK)")
+		order, err := e.db.GetOrder(id)
+		if err != nil || order == nil || protocol.IsTerminal(order.Status) || order.CancelSent {
+			continue
+		}
+		if err := e.orderMgr.AskCancel(id, ordermgr.CancelAsk{
+			Reason: "cancelled at changeover start — the line is changing over (SEND BACK)", By: domain.CancelByDecided}); err != nil {
+			e.logFn("changeover: cancel %s order %d at start: %v", order.Status, id, err)
+		}
 	}
-	e.clearCancelledRuntimeSlots(plan, c.seen)
+	e.clearCancelledRuntimeSlots(plan, sendBack)
 }
 
-// changeoverStartCancelReason is the one reason every order cancelled at a
-// changeover's start carries.
-const changeoverStartCancelReason = "cancelled at changeover start — the line is changing over"
-
-// startCancel aborts orders at a changeover's start, each once, and keeps the
-// ids it terminated. Best-effort per order: one failure is logged and the rest
-// proceed.
-type startCancel struct {
-	e         *Engine
-	seen      map[int64]bool
-	cancelled []int64
-}
-
-func (e *Engine) newStartCancel() *startCancel {
-	return &startCancel{e: e, seen: map[int64]bool{}}
-}
-
-// abort asks Core to cancel the order (orders.Manager.AskCancel), as a flow
-// that decides the order's spot (domain.CancelByDecided: its completion leaves
-// the keep-staged keeper's pass to the start). An order already ended, or
-// whose cancel is already out (an earlier pass of this start asked it), is
-// not counted again.
-func (c *startCancel) abort(orderID int64, why string) {
-	if c.seen[orderID] {
-		return
-	}
-	c.seen[orderID] = true
-	order, err := c.e.db.GetOrder(orderID)
-	if err != nil || order == nil || protocol.IsTerminal(order.Status) || order.CancelSent {
-		return
-	}
-	if err := c.e.orderMgr.AskCancel(orderID, ordermgr.CancelAsk{Reason: why, By: domain.CancelByDecided}); err != nil {
-		c.e.logFn("changeover: cancel %s order %d at start: %v", order.Status, orderID, err)
-		return
-	}
-	c.cancelled = append(c.cancelled, orderID)
-}
-
-// clearCancelledRuntimeSlots clears only the runtime pointers whose orders the
-// start terminated. A stale pointer to a cancelled order is the phantom-badge
-// family; clearing slots unconditionally would drop a live order's pointer
-// alongside the dead one. Walked separately from the cancel because the
-// destination surface finds orders that were never in a slot — the pointer is
-// UI state, not truth.
-func (e *Engine) clearCancelledRuntimeSlots(plan *changeoverPlan, seen map[int64]bool) {
+// clearCancelledRuntimeSlots clears only the runtime pointers at the orders the
+// start cancelled: a pointer left at a cancelled order draws a badge for work
+// that is gone, and clearing the slots unconditionally would drop a live
+// order's pointer beside it.
+func (e *Engine) clearCancelledRuntimeSlots(plan *changeoverPlan, cancelled []int64) {
 	for _, diff := range plan.diffs {
 		node := findNodeByCoreName(plan.nodes, diff.CoreNodeName)
 		if node == nil {
@@ -138,10 +107,10 @@ func (e *Engine) clearCancelledRuntimeSlots(plan *changeoverPlan, seen map[int64
 			continue
 		}
 		newActive, newStaged := runtime.ActiveOrderID, runtime.StagedOrderID
-		if newActive != nil && seen[*newActive] {
+		if newActive != nil && slices.Contains(cancelled, *newActive) {
 			newActive = nil
 		}
-		if newStaged != nil && seen[*newStaged] {
+		if newStaged != nil && slices.Contains(cancelled, *newStaged) {
 			newStaged = nil
 		}
 		if newActive != runtime.ActiveOrderID || newStaged != runtime.StagedOrderID {
@@ -159,16 +128,16 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 	return e.StartChangeover(processID, toStyleID, calledBy, notes, true)
 }
 
-// StartChangeover is START (SHAPE section 7). It decides writing nothing: the
-// plan with no seats made, then decideStart's refusals. Unconfirmed, it asks
-// Core what it would do with the orders still bringing a bin to the
-// changeover's nodes and, when a robot would be sent home with a bin, returns
-// a *ChangeoverConfirm, still having written nothing. Then it writes the row
-// and Core's act together (confirmChangeover) and plans at once, by its own
-// plan, each changing position nothing old works (planClearPositions); the
-// rest are planned as their old orders finish (changeoverPoint). It waits up to AskWait for the act's answer for the
-// response only. Nothing in flight refuses it; a Core that will not answer the
-// act does (refuseWithoutCoresAct).
+// StartChangeover is START. It decides writing nothing: the plan with no seats
+// made, then decideStart's refusals. Unconfirmed, it asks Core what it would do
+// with the orders still bringing a bin to the changeover's nodes and, when a
+// robot would be sent home with a bin, returns a *ChangeoverConfirm, still
+// having written nothing. Then it writes the row and Core's act together
+// (confirmChangeover) and plans at once, by its own plan, each changing position
+// nothing old works (planClearPositions); the rest are planned as their old
+// orders finish (changeoverPoint). It waits up to AskWait for the act's answer
+// for the response only. Nothing in flight refuses it; a Core that will not
+// answer the act does (refuseWithoutCoresAct).
 // PIN: TestChangeoverStart_NothingInFlightRefusesIt, TestChangeoverStart_ARefusedStartHasWrittenNothing
 // PIN: TestChangeoverStart_APositionIsPlannedOnceNothingOldWorksTheCell
 func (e *Engine) StartChangeover(processID, toStyleID int64, calledBy, notes string, confirmed bool) (*processes.Changeover, error) {
@@ -261,10 +230,7 @@ func (e *Engine) refuseWithoutCoresAct(door actDoor) error {
 // cancels.
 // PIN: TestStart_AnUnreadSpotRefusesNothing
 func (e *Engine) decideStart(plan *changeoverPlan) (toolingChangeover, []int64, error) {
-	tooling, err := e.toolingAsItStands(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
-	if err != nil {
-		return tooling, nil, err
-	}
+	tooling := e.toolingWithCarryOuts(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
 	if err := e.refuseUnplannable(plan, BuildChangeoverPlan(plan.diffs, plan.nodes,
 		e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places)); err != nil {
 		return tooling, nil, err

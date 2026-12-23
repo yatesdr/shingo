@@ -2,7 +2,6 @@ package orders
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"log"
 	"time"
@@ -10,8 +9,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingoedge/domain"
-	"shingoedge/store"
-	storemsg "shingoedge/store/messaging"
+	"shingoedge/release"
 	"shingoedge/store/orders"
 )
 
@@ -104,8 +102,9 @@ func (m *Manager) applyCoreWord(order *orders.Order, w CoreWord) error {
 	if IsTerminal(order.Status) {
 		return m.coreWordOnEnded(order, w)
 	}
-	if w.Reconcile && !IsTerminal(w.Status) {
-		m.resendAskedCancel(order, w) // at any version: the newer word may never come
+	if w.Reconcile && !IsTerminal(w.Status) { // at any version: the newer word may never come
+		m.resendAskedCancel(order, w)
+		m.resendLostRelease(order, w)
 	}
 	if w.Version <= order.CoreVersion {
 		if w.Version == order.CoreVersion && w.Status != order.Status {
@@ -275,8 +274,8 @@ func (m *Manager) endHold(order *orders.Order, status protocol.Status, detail st
 			}
 			return
 		}
-		held, why := coreCancelHold(order.ID, detail)
-		m.holdKeeperAt(order, held, domain.KeeperByCore, why)
+		held, why := coreCancelHold(detail)
+		m.holdKeeperAt(order, held, domain.KeeperByCore, why, detail)
 	case StatusFailed:
 		m.holdFailedAt(order, detail)
 	case StatusSkipped:
@@ -332,7 +331,7 @@ func (m *Manager) resendCancel(order *orders.Order, w CoreWord) {
 	if d, err := m.db.LatestOrderHistoryDetailsForStatus([]int64{order.ID}, string(StatusCancelled)); err == nil && d[order.ID] != "" {
 		reason = d[order.ID]
 	}
-	if err := m.sender.Queue(protocol.TypeOrderCancel, &protocol.OrderCancel{OrderUUID: order.UUID, Reason: reason}); err != nil {
+	if err := m.sendCancel(&protocol.OrderCancel{OrderUUID: order.UUID, Reason: reason}, nil); err != nil {
 		log.Printf("orders: re-send the cancel of order %d: %v", order.ID, err)
 		return
 	}
@@ -510,12 +509,54 @@ func (m *Manager) RefuseCancel(corID, uuid, sentence string) bool {
 	return true
 }
 
-// cancelResendAfter is how old an unanswered cancel must be before a
-// reconcile that finds Core still holding the order live sends it again: a
-// cancel younger than an ask's whole life (protocol.AskTTL, and the slack the
-// ask pair keeps past it) may still be on its way, and Core decides a copy as
-// it decided the first.
-const cancelResendAfter = protocol.AskTTL + 10*time.Second
+// resendAfter is how old an unanswered cancel or release must be before a
+// reconcile that finds Core still where it was sends it again: one younger
+// than an ask's whole life (protocol.AskTTL, and the slack the ask pair keeps
+// past it) may still be on its way.
+const resendAfter = protocol.AskTTL + 10*time.Second
+
+// onItsWay reports whether what this station sent at sentAt (RFC 3339) is
+// younger than resendAfter. A time that does not read is old.
+func onItsWay(sentAt string) bool {
+	sent, err := time.Parse(time.RFC3339Nano, sentAt)
+	return err == nil && clock.Now().Sub(sent) < resendAfter
+}
+
+// UnansweredRelease is the release this station sent of a leg that still reads
+// staged at the wait it was released from, longer after the tap than it can be
+// on its way: lost, unless Core's word of the robot's move was. nil for any
+// other leg. A release Core holds while it settles is Core's to answer, and a
+// leg going home or asked to be cancelled goes no further on this line's word.
+// PIN: TestVersionedRelease_ALostReleaseIsSentAgain, TestLostRelease_ThePassAsksAtOnce
+func UnansweredRelease(order *orders.Order) *release.Intent {
+	if !order.ReleaseSent || order.ReleaseUnsettled || order.SentHome || askedCancel(order) != nil {
+		return nil
+	}
+	in, err := release.DecodeIntent(order.ReleaseIntent)
+	if err != nil || in == nil || onItsWay(in.SentAt) {
+		return nil
+	}
+	return in
+}
+
+// resendLostRelease has the engine send an UnansweredRelease again
+// (OnReleaseLost), on a reconcile's word that Core still holds the leg staged:
+// Core did not take it, and the board offers no RELEASE while one is out. A
+// copy of a release Core did take releases nothing, since it names a wait the
+// robot has left.
+// PIN: TestVersionedRelease_ALostReleaseIsSentAgain
+func (m *Manager) resendLostRelease(order *orders.Order, w CoreWord) {
+	if m.OnReleaseLost == nil || w.Status != StatusStaged {
+		return
+	}
+	in := UnansweredRelease(order)
+	if in == nil {
+		return
+	}
+	log.Printf("orders: order %d was released at station wait %d at %s and Core still holds it %s (version %d); the release is sent again",
+		order.ID, in.StationWait, in.SentAt, w.Status, w.Version)
+	m.OnReleaseLost(order, in)
+}
 
 // resendAskedCancel sends again the cancel this station asked and Core has not
 // answered, on a reconcile's word (the boot or gap snapshot, an unlisted
@@ -528,34 +569,15 @@ const cancelResendAfter = protocol.AskTTL + 10*time.Second
 // PIN: TestCoreWord_AReconcileSendsAnUnansweredCancelAgain
 func (m *Manager) resendAskedCancel(order *orders.Order, w CoreWord) {
 	asked := askedCancel(order)
-	if asked == nil {
+	if asked == nil || onItsWay(asked.SentAt) {
 		return
 	}
-	if sent := asked.SentTime(); !sent.IsZero() && clock.Now().Sub(sent) < cancelResendAfter {
-		return
-	}
-	env, err := m.sender.build(protocol.TypeOrderCancel, &protocol.OrderCancel{
-		OrderUUID: order.UUID, Reason: asked.Reason, Actor: asked.Actor, Intent: true,
-	})
-	if err != nil {
-		log.Printf("orders: re-send the asked cancel of order %d: %v", order.ID, err)
-		return
-	}
-	data, err := json.Marshal(env)
-	if err != nil {
-		log.Printf("orders: re-send the asked cancel of order %d: %v", order.ID, err)
-		return
-	}
-	if err := m.db.InTx(func(tx *sql.Tx) error {
-		if _, err := store.EnqueueOutboxIn(tx, data, env.Type); err != nil {
-			return err
-		}
-		return orders.ResentCancel(tx, order.ID, env.ID)
+	if err := m.sendCancel(&protocol.OrderCancel{OrderUUID: order.UUID, Reason: asked.Reason, Actor: asked.Actor, Intent: true}, func(tx *sql.Tx, envID string) error {
+		return orders.ResentCancel(tx, order.ID, envID)
 	}); err != nil {
 		log.Printf("orders: re-send the asked cancel of order %d: %v", order.ID, err)
 		return
 	}
-	storemsg.NotifyEnqueued()
 	log.Printf("orders: order %d's cancel is unanswered and Core still holds it %s (version %d); the cancel is sent again",
 		order.ID, w.Status, w.Version)
 }

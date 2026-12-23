@@ -45,11 +45,11 @@ form after: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="
 ## retrieve pending: 202, then Create again inside the hold
 picks: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
 POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":"","staging_node":"GRP-A"}
-answer: 202 {"notice":"sent — waiting for Core","pending":true,"status":"pending"}
-shows: toast info: "sent — waiting for Core"
+answer: 202 {"notice":"Request sent","pending":true,"status":"pending"}
+shows: toast info: "Request sent"
 form after: mo-type="retrieve" mo-node="" mo-qty="1" mo-pickup="" mo-delivery="" mo-staging=""
 again (same act, inside ASK_HOLD_MS): (no request)
-shows: toast info: "sent — waiting for Core"
+shows: toast info: "Request sent"
 past the hold: POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":""}
 shows: toast success: "Order created"
 

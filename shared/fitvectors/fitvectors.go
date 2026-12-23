@@ -1,8 +1,9 @@
 // Package fitvectors holds the cases Core's plan fit is judged by: for every
 // swap type, role and moment, and every floor, the whole swap as the Edge sends
-// it, written from its step builders, and the plan the Edge made of that floor
-// when it chose from its own copy of Core's bins, kept as it was. Core's test
-// fits the first to the floor and compares it with the second.
+// it, written from its step builders, and the plan an older Edge, which chose
+// from its own copy of Core's bins, made of that floor. Core's test fits the
+// first to the floor and compares it with the second. A tool change's cases hold
+// the first alone: Core's test writes out what each floor wants.
 package fitvectors
 
 import (
@@ -21,18 +22,43 @@ type Case struct {
 	// who refills an index press, or no staging.
 	Shape  string `json:"shape"`
 	Role   string `json:"role"`
-	Moment string `json:"moment"` // steady, changeover
-	Floor  Floor  `json:"floor"`
+	Moment string `json:"moment"` // steady, changeover, tool change
+	// Tool is a tool change's own setup, nil for the other two.
+	Tool  *Tool `json:"tool,omitempty"`
+	Floor Floor `json:"floor"`
 	// Sent is the whole swap: the new bin from its source, its fetch naming the
 	// kept spot.
 	Sent []Leg `json:"sent"`
-	// Edge is the plan the Edge made for this floor with a perfect copy.
-	Edge []Leg `json:"edge"`
+	// Edge is the plan the Edge made for this floor with a perfect copy, nil for
+	// a tool change.
+	Edge []Leg `json:"edge,omitempty"`
+}
+
+// Tool is a tool change at LINE, one position of the line. Its Shape is every
+// swap type, and place in it, that sends this same plan.
+type Tool struct {
+	// Kind is what happens at the position:
+	//   part changes
+	//   same part, new bin
+	//   same part, out and back
+	//   new position, only the entering style's
+	//   position dropped, only the leaving style's
+	Kind string `json:"kind"`
+	// Held is where the new bin waits for Tooling done: staging (IN-STG), spot
+	// (SPOT) or source; blank where none comes.
+	Held string `json:"held,omitempty"`
+	// Keeps is which styles keep a spare on SPOT: both, leaving, entering; blank
+	// for neither.
+	Keeps string `json:"keeps,omitempty"`
+	// Markets is one, where every bin comes from IN and goes to IN, or two, where
+	// the leaving style's come from OUT and every old bin goes there.
+	Markets string `json:"markets"`
 }
 
 // Floor is what stands where. Line is full or empty; Spot is the kept spot,
-// none, right, wrong, bare or coming; Back is an index press's paired position,
-// right, wrong, bare or coming, blank for a swap that has none.
+// none, right, wrong, bare or coming, and at a tool change also leaving (the
+// leaving style's spare); Back is an index press's paired position, right,
+// wrong, bare or coming, blank for a swap that has none.
 type Floor struct {
 	Line string `json:"line"`
 	Spot string `json:"spot"`

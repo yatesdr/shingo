@@ -219,6 +219,7 @@ var noExpiryWant = struct{ subjects, types []string }{
 		"order.receipt",
 		"order.release",
 		"order.request",
+		"order.staged",
 	},
 }
 

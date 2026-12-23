@@ -54,7 +54,7 @@ func TestBuriedIntake_QueueReasonReachesOrderHistory(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	parent := mkQueuedComplexParent(t, db, "uuid-buried-history", bp.Code)
-	d.planBuriedReshuffleAtIntake(parent, bp.Code, "line-1",
+	d.handleComplexBurial(parent,
 		&BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
 	order, err := db.GetOrderByUUID("uuid-buried-history")

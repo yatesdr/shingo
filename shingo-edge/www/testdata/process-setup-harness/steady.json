@@ -57,7 +57,8 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B1"
+              "node": "POS_B1",
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -126,7 +127,8 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B1"
+              "node": "POS_B1",
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -187,7 +189,8 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B1"
+              "node": "POS_B1",
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -256,7 +259,8 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B1"
+              "node": "POS_B1",
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -338,7 +342,8 @@
             {
               "action": "pickup",
               "node": "POS_B2",
-              "empty": true
+              "empty": true,
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -409,7 +414,8 @@
             {
               "action": "pickup",
               "node": "POS_B2",
-              "empty": true
+              "empty": true,
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -471,7 +477,8 @@
             {
               "action": "pickup",
               "node": "POS_B2",
-              "empty": true
+              "empty": true,
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -542,7 +549,8 @@
             {
               "action": "pickup",
               "node": "POS_B2",
-              "empty": true
+              "empty": true,
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -1312,7 +1320,8 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B1"
+              "node": "POS_B1",
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -1385,7 +1394,8 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B1"
+              "node": "POS_B1",
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -1450,7 +1460,8 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B1"
+              "node": "POS_B1",
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -1523,7 +1534,8 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B1"
+              "node": "POS_B1",
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -1609,7 +1621,8 @@
             {
               "action": "pickup",
               "node": "POS_B2",
-              "empty": true
+              "empty": true,
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -1684,7 +1697,8 @@
             {
               "action": "pickup",
               "node": "POS_B2",
-              "empty": true
+              "empty": true,
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -1750,7 +1764,8 @@
             {
               "action": "pickup",
               "node": "POS_B2",
-              "empty": true
+              "empty": true,
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",
@@ -1825,7 +1840,8 @@
             {
               "action": "pickup",
               "node": "POS_B2",
-              "empty": true
+              "empty": true,
+              "else_from": "GRP_A"
             },
             {
               "action": "dropoff",

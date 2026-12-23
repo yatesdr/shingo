@@ -58,8 +58,8 @@ var bumpPushCensus = map[string]censusNode{
 	"service:BinManifestService.ClearForReuseAtTx": {callers: []string{
 		"service:BinManifestService.ClearForReuseTx", "uop:InventoryDeltaService.clearCaptured"}},
 	"service:BinManifestService.ClearForReuseTx": {callers: []string{
-		"engine:Engine.ClearForReuseStampAndBookDeparture", "engine:Engine.issueClear",
-		"service:BinManifestService.ClearForReuseResolved", "service:BinManifestService.ReplaceAtLine"}},
+		"engine:Engine.issueClear", "service:BinManifestService.ClearForReuseResolved",
+		"service:BinManifestService.ReplaceAtLine"}},
 	"uop:InventoryDeltaService.clearCaptured": {callers: []string{"uop:InventoryDeltaService.CountedTx"}},
 	// The count from a station's log clears a capture's cart in the page's
 	// transaction (the page's Effects, a carry's or a draw's); its push is the
@@ -87,13 +87,13 @@ var bumpPushCensus = map[string]censusNode{
 
 	// Contents written: the Edge's LOAD, the admin Load Payload, an ingest.
 	"service:BinManifestService.writeProductionTx": {callers: []string{
-		"service:BinManifestService.recordProduced", "service:BinManifestService.ReplaceAtLine",
-		"service:BinManifestService.setForProductionTx"}},
+		"service:BinManifestService.recordProduced", "service:BinManifestService.setForProductionTx"}},
 	// The LOAD that replaces a tote: its clear and its load, one transaction.
-	"service:BinManifestService.ReplaceAtLine": {push: pushBinsChanged},
+	"service:BinManifestService.ReplaceAtLine": {push: pushBinsChanged, via: "service:BinManifestService.recordAtLine"},
 	"service:BinManifestService.recordProduced": {callers: []string{
-		"service:BinManifestService.LoadAtLine", "service:BinManifestService.RecordProducedBin"}},
-	"service:BinManifestService.LoadAtLine":         {push: pushBinsChanged},
+		"service:BinManifestService.recordAtLine", "service:BinManifestService.RecordProducedBin"}},
+	// A person's LOAD, either kind.
+	"service:BinManifestService.recordAtLine":       {push: pushBinsChanged},
 	"service:BinManifestService.RecordProducedBin":  {push: pushBinsChanged},
 	"service:BinManifestService.setForProductionTx": {callers: []string{"service:BinManifestService.SetForProduction"}},
 	"service:BinManifestService.SetForProduction":   {callers: []string{"service:BinManifestService.SetFromTemplate"}},

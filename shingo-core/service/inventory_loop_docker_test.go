@@ -1431,7 +1431,7 @@ func TestDoubt_ABinWhoseTwoCountsDifferIsListedUntilItsNextCount(t *testing.T) {
 		}},
 		{"load", func(cart int64) error {
 			n := int64(1200)
-			_, _, err := manifest.ReplaceAtLine(cart, `{"items":[]}`, "P-CU", &n, nil)
+			_, _, err := manifest.ReplaceAtLine(cart, `{"items":[]}`, "P-CU", &n, nil, nil)
 			return err
 		}},
 		{"release", func(cart int64) error {

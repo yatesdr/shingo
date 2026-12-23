@@ -46,6 +46,10 @@ func TestNodeTaskMoves_TheTable(t *testing.T) {
 				if from != NodeTaskWaiting && from.CanMoveTo(to) {
 					t.Errorf("%s may move back to swap_required, which only a waiting task does", from)
 				}
+			case NodeTaskReleased:
+				if from == NodeTaskWaiting && from.CanMoveTo(to) {
+					t.Errorf("%s may move to released: it has no leg, and the cutover would go without the position", from)
+				}
 			}
 		}
 		if !from.CanMoveTo(NodeTaskCancelled) {
@@ -76,7 +80,7 @@ func TestNodeTaskMoves_ThePutBack(t *testing.T) {
 		}
 	}
 	for _, prior := range []NodeTaskState{NodeTaskReleased, NodeTaskSwitched, NodeTaskCancelled, NodeTaskUnchanged,
-		NodeTaskAbandoned} {
+		NodeTaskAbandoned, NodeTaskWaiting} {
 		if NodeTaskReleased.CanPutBackTo(prior) {
 			t.Errorf("a released task may be put back to %s", prior)
 		}

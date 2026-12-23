@@ -21,7 +21,7 @@ func TestCountWaits(t *testing.T) {
 		want  string
 	}{
 		{"the line is on it and no bin is bound", seq, &processes.RuntimeState{ActivePull: true},
-			"The line is on SEQ-B; its parts are logged until SEQ-B's bin lands."},
+			"The line is on SEQ-B and no bin has landed."},
 		{"a bin is bound", seq, &processes.RuntimeState{ActivePull: true, ActiveBinID: &bin}, ""},
 		{"the line is on the partner", seq, &processes.RuntimeState{}, ""},
 		{"not sequential", &processes.NodeClaim{SwapMode: protocol.SwapModeTwoRobot, PairedCoreNode: "SEQ-A"},

@@ -56,7 +56,7 @@ func TestDigFits_ADemandWhoseDropNeedsTheLastFreeSlotDoesNotDig(t *testing.T) {
 			demand, err = db.GetOrder(demand.ID)
 			testutil.MustNoErr(t, err, "reload the demand")
 
-			d.planBuriedReshuffleAtIntake(demand, bp.Code, "line-1",
+			d.handleComplexBurial(demand,
 				&BuriedError{Bin: target, Slot: dugSlots[2], LaneID: dug.ID})
 
 			after, err := db.GetOrder(demand.ID)

@@ -127,7 +127,7 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 	// One reading of the seats serves the tool change, the diff pipeline and
 	// rule 12's reading of the line (withLine), so they cannot disagree.
 	state := e.nodeStateAt(processID)
-	tooling := planToolingChangeover(fromClaims, toClaims, state)
+	tooling := planToolingChangeover(fromClaims, toClaims)
 	diffs, err := e.applyChangeoverDiffPostProcessorsAt(processID, state, DiffStyleClaims(fromClaims, toClaims))
 	if err != nil {
 		return nil, err
@@ -208,7 +208,7 @@ func (e *Engine) planNodes(processID int64, tooling toolingChangeover, participa
 //
 //	1 the press-index Core-availability gate (refusePressIndexWhenCoreUnavailable)
 //	2 every press position either style names, by one rule each (PlanPressPositions)
-//	3 ApplyAlreadyDone over the same node state as 2, after the positions so each is judged by its own seat;
+//	3 applyAlreadyDone over the same node state as 2, after the positions so each is judged by its own seat;
 //	  then, once Core's catalog has arrived, the sequential reuse shortcut
 //
 // Every Swap and Drop is aimed at its leaving claim's outbound; Core chooses
@@ -224,7 +224,7 @@ func (e *Engine) applyChangeoverDiffPostProcessorsAt(processID int64, state func
 	// question the passes ask (ridesBinAt), so no two can disagree.
 	catalog := e.PayloadBinTypes()
 	diffs = PlanPressPositions(diffs, catalog, state)
-	diffs = ApplyAlreadyDone(diffs, state)
+	diffs = applyAlreadyDone(diffs, state)
 	// A sequential diff is not a press-index diff, so the press positions cannot
 	// see it. Only with Core's
 	// catalog arrived: a skip acts on the answer, and before it every part reads
@@ -261,35 +261,23 @@ func (e *Engine) refusePressIndexWhenCoreUnavailable(diffs []ChangeoverNodeDiff)
 
 // PreviewChangeoverPlan returns the order plan StartProcessChangeover would
 // execute, writing nothing, so the floor can see which orders fire on each node
-// before committing; a refusal is Start's, verbatim. A leaving style's spare
-// that a tool change's leg carries out is shown as Start plans it
-// (toolingAsItStands).
+// before committing; a refusal is Start's, verbatim.
 func (e *Engine) PreviewChangeoverPlan(processID, toStyleID int64) (changeover.Plan, error) {
 	plan, err := e.planChangeover(processID, toStyleID)
 	if err != nil {
 		return changeover.Plan{}, err
 	}
-	tooling, err := e.toolingAsItStands(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
-	if err != nil {
-		return changeover.Plan{}, err
-	}
+	tooling := e.toolingWithCarryOuts(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
 	return BuildChangeoverPlan(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places), nil
 }
 
-// toolingAsItStands is the tool change with the leaving spares its legs carry
-// out (withCarryOuts), read off the spots as they stand: for START, its
-// previews, and a retry. Only a tool change carries one out, so any other
-// changeover reads nothing.
-func (e *Engine) toolingAsItStands(t toolingChangeover, fromClaims, toClaims []processes.NodeClaim, nodes []processes.Node) (toolingChangeover, error) {
-	spots := changeoverSpots(fromClaims, toClaims, nodes)
-	if len(spots) == 0 || !t.active() {
-		return t, nil
+// toolingWithCarryOuts is the tool change with the kept spots its legs clear
+// first (withCarryOuts): for START, its previews, and a retry.
+func (e *Engine) toolingWithCarryOuts(t toolingChangeover, fromClaims, toClaims []processes.NodeClaim, nodes []processes.Node) toolingChangeover {
+	if !t.active() {
+		return t
 	}
-	live, err := e.db.ListActiveOrders()
-	if err != nil {
-		return t, err
-	}
-	return t.withCarryOuts(e.leavingSpares(spots, live)), nil
+	return t.withCarryOuts(changeoverSpots(fromClaims, toClaims, nodes), e.stoppedByAPerson)
 }
 
 // activePullForDiffs is activePullSnapshot for a caller that holds a process id

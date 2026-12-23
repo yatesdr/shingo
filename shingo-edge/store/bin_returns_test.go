@@ -3,15 +3,16 @@ package store
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 )
 
-// TestBinReturnSupersedes pins the precedence rule as a table: returned and
-// held are final, a late returning never overwrites either, held never
-// overwrites returned, returned overwrites held, and an unknown state never
-// wins.
+// TestBinReturnSupersedes pins the precedence rule as a table: returned is
+// final and wins over what stands, whenever Core said it; between returning and
+// held the one Core said last stands, a repeat of the same notice included; an
+// unknown state never wins.
 func TestBinReturnSupersedes(t *testing.T) {
 	t.Parallel()
 	const (
@@ -19,28 +20,34 @@ func TestBinReturnSupersedes(t *testing.T) {
 		ed  = protocol.BinReturnReturned
 		hd  = protocol.BinReturnHeld
 	)
+	const before, same, after = -time.Minute, 0, time.Minute
 	cases := []struct {
 		stored, incoming string
+		said             time.Duration // when Core said incoming, from stored
 		want             bool
 	}{
-		{"", ing, true},
-		{"", ed, true},
-		{"", hd, true},
-		{ing, ing, true},
-		{ing, ed, true},
-		{ing, hd, true},
-		{ed, ing, false},
-		{hd, ing, false},
-		{ed, hd, false},
-		{hd, ed, true},
-		{ed, ed, true},
-		{hd, hd, true},
-		{ing, "bogus", false},
-		{"", "", false},
+		{ing, ing, after, true},
+		{ing, ing, same, true},
+		{ing, hd, after, true},
+		{ing, hd, before, false},
+		{ing, ed, after, true},
+		{ing, ed, before, true},
+		{hd, ing, after, true},
+		{hd, ing, before, false},
+		{hd, hd, after, true},
+		{hd, ed, after, true},
+		{hd, ed, before, true},
+		{ed, ing, after, false},
+		{ed, hd, after, false},
+		{ed, ed, after, true},
+		{ing, "bogus", after, false},
+		{ed, "", after, false},
 	}
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, c := range cases {
-		if got := BinReturnSupersedes(c.stored, c.incoming); got != c.want {
-			t.Errorf("BinReturnSupersedes(%q, %q) = %v, want %v", c.stored, c.incoming, got, c.want)
+		stored := BinReturn{State: c.stored, UpdatedAt: at}
+		if got := BinReturnSupersedes(stored, BinReturn{State: c.incoming, UpdatedAt: at.Add(c.said)}); got != c.want {
+			t.Errorf("%q said %v from a stored %q: supersedes = %v, want %v", c.incoming, c.said, c.stored, got, c.want)
 		}
 	}
 }

@@ -97,13 +97,6 @@ func (db *DB) LeaveProcessNodeSeat(ex processes.DBTX, processNodeID int64, l pro
 	return processes.LeaveSeat(ex, processNodeID, l)
 }
 
-// SetProcessNodeActiveBinIDAndEpoch writes the active bin pointer and epoch
-// together. Its caller is the uop Mutator's BindActiveBin (a loader confirm,
-// with the epoch from Core's LoadBin response).
-func (db *DB) SetProcessNodeActiveBinIDAndEpoch(processNodeID int64, activeBinID *int64, deltaEpoch int64) error {
-	return processes.SetActiveBinIDAndEpoch(db.DB, processNodeID, activeBinID, deltaEpoch)
-}
-
 // SetProcessNodeRuntimeWithBinAndEpoch updates active_claim_id,
 // active_bin_id, active_bin_epoch, and remaining_uop_cached in one statement
 // on the database, by the node alone (test fixtures).

@@ -97,7 +97,7 @@ func TestStationToastShots(t *testing.T) {
 		mux.HandleFunc("/__shots/refuse-exit", refuse(http.StatusConflict,
 			`{"error":"A changeover to STYLE-B is armed on this process","exit":{"kind":"cancel_changeover","url":"/__shots/refuse","label":"Cancel changeover to STYLE-B"}}`))
 		mux.HandleFunc("/__shots/pending", refuse(http.StatusAccepted,
-			`{"status":"pending","pending":true,"notice":"sent — waiting for Core"}`))
+			`{"status":"pending","pending":true,"notice":"Request sent"}`))
 		// The load modal's template for the shots' part, which the view does
 		// not carry: a pack of 24, as the manifest read answers it.
 		mux.HandleFunc("/api/payload/SHOT-PART/manifest", func(w http.ResponseWriter, _ *http.Request) {
@@ -157,7 +157,7 @@ func TestStationToastShots(t *testing.T) {
 
 // TestStationTileCancelShots photographs, at the kiosk's 1280x800, the tile of
 // a position whose inbound order has this station's cancel out and unanswered:
-// its pill should read "Cancel sent" (appendETAPills in operator-render.js).
+// its status should read "Cancel sent" (tileView in operator-tile.js).
 // The page is TestStationToastShots's, stream included. The first position
 // gets an order on its way at a Core version and AskCancel asks Core to cancel
 // it; no Core answers, so the cancel stays sent.
@@ -252,11 +252,11 @@ func TestStationTileCancelShots(t *testing.T) {
 	if !strings.Contains(dom, `data-shot-done="tile"`) {
 		t.Errorf("the driver did not finish (no data-shot-done)")
 	}
-	if !strings.Contains(dom, `os-node-eta-pill">Cancel sent<`) {
-		t.Errorf("%s's tile has no \"Cancel sent\" pill", pos.CoreNodeName)
+	if !strings.Contains(dom, `os-node-say">Cancel sent<`) {
+		t.Errorf("%s's tile has no \"Cancel sent\" status", pos.CoreNodeName)
 	}
-	t.Logf("wrote %s (%d bytes); %s's tile pills: %d \"Cancel sent\"", target, info.Size(), pos.CoreNodeName,
-		strings.Count(dom, `os-node-eta-pill">Cancel sent<`))
+	t.Logf("wrote %s (%d bytes); %s's tile statuses: %d \"Cancel sent\"", target, info.Size(), pos.CoreNodeName,
+		strings.Count(dom, `os-node-say">Cancel sent<`))
 }
 
 // tileShotDriver is TestStationTileCancelShots's: the stand-in stream, then
@@ -267,12 +267,12 @@ const tileShotDriver = shotStream + `(function () {
 `
 
 // TestStationKeeperHoldShots photographs, at the kiosk's 1280x800, the tile of
-// a position whose auto-reorder a person's cancel holds, and the restart its
-// chip offers. The line's switch is allowed on the board, so the header
-// carries it beside CHANGEOVER.
+// a position whose auto-reorder a person's cancel holds, and the RESTART in its
+// panel. The line's switch is allowed on the board, so the header carries it
+// beside CHANGEOVER.
 //
-//	station-keeper-held-1280.png     the chip, "... - TAP TO RESTART"
-//	station-keeper-restart-1280.png  the chip tapped: the restart's confirm
+//	station-keeper-held-1280.png     the tile, "Auto-reorder off"
+//	station-keeper-restart-1280.png  the tile tapped: the panel's RESTART
 //	station-keeper-line-off-1280.png the line switched off: the person's
 //	                                 hold still shows, the switch reads OFF
 //
@@ -312,8 +312,13 @@ func TestStationKeeperHoldShots(t *testing.T) {
 		t.Fatalf("the position asks by itself at 6: %v", err)
 	}
 	testutil.MustNoErr(t, processes.SetAutoReorderSwitchHMI(db.DB, pos.ProcessID, true), "the line's switch on the board")
-	_, err = db.EnsureProcessNodeRuntime(pos.ID)
+	rt, err := db.EnsureProcessNodeRuntime(pos.ID)
 	testutil.MustNoErr(t, err, "the position's runtime row")
+	// A bin with parts: a line with none reads "Tap to request", which hides the hold.
+	landed, _, err := db.BindLandingAt(pos.ID, processes.LandingBind{BinID: 9001, Epoch: rt.ActiveBinEpoch, Count: 4})
+	if err != nil || !landed {
+		t.Fatalf("a bin on %s: landed %v, %v", pos.CoreNodeName, landed, err)
+	}
 	if held, err := processes.HoldKeeper(db.DB, pos.ID, processes.KeeperHoldRow{Keeper: domain.KeeperAutoReorder,
 		Held: domain.HoldPerson, At: time.Now(), By: "SYN-OPERATOR", Why: "cancelled order 21"}); err != nil || !held {
 		t.Fatalf("a person's hold at %s: held %v, %v", pos.CoreNodeName, held, err)
@@ -348,8 +353,8 @@ func TestStationKeeperHoldShots(t *testing.T) {
 	})
 
 	for _, s := range []struct{ shot, file, want string }{
-		{"held", "station-keeper-held-1280.png", "STOPPED - TAP TO RESTART"},
-		{"tap", "station-keeper-restart-1280.png", "RESTART AUTO-REORDER ON " + pos.Name + "?"},
+		{"held", "station-keeper-held-1280.png", `os-node-say--warn">Auto-reorder off<`},
+		{"tap", "station-keeper-restart-1280.png", fmt.Sprintf("restart:/api/process-nodes/%d/keepers/auto_reorder/restart", pos.ID)},
 		{"off", "station-keeper-line-off-1280.png", "LINE AUTO-REORDER: OFF"},
 	} {
 		if s.shot == "off" {
@@ -375,16 +380,13 @@ func TestStationKeeperHoldShots(t *testing.T) {
 }
 
 // keeperShotDriver is TestStationKeeperHoldShots's: the stand-in stream, then,
-// once the board has drawn, the held chip tapped for the "tap" shot, and the
+// once the board has drawn, the held tile tapped for the "tap" shot, and the
 // page marked done.
 const keeperShotDriver = shotStream + `(function () {
   var shot = new URLSearchParams(location.search).get('shot');
   setTimeout(function () {
     if (shot === 'tap') {
-      var chips = document.querySelectorAll('.os-node-alarm');
-      for (var i = 0; i < chips.length; i++) {
-        if (chips[i].textContent.indexOf('TAP TO RESTART') >= 0) { chips[i].click(); break; }
-      }
+      document.querySelector('.os-node-say--warn').closest('.os-node-btn').click();
     }
     setTimeout(function () { document.body.setAttribute('data-shot-done', shot); }, 500);
   }, 1500);
@@ -722,8 +724,9 @@ func TestCancelAskShots(t *testing.T) {
 		strings.NewReader("{}"))
 	testutil.MustNoErr(t, err, "the station's CANCEL")
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("the station's CANCEL answered %d", resp.StatusCode)
+	// 202: the changeover ends when its own leg, still live here, is clear.
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("the station's CANCEL answered %d, want 202", resp.StatusCode)
 	}
 	for _, l := range legs {
 		o, err := db.GetOrder(l.ID)
@@ -1701,7 +1704,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 		want, never []string
 	}{
 		{file: "co-station-card-before-1280.png", line: l1, shot: "card", node: "SYN-L1-01",
-			want: []string{"SYN-L1-01", "Arrived"}},
+			want: []string{"SYN-L1-01", "ROBOT WAITING"}},
 		{file: "co-station-start-confirm-1280.png", line: l1, shot: "start", hash: "compose=confirm;style=%d",
 			before: func() {
 				play(l1.name, func(p *coPlay) {
@@ -1747,7 +1750,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 				}
 				t.Errorf("Core's act never sent AMR-11 home")
 			},
-			want: []string{"Going home"}},
+			want: []string{"Robot going home"}},
 		{file: "co-station-cancel-ask-1280.png", line: l1, shot: "cancel",
 			want: []string{"Cancel changeover to SYN-L1-B?", "Only this changeover's robots are called off. A robot with " +
 				"a bin is sent home with it. Other robots keep their jobs.", "CANCEL CHANGEOVER", "KEEP CHANGEOVER"}},

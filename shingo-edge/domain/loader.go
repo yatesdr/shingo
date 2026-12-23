@@ -137,7 +137,6 @@ func (p Position) IsBuffer() bool {
 // cannot mutate the aggregate's state.
 type Loader struct {
 	id            LoaderID
-	name          string // Core's loader name - the stage-2 banner's group match
 	role          LoaderRole
 	layout        LoaderLayout
 	replenishment LoaderReplenishment
@@ -271,7 +270,6 @@ func NewDedicatedPositionsLoader(id LoaderID, role LoaderRole, repl LoaderReplen
 // ── Accessors (the fields are unexported; these are read-only) ───────
 
 func (l *Loader) ID() LoaderID                       { return l.id }
-func (l *Loader) Name() string                       { return l.name }
 func (l *Loader) Role() LoaderRole                   { return l.role }
 func (l *Loader) Layout() LoaderLayout               { return l.layout }
 func (l *Loader) Replenishment() LoaderReplenishment { return l.replenishment }
@@ -353,12 +351,6 @@ func ActsAsUnloader(role LoaderRole, takesBare bool) bool {
 // Core's bin_loaders.auto_push). Not passing it leaves false.
 func WithAutoPush(on bool) LoaderOption {
 	return func(l *Loader) { l.autoPush = on }
-}
-
-// WithName carries Core's loader name - the stage-2 banner's group match
-// (CoreLoader.Name, owned by Core's bin_loaders.name).
-func WithName(name string) LoaderOption {
-	return func(l *Loader) { l.name = name }
 }
 
 // WithPulledDirectly marks a loader, any but a stage 1, whose finished carts the

@@ -1062,19 +1062,18 @@ func TestCoreWord_TheStationsOwnCancelIsNotCoresToast(t *testing.T) {
 		wantBy     string
 	}{
 		{name: "a person's cancel", asked: true, by: domain.CancelByPerson, notice: station, wantHold: domain.HoldPerson,
-			wantWho: "a person", wantWhy: "cancelled order %d", wantBy: domain.CancelByPerson},
+			wantWho: "a person", wantWhy: "Cancelled an order", wantBy: domain.CancelByPerson},
 		{name: "a deciding flow's cancel", asked: true, by: domain.CancelByDecided, notice: station, wantBy: domain.CancelByDecided},
 		{name: "another door's cancel", asked: true, notice: station},
 		{name: "a cancel Core refused, then Core's own", asked: true, refused: true, wantToasts: 1,
-			wantHold: domain.HoldRetry, wantWho: domain.KeeperByCore, wantWhy: "Core cancelled order %d (fleet stop)"},
+			wantHold: domain.HoldRetry, wantWho: domain.KeeperByCore, wantWhy: "Core cancelled an order"},
 		{name: "no cancel asked", wantToasts: 1, wantHold: domain.HoldRetry, wantWho: domain.KeeperByCore,
-			wantWhy: "Core cancelled order %d (fleet stop)"},
+			wantWhy: "Core cancelled an order"},
 		// An admin's cancel on Core's orders page is told in Core's words for
 		// it ("cancelled by " and the actor), and Core's notice says a person
-		// cancelled it: a person's hold, as one at the station, why in Core's
-		// words.
+		// cancelled it: a person's hold, as one at the station.
 		{name: "no cancel asked, an admin's on Core", detail: "cancelled by admin-1", notice: station, wantToasts: 1,
-			wantHold: domain.HoldPerson, wantWho: "a person", wantWhy: "cancelled order %d (cancelled by admin-1)"},
+			wantHold: domain.HoldPerson, wantWho: "a person", wantWhy: "Cancelled an order"},
 		{name: "no cancel asked, a swap partner's", notice: protocol.OrderCancelled{Code: protocol.TermPeerTerminal},
 			wantToasts: 1},
 		{name: "no cancel asked, a recovery's own", notice: protocol.OrderCancelled{Code: protocol.TermOperatorCancelled},
@@ -1120,13 +1119,9 @@ func TestCoreWord_TheStationsOwnCancelIsNotCoresToast(t *testing.T) {
 			}
 			rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
 			testutil.MustNoErr(t, err, "the runtime row")
-			why := ""
-			if tc.wantWhy != "" {
-				why = fmt.Sprintf(tc.wantWhy, id)
-			}
-			if k := rt.AutoReorder; k.Held != tc.wantHold || k.By != tc.wantWho || k.Why != why {
+			if k := rt.AutoReorder; k.Held != tc.wantHold || k.By != tc.wantWho || k.Why != tc.wantWhy {
 				t.Errorf("the position holds %q by %q (%q), want %q by %q (%q)", k.Held, k.By, k.Why, tc.wantHold,
-					tc.wantWho, why)
+					tc.wantWho, tc.wantWhy)
 			}
 			if !slices.Equal(by, []string{tc.wantBy}) {
 				t.Errorf("the completion named who asked %q, want [%q]", by, tc.wantBy)
@@ -1154,7 +1149,7 @@ func TestCoreWord_APartnersCancelLeavesAPersonsHold(t *testing.T) {
 	rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
 	testutil.MustNoErr(t, err, "the runtime row")
 	want := rt.AutoReorder
-	if want.Held != domain.HoldPerson || want.Why != fmt.Sprintf("cancelled order %d", asked) {
+	if want.Held != domain.HoldPerson || want.Why != "Cancelled an order" {
 		t.Fatalf("after the person's cancel the position holds %+v, want a person's for order %d", want, asked)
 	}
 
@@ -1197,7 +1192,7 @@ func TestCoreWord_ANotFoundToTheCancelEndsTheRow(t *testing.T) {
 	}
 	rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
 	testutil.MustNoErr(t, err, "the runtime row")
-	if k := rt.AutoReorder; k.Held != domain.HoldPerson || k.Why != fmt.Sprintf("cancelled order %d", id) {
+	if k := rt.AutoReorder; k.Held != domain.HoldPerson || k.Why != "Cancelled an order" {
 		t.Errorf("the position holds %+v, want the person's hold", k)
 	}
 }

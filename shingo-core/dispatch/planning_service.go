@@ -418,7 +418,7 @@ func (s *PlanningService) decideTransport(order *orders.Order, payloadCode strin
 	// A move that names its bin has its drop chosen first (byContentsDrop).
 	// PIN: TestDeadlockGate_PlainRetrieveToOccupiedLine_Gated
 	gateNode := order.DeliveryNode
-	if isMove {
+	if isMove && order.NamedBinID != nil {
 		if d.byContents, d.byContentsWhy = s.byContentsDrop(order, cart); d.byContents != nil {
 			gateNode = d.byContents.Name
 		}

@@ -132,7 +132,7 @@ type Order struct {
 	// (orders.release_intent, release.Intent JSON); "" when none.
 	ReleaseIntent string `json:"-"`
 	// ReleaseHeld is the last hold or rejection sentence for this leg's
-	// release, which the board's chip shows; "" when none.
+	// release, which the position's panel shows; "" when none.
 	ReleaseHeld string `json:"release_held,omitempty"`
 	// ReleaseSent: the order stands staged at a station wait and this station's
 	// release for that wait has gone out (release.ReleasedFromWait), or Core's
@@ -142,7 +142,7 @@ type Order struct {
 	// out. Set when the row is read.
 	ReleaseSent bool `json:"release_sent,omitempty"`
 	// SentHome: Core's changeover act sends the leg home with its bins
-	// (release.Facts.SentHome); the board's pill says it is going home, not
+	// (release.Facts.SentHome); the station says it is going home, not
 	// that it arrived. Set when the row is read.
 	SentHome bool `json:"sent_home,omitempty"`
 	// ReleaseUnsettled: the release went out and Core holds it while it asks

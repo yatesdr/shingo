@@ -1552,7 +1552,7 @@ func TestDeclaration_EveryDoorAtCoreWaitsForTheStationBeforeItHoldsTheCart(t *te
 		{"ReplaceAtLine", func(_ *testing.T, b *bins.Bin) func() error {
 			declared := int64(30)
 			return func() error {
-				_, _, err := manifest.ReplaceAtLine(b.ID, `{"items":[]}`, sd.Payload.Code, &declared, nil)
+				_, _, err := manifest.ReplaceAtLine(b.ID, `{"items":[]}`, sd.Payload.Code, &declared, nil, nil)
 				return err
 			}
 		}},

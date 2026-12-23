@@ -287,7 +287,7 @@ func coreFor(t *testing.T, eng *Engine) *changeoverCore {
 // status is Core's versioned word, then order.cancelled.
 func (c *changeoverCore) end(t *testing.T, eng *Engine, process string, o protocol.ChangeoverOrder) {
 	t.Helper()
-	why := protocol.CancelReasonChangeoverPrefix + process + ": " + o.Why
+	why := "changeover of process " + process + ": " + o.Why
 	if row, err := eng.db.GetOrderByUUID(o.OrderUUID); err == nil && row.CoreVersion > 0 {
 		testutil.MustNoErr(t, eng.orderMgr.ApplyCoreWord(o.OrderUUID, orders.CoreWord{Status: protocol.StatusCancelled,
 			Version: row.CoreVersion + 1, Detail: why}), "Core's order.update")

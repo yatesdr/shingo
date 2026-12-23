@@ -209,7 +209,8 @@ func ToPreviewSpec(spec *OrderSpec) *PreviewSpec {
 		return nil
 	}
 	if spec.Complex != nil {
-		from, to := stepEnds(spec.Complex.Steps)
+		steps := withoutClearing(spec.Complex.Steps)
+		from, to := stepEnds(steps)
 		if to == "" {
 			// A complex order with no dropoff step still ends somewhere, and
 			// the delivery node is where.
@@ -222,7 +223,7 @@ func ToPreviewSpec(spec *OrderSpec) *PreviewSpec {
 			AutoConfirm:  spec.Complex.AutoConfirm,
 			From:         from,
 			To:           to,
-			Hold:         holdOf(spec.Complex.Steps),
+			Hold:         holdOf(steps),
 		}
 	}
 	if spec.Retrieve != nil {
@@ -247,6 +248,23 @@ func ToPreviewSpec(spec *OrderSpec) *PreviewSpec {
 	return nil
 }
 
+// withoutClearing is steps without each lift that clears a node for the robot to
+// hold at (IfThere) and its set-down: the bin it takes, if one stands there, is
+// neither the one the leg brings nor the one it takes away.
+// PIN: TestToolChange_ThePreviewSaysWhereTheNewBinComesFrom
+func withoutClearing(steps []protocol.ComplexOrderStep) []protocol.ComplexOrderStep {
+	var out []protocol.ComplexOrderStep
+	clears := false
+	for _, st := range steps {
+		if st.IfThere || (clears && st.Action == protocol.ActionDropoff) {
+			clears = st.IfThere
+			continue
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
 // stepEnds is a complex order's first pickup and last dropoff, not its first
 // two stops: a sequence can pick up once and drop off two or three times, and
 // the sentence is about where the bin ends up. A wait step is not an end.
@@ -269,12 +287,12 @@ func stepEnds(steps []protocol.ComplexOrderStep) (from, to string) {
 // holdOf is a complex order's Tooling done hold, nil when it has none: the
 // node of its first Tooling done wait, and the bin it holds there, the one the
 // order sets down last. That bin was lifted at the last pickup before that
-// set-down, or, where the order set it down at that pickup's node itself (the
-// same bin out to a staging and back), at the pickup that brought it there.
+// set-down, or, where the order set it down at that pickup's node itself, at the
+// pickup that brought it there. The position's own bin set down there is another
+// one, unless that pickup brings it back (ElseFrom).
 // Every builder that holds for Tooling done writes one of these shapes
 // (toolChangeTrip.bringAndHold in engine/material_orders.go; holdInbound,
-// holdComplexInbound, holdComplexAtSource,
-// setCarryoverRoundTrip and carryOutFirst in engine/changeover_tooling.go),
+// holdComplexInbound and setCarryoverRoundTrip in engine/changeover_tooling.go),
 // and this reads them as written rather than asking the claims again.
 // PIN: TestToolChange_ThePreviewSaysWhereEachNewBinWaits
 func holdOf(steps []protocol.ComplexOrderStep) *PreviewHold {
@@ -299,7 +317,11 @@ func holdOf(steps []protocol.ComplexOrderStep) *PreviewHold {
 		if prev < 0 || steps[prev].Action != protocol.ActionDropoff || steps[prev].Node != steps[lift].Node {
 			break
 		}
-		lift = pickupBefore(steps, prev)
+		brought := pickupBefore(steps, prev)
+		if brought >= 0 && steps[brought].Node == steps[last].Node && steps[lift].ElseFrom == "" {
+			break // the old bin went where the new one is fetched
+		}
+		lift = brought
 	}
 	if lift < 0 {
 		return nil

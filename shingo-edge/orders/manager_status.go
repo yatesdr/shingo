@@ -120,8 +120,8 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		// (coreCancelHold).
 		wasLive := !IsTerminal(order.Status)
 		if wasLive {
-			held, why := coreCancelHold(order.ID, statusDetail)
-			m.holdKeeperAt(order, held, domain.KeeperByCore, why)
+			held, why := coreCancelHold(statusDetail)
+			m.holdKeeperAt(order, held, domain.KeeperByCore, why, statusDetail)
 		}
 		if err := m.mirrorTransition(order.ID, StatusCancelled, statusDetail); err != nil {
 			return err

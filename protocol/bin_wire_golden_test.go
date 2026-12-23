@@ -95,6 +95,11 @@ func TestBinClearRequest_Golden(t *testing.T) {
 			req:  BinClearRequest{NodeName: "SMN_A1", BinID: 27, BinTypeCode: "KD-1"},
 			want: `{"node_name":"SMN_A1","bin_id":27,"bin_type_code":"KD-1"}`,
 		},
+		{
+			name: "a named bin, sent on",
+			req:  BinClearRequest{NodeName: "SMN_A1", BinID: 27, SendTo: "SYN_MARKET"},
+			want: `{"node_name":"SMN_A1","bin_id":27,"send_to":"SYN_MARKET"}`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

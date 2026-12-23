@@ -57,7 +57,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -104,7 +103,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -151,7 +149,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -235,7 +232,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -282,7 +278,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -329,7 +324,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -376,7 +370,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -423,7 +416,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -470,7 +462,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -517,7 +508,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -564,7 +554,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -611,7 +600,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -658,7 +646,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -705,7 +692,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -752,7 +738,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -799,7 +784,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -846,7 +830,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -893,7 +876,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -940,7 +922,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -987,7 +968,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -1034,7 +1014,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -1081,7 +1060,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes-22",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",

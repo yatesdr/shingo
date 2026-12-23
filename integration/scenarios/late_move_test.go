@@ -19,6 +19,8 @@ import (
 // took it away and set another bin of the same part down, no robot comes for
 // the other one: the RELEASE, a move, is refused, and the hold, a complex order,
 // goes for its own bin where that now stands.
+// cost: 4 leaves, each its own Core, Edge and databases: the Edge names the bin at the press and Core judges
+// it after a move by hand in between.
 func TestScenario_ALateMoveLiftsTheBinItWasPressedForOrNone(t *testing.T) {
 	t.Parallel()
 	for _, press := range []struct {

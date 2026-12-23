@@ -15,6 +15,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/types"
 	"shingoedge/domain"
+	"shingoedge/release"
 	"shingoedge/store"
 	"shingoedge/store/catalog"
 	storemessaging "shingoedge/store/messaging"
@@ -38,6 +39,10 @@ type Manager struct {
 	// OnStagedMessage is the release layer's wake on Core's OrderStaged
 	// (engine.onStagedMessage); nil until the engine wires it.
 	OnStagedMessage func(orderID int64, stationWait *int)
+	// OnReleaseLost is the release layer's re-send of a release Core did not
+	// take (engine.onReleaseLost), in the intent it went out with; nil until the
+	// engine wires it.
+	OnReleaseLost func(order *orders.Order, in *release.Intent)
 	// OnDeliveredMessage is the follow-on that hangs on Core's order.delivered
 	// for an order whose status is Core's versioned word (the engine's held
 	// pulling leg), on the message that carries its cause rather than on a

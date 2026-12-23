@@ -59,17 +59,16 @@ var materialWaitCauseLiterals = []string{
 	"reserve-holding",
 }
 
-// materialWaitResolverCauseLiterals are the node-group resolver's causes, which
-// name the site that parked the order, not what it is short of. Each is written
+// materialWaitResolverCauseLiterals is the node-group resolver's cause, which
+// names the site that parked the order, not what it is short of. It is written
 // under the code its capacity shape picks (dispatch's queueCodeForCapacity):
 // waiting_for_material when the group holds no bin the order can take, a
 // shortage that takes materialWaitAge; waiting_for_slot when it holds no free
 // position, a throughput wait that keeps stuckOrderAge. The other writers of
-// ngrp-resolve write it under waiting_for_slot only. These two are the only
-// causes the bound reads the code for.
+// ngrp-resolve write it under waiting_for_slot only. It is the only cause the
+// bound reads the code for.
 // PIN: TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound
 var materialWaitResolverCauseLiterals = []string{
-	"intake-resolve",
 	"ngrp-resolve",
 }
 

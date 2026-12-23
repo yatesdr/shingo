@@ -131,9 +131,8 @@ func TestC2bPin_AComplexOrderSentToAGroupParksUnderNGRPResolve(t *testing.T) {
 
 // TestC2bPin_AnInteriorGroupDropWaitsForAFreeChild is the releaser for an
 // interior group drop, with the resolver production has. A swap's interior drop
-// names a group with no free child: intake keeps the group's name and parks it
-// (intake-resolve), each dispatch pass re-resolves every step still naming a
-// group (plan.ReComplexSteps) and parks it under ngrp-resolve holding nothing,
+// names a group with no free child: intake keeps the group's name, and each
+// dispatch pass re-resolves every step still naming a group (plan.ReComplexSteps) and parks it under ngrp-resolve holding nothing,
 // and the pass after a child frees binds the drop and sends the order. The same
 // capacity wait a final group drop has; no create ever carries the group's name.
 //

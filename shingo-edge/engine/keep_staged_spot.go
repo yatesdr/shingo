@@ -45,8 +45,7 @@ func spareCarries(c *processes.NodeClaim) string {
 // its spare: a bin that carries what the spare carries (spareCarries), or a
 // partial of the claim's own part at a produce line, on a carrier the part may
 // ride by the catalog Core sent (partPermitsCarrier). It is what Core's own
-// answer would be if the copy is current: it saves an ask, and a tool change
-// reads it (leavingSpares), but it chooses no bin.
+// answer would be if the copy is current: it saves an ask, and chooses no bin.
 // PIN: TestSpareIsRight, TestProducePartialsPin_KeeperReadsAPartialOnTheSpot
 func spareIsRight(c *processes.NodeClaim, row protocol.NodeBinsRow, catalog []protocol.PayloadBinTypeInfo) bool {
 	if !row.Occupied || row.Bare {
@@ -79,9 +78,9 @@ func isRetrieve(t protocol.OrderType) bool {
 // worksTheCell is orderWorksTheCell for the line a claim governs, excusing an
 // order for one of its other positions: a bin coming to one
 // (comingToAnotherPosition), or taken home off its keep-staged spot
-// (isSpotReturn). The line's REQUEST gate (gateLineRows), its level sweep
-// (sweepNodeLevel) and its card's button (domain.Order.Elsewhere) excuse the
-// same rows.
+// (isSpotReturn). The line's level sweep (sweepNodeLevel) and its card's button
+// (domain.Order.Elsewhere) excuse the same rows, neither of which brings the
+// line the bin its REQUEST looks for (binComing).
 // PIN: TestWorksTheCell_ATakeHomeOffTheSpotDoesNot
 func worksTheCell(o *domain.Order, c *processes.NodeClaim) bool {
 	return orderWorksTheCell(o) && !comingToAnotherPosition(o, c) && !isSpotReturn(o, c)

@@ -377,9 +377,10 @@ func countRowOf(order *orders.Order) *audit.LogAnchor {
 	return &audit.LogAnchor{Station: order.StationUID, Era: order.RemainingUOPLogEra, ID: order.RemainingUOPLogID}
 }
 
-// StatusWriteFailed is a hand whose ask could not be opened for a reason that
-// is not a lost CAS (no vendor order id, a status that may not go to
-// dispatched, a database error). Nothing was taken and the fleet was never
+// StatusWriteFailed is an order not sent because a write before the fleet's
+// ask failed: its plan's or its carts' (planNotWritten), or the ask's own, for
+// a reason that is not a lost CAS (no vendor order id, a status that may not go
+// to dispatched, a database error). Nothing was taken and the fleet was never
 // asked: it is not a fleet refusal, and a caller that took anything before
 // the hand (a dig leg's lane occupancy) releases it — the rule is "release on
 // every failure except a lost CAS" (commitToFleet).
@@ -389,10 +390,22 @@ type StatusWriteFailed struct {
 }
 
 func (e *StatusWriteFailed) Error() string {
-	return fmt.Sprintf("hand: order %d → dispatched could not be written: %v", e.OrderID, e.Err)
+	return fmt.Sprintf("order %d not sent, a write before the fleet's ask failed: %v", e.OrderID, e.Err)
 }
 
 func (e *StatusWriteFailed) Unwrap() error { return e.Err }
+
+// planNotWritten is err, the failed write of the plan or the carts a create is
+// built from, as the refusal it is: the database's (StatusWriteFailed), or the
+// door's own when the plan changed since the pass read it, which every caller
+// yields to (MovedUnderThePass).
+// PIN: TestPlanWrite_AFailureIsNotAFleetRefusal (engine)
+func planNotWritten(orderID int64, err error) error {
+	if errors.Is(err, orders.ErrPlanChangeRefused) {
+		return err
+	}
+	return &StatusWriteFailed{OrderID: orderID, Err: err}
+}
 
 // NotAWait reports a hand refused because the order has ended or the bin it names
 // has gone: the hand returns it as itself, not as a HandRefusal (see the header).

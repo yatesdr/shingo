@@ -93,10 +93,10 @@ func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, s
 // and the one answer reads no bin on, where a live order will set down a bin
 // the entering claim there takes (claimTakes), as the position's own swap
 // mid-flight does. An order counts while dispatched, in transit, staged or
-// delivered, and only when it lifts at no node the changeover changes, so START
-// neither cancels it nor holds it (cancelPreDispatchAtParticipants,
-// cancelHeldLiftsAtChangingNodes). One read of the live orders, only when such
-// a position exists; an unreadable list or plan is no arrival.
+// delivered, and only when it lifts at no node the changeover changes: one that
+// does is Core's act's to judge at START (askNodeSet). One read of the live
+// orders, only when such a position exists; an unreadable list or plan is no
+// arrival.
 // PIN: TestChangeoverRule12_AnUnchangedPositionsOwnSwapMidFlightIsNotLeftBare
 func (e *Engine) liveArrivals(p changeoverPlaces, diffs []ChangeoverNodeDiff, toClaims []processes.NodeClaim) map[string]bool {
 	changed := map[string]bool{}

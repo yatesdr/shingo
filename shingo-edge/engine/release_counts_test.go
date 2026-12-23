@@ -82,9 +82,8 @@ func TestReleaseCosts(t *testing.T) {
 }
 
 // TestReleaseViewReadBudget pins the board's poll at the two release shapes to
-// S0's reads (SHAPE 3.8): a release field on the tile comes from the order rows
-// the build already holds, never a read of its own. S0 measured 20 and 25; S6
-// took the chip off order_history and onto release_held, one read fewer each.
+// a budget of reads: a release field on the tile comes from the order rows the
+// build already holds, not a read of its own.
 func TestReleaseViewReadBudget(t *testing.T) {
 	S := protocol.StatusStaged
 	for _, c := range []struct {
@@ -103,7 +102,7 @@ func TestReleaseViewReadBudget(t *testing.T) {
 		_, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
 		testutil.MustNoErr(t, err, c.name)
 		if n := h.counts().reads; n > c.budget {
-			t.Errorf("/view, %s: %d reads, budget %d (S0's) — a release field is reading for itself", c.name, n, c.budget)
+			t.Errorf("/view, %s: %d reads, budget %d — a release field is reading for itself", c.name, n, c.budget)
 		}
 	}
 }

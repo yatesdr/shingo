@@ -182,7 +182,7 @@ let getRefusal = null;
 let refusals = [];
 let waiting = [];
 function pendingAnswer() {
-    const body = { status: 'pending', pending: true, notice: 'sent — waiting for Core' };
+    const body = { status: 'pending', pending: true, notice: 'Request sent' };
     const res = { ok: true, status: 202, json: async () => body, text: async () => JSON.stringify(body), clone() { return res; } };
     return res;
 }
@@ -306,13 +306,13 @@ function loadModule(name) {
 }
 ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
     'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-keypad.js', 'operator-load-bin.js',
-    'operator-release.js', 'operator-modal.js', 'operator-render.js',
+    'operator-release.js', 'operator-tile.js', 'operator-modal.js', 'operator-render.js',
 ].forEach(loadModule);
 
 // Wired as operator.js wires them.
 let viewLoads = 0;
 const loadView = async () => { viewLoads++; };
-ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: loadView });
+ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: loadView, cardAction: ctx.cellCardAction });
 ctx.setModalLoadView(loadView);
 ctx.setLoadView(loadView);
 ctx.setReleaseRefs({ renderModal: ctx.renderModal, modalOpening: ctx.modalOpening, closeModalFrom: ctx.closeModalFrom,
@@ -724,7 +724,7 @@ async function tap(node) { await node.click(); await flush(); }
         ctx.openModal(1);
         return offered();
     };
-    const SENT = 'SENT, WAITING FOR CORE';
+    const SENT = 'REQUEST SENT';
     const canCancel = { core_wait: { can_cancel: true } };
     for (const role of ['consume', 'produce']) {
         for (const mode of MODES) {
@@ -760,14 +760,14 @@ async function tap(node) { await node.click(); await flush(); }
     }
     // After CANCEL, a pair's taken leg stays until Core ends it.
     eq(show('consume', 'two_robot', [order(716, 'queued', { cancel_sent: true, sibling_order_id: 717 })]),
-        [['CANCEL SENT, WAITING FOR CORE', false]], 'the leg whose cancel is out says that');
-    // The status line under the count, and the grid's pill, say it too, once.
+        [['CANCEL SENT', false]], 'the leg whose cancel is out says that');
+    // The grid's tile says it too, once, and the panel does not say it again.
     show('consume', 'two_robot', [order(701, 'submitted', { sibling_order_id: 702 }), order(702, 'submitted', { sibling_order_id: 701 })], canCancel);
-    eq(/\[REP\] ([^<]*)/.exec(content.innerHTML)[1], 'complex: sent, waiting for Core, complex: sent, waiting for Core',
-        'the status line does not say submitted');
+    eq([content.innerHTML.split('REQUEST SENT').length - 1, /class="modal-status"/.test(content.innerHTML)], [1, false],
+        'the panel says it once, on the button (changed: again for each order above it)');
     ctx.renderGrid();
-    eq(document.getElementById('os-grid').descendants().filter(n => n.classList.contains('os-node-eta-pill')).map(n => n.textContent),
-        ['Sent, waiting for Core'], 'the tile says it once for the pair');
+    eq(document.getElementById('os-grid').descendants().filter(n => n.classList.contains('os-node-say')).map(n => n.textContent),
+        ['Request sent'], 'the tile says it once for the pair');
 
     // CANCEL posts once, and the card closes on its answer.
     held = true;
@@ -936,7 +936,7 @@ async function tap(node) { await node.click(); await flush(); }
     eq(await ctx.postAction('/api/process-nodes/1/record-count', { actual_uop: 3 }, loadView), true, 'a pending answer: true');
     eq(await ctx.postAction('/api/process-nodes/1/record-count', { actual_uop: 3 }, loadView), false, 'the same action again: held');
     eq(posts().length - before, 1, 'the held tap sent nothing');
-    eq(toastsUp().map(toastWords), ['sent — waiting for Core', 'sent — waiting for Core'], 'both say it was sent');
+    eq(toastsUp().map(toastWords), ['Request sent', 'Request sent'], 'both say it was sent');
     eq(await ctx.postAction('/api/process-nodes/2/record-count', { actual_uop: 3 }, loadView), true, 'another node is not held');
 }
 

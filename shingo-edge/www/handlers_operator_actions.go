@@ -63,10 +63,6 @@ func (h *Handlers) apiRequestNodeMaterial(w http.ResponseWriter, r *http.Request
 	}
 	result, err := h.orchestration.RequestNodeMaterial(id, 1)
 	if err != nil {
-		// A press held for Core's read of a kept spot is "sent", not refused.
-		if writeAskPending(w, r, err) {
-			return
-		}
 		writeMaterialRequestError(w, id, "material", err)
 		return
 	}
@@ -135,7 +131,7 @@ func (h *Handlers) apiReleaseNodeStagedOrders(w http.ResponseWriter, r *http.Req
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
 }
 
-// apiRestartKeeper is a held keeper's chip tapped on the board: a person
+// apiRestartKeeper is a held keeper's RESTART tapped on the board: a person
 // restarting that keeper at the position (engine.RestartKeeper). {keeper} is
 // auto_reorder or keep_staged. Nothing is sent to the line.
 func (h *Handlers) apiRestartKeeper(w http.ResponseWriter, r *http.Request) {
@@ -214,10 +210,6 @@ func (h *Handlers) apiRequestProduceSwap(w http.ResponseWriter, r *http.Request)
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	result, err := h.orchestration.RequestProduceSwap(id, body.BinID)
 	if err != nil {
-		// A press held for Core's read of a kept spot is "sent", not refused.
-		if writeAskPending(w, r, err) {
-			return
-		}
 		writeMaterialRequestError(w, id, "produce", err)
 		return
 	}

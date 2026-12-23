@@ -127,20 +127,23 @@ type EngineOrchestration interface {
 	// are PROCESS state (is a cms: block configured, has the poster muted
 	// itself) that no service reading the database can see.
 	CMSFeedHealth() (*service.FeedHealth, error)
-	// ClearForReuseStampAndBookDeparture is the telemetry clear, Edge's door
-	// (the unloader's). Orchestration rather than BinManifest().ClearForReuse
-	// because it spans two aggregates in one transaction: the bin's manifest and
-	// the CMS ledger rows the clear would otherwise destroy the inputs to. The
-	// UI's admin clear goes to the service and books nothing: repairing a record
-	// is not material leaving a storeroom. stamp is the two-stage cart stamp
-	// (domain.BareStamp), resolved in the same transaction; StampNone writes
-	// binTypeID as given. layers is the height the clear declared, nil when none.
-	ClearForReuseStampAndBookDeparture(binID, nodeID int64, binTypeID *int64, stamp domain.BareStamp, layers *int) (int64, error)
-	// ReplaceAndBookDeparture is the LOAD that replaces a tote (expect
-	// replace): the clear, the departure the old tote owes CMS, and the load of
-	// the new count with a fresh FIFO date, in one transaction. Returns the
-	// final epoch and the count written.
-	ReplaceAndBookDeparture(binID, nodeID int64, manifestJSON, payloadCode string, declared *int64) (int64, int, error)
+	// ClearAtWindow is the telemetry clear, Edge's door (the unloader's).
+	// Orchestration rather than BinManifest().ClearForReuse because it spans
+	// three aggregates in one transaction: the bin's manifest, the CMS ledger
+	// rows the clear would otherwise destroy the inputs to, and the order that
+	// takes the emptied bin where the tap says. The UI's admin clear goes to the
+	// service and books nothing: repairing a record is not material leaving a
+	// storeroom. stamp is the two-stage cart stamp (domain.BareStamp), resolved
+	// in the same transaction; StampNone writes binTypeID as given. layers is
+	// the height the clear declared, nil when none. Returns the epoch and the
+	// order's uuid, "" for none.
+	ClearAtWindow(tap engine.WindowTap, binTypeID *int64, stamp domain.BareStamp, layers *int) (int64, string, error)
+	// LoadAtWindow is the LOAD, ClearAtWindow's twin, with the window's hold;
+	// replace is the one that replaces a tote (expect replace): the clear, the
+	// departure the old tote owes CMS, and the load of the new count with a
+	// fresh FIFO date. Returns the final epoch, the count written and the
+	// order's uuid.
+	LoadAtWindow(tap engine.WindowTap, manifestJSON, payloadCode string, declared *int64, replace bool) (int64, int, string, error)
 	// ClearLoaderHome is a dedicated loader home's clear, the Edge's one request
 	// (engine/clear_home.go). Orchestration because it spans the scanner's lock,
 	// the orders it authors and the carrier's zero in one transaction.

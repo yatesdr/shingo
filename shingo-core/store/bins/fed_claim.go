@@ -91,9 +91,9 @@ func IsFedOutside(db *sql.DB, node string) (bool, error) {
 // no such claim is active at the node, or it names no source. kind is the
 // episode kind of originID, the asking order's origin (demand_origins.kind),
 // blank when the order has none or Core holds no such episode; one statement
-// reads all three. Its reader is Core's vacant-pickup fallback
-// (dispatch.Allocator.dependentSource): a vacant dependent pickup of a fed
-// press is fetched from here, for a steady leg alone.
+// reads all three. Its reader is Core's vacant-pickup fallback for a pickup that
+// names no source of its own (dispatch.Allocator.dependentSource): a vacant
+// dependent pickup of a fed press is fetched from here, for a steady leg alone.
 func FedInboundSource(db *sql.DB, stationID, coreNodeName, position, originID string) (src, kind string, err error) {
 	err = db.QueryRow(`SELECT sc.inbound_source,
 		       COALESCE((SELECT d.kind FROM demand_origins d WHERE d.origin_id = NULLIF($4, '')::uuid), '')

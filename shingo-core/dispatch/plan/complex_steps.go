@@ -169,7 +169,8 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 				cart = BinAtNode(p.db, nodeName)
 			}
 			resolved = append(resolved, Step{Action: step.Action, Node: nodeName, Group: group, Empty: step.Empty,
-				PayloadCode: step.PayloadCode, BinID: step.BinID, SpareNode: step.SpareNode,
+				PayloadCode: step.PayloadCode, BinID: step.BinID, SpareNode: step.SpareNode, ElseFrom: step.ElseFrom,
+				IfThere:       step.IfThere,
 				ExclusiveSlot: step.ExclusiveSlot})
 		case protocol.ActionWait:
 			// Wait may include a node (drive-to-and-hold), resolved if present;
@@ -465,6 +466,8 @@ func (p *Planner) reResolveGroupStep(w *walkNodes, steps, newSteps []Step, i int
 		PayloadCode:   step.PayloadCode,
 		BinID:         step.BinID,
 		SpareNode:     step.SpareNode,
+		ElseFrom:      step.ElseFrom,
+		IfThere:       step.IfThere,
 		ExclusiveSlot: step.ExclusiveSlot,
 		WaitKind:      step.WaitKind,
 		Purpose:       step.Purpose,

@@ -17,10 +17,6 @@ type runtimeWriter interface {
 	// reports whether it left, on ex. Used by LeaveSeat.
 	LeaveProcessNodeSeat(ex processes.DBTX, processNodeID int64, l processes.Leave) (left bool, err error)
 
-	// SetProcessNodeActiveBinIDAndEpoch writes active_bin_id and
-	// active_bin_epoch together. Used by BindActiveBin.
-	SetProcessNodeActiveBinIDAndEpoch(processNodeID int64, activeBinID *int64, deltaEpoch int64) error
-
 	// SetProcessNodeRuntimeForLoadIn writes active_claim_id, active_bin_id,
 	// active_bin_epoch and remaining_uop_cached in one statement, on ex (a
 	// transaction when the bind ends a hold); one naming no bin lands only

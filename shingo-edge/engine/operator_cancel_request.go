@@ -14,7 +14,7 @@ import (
 
 // operator_cancel_request.go: an order sent for a line that Core has not taken
 // (domain.Order.AwaitsCore). coreWaitAt is the one reading of it: the line's
-// card says SENT, WAITING FOR CORE by it, a second REQUEST is answered by it
+// card says REQUEST SENT by it, a second REQUEST is answered by it
 // (alreadySent), and the card's CANCEL acts by it (CancelRequest).
 
 // Why the card offers no CANCEL while an order waits for Core to take it.
@@ -72,7 +72,7 @@ func cardCoreWait(claim *processes.NodeClaim, nodeID int64, rows []domain.Order,
 // sent. A notice, not an error (Advisory).
 type alreadySentError struct{ node string }
 
-func (e *alreadySentError) Error() string  { return e.node + ": already sent, waiting for Core" }
+func (e *alreadySentError) Error() string  { return e.node + ": request already sent" }
 func (e *alreadySentError) Advisory() bool { return true }
 
 // alreadySent is alreadySentError when an order working node's line waits for
@@ -99,7 +99,7 @@ func (e *requestTakenError) Error() string {
 }
 func (e *requestTakenError) Advisory() bool { return true }
 
-// CancelRequest is the CANCEL on a card that reads SENT, WAITING FOR CORE: it
+// CancelRequest is the CANCEL on a card that reads REQUEST SENT: it
 // calls off the orders coreWaitAt names and returns how many. Core hears each
 // cancel (AskCancel): an order Core has not taken ends here at the tap, and a
 // pair's taken leg when Core's word ends it. It is a person's cancel, as the

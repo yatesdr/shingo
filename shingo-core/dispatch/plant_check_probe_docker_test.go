@@ -632,7 +632,7 @@ func TestPlantCheck_PairPassStatements(t *testing.T) {
 					if grouped {
 						w.groupLoader(t, cdb)
 					}
-					w.stock(t, cdb, unit[0].Role)
+					w.stock(t, cdb, unit[0].Role, unit[0].Phase)
 					d, _ := newTestDispatcherWithResolver(t, cdb)
 					legs := unit
 					if returnFirst {
@@ -688,7 +688,7 @@ func TestPlantCheck_NPass(t *testing.T) {
 						if grouped {
 							w.groupLoader(t, db)
 						}
-						w.stock(t, db, unit[0].Role)
+						w.stock(t, db, unit[0].Role, unit[0].Phase)
 						d, _ := newTestDispatcherWithResolver(t, db)
 						legs := unit
 						if returnFirst {

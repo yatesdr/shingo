@@ -34,10 +34,8 @@ type fakeDeltaSink struct {
 	flushCount    int
 	boundaryCalls []int64
 
-	// bindCalls / clearActiveCalls record BindActiveBin and
-	// LeaveSeat invocations for tests that assert on slot-pointer
-	// lifecycle.
-	bindCalls        []fakeBindCall
+	// clearActiveCalls records LeaveSeat invocations for tests that assert
+	// on slot-pointer lifecycle.
 	clearActiveCalls []int64
 	setClaimCalls    []fakeSetClaimCall
 	//nolint:unused // asserted by the clear-route epoch tests
@@ -65,7 +63,6 @@ type writeActiveBinIDer interface {
 	SetProcessNodeActiveBinID(processNodeID int64, activeBinID *int64) error
 	ClearProcessNodeActiveBinAndCount(processNodeID int64) error
 	LeaveProcessNodeSeat(ex processes.DBTX, processNodeID int64, l processes.Leave) (bool, error)
-	SetProcessNodeActiveBinIDAndEpoch(processNodeID int64, activeBinID *int64, deltaEpoch int64) error
 	SetProcessNodeRuntimeWithBinAndEpoch(processNodeID int64, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOP int) error
 	SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, read processes.Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOP int) (bool, error)
 	SetProcessNodeActiveClaim(processNodeID int64, activeClaimID *int64) error
@@ -115,27 +112,6 @@ func (s *fakeDeltaSink) MarkAttributionBoundary(nodeID int64) error {
 	s.boundaryCalls = append(s.boundaryCalls, nodeID)
 	s.flushCount++
 	s.mu.Unlock()
-	return nil
-}
-
-// fakeBindCall is one BindActiveBin call the fake recorded. Tests asserting on
-// slot lifecycle can read bindCalls / clearActiveCalls to verify which (nodeID,
-// binID) pairs were bound or cleared.
-type fakeBindCall struct {
-	NodeID int64
-	BinID  int64
-	Epoch  int64
-}
-
-// BindActiveBin records the pointer write, and with a db makes it.
-func (s *fakeDeltaSink) BindActiveBin(nodeID, binID int64, deltaEpoch int64) error {
-	s.mu.Lock()
-	s.bindCalls = append(s.bindCalls, fakeBindCall{nodeID, binID, deltaEpoch})
-	db := s.db
-	s.mu.Unlock()
-	if db != nil {
-		return db.SetProcessNodeActiveBinIDAndEpoch(nodeID, &binID, deltaEpoch)
-	}
 	return nil
 }
 

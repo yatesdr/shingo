@@ -88,7 +88,7 @@ func Unsettled(raw string) bool {
 
 // HandedBack is the sentence the Edge writes on orders.release_held when Core
 // hands back a release it held while it settled, with Core's reason: the
-// board's release chip says it beside the RELEASE offered again.
+// position's panel says it beside the RELEASE offered again.
 func HandedBack(coreDetail string) string {
 	return "Core handed the release back: " + coreDetail + ". Release again, or cancel."
 }

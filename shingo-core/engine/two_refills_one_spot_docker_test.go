@@ -19,14 +19,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// TWO REFILLS FOR ONE KEEP-STAGED SPOT, back to back.
-//
-// A keep-staged cell whose spot is bare when a swap is requested sends two plain
-// retrieves to the spot: one the swap lifts, one to stand after it (Edge's
-// reconcileSpot). The spot is a parentless staging node, so nothing reserves it
-// for a plain order; what keeps the second off the first is the dropoff gate,
-// which counts an order delivering there that holds a claimed bin. The first is
-// dispatched; the second waits waiting_for_slot until the spot is clear again.
+// Two plain retrieves to one kept spot, back to back, as an older Edge sends
+// them (this one asks Core to keep the spot, spare.keep). The spot is a
+// parentless staging node, so nothing reserves it for a plain order; what keeps
+// the second off the first is the dropoff gate, which counts an order delivering
+// there that holds a claimed bin. The first is dispatched; the second waits
+// waiting_for_slot until the spot is clear again.
 func TestTwoRefillsForOneSpot_TheSecondWaitsForTheFirst(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -146,15 +144,15 @@ func TestASwapStagingAtTheSpotAndARefillOfIt_OnlyOneIsSent(t *testing.T) {
 	}
 }
 
-// TestASwapsOwnLegsDoNotHoldEachOther: a swap never waits at the dropoff gate
-// on its own leg or its own partner. Every swap the Edge builds (the coming
-// vectors: normal and changeover, each swap type, the index refill on either
-// robot) goes whole in one pass, whichever leg Core reads first. And a leg that
-// has to ask again while the pair is under way (the fleet refused its create)
-// is not refused for a bin its partner, or it, is bringing, at any step the
-// partner has reached.
-// MUTATION: count the asker in CountInFlightByDeliveryNodeExcluding; every
-// swap's legs are refused by their own bins.
+// TestASwapsOwnLegsDoNotHoldEachOther: a swap never waits at the dropoff gate on its own leg or its
+// own partner. Every swap the Edge builds (the coming vectors: normal and changeover, each swap type,
+// the index refill on either robot) goes whole in one pass, whichever leg Core reads first. And a leg
+// that has to ask again while the pair is under way (the fleet refused its create) is not refused for
+// a bin its partner, or it, is bringing, at any step the partner has reached.
+// MUTATION: count the asker in CountInFlightByDeliveryNodeExcluding; every swap's legs are refused by
+// their own bins.
+// cost: 17 leaves, each its own cloned database: the gate counts orders in SQL, and a stub's count
+// would be the test's own answer.
 func TestASwapsOwnLegsDoNotHoldEachOther(t *testing.T) {
 	t.Parallel()
 	cases, err := comingvectors.Cases()

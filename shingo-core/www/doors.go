@@ -97,22 +97,22 @@ type AskDoor struct {
 }
 
 // AskDoors is every kind Core answers (protocol.AskKinds, in its order), each
-// over its body. Four kinds replay. The home clear refuses a second clear of a
-// live one ("already being cleared", engine/clear_home.go), so a repeat must
-// get its first answer, not that refusal. The loader retrieve authors orders,
-// and an unattributed ask subtracts nothing (episodeOutstanding), so a repeat
-// would order again. The part create writes a part, and the changeover act
-// cancels and redirects orders: a late repeat must not read "nothing was done".
-// Every other kind's repeat is harmless (the reads, the reseat's re-announce, a
-// kept spot decided again) or refused by the assertion fields its request
-// carries (bin_id, epoch, expect).
+// over its body. Six kinds replay: a repeat gets their first answer. The LOAD
+// and the CLEAR order the bin's move, which that answer names. The home clear
+// refuses a second clear of a live one (engine/clear_home.go). The loader
+// retrieve authors orders, and an unattributed ask subtracts nothing
+// (episodeOutstanding), so a repeat would order again. The part create writes a
+// part, and the changeover act cancels and redirects orders. Every other kind's
+// repeat should be harmless (a read, the reseat's re-announce, a kept spot
+// decided again, a push, a mark) or refused by the epoch its request carries
+// (the count).
 // PIN: TestCensus_AskKinds
 func (d *Doors) AskDoors() []AskDoor {
 	return []AskDoor{
-		{protocol.AskBinLoad, d.AskBinLoad, false},
+		{protocol.AskBinLoad, d.AskBinLoad, true},
 		{protocol.AskBinPush, d.AskBinPush, false},
 		{protocol.AskBinCount, d.AskBinCount, false},
-		{protocol.AskBinClear, d.AskBinClear, false},
+		{protocol.AskBinClear, d.AskBinClear, true},
 		{protocol.AskQualityHold, d.AskQualityHold, false},
 		{protocol.AskClearHome, d.AskClearHome, true},
 		{protocol.AskPreflight, d.AskPreflight, false},
@@ -134,9 +134,12 @@ func errText(err error) string { return err.Error() }
 // The ask adapters, one per kind (protocol.AskKinds); station is the asking
 // Edge's, from the ask's envelope.
 
-// AskBinLoad answers protocol.AskBinLoad: the LOAD's body (binLoad).
-func (d *Doors) AskBinLoad(_ string, raw json.RawMessage) asks.Result {
-	return askDoor(raw, errText, d.binLoad)
+// AskBinLoad answers protocol.AskBinLoad: the LOAD's body (binLoad), for the
+// asking station.
+func (d *Doors) AskBinLoad(station string, raw json.RawMessage) asks.Result {
+	return askDoor(raw, errText, func(req protocol.BinLoadRequest) asks.Result {
+		return d.binLoad(station, req)
+	})
 }
 
 // AskBinPush answers protocol.AskBinPush: the bin hold's release. The
@@ -166,9 +169,12 @@ func (d *Doors) AskBinCount(station string, raw json.RawMessage) asks.Result {
 	})
 }
 
-// AskBinClear answers protocol.AskBinClear: the CLEAR's body (binClear).
-func (d *Doors) AskBinClear(_ string, raw json.RawMessage) asks.Result {
-	return askDoor(raw, errText, d.binClear)
+// AskBinClear answers protocol.AskBinClear: the CLEAR's body (binClear), for
+// the asking station.
+func (d *Doors) AskBinClear(station string, raw json.RawMessage) asks.Result {
+	return askDoor(raw, errText, func(req protocol.BinClearRequest) asks.Result {
+		return d.binClear(station, req)
+	})
 }
 
 // AskQualityHold answers protocol.AskQualityHold: the hold marker's body

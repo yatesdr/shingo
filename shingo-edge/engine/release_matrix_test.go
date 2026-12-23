@@ -215,7 +215,7 @@ func deferred(h *relHarness, leg string) bool {
 	return err == nil && in != nil && !in.Sent()
 }
 
-// chipOf is the release chip the board shows for a leg: its release_held
+// chipOf is what the position's panel says of a leg's release: its release_held
 // sentence, cut at its first colon.
 func chipOf(h *relHarness, leg string) string {
 	h.t.Helper()

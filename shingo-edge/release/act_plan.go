@@ -131,7 +131,7 @@ type Decision struct {
 	Index    int // the leg's index in the act
 	Verdict  Verdict
 	Gate     string
-	Sentence string // the hold's or refusal's words, for the chip
+	Sentence string // the hold's or refusal's words, for the panel
 	Trunk    LegPlan
 	Point    StaticPoint
 	Logs     []Log
@@ -393,7 +393,7 @@ func gatesOnThePoint(a Act, f ActFacts, legs []ActLeg, decisions []Decision) *Ac
 			d.Verdict, d.Gate = Hold, G6
 			d.Sentence = curtainHoldSentence(c)
 			// A system-created hold has no press to remember. It is dropped,
-			// and the chip asks for one in the curtain's own words.
+			// and the panel asks for one in the curtain's own words.
 			if in := legs[i].Leg.Intent; a.Reevaluation && in != nil && in.System {
 				d.DropIntent = true
 				d.Sentence = c.Error()

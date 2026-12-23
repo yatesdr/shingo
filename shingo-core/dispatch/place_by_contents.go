@@ -514,7 +514,7 @@ func (d *Dispatcher) placeByContentsAtReserve(order *orders.Order, plan *Complex
 			order.ID, target, from, err)
 		return
 	}
-	plan.Reanchored = true
+	plan.Repointed = true
 	// The order's carts are written with the re-pointed plan: every cart this
 	// reserve holds, by its pickup.
 	claimedAt := make(map[int]int64, len(assigned))

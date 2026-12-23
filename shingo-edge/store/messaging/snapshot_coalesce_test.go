@@ -121,13 +121,15 @@ func TestEnqueueSnapshot_ClearsDeadLetteredPredecessors(t *testing.T) {
 
 // The guard is the whole safety story. Coalescing a sequenced delta or a
 // discrete event is silent permanent data loss, so it must be refused rather
-// than documented.
+// than documented. A REQUEST is refused here too: only its own CANCEL takes it
+// back (TakeBackRequestIn), never a newer REQUEST.
 func TestEnqueueSnapshot_RefusesNonSnapshotSubjects(t *testing.T) {
 	db := snapshotTestDB(t)
 
 	for _, subject := range []string{
 		protocol.SubjectLinesideBucketLevel,
 		protocol.SubjectDemandOrigin,
+		protocol.TypeOrderRequest,
 		protocol.TypeComplexOrderRequest,
 		protocol.TypeOrderCancel,
 	} {

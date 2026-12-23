@@ -199,7 +199,9 @@ const (
 	TermUnknownType TermCode = "unknown_type"
 	// TermAbandoned: the system gave up on an order that waited past its
 	// window: the Edge's idle rule (OrderCancel.Actor = CancelActorEdge), which
-	// sends back robots parked at a line that has counted nothing for its hour.
+	// sends back robots parked at a line that has counted nothing for its hour;
+	// or Core, on a send home the fleet would not take (dispatch's
+	// redriveRedirectOrder).
 	TermAbandoned TermCode = "abandoned"
 	// TermOperatorCancelled: a human cancelled it. Deliberate, not a failure.
 	TermOperatorCancelled TermCode = "operator_cancelled"

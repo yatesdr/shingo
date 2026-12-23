@@ -141,7 +141,6 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 		".BindEmptySlotUnlessDeparted(",
 		".BindEmptySlotUnlessDepartedIn(",
 		"SetProcessNodeActiveBinID(",
-		"SetProcessNodeActiveBinIDAndEpoch(",
 		"ClearProcessNodeActiveBinAndCount(",
 		"LeaveProcessNodeSeat(",
 		"SetProcessNodeRuntime(",
@@ -196,7 +195,7 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 // identity is written from one place, so "who last said what this carrier is"
 // has an answer. The patterns: the store doors the doorway calls, and the SQL
 // column, assigned only in the doorway's statement
-// (processes.writeRuntimeLineside).
+// (processes.SetRuntimeLinesidePayload).
 //
 // Scar: active_claim_id, which the identity replaced as "what stands here",
 // is written by many paths, most of them stamping the requested style, with
@@ -212,14 +211,6 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 		},
 		"lineside_payload_code=": {
 			filepath.Join("store", "processes", "processes.go"): true,
-		},
-		"SwapRuntimeLinesidePayload": {
-			filepath.Join("engine", "lineside_carrier_doorway.go"): true,
-			filepath.Join("store", "processes", "processes.go"):    true,
-		},
-		"RestoreRuntimeLinesidePayload": {
-			filepath.Join("engine", "lineside_carrier_doorway.go"): true,
-			filepath.Join("store", "processes", "processes.go"):    true,
 		},
 	}
 
@@ -239,7 +230,7 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 		if rel == filepath.Join("store", "processes", "processes.go") {
 			if n := strings.Count(string(data), "lineside_payload_code="); n != 1 {
 				bad = append(bad, fmt.Sprintf("%s assigns lineside_payload_code= in %d statements, want 1 "+
-					"(the doorway's writeRuntimeLineside)", rel, n))
+					"(the doorway's SetRuntimeLinesidePayload)", rel, n))
 			}
 		}
 		for pat, patAllowed := range patterns {

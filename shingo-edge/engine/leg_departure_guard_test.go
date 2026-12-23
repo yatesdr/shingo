@@ -10,10 +10,10 @@ import (
 	"shingoedge/store/processes"
 )
 
-// The admission guards, and the one thing they must never do: disagree.
-// CanAcceptOrders and hasActiveSwap read the runtime SLOTS;
-// the request gate (bareLineGate) reads the durable ROWS at the node. All
-// three ask orderWorksTheCell.
+// The admission guards, and the one thing they must not do: disagree.
+// CanAcceptOrders and hasActiveSwap read the runtime slots (orderWorksTheCell);
+// the request gate (guardLineRequest) asks hasActiveSwap, then the order rows at
+// the line (binComing), which pass a departed leg over too.
 
 // seedGuardRuntime creates the node's runtime row and points it at the claim —
 // what a live cell always has, and what UpdateProcessNodeRuntimeOrders needs to

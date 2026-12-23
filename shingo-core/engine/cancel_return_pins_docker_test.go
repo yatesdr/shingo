@@ -43,7 +43,7 @@ func TestRecovery_ADropAnotherOrderHoldsRefusesItAtItsIssue(t *testing.T) {
 	testutil.MustNoErr(t, db.ReserveSlot(slot.ID, holder.ID), "another order holds the slot")
 
 	_, _, err := eng.orderCarriedBinDown(bin.ID, "", onDeckRequest{actor: "system:test", action: "carried_bin_returned",
-		choose: func(*bins.Bin, fleet.RobotStatus, *orders.Order) (*nodes.Node, string, error) {
+		choose: func(*bins.Bin, *orders.Order) (*nodes.Node, string, error) {
 			return slot, "the test's choice", nil
 		}})
 	var refused *CarriedBinNotRecoverable

@@ -206,7 +206,7 @@ const emptiedCarrierSET = `payload_code='', manifest=NULL, uop_remaining=0,
 // (engine/clear_home.go). binTypeID nil leaves bin_type_id; non-nil writes it
 // with the clear, so a carrier's dunnage type matches its empty state.
 func (s *BinManifestService) ClearForReuse(binID int64, binTypeID *int64, by protocol.Declarer) (int64, error) {
-	return s.ClearForReuseResolved(binID, func(*sql.Tx) (*int64, error) { return binTypeID, nil }, by, nil)
+	return s.ClearForReuseResolved(binID, func(*sql.Tx) (*int64, error) { return binTypeID, nil }, by, nil, nil)
 }
 
 // ClearForReuseResolved is ClearForReuse with the type to stamp decided INSIDE
@@ -216,9 +216,10 @@ func (s *BinManifestService) ClearForReuse(binID int64, binTypeID *int64, by pro
 // transaction (bins.ResolveBareStampTx).
 //
 // layers is the height a person declared with the CLEAR, nil when none was:
-// written after the clear and the stamp, in the same transaction
-// (DeclareTotesTx). nil adds no statement.
-func (s *BinManifestService) ClearForReuseResolved(binID int64, resolve func(*sql.Tx) (*int64, error), by protocol.Declarer, layers *int) (int64, error) {
+// written after the clear and the stamp (DeclareTotesTx). then is what the
+// caller commits with the clear, run after its last write; its error undoes
+// the clear. Both are in the transaction, and nil adds no statement.
+func (s *BinManifestService) ClearForReuseResolved(binID int64, resolve func(*sql.Tx) (*int64, error), by protocol.Declarer, layers *int, then func(*sql.Tx) error) (int64, error) {
 	tx, err := beginDeclaring(s.db, binID)
 	if err != nil {
 		return 0, err
@@ -235,6 +236,11 @@ func (s *BinManifestService) ClearForReuseResolved(binID int64, resolve func(*sq
 	}
 	if layers != nil {
 		if err := s.DeclareTotesTx(tx, binID, *layers, "service/bin_manifest.go:ClearForReuse"); err != nil {
+			return 0, err
+		}
+	}
+	if then != nil {
+		if err := then(tx); err != nil {
 			return 0, err
 		}
 	}
@@ -711,7 +717,8 @@ func (s *BinManifestService) confirmTx(tx *sql.Tx, binID int64, producedAt strin
 func (s *BinManifestService) RecordProducedBin(binID int64, manifestJSON, payloadCode string, uop int, producedAt string, full *DeclaredFull, at *LogAnchor) error {
 	// A press finishing a carrier, often after a robot lifted it: the
 	// announcement is lifecycle (recordProduced), so it invites no bind.
-	_, err := s.recordProduced(binID, manifestJSON, payloadCode, uop, producedAt, flagUndeclared, producedInPlace, full, at)
+	_, err := s.recordProduced(production{binID: binID, manifestJSON: manifestJSON, payloadCode: payloadCode, uop: uop,
+		producedAt: producedAt, no: flagUndeclared, held: producedInPlace, full: full, at: at})
 	if err != nil {
 		return err
 	}
@@ -753,30 +760,54 @@ type DeclaredFull struct {
 // stamps and the bin leaves at what was counted.
 const DeclaredFullNoPack = "no_pack"
 
+// production is one set-and-confirm (recordProduced).
+type production struct {
+	binID                     int64
+	manifestJSON, payloadCode string
+	uop                       int
+	producedAt                string
+	// no is what the carrier rule does with a "no" (judgeBinTypeCarriesPayload):
+	// the press door flags, a LOAD refuses. held likewise (heldRule): the press
+	// door records in place, a LOAD refuses a held carrier.
+	no   carrierNo
+	held heldRule
+	// full is the produce ingest's declared-full stamp; a LOAD writes none.
+	// PIN: TestLoadAtLine_NeverStamps
+	full *DeclaredFull
+	at   *LogAnchor // anchors the three counts it declares; a LOAD's is nil
+	// before runs ahead of the set and then after the confirm, in the
+	// transaction; nil runs nothing, and an error undoes all of it.
+	before, then func(*sql.Tx) error
+}
+
 // recordProduced is the set-and-confirm in one transaction, returning the new
 // delta_epoch for the caller that has to hand it back to the Edge. Its
-// announcement is lifecycle; `no` is what the carrier rule does with a
-// "no" (see judgeBinTypeCarriesPayload): the press door flags, the loader's
-// LOAD refuses. `held` likewise: the press door records in place, the LOAD
-// refuses a held carrier (heldRule). full is the produce ingest's
-// declared-full stamp; the LOAD passes nil and writes none. at anchors the
-// three counts it declares; the LOAD passes nil.
-// PIN: TestLoadAtLine_NeverStamps
-func (s *BinManifestService) recordProduced(binID int64, manifestJSON, payloadCode string, uop int, producedAt string, no carrierNo, held heldRule, full *DeclaredFull, at *LogAnchor) (int64, error) {
-	tx, err := beginDeclaring(s.db, binID)
+// announcement is lifecycle.
+func (s *BinManifestService) recordProduced(p production) (int64, error) {
+	tx, err := beginDeclaring(s.db, p.binID)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	epoch, err := s.writeProductionTx(tx, binID, manifestJSON, payloadCode, uop, protocol.DeclaredByLifecycle, no, held, at)
+	if p.before != nil {
+		if err := p.before(tx); err != nil {
+			return 0, err
+		}
+	}
+	epoch, err := s.writeProductionTx(tx, p.binID, p.manifestJSON, p.payloadCode, p.uop, protocol.DeclaredByLifecycle, p.no, p.held, p.at)
 	if err != nil {
 		return 0, err
 	}
-	if err := stampDeclaredFullTx(tx, binID, payloadCode, uop, full, at); err != nil {
+	if err := stampDeclaredFullTx(tx, p.binID, p.payloadCode, p.uop, p.full, p.at); err != nil {
 		return 0, err
 	}
-	if err := s.confirmTx(tx, binID, producedAt, at); err != nil {
+	if err := s.confirmTx(tx, p.binID, p.producedAt, p.at); err != nil {
 		return 0, err
+	}
+	if p.then != nil {
+		if err := p.then(tx); err != nil {
+			return 0, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
@@ -864,7 +895,7 @@ var ErrCountRequired = errors.New("a load here must say how many it holds")
 var ErrNegativeCount = errors.New("a count is 0 or more")
 
 // ErrLoadOfZero refuses a LOAD that declares a count under 1, at both LOAD doors
-// (loadCount, which lineLoad and BinService.LoadPayload ask), before anything
+// (loadCount, which LineLoad and BinService.LoadPayload ask), before anything
 // is written: a carrier with nothing in it is an empty bin, and CLEAR is what
 // records one. The ingest keeps its declared 0 (standardPackUOP). The sentence
 // is spelled as shared/testdata/load-refusals.json spells it.
@@ -888,15 +919,15 @@ var ErrNoStandardPack = errors.New("this part has no standard pack: type the cou
 // loader window, relayed by the Edge, with the parts it named and the count it
 // declared, if any. A person declared it, so an undeclared carrier is refused
 // (*CarrierRefusedError), as is a carrier a live order holds
-// (*HeldCarrierError) and an unknown payload; the count is lineLoad's. The
+// (*HeldCarrierError) and an unknown payload; the count is LineLoad's. The
 // announcement is lifecycle: the Edge seats the LOAD from this call's reply,
 // and a person's echo would bind the carrier to a slot it finds empty. The
-// check, set and confirm commit together (recordProduced). Returns the new
-// epoch and the count written.
+// check, set and confirm commit together, with what then writes after them
+// (recordProduced). Returns the new epoch and the count written.
 // PIN: TestLoadAtLine_RefusesACarrierThePartMayNotRide
 // PIN: TestLoadAtLine_AnnouncesAsLifecycle
-func (s *BinManifestService) LoadAtLine(binID int64, manifestJSON, payloadCode string, declared *int64) (int64, int, error) {
-	uop, atHome, err := s.lineLoad(binID, payloadCode, declared)
+func (s *BinManifestService) LoadAtLine(binID int64, manifestJSON, payloadCode string, declared *int64, then func(*sql.Tx) error) (int64, int, error) {
+	uop, atHome, err := s.LineLoad(binID, payloadCode, declared)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -906,7 +937,8 @@ func (s *BinManifestService) LoadAtLine(binID int64, manifestJSON, payloadCode s
 	if err != nil {
 		return 0, 0, err
 	}
-	epoch, err := s.recordProduced(binID, manifestJSON, payloadCode, uop, "", refuseUndeclared, refuseHeld, nil, nil)
+	epoch, err := s.recordAtLine(production{binID: binID, manifestJSON: manifestJSON, payloadCode: payloadCode, uop: uop,
+		then: then}, atHome)
 	if err != nil {
 		if marker != nil {
 			if rErr := s.db.RestoreBinType(binID, *marker); rErr != nil {
@@ -915,16 +947,28 @@ func (s *BinManifestService) LoadAtLine(binID int64, manifestJSON, payloadCode s
 		}
 		return 0, 0, err
 	}
-	if atHome {
-		if err := s.db.StampHeldSince(binID); err != nil {
-			log.Printf("bin manifest: held-since for bin %d after its load: %v", binID, err)
-		}
-	}
-	s.notifyBinChanged(binID)
 	return epoch, uop, nil
 }
 
-// lineLoad is what a LOAD at a loader window will write, decided before
+// recordAtLine commits a person's LOAD at a loader window (recordProduced: an
+// undeclared carrier and a held one are refused), and then holds the carrier
+// from now where it stands in a partial home of the part (atHome, LineLoad).
+func (s *BinManifestService) recordAtLine(p production, atHome bool) (int64, error) {
+	p.no, p.held = refuseUndeclared, refuseHeld
+	epoch, err := s.recordProduced(p)
+	if err != nil {
+		return 0, err
+	}
+	if atHome {
+		if err := s.db.StampHeldSince(p.binID); err != nil {
+			log.Printf("bin manifest: held-since for bin %d after its load: %v", p.binID, err)
+		}
+	}
+	s.notifyBinChanged(p.binID)
+	return epoch, nil
+}
+
+// LineLoad is what a LOAD at a loader window will write, decided before
 // anything is: the count, and whether the carrier stands in a partial home of
 // the part. The payload must be known. A partial home holds carriers of any
 // count, so the standard pack cannot stand for one there: the person declares
@@ -932,7 +976,7 @@ func (s *BinManifestService) LoadAtLine(binID int64, manifestJSON, payloadCode s
 // (StampHeldSince). Elsewhere an undeclared count is the standard pack. A count
 // that comes to 0, typed or not, is refused (loadCount), on the replace too.
 // Shared by LoadAtLine and ReplaceAtLine.
-func (s *BinManifestService) lineLoad(binID int64, payloadCode string, declared *int64) (int, bool, error) {
+func (s *BinManifestService) LineLoad(binID int64, payloadCode string, declared *int64) (int, bool, error) {
 	p, err := s.db.GetPayloadByCode(payloadCode)
 	if err != nil || p == nil {
 		return 0, false, fmt.Errorf("%w: payload template %q not found", ErrUnknownPayload, payloadCode)
@@ -967,46 +1011,31 @@ func (s *BinManifestService) lineLoad(binID int64, payloadCode string, declared 
 // (set_for_production), confirmed with a fresh FIFO date, under LoadAtLine's
 // rules. One transaction, since a clear committed without its load records a
 // full tote as empty for a robot to carry off; bookDeparture, when not nil,
-// writes the clear's CMS departure first (engine.ReplaceAndBookDeparture). The
+// writes the clear's CMS departure first (engine.ReplaceAndBookDeparture), and
+// then what the caller commits with the replace (recordProduced). The
 // confirm is given the time, since keepFIFODate would read the clear and set
 // as a correction and keep the old date. Returns the set's epoch and the count.
 // PIN: TestBinLoadDoor_Arms
-func (s *BinManifestService) ReplaceAtLine(binID int64, manifestJSON, payloadCode string, declared *int64, bookDeparture func(*sql.Tx) error) (int64, int, error) {
-	uop, atHome, err := s.lineLoad(binID, payloadCode, declared)
+func (s *BinManifestService) ReplaceAtLine(binID int64, manifestJSON, payloadCode string, declared *int64, bookDeparture, then func(*sql.Tx) error) (int64, int, error) {
+	uop, atHome, err := s.LineLoad(binID, payloadCode, declared)
 	if err != nil {
 		return 0, 0, err
 	}
-	tx, err := beginDeclaring(s.db, binID)
+	epoch, err := s.recordAtLine(production{binID: binID, manifestJSON: manifestJSON, payloadCode: payloadCode, uop: uop,
+		producedAt: clock.Now().UTC().Format(time.RFC3339Nano), then: then,
+		before: func(tx *sql.Tx) error {
+			if bookDeparture != nil {
+				if err := bookDeparture(tx); err != nil {
+					return err
+				}
+			}
+			_, err := s.ClearForReuseTx(tx, binID, nil, audit.OpClearForReuse,
+				"service/bin_manifest.go:ReplaceAtLine", protocol.DeclaredByLifecycle)
+			return err
+		}}, atHome)
 	if err != nil {
 		return 0, 0, err
 	}
-	defer tx.Rollback()
-	if bookDeparture != nil {
-		if err := bookDeparture(tx); err != nil {
-			return 0, 0, err
-		}
-	}
-	if _, err := s.ClearForReuseTx(tx, binID, nil, audit.OpClearForReuse,
-		"service/bin_manifest.go:ReplaceAtLine", protocol.DeclaredByLifecycle); err != nil {
-		return 0, 0, err
-	}
-	epoch, err := s.writeProductionTx(tx, binID, manifestJSON, payloadCode, uop,
-		protocol.DeclaredByLifecycle, refuseUndeclared, refuseHeld, nil)
-	if err != nil {
-		return 0, 0, err
-	}
-	if err := s.confirmTx(tx, binID, clock.Now().UTC().Format(time.RFC3339Nano), nil); err != nil {
-		return 0, 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, err
-	}
-	if atHome {
-		if err := s.db.StampHeldSince(binID); err != nil {
-			log.Printf("bin manifest: held-since for bin %d after its replace: %v", binID, err)
-		}
-	}
-	s.notifyBinChanged(binID)
 	return epoch, uop, nil
 }
 
@@ -1099,7 +1128,7 @@ func standardPackUOP(capacity int, declared *int) (int, error) {
 // empty bin, which CLEAR records. A typed count under 1, 0 or a negative, is
 // ErrLoadOfZero; no count for a part whose standard pack is not 1 or more is
 // ErrNoStandardPack. Both LOAD doors ask it before anything is written
-// (lineLoad, BinService.LoadPayload); the produce ingest does not, and keeps
+// (LineLoad, BinService.LoadPayload); the produce ingest does not, and keeps
 // standardPackUOP's 0.
 // PIN: TestLoadCount
 func loadCount(capacity int, declared *int) (int, error) {

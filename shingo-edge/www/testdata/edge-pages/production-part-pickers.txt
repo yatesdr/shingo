@@ -65,11 +65,11 @@ button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]"
     value="PART-C"
 picked "PART-A"
 POST /api/process-nodes/2/request-empty {"payload_code":"PART-A"}
-answer: 202 {"notice":"sent — waiting for Core","pending":true,"status":"pending"}
-shows: toast info: "sent — waiting for Core"
+answer: 202 {"notice":"Request sent","pending":true,"status":"pending"}
+shows: toast info: "Request sent"
 modal closed, re-payload="PART-A"
 again inside the hold (re-opened, left on its first part): (no request)
-shows: toast info: "sent — waiting for Core"
+shows: toast info: "Request sent"
 
 ## request empty 500 from a panic (Recoverer: empty body)
 button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]"
@@ -180,8 +180,8 @@ on open: GET /api/payload-catalog
 picked "PART-A": GET /api/payload/PART-A/manifest
   rows: UoP count="24" PN-A1=24 "left"
 POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"uop_count":24}
-answer: 202 {"notice":"sent — waiting for Core","pending":true,"status":"pending"}
-shows: toast info: "sent — waiting for Core"
+answer: 202 {"notice":"Request sent","pending":true,"status":"pending"}
+shows: toast info: "Request sent"
 modal closed, rb-payload="PART-A"
 
 ## load bin, fetch rejects

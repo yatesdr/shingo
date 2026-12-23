@@ -16,6 +16,7 @@ import (
 
 	"shingocore/asks"
 	"shingocore/domain"
+	"shingocore/engine"
 	"shingocore/fleet"
 	"shingocore/kanban"
 	"shingocore/service"
@@ -35,8 +36,8 @@ func (d *Doors) heldPartials(payload string) asks.Result {
 	return accepted(list)
 }
 
-// binLoad is the LOAD's body.
-func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
+// binLoad is the LOAD's body, for the asking station.
+func (d *Doors) binLoad(station string, req protocol.BinLoadRequest) asks.Result {
 	if req.NodeName == "" {
 		return badRequest("node_name is required")
 	}
@@ -90,17 +91,11 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 	// A missing uop_count is the standard pack, refused in a partial home and
 	// for a part with none; a declared one is written as given, a 0 or a
 	// negative refused; an unknown payload is refused (BinManifestService.LoadAtLine).
-	// A REPLACE is the same LOAD onto a carrier whose old tote left, in one
-	// transaction with its clear and departure (ReplaceAndBookDeparture).
-	var (
-		newEpoch int64
-		written  int
-	)
-	if req.Expect == protocol.LoadExpectReplace {
-		newEpoch, written, err = d.orchestration.ReplaceAndBookDeparture(bin.ID, node.ID, string(manifestJSON), req.PayloadCode, req.UOPCount)
-	} else {
-		newEpoch, written, err = d.engine.BinManifest().LoadAtLine(bin.ID, string(manifestJSON), req.PayloadCode, req.UOPCount)
-	}
+	// A REPLACE is the same LOAD onto a carrier whose old tote left. What
+	// commits with either is engine.LoadAtWindow's.
+	newEpoch, written, sent, err := d.orchestration.LoadAtWindow(
+		engine.WindowTap{Station: station, NodeID: node.ID, Bin: bin, SendTo: req.SendTo},
+		string(manifestJSON), req.PayloadCode, req.UOPCount, req.Expect == protocol.LoadExpectReplace)
 	if err != nil {
 		var carrier *service.CarrierRefusedError
 		var held *service.HeldCarrierError
@@ -126,18 +121,7 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 	}
 	uop := int64(written)
 
-	// THE BIN HOLD: the loader the window belongs to decides whether this
-	// load holds. A hold-enabled loader's loaded cart waits for the operator's
-	// push (or the dwell) before any finder - empty or full - can source it,
-	// so the operator can finish the load before an order takes the cart away.
-	// A loader with the hold off, or a node with no loader, is a no-op.
-	if err := d.engine.BinService().ApplyBinHold(bin.ID, node.ID); err != nil {
-		// A failed read holds nothing: the load is the fact, the hold is the
-		// loader's preference. The log is the trace.
-		log.Printf("telemetry: bin-load bin=%d bin hold apply failed: %v", bin.ID, err)
-	}
-
-	log.Printf("telemetry: bin-load bin=%d at node=%s payload=%s uop=%d epoch=%d expect=%s", bin.ID, req.NodeName, req.PayloadCode, uop, newEpoch, req.Expect)
+	log.Printf("telemetry: bin-load bin=%d at node=%s payload=%s uop=%d epoch=%d expect=%s sent=%s", bin.ID, req.NodeName, req.PayloadCode, uop, newEpoch, req.Expect, sent)
 	d.hub.Broadcast("bin-update", sseJSON(map[string]any{
 		"node_id": node.ID, "action": "loaded", "bin_id": bin.ID,
 	}))
@@ -148,6 +132,7 @@ func (d *Doors) binLoad(req protocol.BinLoadRequest) asks.Result {
 		PayloadCode:  req.PayloadCode,
 		UOPRemaining: int(uop),
 		DeltaEpoch:   newEpoch,
+		SentOrder:    sent,
 	})
 }
 
@@ -303,8 +288,8 @@ type doorRefusal struct {
 	Rows         []protocol.NodeBinsRow    `json:"rows,omitempty"`
 }
 
-// binClear is the CLEAR's body.
-func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
+// binClear is the CLEAR's body, for the asking station.
+func (d *Doors) binClear(station string, req protocol.BinClearRequest) asks.Result {
 	if req.NodeName == "" {
 		return badRequest("node_name is required")
 	}
@@ -369,10 +354,11 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 
 	// The engine's clear, not the service's, so CMS hears it: at a CMS
 	// boundary the bin's contents are booked as a departure in the clear's
-	// transaction (EngineOrchestration.ClearForReuseStampAndBookDeparture). If
-	// the departure rows cannot be written the clear is refused with them and
-	// the unloader presses again, rather than destroying an unrecorded count.
-	newEpoch, err := d.orchestration.ClearForReuseStampAndBookDeparture(bin.ID, node.ID, binTypeID, stamp, req.Layers)
+	// transaction, with the move to send_to (engine.ClearAtWindow). If the
+	// departure rows cannot be written the clear is refused with them and the
+	// unloader presses again, rather than destroying an unrecorded count.
+	newEpoch, sent, err := d.orchestration.ClearAtWindow(
+		engine.WindowTap{Station: station, NodeID: node.ID, Bin: bin, SendTo: req.SendTo}, binTypeID, stamp, req.Layers)
 	if err != nil {
 		return d.refuseAt(req.NodeName, http.StatusInternalServerError, err.Error())
 	}
@@ -382,7 +368,7 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 	if err != nil {
 		log.Printf("telemetry: bin-clear bin=%d: read its cart type: %v", bin.ID, err)
 	}
-	log.Printf("telemetry: bin-clear bin=%d at node=%s bin_type=%s epoch=%d", bin.ID, req.NodeName, req.BinTypeCode, newEpoch)
+	log.Printf("telemetry: bin-clear bin=%d at node=%s bin_type=%s epoch=%d sent=%s", bin.ID, req.NodeName, req.BinTypeCode, newEpoch, sent)
 	d.hub.Broadcast("bin-update", sseJSON(map[string]any{
 		"node_id": node.ID, "action": "cleared", "bin_id": bin.ID,
 	}))
@@ -399,6 +385,7 @@ func (d *Doors) binClear(req protocol.BinClearRequest) asks.Result {
 		// The cart's type as an operator knows it — the carrier, never a
 		// marker — for the board's CLEAR line.
 		ClearedBinTypeCode: clearedType,
+		SentOrder:          sent,
 	})
 }
 

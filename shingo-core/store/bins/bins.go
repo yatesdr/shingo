@@ -1958,12 +1958,12 @@ func FindPartialToFinish(db *sql.DB, payloadCode string, places []string, exclud
 // LockForHold locks a bin for the bin hold: locked_by 'hold', the marker the
 // unlock paths trust and a person's lock never carries. The lock IS the hold
 // - BinUnclaimedSQL reads locked=false on both the SQL and Go sides, so the
-// cart is unsourced the moment it lands. It is one conditional write, as it
-// runs after the load commits: a cart an order claimed in that gap stays the
+// cart is unsourced from the moment it is loaded: the LOAD runs it in its own
+// transaction. It is one conditional write: a cart an order claims stays the
 // order's, claimed and not held, and a cart a person locked by hand stays
 // theirs, never converted. A bin it leaves alone is no error.
 // PIN: TestBinHold_TheHoldTakesOnlyAFreeCart
-func LockForHold(db *sql.DB, binID int64) error {
+func LockForHold(db binExecer, binID int64) error {
 	if _, err := db.Exec(`UPDATE bins SET locked=true, locked_by='hold', locked_at=$2, updated_at=$2
 		WHERE id=$1 AND claimed_by IS NULL AND (locked=false OR locked_by='hold')`,
 		binID, clock.Now().UTC()); err != nil {

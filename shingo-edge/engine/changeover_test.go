@@ -910,9 +910,7 @@ func TestStartChangeover_PassesNonBlockingStatuses(t *testing.T) {
 // TestStart_AStagedSwapAsksToConfirm: START at a position whose part changes,
 // with a swap staged there, of either part: Core would send its robot home
 // with its bin, so an unconfirmed START asks the operator to confirm, having
-// written nothing, and the confirmed one starts. It inverts
-// TestStart_AStagedSwapOfTheReplacedPartSaysCancel (START refused, "Cancel it"
-// or "Release the wait").
+// written nothing, and the confirmed one starts.
 func TestStart_AStagedSwapAsksToConfirm(t *testing.T) {
 	t.Parallel()
 	for _, part := range []string{"PART-OLD", "PART-NEW"} {

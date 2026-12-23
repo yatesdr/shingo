@@ -437,6 +437,8 @@ func cutByACrash(t *testing.T, first *store.DB, deliver func(on *store.DB, work 
 // this Core, or by the next, whom the broker offers it again. The message
 // behind it is an ordinary cancel, which a commit must not carry the group past
 // while the first is not handled.
+// cost: 6 leaves, each its own cloned database, each waiting out the pool's lock_timeout: the failed read is
+// the database's own.
 func TestCoreHandler_AMessageOutlastsAFailedDedupRead(t *testing.T) {
 	t.Parallel()
 	const topic, station = "shingo.orders", "edge.1"

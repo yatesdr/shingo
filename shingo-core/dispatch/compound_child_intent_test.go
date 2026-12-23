@@ -23,7 +23,7 @@ func TestCompoundChild_CarriesTheLocalSourceIntent(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	parent := mkQueuedComplexParent(t, db, "uuid-child-intent", bp.Code)
-	d.planBuriedReshuffleAtIntake(parent, bp.Code, "line-1",
+	d.handleComplexBurial(parent,
 		&BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
 	// The legs hang off the lane-clear dig the complex demand is a customer
@@ -59,7 +59,7 @@ func TestCompoundChild_StaysOutOfTheSourceFinder(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	parent := mkQueuedComplexParent(t, db, "uuid-child-finder", bp.Code)
-	d.planBuriedReshuffleAtIntake(parent, bp.Code, "line-1",
+	d.handleComplexBurial(parent,
 		&BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
 	// The legs hang off the lane-clear dig the complex demand is a customer

@@ -32,41 +32,30 @@ type BinReturn struct {
 	UpdatedAt   time.Time
 }
 
-// binReturnRank orders the states for BinReturnSupersedes. Zero is a state
-// this Edge does not know.
-func binReturnRank(state string) int {
-	switch state {
-	case protocol.BinReturnReturning:
-		return 1
-	case protocol.BinReturnHeld:
-		return 2
-	case protocol.BinReturnReturned:
-		return 3
-	}
-	return 0
-}
-
-// BinReturnSupersedes reports whether an incoming notice in state incoming may
-// replace a stored one in state stored. THE ONE SPELLING OF THE PRECEDENCE
-// RULE. Notices can arrive out of order, so:
+// BinReturnSupersedes reports whether the incoming notice may replace the
+// stored one. THE ONE SPELLING OF THE PRECEDENCE RULE. Notices can arrive out
+// of order, so:
 //
-//   - returned and held are final: a late returning never overwrites either;
-//   - held never overwrites returned (the bin is back; a stale hold is not news);
-//   - returned overwrites held (Core should not send it, but if the bin did get
-//     back, that is the fact to show);
-//   - a repeat of the same state replaces the row (a fresher destination or
-//     reason).
+//   - returned is final, and replaces whatever stands: the bin is back;
+//   - between returning and held, the one Core said last stands (UpdatedAt, the
+//     notice's own time): a held bin is taken home when there is room for it,
+//     and a return that ended without placing its bin is held.
 //
 // An unknown incoming state never supersedes anything.
 // PIN: TestBinReturnSupersedes
 // PIN: TestUpsertBinReturn_OutOfOrderArrivalKeepsTheFinalState
-func BinReturnSupersedes(stored, incoming string) bool {
-	in := binReturnRank(incoming)
-	return in > 0 && in >= binReturnRank(stored)
+func BinReturnSupersedes(stored, incoming BinReturn) bool {
+	switch incoming.State {
+	case protocol.BinReturnReturned:
+		return true
+	case protocol.BinReturnReturning, protocol.BinReturnHeld:
+		return stored.State != protocol.BinReturnReturned && !incoming.UpdatedAt.Before(stored.UpdatedAt)
+	}
+	return false
 }
 
 // UpsertBinReturn stores r unless the row already standing for its order's
-// bin (the order's uuid and the bin's label) outranks it
+// bin (the order's uuid and the bin's label) stays
 // (BinReturnSupersedes): another bin's notice of the same order is its own
 // row. Reports whether r was written.
 // PIN: TestUpsertBinReturn_EachBinOfAnOrderKeepsItsOwnState
@@ -74,7 +63,7 @@ func (db *DB) UpsertBinReturn(r BinReturn) (bool, error) {
 	if r.OrderUUID == "" {
 		return false, errors.New("bin return: empty order uuid")
 	}
-	if binReturnRank(r.State) == 0 {
+	if !BinReturnSupersedes(BinReturn{}, r) {
 		return false, fmt.Errorf("bin return: unknown state %q", r.State)
 	}
 	if r.UpdatedAt.IsZero() {
@@ -82,13 +71,17 @@ func (db *DB) UpsertBinReturn(r BinReturn) (bool, error) {
 	}
 	wrote := false
 	err := db.InTx(func(tx *sql.Tx) error {
-		var stored string
-		err := tx.QueryRow(`SELECT state FROM bin_returns WHERE order_uuid = ? AND bin_label = ?`,
-			r.OrderUUID, r.BinLabel).Scan(&stored)
+		var (
+			stored BinReturn
+			at     string
+		)
+		err := tx.QueryRow(`SELECT state, updated_at FROM bin_returns WHERE order_uuid = ? AND bin_label = ?`,
+			r.OrderUUID, r.BinLabel).Scan(&stored.State, &at)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err == nil && !BinReturnSupersedes(stored, r.State) {
+		stored.UpdatedAt = binReturnTime(at)
+		if err == nil && !BinReturnSupersedes(stored, r) {
 			return nil
 		}
 		_, err = tx.Exec(`INSERT INTO bin_returns
@@ -107,6 +100,12 @@ func (db *DB) UpsertBinReturn(r BinReturn) (bool, error) {
 		return false, fmt.Errorf("write bin return for order %s: %w", r.OrderUUID, err)
 	}
 	return wrote, nil
+}
+
+// binReturnTime reads a stored updated_at; one that does not parse is zero.
+func binReturnTime(at string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, at)
+	return t
 }
 
 // BinReturnsForOrders returns the stored notices of each of uuids that has
@@ -136,9 +135,7 @@ func (db *DB) BinReturnsForOrders(uuids []string) (map[string][]BinReturn, error
 			&r.Destination, &r.Reason, &at); err != nil {
 			return nil, fmt.Errorf("scan bin return: %w", err)
 		}
-		if t, perr := time.Parse(time.RFC3339Nano, at); perr == nil {
-			r.UpdatedAt = t
-		}
+		r.UpdatedAt = binReturnTime(at)
 		out[r.OrderUUID] = append(out[r.OrderUUID], r)
 	}
 	return out, rows.Err()

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 	ordermgr "shingoedge/orders"
 	"shingoedge/store/orders"
 )
@@ -92,9 +93,10 @@ func (e *Engine) applyOrderProjection(p protocol.OrderProjection, reconcile bool
 // It may fail: a manual move to storage, or another station's node, gets nil,
 // and the row still lands. An order Core made for a keep-staged spot is the
 // line's that keeps it, whether it brings a bin there or takes one home: the
-// line's CANCEL and its chip hang on the row naming it.
+// line's CANCEL and its chip hang on the row naming it. A move that takes a bin
+// out of a loader's window is the window's (windowSentFrom).
 // PIN: TestEcho_KeepsTheEdgesOwnProcessNode, TestProjection_UnresolvableDeliveryNodeStillLandsTheRow
-// PIN: TestProjection_AKeptSpotsOrderIsItsLines
+// PIN: TestProjection_AKeptSpotsOrderIsItsLines, TestProjection_AMoveOutOfALoaderWindowIsTheWindows
 func (e *Engine) resolveProjectionNode(p protocol.OrderProjection) *int64 {
 	if id := e.spotLine(p.DeliveryNode); id != nil {
 		return id
@@ -111,7 +113,30 @@ func (e *Engine) resolveProjectionNode(p protocol.OrderProjection) *int64 {
 			return &node.ID
 		}
 	}
-	return e.spotLine(p.SourceNode)
+	if id := e.spotLine(p.SourceNode); id != nil {
+		return id
+	}
+	return e.windowSentFrom(p)
+}
+
+// windowSentFrom is the process node of the loader window a Core-made move
+// takes its bin out of, nil for any other order. The window's tile shows the
+// move, and its landing asks for the window's next bin (applyManualSwap). A
+// window with no outbound, as a loader's home, sends nothing out: a home
+// clear's empty leg names no node.
+func (e *Engine) windowSentFrom(p protocol.OrderProjection) *int64 {
+	if p.OrderType != protocol.OrderTypeMove || p.SourceNode == "" {
+		return nil
+	}
+	claim := e.synthLoaderClaim(p.SourceNode)
+	if claim == nil {
+		return nil
+	}
+	node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(p.SourceNode, p.OrderUUID)
+	if err != nil || node == nil || e.sendsTo(node, claim, domain.RoleProduce) == "" {
+		return nil
+	}
+	return &node.ID
 }
 
 // spotLine is the process node of the line that keeps spot, or kept it last

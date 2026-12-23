@@ -16,7 +16,7 @@ import (
 func plannedPress(from, to []processes.NodeClaim, binTypes map[string]string,
 	state func(string) NodeState) map[string]ChangeoverSituation {
 	diffs := PlanPressPositions(DiffStyleClaims(from, to), ksCatalog(binTypes), state)
-	diffs = ApplyAlreadyDone(diffs, state)
+	diffs = applyAlreadyDone(diffs, state)
 	out := map[string]ChangeoverSituation{}
 	for _, d := range diffs {
 		out[d.CoreNodeName] = d.Situation

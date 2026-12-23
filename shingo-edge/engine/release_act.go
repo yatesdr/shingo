@@ -30,7 +30,7 @@ import (
 //  3. the intents, for every leg the act covers, before any envelope;
 //  4. each leg that goes, lifters first: its paperwork, the flush, the
 //     envelope with its echo, and the intent's sent_at in the outbox's
-//     transaction; each leg that holds: the sentence for the chip.
+//     transaction; each leg that holds: the sentence for the panel.
 //
 // A failure is I/O only, after every gate: the unsent intents remain and the
 // worker retries them.
@@ -148,7 +148,7 @@ func (e *Engine) writeIntent(act *releaseAct, d release.Decision, ll *legLoad) {
 		in.SentAt, in.Env, in.Unsettled, in.Resent = old.SentAt, old.Env, old.Unsettled, old.Resent
 		in.TaskID, in.TaskWas = old.TaskID, old.TaskWas
 	}
-	if t := ll.nodeTask; in.TaskID == 0 && t != nil && t.State != domain.NodeTaskReleased {
+	if t := ll.marks(); in.TaskID == 0 && t != nil && t.State != domain.NodeTaskReleased {
 		in.TaskID, in.TaskWas = t.ID, string(t.State)
 	}
 	raw, err := in.Encode()
@@ -303,8 +303,7 @@ func (e *Engine) heldIntentLegs(nodeID int64) []heldIntent {
 			continue
 		}
 		in, err := release.DecodeIntent(o.ReleaseIntent)
-		// A sent intent is not held: its release went out, and only Core
-		// staging it again at the same wait (OnStaged's one re-send) makes it
+		// A sent intent is not held: its release went out. holdAgain makes it
 		// held again.
 		if err != nil || in == nil || in.Sent() {
 			continue
@@ -574,22 +573,42 @@ func (e *Engine) onStagedMessage(orderID int64, stationWait *int) {
 	case release.StageAdvance:
 		// A creation's standing intent (S7): the leg reached the next wait put
 		// in front of a curtained node, and the intent now waits there.
-		in.StationWait, in.SentAt, in.Resent = *stationWait, "", false
-		if raw, err := in.Encode(); err == nil {
-			if err := e.db.SetOrderReleaseIntent(orderID, raw); err != nil {
-				e.logRelease("order=%d: advance release intent: %v", orderID, err)
-			}
-		}
+		in.StationWait, in.Resent = *stationWait, false
+		e.holdAgain(orderID, in)
 	case release.StageResend:
-		in.SentAt, in.Resent = "", true
-		if raw, err := in.Encode(); err == nil {
-			if err := e.db.SetOrderReleaseIntent(orderID, raw); err != nil {
-				e.logRelease("order=%d: re-send release intent: %v", orderID, err)
-			}
-		}
+		in.Resent = true
+		e.holdAgain(orderID, in)
 		e.logRelease("order=%d staged again at station wait %d after its release went out — re-sending once", orderID, in.StationWait)
 	}
 	e.wakeOrderNodes(o, "staged")
+}
+
+// onReleaseLost is a release Core did not take (orders.Manager.
+// resendLostRelease). It is planned again with the rest of its node, so the
+// robot goes only if the line's gates still let it.
+// PIN: TestVersionedRelease_ALostReleaseWaitsForItsGates
+func (e *Engine) onReleaseLost(o *storeorders.Order, in *release.Intent) {
+	e.holdAgain(o.ID, in)
+	e.wakeOrderNodes(o, "release lost")
+}
+
+// holdAgain makes a sent release a held one, which its node's next plan sends
+// again. A count a person typed went on the seat with the first send, and the
+// line has drawn from it since, so the copy takes the seat's; a typed 0, a bin
+// with nothing left, stands.
+// PIN: TestVersionedRelease_ACopyDeclaresWhatTheBinHoldsNow
+func (e *Engine) holdAgain(orderID int64, in *release.Intent) {
+	in.SentAt = ""
+	if n := in.Choices.PartialCount; n != nil && *n > 0 {
+		in.Choices.PartialCount = nil
+	}
+	raw, err := in.Encode()
+	if err == nil {
+		err = e.db.SetOrderReleaseIntent(orderID, raw)
+	}
+	if err != nil {
+		e.logRelease("order=%d: hold the release again: %v", orderID, err)
+	}
 }
 
 // wakeOrderNodes wakes the order's node and its sibling's.

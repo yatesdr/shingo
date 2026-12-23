@@ -42,3 +42,5 @@ module.exports = function lendCount(ctx) {
         { filename: 'operator-board-model.js#ratioFor' });
     return ctx;
 };
+module.exports.script = script;
+module.exports.fnSource = fnSource;

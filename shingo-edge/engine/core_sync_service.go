@@ -3,26 +3,29 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingoedge/domain"
+	"shingoedge/orders"
 )
 
 type CoreSyncService struct {
 	engine *Engine
 
-	// mu guards the last order ask and what its answers said, read to end an
-	// order Core does not hold (EndOrdersCoreDoesNotHold). In memory: after a
-	// restart the count starts again.
+	// mu guards the last order ask that counts and what its answers said, read
+	// to end an order Core does not hold (EndOrdersCoreDoesNotHold). In memory:
+	// after a restart the count starts again.
 	mu      sync.Mutex
 	ask     orderAsk
 	missing map[string]time.Time // order uuid to when the ask Core first denied it on was sent
 }
 
-// orderAsk is the last order ask sent: its envelope id, when, and the orders it
-// named whose own request the broker had already taken.
+// orderAsk is the last order ask sent that counts (askOrders): its envelope id,
+// when, and the orders it named whose own request the broker had already taken.
 type orderAsk struct {
 	id   string
 	at   time.Time
@@ -30,8 +33,8 @@ type orderAsk struct {
 }
 
 // orderAskEvery is how often the minute pass asks Core about the live orders
-// (askAboutLiveOrders). An order Core does not hold is ended on the second
-// answer.
+// (askAboutLiveOrders), but for a release that may be lost, asked about at the
+// next pass. An order Core does not hold is ended on the second answer.
 const orderAskEvery = 5 * time.Minute
 
 func newCoreSyncService(e *Engine) *CoreSyncService {
@@ -65,18 +68,25 @@ func (s *CoreSyncService) StartupReconcile() error {
 // install, a wiped database, every projection dropped) is the one most likely
 // to be missing one, and Core can only answer an Edge that asks.
 // PIN: TestCoreSyncService_RequestOrderStatusSync_NoActiveOrders
-func (s *CoreSyncService) RequestOrderStatusSync() error {
+func (s *CoreSyncService) RequestOrderStatusSync() error { return s.askOrders(true) }
+
+// askOrders sends the order ask. One that counts paces the next
+// (orderAskEvery), and its answer goes to ending an order Core does not hold.
+// One that does not is on no record: its answer ends nothing, so an ask ahead
+// of its time brings no order's end forward and puts none off.
+// PIN: TestLostRelease_AnEarlyAskEndsNoOrder
+func (s *CoreSyncService) askOrders(counts bool) error {
 	e := s.engine
 	send := loaded(&e.sendFn)
 	if send == nil {
 		return fmt.Errorf("send function not configured (messaging not connected)")
 	}
-	orders, err := e.db.ListActiveOrders()
+	active, err := e.db.ListActiveOrders()
 	if err != nil {
 		return err
 	}
-	uuids := make([]string, 0, len(orders))
-	for _, order := range orders {
+	uuids := make([]string, 0, len(active))
+	for _, order := range active {
 		uuids = append(uuids, order.UUID)
 	}
 	// Read after the orders: an order is written with its request, so one
@@ -94,9 +104,11 @@ func (s *CoreSyncService) RequestOrderStatusSync() error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	s.ask = orderAsk{id: env.ID, at: clock.Now(), sent: sent}
-	s.mu.Unlock()
+	if counts {
+		s.mu.Lock()
+		s.ask = orderAsk{id: env.ID, at: clock.Now(), sent: sent}
+		s.mu.Unlock()
+	}
 	return send(env)
 }
 
@@ -128,21 +140,20 @@ func (s *CoreSyncService) requestsSent(uuids []string) (map[string]bool, error) 
 }
 
 // askAboutLiveOrders is the minute pass's repeat of the order ask: while this
-// Edge has a live order and Core has answered lately, once every orderAskEvery.
-// With Core or the broker away it sends nothing, so the send's own retries
-// never hold up the pass.
-// PIN: TestOrderNotHeld_ThePassAsksOnlyWithALiveOrderAndCoreHeard
+// Edge has a live order and Core has answered lately, once every orderAskEvery,
+// and between those at each pass that finds a release that may be lost
+// (orders.UnansweredRelease): its robot stands at the line until the answer
+// sends the release again. With Core or the broker away it sends nothing, so
+// the send's own retries never hold up the pass.
+// PIN: TestOrderNotHeld_ThePassAsksOnlyWithALiveOrderAndCoreHeard, TestLostRelease_ThePassAsksAtOnce
 func (s *CoreSyncService) askAboutLiveOrders() {
 	e := s.engine
-	if ack, _ := e.LastCoreAck(); ack.IsZero() || e.feeds.clock().Sub(ack) > ActableAckWithin {
+	if !e.coreHeardLately() {
 		return
 	}
 	s.mu.Lock()
 	due := s.ask.at.IsZero() || clock.Now().Sub(s.ask.at) >= orderAskEvery
 	s.mu.Unlock()
-	if !due {
-		return
-	}
 	live, err := e.db.ListActiveOrdersStrict()
 	if err != nil {
 		e.logFn("reconcile: read the live orders: %v", err)
@@ -151,7 +162,10 @@ func (s *CoreSyncService) askAboutLiveOrders() {
 	if len(live) == 0 {
 		return
 	}
-	if err := s.RequestOrderStatusSync(); err != nil {
+	if !due && !slices.ContainsFunc(live, func(o domain.Order) bool { return orders.UnansweredRelease(&o) != nil }) {
+		return
+	}
+	if err := s.askOrders(due); err != nil {
 		e.logFn("reconcile: ask Core about the live orders: %v", err)
 	}
 }

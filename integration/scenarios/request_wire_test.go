@@ -131,6 +131,8 @@ func (a aheadClock) Now() time.Time { return a.Clock.Now().Add(a.ahead) }
 // that took. It gets its robots. At a line with no bin on it, one read inside
 // ten minutes goes straight in; one read later still waits for the operator's
 // RELEASE, since somebody may have fed the line by hand meanwhile.
+// cost: 4 leaves one after another, each its own Core, Edge and databases: the Edge stamps the REQUEST, Core
+// reads its age, and the robots are sent on both.
 //
 // serial: it sets the process clock (clock.SetDefault), which both sides' messages are stamped and read by
 func TestScenario_ARequestCoreReadsLateStillRuns(t *testing.T) {
@@ -159,6 +161,8 @@ func TestScenario_ARequestCoreReadsLateStillRuns(t *testing.T) {
 // TestScenario_AnOlderEdgesLateRequestIsNotRun: an Edge before REQUEST kept no
 // deadline stamps one of ten minutes on it, and Core still honours it: read in
 // time it runs, read later Core drops it and holds no order.
+// cost: 4 leaves one after another, each its own Core, Edge and databases: the deadline is on the message, and
+// that no order is made shows only behind Core's real reader.
 //
 // serial: it sets the process clock (clock.SetDefault), which Core reads the deadline by
 func TestScenario_AnOlderEdgesLateRequestIsNotRun(t *testing.T) {
@@ -293,6 +297,8 @@ const outlasted = outbox.MaxRetries * (outbox.MaxRetries + 2)
 // for a number of the drainer's passes, then takes them. A REQUEST pressed as
 // the outage began gets its robots once the broker is back, whether the outage
 // was shorter than the outbox's tries or longer.
+// cost: 4 leaves, each its own Core, Edge and databases: the tries are the Edge's outbox's and the robots are
+// Core's, with the refusing broker between.
 func TestScenario_ARequestOutlastsABrokerOutage(t *testing.T) {
 	t.Parallel()
 	for _, refused := range []int{outbox.MaxRetries - 1, outlasted} {
@@ -320,7 +326,7 @@ func (c *ksrCell) noRobotIsLeft(made []domain.Order) {
 	left, err := c.edge.DB.ListPendingOutbox(edgemessaging.DrainBatchSize)
 	mustNil(c.t, err, "the Edge's outbox")
 	if len(left) != 0 {
-		c.t.Fatalf("fixture: %d messages are still on the Edge's outbox, want the REQUEST and what ended it both sent", len(left))
+		c.t.Fatalf("fixture: %d messages are still on the Edge's outbox, want what ended the REQUEST sent", len(left))
 	}
 	for i := 0; i < 5; i++ {
 		c.tick()
@@ -338,32 +344,52 @@ func (c *ksrCell) noRobotIsLeft(made []domain.Order) {
 	}
 }
 
-// TestScenario_ACancelBehindItsRequestEndsIt: REQUEST, then CANCEL, both on the
-// Edge's outbox, the broker refusing the REQUEST. Until its last try the
-// refused REQUEST holds its CANCEL back, so Core reads them as pressed. Refused
-// that often, it is stepped past: Core reads the CANCEL first, then makes the
-// order, and the Edge, told of an order it has ended, sends its CANCEL again.
-// Either way no robot is left on the REQUEST's orders.
+// TestScenario_ACancelBehindItsRequestEndsIt: REQUEST, then CANCEL, wherever
+// the outbox has got to with the REQUEST. One the broker has not taken is taken
+// back, and Core, sent the CANCEL alone, makes no order. One the broker takes as
+// CANCEL is pressed reaches Core first and the CANCEL ends it. Either way no
+// robot is left on the REQUEST's orders.
+// cost: 8 leaves, each its own Core, Edge and databases: which message reaches Core first is settled between
+// the Edge's outbox and Core's reader, and neither side alone has both.
 func TestScenario_ACancelBehindItsRequestEndsIt(t *testing.T) {
 	t.Parallel()
-	for _, order := range []struct {
+	for _, when := range []struct {
 		name   string
-		refuse func(pass int, msgType string) bool
+		refuse func(pass int, press func()) bool // the broker's answer to a REQUEST; nil presses CANCEL before any pass
+		passes int                               // passes before CANCEL is pressed, for a REQUEST refused in all of them
+		core   bool                              // Core reads the REQUEST
 	}{
-		{"sent in order", func(int, string) bool { return false }},
-		{"the request refused once", func(pass int, msgType string) bool { return pass == 1 && isRequest(msgType) }},
-		{"the request stepped past", func(pass int, msgType string) bool { return pass <= outlasted && isRequest(msgType) }},
+		{name: "not sent yet"},
+		{name: "every try refused", passes: outlasted},
+		{name: "refused as CANCEL is pressed", refuse: func(_ int, press func()) bool { press(); return true }},
+		{name: "taken as CANCEL is pressed", refuse: func(_ int, press func()) bool { press(); return false }, core: true},
 	} {
 		for _, shape := range requestShapes {
-			t.Run(shape.name+" "+order.name, func(t *testing.T) {
+			t.Run(shape.name+" "+when.name, func(t *testing.T) {
 				t.Parallel()
 				c := newRequestCell(t, shape.bare)
 				made := c.requested()
-				for _, o := range made {
-					mustNil(t, c.edge.Engine.OrderManager().CancelOrderByPerson(o.ID, "SYN-OPERATOR"), "CANCEL")
+				press := sync.OnceFunc(func() {
+					for _, o := range made {
+						mustNil(t, c.edge.Engine.OrderManager().CancelOrderByPerson(o.ID, "SYN-OPERATOR"), "CANCEL")
+					}
+				})
+				if when.passes > 0 {
+					c.drain(when.passes, func(int, string) bool { return true })
 				}
-				c.drain(outlasted+4, order.refuse)
+				if when.refuse == nil {
+					press()
+				}
+				c.drain(4, func(pass int, msgType string) bool {
+					return when.refuse != nil && isRequest(msgType) && when.refuse(pass, press)
+				})
 				c.noRobotIsLeft(made)
+				for _, o := range made {
+					_, err := c.core.eng.DB().GetOrderByUUID(o.UUID)
+					if atCore := !errors.Is(err, sql.ErrNoRows); atCore != when.core {
+						t.Errorf("Core holds order %d: %v (%v), want %v", o.ID, atCore, err, when.core)
+					}
+				}
 			})
 		}
 	}
@@ -385,6 +411,8 @@ func (c *ksrCell) aMinute() {
 // Read the other way round, the act finds no order of the old style to end and
 // the REQUEST lands behind it, bringing the old part to a line the changeover
 // waits to clear. Within two minutes the act is asked again and ends it.
+// cost: 6 leaves, each its own Core, Edge and databases: the order the two messages are read in decides, and
+// the act is asked, answered and asked again across the wire.
 func TestScenario_AStartBehindARefusedRequestStillClearsTheLine(t *testing.T) {
 	t.Parallel()
 	for _, refused := range []int{0, 1, outlasted} {
@@ -487,4 +515,48 @@ func TestScenario_ARequestCoreNeverKeptIsEnded(t *testing.T) {
 		return
 	}
 	c.requestRuns(c.requested())
+}
+
+// TestScenario_AReleaseCoreNeverTookIsSentAgain: the operator releases both
+// robots of a swap and Core gets neither RELEASE. The board reads them
+// released, so nobody can press again, and the robots stand. Asked about its
+// orders, Core still holds both at their waits, and the station sends the
+// releases again: the robots go and the line gets its bin, nobody pressing.
+//
+// serial: it sets the process clock (clock.SetDefault), which the asks are paced by
+func TestScenario_AReleaseCoreNeverTookIsSentAgain(t *testing.T) {
+	c := newRequestCell(t, false)
+	_, _, supply, evac := c.swapStaged()
+	legs := []domain.Order{evac, supply}
+	mustNil(t, c.edge.Engine.ReleaseStagedOrders(c.nodeID, edgeengine.ReleaseDisposition{CalledBy: "SYN-OPERATOR"}), "RELEASE")
+	released := func() bool {
+		return !slices.ContainsFunc(legs, func(o domain.Order) bool { _, whole := c.fleetBlocks(o); return !whole })
+	}
+	for _, o := range legs {
+		c.loseRelease(o)
+	}
+	c.settle()
+	for _, o := range legs {
+		if row := c.edgeRow(o.ID); !row.ReleaseSent || released() {
+			t.Fatalf("fixture: order %d reads release_sent %v with the fleet holding %t, want sent and not released", o.ID,
+				row.ReleaseSent, released())
+		}
+	}
+
+	prev := clock.Default()
+	t.Cleanup(func() { clock.SetDefault(prev) })
+	minutes := 0
+	for ; minutes < 12 && !released(); minutes++ {
+		clock.SetDefault(aheadClock{Clock: clock.Real(), ahead: time.Duration(minutes+1) * time.Minute})
+		c.aMinute()
+	}
+	if !released() {
+		t.Fatalf("after %d minutes Core still holds the robots at their waits: evac %s, supply %s", minutes,
+			c.coreOf(evac).Status, c.coreOf(supply).Status)
+	}
+	for _, o := range legs {
+		c.drive(c.coreOf(o), "RUNNING", "FINISHED")
+	}
+	c.settle()
+	c.lineHoldsOneNew("the swap", c.typeA)
 }

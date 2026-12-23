@@ -1309,7 +1309,7 @@ func (db *DB) robotWrite(write func(*sql.Tx) (orders.Told, bool, error)) error {
 // read, and the station's tell, queued when what the station sees of the plan
 // changed, carrying the plan as it sees it (protocol.OrderUpdate.Steps). A
 // refused change (orders.ErrPlanChangeRefused) writes nothing. Its one caller
-// is dispatch.storePlan.
+// is dispatch.storePlanText.
 // PIN: TestChangePlan_TellsTheStationOnceWhenItsStepsChange
 // PIN: TestChangePlan_AnOrdersFirstPlanTellsNothing
 func (db *DB) ChangePlan(c orders.PlanChange) error {

@@ -22,7 +22,7 @@ type memPublisher struct {
 	failNext error
 
 	// rewrite, when set, is what the target ingestor is handed in place of
-	// each payload (Bus.RewriteCoreToEdge). Default nil = the payload as sent.
+	// each payload (Bus.RewriteCoreToEdge, RewriteEdgeToCore). Default nil = the payload as sent.
 	rewrite func(payload []byte) []byte
 }
 

@@ -1,20 +1,15 @@
-// operator-modal-waiting.test.js, a case of TestJSUnits: the label on the
-// disabled two-robot "waiting" button (waitingLabel, operator-modal.js). The
-// waiting arm sits above the inFlight arm in renderModal's chain, and
-// inFlight is the only other place that renders queue_reason /
-// ACKNOWLEDGED / IN QUEUE / ROBOT IN TRANSIT, so the label carries them where
-// the operator cannot act and most needs to know why. The real formatETA
-// (operator-util.js) and waitingLabel run in a vm.
+// operator-modal-waiting.test.js, a case of TestJSUnits: what the panel says of a
+// position's orders. The status line (ordersSaid, operator-modal.js) says each
+// one's robot by its name; a robot the fleet gave up on, and a cancel Core
+// refused, are lines of their own (panelRows); the reason an order waits stands
+// under the button (operator-modal-pair-wait.test.js). The real functions run in
+// a vm (lend-card.js).
 //
-// Scar: a Springfield cell showed a bare "WAITING FOR OTHER ROBOT" for 32
+// Scar: a Springfield line showed a bare "WAITING FOR OTHER ROBOT" for 32
 // minutes while the supply leg faulted three times, and the abandon sweep then
 // cancelled both legs.
 
 'use strict';
-
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 
 let passed = 0, failed = 0;
 function eq(got, want, label) {
@@ -23,112 +18,60 @@ function eq(got, want, label) {
     console.error('FAIL: ' + label + '\n   got:  ' + JSON.stringify(got) + '\n   want: ' + JSON.stringify(want));
 }
 
-// Extract a top-level `function NAME(...) {...}` block by brace matching, so the
-// test exercises the SHIPPING source rather than a copy that can drift.
-// operator-modal.js can't be loaded wholesale — it imports and touches the DOM
-// at module scope — but waitingLabel is pure apart from formatETA.
-function extractFn(src, name) {
-    const start = src.indexOf('function ' + name + '(');
-    if (start < 0) throw new Error('function ' + name + ' not found');
-    const open = src.indexOf('{', start);
-    if (open < 0) throw new Error('no body for ' + name);
-    let depth = 0;
-    for (let j = open; j < src.length; j++) {
-        if (src[j] === '{') depth++;
-        else if (src[j] === '}') {
-            depth--;
-            if (depth === 0) return src.slice(start, j + 1);
-        }
-    }
-    throw new Error('unbalanced braces in ' + name);
-}
+const ctx = require('./lend-card.js')({ console });
+const line = (orders, extra) => Object.assign({ node: { id: 7, name: 'LINE-7' }, orders: orders,
+    active_claim: { role: 'consume' }, bin_state: { occupied: true } }, extra);
+const said = (orders, label, extra) => ctx.ordersSaid(line(orders, extra), label || '');
+const rows = (orders, extra) => JSON.stringify(ctx.panelRows(line(orders, extra)).map(r => [r.bold, r.why, !!r.stop]));
+const in5 = () => new Date(Date.now() + 5 * 60 * 1000).toISOString();
+const NO_BIN = { bin_state: { occupied: false } };
 
-// The page code under test. This file lives in www/testdata, outside the
-// embedded static tree, so no binary carries or serves it
-// (TestStaticTree_HoldsNoTestJS); the code it reads stays in www/static.
-const SRC_DIR = path.join(__dirname, '..', '..', '..', 'static', 'operator-station');
+// ── Each robot by name, and what it does ─────────────────────────────────
+eq(said([{ status: 'staged', robot_id: 'AMR-02' }, { status: 'dispatched', robot_id: 'AMR-07' }]),
+    'AMR-02 waiting, AMR-07 coming', 'two robots, each by its name');
+eq(said([{ status: 'in_transit', robot_id: 'AMR-07', eta: in5() }]), 'AMR-07 on its way, 5 min',
+    'a robot on its way to a position with a bin on it says its time as the robot\'s');
+eq(said([{ status: 'in_transit', robot_id: 'AMR-07', eta: in5() }], '', NO_BIN), 'AMR-07: bin in 5 min',
+    'and to a bare one, as the bin\'s');
+eq(said([{ status: 'in_transit', robot_id: 'AMR-07' }]), 'AMR-07 on its way', 'no time stamped: none invented');
+eq(said([{ status: 'in_transit', eta: 'not-a-date' }]), 'Robot on its way', 'an unreadable time is no time, and no name is Robot');
+eq(said([{ status: 'in_transit', robot_id: 'AMR-07', eta: new Date(Date.now() - 600000).toISOString() }]), 'AMR-07: running late',
+    'a time long past reads late');
+eq(said([{ status: 'faulted', robot_id: 'AMR-07', fault_line: 'Replanning · R3' }]), 'AMR-07 replanning', 'a robot the fleet is replanning is not faulted');
+eq(said([{ status: 'staged', robot_id: 'AMR-07', release_sent: true, release_unsettled: true }]), 'AMR-07: released, waiting on the robot system',
+    'a release Core holds until the robot system says whether it took it');
+eq(said([{ status: 'staged', robot_id: 'AMR-07', release_sent: true, sent_home: true }]), 'AMR-07 going home',
+    'a staged leg Core\'s changeover sends home');
+eq(said([{ status: 'in_transit', robot_id: 'AMR-04', elsewhere: true }]), 'Spot: AMR-04 on its way', 'an order for the kept spot says so');
 
-// operator-util.js reads document.body at module scope and imports serverNow
-// from shared/clock.js (formatETA differences a SERVER instant, not the
-// browser's). Strip the import and inject the function, the way the sourcing
-// harness injects onSSE and api.
-// Strip the `export` keyword in ALL its forms — `export function`, `export
-// async function`, `export const`. A narrower pattern misses `export async`
-// and dies on fetchWithTimeout.
-const utilSrc = fs.readFileSync(path.join(SRC_DIR, 'operator-util.js'), 'utf8')
-    .replace(/^import[^;]+;\s*/gm, '')
-    .replace(/^export\s+/gm, '');
-const modalSrc = fs.readFileSync(path.join(SRC_DIR, 'operator-modal.js'), 'utf8');
+// ── Said once, and not again under the button ────────────────────────────
+eq(said([{ status: 'queued' }, { status: 'queued' }], 'IN QUEUE'), '', 'the button says the wait already');
+eq(said([{ status: 'acknowledged' }, { status: 'dispatched', robot_id: 'AMR-07' }], '1 OF 2 PARKED'), 'In queue, AMR-07 coming',
+    'an order with no robot is in the queue, never on its way');
+eq(said([{ status: 'submitted', awaits_core: true }], 'REQUEST SENT'), '', 'and so a request Core has not answered');
+eq(said([{ status: 'delivered' }]), 'Bin here', 'a bin that landed');
+eq(said([]), 'Order in progress', 'an order this station cannot see');
 
-const ctx = vm.createContext({
-    document: { body: { dataset: { stationId: '1' } }, getElementById: () => null },
-    console: console,
-    // Stands in for the shared clock. With no server inline to sync from, the
-    // real serverNow() falls back to Date.now() too, so this is the same answer
-    // and not a special case for the test.
-    serverNow: () => Date.now(),
-});
-vm.runInContext(utilSrc, ctx);
-// waitingLabel composes blockerPhrase and WAITING_BASE now. Same outputs — every
-// assertion below is byte-identical — so the extraction just follows the split.
-vm.runInContext(modalSrc.match(/const WAITING_BASE = '[^']*';/)[0].replace('const ', 'var '), ctx);
-vm.runInContext(extractFn(modalSrc, 'blockerPhrase'), ctx);
-vm.runInContext(extractFn(modalSrc, 'waitingLabel') + '\nthis.waitingLabel = waitingLabel;', ctx);
-const waitingLabel = ctx.waitingLabel;
+// ── What has a line of its own ───────────────────────────────────────────
+const faulted = [{ status: 'faulted', robot_id: 'AMR-03', fault_line: 'Fault · Obstacle ahead' }];
+eq(said(faulted), '', 'a faulted robot is not said twice');
+eq(rows(faulted), JSON.stringify([['AMR-03 fault', 'Obstacle ahead', true]]), 'it is a red line: who, and why in Core\'s words');
+eq(rows([{ status: 'faulted', robot_id: 'AMR-07', fault_line: 'Replanning · R3' }]), '[]', 'a robot replanning is no line of its own');
+const refused = [{ status: 'dispatched', robot_id: 'AMR-03', cancel_refused: 'It is already at the line.' }];
+eq(rows(refused), JSON.stringify([['Not cancelled', 'It is already at the line.', false]]), 'a cancel Core refused, with its reason');
 
-const BASE = 'WAITING FOR OTHER ROBOT';
-
-// No blocker resolvable — never invent a reason.
-eq(waitingLabel(null), BASE, 'null blocker → bare base');
-eq(waitingLabel(undefined), BASE, 'undefined blocker → bare base');
-
-// queue_reason is Core's whole sentence and always wins over the status word.
-// These two are literal strings a plant's board showed.
-eq(waitingLabel({ status: 'acknowledged', queue_reason: 'Waiting for material: SYN-PART07A.06' }),
-    BASE + ' — Waiting for material: SYN-PART07A.06',
-    'queue_reason wins over status (SPR waiting_for_material)');
-eq(waitingLabel({ status: 'acknowledged', queue_reason: 'Holding this leg until partner order 4023cd47 secures a bin' }),
-    BASE + ' — Holding this leg until partner order 4023cd47 secures a bin',
-    'queue_reason wins over status (SPR waiting_for_partner)');
-
-// The incident case: the supply leg faulted three times and the operator was
-// shown nothing at all.
-eq(waitingLabel({ status: 'faulted' }), BASE + ' — faulted, recovering',
-    'faulted is surfaced, not hidden');
-
-// Pre-fleet family — "acknowledged" must not read as a robot on the move.
-eq(waitingLabel({ status: 'acknowledged' }), BASE + ' — acknowledged, not yet dispatched',
-    'acknowledged is distinguished from in transit');
-eq(waitingLabel({ status: 'queued' }), BASE + ' — queued', 'queued without a reason');
-
-// in_transit: ETA when Core stamped one, plain wording when it did not. Absent
-// and unparseable ETAs must both degrade to the plain phrase, never "undefined".
-eq(waitingLabel({ status: 'in_transit' }), BASE + ' — in transit', 'in_transit, no eta stamped');
-eq(waitingLabel({ status: 'in_transit', eta: '' }), BASE + ' — in transit', 'in_transit, empty eta');
-eq(waitingLabel({ status: 'in_transit', eta: 'not-a-date' }), BASE + ' — in transit', 'in_transit, unparseable eta');
-eq(waitingLabel({ status: 'in_transit', eta: new Date(Date.now() + 5 * 60 * 1000).toISOString() }),
-    BASE + ' — ETA: ~5 min', 'in_transit with a real eta');
-// dispatched reads as in transit: the partner read so when its waybill wrote the
-// status, and still does now that Core tells dispatched before the robot moves.
-eq(waitingLabel({ status: 'dispatched' }), BASE + ' — in transit', 'dispatched reads as in transit');
-
-// Unknown//future statuses degrade to the base rather than rendering junk.
-eq(waitingLabel({ status: 'reshuffling' }), BASE, 'unmapped status → bare base');
-eq(waitingLabel({}), BASE, 'blocker with no status → bare base');
-
-// The changeover task's chip (skipNoteOf): "Auto-skipped" only for a skip. A
-// waiting position's note is the planner's reason for the desktop's Retry and
-// Skip (Engine.noteWaiting), as error's and capacity_blocked's are: no chip.
-vm.runInContext(extractFn(modalSrc, 'skipNoteOf') + '\nthis.skipNoteOf = skipNoteOf;', ctx);
-const skipNoteOf = ctx.skipNoteOf;
+// ── skipNoteOf: "Step skipped" only for a skip ───────────────────────────
+// A waiting position's note is the planner's reason for the desktop's Retry and
+// Skip (Engine.noteWaiting), as error's and capacity_blocked's are: no line.
 const why = 'SYN-POS-01: style SYN-NEXT has no Outbound destination';
 for (const state of ['waiting', 'error', 'capacity_blocked']) {
-    eq(skipNoteOf({ state: state, skip_note: why }), '', state + ' carries a reason, not a skip');
+    eq(ctx.skipNoteOf({ state: state, skip_note: why }), '', state + ' carries a reason, not a skip');
 }
-eq(skipNoteOf({ state: 'switched', skip_note: why }), why, 'a skipped leg keeps its chip');
-eq(skipNoteOf({ state: 'line_cleared', skip_note: why }), why, 'an auto-cleared drop keeps its chip');
-eq(skipNoteOf({ state: 'switched' }), '', 'no note, no chip');
-eq(skipNoteOf(null), '', 'no task, no chip');
+eq(ctx.skipNoteOf({ state: 'switched', skip_note: why }), why, 'a skipped leg keeps its line');
+eq(ctx.skipNoteOf({ state: 'line_cleared', skip_note: why }), why, 'an auto-cleared drop keeps its line');
+eq(ctx.skipNoteOf({ state: 'switched' }), '', 'no note, no line');
+eq(ctx.skipNoteOf(null), '', 'no task, no line');
+eq(rows([], { changeover_task: { state: 'switched', skip_note: why } }), JSON.stringify([['Step skipped', why, false]]), 'and the panel says it');
 
-console.log('operator-modal waitingLabel and skipNoteOf: ' + passed + ' passed, ' + failed + ' failed');
+console.log('operator-modal ordersSaid, panelRows and skipNoteOf: ' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed === 0 ? 0 : 1);

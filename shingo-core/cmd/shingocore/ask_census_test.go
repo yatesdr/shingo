@@ -19,8 +19,8 @@ import (
 // does not regrow a surface one undocumented kind at a time. The server is
 // built as main builds it (buildAskServer over www.Doors.AskDoors) and answers
 // exactly protocol.AskKinds, each over the www.Doors body named beside it; the
-// home clear, the loader retrieve, the part create and the changeover act
-// replay a repeat. Each retired machine route
+// LOAD, the CLEAR, the home clear, the loader retrieve, the part create and the
+// changeover act replay a repeat. Each retired machine route
 // is absent from www/router.go, so no unauthenticated machine write returns.
 // A nil *www.Doors is enough: registration takes method values.
 func TestCensus_AskKinds(t *testing.T) {
@@ -32,10 +32,12 @@ func TestCensus_AskKinds(t *testing.T) {
 		door    asks.Door
 		replay  bool
 	}{
-		{protocol.AskBinLoad, `r.Post("/telemetry/bin-load"`, d.AskBinLoad, false},
+		// Writes the bin and orders its move, as the CLEAR below: a repeat gets
+		// its first answer, which names that order.
+		{protocol.AskBinLoad, `r.Post("/telemetry/bin-load"`, d.AskBinLoad, true},
 		{protocol.AskBinPush, "", d.AskBinPush, false},
 		{protocol.AskBinCount, `r.Post("/telemetry/bin-count"`, d.AskBinCount, false},
-		{protocol.AskBinClear, `r.Post("/telemetry/bin-clear"`, d.AskBinClear, false},
+		{protocol.AskBinClear, `r.Post("/telemetry/bin-clear"`, d.AskBinClear, true},
 		{protocol.AskQualityHold, `r.Post("/telemetry/bin-quality-hold"`, d.AskQualityHold, false},
 		// Authors orders and refuses a second clear of a live one: a repeat
 		// gets its first answer.

@@ -1,7 +1,6 @@
 package orders
 
 import (
-	"fmt"
 	"log"
 	"strings"
 
@@ -26,18 +25,19 @@ import (
 // coreCancelHold is the hold a cancel Core sends, unasked, writes at the
 // order's position: idle when Core gave up on an order that waited too long
 // (its reason opens protocol.CancelReasonAbandonedPrefix), a retry for any
-// other, which Core's word on who cancelled may settle (settleCancelHold).
+// other, which Core's word on who cancelled may settle (settleCancelHold). The
+// words are the board's.
 //
 // AN ABANDONED SWAP ARRIVES AS TWO CANCELS. Core cancels the leg that waited
 // ("abandoned: ...") and then, in the same call stack, its partner, which is
 // a retry by its words. The write's rank (processes.HoldKeeper) keeps the
 // retry from stepping the idle hold down, whichever arrives first.
 // PIN: TestCoreCancel_AnAbandonedSwapEndsOff
-func coreCancelHold(orderID int64, reason string) (domain.KeeperHold, string) {
+func coreCancelHold(reason string) (domain.KeeperHold, string) {
 	if strings.HasPrefix(reason, protocol.CancelReasonAbandonedPrefix) {
-		return domain.HoldIdle, fmt.Sprintf("Core gave up waiting on order %d (%s)", orderID, reason)
+		return domain.HoldIdle, "Core gave up on an order that waited"
 	}
-	return domain.HoldRetry, fmt.Sprintf("Core cancelled order %d (%s)", orderID, reason)
+	return domain.HoldRetry, "Core cancelled an order"
 }
 
 // keeperOf is the keeper the order was for (KeeperOf), auto-reorder when the
@@ -51,13 +51,14 @@ func (m *Manager) keeperOf(order *orders.Order) domain.Keeper {
 
 // holdKeeperAt holds the keeper the order was for at its position (held, at
 // the engine's clock, by and why in the board's words), unless the row holds a
-// higher kind. An order with no position, or one that no longer serves it
+// higher kind. The order's number and detail, what ended it in the sender's
+// words, are the log's. An order with no position, or one that no longer serves it
 // (departed, or sent home by Core's changeover act: release.SentHomeIn),
 // holds nothing. A write that fails is logged and the reply goes on: the
 // order's own status is what the reply is about, and a missed hold costs one
 // re-ask.
 // PIN: TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge
-func (m *Manager) holdKeeperAt(order *orders.Order, held domain.KeeperHold, by, why string) {
+func (m *Manager) holdKeeperAt(order *orders.Order, held domain.KeeperHold, by, why, detail string) {
 	if order.ProcessNodeID == nil || order.Departed || release.SentHomeIn(order.ReleaseFacts) {
 		return
 	}
@@ -68,7 +69,7 @@ func (m *Manager) holdKeeperAt(order *orders.Order, held domain.KeeperHold, by, 
 	case err != nil:
 		log.Printf("orders: %s hold for order %d: %v", k, order.ID, err)
 	case wrote:
-		log.Printf("orders: %s held (%s) at node %d by %s: %s", k, held, *order.ProcessNodeID, by, why)
+		log.Printf("orders: %s held (%s) at node %d by %s: %s: order %d (%s)", k, held, *order.ProcessNodeID, by, why, order.ID, detail)
 	}
 }
 
@@ -78,12 +79,12 @@ func (m *Manager) holdPersonAt(order *orders.Order, who string) {
 	if who == "" {
 		who = "a person"
 	}
-	m.holdKeeperAt(order, domain.HoldPerson, who, fmt.Sprintf("cancelled order %d", order.ID))
+	m.holdKeeperAt(order, domain.HoldPerson, who, "Cancelled an order", "a person's cancel")
 }
 
 // holdFailedAt is a failure of the order: a retry.
 func (m *Manager) holdFailedAt(order *orders.Order, detail string) {
-	m.holdKeeperAt(order, domain.HoldRetry, domain.KeeperByCore, fmt.Sprintf("order %d failed (%s)", order.ID, detail))
+	m.holdKeeperAt(order, domain.HoldRetry, domain.KeeperByCore, "An order failed", detail)
 }
 
 // holdSkippedAt is Core skipping the order: a retry for a keep-staged refill
@@ -93,26 +94,22 @@ func (m *Manager) holdSkippedAt(order *orders.Order, detail string) {
 	if m.keeperOf(order) != domain.KeeperKeepStaged {
 		return
 	}
-	m.holdKeeperAt(order, domain.HoldRetry, domain.KeeperByCore, fmt.Sprintf("order %d was skipped (%s)", order.ID, detail))
+	m.holdKeeperAt(order, domain.HoldRetry, domain.KeeperByCore, "An order was skipped", detail)
 }
 
 // settleCancelHold is Core's word on who cancelled the order (order.cancelled's
 // Code and ByPerson), applied to the retry its end wrote: a person's cancel
 // this station did not ask (an admin's on Core, a raw order.cancel) holds as a
-// person's, why in Core's words for it; a swap partner's cancel, a
-// recovery's own and a changeover's act (protocol.TermNotNeeded: the
-// changeover took the position over) hold nothing. An older Core says
-// neither, and the retry stands. A hold the order did not write is left
-// (processes.SettleCancelHold).
+// person's; a swap partner's cancel, a recovery's own and a changeover's act
+// (protocol.TermNotNeeded: the changeover took the position over) hold nothing.
+// An older Core says neither, and the retry stands. A hold the order did not
+// write is left (processes.SettleCancelHold).
 // PIN: TestCoreWord_TheStationsOwnCancelIsNotCoresToast, TestCoreWord_APartnersCancelLeavesAPersonsHold
 func (m *Manager) settleCancelHold(orderID int64, p *protocol.OrderCancelled) {
 	held, by, why := domain.HoldNone, "", ""
 	switch {
 	case p.ByPerson:
-		held, by, why = domain.HoldPerson, "a person", fmt.Sprintf("cancelled order %d", orderID)
-		if p.Reason != "" {
-			why += " (" + p.Reason + ")"
-		}
+		held, by, why = domain.HoldPerson, "a person", "Cancelled an order"
 	case p.Code == protocol.TermPeerTerminal, p.Code == protocol.TermOperatorCancelled, p.Code == protocol.TermNotNeeded:
 	default:
 		return
@@ -122,7 +119,7 @@ func (m *Manager) settleCancelHold(orderID int64, p *protocol.OrderCancelled) {
 	case err != nil:
 		log.Printf("orders: settle order %d's hold (code %q, by person %v): %v", orderID, p.Code, p.ByPerson, err)
 	case n > 0:
-		log.Printf("orders: order %d's hold settled (code %q, by person %v) at %d row(s)", orderID, p.Code, p.ByPerson, n)
+		log.Printf("orders: order %d's hold settled (code %q, by person %v, %q) at %d row(s)", orderID, p.Code, p.ByPerson, p.Reason, n)
 	}
 }
 

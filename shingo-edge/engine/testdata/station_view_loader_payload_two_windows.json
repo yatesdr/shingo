@@ -57,7 +57,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Loader two",
         "role": "produce",
         "layout": "shared_window",
         "replenishment": "operator",
@@ -104,7 +103,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Loader two",
         "role": "produce",
         "layout": "shared_window",
         "replenishment": "operator",

@@ -30,7 +30,7 @@ type ChangeoverNodeDiff struct {
 	FromClaim    *processes.NodeClaim // nil for "add" situations
 	ToClaim      *processes.NodeClaim // nil for "drop" situations
 	// AlreadyDone marks a node the claims say changes but which already holds
-	// the incoming style's part (ApplyAlreadyDone): planned Unchanged, so it
+	// the incoming style's part (applyAlreadyDone): planned Unchanged, so it
 	// moves nothing, yet still a CHANGING node to the start's gates, so an
 	// order the outgoing style left at it is cancelled or blocks the start
 	// rather than delivering the old part onto a node the new style runs.
@@ -98,7 +98,7 @@ const pressPositionSwapMode = domain.SwapModePressPosition
 // (ridesBinAt) or the bin is wrong for the entering style (binsRight), else
 // the index handles it; one only the leaving style uses is a drop; one only the
 // entering style uses is the per-position swap (incomingSwap), whatever stands
-// there. The rules, with position-by-position planning (splitsPerPosition), are
+// there. The rules, with position-by-position planning (shouldFanOutPressIndex), are
 // docs/changeover-rules.md, rules 1, 2 and 9.
 // PIN: TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions, TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped, TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays
 func PlanPressPositions(diffs []ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo, state func(coreNode string) NodeState) []ChangeoverNodeDiff {
@@ -123,7 +123,7 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, catalog []protocol.PayloadBi
 	}
 	for _, d := range diffs {
 		switch {
-		case splitsPerPosition(d, catalog, state):
+		case shouldFanOutPressIndex(d, catalog, state):
 			for _, pos := range cellPositions(d.FromClaim, d.ToClaim) {
 				decide(pos, d.FromClaim, d.ToClaim)
 			}
@@ -193,23 +193,6 @@ func claimAt(own map[string]*processes.NodeClaim, cell *processes.NodeClaim, pos
 		return c
 	}
 	return claimNaming(cell, pos)
-}
-
-// splitsPerPosition reports whether a diff's cell is planned position by
-// position rather than by the press's own swap (PlanPressPositions).
-func splitsPerPosition(d ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo, state func(coreNode string) NodeState) bool {
-	return shouldFanOutPressIndex(d, catalog, state) || pressHasVacantPosition(d, state)
-}
-
-// pressHasVacantPosition reports whether a press-index Swap's or tooling
-// Evacuate's outgoing positions include one that holds no bin by Core's record
-// (NodeState.Empty). Unsure reads a bin.
-func pressHasVacantPosition(d ChangeoverNodeDiff, state func(coreNode string) NodeState) bool {
-	if state == nil || (d.Situation != SituationSwap && d.Situation != SituationEvacuate) ||
-		!d.FromClaim.IsPressIndex() || !d.ToClaim.IsPressIndex() {
-		return false
-	}
-	return slices.ContainsFunc(standsOn(d.FromClaim), func(pos string) bool { return state(pos).Empty })
 }
 
 // ridesBinAt is the planner's one carrier question at a position whose bin a
@@ -472,7 +455,7 @@ type NodeState struct {
 	Drain     DrainState
 	// Empty is Core's record, as the bins copy holds it, reading no bin there.
 	// False when the copy cannot answer, and so in the zero NodeState. It only
-	// ever stops the plan leaving work out (ApplyAlreadyDone,
+	// ever stops the plan leaving work out (applyAlreadyDone,
 	// ApplySequentialReuseShortcut, rule 12): what a lift at an empty place needs
 	// is Core's to say as it sends the robots.
 	Empty bool
@@ -482,14 +465,14 @@ type NodeState struct {
 	BinType string
 }
 
-// ApplyAlreadyDone plans Unchanged, and marks AlreadyDone, each one-position
+// applyAlreadyDone plans Unchanged, and marks AlreadyDone, each one-position
 // consume node that holds the entering style's known, undrained part
 // (holdsTheIncomingPart), so a changeover planned again after a cancel does not
 // swap a finished node. Every other node is sent its whole swap whatever stands
 // there (docs/changeover-rules.md, "Reading the line"); a nil state changes
 // nothing.
 // PIN: TestApplyAlreadyDone
-func ApplyAlreadyDone(diffs []ChangeoverNodeDiff, state func(coreNodeName string) NodeState) []ChangeoverNodeDiff {
+func applyAlreadyDone(diffs []ChangeoverNodeDiff, state func(coreNodeName string) NodeState) []ChangeoverNodeDiff {
 	if state == nil {
 		return diffs
 	}

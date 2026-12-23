@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
@@ -134,7 +133,7 @@ func TestChangeover_OrphanCancelStampsTask(t *testing.T) {
 	testutil.MustNoErr(t, err, "get task after orphan cancel")
 	// The note says WHO from the order's own reason: never "by operator" for a
 	// cancel the fleet made.
-	if want := fmt.Sprintf("order %d cancelled: %s", orderID, why); updated.SkipNote != want {
+	if want := "order cancelled: " + why; updated.SkipNote != want {
 		t.Errorf("skip note = %q, want %q", updated.SkipNote, want)
 	}
 	if updated.State != domain.NodeTaskAbandoned {

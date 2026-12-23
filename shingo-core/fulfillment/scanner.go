@@ -1048,10 +1048,10 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 	return true
 }
 
-// statusWriteFailed answers a hand whose ask could not be opened
-// (dispatch.StatusWriteFailed: no vendor order id, a status that may not go to
-// dispatched, or a database error): nothing was taken and the fleet was not
-// asked, so it is not a fleet refusal. The order waits under read-failed,
+// statusWriteFailed answers an order not sent because a write before the
+// fleet's ask failed (dispatch.StatusWriteFailed: its plan, its carts or the
+// ask): nothing was taken and the fleet was not asked, so it is not a fleet
+// refusal. The order waits under read-failed,
 // keeping its soft holds, and the next pass asks again.
 func (s *Scanner) statusWriteFailed(order *orders.Order, err error) bool {
 	var swf *dispatch.StatusWriteFailed

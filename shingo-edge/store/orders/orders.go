@@ -586,8 +586,7 @@ func UpdateBinID(db Execer, id int64, binID *int64) error {
 // A no-op when nothing changes, as SetFaultClock is. The handler clears the
 // reason on every non-waiting order.update, and a rewrite bumps updated_at,
 // which reads as the order advancing to the stuck-order and
-// unconfirmed-delivery anomalies (reconciliation.ListAnomalies) and to
-// keep-staged's pause (engine spotPause).
+// unconfirmed-delivery anomalies (reconciliation.ListAnomalies).
 // PIN: TestSetQueueReason_AnUnchangedReasonWritesNothing
 func SetQueueReason(db *sql.DB, uuid, reason, code string) error {
 	_, err := db.Exec(`UPDATE orders SET queue_reason=?, queue_code=?, updated_at=datetime('now')
@@ -1067,6 +1066,27 @@ func ListActiveByProcessNode(db *sql.DB, processNodeID int64) ([]Order, error) {
 	return scanOrders(rows)
 }
 
+// ListActiveNaming returns the non-terminal orders that may have business at a
+// core node, oldest first: the process node's own, those delivering to
+// coreNode, and those with a step there, whatever process node they are for.
+// A row elsewhere whose steps were never stored names nothing and is left out.
+// PIN: TestListActiveNaming_ReadsTheLiveRowsAlone
+func ListActiveNaming(db Querier, processNodeID int64, coreNode string) ([]Order, error) {
+	rows, err := db.Query(listActiveNamingSQL, processNodeID, coreNode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanOrders(rows)
+}
+
+var listActiveNamingSQL = `SELECT ` + selectCols + ` ` + joinClause + `
+	WHERE o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)
+	  AND (o.process_node_id = ?1 OR o.delivery_node = ?2
+	       OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(o.steps_json) THEN o.steps_json END) s
+	                  WHERE json_extract(s.value, '$.node') = ?2))
+	ORDER BY o.created_at`
+
 // NodeKey identifies one operator-board tile for the batched active-order
 // lookup: its process_node row and the Core node name it maps to (which may be
 // empty).
@@ -1283,7 +1303,7 @@ func MarkReleaseIntentUnsettled(db *sql.DB, id int64, sentAt string) (bool, erro
 	return n == 1, err
 }
 
-// SetReleaseHeld writes the sentence the board's chip shows for an order's
+// SetReleaseHeld writes the sentence the position's panel shows for an order's
 // held or rejected release ("" clears it).
 func SetReleaseHeld(db *sql.DB, id int64, sentence string) error {
 	_, err := db.Exec(`UPDATE orders SET release_held=?, updated_at=datetime('now') WHERE id=?`, sentence, id)

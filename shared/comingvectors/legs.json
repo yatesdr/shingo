@@ -293,7 +293,7 @@
       },
       {
         "action": "dropoff",
-        "node": "IN-STG",
+        "node": "SPOT",
         "exclusive_slot": true
       },
       {
@@ -313,7 +313,7 @@
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "SPOT"
       },
       {
         "action": "dropoff",
@@ -330,10 +330,10 @@
     ],
     "places": {
       "IN": false,
-      "IN-STG": false,
       "LINE": true,
       "OUT": true,
-      "OUT-STG": false
+      "OUT-STG": false,
+      "SPOT": false
     }
   },
   {
@@ -347,7 +347,7 @@
       },
       {
         "action": "dropoff",
-        "node": "IN-STG",
+        "node": "SPOT",
         "exclusive_slot": true
       },
       {
@@ -367,7 +367,7 @@
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "SPOT"
       },
       {
         "action": "dropoff",
@@ -384,10 +384,10 @@
     ],
     "places": {
       "IN": false,
-      "IN-STG": false,
       "LINE": true,
       "OUT": true,
-      "OUT-STG": false
+      "OUT-STG": false,
+      "SPOT": false
     }
   },
   {
@@ -470,7 +470,7 @@
       },
       {
         "action": "dropoff",
-        "node": "IN-STG",
+        "node": "SPOT",
         "exclusive_slot": true
       },
       {
@@ -490,7 +490,7 @@
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "SPOT"
       },
       {
         "action": "dropoff",
@@ -507,10 +507,10 @@
     ],
     "places": {
       "IN": false,
-      "IN-STG": false,
       "LINE": true,
       "OUT": true,
-      "OUT-STG": false
+      "OUT-STG": false,
+      "SPOT": false
     }
   },
   {
@@ -525,7 +525,7 @@
       },
       {
         "action": "dropoff",
-        "node": "IN-STG",
+        "node": "SPOT",
         "exclusive_slot": true
       },
       {
@@ -545,7 +545,7 @@
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "SPOT"
       },
       {
         "action": "dropoff",
@@ -562,10 +562,10 @@
     ],
     "places": {
       "IN": false,
-      "IN-STG": false,
       "LINE": true,
       "OUT": true,
-      "OUT-STG": false
+      "OUT-STG": false,
+      "SPOT": false
     }
   },
   {
@@ -657,7 +657,9 @@
       },
       {
         "action": "pickup",
-        "node": "OUT-STG"
+        "node": "OUT-STG",
+        "payload_code": "PART",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -695,7 +697,9 @@
       },
       {
         "action": "pickup",
-        "node": "OUT-STG"
+        "node": "OUT-STG",
+        "payload_code": "PART",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -783,7 +787,7 @@
     }
   },
   {
-    "name": "tool_change/consume/trip, carrying the leaving spare out first",
+    "name": "tool_change/consume/trip, clearing its kept spot first",
     "order_type": "complex",
     "steps": [
       {
@@ -797,7 +801,7 @@
       {
         "action": "pickup",
         "node": "IN-STG",
-        "payload_code": "PART"
+        "if_there": true
       },
       {
         "action": "dropoff",
@@ -1258,18 +1262,18 @@
       },
       {
         "action": "dropoff",
-        "node": "IN-STG",
+        "node": "SPOT",
         "exclusive_slot": true
       },
       {
         "action": "wait",
-        "node": "IN-STG",
+        "node": "SPOT",
         "wait_kind": "station",
         "purpose": "ready"
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "SPOT"
       },
       {
         "action": "dropoff",
@@ -1278,8 +1282,8 @@
     ],
     "places": {
       "IN": false,
-      "IN-STG": false,
-      "LINE": true
+      "LINE": true,
+      "SPOT": false
     }
   },
   {
@@ -1293,18 +1297,18 @@
       },
       {
         "action": "dropoff",
-        "node": "IN-STG",
+        "node": "SPOT",
         "exclusive_slot": true
       },
       {
         "action": "wait",
-        "node": "IN-STG",
+        "node": "SPOT",
         "wait_kind": "station",
         "purpose": "swap"
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "SPOT"
       },
       {
         "action": "dropoff",
@@ -1313,8 +1317,8 @@
     ],
     "places": {
       "IN": false,
-      "IN-STG": false,
-      "LINE": true
+      "LINE": true,
+      "SPOT": false
     }
   },
   {
@@ -1379,18 +1383,18 @@
       },
       {
         "action": "dropoff",
-        "node": "IN-STG",
+        "node": "SPOT",
         "exclusive_slot": true
       },
       {
         "action": "wait",
-        "node": "IN-STG",
+        "node": "SPOT",
         "wait_kind": "station",
         "purpose": "ready"
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "SPOT"
       },
       {
         "action": "dropoff",
@@ -1399,8 +1403,8 @@
     ],
     "places": {
       "IN": false,
-      "IN-STG": false,
-      "LINE": true
+      "LINE": true,
+      "SPOT": false
     }
   },
   {
@@ -1415,18 +1419,18 @@
       },
       {
         "action": "dropoff",
-        "node": "IN-STG",
+        "node": "SPOT",
         "exclusive_slot": true
       },
       {
         "action": "wait",
-        "node": "IN-STG",
+        "node": "SPOT",
         "wait_kind": "station",
         "purpose": "swap"
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "SPOT"
       },
       {
         "action": "dropoff",
@@ -1435,8 +1439,8 @@
     ],
     "places": {
       "IN": false,
-      "IN-STG": false,
-      "LINE": true
+      "LINE": true,
+      "SPOT": false
     }
   },
   {
@@ -1502,7 +1506,9 @@
       },
       {
         "action": "pickup",
-        "node": "B"
+        "node": "B",
+        "payload_code": "NEXT",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -1537,7 +1543,8 @@
       },
       {
         "action": "pickup",
-        "node": "B"
+        "node": "B",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -1643,7 +1650,9 @@
       {
         "action": "pickup",
         "node": "B",
-        "empty": true
+        "empty": true,
+        "payload_code": "NEXT",
+        "else_from": "IN"
       },
       {
         "action": "dropoff",
@@ -1680,7 +1689,8 @@
       {
         "action": "pickup",
         "node": "B",
-        "empty": true
+        "empty": true,
+        "else_from": "IN"
       },
       {
         "action": "dropoff",

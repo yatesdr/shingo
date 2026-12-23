@@ -11,10 +11,9 @@ import (
 // rows from retired enum values must still load, so validation belongs at write
 // time.
 //
-// This is the consolidation target for the package's string enums: each type's
-// Scan delegates here with its own qualified name, so all six (protocol
-// Status/SwapMode, domain BinStatus, edge NodeTaskState/ChangeoverState/
-// StationTaskState) share one body while keeping their exact error text.
+// Each string enum's Scan delegates here with its own qualified name (protocol
+// Status and SwapMode, Core's BinStatus, the Edge's NodeTaskState and
+// ChangeoverState), so they share one body and keep their own error text.
 func ScanEnumNamed[T ~string](t *T, v any, typeName string) error {
 	if v == nil {
 		*t = ""

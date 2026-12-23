@@ -84,7 +84,7 @@ type Order struct {
 	// protocol.AllQueueCodes.
 	QueueCode string `json:"queue_code,omitempty"`
 	// QueueCause is the engineer-only call-site tag naming WHERE in the dispatch
-	// pipeline the wait arose (intake-resolve, swap-hold, dropoff-occupied, …).
+	// pipeline the wait arose (ngrp-resolve, swap-hold, dropoff-occupied, …).
 	// Engineers group by it when a code trends wrong. It is not on the wire, so
 	// no Edge or operator sees it. Empty on non-queued rows.
 	QueueCause      string `json:"queue_cause,omitempty"`

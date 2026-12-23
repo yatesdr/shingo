@@ -1,6 +1,6 @@
 # Data Model
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 This document describes the core data entities in Shingo, their relationships, and the key concepts that drive dispatch and storage logic.
 
@@ -174,9 +174,8 @@ The bins an order carries are not a column of the order: they are its rows in
 #### `delivery_node`
 
 For a plain order it is the destination: one bin, one place it rests. For a complex order (anything with a
-`steps_json`) it is mostly a display value, with one reader that decides on it: the Edge's line REQUEST guard
-(`guardLineRequest`) refuses a request while any active order there, a complex leg included, names the line's node
-as its delivery node. Two facts follow:
+`steps_json`) it is a display value: where its bins rest is read off the steps (`protocol.OrderPlacesBinAt`), by the
+Edge's line REQUEST guard (`guardLineRequest`) too. Two facts follow:
 
 - **Edge and Core hold different values under one name.** `ComplexOrderRequest` carries no delivery node; Core
   derives its own at intake from the steps (`extractEndpoints`: the last pickup-or-dropoff). When Core changes an

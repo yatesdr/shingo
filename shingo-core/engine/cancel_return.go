@@ -334,21 +334,13 @@ func (e *Engine) recordReturnHeld(bin *bins.Bin, robotID string, carrier *orders
 // is no longer the carrier the watch decided on, the bin's job changed under
 // the attempt and the policy declines rather than return a bin for an order it
 // did not judge.
-func (e *Engine) chooseReturn(judged *orders.Order) func(*bins.Bin, fleet.RobotStatus, *orders.Order) (*nodes.Node, string, error) {
-	return func(bin *bins.Bin, robot fleet.RobotStatus, carrier *orders.Order) (*nodes.Node, string, error) {
+func (e *Engine) chooseReturn(judged *orders.Order) func(*bins.Bin, *orders.Order) (*nodes.Node, string, error) {
+	return func(bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string, error) {
 		if carrier == nil || carrier.ID != judged.ID {
 			return nil, "", fmt.Errorf("the bin's last order is no longer order %d", judged.ID)
 		}
-		return e.chooseHome(bin, robot, carrier)
+		return e.dispatcher.BinHome(bin, carrier)
 	}
-}
-
-// chooseHome is the one chooser both triggers share, the watch through
-// chooseReturn and the bins page's Return button directly: where a bin goes
-// home (dispatch.Dispatcher.BinHome), or a refusal naming every place tried.
-// carrier may be nil (a bin with no order on record).
-func (e *Engine) chooseHome(bin *bins.Bin, _ fleet.RobotStatus, carrier *orders.Order) (*nodes.Node, string, error) {
-	return e.dispatcher.BinHome(bin, carrier)
 }
 
 // returnTried reports whether this (bin, carrier) episode has had its attempt.

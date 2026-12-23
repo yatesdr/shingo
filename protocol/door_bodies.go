@@ -104,6 +104,10 @@ type BinLoadRequest struct {
 	// refuses a LOAD of 0 (to mark a carrier empty, CLEAR it).
 	UOPCount *int64        `json:"uop_count,omitempty"`
 	Manifest []BinLoadItem `json:"manifest"`
+	// SendTo is where the bin goes once it is loaded: the window's outbound as
+	// the station's setup names it. Core makes that move with the LOAD and names
+	// it in the answer (SentOrder). Blank asks for no move, and the key is absent.
+	SendTo string `json:"send_to,omitempty"`
 }
 
 // The values of BinLoadRequest.Expect.
@@ -134,9 +138,13 @@ type BinLoadResponse struct {
 	// Rows is set on a refusal: Core's current bins rows for the node the LOAD
 	// named (NodeBinsRow), for the Edge to write into its bins copy before it
 	// shows the sentence. Absent on an accept.
-	Rows         []NodeBinsRow `json:"rows,omitempty"`
-	Status       string        `json:"status"`
-	UOPRemaining int           `json:"uop_remaining"`
+	Rows []NodeBinsRow `json:"rows,omitempty"`
+	// SentOrder is the uuid of the move Core made for SendTo. Blank, and absent,
+	// where none was asked for or none could be made, and from a Core that
+	// predates the field: the station files the move then.
+	SentOrder    string `json:"sent_order,omitempty"`
+	Status       string `json:"status"`
+	UOPRemaining int    `json:"uop_remaining"`
 }
 
 // BinCountRequest declares a count an operator made at the line against the
@@ -211,6 +219,8 @@ type BinClearRequest struct {
 	// 0 declares tops & bottoms. nil declares nothing and the key is absent
 	// (TestBinClearRequest_Golden).
 	Layers *int `json:"layers,omitempty"`
+	// SendTo is where the empty goes once it is cleared, as BinLoadRequest.SendTo.
+	SendTo string `json:"send_to,omitempty"`
 }
 
 // BinClearResponse is Core's reply to a bin clear. DeltaEpoch is the
@@ -238,8 +248,11 @@ type BinClearResponse struct {
 	Detail     string `json:"detail,omitempty"`
 	Error      string `json:"error,omitempty"`
 	// Rows is set on a refusal, as BinLoadResponse.Rows.
-	Rows   []NodeBinsRow `json:"rows,omitempty"`
-	Status string        `json:"status"`
+	Rows []NodeBinsRow `json:"rows,omitempty"`
+	// SentOrder is the uuid of the move Core made for SendTo, as
+	// BinLoadResponse.SentOrder.
+	SentOrder string `json:"sent_order,omitempty"`
+	Status    string `json:"status"`
 }
 
 // ClearHomeRequest asks Core to clear a dedicated loader's home: declare the

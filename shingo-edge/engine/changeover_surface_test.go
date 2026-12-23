@@ -63,9 +63,7 @@ func seedOrderTo(t *testing.T, db *store.DB, uuid, deliveryNode string, complex 
 // changeover asks Core about are its changed nodes, the positions a changed
 // press indexes over and the keep-staged spots it changes (of a changed node,
 // or moved), not an unchanged node, its positions nor the spot it keeps in
-// both styles, whose orders the entering style still wants. It replaces
-// TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes: START refused while
-// an order was in flight to a press position, and now asks Core to act on it.
+// both styles, whose orders the entering style still wants.
 func TestAskNodeSet_TheChangingNodesTheirPositionsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	kept := func(line, part, spot string) processes.NodeClaim {

@@ -24,7 +24,7 @@ func planNodeAction(diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoC
 	if diff.ToClaim != nil {
 		to = []processes.NodeClaim{*diff.ToClaim}
 	}
-	at := planToolingChangeover(from, to, nil).at(diff.CoreNodeName)
+	at := planToolingChangeover(from, to).at(diff.CoreNodeName)
 	return planNodeActionIn(changeoverPlaces{}, at, diff, node, fallbackAutoConfirm, activePullByCoreNode)
 }
 

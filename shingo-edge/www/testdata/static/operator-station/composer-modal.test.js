@@ -545,7 +545,7 @@ test('Add part not answered: given longer than the door waits for Core, then the
     if (!(Math.max(...WAITS) > 35000)) throw new Error('the page gives up at ' + Math.max(...WAITS) + ' ms');
     if (partPosts() !== 1 || TOASTS.join() !== LOST_TAP) throw new Error(JSON.stringify([partPosts(), TOASTS]));
     expectIn('the form', 'value="800"');
-    for (const gone of ['Waiting for Core', 'os-comp-refusal', 'data-act="npsend" disabled']) expectOut('the form', gone);
+    for (const gone of ['Request sent', 'os-comp-refusal', 'data-act="npsend" disabled']) expectOut('the form', gone);
 });
 test('setup off has no Set up a part; setup on has it', async () => {
     await open({ part_rows: ROWS, presets: [ONE] }, false);
@@ -1293,7 +1293,7 @@ test('Add part, waiting: the form says it waits for Core, takes no second tap, a
     PARTS = Object.assign({ held: true }, YES);
     tap('npsend');
     await settle(); await settle();
-    expectIn('waiting', 'class="os-comp-pending">Waiting for Core');
+    expectIn('waiting', 'class="os-comp-pending">Request sent');
     expectIn('waiting', 'data-act="npsend" disabled');
     for (const say of NO_SAY) expectOut('waiting', say);
     tap('npsend');

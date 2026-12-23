@@ -594,8 +594,10 @@ func (w *parkWorld) put(t *testing.T, db *store.DB, role, payload, label string,
 // line, a cart on the index press's back position. A produce line's homes and
 // markets hold empties instead (an unloader's home holds the empty its last
 // full left), the line the cart it is filling, and the back position the empty
-// a produce index fills next. The buffers stand free.
-func (w *parkWorld) stock(t *testing.T, db *store.DB, role string) {
+// a produce index fills next. At a changeover a consume press's back holds the
+// entering part: the press is changed over as one swap only then. The buffers
+// stand free.
+func (w *parkWorld) stock(t *testing.T, db *store.DB, role, phase string) {
 	t.Helper()
 	if role == string(protocol.ClaimRoleProduce) {
 		w.put(t, db, "HOME", "", "pv-home-empty", 0)
@@ -611,7 +613,11 @@ func (w *parkWorld) stock(t *testing.T, db *store.DB, role string) {
 	w.put(t, db, "MARKET", "PART-X", "pv-market-full", 10)
 	w.put(t, db, "MARKET-B", "PART-Y", "pv-marketb-full", 10)
 	w.put(t, db, "LINE", "PART-X", "pv-line-old", 3)
-	w.put(t, db, "PAIR", "PART-X", "pv-pair-cart", 10)
+	back := "PART-X"
+	if phase == "changeover" {
+		back = "PART-Y"
+	}
+	w.put(t, db, "PAIR", back, "pv-pair-cart", 10)
 }
 
 // groupLoader stands the loader's positions (HOME, HOME-B, BUF, BUF2) in one
@@ -854,7 +860,7 @@ func TestLoaderPark_EveryBuilderLeg(t *testing.T) {
 					if world == parkWorldSPR {
 						w.marketBuffers(t, db)
 					}
-					w.stock(t, db, unit[0].Role)
+					w.stock(t, db, unit[0].Role, unit[0].Phase)
 					d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 					if grouped || world != "" {
 						d, _ = newTestDispatcherWithResolver(t, db)
@@ -964,7 +970,7 @@ func TestLoaderPark_AGroupedHomeTradeLeaves(t *testing.T) {
 					db := testDB(t)
 					w := newParkWorld(t, db)
 					w.groupLoader(t, db)
-					w.stock(t, db, a.Role)
+					w.stock(t, db, a.Role, a.Phase)
 					d, _ := newTestDispatcherWithResolver(t, db)
 					legs := []parkvectors.Case{a, b}
 					if returnFirst {
@@ -1024,7 +1030,7 @@ func TestLoaderPark_AStampedReturnIsSentOnTheLift(t *testing.T) {
 				t.Parallel()
 				db := testDB(t)
 				w := newParkWorld(t, db)
-				w.stock(t, db, a.Role)
+				w.stock(t, db, a.Role, a.Phase)
 				backend := testdb.NewTrackingBackend()
 				d, _ := newTestDispatcher(t, db, backend)
 				legs := []parkvectors.Case{a, b}
@@ -1307,7 +1313,7 @@ func TestLoaderGroup_TheTradeOnItsOwnHomeBeforeAFreeBuffer(t *testing.T) {
 				db := testDB(t)
 				w := newParkWorld(t, db)
 				w.groupLoader(t, db)
-				w.stock(t, db, string(protocol.ClaimRoleConsume))
+				w.stock(t, db, string(protocol.ClaimRoleConsume), "steady")
 				d, _ := newTestDispatcherWithResolver(t, db)
 				marshal := func(steps []protocol.ComplexOrderStep) json.RawMessage {
 					b, err := json.Marshal(steps)
@@ -2318,7 +2324,7 @@ var parkBriefRows = []parkRow{
 	{name: "Sequential removal through its home, no buffer free",
 		legs:     []string{"staged/sequential/steady/A"},
 		world:    func(t *testing.T, db *store.DB, w *parkWorld) { w.fillBuffers(t, db) },
-		want:     []string{"pending:loader-park-no-slot drops=HOME"},
+		want:     []string{"queued:loader-park-no-slot drops=HOME"},
 		sentence: "Waiting for a slot at HOME — empty one of HOME, BUF, BUF2 and it goes"},
 	{name: "Sequential removal, two homes (the second bare), no buffer free",
 		legs: []string{"staged/sequential/steady/A"},
@@ -2334,7 +2340,7 @@ var parkBriefRows = []parkRow{
 			w.put(t, db, "HOME2", "PART-X", "pv-home2-full", 10)
 			w.fillBuffers(t, db)
 		},
-		want:     []string{"pending:loader-park-no-slot drops=HOME"},
+		want:     []string{"queued:loader-park-no-slot drops=HOME"},
 		sentence: "Waiting for a slot at HOME — empty one of HOME, BUF, BUF2, HOME2 and it goes"},
 	{name: "Sequential removal, two homes (the second bare), a buffer free",
 		legs:  []string{"staged/sequential/steady/A"},
@@ -2398,7 +2404,7 @@ func TestLoaderPark_TheBriefsRows(t *testing.T) {
 			}
 			db := testDB(t)
 			w := newParkWorld(t, db)
-			w.stock(t, db, string(protocol.ClaimRoleConsume))
+			w.stock(t, db, string(protocol.ClaimRoleConsume), "steady")
 			if row.world != nil {
 				row.world(t, db, w)
 			}
@@ -2452,7 +2458,7 @@ func TestLoaderPark_TheCartOfTheStep(t *testing.T) {
 	}
 	db := testDB(t)
 	w := newParkWorld(t, db)
-	w.stock(t, db, unit[0].Role)
+	w.stock(t, db, unit[0].Role, unit[0].Phase)
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 	logs := captureDispatchLog(t)
 	uuids := w.submitUnit(t, d, unit, true)

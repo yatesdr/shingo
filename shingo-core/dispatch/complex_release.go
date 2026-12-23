@@ -27,9 +27,9 @@ func (d *Dispatcher) HandleOrderRelease(env *protocol.Envelope, p *protocol.Orde
 	// manifest_sync_failed roll a leg back rather than fail it. A release is a
 	// request about an order, not a verdict on it, so every refusal here uses one
 	// of those two, an order Core cannot find for this station included.
-	order, ok := d.getOwnedOrder(env, p.OrderUUID)
-	if !ok {
-		d.sendError(env, p.OrderUUID, "invalid_state", "order not found or access denied")
+	order, err := d.getOwnedOrder(env, p.OrderUUID)
+	if err != nil {
+		d.sendError(env, p.OrderUUID, "invalid_state", refusedOrder(err))
 		return
 	}
 

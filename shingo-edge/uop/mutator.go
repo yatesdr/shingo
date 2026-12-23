@@ -83,15 +83,6 @@ func (m *Mutator) MarkAttributionBoundary(nodeID int64) error {
 	return nil
 }
 
-// BindActiveBin writes the active bin pointer and epoch on a process node's
-// runtime row, and not the count or the claim. Its caller is
-// Engine.bindLoadedCart, once Core has loaded the carrier at the loader;
-// deltaEpoch is the bin's load-lifecycle epoch from Core's LoadBin answer,
-// the seat's generation (active_bin_epoch).
-func (m *Mutator) BindActiveBin(nodeID, binID int64, deltaEpoch int64) error {
-	return m.rw.SetProcessNodeActiveBinIDAndEpoch(nodeID, &binID, deltaEpoch)
-}
-
 // CountFromCore writes claim, epoch and count as Core states them for binID,
 // the carrier Core named, only while it is the one bound; it binds nothing
 // (processes.SetCountFromCore). Its caller is the count arm of the engine's

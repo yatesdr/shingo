@@ -60,10 +60,10 @@ const (
 // nodeTaskMoves is the transition table: from each state, the states a write
 // may move a task to; writing a task's own state again is always allowed.
 // Nothing leaves cancelled (a late completion must not revive a CANCEL's task).
-// No write moves a task into unchanged or waiting: both are inserted, and
-// waiting is also the RELEASE put-back's (CanPutBackTo). A waiting task is
-// claimed to swap_required by the one caller that plans it
-// (processes.ClaimWaitingNodeTask), or leaves as a planned one would. A
+// No write moves a task into unchanged or waiting: both are inserted. A
+// waiting task is claimed to swap_required by the one caller that plans it
+// (processes.ClaimWaitingNodeTask), or leaves as a planned one would, except
+// to released: it has no leg yet, so no RELEASE is its own. A
 // finished task leaves only for Switch or CANCEL; a released one also for its
 // other leg's end (error, abandoned) and, by that door only, for the RELEASE
 // put-back. The guarded write is processes.UpdateChangeoverNodeTaskState.
@@ -72,9 +72,10 @@ var nodeTaskMoves = func() map[NodeTaskState][]NodeTaskState {
 	working := []NodeTaskState{NodeTaskStagingRequested, NodeTaskEmptyRequested, NodeTaskLineCleared,
 		NodeTaskReleased, NodeTaskSwitched, NodeTaskError, NodeTaskAbandoned,
 		NodeTaskCapacityBlocked, NodeTaskCancelled}
+	unplanned := slices.DeleteFunc(slices.Clone(working), func(s NodeTaskState) bool { return s == NodeTaskReleased })
 	return map[NodeTaskState][]NodeTaskState{
 		NodeTaskSwapRequired:     working,
-		NodeTaskWaiting:          append(slices.Clone(working), NodeTaskSwapRequired),
+		NodeTaskWaiting:          append(unplanned, NodeTaskSwapRequired),
 		NodeTaskStagingRequested: working,
 		NodeTaskEmptyRequested:   working,
 		NodeTaskLineCleared:      working,

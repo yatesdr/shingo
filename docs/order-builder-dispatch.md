@@ -1,6 +1,6 @@
 # Order-Building & Source Dispatch
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 **Source of truth:** `shingo-core/dispatch/builder.go`, `shingo-core/dispatch/source_finder.go`,
 `shingo-core/dispatch/allocator.go`, `protocol/status.go`. This document is the
@@ -229,7 +229,8 @@ reserves (`fitToFloor`, `shingo-core/dispatch/complex_fit.go`; the rule is `plan
   the line by hand meanwhile (`TestFitToFloor_AnOldRequestKeepsItsWaitAtTheLine`).
 
 **The position behind an index line** is Core's too; the station orders nothing for it. Bare, with nothing coming, the
-index leg's lift is fetched from the claim's inbound source instead (`Allocator.reanchorVacantPickup`). A wrong bin
+index leg's lift is fetched from where the leg says instead, the entering claim's inbound source
+(`ComplexOrderStep.ElseFrom`, `Allocator.reanchorVacantPickup`), at a steady swap and at a changeover alike. A wrong bin
 there is taken home by one order of Core's own, asked as a kept spot is (`Dispatcher.askFedPosition`), and the pair
 waits for it; a bin with nowhere to go is the pair's own wait, in the operator's words
 (`TestFedPosition_AWrongBinGoesHomeAndThePairGoes`, `TestFedPosition_WhatCoreCannotDoIsSaidOnThePair`).
@@ -328,6 +329,9 @@ reads the pair structure (the order names a sibling), never `SwapMode`.
   leg holds nothing for either; a lifter's create refused demotes both; a lifter accepted and the return refused
   leaves the lifter with the fleet and demotes the return alone, to re-acquire through its own hand
   (`TestVacatedSlot_P12_LifterCreateFailsDropperNotCreated`).
+- **A leg with nothing to take away** (the line is bare, so the fit leaves it no lift) is set aside, not a refusal: it
+  is skipped once its partner is sent, and until then waits with it, since a person may feed the line meanwhile. A
+  leg with no partner is skipped at once (`TestPair_TheTakeAwayIsSkippedOnlyWhenItsPartnerGoes`).
 - **What it costs at full capacity.** When the supply's own pickup frees the slot the evac needs, the evac's drop may
   be the slot the supply vacates (`vacated_slot.go`), and a partner's lift behind its own wait at that node goes too
   (`TestLoaderPark_AGroupedHomeTradeLeaves`). Still queued at full capacity: a drop into a lane slot (two orders on

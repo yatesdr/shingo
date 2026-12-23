@@ -13,15 +13,6 @@
 
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-// The page code under test. This file lives in www/testdata, outside the
-// embedded static tree, so no binary carries or serves it
-// (TestStaticTree_HoldsNoTestJS); the code it reads stays in www/static.
-const SRC_DIR = path.join(__dirname, '..', '..', '..', 'static', 'operator-station');
-
 let passed = 0, failed = 0;
 function eq(got, want, label) {
     if (got === want) { passed++; return; }
@@ -30,69 +21,10 @@ function eq(got, want, label) {
 }
 function ok(cond, label) { eq(!!cond, true, label); }
 
-// Same brace-matching extraction the lane-held and waitingLabel tests use, and
-// for the same reason: exercise the SHIPPING source rather than a copy that can
-// drift. operator-modal.js cannot be loaded wholesale — it touches the DOM at
-// module scope — but these functions are pure.
-function extractFn(src, name) {
-    const start = src.indexOf('function ' + name + '(');
-    if (start < 0) throw new Error('function ' + name + ' not found');
-    const open = src.indexOf('{', start);
-    if (open < 0) throw new Error('no body for ' + name);
-    let depth = 0;
-    for (let j = open; j < src.length; j++) {
-        if (src[j] === '{') depth++;
-        else if (src[j] === '}') {
-            depth--;
-            if (depth === 0) return src.slice(start, j + 1);
-        }
-    }
-    throw new Error('unbalanced braces in ' + name);
-}
-
-const modalSrc = fs.readFileSync(path.join(SRC_DIR, 'operator-modal.js'), 'utf8');
-const statusSrc = fs.readFileSync(path.join(SRC_DIR, 'order-status.js'), 'utf8');
-
-// TERMINAL_STATUSES / isActive come from the shipping order-status.js, so a
-// status added there is a status this test sees.
-const terminal = JSON.parse(
-    statusSrc.match(/export const TERMINAL_STATUSES = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
-
-const ctx = {
-    console,
-    JSON,
-    Number,
-    Array,
-    isActive: (s) => !terminal.includes(s),
-    // Stubs for the collaborators cellCardAction reaches for. esc and
-    // withQueueCause are the real shapes, minimal.
-    esc: (s) => String(s),
-    withQueueCause: (base) => base,
-    formatETA: () => ({ empty: true, text: '' }),
-};
-vm.createContext(ctx);
-// TO_MARKET_LABEL first, and as `var`: each runInContext call gets its own
-// lexical scope, so a `const` would not survive to the next one or be visible
-// to the extracted functions. `var` lands on the vm global, which is what they
-// resolve against.
-vm.runInContext(
-    modalSrc.match(/const TO_MARKET_LABEL = '[^']*';/)[0].replace('const ', 'var '), ctx);
-// WAITING_BASE rides along for the same reason, and pairWaitingLabel is now what
-// the two-robot arm calls — the assertions below are unchanged.
-vm.runInContext(
-    modalSrc.match(/const WAITING_BASE = '[^']*';/)[0].replace('const ', 'var '), ctx);
-// pairWaitingLabel pools the pair's causes through distinctQueueCauses, which
-// lives in operator-util.js. Defined here from the real source rather than
-// stubbed — a stub would let the two drift.
-vm.runInContext(
-    extractFn(fs.readFileSync(path.join(SRC_DIR, 'operator-util.js'), 'utf8'), 'distinctQueueCauses')
-        .replace('export function', 'function'), ctx);
-for (const fn of ['isStationReleasable', 'changeoverReleasePurpose', 'changeoverReleaseAction', 'swapPair', 'blockerPhrase', 'waitingLabel',
-    'statusWordOf', 'pairWaitingLabel', 'orderStatusChip', 'cellCardAction']) {
-    vm.runInContext(extractFn(modalSrc, fn), ctx);
-}
-
-const { cellCardAction, orderStatusChip, TO_MARKET_LABEL } = ctx;
+const ctx = require('./lend-card.js')({ console });
+const { cellCardAction, TO_MARKET_LABEL } = ctx;
+// The status line of these orders beside the button's label (ordersSaid).
+const said = (orders, label) => ctx.ordersSaid({ node: NODE, orders: orders }, label || '');
 
 const NODE = { id: 42, name: 'PRESS' };
 const PRODUCE = { swap_mode: 'two_robot_press_index', role: 'produce', payload_code: 'WIDGET-A' };
@@ -132,13 +64,10 @@ eq(btn.enabled, true, 'and REQUEST SWAP is tappable');
 eq(btn.action, '/api/process-nodes/42/finalize', 'and it fires the finalize route');
 
 // ...and the departed leg is still LISTED, as TO MARKET.
-eq(orderStatusChip(departedR1).indexOf(TO_MARKET_LABEL) >= 0, true,
-    'the departed leg still renders on the card, labelled TO MARKET');
+eq(said([departedR1], btn.label), '<span class="os-order-departed">' + TO_MARKET_LABEL + '</span>',
+    'the departed leg still renders on the card, labelled TO MARKET and nothing else: it is leaving, not arriving');
 eq(TO_MARKET_LABEL, 'TO MARKET', 'the label is the one the floor was told to expect');
-ok(orderStatusChip(departedR1).indexOf('in_transit') < 0,
-    'a departed leg must NOT render its raw status — it is leaving, not arriving');
-ok(orderStatusChip(deliveredR2).indexOf('delivered') >= 0,
-    'a live leg keeps its status word and its cause');
+eq(said([departedR1, deliveredR2]).indexOf('Bin here') >= 0, true, 'a live leg beside it is said as well');
 
 // ── THE REGRESSION THIS REPLACES ─────────────────────────────────────────
 
@@ -236,8 +165,7 @@ const twoRobot = { swap_mode: 'two_robot', role: 'produce', payload_code: 'WIDGE
 const supplyInTransit = { id: 201, status: 'in_transit', departed: false, sibling_order_id: 202 };
 const evacUndeparted = { id: 202, status: 'in_transit', departed: false, sibling_order_id: 201 };
 btn = card([supplyInTransit, evacUndeparted], { claim: twoRobot, releasesAsPair: true });
-ok(btn.label.indexOf('WAITING FOR OTHER ROBOT') === 0,
-    'two live legs still raise the pair waiting label');
+eq(btn.label, 'ROBOTS COMING', 'two live legs still raise the pair\'s wait');
 
 const evacDeparted = Object.assign({}, evacUndeparted, { departed: true });
 btn = card([supplyInTransit, evacDeparted], { claim: twoRobot, releasesAsPair: true });
@@ -280,6 +208,19 @@ eq(btn.label, 'RELEASE: READY', 'a changeover tile reads its decision, not RELEA
 const stagedDeparted = Object.assign({}, stagedLeg, { departed: true });
 btn = card([stagedDeparted]);
 eq(btn.label, 'REQUEST SWAP', 'a departed staged leg does not offer RELEASE');
+
+// ── A ROBOT PARKED ON A WAIT CORE OWNS ───────────────────────────────────
+//
+// It stands still, so the button says so, as the tile does; ROBOT IN TRANSIT
+// under a status line that reads "AMR-11 waiting" is two answers to one question.
+
+const laneHeld = { id: 303, status: 'staged', lane_held: true, robot_id: 'AMR-11' };
+btn = card([laneHeld]);
+eq(btn.label, 'ROBOT WAITING', 'a parked robot this station cannot release is not in transit');
+eq(btn.enabled, false, 'and it is not tappable: the wait is Core\'s');
+eq(said([laneHeld], btn.label), '', 'the status line does not say it a second time');
+btn = card([Object.assign({}, laneHeld, { sent_home: true })]);
+eq(btn.label, 'ROBOT GOING HOME', 'a parked robot the changeover sent home says where it goes');
 
 // ── A CHANGEOVER BEING CANCELLED ─────────────────────────────────────────
 //

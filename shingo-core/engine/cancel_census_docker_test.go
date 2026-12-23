@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -47,12 +48,13 @@ const (
 
 // censusBin is one bin of a case through a drive: the node it stood on at the
 // start (origin), the place its order's plan last sets it down (lastDrop, ""
-// for none), the node the ledger had it on at the cut and Core's per-bin read
-// there (store.DB.OrderCartTrips), and the ledger's row of it at the end.
+// for none), the kept spot its fetch names (spot, "" for none), the node the
+// ledger had it on at the cut and Core's per-bin read there
+// (store.DB.OrderCartTrips), and the ledger's row of it at the end.
 type censusBin struct {
-	label, origin, lastDrop, atCut string
-	trip                           domain.Trip
-	end                            bins.Bin
+	label, origin, lastDrop, spot, atCut string
+	trip                                 domain.Trip
+	end                                  bins.Bin
 }
 
 // censusRun drives one case's order on its own engine.
@@ -76,11 +78,13 @@ type censusRun struct {
 	// ended is the order's row at the end; others every other order Core made.
 	ended  *orders.Order
 	others []*orders.Order
-	// redirect drives the redirect home at the cut in place of the cancel;
+	// redirect drives the redirect home at the cut in place of the cancel, or,
+	// act set, a changeover's act, which redirects or cancels (byChangeover);
 	// redirected is what it answered and whether the rows matched the steps,
 	// verdict its verdict, and onLine each step of its new rest that sets a
 	// bin on the line.
 	redirect   bool
+	act        func(orderID int64) (dispatch.RedirectVerdict, string)
 	redirected string
 	verdict    dispatch.RedirectVerdict
 	onLine     []string
@@ -96,11 +100,9 @@ var censusNotDriven = map[string]string{
 	"plain/store to the outbound":                       "nothing mints a store order (protocol.OrderTypeStore); Core's intake makes no row of one",
 }
 
-// TestCancelCensus_WhereEachBinEnds cancels every order the Edge's builders
-// write (shared/comingvectors' vectors.json and legs.json, kept whole by the
-// Edge's TestComingVectors_EveryLegBuilderIsACase) at every cut a robot can
-// stand on it once it has done something (censusRun.drive), and checks where
-// each bin ends by SHAPE section 8 (censusRun.walked, cancelled,
+// TestCancelCensus_WhereEachBinEnds cancels every order the Edge's builders write (shared/comingvectors, kept
+// whole by the Edge's TestComingVectors_EveryLegBuilderIsACase) at every cut a robot can stand on it once it
+// has done something (censusRun.drive), and checks where each bin ends (censusRun.walked, cancelled,
 // redirectedHome). A walk to the order's end names the cuts; each then runs:
 //
 //	drive through the simulator, the deck and the carried-bin watch per block
@@ -109,11 +111,15 @@ var censusNotDriven = map[string]string{
 //	  instead (censusRun.redirectAndRecord); where none had, the redirect is
 //	  this cancel and is not driven (dispatch.Dispatcher.RedirectHome cancels
 //	  an order that moved no bin: TestRedirectHome_TheActByWhereEachBinIs)
+//	  where the cancel left the right spare on its kept spot, a changeover's
+//	  START and its CANCEL each act there instead, and take it home
 //	robot at rest; carried-bin watch, stranded sweep, watch again
 //	record each bin's node, holder and lost mark, and every order Core made
 //
-// A failed check is a change in where a cancel or redirect leaves a bin: fix
-// the code, or, where SHAPE sections 5 or 8 changed, the check (censusHome).
+// A failed check is a change in where a cancel or redirect leaves a bin: fix the code, or censusHome where the
+// rules of home changed (dispatch bin_home.go).
+// cost: 489 leaves, each its own cloned database, driven block by block: where a bin ends is the cancel, the
+// watch and the sweep together, on every order at every cut.
 func TestCancelCensus_WhereEachBinEnds(t *testing.T) {
 	t.Parallel()
 	cases := censusCases(t)
@@ -156,7 +162,7 @@ func TestCancelCensus_WhereEachBinEnds(t *testing.T) {
 		i   int
 		cut string
 	}
-	var stations []stationCut
+	var stations, spared []stationCut
 	moved := map[string]bool{}
 	t.Run("cut", func(t *testing.T) {
 		for _, c := range cases {
@@ -175,6 +181,9 @@ func TestCancelCensus_WhereEachBinEnds(t *testing.T) {
 					judge(t, cr, cr.cancelled)
 					mu.Lock()
 					moved[c.Name+"/"+cut] = cr.moved
+					if slices.ContainsFunc(cr.bins, (*censusBin).onItsSpot) {
+						spared = append(spared, at)
+					}
 					mu.Unlock()
 				})
 			}
@@ -198,6 +207,24 @@ func TestCancelCensus_WhereEachBinEnds(t *testing.T) {
 			})
 		}
 	})
+	t.Run("changeover", func(t *testing.T) {
+		for _, at := range spared {
+			for _, cancel := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/its CANCEL %t", at.c.Name, at.cut, cancel), func(t *testing.T) {
+					t.Parallel()
+					cr := newCensusRun(t, newPinSim(t, censusDB(t, at.c)), at.c, at.i)
+					cr.redirect, cr.act = true, cr.byChangeover(cancel)
+					cr.drive()
+					judge(t, cr, func() ([]string, []string) {
+						if cr.verdict == dispatch.RedirectSent {
+							return cr.redirectedHome()
+						}
+						return cr.cancelled()
+					})
+				})
+			}
+		}
+	})
 	// Each arm of the checks met by at least one bin, or the census no longer
 	// has the input to check it.
 	for _, arm := range censusArms {
@@ -212,6 +239,9 @@ var censusArms = []string{
 	"a walk: each bin at its last drop",
 	"a cancel: a bin carried, home from the robot's back",
 	"a cancel: a bin set down short, home from where it stands",
+	"a cancel: the right spare on its kept spot, left",
+	"a changeover's cancel: the right spare off its kept spot, home",
+	"a redirect: the right spare off its kept spot, home",
 	"a cancel: a tool change's set-aside bin back onto the line",
 	"a cancel: a bin that had not moved, left",
 	"a redirect: a bin carried, home",
@@ -243,13 +273,14 @@ func censusPlace(node string) string {
 	return node
 }
 
-// censusHome is the place SHAPE section 5 sends b home to. A bin lifted
+// censusHome is the place b goes home to, written out again from the rules
+// BinHome goes by, so the census does not ask the code it checks. A bin lifted
 // anywhere but the line goes back there. One lifted off the line goes by what
 // it is: on quality hold, to the containment its order was taking it to; else
 // a consume line's parts to their inbound source, a produce line's finished
 // full to the outbound. A tool change's set-aside bin, whose plan puts it back
-// on the line, goes back onto it after a cancel; a redirect's rest never sets
-// a bin on the line (section 4), so after one it goes by what it is.
+// on the line, goes back onto it after a cancel; a redirect at a station wait
+// sets no bin on the line, so after one it goes by what it is.
 func (cr *censusRun) censusHome(b *censusBin) string {
 	switch {
 	case b.origin != censusLine:
@@ -273,9 +304,14 @@ func (b *censusBin) setDownShort() bool {
 	return !b.carried() && b.atCut != b.origin && censusPlace(b.atCut) != b.lastDrop
 }
 
+// onItsSpot reports that b was set down on the kept spot its fetch names, and
+// not lifted off it again, at the cut. Every fetch in the fixture is of the
+// right bin.
+func (b *censusBin) onItsSpot() bool { return b.setDownShort() && b.atCut == b.spot }
+
 // readAlike is each bin Core's per-bin read at the cut answered other than the
 // ledger: carried for a bin on the robot, set down short for one set down
-// short (SHAPE section 4, judged per bin), and neither for any other.
+// short, and neither for any other.
 func (cr *censusRun) readAlike() []string {
 	var bad []string
 	for _, b := range cr.bins {
@@ -308,13 +344,14 @@ func (cr *censusRun) walked() ([]string, []string) {
 	return bad, met
 }
 
-// cancelled is SHAPE section 8 of a station's cancel at the cut: the order
+// cancelled is what a station's cancel at the cut leaves: the order
 // ends cancelled, each bin carried or set down short is taken home through
 // the one door, one recovery order of the cancelled order's from where the
 // bin stands (pinned to its robot when it is on one; the fleet picks for a bin
 // set down), and stands meanwhile on the robot's back or where it was set
-// down; each other bin is left where it was, held by no order; Core makes no
-// order of its own.
+// down; each other bin, and the right spare on its kept spot unless a
+// changeover's act made the cancel, is left where it was, held by no order;
+// Core makes no order of its own.
 func (cr *censusRun) cancelled() ([]string, []string) {
 	bad, met := cr.readAlike(), []string(nil)
 	if cr.ended.Status != protocol.StatusCancelled {
@@ -331,12 +368,17 @@ func (cr *censusRun) cancelled() ([]string, []string) {
 				takes = append(takes, x)
 			}
 		}
-		if !b.carried() && !b.setDownShort() {
+		spare := b.onItsSpot()
+		if !b.carried() && (!b.setDownShort() || (spare && cr.act == nil)) {
+			arm := "a cancel: a bin that had not moved, left"
+			if spare {
+				arm = "a cancel: the right spare on its kept spot, left"
+			}
 			if b.end.NodeName != b.atCut || b.end.ClaimedBy != nil {
-				bad = append(bad, fmt.Sprintf("%s had not moved at the cut (on %s), and ends on %s held by order %v",
-					b.label, b.atCut, b.end.NodeName, b.end.ClaimedBy))
+				bad = append(bad, fmt.Sprintf("%s ends on %s, an order holding it: %t; want it on %s, held by none (%s)",
+					b.label, b.end.NodeName, b.end.ClaimedBy != nil, b.atCut, arm))
 			} else {
-				met = append(met, "a cancel: a bin that had not moved, left")
+				met = append(met, arm)
 			}
 			continue
 		}
@@ -356,6 +398,9 @@ func (cr *censusRun) cancelled() ([]string, []string) {
 			bad = append(bad, fmt.Sprintf("%s: recorded on %s while its recovery is due, want %s", b.label, b.end.NodeName, stands))
 		default:
 			met = append(met, arm)
+			if spare {
+				met = append(met, "a changeover's cancel: the right spare off its kept spot, home")
+			}
 			if home == censusLine {
 				met = append(met, "a cancel: a tool change's set-aside bin back onto the line")
 			}
@@ -364,7 +409,7 @@ func (cr *censusRun) cancelled() ([]string, []string) {
 	return bad, met
 }
 
-// redirectedHome is SHAPE section 8 of a redirect at a station wait where a
+// redirectedHome is what a redirect leaves at a station wait where a
 // bin had moved (every home in the fixture has room): it is sent, its bin rows
 // match its steps, its new rest sets no bin on the line, and the order ends
 // confirmed by Core with each bin that had moved home and each other bin left
@@ -398,6 +443,9 @@ func (cr *censusRun) redirectedHome() ([]string, []string) {
 			continue
 		}
 		met = append(met, arm)
+		if b.onItsSpot() {
+			met = append(met, "a redirect: the right spare off its kept spot, home")
+		}
 	}
 	return bad, met
 }
@@ -666,7 +714,7 @@ func (cr *censusRun) cut(name string) bool {
 	cr.trip = trips[o.ID].String()
 	carts, err := cr.db.OrderCartTrips([]*orders.Order{o})
 	testutil.MustNoErr(cr.t, err, "each bin's trip")
-	cr.lastDrops(o)
+	cr.readPlan(o)
 	var each []string
 	for i, c := range cr.carts {
 		b, err := cr.db.GetBin(c.id)
@@ -693,12 +741,19 @@ func (cr *censusRun) cut(name string) bool {
 	return true
 }
 
-// lastDrops sets each bin's last drop from o's plan (domain.StepNode of the
-// last drop step its rows name).
-func (cr *censusRun) lastDrops(o *orders.Order) {
+// readPlan sets each bin's last drop (domain.StepNode of the last drop step its
+// rows name) and the kept spot its pickup names, from o's plan.
+func (cr *censusRun) readPlan(o *orders.Order) {
+	var steps []plan.Step
+	if o.StepsJSON != "" {
+		testutil.MustNoErr(cr.t, json.Unmarshal([]byte(o.StepsJSON), &steps), "decode the plan")
+	}
 	for i, c := range cr.carts {
 		last := -1
 		for _, row := range o.Carts {
+			if row.BinID == c.id && row.PickStep != nil && *row.PickStep >= 0 && *row.PickStep < len(steps) {
+				cr.bins[i].spot = cmp.Or(steps[*row.PickStep].SpareNode, cr.bins[i].spot)
+			}
 			if row.BinID == c.id && row.DropStep != nil && *row.DropStep > last {
 				last = *row.DropStep
 			}
@@ -809,16 +864,44 @@ func (cr *censusRun) cancelAndRecord() {
 	cr.afterStop()
 }
 
+// byChangeover is a changeover's act on the order, a START's or its CANCEL's
+// (dispatch.Dispatcher.ChangeoverOrders), as the redirect's answer: sent, or
+// cancelled.
+func (cr *censusRun) byChangeover(cancel bool) func(int64) (dispatch.RedirectVerdict, string) {
+	return func(orderID int64) (dispatch.RedirectVerdict, string) {
+		ask := protocol.ChangeoverAsk{Process: "PROC-CC", Changeover: 1, Origin: "7b0f3c1e-52a4-4c1d-9a53-0d3e6b8f2a10",
+			OnlyOrigin: cancel, Nodes: []string{censusLine, "SPOT"}}
+		if cancel {
+			_, err := cr.db.Exec(`UPDATE orders SET origin_id=$1 WHERE id=$2`, ask.Origin, orderID)
+			testutil.MustNoErr(cr.t, err, "the changeover's own order")
+		}
+		did, err := cr.eng.Dispatcher().ChangeoverOrders("line-1", ask, true)
+		testutil.MustNoErr(cr.t, err, "the changeover's act")
+		if len(did) != 1 {
+			cr.t.Fatalf("the act picked %+v, want the one order", did)
+		}
+		if did[0].Verdict == protocol.ChangeoverRedirect {
+			return dispatch.RedirectSent, did[0].Why
+		}
+		return dispatch.RedirectCancelled, did[0].Why
+	}
+}
+
 // redirectAndRecord is the redirect home in place of the station's cancel
-// (dispatch.Dispatcher.RedirectHome), with whether the order's bin rows match
+// (dispatch.Dispatcher.RedirectHome, or act), with whether the order's bin rows match
 // its steps after it (censusRowsMatch) and each step of the new rest that sets
 // a bin on the line. Sent, the drive goes on to the order's end, where the row
 // is taken (false); otherwise what Core does after it, then the row.
 func (cr *censusRun) redirectAndRecord() bool {
 	o, err := cr.db.GetOrderByUUID(cr.uuid)
 	testutil.MustNoErr(cr.t, err, "read the order")
-	v, why := cr.eng.Dispatcher().RedirectHome(o.ID,
-		dispatch.CancelCause{Code: protocol.TermOperatorCancelled, Actor: "census"})
+	act := cr.act
+	if act == nil {
+		act = func(id int64) (dispatch.RedirectVerdict, string) {
+			return cr.eng.Dispatcher().RedirectHome(id, dispatch.CancelCause{Code: protocol.TermOperatorCancelled, Actor: "census"})
+		}
+	}
+	v, why := act(o.ID)
 	o, err = cr.db.GetOrderByUUID(cr.uuid)
 	testutil.MustNoErr(cr.t, err, "read the order")
 	cr.verdict = v
@@ -887,7 +970,7 @@ func (cr *censusRun) record() string {
 	testutil.MustNoErr(t, err, "read the order")
 	cr.ended = o
 	if cr.cutAt < 0 {
-		cr.lastDrops(o)
+		cr.readPlan(o)
 	}
 	parts := []string{string(o.Status)}
 	if cr.trip != "" {

@@ -81,6 +81,68 @@ func TestComplexOrderStep_SpareNode_MixedVersion(t *testing.T) {
 	}
 }
 
+// TestComplexOrderStep_ElseFrom_MixedVersion: a lift that names where to fetch
+// from reads, at a Core that never heard of the field, as the same lift at its
+// own node; a lift that names nowhere sends nothing.
+func TestComplexOrderStep_ElseFrom_MixedVersion(t *testing.T) {
+	step := ComplexOrderStep{Action: ActionPickup, Node: "BACK", Empty: true, PayloadCode: "PANEL-C"}
+	plain, err := json.Marshal(step)
+	testutil.MustNoErr(t, err, "marshal")
+	if strings.Contains(string(plain), "else_from") {
+		t.Errorf("a lift that names nowhere to fetch from sends one: %s", plain)
+	}
+	named := step
+	named.ElseFrom = "MARKET"
+	buf, err := json.Marshal(named)
+	testutil.MustNoErr(t, err, "marshal")
+	var got ComplexOrderStep
+	testutil.MustNoErr(t, json.Unmarshal(buf, &got), "unmarshal")
+	if got != named {
+		t.Errorf("round trip: %+v, want %+v", got, named)
+	}
+	var oldCore struct {
+		Action      string `json:"action"`
+		Node        string `json:"node"`
+		Empty       bool   `json:"empty"`
+		PayloadCode string `json:"payload_code"`
+	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &oldCore), "an old Core must ignore the field, not fail on it")
+	if oldCore.Action != step.Action || oldCore.Node != step.Node || !oldCore.Empty || oldCore.PayloadCode != step.PayloadCode {
+		t.Errorf("an old Core reads %+v, want the lift at its own node", oldCore)
+	}
+}
+
+// TestComplexOrderStep_IfThere_MixedVersion: a lift that clears a node reads, at
+// a Core that never heard of the field, as a plain lift there; any other lift
+// sends nothing.
+func TestComplexOrderStep_IfThere_MixedVersion(t *testing.T) {
+	step := ComplexOrderStep{Action: ActionPickup, Node: "SPOT"}
+	plain, err := json.Marshal(step)
+	testutil.MustNoErr(t, err, "marshal")
+	if strings.Contains(string(plain), "if_there") {
+		t.Errorf("a lift that clears nothing says so: %s", plain)
+	}
+	clears := step
+	clears.IfThere = true
+	buf, err := json.Marshal(clears)
+	testutil.MustNoErr(t, err, "marshal")
+	var got ComplexOrderStep
+	testutil.MustNoErr(t, json.Unmarshal(buf, &got), "unmarshal")
+	if got != clears {
+		t.Errorf("round trip: %+v, want %+v", got, clears)
+	}
+	var oldCore struct {
+		Action      string `json:"action"`
+		Node        string `json:"node"`
+		PayloadCode string `json:"payload_code"`
+		BinID       int64  `json:"bin_id"`
+	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &oldCore), "an old Core must ignore the field, not fail on it")
+	if oldCore.Action != ActionPickup || oldCore.Node != "SPOT" || oldCore.PayloadCode != "" || oldCore.BinID != 0 {
+		t.Errorf("an old Core reads %+v, want the plain lift", oldCore)
+	}
+}
+
 // A step that says nothing about payload must SEND nothing, so the wire is
 // unchanged for every leg that does not need this — the omitempty half of the
 // compatibility claim.

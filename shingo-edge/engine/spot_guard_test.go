@@ -62,7 +62,7 @@ func spotBoundRetrieve(t *testing.T, eng *Engine, nodeID int64, c *processes.Nod
 
 // assertSweepSilent says the level sweep orders nothing for the line, and that a
 // person's REQUEST is refused only where the order brings the line a bin
-// (gateLineRows): with one that only takes a bin away, or takes one elsewhere,
+// (binComing): with one that only takes a bin away, or takes one elsewhere,
 // the REQUEST goes and Core orders the two.
 func assertSweepSilent(t *testing.T, eng *Engine, db *store.DB, nodeID int64, brings bool, why string) {
 	t.Helper()

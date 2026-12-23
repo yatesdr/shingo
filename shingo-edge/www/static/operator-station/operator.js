@@ -24,7 +24,7 @@ import {
 } from './operator-render.js';
 import { isBoard, RESTARTING } from './operator-board-model.js';
 import {
-    openModal, closeModal, renderModal, setModalLoadView, modalOpening, closeModalFrom,
+    openModal, closeModal, renderModal, setModalLoadView, modalOpening, closeModalFrom, cellCardAction,
 } from './operator-modal.js';
 import { openLoadBin, setLoadView, syncLoadDoor } from './operator-load-bin.js';
 import { setReleaseRefs, isReleasePromptOpen } from './operator-release.js';
@@ -536,7 +536,7 @@ function renderPostCutoverFlag(pid, flag) {
 
 // ─── Wire sub-module callbacks (one-way, breaks the import cycle) ───
 
-setRenderRefs({ openModal, openLoadBin, loadView });
+setRenderRefs({ openModal, openLoadBin, loadView, cardAction: cellCardAction });
 // A request refused by an open changeover offers CANCEL as its exit, which
 // asks Core's confirm as the header's CANCEL does.
 takeExitAs('cancel_changeover', cancelChangeoverAt);

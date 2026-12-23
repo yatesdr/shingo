@@ -147,8 +147,16 @@ func (d *Dispatcher) dispatchPairInOnePass(self *orders.Order, legs []*orders.Or
 	// (pairPass), which the vacated-slot rule reads; nothing is hard yet.
 	ready := make([]preparedLeg, 0, len(legs))
 	pc := &pairPass{}
+	// A leg with nothing to lift is set aside, and skipped once its partner is
+	// sent: until then a person may feed the line, and it has a bin to take away.
+	// PIN: TestPair_TheTakeAwayIsSkippedOnlyWhenItsPartnerGoes
+	var moot []*orders.Order
 	for _, leg := range stageOneOrder(legs, func(n string) bool { return isStorageDropoff(d.db, n) }) {
 		steps, hand, reserved, st := d.prepareComplexHand(leg, pc)
+		if st.moot {
+			moot = append(moot, leg)
+			continue
+		}
 		if st.done {
 			return d.pairLegStopped(legs, leg, st.err)
 		}
@@ -167,7 +175,18 @@ func (d *Dispatcher) dispatchPairInOnePass(self *orders.Order, legs []*orders.Or
 		}
 		commits = append(commits, c)
 	}
-	return d.commitPairToFleet(legs, commits)
+	var err error
+	if len(commits) > 0 {
+		err = d.commitPairToFleet(legs, commits)
+	}
+	for _, leg := range moot {
+		if err == nil {
+			_ = d.skipMoot(leg)
+		} else {
+			writeQueueWait(d.db, log.Printf, "dispatch: pair park", leg, WaitOf(commits[0].order))
+		}
+	}
+	return err
 }
 
 // commitPairToFleet sends a pair as one job: both legs' hands and asks in one

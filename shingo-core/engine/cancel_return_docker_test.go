@@ -1121,9 +1121,13 @@ func TestReturnSources_LandWhereTheFinderLooks(t *testing.T) {
 
 // TestBinHome_EachRuleInItsOrder pins the one home chooser
 // (dispatch.Dispatcher.BinHome), one case per rule. In each case the rules
-// before it do not apply and a later rule would answer differently. The walk's
-// answer, where nothing earlier applies, is BH-SRC-S1: the line's consume claim
-// sources the part from BH-SRC-GRP. want "" is a refusal: the bin stays where it is.
+// before it do not apply, or their place has no room, and a later rule would
+// answer differently. The walk's answer, where nothing earlier applies, is
+// BH-SRC-S1: the line's consume claim sources the part from BH-SRC-GRP. want ""
+// is a refusal: the bin stays where it is, and says names each place tried.
+// Then the door asks: the jack watch, over the robot that carries it, makes the
+// return to that place and no other, or none and one hold.
+// cost: 15 leaves, each its own cloned database: each rule is a read of claims, slots and room.
 func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 	t.Parallel()
 	type setup func(t *testing.T, db *store.DB, binID int64)
@@ -1131,6 +1135,17 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 		return func(t *testing.T, db *store.DB, binID int64) {
 			_, err := db.DB.Exec(`UPDATE bins SET `+set+` WHERE id=$1`, binID)
 			testutil.MustNoErr(t, err, "the bin: "+set)
+		}
+	}
+	// taken stands another bin on each node, beside set.
+	taken := func(set setup, names ...string) setup {
+		return func(t *testing.T, db *store.DB, binID int64) {
+			set(t, db, binID)
+			for _, name := range names {
+				n, err := db.GetNodeByDotName(name)
+				testutil.MustNoErr(t, err, name)
+				binAt(t, db, n, "BH-P")
+			}
 		}
 	}
 	type claimAt struct {
@@ -1146,6 +1161,7 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 		proc   string // the order's process node; "" keeps BH-LINE
 		setup  setup
 		want   string
+		says   []string
 	}{
 		{name: "0 on hold, to its line's containment", lift: "BH-LINE",
 			claims: []claimAt{{node: "BH-LINE", role: protocol.ClaimRoleConsume, inbound: "BH-SRC-GRP", contain: "BH-CONT"}},
@@ -1159,6 +1175,14 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 		{name: "2 a partial off a produce line, to its partial home", lift: "BH-PL", drop: "BH-DOCK", proc: "BH-PL",
 			claims: []claimAt{{node: "BH-PL", role: protocol.ClaimRoleProduce, outbound: "BH-OUT-GRP", ph: "BH-PH"}},
 			setup:  binSet("uop_remaining=4"),
+			want:   "BH-PH"},
+		{name: "2 the partial home taken, by what it is", lift: "BH-PL", drop: "BH-DOCK", proc: "BH-PL",
+			claims: []claimAt{{node: "BH-PL", role: protocol.ClaimRoleProduce, outbound: "BH-OUT-GRP", ph: "BH-PH"}},
+			setup:  taken(binSet("uop_remaining=4"), "BH-PH"),
+			want:   "BH-OUT-S1"},
+		{name: "2 the partial home it stands on", lift: "BH-PL", drop: "BH-DOCK", proc: "BH-PL",
+			claims: []claimAt{{node: "BH-PL", role: protocol.ClaimRoleProduce, outbound: "BH-OUT-GRP", ph: "BH-PH"}},
+			setup:  binSet("uop_remaining=4, node_id=(SELECT id FROM nodes WHERE name='BH-PH')"),
 			want:   "BH-PH"},
 		{name: "3 fetched off a group's slot, back to the group", lift: "BH-FET-S1", want: "BH-FET-S1"},
 		{name: "3 fetched off a node, back to it", lift: "BH-SPOT", want: "BH-SPOT"},
@@ -1182,6 +1206,10 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 		{name: "5 a full of parts, to its line's inbound source", want: "BH-SRC-S1"},
 		{name: "6 a part no claim names, stays",
 			setup: binSet("payload_code='BH-NONE'")},
+		{name: "6 a partial with no room anywhere, stays", lift: "BH-PL", drop: "BH-DOCK", proc: "BH-PL",
+			claims: []claimAt{{node: "BH-PL", role: protocol.ClaimRoleProduce, outbound: "BH-OUT-GRP", ph: "BH-PH"}},
+			setup:  taken(binSet("uop_remaining=4"), "BH-PH", "BH-OUT-S1", "BH-SRC-S1"),
+			says:   []string{"BH-PH has no room", "BH-OUT-GRP: ", "BH-SRC-GRP: "}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1230,6 +1258,28 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 			if got != c.want {
 				t.Errorf("home %q (%s; refusal: %v), want %q", got, why, err, c.want)
 			}
+			for _, say := range c.says {
+				if err == nil || !strings.Contains(err.Error(), say) {
+					t.Errorf("the refusal is %v, want it to say %q", err, say)
+				}
+			}
+
+			if bin.NodeName == c.want {
+				return // it stands there: the watch has no bin aboard to ask about
+			}
+			cacheRobot(eng, loadedDispatchable("AMR-BH"))
+			eng.sweepCarriedBins()
+			var sent []string
+			for _, o := range onDeckOrders(t, db, bin.ID) {
+				sent = append(sent, o.DeliveryNode)
+			}
+			if c.want == "" {
+				if held := countBinActions(t, db, bin.ID, actionReturnHeld); len(sent) != 0 || held != 1 {
+					t.Errorf("the door sent the bin to %q with %d holds, want no order and one hold", sent, held)
+				}
+			} else if !slices.Equal(sent, []string{c.want}) {
+				t.Errorf("the door sent the bin to %q, want one return to %s", sent, c.want)
+			}
 		})
 	}
 }
@@ -1243,6 +1293,7 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 // claims TH-A, sourced from TH-SRC-GRP; consume sends its empties to TH-OUT,
 // produce finishes to TH-FG and keeps partials at TH-PH; TH-B is TH-LB's part,
 // from TH-BSRC.
+// cost: 18 leaves, each its own cloned database: the home is read from claims, slots and room.
 func TestTakeHome_WhereEachBinOnAKeptSpotGoes(t *testing.T) {
 	t.Parallel()
 	consume, produce := protocol.ClaimRoleConsume, protocol.ClaimRoleProduce
@@ -1332,11 +1383,7 @@ func TestTakeHome_WhereEachBinOnAKeptSpotGoes(t *testing.T) {
 			bin, err := db.GetBin(bin.ID)
 			testutil.MustNoErr(t, err, "reload the bin")
 
-			dest, note, by, err := eng.dispatcher.TakeHome(bin)
-			if (by == nil) != (c.from == "") {
-				t.Errorf("TakeHome handed BinHome order %v, want the order that set the bin on the spot (none: %v)",
-					by, c.from == "")
-			}
+			dest, note, err := eng.dispatcher.TakeHome(bin)
 			got := ""
 			if err == nil {
 				got = dest.Name
@@ -1443,9 +1490,18 @@ func spareSwap(t *testing.T, eng *Engine) {
 // the other brings the back's bin up.
 func indexPair(t *testing.T, eng *Engine, role protocol.ClaimRole, origin string) {
 	t.Helper()
+	indexPairFrom(t, eng, role, origin, "")
+}
+
+// indexPairFrom is indexPair with its lift at the back naming where to fetch
+// from (ElseFrom), blank for an Edge that names nowhere.
+func indexPairFrom(t *testing.T, eng *Engine, role protocol.ClaimRole, origin, elseFrom string) {
+	t.Helper()
 	fetch := func(node string) protocol.ComplexOrderStep {
 		return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: node, Empty: role == protocol.ClaimRoleProduce}
 	}
+	lift := fetch("TH-SPOT")
+	lift.ElseFrom = elseFrom
 	class := ""
 	if origin != "" {
 		class = protocol.OriginClassAttached
@@ -1456,7 +1512,7 @@ func indexPair(t *testing.T, eng *Engine, role protocol.ClaimRole, origin string
 	}{
 		{"th-refill", "th-index", []protocol.ComplexOrderStep{pinStationWait("TH-LINE"), pinPick("TH-LINE"), pinDrop("TH-OUT-S1"),
 			fetch("TH-SRC-S1"), pinDrop("TH-SPOT")}},
-		{"th-index", "th-refill", []protocol.ComplexOrderStep{pinStationWait("TH-SPOT"), fetch("TH-SPOT"), pinDrop("TH-LINE")}},
+		{"th-index", "th-refill", []protocol.ComplexOrderStep{pinStationWait("TH-SPOT"), lift, pinDrop("TH-LINE")}},
 	} {
 		eng.dispatcher.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{OrderUUID: leg.uuid,
 			PayloadCode: "TH-A", Quantity: 1, ProcessNode: "TH-LINE", SiblingOrderUUID: leg.partner, Steps: leg.steps,
@@ -1530,16 +1586,16 @@ func pairWaits(t *testing.T, db *store.DB, say string) {
 	}
 }
 
-// WHAT A KEPT SPOT NEEDS, DONE ONCE. Each row stands a floor, asks spare.keep
-// three times, and says what the first ask made (a retrieve to the spot, a move
-// off it, or nothing), what Core said, and what the later asks say. No row makes
-// a second order, and a spot Core can do nothing for costs no order row at all.
-// MUTATION: strip no hold in Dispatcher.wouldTake: "the right bin, held by the
-// line's own swap" is taken for a wrong one.
-// MUTATION: read a queued order as sent in orderAtSpot: the wrong bin stays
-// under the swap that waits to set down on it.
-// MUTATION: count the last set-down as done in touches: a second refill is made
-// as the first one lands.
+// WHAT A KEPT SPOT NEEDS, DONE ONCE. Each row stands a floor, asks spare.keep three times, and says what the first ask
+// made (a retrieve to the spot, a move off it, or nothing), what Core said, and what the later asks say. No row makes a
+// second order, and a spot Core can do nothing for costs no order row at all.
+// MUTATION: strip no hold in Dispatcher.wouldTake: "the right bin, held by the line's own swap" is taken for a wrong
+// one.
+// MUTATION: read a queued order as sent in orderAtSpot: the wrong bin stays under the swap that waits to set down on
+// it.
+// MUTATION: count the last set-down as done in touches: a second refill is made as the first one lands.
+// cost: 26 leaves, each its own cloned database, three asks each: that asking again makes nothing is the rows the ask
+// before it left.
 func TestSpareKeep_WhatTheSpotNeeds(t *testing.T) {
 	t.Parallel()
 	type floor struct {
@@ -1567,13 +1623,14 @@ func TestSpareKeep_WhatTheSpotNeeds(t *testing.T) {
 	empty := with(func(r *protocol.SpareKeepRequest) { r.Empty = true })
 	const retrieve, home = "retrieve", "home"
 	for _, c := range []struct {
-		name  string
-		role  protocol.ClaimRole // blank: consume
-		floor func(f floor)
-		req   protocol.SpareKeepRequest
-		made  string
-		say   string // the first answer's sentence
-		again string // the later answers'
+		name   string
+		role   protocol.ClaimRole // blank: consume
+		floor  func(f floor)
+		req    protocol.SpareKeepRequest
+		made   string
+		say    string // the first answer's sentence
+		again  string // the later answers'
+		person bool   // it needs a person
 	}{
 		{name: "bare, with stock", floor: func(f floor) { stock(f, "TH-SRC-S1", "TH-A") }, req: full, made: retrieve},
 		{name: "bare, the source dry", req: full, made: retrieve},
@@ -1639,14 +1696,14 @@ func TestSpareKeep_WhatTheSpotNeeds(t *testing.T) {
 			testutil.MustNoErr(f.t, f.db.CreatePayload(&payloads.Payload{Code: "TH-Z", Description: "TH-Z", UOPCapacity: 10}), "payload")
 			stock(f, "TH-SPOT", "TH-Z")
 		}, req: full, say: "Bin AT-TH-SPOT on TH-SPOT has nowhere to go. Move it by hand.",
-			again: "Bin AT-TH-SPOT on TH-SPOT has nowhere to go. Move it by hand."},
+			again: "Bin AT-TH-SPOT on TH-SPOT has nowhere to go. Move it by hand.", person: true},
 		{name: "the right part, on quality hold", floor: func(f floor) {
 			set(f, `UPDATE bins SET quality_hold=true WHERE id=$1`, stock(f, "TH-SPOT", "TH-A").ID)
 		}, req: full, say: "Bin AT-TH-SPOT on TH-SPOT is on quality hold. Move it by hand.",
-			again: "Bin AT-TH-SPOT on TH-SPOT is on quality hold. Move it by hand."},
+			again: "Bin AT-TH-SPOT on TH-SPOT is on quality hold. Move it by hand.", person: true},
 		{name: "a locked bin", floor: func(f floor) {
 			set(f, `UPDATE bins SET locked=true WHERE id=$1`, stock(f, "TH-SPOT", "TH-B").ID)
-		}, req: full, say: "Bin AT-TH-SPOT on TH-SPOT is locked.", again: "Bin AT-TH-SPOT on TH-SPOT is locked."},
+		}, req: full, say: "Bin AT-TH-SPOT on TH-SPOT is locked. Move it by hand.", again: "Bin AT-TH-SPOT on TH-SPOT is locked. Move it by hand.", person: true},
 		{name: "the spot switched off", floor: func(f floor) { set(f, `UPDATE nodes SET enabled=false WHERE name='TH-SPOT'`) },
 			req: full, say: "TH-SPOT is switched off.", again: "TH-SPOT is switched off."},
 		{name: "a spot Core does not have", req: with(func(r *protocol.SpareKeepRequest) { r.Spot = "TH-NOWHERE" }),
@@ -1669,6 +1726,9 @@ func TestSpareKeep_WhatTheSpotNeeds(t *testing.T) {
 			made := spareOrders(t, db)
 			if !slices.Equal(got.Made, append([]string{}, made...)) || (len(made) == 1) != (c.made != "") || !said(got.Say, c.say) {
 				t.Fatalf("answered %+v and Core has %v, want %q made and %q said", got, made, c.made, c.say)
+			}
+			if _, person := protocol.ReadStuckBin(got.Say); person != c.person {
+				t.Errorf("%q reads as needing a person: %v, want %v", got.Say, person, c.person)
 			}
 			for range 2 {
 				if again := keepSpare(t, eng, c.req); len(again.Made) != 0 || !said(again.Say, c.again) {
@@ -1874,18 +1934,31 @@ func TestSpareKeep_FromAWrongBinToTheSpare(t *testing.T) {
 // A WRONG BIN ON AN INDEX LINE'S BACK GOES HOME FOR THE PAIR IT HOLDS, the
 // station having sent the pair alone. Core makes one take-home, however many
 // passes ask, and the pair waits for it as for a station's own move off. Once
-// the bin is lifted the pair fetches from the claim's source and goes.
+// the bin is lifted the pair fetches from the claim's source and goes. The same for
+// a changeover's pair whose lift says where to fetch from: an entering style's
+// claim is not active yet, and Core does not ask it.
 // MUTATION: leave ComplexPlan.InTheWay unset in missPickup: no take-home, and
 // the pair rests on the wrong bin.
 func TestFedPosition_AWrongBinGoesHomeAndThePairGoes(t *testing.T) {
 	t.Parallel()
-	for role, home := range map[protocol.ClaimRole]string{protocol.ClaimRoleConsume: "TH-BSRC-S1", protocol.ClaimRoleProduce: "TH-FG-S1"} {
-		t.Run(string(role), func(t *testing.T) {
+	for _, c := range []struct {
+		role       protocol.ClaimRole
+		home       string
+		changeover bool
+	}{
+		{protocol.ClaimRoleConsume, "TH-BSRC-S1", false}, {protocol.ClaimRoleProduce, "TH-FG-S1", false},
+		{protocol.ClaimRoleConsume, "TH-BSRC-S1", true}, {protocol.ClaimRoleProduce, "TH-FG-S1", true},
+	} {
+		role, home := c.role, c.home
+		t.Run(string(role)+map[bool]string{true: "/changeover"}[c.changeover], func(t *testing.T) {
 			t.Parallel()
 			eng, db := indexPlant(t, role)
 			wrong := binOn(t, db, "TH-SPOT", wrongOnTheBack[role])
-			origin := cellEpisode(t, db, role)
-			indexPair(t, eng, role, origin)
+			origin, elseFrom := cellEpisode(t, db, role), ""
+			if c.changeover {
+				origin, elseFrom = testdb.OpenEpisode(t, db, protocol.EpisodeKindChangeover, "changeover|TH-"+string(role)), "TH-SRC2-GRP"
+			}
+			indexPairFrom(t, eng, role, origin, elseFrom)
 			for range 3 {
 				eng.RunFulfillmentScan()
 			}
@@ -1924,6 +1997,8 @@ func TestFedPosition_AWrongBinGoesHomeAndThePairGoes(t *testing.T) {
 // WHAT CORE CANNOT DO IS THE PAIR'S OWN WAIT, in the operator's sentence, on
 // both legs, and no pass makes an order row for it.
 // MUTATION: drop Say from the wait reserveComplexSources writes.
+// cost: 6 leaves, each its own cloned database: the wait is written on both legs' rows, and that no order is
+// made is read there.
 func TestFedPosition_WhatCoreCannotDoIsSaidOnThePair(t *testing.T) {
 	t.Parallel()
 	exec := func(t *testing.T, db *store.DB, sql string, args ...any) {
@@ -1943,10 +2018,10 @@ func TestFedPosition_WhatCoreCannotDoIsSaidOnThePair(t *testing.T) {
 		}, say: "Bin AT-TH-SPOT on TH-SPOT is on quality hold. Move it by hand."},
 		{name: "locked", part: "TH-B", floor: func(t *testing.T, _ *Engine, db *store.DB, bin *bins.Bin) {
 			exec(t, db, `UPDATE bins SET locked=true WHERE id=$1`, bin.ID)
-		}, say: "Bin AT-TH-SPOT on TH-SPOT is locked."},
+		}, say: "Bin AT-TH-SPOT on TH-SPOT is locked. Move it by hand."},
 		{name: "locked, the line's own part", part: "TH-A", floor: func(t *testing.T, _ *Engine, db *store.DB, bin *bins.Bin) {
 			exec(t, db, `UPDATE bins SET locked=true WHERE id=$1`, bin.ID)
-		}, say: "Bin AT-TH-SPOT on TH-SPOT is locked."},
+		}, say: "Bin AT-TH-SPOT on TH-SPOT is locked. Move it by hand."},
 		{name: "held by another order", part: "TH-B", floor: func(t *testing.T, _ *Engine, db *store.DB, bin *bins.Bin) {
 			other := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID, o.StationUID = "th-other", "line-1" })
 			testdb.SeedDispatched(t, db, other.ID, "sg-th-other")
@@ -1978,12 +2053,15 @@ func TestFedPosition_WhatCoreCannotDoIsSaidOnThePair(t *testing.T) {
 	}
 }
 
-// ONLY THE POSITION A LINE IS FED FROM, FOR A STEADY SWAP: the same wrong bin
-// under the same lift stays where it stands when the node is no fed position of
-// the line's claim, and under a leg whose episode is a changeover's or unknown,
-// which Core would not fetch for once the position is bare.
+// ONLY THE POSITION A LINE IS FED FROM, FOR A STEADY SWAP, where the lift does
+// not say where to fetch from (an older Edge's): the same wrong bin under the
+// same lift stays where it stands when the node is no fed position of the line's
+// claim, and under a leg whose episode is a changeover's or unknown, which Core
+// would not fetch for once the position is bare.
 // MUTATION: set InTheWay whatever dependentSource answers: every row.
-// MUTATION: drop missPickup's steadyLeg test: the last two.
+// MUTATION: answer fetch true for every kind in Allocator.elseFrom: the last two.
+// cost: 5 leaves, each its own cloned database: what Core leaves alone is read off its order rows after the
+// passes.
 func TestFedPosition_NoTakeHomeAnywhereElse(t *testing.T) {
 	t.Parallel()
 	const role = protocol.ClaimRoleConsume
@@ -2065,7 +2143,8 @@ func TestFedPosition_TheStationsOwnClearIsTheOnlyMove(t *testing.T) {
 // THE PAIR ENDED WITH ITS TAKE-HOME STILL WAITING FOR A ROBOT. A changeover's
 // START ends both, the pair first, so no pass between the two makes the
 // take-home again. The pair cancelled alone leaves the take-home to finish: the
-// back ends bare, which the next pair fetches for.
+// back ends bare, which the next pair fetches for. The act's audit row stands on
+// each order it ended, not on the leg the pair rule ended first.
 // MUTATION: cancel newest first in ChangeoverOrders: the take-home ends first.
 func TestFedPosition_ThePairEndedBeforeItsTakeHomeIsSent(t *testing.T) {
 	t.Parallel()
@@ -2105,6 +2184,16 @@ func TestFedPosition_ThePairEndedBeforeItsTakeHomeIsSent(t *testing.T) {
 				WHERE h.status = 'cancelled' ORDER BY h.id DESC LIMIT 1`).Scan(&last), "the last order cancelled")
 			if start && last != made[0] {
 				t.Errorf("%s was cancelled last, want the take-home %s, after the pair that would ask for it again", last, made[0])
+			}
+			var ended, audited string
+			testutil.MustNoErr(t, db.QueryRow(`SELECT
+				(SELECT COALESCE(string_agg(o.edge_uuid, ' ' ORDER BY o.id), '') FROM order_history h JOIN orders o ON o.id = h.order_id
+					WHERE h.status = 'cancelled' AND h.code = $1),
+				(SELECT COALESCE(string_agg(o.edge_uuid, ' ' ORDER BY o.id), '') FROM audit_log a JOIN orders o ON o.id = a.entity_id
+					WHERE a.entity_type = 'order' AND a.action = 'changeover_cancelled')`, string(protocol.TermNotNeeded)).
+				Scan(&ended, &audited), "what the act ended, and its rows")
+			if audited != ended || (ended != "") != start {
+				t.Errorf("the act ended %q and wrote its row on %q, want the same orders", ended, audited)
 			}
 		})
 	}

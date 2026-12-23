@@ -1,6 +1,6 @@
 # The changeover rules
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 What a changeover does at each line position of a process, for every swap type a line can be set to (1-Robot Swap,
 2-Robot Swap, Index Swap, Sequential A/B with a partner and without; a loader's manual swap has no changeover). The
@@ -191,10 +191,14 @@ on the Tool change setting, `changeover_paired_staging`, Edge v63), else its sou
 bin and lifts it on the release. A position the entering style adds holds the same way, at the spot its claim picks
 for it, else its source. Nothing picked is not refused: the save takes a claim with marks and no staging, and START
 plans it (owner, fifth answers, rule 2). Tests: `TestToolChange_ThePairedPositionWaitsAtItsPick`,
-`TestToolChange_NothingPickedWaitsAtTheSource`, `TestValidateNodeClaim_AToolChangeWithNoPickSaves`. A kept spare on the node a position
-holds on: the entering style's is its incoming bin, lifted and held there (the fetch names the spot, and Core
-takes the spare); a leaving style's that the changeover sends back is carried out by that leg before its hold, and START
-orders no return for it; the keeper orders the next spare once the leg has moved the held one to the line. The
+`TestToolChange_NothingPickedWaitsAtTheSource`, `TestValidateNodeClaim_AToolChangeWithNoPickSaves`. A kept spot a position
+holds at is cleared by that leg first (`ComplexOrderStep.IfThere`), whatever START knows of it. Core reads the spot as it
+sends the robot: the bin the leg's own fetch takes there stays and is that fetch (the fetch names the spot), any other
+goes home as `spare.keep` sends it (`KeepSpot`, `TakeHome`), one that cannot be moved holds the leg with the same words,
+and on a bare spot the lift is left out. A person's stop of keep-staged leaves the bin where it stands. START
+orders no return for it; the keeper orders the next spare once the leg has moved the held one to the line. Tests:
+`TestToolChange_ItsLegClearsTheSpotItHoldsOn`, and Core's `TestFitToFloor_AToolChangeGoesOnEveryFloor`,
+`TestIfThere_WhatStandsOnTheSpotIsSeenTo`. The
 table's end column (`rulesHeldAtOnce`) counts the Tooling done holds and kept spares standing on each staging node at
 that release and finds at most one. It does not count a carry-over's carts: on a two-position press a carry-over sets
 both positions' carts down at one staging node today.
@@ -206,6 +210,12 @@ it sends the robots (`fitToFloor`, `plan.Fit`), so a position that is empty by t
 that was filled since START is cleared first. The plan reads each changing node's state once (`nodeStateAt`), for the
 two questions below and rule 12.
 
+**An index press is one swap whatever stands at it.** A bare front or back does not split it: the lift at the back asks
+for the entering style's bin and names its source (`ComplexOrderStep.ElseFrom`), at a normal swap and at a changeover
+alike, so Core waits for a bin on its way there, takes a wrong one home, and otherwise fetches one for the line. Tests:
+`TestChangeoverPress_IsOneSwapWhateverStandsAtIt`, `TestPressIndex_TheLiftAtTheBackNamesWhereToFetch`, and Core's
+`TestElseFrom_ABareBackIsFetchedForOnEveryFloor`.
+
 **The carrier rule.** Whether a bin the plan leaves for the entering style is one its part may ride is Core's rule,
 `protocol.MayRide`, asked on the Edge over the catalog Core sends with the node list (`ridesStanding`, beside
 `partPermitsCarrier`): a part with carriers listed rides only those, and may list several; a part with none listed
@@ -215,9 +225,11 @@ the leaving part could ride, so the entering part must ride every carrier the le
 parked side ask it (`ridesBinAt`). Before Core's catalog arrives an Index changeover is refused and a Sequential
 parked side is swapped.
 
-**A carried-over position that is empty is refilled.** A tool change takes a carried-over part's bin out and brings
-the same bin back. With no bin there, that round trip would bring nothing, so the position is cleared and refilled as
-any other marked position. Test: `TestCarryover_AVacantPositionIsRefilledNotRoundTripped`.
+**A carried-over position makes its round trip whatever stands there.** A tool change takes a carried-over part's bin
+out and brings the same bin back. The lift that brings it back names its part and the claim's source
+(`ComplexOrderStep.ElseFrom`), so where the position holds no bin Core sends the robot to that source on Tooling done,
+or to the spare on the claim's kept spot. Tests: `TestCarryover_TheTripBackNamesWhereToFetch`, and Core's
+`TestFit_IsTheEdgesPlanOrADifferenceWrittenDown`.
 
 **Already the new part is done.** A Swap or Add whose node already holds the entering style's part is planned
 Unchanged and AlreadyDone, so a changeover planned again after a cancel does not swap again a node the first attempt

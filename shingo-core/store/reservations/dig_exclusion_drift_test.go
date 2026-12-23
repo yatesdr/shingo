@@ -84,7 +84,7 @@ func TestDigExclusionHasExactlyOneSQLSpelling(t *testing.T) {
 // them: the bin's lock shares the locked_by column with the lane's dig, but
 // its actor is a string ("hold", a person) where the dig's is an order id.
 var exemptDigOwnerFiles = map[string]string{
-	"messaging/bins_feed.go": "the bin hold's marker: the BIN lock's actor compared against the hold's name, not a lane dig's owner - the tile's countdown reads it (protocol.NodeBinsRow.LockedAt)",
+	"domain/bin.go": "the bin hold's marker (Bin.OnHold): the BIN lock's actor compared against the hold's name, not a lane dig's owner",
 }
 
 // TestDigOwnerComparisonHasExactlyOneSpelling is the Go-side half: it scans

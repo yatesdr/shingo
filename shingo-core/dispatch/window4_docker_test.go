@@ -161,7 +161,7 @@ func TestWindow4_NoSubstitute_TriggersTheDig(t *testing.T) {
 	}
 	if MapFinderOutcome(*hold) != OutcomeReshuffle {
 		t.Fatalf("outcome = %v, want OutcomeReshuffle — the caller routes exactly that to "+
-			"handleComplexBuriedOnReplay, the same planner the plain path uses",
+			"handleComplexBurial, the same planner the plain path uses",
 			MapFinderOutcome(*hold))
 	}
 	if hold.Buried == nil || hold.Buried.Bin.ID != held.ID {

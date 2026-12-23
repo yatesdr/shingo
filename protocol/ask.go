@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -297,4 +298,60 @@ type SpareKeepRequest struct {
 type SpareKeepResponse struct {
 	Made []string `json:"made"`
 	Say  string   `json:"say,omitempty"`
+}
+
+// StuckBin is a bin that stays on a position until a person moves it by hand:
+// which bin, where, and why. Core says it in one sentence (Say), in a
+// SpareKeepResponse's Say and in the queue reason of an order that waits for the
+// bin to go (QueueWaitingForOutside); the station reads the sentence back
+// (ReadStuckBin) and turns the line's tile red. The answer carries no other mark
+// of it, so Core should write such a sentence nowhere but here.
+// PIN: TestStuckBin_ReadsBackWhatCoreSays
+type StuckBin struct {
+	Label, Spot string
+	Why         StuckWhy
+}
+
+// StuckWhy is why Core has no move for a StuckBin, in its sentence's own words.
+type StuckWhy string
+
+const (
+	StuckLocked   StuckWhy = "is locked"
+	StuckOnHold   StuckWhy = "is on quality hold"
+	StuckNoHome   StuckWhy = "has nowhere to go"
+	StuckNotTaken StuckWhy = "was not taken off"
+)
+
+// moveByHand ends every StuckBin's sentence, and no other sentence of Core's.
+const moveByHand = ". Move it by hand."
+
+// Say is Core's sentence: "Bin B-7 on SPOT-1 is locked. Move it by hand."
+func (b StuckBin) Say() string {
+	if b.Why == StuckNotTaken {
+		return "Bin " + b.Label + " " + string(b.Why) + " " + b.Spot + moveByHand
+	}
+	return "Bin " + b.Label + " on " + b.Spot + " " + string(b.Why) + moveByHand
+}
+
+// ReadStuckBin reads Core's sentence back, false for one that is about anything
+// else. A sentence with the ending and none of the reasons above (a newer Core's)
+// is a stuck bin all the same: Why is then the sentence without its ending, and
+// Label and Spot are empty.
+func ReadStuckBin(say string) (StuckBin, bool) {
+	said, ok := strings.CutSuffix(say, moveByHand)
+	if !ok {
+		return StuckBin{}, false
+	}
+	about := strings.TrimPrefix(said, "Bin ")
+	if label, spot, ok := strings.Cut(about, " "+string(StuckNotTaken)+" "); ok {
+		return StuckBin{Label: label, Spot: spot, Why: StuckNotTaken}, true
+	}
+	for _, why := range []StuckWhy{StuckLocked, StuckOnHold, StuckNoHome} {
+		if at, ok := strings.CutSuffix(about, " "+string(why)); ok {
+			if i := strings.LastIndex(at, " on "); i > 0 {
+				return StuckBin{Label: at[:i], Spot: at[i+len(" on "):], Why: why}, true
+			}
+		}
+	}
+	return StuckBin{Why: StuckWhy(said)}, true
 }

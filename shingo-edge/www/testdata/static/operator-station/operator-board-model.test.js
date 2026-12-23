@@ -1,7 +1,7 @@
 // Unit tests for operator-board-model.js: the board's layout from its tiles,
-// the parts a loader tile draws, coverage, the CLEAR panel's highlight, a
-// window's words, the board a station of loader tiles draws (boardModel) and
-// its fit (fitBoard), with the proofs that no part number or bin code clips.
+// the parts a loader tile draws, coverage, the CLEAR panel's highlight, the board
+// a station of loader tiles draws (boardModel) and its fit (fitBoard), with the
+// proofs that no part number or bin code clips.
 //
 // A case of TestJSUnits: the model is pure, so it runs as it ships in a vm
 // with its `export`s dropped.
@@ -167,26 +167,7 @@ eq(M.clearHighlight(cart, [row('PART-A', 0, ridesTwo)]), { bin_type: 'TOTE-1' },
 eq(M.clearHighlight(tile('consume', { bin: { occupied: true, bin_type_code: 'RACK-1' } }), [row('PART-A', 0, ridesTwo)]),
     { bin_type: 'KD-1' }, 'clearHighlight: a cart of a type the waiting row\'s part does not ride: the part\'s first carrier');
 
-// ── windowWords ──
-const W = (t, active) => M.windowWords(t, 'FULL', !!active);
-eq(W(tile('consume', { bin: stocked('PART-A') }), true), 'PART-A', 'an unloader window holding a full: the part, a next full inbound or not');
-eq(W(tile('consume', { bin: { occupied: false } }), true), 'AWAITING FULL', 'a live order: AWAITING');
-eq(W(tile('produce', { bin: stocked('PART-A') })), 'PART-A', 'a bin with a part: the part');
-eq(W(tile('produce', { runtime: { remaining_uop_cached: 4 } })), 'LOADED', 'counted parts, no bin read: LOADED');
-eq(W(tile('produce', { bin: { occupied: true, payload_code: '' } })), 'EMPTY', 'an empty: EMPTY');
-eq(W(tile('produce', { bin: { occupied: false } })), 'NO BIN', 'nothing there: NO BIN');
-eq(W(tile('produce')), 'COULD NOT LOOK', 'no bin read at all: COULD NOT LOOK (fixed: it said NO BIN)');
-{
-    // A home whose clear runs with its empty still on it: CLEARING, not AWAITING
-    // (the node grid's tile; the board's card says the same job).
-    const home = Object.assign(tile('produce', { bin: { occupied: true, payload_code: '' } }), {
-        orders: [{ status: 'reshuffling', order_type: 'move', source_node: 'W1', delivery_node: 'W1', payload_code: 'PART-A' }] });
-    home.node.core_node_name = 'W1';
-    eq(W(home, true), 'CLEARING', 'a home whose clear runs with its empty on it: CLEARING (changed: AWAITING)');
-    eq(W(Object.assign({}, home, { bin_state: { occupied: false } }), true), 'AWAITING FULL', 'the empty lifted: AWAITING, as before');
-    eq(vm.runInContext('CLEAR_RUNNING', ctx), 'Robot on its way for the empty · partial follows', 'the job words, one spelling for board and grid');
-}
-
+eq(vm.runInContext('CLEAR_RUNNING', ctx), 'Robot on its way for the empty · partial follows', 'the clear\'s job words, one spelling for board and panel');
 
 // ═════════════════════════════════════════════════════════════════════════════
 // The board
@@ -810,7 +791,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
 // An unloader's full asked of Core and not answered: the server's sentence is
 // the window card's note, so the board never shows the ask as nothing at all.
 {
-    const PENDING = 'A full of PART-A is asked of Core; no answer yet';
+    const PENDING = 'Request sent: PART-A';
     const b = B({ station: {}, nodes: [bt(1, 'SMN_U1', { role: 'consume', parts: ['PART-A'], bin: NOBIN, askPending: PENDING })], serves: [] });
     eq(zone(b, 'windows').cards.map(c => c.note), [PENDING], 'a pending U1 ask is the window card note');
 }

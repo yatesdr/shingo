@@ -9,10 +9,8 @@ import (
 )
 
 // Migration 77: orders.delivery_node's comment says what the column is. The
-// comment v77 replaces called it a display value for a complex order that
-// nothing correctness-critical reads, independent of Core's: the line REQUEST
-// guard decides on it (guardLineRequest), and Core's word rewrites it to the
-// plan's last set-down (planRowOf). SQLite keeps a column's comment in the
+// comment v77 replaces called it independent of Core's: Core's word rewrites it
+// to the plan's last set-down (planRowOf). SQLite keeps a column's comment in the
 // table's stored CREATE text, so v77 rebuilds orders (rebuildTable) with that
 // text, the comment replaced and every other byte kept. A file whose stored
 // text does not carry the old comment (one older than the baseline) is left
@@ -39,10 +37,8 @@ const v77NewComment = `    -- delivery_node: where the order ends. For a SIMPLE 
     -- destination) it is the destination. For a COMPLEX order it is where the
     -- robot finishes, as this Edge built the leg ('' on a steady swap's
     -- auto-confirm legs), until Core changes the route: Core's word then
-    -- rewrites it to the new plan's last set-down. Decisions read it for both
-    -- kinds: the line REQUEST guard (guardLineRequest) refuses a request while
-    -- a live order, a complex leg included, names the line's node here. It does
-    -- not say where a complex leg's bins rest: that is read off steps_json
+    -- rewrites it to the new plan's last set-down. It does not say where a
+    -- complex leg's bins rest: that is read off steps_json
     -- (protocol.OrderPlacesBinAt).
     --
     -- It is NOT Core's orders.delivery_node. Edge does not send one:

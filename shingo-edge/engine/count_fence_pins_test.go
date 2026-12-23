@@ -324,14 +324,13 @@ func rowFixture(t *testing.T, coreNode string) (*Engine, int64, func(parts int))
 
 // TestSeatWriters_TakeTheCountLock: the seat writers wait for countMu. Each is
 // started while the test holds the lock; it must not have written the seat
-// (its cart or its count) until the lock is let go, and must have written
-// what it writes (the count, or for bindsOnly the cart) after.
+// (its cart or its count) until the lock is let go, and must have written the
+// count after.
 func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name      string
-		write     func(eng *Engine, nodeID, binID int64)
-		bindsOnly bool // writes the cart, not the count
+		name  string
+		write func(eng *Engine, nodeID, binID int64)
 	}{
 		{"carrierLeftAsSeen", func(eng *Engine, nodeID, _ int64) {
 			rt, err := eng.db.GetProcessNodeRuntime(nodeID)
@@ -339,14 +338,14 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 				err = eng.carrierLeftAsSeen(nodeID, "LOCK-SEAT", seatSawOf(rt), 0, "reseat")
 			}
 			_ = err // a failed write reads back as the fixture's 25
-		}, false},
+		}},
 		{"setSeatCountLocked", func(eng *Engine, nodeID, binID int64) {
 			rt, err := eng.db.GetProcessNodeRuntime(nodeID)
 			if err == nil {
 				_, err = eng.setSeatCountLocked(processes.CarrierOf(rt), nil, 7, binID, 4, "")
 			}
 			_ = err // as carrierLeftAsSeen's: a failed write reads back as the fixture's 25
-		}, false},
+		}},
 		{"the release count", func(eng *Engine, nodeID, binID int64) {
 			node, err := eng.db.GetProcessNode(nodeID)
 			rt, rerr := eng.db.GetProcessNodeRuntime(nodeID)
@@ -354,7 +353,7 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 				return
 			}
 			eng.writeReleaseCount(node, rt, binID, 7, false, false)
-		}, false},
+		}},
 		{"the release count with no accumulator", func(eng *Engine, nodeID, binID int64) {
 			eng.SetInventoryDeltaSink(nil)
 			node, err := eng.db.GetProcessNode(nodeID)
@@ -363,10 +362,16 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 				return
 			}
 			eng.writeReleaseCount(node, rt, binID, 7, false, false)
-		}, false},
-		{"the loaded cart's bind", func(eng *Engine, nodeID, binID int64) {
-			eng.bindLoadedCart(nodeID, binID+1, 9)
-		}, true},
+		}},
+		{"the LOAD's seat", func(eng *Engine, nodeID, binID int64) {
+			node, err := eng.db.GetProcessNode(nodeID)
+			rt, rerr := eng.db.GetProcessNodeRuntime(nodeID)
+			if err != nil || rerr != nil {
+				return
+			}
+			other := binID + 1
+			eng.seatManuallyLoadedBin(node, rt, nil, &other, 9, 7, "PART-LOADED")
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -390,11 +395,7 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 			}
 			eng.countMu.Unlock()
 			<-done
-			if c.bindsOnly {
-				if got := cart(); got == fixtureCart {
-					t.Errorf("%s: the seat still holds cart %s after the lock was let go: nothing was bound", c.name, got)
-				}
-			} else if got := runtimeCount(t, eng, nodeID); got == 25 {
+			if got := runtimeCount(t, eng, nodeID); got == 25 {
 				t.Errorf("%s: the seat still reads 25 after the lock was let go: nothing was written", c.name)
 			}
 		})

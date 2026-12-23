@@ -49,7 +49,7 @@ const (
 // redirect at one wait exactly one wins. cause is who asked and why, for the
 // cancel the act makes where it cannot redirect. The string says what was
 // done. It sets no bin on a line position; a changeover's CANCEL does
-// (redirectHome).
+// (redirectHome). The tests' door: Core redirects through changeoverAct.
 // PIN: TestRedirectHome_TheActByWhereEachBinIs
 func (d *Dispatcher) RedirectHome(orderID int64, cause CancelCause) (RedirectVerdict, string) {
 	return d.redirectHome(orderID, cause, false)

@@ -1,6 +1,6 @@
 # Bin Transit State
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 This document covers how Shingo tracks bins while they're physically in
 flight, and how dropoff capacity gates dispatch.
@@ -300,14 +300,16 @@ when the upstream order delivers.
 While a leg works a cell, the station card (`cellCardAction`) offers no new
 request; its disabled label says why:
 
-- `SENT, WAITING FOR CORE` — Core has not taken the order, or has taken one leg
+- `REQUEST SENT` — Core has not taken the order, or has taken one leg
   of a pair (`Order.AwaitsCore`), with a CANCEL while the station can still call
   the request off (`coreWaitAt`); a second press answers the same
 - `IN QUEUE: <reason>` — Core holds the order, with its queue reason
 - `ROBOT IN TRANSIT` — order dispatched, robot moving
-- `WAITING FOR OTHER ROBOT` — a pair released as one, not yet releasable: the
-  label says how many legs are parked, names the leg to watch, and lists every
-  distinct cause across the pair (`pairWaitingLabel`)
+- `ROBOT WAITING` — the robot stands at a wait Core owns
+- `1 OF 2 PARKED` — a pair released as one, not yet releasable: how many of its
+  robots are parked, or `ROBOTS COMING`, or `RELEASED · SENT` until a released
+  robot leaves, with every distinct cause across the pair under it
+  (`pairWaitAction`)
 
 ### Anomaly recovery
 

@@ -44,10 +44,10 @@ func (l *idleLine) stationPress(t *testing.T, id int64) {
 // After each the row reads staged with Core's kind, and the rule leaves it.
 // The station's own wait, which Core never releases, is sent back.
 //
-// A leg the Edge learned was staged only from its boot reconcile carries no
-// wait at all: Core's order.staged lives 10 minutes (protocol.FallbackTTL),
-// and the reconcile's snapshot names no wait (protocol.OrderStatusSnapshot).
-// Its first wait may be Core's lane wait, which Core releases when it chooses.
+// A leg the Edge has learned was staged only from its reconcile carries no wait
+// at all: the reconcile's snapshot names none (protocol.OrderStatusSnapshot),
+// and Core's order.staged, which does, may still be on its way. Its first wait
+// may be Core's lane wait, which Core releases when it chooses.
 func TestIdleCancel_ARobotCoreReleasedIsNotSentBack(t *testing.T) {
 	t.Parallel()
 	zero := 0

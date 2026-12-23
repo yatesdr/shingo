@@ -394,13 +394,6 @@ const CancelReasonAbandonedPrefix = "abandoned:"
 // so a reader of the prefix files it as a wait given up, not a person's stop.
 const CancelReasonLineIdle = CancelReasonAbandonedPrefix + " line idle"
 
-// CancelReasonChangeoverPrefix opens the reason of each cancel Core's
-// changeover act writes (shingocore/dispatch's changeoverAct), the process's
-// name after it. The Edge reads it on a changeover's own leg as that
-// changeover's CANCEL (shingoedge/engine's endedByCancelsAct), so the read
-// holds across an Edge restart.
-const CancelReasonChangeoverPrefix = "changeover of process "
-
 // OrderReceipt confirms delivery acceptance.
 type OrderReceipt struct {
 	// OrderUUID names the delivered order.
@@ -643,9 +636,10 @@ type BinLanded struct {
 
 // BinReturn tells a station what became of a bin its cancelled or failed order
 // left on a robot's deck or short of its last drop. Sent on SubjectBinReturn,
-// keyed by that order's uuid, at most twice per bin: returning (the return
-// order was dispatched or parked), then returned (it completed); or held, when
-// no return was made or the return order ended without placing the bin.
+// keyed by that order's uuid, for each step of the bin's way home: held, while
+// no return could be made for it; returning, when the return order is
+// dispatched or parked; then returned, when it completed, or held, when it
+// ended without placing the bin.
 // Destination is where the return takes the bin and Reason the hold's
 // sentence, which says where the bin is when Core knows (on a robot, or set
 // down at a node): display text the Edge stores and shows, and decides nothing
@@ -660,8 +654,8 @@ type BinReturn struct {
 	At          time.Time `json:"at"`
 }
 
-// BinReturn states. returned and held are final for an episode; the Edge
-// keeps either over a late returning.
+// BinReturn states. returned is final; between the other two the Edge shows the
+// one with the later At.
 // PIN: TestUpsertBinReturn_OutOfOrderArrivalKeepsTheFinalState
 const (
 	BinReturnReturning = "returning"
@@ -761,6 +755,22 @@ type ComplexOrderStep struct {
 	// source, and stages at the spot like any staging.
 	// PIN: TestComplexOrderStep_SpareNode_MixedVersion
 	SpareNode string `json:"spare_node,omitempty"`
+	// ElseFrom names where a pickup's bin is fetched from when none is at Node
+	// and none is on its way there; Empty and PayloadCode say which bin. An
+	// index swap's lift off the back position names it, and so does the lift
+	// that brings a tool change's bin back. Ignored on a dropoff or wait. An
+	// older Core ignores it: a steady swap's back is fetched for as before, and
+	// any other such pickup waits for a bin at Node.
+	// PIN: TestComplexOrderStep_ElseFrom_MixedVersion
+	ElseFrom string `json:"else_from,omitempty"`
+	// IfThere marks a lift that clears a node the robot is about to hold at: a
+	// tool change's, off a kept spot. Core makes it for a bin in the way, and
+	// takes that bin home, whatever set-down follows; it leaves the lift and the
+	// set-down out where no bin stands, or the one the order's own fetch takes
+	// (SpareNode). Ignored on a dropoff or wait. An older Core ignores it: the
+	// lift takes the order's part there, or waits for it.
+	// PIN: TestComplexOrderStep_IfThere_MixedVersion
+	IfThere bool `json:"if_there,omitempty"`
 	// WaitKind declares who may advance a wait step, so a station can tell a
 	// wait it owns (one an operator ends) from one only Core advances, and
 	// Core's release fence keys on the same stamp. Values are WaitKindStation

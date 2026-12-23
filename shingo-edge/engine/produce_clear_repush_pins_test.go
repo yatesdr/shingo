@@ -51,6 +51,7 @@ func TestProduceClear_RePushesOnlyItsOwnLoader(t *testing.T) {
 
 	before := asks.asks.Load()
 	testutil.MustNoErr(t, eng.ClearBin(waID, "", false, nil), "ClearBin at a produce window")
+	awaitAsks(t, eng)
 	if n := scActiveEmptiesTo(t, db, wb); n != 0 {
 		t.Errorf("empties staged at the OTHER loader's window %s = %d, want 0", wb, n)
 	}

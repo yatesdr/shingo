@@ -240,8 +240,8 @@ func TestKanbanPin_CancelLeavesAnotherFlowsOrderLive(t *testing.T) {
 
 // TestKanbanPin_CancelLeavesAnUnlinkedOrderOfTheEpisodeLive: carrying the
 // changeover's origin does not make an order the cancel's. An order attributed to
-// the episode and linked to no task (a keeper refill at liftingOrigin outside the
-// spots) stays live with its origin.
+// the episode and linked to no task (here a refill of a node the changeover does
+// not change) stays live with its origin.
 func TestKanbanPin_CancelLeavesAnUnlinkedOrderOfTheEpisodeLive(t *testing.T) {
 	t.Parallel()
 	p := seedKPPress(t)
@@ -382,7 +382,7 @@ func TestKanbanPin_AChangeoverClosedBeforeItsOpenWasSentConverges(t *testing.T) 
 // TestKanbanPin_StartWhoseRereadFailsLeavesTheEpisodeOpen: the one error return
 // after the open reports a read, not the changeover. Its orders are out, so the
 // episode stays open and nothing tells Core otherwise. The start re-reads its
-// row by id (row 10), so the failure is the row gone under it.
+// row by id, so the failure is the row gone under it.
 func TestKanbanPin_StartWhoseRereadFailsLeavesTheEpisodeOpen(t *testing.T) {
 	t.Parallel()
 	p := seedKPPress(t)

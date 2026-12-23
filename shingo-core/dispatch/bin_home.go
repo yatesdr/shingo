@@ -3,7 +3,9 @@ package dispatch
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"log"
+	"slices"
 	"strings"
 
 	"shingo/protocol"
@@ -37,71 +39,155 @@ import (
 //  6. nowhere: the caller leaves the bin where it is, on a robot's back or
 //     where it was set down, and says why.
 
+// homeOffer is one rule's answer: a place, by its node's name, with the audit
+// note that goes with it; or none, node being "". no is why the place was
+// refused: the whole of it with no node, else the words before the room
+// check's own.
+type homeOffer struct{ node, note, no string }
+
 // BinHome is where bin goes home, carrier being the order it rode (nil when
 // none is on record: only the declared walk runs, with no process its own).
-// The string is the audit note; the error, a refusal naming every place tried.
-// Each answer names a real place the bin can drop on now.
+// The string is the audit note, with what refused the bin before; the error is
+// a refusal naming what each rule that applied tried.
 // PIN: TestBinHome_EachRuleInItsOrder (engine)
 func (d *Dispatcher) BinHome(bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string, error) {
 	return d.binHome(bin, carrier, true)
 }
 
 // binHome is BinHome; toLine false skips rule 1 for a bin lifted off a line
-// position, which then goes by what it holds.
+// position, which then goes by what it holds. A rule only offers a place
+// (homeOffers): whether the bin can be set down there now is asked here, once,
+// of every offer (dropAt), and a place that refuses it is passed over for the
+// next. The carrier's own booking takes no room from the bin's planned last
+// drop, nor the bin from the node it stands on.
 func (d *Dispatcher) binHome(bin *bins.Bin, carrier *orders.Order, toLine bool) (*nodes.Node, string, error) {
 	if bin == nil {
 		return nil, "", errors.New("no bin")
 	}
-	lift, planned, asked := cartTrip(carrier, bin.ID)
-	line := lift != "" && d.liftedOffLine(lift, carrier)
-	if bin.QualityHold {
-		return d.heldHome(bin, carrier, lift, planned, line)
-	}
-	if lift != "" && planned == lift && (toLine || !line) {
-		n, why := d.dropAt(lift, bin, carrier)
-		if n != nil {
-			return n, "back on " + lift + ", which it was set aside from", nil
+	_, planned, _ := cartTrip(carrier, bin.ID)
+	var refused []string
+	for o := range d.homeOffers(bin, carrier, toLine) {
+		why := o.no
+		if o.node != "" {
+			var own *orders.Order
+			if o.node == planned {
+				own = carrier
+			}
+			n, room := d.dropAt(o.node, bin, own)
+			if n != nil {
+				return n, joinWhy(o.note, strings.Join(refused, "; ")), nil
+			}
+			why += room
 		}
-		log.Printf("dispatch: bin %d's home %s: %s; it goes by what it holds", bin.ID, lift, why)
+		if !slices.Contains(refused, why) {
+			refused = append(refused, why)
+		}
 	}
-	if carrier != nil && lift != "" && planned != "" {
-		t, why := dropByContents(d.db, d.pure, carrier, bin, bin.UOPRemaining, lift, planned, asked,
-			binresolver.KnownCarrier(bin))
-		if t != "" {
-			if n, err := d.db.GetNodeByDotName(t); err == nil && n != nil {
-				return n, strings.TrimSuffix(why, ","), nil
+	return nil, "", errors.New(strings.Join(refused, "; "))
+}
+
+// homeOffers is what each rule at the top of this file offers for the bin, in
+// that order, the rules after 0 and 4 not asked. A rule reads nothing until
+// every offer before it was refused.
+func (d *Dispatcher) homeOffers(bin *bins.Bin, carrier *orders.Order, toLine bool) iter.Seq[homeOffer] {
+	return func(yield func(homeOffer) bool) {
+		lift, planned, asked := cartTrip(carrier, bin.ID)
+		line := lift != "" && d.liftedOffLine(lift, carrier)
+		if bin.QualityHold {
+			if yield(d.containmentHome(bin, lift, line, "it is on quality hold")) && planned != "" && planned != lift &&
+				!d.liftedOffLine(planned, nil) {
+				yield(homeOffer{node: planned, note: "on quality hold, on to " + planned + ", where its order was taking it"})
+			}
+			return
+		}
+		if lift != "" && planned == lift && (toLine || !line) &&
+			!yield(homeOffer{node: lift, note: "back on " + lift + ", which it was set aside from"}) {
+			return
+		}
+		if carrier != nil && lift != "" && planned != "" {
+			t, why := dropByContents(d.db, d.pure, carrier, bin, bin.UOPRemaining, lift, planned, asked,
+				binresolver.KnownCarrier(bin))
+			if t != "" && !yield(homeOffer{node: t, note: strings.TrimSuffix(why, ",")}) {
+				return
 			}
 		}
+		if lift != "" && !line {
+			if o := d.backWhereLifted(lift, bin, carrier); o.node != "" && !yield(o) {
+				return
+			}
+		}
+		if line && bin.PayloadCode != "" {
+			if c, err := containedAt(d.db, lift, bin.PayloadCode); err == nil && c {
+				yield(d.containmentHome(bin, lift, line, bin.PayloadCode+" is contained at "+lift))
+				return
+			}
+		}
+		d.homeWalk(bin, carrier, yield)
 	}
-	if lift != "" && !line {
-		if n, why := d.backWhereLifted(lift, bin, carrier); n != nil {
-			return n, why, nil
+}
+
+// SpareStays reports whether a bin the ended order o set down short is left
+// where it stands: on the kept spot its own fetch names (plan.Step.SpareNode),
+// the right spare for it (isSpare), which the next swap takes from there. Not
+// when o ended to clear the line (endedToClear): the changeover decides what
+// that spot holds. An error is a read that failed, and no answer.
+// PIN: TestSetDownReturn_TheRightSpareStaysOnItsKeptSpot (engine)
+// PIN: TestCancelCensus_WhereEachBinEnds (engine)
+func (d *Dispatcher) SpareStays(o *orders.Order, binID int64) (bool, error) {
+	var fetch resolvedStep
+	steps, _ := decodeSteps(o.StepsJSON)
+	for _, c := range o.Carts {
+		if c.BinID == binID && c.PickStep != nil && *c.PickStep >= 0 && *c.PickStep < len(steps) &&
+			steps[*c.PickStep].SpareNode != "" {
+			fetch = steps[*c.PickStep]
 		}
 	}
-	if line && bin.PayloadCode != "" {
-		if c, err := containedAt(d.db, lift, bin.PayloadCode); err == nil && c {
-			return d.containmentHome(bin, lift, line, bin.PayloadCode+" is contained at "+lift)
+	if fetch.SpareNode == "" {
+		return false, nil
+	}
+	bin, err := d.db.GetBin(binID)
+	if err != nil || bin.NodeName != fetch.SpareNode {
+		return false, err
+	}
+	if clear, err := d.endedToClear(o); err != nil || clear {
+		return false, err
+	}
+	return d.isSpare(bin, protocol.SpareKeepRequest{Line: o.ProcessNode, Empty: fetch.Empty,
+		PayloadCode: resolvedStepPayload(fetch, o.PayloadCode)})
+}
+
+// endedToClear reports whether o was ended to clear its line: cancelled by a
+// changeover's act (protocol.TermNotNeeded), or on its way home when Core gave
+// up on it (RedirectedHome). A leg the pair rule took (protocol.TermPeerTerminal)
+// ended for its partner's reason, whichever of the two the act came to first.
+func (d *Dispatcher) endedToClear(o *orders.Order) (bool, error) {
+	end, err := d.db.LatestOrderHistoryForStatus(o.ID, o.Status)
+	if err == nil && end != nil && end.Code == string(protocol.TermPeerTerminal) {
+		if o, err = d.db.GetOrderByUUID(o.SiblingOrderUUID); err == nil {
+			end, err = d.db.LatestOrderHistoryForStatus(o.ID, o.Status)
 		}
 	}
-	return d.homeWalk(bin, carrier)
+	if err != nil {
+		return false, err
+	}
+	return RedirectedHome(o) || (end != nil && end.Code == string(protocol.TermNotNeeded)), nil
 }
 
 // TakeHome is where a bin standing on a node goes when it is taken home with
 // no order cut short: BinHome, handed the bin's last order on record that set
 // it down where it stands (setDownBy). A spare a refill fetched goes back where
 // the refill lifted it (rule 3), so whatever supplied it is where it returns; a
-// bin no order on record set down there goes by what it is (rule 5). by is the
-// order handed, nil for none.
+// bin no order on record set down there goes by what it is (rule 5).
 // PIN: TestTakeHome_WhereEachBinOnAKeptSpotGoes (engine)
-func (d *Dispatcher) TakeHome(bin *bins.Bin) (dest *nodes.Node, why string, by *orders.Order, err error) {
+func (d *Dispatcher) TakeHome(bin *bins.Bin) (dest *nodes.Node, why string, err error) {
 	if bin == nil || bin.NodeID == nil {
-		return nil, "", nil, errors.New("the bin stands on no node")
+		return nil, "", errors.New("the bin stands on no node")
 	}
-	if by, err = d.setDownBy(bin); err != nil {
-		return nil, "", nil, fmt.Errorf("could not read the orders of %s: %v", bin.Label, err)
+	by, err := d.setDownBy(bin)
+	if err != nil {
+		return nil, "", fmt.Errorf("could not read the orders of %s: %v", bin.Label, err)
 	}
-	dest, why, err = d.BinHome(bin, by)
-	return dest, why, by, err
+	return d.BinHome(bin, by)
 }
 
 // setDownBy is the newest of the bin's last ten orders whose plan set it down
@@ -171,13 +257,13 @@ func (d *Dispatcher) liftedOffLine(node string, carrier *orders.Order) bool {
 }
 
 // backWhereLifted is rule 3: a fetched bin back where the order first lifted
-// it, if it can drop there. A slot in a store group (directly or in a lane of
-// it) goes back to the group, whose slot chooser picks; a loader's position to
-// its loader; a core node to itself.
-func (d *Dispatcher) backWhereLifted(lift string, bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string) {
+// it. A slot in a store group (directly or in a lane of it) goes back to the
+// group, whose slot chooser picks; a loader's position to its loader; a core
+// node to itself. No offer when the group or the loader has no slot for it.
+func (d *Dispatcher) backWhereLifted(lift string, bin *bins.Bin, carrier *orders.Order) homeOffer {
 	n, err := d.db.GetNodeByDotName(lift)
 	if err != nil || n == nil {
-		return nil, ""
+		return homeOffer{}
 	}
 	src := n
 	for hops := 0; hops < 2 && src.ParentID != nil && src.NodeTypeCode != protocol.NodeClassNGRP; hops++ {
@@ -192,31 +278,32 @@ func (d *Dispatcher) backWhereLifted(lift string, bin *bins.Bin, carrier *orders
 	}
 	if n.NodeTypeCode == protocol.NodeClassNGRP {
 		if dest, why := d.StoreInto(n, bin, carrier); dest != nil {
-			return dest, joinWhy("back to "+n.Name+", where it was fetched from", why)
+			return homeOffer{node: dest.Name, note: joinWhy("back to "+n.Name+", where it was fetched from", why)}
 		}
-		return nil, ""
+		return homeOffer{}
 	}
 	if home, err := d.db.GetLoaderHomeByPositionNode(n.ID); err == nil && home != nil {
 		if dest, why := d.storeIntoLoader(home, bin); dest != nil {
-			return dest, joinWhy("back to "+n.Name+"'s loader, where it was fetched from", why)
+			return homeOffer{node: dest.Name, note: joinWhy("back to "+n.Name+"'s loader, where it was fetched from", why)}
 		}
-		return nil, ""
+		return homeOffer{}
 	}
-	if dest, _ := d.dropAt(n.Name, bin, nil); dest != nil {
-		return dest, "back to " + n.Name + ", where it was fetched from"
-	}
-	return nil, ""
+	return homeOffer{node: n.Name, note: "back to " + n.Name + ", where it was fetched from"}
 }
 
 // dropAt is a single node the bin can be set down on now: enabled, not a
-// robot's or Core's own, taking its carrier, with room. The string says why
-// not. own is the order whose set-down there is this bin's (its planned last
-// drop), which takes no room from it; nil when name is another place.
+// robot's or Core's own, taking its carrier, with room, or the node the bin
+// stands on already. The string says why not. own is the order whose set-down
+// there is this bin's (its planned last drop), which takes no room from it; nil
+// when name is another place.
 // PIN: TestRedirectHome_TheActByWhereEachBinIs
 func (d *Dispatcher) dropAt(name string, bin *bins.Bin, own *orders.Order) (*nodes.Node, string) {
 	n, err := d.db.GetNodeByDotName(name)
 	if err != nil || n == nil {
-		return nil, "it names no node Core knows"
+		return nil, name + " names no node Core knows"
+	}
+	if bin.NodeID != nil && *bin.NodeID == n.ID {
+		return n, ""
 	}
 	if !n.Enabled || n.IsSynthetic {
 		return nil, n.Name + " is not a place a bin is set down"
@@ -235,46 +322,31 @@ func (d *Dispatcher) dropAt(name string, bin *bins.Bin, own *orders.Order) (*nod
 	return n, ""
 }
 
-// containmentHome is rules 0 and 4: the containment destination of the line
-// the bin was lifted off (store.DB.ContainmentRouteForNode), else a refusal
-// that starts with held, the reason the rule applies.
-func (d *Dispatcher) containmentHome(bin *bins.Bin, lift string, line bool, held string) (*nodes.Node, string, error) {
+// containmentHome is what rules 0 and 4 offer: the containment destination of
+// the line the bin was lifted off (store.DB.ContainmentRouteForNode), else a
+// refusal. Either refusal starts with held, the reason the rule applies.
+func (d *Dispatcher) containmentHome(bin *bins.Bin, lift string, line bool, held string) homeOffer {
 	if !line {
-		return nil, "", errors.New(held + ", and it was not lifted off a line that declares a containment destination")
+		return homeOffer{no: held + ", and it was not lifted off a line that declares a containment destination"}
 	}
 	_, route, ambiguous, err := d.db.ContainmentRouteForNode(lift)
 	if err != nil || ambiguous || route == "" {
-		return nil, "", errors.New(held + ", and " + lift + " declares no one containment destination")
+		return homeOffer{no: held + ", and " + lift + " declares no one containment destination"}
 	}
 	dest, err := d.db.GetNodeByDotName(route)
 	if err != nil || dest == nil {
-		return nil, "", errors.New(held + ", and its containment destination " + route + " names no node Core knows")
+		return homeOffer{no: held + ", and its containment destination " + route + " names no node Core knows"}
 	}
+	o := homeOffer{node: dest.Name, note: "to containment at " + route,
+		no: held + ", and containment at " + route + " refused it: "}
 	if dest.NodeTypeCode == protocol.NodeClassNGRP {
 		slot, why := d.StoreInto(dest, bin, nil)
 		if slot == nil {
-			return nil, "", errors.New(held + ", and containment at " + route + " refused it: " + why)
+			return homeOffer{no: o.no + why}
 		}
-		return slot, joinWhy("to containment at "+route, why), nil
+		o.node, o.note = slot.Name, joinWhy(o.note, why)
 	}
-	slot, why := d.dropAt(dest.Name, bin, nil)
-	if slot == nil {
-		return nil, "", errors.New(held + ", and containment at " + route + " refused it: " + why)
-	}
-	return slot, "to containment at " + route, nil
-}
-
-// heldHome is rule 0: the line's containment destination, else the drop its
-// order was taking it to when that is no line position and takes it now.
-func (d *Dispatcher) heldHome(bin *bins.Bin, carrier *orders.Order, lift, planned string, line bool) (*nodes.Node, string, error) {
-	n, why, err := d.containmentHome(bin, lift, line, "it is on quality hold")
-	if err == nil || planned == "" || planned == lift || d.liftedOffLine(planned, nil) {
-		return n, why, err
-	}
-	if dest, _ := d.dropAt(planned, bin, carrier); dest != nil {
-		return dest, "on quality hold, on to " + planned + ", where its order was taking it", nil
-	}
-	return nil, "", err
+	return o
 }
 
 func joinWhy(tier, why string) string {
@@ -284,19 +356,21 @@ func joinWhy(tier, why string) string {
 	return tier + "; " + why
 }
 
-// homeWalk is rule 5, the declared walk: it walks HomeSources and takes the
-// first StoreInto answer; with none, it refuses with a sentence naming every
-// place tried and why it said no.
-func (d *Dispatcher) homeWalk(bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string, error) {
+// homeWalk is rule 5, the declared walk: it offers each HomeSources place with
+// a slot for the bin (StoreInto), then refuses with a sentence naming every
+// place that had none and why it said no.
+func (d *Dispatcher) homeWalk(bin *bins.Bin, carrier *orders.Order, yield func(homeOffer) bool) {
 	srcs, err := d.HomeSources(bin, carrier)
-	if err != nil {
-		return nil, "", fmt.Errorf("could not read where %s is sourced from: %v", describeBinLoad(bin), err)
-	}
-	if len(srcs) == 0 {
-		if bin.PayloadCode == "" {
-			return nil, "", fmt.Errorf("no claim declares a place for an empty %s", bin.BinTypeCode)
-		}
-		return nil, "", fmt.Errorf("no claim reports where %s is sourced from", bin.PayloadCode)
+	switch {
+	case err != nil:
+		yield(homeOffer{no: fmt.Sprintf("could not read where %s is sourced from: %v", describeBinLoad(bin), err)})
+		return
+	case len(srcs) == 0 && bin.PayloadCode == "":
+		yield(homeOffer{no: "no claim declares a place for an empty " + bin.BinTypeCode})
+		return
+	case len(srcs) == 0:
+		yield(homeOffer{no: "no claim reports where " + bin.PayloadCode + " is sourced from"})
+		return
 	}
 	var refusals []string
 	for _, s := range srcs {
@@ -307,13 +381,17 @@ func (d *Dispatcher) homeWalk(bin *bins.Bin, carrier *orders.Order) (*nodes.Node
 			}
 		}
 		dest, why := d.StoreInto(s.Node, bin, carrier)
-		if dest != nil {
-			return dest, joinWhy("returned to "+s.Name+", a declared place for "+describeBinLoad(bin), why), nil
+		if dest == nil {
+			refusals = append(refusals, s.Name+": "+why)
+		} else if !yield(homeOffer{node: dest.Name,
+			note: joinWhy("returned to "+s.Name+", a declared place for "+describeBinLoad(bin), why)}) {
+			return
 		}
-		refusals = append(refusals, s.Name+": "+why)
 	}
-	return nil, "", fmt.Errorf("every place %s is sourced from refused it (%s)",
-		describeBinLoad(bin), strings.Join(refusals, "; "))
+	if len(refusals) > 0 {
+		yield(homeOffer{no: fmt.Sprintf("every place %s is sourced from refused it (%s)",
+			describeBinLoad(bin), strings.Join(refusals, "; "))})
+	}
 }
 
 // HomeSource is one place the plant sources this bin from, by the name the

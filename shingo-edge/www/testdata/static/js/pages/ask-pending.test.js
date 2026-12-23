@@ -43,7 +43,7 @@ function extractFn(src, name) {
     throw new Error('unclosed function ' + name);
 }
 
-const PENDING = { status: 'pending', pending: true, notice: 'sent — waiting for Core' };
+const PENDING = { status: 'pending', pending: true, notice: 'Request sent' };
 
 // A transport whose every action is answered 202 pending: api.post resolves
 // the body (shingoedge.js answered reads any 2xx as done), postAct returns it.

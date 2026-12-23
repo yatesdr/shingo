@@ -20,7 +20,10 @@ func fitWords(steps []Step, orderPart string) string {
 		switch s.Action {
 		case protocol.ActionPickup:
 			what := s.PayloadCode
-			if what == "" {
+			switch {
+			case s.IfThere:
+				what = "its bin"
+			case what == "":
 				what = orderPart
 			}
 			if s.Empty {
@@ -74,13 +77,77 @@ var indexOnBare = map[string][2]string{
 	"index/robot 3 refills": {"lift B (BACK), set LINE", "lift B (BACK), set LINE"},
 }
 
+// toolWant is the plan a tool change wants on its floor: the old bin out, a bin
+// that stands where the new one is held taken home, and the new one brought there
+// for Tooling done. A bin carried over goes out and comes back; with none on the
+// line a new one is fetched after Tooling done, and the spot is not held at.
+func toolWant(c fitvectors.Case) string {
+	brings, old, to, outAndBack := "NEXT", "PART", "OUT", c.Tool.Kind == "same part, out and back"
+	if strings.HasPrefix(c.Tool.Kind, "same part") {
+		brings = "PART"
+	}
+	if c.Role == string(protocol.ClaimRoleProduce) {
+		brings = "empty for " + brings
+	}
+	if c.Shape == "sequential parked side" && c.Role == string(protocol.ClaimRoleProduce) {
+		old = "empty for " // the side that waits holds an empty, and its order names no part
+	}
+	if c.Tool.Markets == "one" {
+		to = "IN"
+	}
+	var steps []string
+	if c.Tool.Kind == "new position" && strings.HasPrefix(c.Shape, "index") {
+		steps, old = []string{"wait LINE (ready)"}, "NEXT"
+	}
+	if c.Floor.Line == "full" {
+		if outAndBack {
+			return "lift LINE (PART), set OUT-STG, wait OUT-STG (tooling_done), lift OUT-STG (" + brings + "), set LINE"
+		}
+		steps = append(steps, "lift LINE ("+old+")", "set "+to)
+	}
+	from, holdAt := "IN", map[string]string{"staging": "IN-STG", "spot": "SPOT", "source": "IN"}[c.Tool.Held]
+	switch c.Floor.Spot {
+	case "coming":
+		return "waits for SPOT"
+	case "right":
+		from = "SPOT"
+	case "leaving", "wrong":
+		if !outAndBack {
+			steps = append(steps, "lift SPOT (its bin)", "set its home")
+		}
+	}
+	if outAndBack {
+		holdAt = from
+	}
+	fetch, hold := "lift "+from+" ("+brings+")", "wait "+holdAt+" (tooling_done)"
+	switch {
+	case c.Tool.Held == "": // the position is dropped: nothing comes
+		return strings.Join(steps, ", ")
+	case holdAt == from && from != "SPOT" || outAndBack: // the robot waits under the bin
+		fetch, hold = hold, fetch
+	}
+	return strings.Join(append(steps, fetch, hold, "set LINE"), ", ")
+}
+
+// inTheWay is what stands on a case's kept spot that a tool change is to be rid
+// of: a bin that is not the one its fetch takes there.
+func inTheWay(c fitvectors.Case) map[string]InTheWay {
+	if c.Tool == nil || (c.Floor.Spot != "leaving" && c.Floor.Spot != "wrong") {
+		return nil
+	}
+	return map[string]InTheWay{"SPOT": {Bin: 5, Home: "its home"}}
+}
+
 // fitWant is the plan a case wants, and why where it is not the Edge's own.
 func fitWant(t *testing.T, c fitvectors.Case) (want, why string) {
 	t.Helper()
+	if c.Tool != nil {
+		return toolWant(c), "a tool change's own plan"
+	}
 	bringsPart := map[string]string{"steady": "PART", "changeover": "NEXT"}[c.Moment]
-	brings, back := bringsPart, "PART"
+	brings, backThen := bringsPart, "PART"
 	if c.Role == string(protocol.ClaimRoleProduce) {
-		brings, back = "empty for "+bringsPart, "empty for PART"
+		brings, backThen = "empty for "+bringsPart, "empty for PART"
 	}
 	written := func(forms [2]string) string {
 		w, at := forms[0], "IN-STG"
@@ -90,7 +157,7 @@ func fitWant(t *testing.T, c fitvectors.Case) (want, why string) {
 		if c.Floor.Spot == "right" {
 			w = forms[1]
 		}
-		w = strings.NewReplacer("%s", brings, "BACK", back, "AT", at).Replace(w)
+		w = strings.NewReplacer("%s", brings, "BACK", brings, "AT", at).Replace(w)
 		return w
 	}
 	index := strings.HasPrefix(c.Shape, "index/robot")
@@ -112,22 +179,27 @@ func fitWant(t *testing.T, c fitvectors.Case) (want, why string) {
 		}
 		legs = append(legs, fitWords(fitSteps(t, l), l.Payload))
 	}
-	return strings.Join(legs, " | "), why
+	want = strings.Join(legs, " | ")
+	if index && c.Moment == "changeover" {
+		want = strings.Replace(want, "lift B ("+backThen+")", "lift B ("+brings+")", 1)
+		why = "an index press's lift at the back asks for the bin the line is to run on"
+	}
+	return want, why
 }
 
 // TestFit_IsTheEdgesPlanOrADifferenceWrittenDown: over every swap type, role
 // and moment on every floor, the whole swap fitted to the floor is the plan the
 // Edge made with a perfect copy of Core's bins, but for the differences fitWant
-// writes out.
+// writes out. A tool change is judged by the plan its floor wants (toolWant).
 func TestFit_IsTheEdgesPlanOrADifferenceWrittenDown(t *testing.T) {
 	t.Parallel()
 	cases, err := fitvectors.Cases()
 	if err != nil || len(cases) == 0 {
-		t.Fatalf("%d cases, %v: regenerate them from shingo-edge (TestFitVectors_AreTheEdgesPlans)", len(cases), err)
+		t.Fatalf("%d cases, %v: regenerate them from shingo-edge (TestFitVectors_SentIsTheEdgesPlan)", len(cases), err)
 	}
 	reasons := map[string]int{}
 	for _, c := range cases {
-		f := Floor{Line: "LINE", LineBare: c.Floor.Line == "empty", Spares: map[string]Spare{}}
+		f := Floor{Line: "LINE", LineBare: c.Floor.Line == "empty", Spares: map[string]Spare{}, InTheWay: inTheWay(c)}
 		switch c.Floor.Spot {
 		case "right":
 			f.Spares["SPOT"] = SpareStands
@@ -200,8 +272,9 @@ func TestFit_AnOlderEdgesPlan(t *testing.T) {
 }
 
 // TestFit_AnOldBinGoesWhereTheNewOneComesFrom: a line may send its old bins to
-// the place its new ones come from, one market for both. Every plan of the table
-// with the two made one node is fitted as it is with two.
+// the place its new ones come from, one market for both. Every swap of the table
+// with the two made one node is fitted as it is with two. A tool change's cases
+// name their own markets.
 //
 // Scar: the fetch of the back's bin was read as the old bin lifted again, so a
 // bare index line's back was left bare, or one robot waited for a partner that
@@ -223,6 +296,9 @@ func TestFit_AnOldBinGoesWhereTheNewOneComesFrom(t *testing.T) {
 		return out
 	}
 	for _, c := range cases {
+		if c.Tool != nil {
+			continue
+		}
 		plans := make([][]Step, 2)
 		for i, l := range c.Sent {
 			plans[i] = fitSteps(t, l)
@@ -243,9 +319,11 @@ func TestFit_AnOldBinGoesWhereTheNewOneComesFrom(t *testing.T) {
 
 // TestFit_WhatTheTableCannotHold: a request that was old when Core first read
 // it keeps its wait at a line that reads bare; a fetch that names its bin (the
-// operator's pick) still names it where it takes it off the spot; the lift the
-// Edge sends at a line that holds a bin is never left out; and a robot held
-// under the bin it fetches is held at the spot when it takes the spare.
+// operator's pick) still names it where it takes it off the spot, and neither it
+// nor one that names a kept spot is the lift of a bin set down at its source
+// just before; the lift the Edge sends at a line that
+// holds a bin is never left out; and a robot held under the bin it fetches is
+// held at the spot when it takes the spare.
 func TestFit_WhatTheTableCannotHold(t *testing.T) {
 	t.Parallel()
 	step := func(action, node string) Step { return Step{Action: action, Node: node} }
@@ -257,6 +335,9 @@ func TestFit_WhatTheTableCannotHold(t *testing.T) {
 	old := slices.Clone(swap)
 	old[2].KeepWait = true
 	spare := Floor{Line: "LINE", Part: "PART", Spares: map[string]Spare{"SPOT": SpareStands}}
+	carried := func(fetch Step) []Step {
+		return []Step{step("pickup", "SPOT"), step("dropoff", "IN"), fetch, step("dropoff", "LINE")}
+	}
 	held := []Step{{Action: protocol.ActionWait, Node: "IN", Purpose: "tooling_done"},
 		{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "LINE")}
 	for _, c := range []struct {
@@ -268,6 +349,10 @@ func TestFit_WhatTheTableCannotHold(t *testing.T) {
 		{"a bare line", swap, bare, "lift IN (PART), set LINE"},
 		{"a bare line, an old request", old, bare, "lift IN (PART), set SPOT, wait LINE (swap), lift SPOT (PART), set LINE"},
 		{"the picked bin on the spot", swap, spare, "wait LINE (swap), lift LINE (PART), set PARK, lift SPOT (PART), set LINE, lift PARK (PART), set OUT"},
+		{"a spare set down where the picked bin stands", carried(Step{Action: protocol.ActionPickup, Node: "IN", BinID: 7}), bare,
+			"lift SPOT (PART), set IN, lift IN (PART), set LINE"},
+		{"a spare set down where the next one comes from", carried(Step{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT"}), bare,
+			"lift SPOT (PART), set IN, lift IN (PART), set LINE"},
 		{"held at its source", held, spare, "wait SPOT (tooling_done), lift SPOT (PART), set LINE"},
 	} {
 		got, _ := Fit(c.sent, nil, c.f)

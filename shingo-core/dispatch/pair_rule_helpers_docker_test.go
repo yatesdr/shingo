@@ -126,14 +126,17 @@ func prReloadUUID(t *testing.T, db *store.DB, uuid string) *orders.Order {
 }
 
 // prScanPass stands in for one fulfillment scan over the named legs: each leg
-// still acquiring goes to DispatchPreparedComplex in the order given. A pair's
-// non-leader call is the election's no-op, so the order given must not change
-// the outcome — the callers deliberately pass the non-leader first.
+// still acquiring goes to DispatchPreparedComplex in the order given, and one
+// that could not go is parked with the cause it wrote, as the scanner parks it.
+// A pair's non-leader call is the election's no-op, so the order given must not
+// change the outcome — the callers deliberately pass the non-leader first.
 func prScanPass(t *testing.T, d *Dispatcher, db *store.DB, uuids ...string) {
 	t.Helper()
 	for _, u := range uuids {
 		if o := prReloadUUID(t, db, u); protocol.IsAcquiring(o.Status) {
-			_ = d.DispatchPreparedComplex(o)
+			if d.DispatchPreparedComplex(o) != nil && o.Status == StatusPending && o.QueueCause != "" {
+				d.parkBorn(o)
+			}
 		}
 	}
 }

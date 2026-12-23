@@ -52,7 +52,7 @@ func TestBoardNudge_KeepStagedNoteOnChangeOnly(t *testing.T) {
 	eng := testEngine(t, testEngineDB(t))
 	n := boardNudges(eng)
 
-	held := "Keep-staged was stopped here by Pat"
+	held := "Stopped by Pat"
 	steps := []struct {
 		word domain.KeepStagedWord
 		want int

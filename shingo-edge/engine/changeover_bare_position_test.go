@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"testing"
 
 	"shingo/protocol"
@@ -12,10 +13,9 @@ import (
 // changeover_bare_position_test.go — a press with a bare position, changed
 // over.
 //
-// The press's own swap indexes from its back, so on a press with a bare
-// position it lifts where nothing stands. Such a press is planned position by
-// position, each its own whole swap, and Core leaves out the take-away at the
-// bare one as it sends the robots.
+// The plan is the press's own swap whatever stands at it. Core leaves out the
+// take-away at a bare front as it sends the robots, and fetches for a bare back
+// from where the index leg's lift says (ElseFrom).
 
 func seatsAt(empty ...string) func(string) NodeState {
 	bare := map[string]bool{}
@@ -39,7 +39,7 @@ func planPress(state func(string) NodeState) map[string]ChangeoverSituation {
 	diffs := []ChangeoverNodeDiff{{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"} // one carrier: no bin-type split
 	diffs = PlanPressPositions(diffs, ksCatalog(binTypes), state)
-	diffs = ApplyAlreadyDone(diffs, state)
+	diffs = applyAlreadyDone(diffs, state)
 	out := map[string]ChangeoverSituation{}
 	for _, d := range diffs {
 		out[d.CoreNodeName] = d.Situation
@@ -47,32 +47,49 @@ func planPress(state func(string) NodeState) map[string]ChangeoverSituation {
 	return out
 }
 
-func TestChangeoverPress_PlansEachPositionFromItsOwnSeat(t *testing.T) {
+// TestChangeoverPress_IsOneSwapWhateverStandsAtIt: a press that shifts into the
+// entering style is changed over by its own swap on every floor, and the plan is
+// the same one: where a bin is missing is Core's to see as it sends the robots.
+func TestChangeoverPress_IsOneSwapWhateverStandsAtIt(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		seat func(string) NodeState
-		want map[string]ChangeoverSituation
-	}{
-		{"every position held: the press's own swap", seatsAt(),
-			map[string]ChangeoverSituation{"FRONT": SituationSwap}},
-		{"seats unknown: read held, the press's own swap", func(string) NodeState { return NodeState{} },
-			map[string]ChangeoverSituation{"FRONT": SituationSwap}},
-		{"back bare: each position its own swap", seatsAt("BACK"),
-			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationSwap}},
-		{"front bare: each position its own swap", seatsAt("FRONT"),
-			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationSwap}},
-		{"both bare: each position its own swap", seatsAt("FRONT", "BACK"),
-			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationSwap}},
+	want := map[string]ChangeoverSituation{"FRONT": SituationSwap}
+	for name, seat := range map[string]func(string) NodeState{
+		"every position held": seatsAt(),
+		"seats unknown":       func(string) NodeState { return NodeState{} },
+		"back bare":           seatsAt("BACK"),
+		"front bare":          seatsAt("FRONT"),
+		"both bare":           seatsAt("FRONT", "BACK"),
 	} {
-		got := planPress(tc.seat)
-		if len(got) != len(tc.want) {
-			t.Errorf("%s: planned %v, want %v", tc.name, got, tc.want)
-			continue
+		if got := planPress(seat); !maps.Equal(got, want) {
+			t.Errorf("%s: planned %v, want the press's own swap %v", name, got, want)
 		}
-		for n, s := range tc.want {
-			if got[n] != s {
-				t.Errorf("%s: %s planned %s, want %s (all: %v)", tc.name, n, got[n], s, got)
+	}
+}
+
+// TestPressIndex_TheLiftAtTheBackNamesWhereToFetch: the index leg's lift off the
+// back asks for the entering style's bin and names its source, at a steady swap
+// and at a changeover, for both roles, whoever refills the back. It names no
+// kept spot: the spare there is the back's refill.
+func TestPressIndex_TheLiftAtTheBackNamesWhereToFetch(t *testing.T) {
+	t.Parallel()
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
+		for _, by := range []protocol.RefillBy{protocol.RefillByClearingRobot, protocol.RefillByIndexRobot, protocol.RefillByOwnRobot} {
+			from, to := pressClaim("LINE", "B", "PART-A"), pressClaim("LINE", "B", "PART-B")
+			from.Role, to.Role, from.RefillBy, to.RefillBy = role, role, by, by
+			from.InboundSource, to.InboundSource, to.KeepStagedNode = "OLD-SOURCE", "NEW-SOURCE", "SPOT"
+			for moment, c := range map[string]struct {
+				s    swap
+				want protocol.ComplexOrderStep
+			}{
+				"steady": {normalSwap(&to), protocol.ComplexOrderStep{Action: "pickup", Node: "B", ElseFrom: "NEW-SOURCE"}},
+				"changeover": {swap{from: &from, to: &to, wait: readyWait},
+					protocol.ComplexOrderStep{Action: "pickup", Node: "B", ElseFrom: "NEW-SOURCE", PayloadCode: "PART-B"}},
+			} {
+				c.want.Empty = role == protocol.ClaimRoleProduce
+				_, r2 := c.s.pressIndex()
+				if r2[1] != c.want {
+					t.Errorf("%s, %s, refilled by %q: the lift at the back is\n %+v\nwant\n %+v", role, moment, by, r2[1], c.want)
+				}
 			}
 		}
 	}

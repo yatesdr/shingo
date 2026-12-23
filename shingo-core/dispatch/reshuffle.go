@@ -773,5 +773,5 @@ func isNamelessSlot(err error) bool {
 
 // ErrNoShuffleSlot means the reshuffle has nowhere to park its blockers now:
 // congestion, not a fault, so the order waits and retries.
-// PIN: TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles
+// PIN: TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles
 var ErrNoShuffleSlot = plan.ErrNoShuffleSlot

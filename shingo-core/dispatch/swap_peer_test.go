@@ -233,13 +233,13 @@ func TestSwapPeerTerminal_PressIndexR2Skipped_CancelsEvac(t *testing.T) {
 	}
 }
 
-// TestStillTheProcesss: when one leg of a swap ends, its partner is cancelled
-// only while it is still the process's (answer 63, every swap): a step it has
-// still to run (from steps_done) sets a bin on, or lifts one from, the line or
-// the position a claim pairs with it. An evac carrying the line's bin away, and
+// TestStillWorksTheProcess: when one leg of any swap ends, its partner is
+// cancelled only while it is still the process's: a step it has still to run
+// (from steps_done) sets a bin on, or lifts one from, the line or the position
+// a claim pairs with it. An evac carrying the line's bin away, and
 // a supply Core has sent home, finish; a supply carrying its bin to the line,
 // and an Index Robot 1 still to set a refill on the back, are cancelled.
-func TestStillTheProcesss(t *testing.T) {
+func TestStillWorksTheProcess(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
 	_, line, bp := testdb.SetupTestData(t, db)
@@ -563,15 +563,14 @@ func TestSwapPeerTerminal_EvacDies_ASupplyThatSetItsBinDownIsSurfaced(t *testing
 	}
 }
 
-// TestSwapPeerPin_TheDeathRuleByWhereThePartnerStands: HandleSwapPeerTerminal
-// for each dead leg (two-robot supply or evac, trade leg) and terminal kind
-// against where the partner and its bin stand. A partner delivered, confirmed
-// or with its bin on its last drop, unclaimed, gets only swap_half_completed.
-// A live partner still the process's is cancelled (peer_terminal), a supply
-// set down on staging included; an evac carrying the line's bin away finishes
-// (swap_partner_departed). A trade leg (no process node) is cancelled until
-// its vacate wait, then kept (trade_leg_kept). An abandoned leg leaves every
-// partner (swap_half_accepted); a skipped evac leaves every supply partner.
+// TestSwapPeerPin_TheDeathRuleByWhereThePartnerStands: HandleSwapPeerTerminal for each dead leg (two-
+// robot supply or evac, trade leg) and terminal kind against where the partner and its bin stand. A
+// partner delivered, confirmed or with its bin on its last drop, unclaimed, gets only
+// swap_half_completed. A live partner still the process's is cancelled (peer_terminal), a supply set
+// down on staging included; an evac carrying the line's bin away finishes (swap_partner_departed). A
+// trade leg (no process node) is cancelled until its vacate wait, then kept (trade_leg_kept). An
+// abandoned leg leaves every partner (swap_half_accepted); a skipped evac leaves every supply partner.
+// cost: 92 leaves, each its own cloned database: where the partner's bin stands is Core's rows.
 func TestSwapPeerPin_TheDeathRuleByWhereThePartnerStands(t *testing.T) {
 	t.Parallel()
 	const (

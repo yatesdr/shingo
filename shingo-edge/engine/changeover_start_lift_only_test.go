@@ -115,11 +115,9 @@ func TestChangeoverStart_CancelsALiftOnlyOrderBeforeItsRelease(t *testing.T) {
 }
 
 // TestChangeoverStart_CancelsAReleasedLiftNotYetLifted: released and not yet
-// lifted, the order is still the process's (SHAPE answer 49: an evac that has
-// not lifted is cancelled): Core's act ends it, START goes on, and the bin
-// stays for the changeover's own swap, whether the seat holds it or a produce
-// RELEASE recorded it departed while Core still reads it there. It inverts
-// TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay (START refused).
+// lifted, the order is still the process's: Core's act ends it, START goes on,
+// and the bin stays for the changeover's own swap, whether the seat holds it or a
+// produce RELEASE recorded it departed while Core still reads it there.
 func TestChangeoverStart_CancelsAReleasedLiftNotYetLifted(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

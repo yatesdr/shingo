@@ -17,8 +17,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/release"
@@ -354,7 +356,7 @@ func tileOrder(t *testing.T, h *relHarness, leg string) (order map[string]any, c
 // leg stays at its station wait, released, the tile says it waits on the robot
 // system, nothing is sent again, and the leg can be cancelled. Core's
 // hand-back, the invalid_state answering the same envelope, rolls the release
-// back with the sentence saying why, which the tile's release chip says beside
+// back with the sentence saying why, which the position's panel says beside
 // the RELEASE offered again. A hold or a refusal naming another envelope
 // changes nothing.
 func TestVersionedRelease_CoreHoldsAnUnsettledRelease(t *testing.T) {
@@ -521,6 +523,174 @@ func TestVersionedRelease_ARestageAfterARestartResendsForTheCartItCaptured(t *te
 		return fmt.Sprintf("count %d", *r.RemainingUOP)
 	}; declared(resend) != declared(first) {
 		t.Errorf("the re-sent release declares %s, the first declared %s", declared(resend), declared(first))
+	}
+}
+
+// reconciled is Core's answer to the station's ask about the evac: it holds the
+// leg in status at version.
+func reconciled(h *relHarness, status protocol.Status, version int64) {
+	h.eng.HandleOrderStatusSnapshots([]protocol.OrderStatusSnapshot{{
+		OrderUUID: h.order("evac").UUID, Found: true, Status: string(status), Version: version}})
+}
+
+// releaseIsOld puts the evac's sent release past an ask's whole life.
+func releaseIsOld(t *testing.T, h *relHarness) {
+	t.Helper()
+	_, err := h.db.DB.Exec(`UPDATE orders SET release_intent = json_set(release_intent, '$.sent_at', ?) WHERE id = ?`,
+		clock.Now().Add(-2*cancelLife).UTC().Format(time.RFC3339Nano), h.leg("evac"))
+	testutil.MustNoErr(t, err, "age the release")
+}
+
+// cancelLife is the age an unanswered cancel, and a release, is sent again at.
+const cancelLife = protocol.AskTTL + 10*time.Second
+
+// TestVersionedRelease_ALostReleaseIsSentAgain: a RELEASE is out and Core,
+// asked about the leg, still holds it staged at the wait it was released from,
+// longer than a message can be on its way: Core never got it, and nobody can
+// press again, since the board reads it released. It is sent again for the
+// same wait, each time Core says so. One Core took (the leg moves, or stands
+// at a later wait), one Core holds while it settles, one the station has since
+// asked to cancel and one still young are not; nor is it on a live tell.
+func TestVersionedRelease_ALostReleaseIsSentAgain(t *testing.T) {
+	t.Parallel()
+	staged := func(h *relHarness) { reconciled(h, protocol.StatusStaged, 2) }
+	for _, c := range []struct {
+		name  string
+		young bool
+		since func(t *testing.T, h *relHarness) // what happened after the tap
+		word  func(h *relHarness)
+		want  []string
+	}{
+		{name: "Core still holds it at the wait", word: staged, want: []string{"evac"}},
+		{name: "a release still on its way", young: true, word: staged},
+		{name: "a live tell at the wait", word: func(h *relHarness) {
+			coreWord(h.handler, h.order("evac").UUID, protocol.StatusStaged, 3)
+		}},
+		{name: "Core took it: the robot moves", word: func(h *relHarness) { reconciled(h, protocol.StatusInTransit, 3) }},
+		{name: "Core took it: the robot stands at a later wait", since: func(t *testing.T, h *relHarness) {
+			coreWord(h.handler, h.order("evac").UUID, protocol.StatusInTransit, 3)
+			coreWord(h.handler, h.order("evac").UUID, protocol.StatusStaged, 4)
+			h.coreStagesAt("evac", 1)
+		}, word: func(h *relHarness) { reconciled(h, protocol.StatusStaged, 4) }},
+		{name: "Core holds it while the fleet settles it", since: func(t *testing.T, h *relHarness) {
+			o := h.order("evac")
+			in, err := release.DecodeIntent(o.ReleaseIntent)
+			testutil.MustNoErr(t, err, "decode the intent")
+			h.handler.HandleOrderStaged(&protocol.Envelope{CorID: in.Env}, &protocol.OrderStaged{OrderUUID: o.UUID,
+				Detail: "held", WaitKind: protocol.WaitKindSettle})
+			if o := h.order("evac"); !o.ReleaseUnsettled {
+				t.Fatalf("fixture: the evac's intent is %s, want it held by Core", o.ReleaseIntent)
+			}
+		}, word: staged},
+		{name: "Core's changeover act sends it home", since: func(t *testing.T, h *relHarness) {
+			testutil.MustNoErr(t, h.db.MarkOrderSentHome(h.order("evac").UUID), "Core sends it home")
+		}, word: staged},
+		{name: "the station has asked to cancel it", since: func(t *testing.T, h *relHarness) {
+			testutil.MustNoErr(t, h.eng.orderMgr.CancelOrderWithReason(h.leg("evac"), "cancelled by operator"), "CANCEL")
+		}, word: staged},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := versionedPairAtItsWaits(t)
+			testutil.MustNoErr(t, h.eng.ReleaseOrderWithLineside(h.leg("evac"), dispPull(20)), "the tap")
+			if c.since != nil {
+				c.since(t, h)
+			}
+			if !c.young && h.order("evac").ReleaseIntent != "" {
+				releaseIsOld(t, h)
+			}
+			h.mark()
+			c.word(h)
+			expectRows(t, "sent again", h.releasedSinceMark(), c.want)
+			if c.want == nil {
+				return
+			}
+			again := releaseSinceMark(t, h, "evac")
+			if again.StationWait == nil || *again.StationWait != 0 || again.CalledBy != "operator" {
+				t.Errorf("the copy is %+v, want the operator's, for wait 0", again)
+			}
+			if o := h.order("evac"); !o.ReleaseSent || o.Status != protocol.StatusStaged {
+				t.Errorf("after the copy the evac reads %s, release_sent %v; want staged, sent", o.Status, o.ReleaseSent)
+			}
+			// The copy is a release like the first: young, then lost in its turn.
+			h.mark()
+			c.word(h)
+			expectRows(t, "with the copy on its way", h.releasedSinceMark(), nil)
+			releaseIsOld(t, h)
+			c.word(h)
+			expectRows(t, "with the copy lost too", h.releasedSinceMark(), c.want)
+		})
+	}
+}
+
+// TestVersionedRelease_ALostReleaseWaitsForItsGates: a lost release is a robot
+// let go minutes after the press, so it is asked of the line again before it
+// goes: a light curtain broken since holds it, says so on the board, and it
+// goes by itself when the curtain clears.
+func TestVersionedRelease_ALostReleaseWaitsForItsGates(t *testing.T) {
+	t.Parallel()
+	h := versionedPairAtItsWaits(t)
+	h.armCurtain(curtainSafe)
+	testutil.MustNoErr(t, h.eng.ReleaseOrderWithLineside(h.leg("evac"), dispPull(20)), "the tap")
+	releaseIsOld(t, h)
+	h.wl.set(curtainLive)
+	h.mark()
+
+	reconciled(h, protocol.StatusStaged, 2)
+	expectRows(t, "released into a broken curtain", h.releasedSinceMark(), nil)
+	if o := h.order("evac"); o.ReleaseSent || !strings.Contains(o.ReleaseHeld, "curtain") {
+		t.Errorf("held at the curtain the evac reads release_sent %v, chip %q; want not sent, the curtain named",
+			o.ReleaseSent, o.ReleaseHeld)
+	}
+
+	h.wl.set(curtainSafe)
+	testutil.MustNoErr(t, floor(h), "the intent worker's floor")
+	expectRows(t, "released once the curtain clears", h.releasedSinceMark(), []string{"evac"})
+}
+
+// TestVersionedRelease_ACopyDeclaresWhatTheBinHoldsNow: a person sent the bin
+// back with 15 in it, and the line drew 3 more while the release was out. The
+// release goes again, lost or refused by the robot system, with the seat's 12:
+// the 15 typed are already on the seat, and declared again they would put back
+// the parts drawn since. A bin sent back empty is still sent back empty.
+func TestVersionedRelease_ACopyDeclaresWhatTheBinHoldsNow(t *testing.T) {
+	t.Parallel()
+	for _, again := range []struct {
+		name string
+		do   func(t *testing.T, h *relHarness)
+	}{
+		{"lost", func(t *testing.T, h *relHarness) {
+			releaseIsOld(t, h)
+			reconciled(h, protocol.StatusStaged, 2)
+		}},
+		{"staged again at its wait", func(t *testing.T, h *relHarness) { h.coreStagesAt("evac", 0) }},
+	} {
+		for _, c := range []struct{ typed, drawn, want int }{{15, 3, 12}, {15, 0, 15}, {0, 0, 0}} {
+			t.Run(fmt.Sprintf("%s, %d typed and %d drawn", again.name, c.typed, c.drawn), func(t *testing.T) {
+				t.Parallel()
+				h := versionedPairAtItsWaits(t)
+				h.mark()
+				testutil.MustNoErr(t, h.eng.ReleaseOrderWithLineside(h.leg("evac"), dispPartial(c.typed)), "the tap")
+				if first := releaseSinceMark(t, h, "evac"); first.RemainingUOP == nil || *first.RemainingUOP != c.typed {
+					t.Fatalf("fixture: the release declares %v, want %d", first.RemainingUOP, c.typed)
+				}
+				style, err := h.db.GetActiveStyleID(h.processID)
+				testutil.MustNoErr(t, err, "read the active style")
+				if c.drawn > 0 {
+					h.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: int64(c.drawn)})
+				}
+				h.mark()
+				again.do(t, h)
+				if copied := releaseSinceMark(t, h, "evac"); copied.RemainingUOP == nil || *copied.RemainingUOP != c.want {
+					t.Errorf("the copy declares %v, want %d", deref(copied.RemainingUOP), c.want)
+				}
+				rt, err := h.db.GetProcessNodeRuntime(h.nodeID)
+				testutil.MustNoErr(t, err, "the seat")
+				if rt.RemainingUOPCached != c.want {
+					t.Errorf("the seat reads %d after the copy, want %d", rt.RemainingUOPCached, c.want)
+				}
+			})
+		}
 	}
 }
 

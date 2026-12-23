@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -12,6 +13,7 @@ import (
 	"shingocore/store"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/plantclaims"
 )
 
 // set_down_return_docker_test.go: a bin a cancelled or failed order set down
@@ -29,7 +31,8 @@ type setDownRig struct {
 	src     *nodes.Node
 }
 
-func newSetDownRig(t *testing.T) setDownRig {
+// first runs on the database before the order is made.
+func newSetDownRig(t *testing.T, first ...func(*store.DB)) setDownRig {
 	t.Helper()
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
@@ -42,6 +45,9 @@ func newSetDownRig(t *testing.T) setDownRig {
 	}
 	src, stg := node("SD-SRC"), node("SD-STG")
 	node("SD-LINE")
+	for _, f := range first {
+		f(db)
+	}
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID, o.StationUID, o.Status = "sd-relay", "edge.sd", protocol.StatusInTransit
 		o.SourceNode, o.DeliveryNode, o.ProcessNode = src.Name, "SD-LINE", "SD-LINE"
@@ -180,6 +186,53 @@ func TestSetDownReturn_EachBinSetDownShortGoesHome(t *testing.T) {
 			t.Errorf("%d returns after a cargo mismatch, want none: a person sorts it out", n)
 		}
 	})
+	t.Run("its home full, then free", func(t *testing.T) {
+		t.Parallel()
+		r := newSetDownRig(t)
+		full := testdb.CreateBinAtNode(t, r.db, "PART-A", r.src.ID, "SD-FULL")
+		said := func(when, want string) {
+			t.Helper()
+			got, _ := binReturnNotices(t, r.db, r.order.EdgeUUID)
+			var states []string
+			for _, n := range got {
+				states = append(states, n.State)
+			}
+			if s := strings.Join(states, ","); s != want || r.holds(t) != 1 {
+				t.Errorf("%s: the station was told %q with %d hold rows, want %q with one", when, s, r.holds(t), want)
+			}
+		}
+		r.end(t, protocol.StatusCancelled, "")
+		r.eng.sweepStrandedBins()
+		r.eng.sweepStrandedBins()
+		said("its home full through two sweeps", protocol.BinReturnHeld)
+		_, err := r.db.Exec(`UPDATE bins SET node_id=NULL WHERE id=$1`, full.ID)
+		testutil.MustNoErr(t, err, "free its home")
+		r.eng.sweepStrandedBins()
+		r.eng.sweepStrandedBins()
+		said("once its home is free", protocol.BinReturnHeld+","+protocol.BinReturnReturning)
+		if n := len(r.returns(t)); n != 1 {
+			t.Errorf("%d returns once its home is free, want one", n)
+		}
+	})
+	t.Run("set down on its home already", func(t *testing.T) {
+		t.Parallel()
+		r := newSetDownRig(t)
+		bin, err := r.db.GetBin(r.bin)
+		testutil.MustNoErr(t, err, "the bin")
+		_, err = r.db.Exec(`UPDATE payloads SET uop_capacity=100 WHERE code=$1`, bin.PayloadCode)
+		testutil.MustNoErr(t, err, "the part's count")
+		_, err = r.db.Exec(`UPDATE bins SET uop_remaining=40 WHERE id=$1`, r.bin)
+		testutil.MustNoErr(t, err, "a partial")
+		testutil.MustNoErr(t, r.db.ReplacePlantClaims("PROC-SD",
+			[]plantclaims.StyleRow{{ProcessID: "PROC-SD", StyleID: "STY", ConfigGen: 1, IsActive: true}},
+			[]plantclaims.ClaimRow{{ProcessID: "PROC-SD", StyleID: "STY", CoreNodeName: r.src.Name, Role: protocol.ClaimRoleProduce,
+				SwapMode: protocol.SwapModeSimple, PayloadCode: bin.PayloadCode, PartialDestination: "SD-STG"}}, 0), "its line's claim")
+		r.end(t, protocol.StatusCancelled, "")
+		got, _ := binReturnNotices(t, r.db, r.order.EdgeUUID)
+		if n, held := len(r.returns(t)), r.holds(t); n != 0 || held != 0 || len(got) != 0 {
+			t.Errorf("%d returns, %d hold rows, notices %+v for a partial standing on its partial home, want none", n, held, got)
+		}
+	})
 	t.Run("another order holding the bin", func(t *testing.T) {
 		t.Parallel()
 		r := newSetDownRig(t)
@@ -196,6 +249,102 @@ func TestSetDownReturn_EachBinSetDownShortGoesHome(t *testing.T) {
 				"want none: the bin is that order's", n, held, len(got))
 		}
 	})
+}
+
+// TestSetDownReturn_TheRightSpareStaysOnItsKeptSpot: a swap's fetch names SD-STG
+// as its kept spot, and its bin stands there when the order ends. The right
+// spare stays, whoever ended the order and however: a person, its partner's
+// end, the idle rule, a failure. A changeover's act clears the spot, on the
+// order itself or by the pair rule through its partner, and so does Core giving
+// up on sending the order home; a bin that is not the right spare goes home too.
+// No pass of the sweep changes the answer.
+func TestSetDownReturn_TheRightSpareStaysOnItsKeptSpot(t *testing.T) {
+	t.Parallel()
+	const byHand, idle, act = protocol.TermOperatorCancelled, protocol.TermAbandoned, protocol.TermNotNeeded
+	for _, c := range []struct {
+		name  string
+		set   string            // done to the rig's rows before the end
+		pair  bool              // the leg that clears the line stands beside it, made first, and is the one ended
+		end   protocol.TermCode // how: act is a changeover's START, "fleet_failed" a failure
+		code  protocol.TermCode // how the rig's order then reads
+		stays bool
+	}{
+		{name: "a person's cancel", end: byHand, code: byHand, stays: true},
+		{name: "a person's cancel of its partner", pair: true, end: byHand, code: protocol.TermPeerTerminal, stays: true},
+		{name: "the idle rule", end: idle, code: idle, stays: true},
+		{name: "a failure", end: "fleet_failed", code: "fleet_failed", stays: true},
+		{name: "a changeover's act", end: act, code: act},
+		{name: "a changeover's act, its partner first", pair: true, end: act, code: protocol.TermPeerTerminal},
+		{name: "Core giving up on sending it home", end: idle, code: idle,
+			set: `UPDATE orders SET steps_json = replace(steps_json, '"action":"dropoff","node":"SD-STG"',
+				'"action":"dropoff","node":"SD-STG","redirect":{}')`},
+		{name: "a person's cancel, another part's bin on the spot", end: byHand, code: byHand,
+			set: `UPDATE bins SET payload_code='SD-OTHER'`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var evac *orders.Order
+			r := newSetDownRig(t, func(db *store.DB) {
+				if c.pair {
+					evac = testdb.CreateOrder(t, db, func(o *orders.Order) {
+						o.EdgeUUID, o.StationUID, o.Status, o.SiblingOrderUUID = "sd-evac", "edge.sd", protocol.StatusStaged, "sd-relay"
+						o.SourceNode, o.DeliveryNode, o.ProcessNode = "SD-LINE", "SD-SRC", "SD-LINE"
+						o.StepsJSON = `[{"action":"wait","node":"SD-LINE"},{"action":"pickup","node":"SD-LINE"},{"action":"dropoff","node":"SD-SRC"}]`
+					})
+				}
+			})
+			for _, sql := range []string{`UPDATE orders SET payload_code = (SELECT payload_code FROM bins WHERE label='SD-BIN'),
+				steps_json = replace(steps_json, '"action":"pickup","node":"SD-SRC"', '"action":"pickup","node":"SD-SRC","spare_node":"SD-STG"')
+				WHERE edge_uuid='sd-relay'`, c.set} {
+				if sql != "" {
+					_, err := r.db.Exec(sql)
+					testutil.MustNoErr(t, err, sql)
+				}
+			}
+			ended := r.order
+			if c.pair {
+				ended = evac
+				_, err := r.db.Exec(`UPDATE orders SET sibling_order_uuid='sd-evac' WHERE edge_uuid='sd-relay'`)
+				testutil.MustNoErr(t, err, "the pair")
+			}
+			ended, err := r.db.GetOrder(ended.ID)
+			testutil.MustNoErr(t, err, "re-read the order to end")
+
+			cacheRobot(r.eng, dispatchableRobot("AMR-SD"))
+			switch c.end {
+			case act:
+				did, err := r.eng.dispatcher.ChangeoverOrders("edge.sd", protocol.ChangeoverAsk{Process: "PROC-SD", Changeover: 1,
+					Origin: "7b0f3c1e-52a4-4c1d-9a53-0d3e6b8f2a10", Nodes: []string{"SD-LINE", "SD-STG"}}, true)
+				testutil.MustNoErr(t, err, "START's act")
+				if len(did) == 0 {
+					t.Fatal("fixture: the act picked no order")
+				}
+			case "fleet_failed":
+				testutil.MustNoErr(t, r.eng.dispatcher.Lifecycle().Fail(ended, ended.StationUID, string(c.end), "the robot faulted"), "fail it")
+			default:
+				r.eng.dispatcher.Lifecycle().CancelOrder(ended, ended.StationUID, "ended", dispatch.CancelCause{Code: c.end})
+			}
+			r.eng.after.settle()
+			r.eng.sweepStrandedBins()
+			r.eng.sweepStrandedBins()
+
+			o, err := r.db.GetOrder(r.order.ID)
+			testutil.MustNoErr(t, err, "the ended order")
+			hist, err := r.db.LatestOrderHistoryForStatus(o.ID, o.Status)
+			testutil.MustNoErr(t, err, "how it ended")
+			if !protocol.IsTerminal(o.Status) || hist.Code != string(c.code) {
+				t.Fatalf("fixture: the order is %s, coded %q, want it ended %q", o.Status, hist.Code, c.code)
+			}
+			got, _ := binReturnNotices(t, r.db, o.EdgeUUID)
+			n, held := len(r.returns(t)), r.holds(t)
+			if c.stays && (n != 0 || held != 0 || len(got) != 0) {
+				t.Errorf("%d returns, %d hold rows, notices %+v, want the right spare left where it stands", n, held, got)
+			}
+			if !c.stays && n != 1 {
+				t.Errorf("%d returns (%d hold rows, notices %+v), want the bin taken home", n, held, got)
+			}
+		})
+	}
 }
 
 // TestSetDownReturn_TheSweepMakesOnlyAMissingReturn: an order that ended with

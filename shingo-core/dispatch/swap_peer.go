@@ -140,25 +140,24 @@ func deadLegWhy(dead *orders.Order) string {
 
 // resolveSwapPeer acts on the peer of a dead swap leg by what the peer still
 // has to do at the process, for every swap. A live peer still the process's
-// (stillTheProcesss) is cancelled with reason. A peer whose bin is set down
+// (stillWorksTheProcess) is cancelled with reason. A peer whose bin is set down
 // (TripSetDown, or confirmed) has done its half: the half-swap is surfaced and
 // a live one is left to its confirm. A live peer that has departed (an evac
 // carrying the line's bin away, a leg Core sent home) finishes. A peer that
 // also ended is a clean double-abort. Statements: one trip read, and one
 // positions read for a live peer not set down.
-// PIN: TestStillTheProcesss, TestSwapPeerTerminal_EvacDies_ASupplyThatSetItsBinDownIsSurfaced
+// PIN: TestStillWorksTheProcess, TestSwapPeerTerminal_EvacDies_ASupplyThatSetItsBinDownIsSurfaced
 func (d *Dispatcher) resolveSwapPeer(peer, dead *orders.Order, reason string) {
 	setDown := peer.Status == protocol.StatusConfirmed
 	process := !protocol.IsTerminal(peer.Status)
 	if process {
 		trips, err := d.db.OrderTrips([]*orders.Order{peer})
 		if err != nil {
-			// Unreadable is not set down: the peer is cancelled, as every live
-			// peer was before the question was asked.
+			// Unreadable is not set down: the peer is cancelled.
 			log.Printf("dispatch: swap peer %d of dead leg %d: %v (cancelling it)", peer.ID, dead.ID, err)
 		}
 		setDown = err == nil && trips[peer.ID] == domain.TripSetDown
-		process = !setDown && (err != nil || d.stillTheProcesss(peer))
+		process = !setDown && (err != nil || d.stillWorksTheProcess(peer))
 	}
 	switch {
 	case process:
@@ -191,15 +190,14 @@ func (d *Dispatcher) resolveSwapPeer(peer, dead *orders.Order, reason string) {
 		fmt.Sprintf("sibling %d ended %s%s after this leg had set its bin down", dead.ID, dead.Status, deadLegWhy(dead)), "system")
 }
 
-// stillTheProcesss reports whether a live swap leg is still the process's: a
+// stillWorksTheProcess reports whether a live swap leg is still the process's: a
 // step it has still to run (its stored plan from steps_done) sets a bin on, or
 // lifts one from, its process node or a position paired with it
 // (protocol.Departed; store.DB.PairedPositions). An unreadable plan or
 // positions, or a leg with no process node, answers true: the leg is
-// cancelled, as every live partner not set down was before the rule read
-// the rest. PIN: TestStillTheProcesss
-func (d *Dispatcher) stillTheProcesss(o *orders.Order) bool {
-	steps, ok := decodeSteps(o.StepsJSON)
+// cancelled. PIN: TestStillWorksTheProcess
+func (d *Dispatcher) stillWorksTheProcess(o *orders.Order) bool {
+	plan, ok := domain.PlanSteps(o.StepsJSON)
 	if !ok || o.ProcessNode == "" {
 		return true
 	}
@@ -208,15 +206,15 @@ func (d *Dispatcher) stillTheProcesss(o *orders.Order) bool {
 		log.Printf("dispatch: swap peer %d: positions paired with %s: %v (reading it as the process's)", o.ID, o.ProcessNode, err)
 		return true
 	}
-	return !protocol.Departed(restOf(steps, o.StepsDone), nodes...)
+	return !protocol.Departed(restOf(plan, o.StepsDone), nodes...)
 }
 
-// restOf is a stored plan's steps still to run, from done (steps_done), as the
-// wire's steps, the shape protocol.Departed reads (stillTheProcesss).
-func restOf(steps []resolvedStep, done int) []protocol.ComplexOrderStep {
-	done = min(max(done, 0), len(steps))
-	rest := make([]protocol.ComplexOrderStep, 0, len(steps)-done)
-	for _, s := range steps[done:] {
+// restOf is a plan's steps still to run, from done (steps_done), as the wire's
+// steps, the shape protocol.Departed reads.
+func restOf(plan []domain.PlanStep, done int) []protocol.ComplexOrderStep {
+	done = min(max(done, 0), len(plan))
+	rest := make([]protocol.ComplexOrderStep, 0, len(plan)-done)
+	for _, s := range plan[done:] {
 		rest = append(rest, protocol.ComplexOrderStep{Action: s.Action, Node: s.Node})
 	}
 	return rest

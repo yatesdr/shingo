@@ -74,6 +74,8 @@ func TestScenario_BareLine_EveryButtonFillsIt(t *testing.T) {
 // carrying what it is given and the operator releasing and confirming, a new
 // bin should stand on the line. The same press with the line's bin in place,
 // and the 2-Robot Swap on the bare line, are the controls.
+// cost: 12 leaves, each its own Core, Edge and databases, run until nothing more moves: the Edge sends the
+// swap and Core fits it, so only both show a bin on the line.
 func TestScenario_BareLine_AWholeSwapStillFillsIt(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeSequential,
@@ -93,15 +95,15 @@ func TestScenario_BareLine_AWholeSwapStillFillsIt(t *testing.T) {
 	}
 }
 
-// TestScenario_BarePairedPosition_AnIndexSwapStillFillsTheLine: the same press
-// on an Index Swap whose paired position is bare, with Core told what a plant
-// tells it. The index leg finds nothing to
-// lift there, so Core fetches it a bin from the claim's inbound source
-// (Allocator.reanchorVacantPickup) and a new bin should stand on the line,
-// whichever robot refills the paired position. When Robot 2 does, its one order
-// has both pickups at that source, and the bin fetched should be another than
-// the one its refill already holds. A leg whose claim or episode Core does not
-// hold is not fetched for (TestVacantPickup_PickupsTheFallbackLeavesAlone).
+// TestScenario_BarePairedPosition_AnIndexSwapStillFillsTheLine: the same press on an Index Swap whose
+// paired position is bare, with Core told what a plant tells it. The index leg finds nothing to lift
+// there, so Core fetches it a bin from the claim's inbound source (Allocator.reanchorVacantPickup) and
+// a new bin should stand on the line, whichever robot refills the paired position. When Robot 2 does,
+// its one order has both pickups at that source, and the bin fetched should be another than the one
+// its refill already holds. A leg whose claim or episode Core does not hold is not fetched for
+// (TestVacantPickup_PickupsTheFallbackLeavesAlone).
+// cost: 8 leaves, each its own Core, Edge and databases, run until nothing more moves: the pair is the
+// Edge's and the bin fetched for it Core's.
 func TestScenario_BarePairedPosition_AnIndexSwapStillFillsTheLine(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
@@ -126,10 +128,12 @@ func TestScenario_BarePairedPosition_AnIndexSwapStillFillsTheLine(t *testing.T) 
 
 // TestScenario_WrongBinOnThePairedPosition_CoreTakesItHome: the same press
 // again, with a bin the line's claim cannot use on the paired position (another
-// part, or a full where an empty belongs). An Edge that has not heard Core does
-// not clear it, so the pair arrives alone. Core should take the wrong bin home,
+// part, or a full where an empty belongs). The Edge does not clear it, whatever
+// it has heard, so the pair arrives alone. Core should take the wrong bin home,
 // fetch the index leg another from the claim's source, and a new bin should
 // stand on the line.
+// cost: 4 leaves, each its own Core, Edge and databases, run until nothing more moves: the Edge sends the pair
+// past the wrong bin and Core sees to it.
 func TestScenario_WrongBinOnThePairedPosition_CoreTakesItHome(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
@@ -205,7 +209,7 @@ func (c *ksrCell) restartEdge(press func()) {
 	db, kicks := c.edge.DB, newKickClock()
 	c.edge.Engine.Stop()
 	eng := edgeengine.New(edgeengine.Config{AppConfig: &edgeconfig.Config{StationUID: "edge.test"}, DB: db,
-		LogFunc: c.t.Logf, DemandReconcileClock: kicks})
+		LogFunc: c.t.Logf, DemandReconcileClock: kicks, AskClock: c.taps})
 	eng.SetReleasePointSource(releasefake.DB{DB: db})
 	eng.Start()
 	c.t.Cleanup(eng.Stop)

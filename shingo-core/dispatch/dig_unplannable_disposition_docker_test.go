@@ -92,7 +92,7 @@ func buriedDemandFixture(t *testing.T, db *store.DB, tag string) (*Dispatcher, *
 }
 
 // Situations 1 and 3 are not pinned end to end here. Both read `nodes`, as does
-// the lane read at the top of planBuriedReshuffleAtIntake, which parks on its own
+// the lane read at the top of handleComplexBurial, which parks on its own
 // readFailed arm first: breaking `nodes` parks the demand upstream of the code
 // under test, and the fixture passes with the arm removed. They are backstops for
 // a narrow window (the lane read answering, a later read failing), pinned where
@@ -111,13 +111,13 @@ func TestDigUnplannable_BinReadStutter_Waits(t *testing.T) {
 	d, demand, buried := buriedDemandFixture(t, db, "STUT2")
 
 	heal := breakLaneReads(t, db, "bins", "status")
-	d.planBuriedReshuffleAtIntake(demand, demand.PayloadCode, "line-1", buried)
+	d.handleComplexBurial(demand, buried)
 	assertParkedOnTheRead(t, db, demand, "situation 2 (bins read)")
 
 	heal()
 	reloaded, err := db.GetOrder(demand.ID)
 	testutil.MustNoErr(t, err, "reload after the outage")
-	d.planBuriedReshuffleAtIntake(reloaded, reloaded.PayloadCode, "line-1", buried)
+	d.handleComplexBurial(reloaded, buried)
 	laneClearFor(t, db, reloaded)
 }
 
@@ -141,7 +141,7 @@ func TestDigUnplannable_SlotInNoLane_FailsLoudly(t *testing.T) {
 	testutil.MustNoErr(t, err, "reload the detached slot")
 	buried.Slot = orphan
 
-	d.planBuriedReshuffleAtIntake(demand, demand.PayloadCode, "line-1", buried)
+	d.handleComplexBurial(demand, buried)
 
 	after, err := db.GetOrder(demand.ID)
 	testutil.MustNoErr(t, err, "read the demand back")

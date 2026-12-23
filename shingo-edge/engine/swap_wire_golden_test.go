@@ -207,7 +207,7 @@ func renderToolChangePlan(from, to *processes.NodeClaim) []map[string]any {
 	for i, n := range f.ToolChangePositions() {
 		nodes = append(nodes, processes.Node{ID: int64(i + 1), Name: n, CoreNodeName: n, ProcessID: 1})
 	}
-	return renderActions(BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims, nil), changeoverPlaces{}))
+	return renderActions(BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims), changeoverPlaces{}))
 }
 
 func renderActions(plan changeover.Plan) []map[string]any {

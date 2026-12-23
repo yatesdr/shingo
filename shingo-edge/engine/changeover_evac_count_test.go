@@ -83,7 +83,7 @@ func TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown(t *testing.T) {
 	}
 	held := func(steps []protocol.ComplexOrderStep, staging string) []protocol.ComplexOrderStep {
 		spec := complexSpecWithPayload("LINE", "LINE", append([]protocol.ComplexOrderStep(nil), steps...), true, "")
-		holdComplexInbound(spec, "LINE", staging)
+		holdComplexInbound(spec, "LINE", staging, "")
 		return spec.Complex.Steps
 	}
 	retrieve := func(staging string) []protocol.ComplexOrderStep {
@@ -93,7 +93,7 @@ func TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown(t *testing.T) {
 		return a.SupplyOrder.Complex.Steps
 	}
 	carry := changeover.NodeAction{CoreNodeName: "LINE"}
-	setCarryoverRoundTrip(&carry, "OUT-STG", "")
+	setCarryoverRoundTrip(&carry, "OUT-STG", claim(protocol.SwapModeTwoRobotPressIndex, "PART"), claim(protocol.SwapModeTwoRobotPressIndex, "PART"))
 	from, to := claim(protocol.SwapModeTwoRobotPressIndex, "PART"), claim(protocol.SwapModeTwoRobotPressIndex, "NEXT")
 	cases := map[string][]protocol.ComplexOrderStep{
 		"buildToolingEvacSteps, held at staging":              buildToolingEvacSteps(toolChangeTrip{position: "LINE", from: from, to: to, holdAt: "IN-STG"}),
@@ -101,7 +101,7 @@ func TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown(t *testing.T) {
 		"setCarryoverRoundTrip":                               carry.SupplyOrder.Complex.Steps,
 		"holdInbound, at staging":                             retrieve("IN-STG"),
 		"holdInbound, at source":                              retrieve(""),
-		"holdComplexAtSource, one robot":                      held(swap(protocol.SwapModeSingleRobot).EvacSteps(), ""),
+		"holdComplexInbound at its source, one robot":         held(swap(protocol.SwapModeSingleRobot).EvacSteps(), ""),
 		"holdComplexInbound after a READY, one robot":         held(swap(protocol.SwapModeSingleRobot).EvacSteps(), "IN-STG"),
 		"holdComplexInbound after a READY, two robots supply": held(swap(protocol.SwapModeTwoRobot).SupplySteps(), "IN-STG"),
 	}
@@ -126,7 +126,7 @@ func TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown(t *testing.T) {
 	want := map[string]string{
 		"buildToolingEvacSteps, held at source":                          "tooling_done:sets-down",
 		"buildToolingEvacSteps, held at staging":                         "tooling_done:sets-down",
-		"holdComplexAtSource, one robot":                                 "ready:lifts tooling_done:sets-down",
+		"holdComplexInbound at its source, one robot":                    "ready:lifts tooling_done:sets-down",
 		"holdComplexInbound after a READY, one robot":                    "ready:lifts tooling_done:sets-down",
 		"holdComplexInbound after a READY, two robots supply":            "ready:- tooling_done:sets-down",
 		"holdInbound, at source":                                         "tooling_done:sets-down",
@@ -229,7 +229,7 @@ func TestChangeoverLift_EachModesLifterIsToldFromItsSteps(t *testing.T) {
 			return nil
 		}
 		spec := complexSpecWithPayload("LINE", "LINE", append([]protocol.ComplexOrderStep(nil), steps...), true, "")
-		holdComplexInbound(spec, "LINE", "IN-STG")
+		holdComplexInbound(spec, "LINE", "IN-STG", "")
 		return spec.Complex.Steps
 	}
 	twoWaits := map[string]bool{} // a held shape → one of its legs has two station waits

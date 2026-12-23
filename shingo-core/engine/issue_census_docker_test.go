@@ -73,7 +73,23 @@ func strangerOn(stranger bool, cart func(*clearRig) int64) func(*clearRig) int64
 	return nil
 }
 
+// censusSendOut taps a LOAD or a CLEAR at a loader's window and returns the
+// move out it issued.
+func censusSendOut(clear bool) testdb.IssueDriver {
+	return func(t *testing.T, stranger bool) (*store.DB, int64) {
+		r := newSendOutRig(t, testdb.IssueCensusDB(t), clear)
+		if stranger {
+			testdb.StrangerHolds(t, r.db, r.bin)
+		}
+		sent, err := r.tap(t, r.out.Name)
+		testutil.MustNoErr(t, err, "the tap")
+		return r.db, censusOrderByUUID(t, r.db, sent)
+	}
+}
+
 var engineIssueDrivers = map[string]testdb.IssueDriver{
+	"a LOAD's move out":  censusSendOut(false),
+	"a CLEAR's move out": censusSendOut(true),
 	"person's bin move": func(t *testing.T, stranger bool) (*store.DB, int64) {
 		db := testdb.IssueCensusDB(t)
 		storage, line, bp := testdb.SetupTestData(t, db)

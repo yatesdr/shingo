@@ -329,28 +329,25 @@ func queueCodeForCapacity(k capacityKind) protocol.QueueCode {
 	}
 }
 
-// causeForCapacity gives a classified capacity shape its own queue cause, or
-// zero to keep the call site's coarse cause (CauseIntakeResolve,
-// CauseNGRPResolve, honest for a shortage). Only the empties-only refusal
-// names itself ("this will never fit, look at the overflow"), and a loader's
+// causeForCapacity is a classified capacity shape's queue cause, CauseNGRPResolve
+// unless the shape has its own. The empties-only refusal names itself ("this will never fit, look at the overflow"), and a loader's
 // group with no room for the cart is CauseLoaderParkNoSlot, naming which
 // members to empty (queueParamsForCapacity); the resolver's takers mark it.
-func causeForCapacity(d *capacityDetail, siteCause QueueCause) QueueCause {
+func causeForCapacity(d *capacityDetail) QueueCause {
 	switch {
 	case d.kindOf() == capacityEmptiesOnly:
 		return CauseGroupHoldsEmptiesOnly
 	case d.kindOf() == capacitySlot && d.Takers != "":
 		return CauseLoaderParkNoSlot
 	}
-	return siteCause
+	return CauseNGRPResolve
 }
 
 // queueParamsForCapacity builds the sentence params for a classified capacity
 // error. A payload shortage names the group it is short in, never the order's
 // lineside delivery node. For capacityUnknown the payload is withheld: an
 // unrecognised message is possible, and naming a payload from it would be a
-// confident claim. payloadCode and deliveryNode come from the order at replay,
-// or from the envelope at intake, where no row exists yet.
+// confident claim.
 func queueParamsForCapacity(d *capacityDetail, payloadCode, deliveryNode string) QueueParams {
 	if d == nil {
 		return QueueParams{}

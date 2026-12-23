@@ -17,25 +17,23 @@ import (
 // born through AdmitCoreAsk), so what is in flight, the windows spoken for and
 // the resident bins are read where they are written, plant-wide. The orders
 // reach this Edge as projections (ApplyOrderProjection); nothing here creates
-// one. The askers: a person's empties at a loader (askLoaderEmpties: REQUEST
-// EMPTY and the window-free push), a person's full at a consume window
-// (RequestFullBin), the manual retrieve at a loader window
-// (CreateRetrieveForAPI), and a release's full-in (offerUnloaderFulls, no wait).
+// one. The askers: a person's empty at a loader (RequestEmptyBin) and full at a
+// consume window (RequestFullBin), the manual retrieve at a loader window
+// (CreateRetrieveForAPI); and, with no wait, a freed window's empty
+// (maybeStageLoaderEmpty) and a release's full-in (offerUnloaderFulls).
 
-// askLoaderEmpties asks Core for count empties at dl for payload, routed to
-// member on a dedicated loader, attributed to origin, waiting AskWait. The
-// answer is what Core made and, per window it did not order to, why. A Core
-// that does not answer the kind is refused here (askOrRefuse): an operator's
-// empty at a loader is ordered on Core's count, not the Edge's. A loader with no
-// inbound source has Core search the plant for any compatible empty
-// (AnySource); the window-free push does not ask for one (stageOperatorEmpty).
-func (e *Engine) askLoaderEmpties(dl *domain.Loader, payload domain.PayloadCode, count int, member domain.NodeID, origin orders.Origin) (*protocol.LoaderRetrieveResponse, error) {
-	return askOrRefuse[protocol.LoaderRetrieveResponse](e, protocol.AskLoaderRetrieve, protocol.LoaderRetrieveRequest{
+// loaderEmptiesAsk is the ask for one empty at dl for payload, routed to member
+// on a dedicated loader, attributed to origin: a person's REQUEST EMPTY, which
+// waits for the answer (RequestEmptyBin), and the window-free push, which does
+// not (maybeStageLoaderEmpty). A loader with no inbound source has Core search
+// the plant for any compatible empty (AnySource); the push asks nothing there.
+func loaderEmptiesAsk(dl *domain.Loader, payload domain.PayloadCode, member domain.NodeID, origin orders.Origin) protocol.LoaderRetrieveRequest {
+	return protocol.LoaderRetrieveRequest{
 		LoaderKey: string(dl.ID()), Direction: protocol.LoaderRetrieveEmpty, Origin: protocol.LoaderAskOperator,
 		PayloadCode: string(payload), MemberNode: string(member),
-		Count: count, OriginID: origin.ID, OriginClass: origin.Class,
+		Count: 1, OriginID: origin.ID, OriginClass: origin.Class,
 		AnySource: dl.InboundSource() == "",
-	})
+	}
 }
 
 // noEmptiesSentence is the operator's answer when Core made no empty.
@@ -51,12 +49,14 @@ func noneOrderedSentence(node, carrier string, res *protocol.LoaderRetrieveRespo
 }
 
 // trackAskedOrder makes the order Core made for a tap at nodeID the node's:
-// tracked at the node and its runtime's active order. The projection guesses
+// tracked at the node and, while it lives, its runtime's active order (an
+// answer heard late can name one that has ended). The projection guesses
 // the window it delivers to, and on a shared loader that can be a sibling's;
 // the order is the node that asked, as an Edge-made one was, and a later
 // projection keeps a stored node (UpsertProjection). Made on Core and not yet
 // projected here: the board shows it when the projection lands, and the tap's
 // answer is the order Core named.
+// PIN: TestTrackAskedOrder_AnEndedOrderIsNotTheNodesNext
 func (e *Engine) trackAskedOrder(nodeID int64, node *processes.Node, uuid string, retrieveEmpty bool) *storeorders.Order {
 	order, gerr := e.db.GetOrderByUUID(uuid)
 	if gerr != nil || order == nil {
@@ -69,6 +69,9 @@ func (e *Engine) trackAskedOrder(nodeID int64, node *processes.Node, uuid string
 		} else {
 			order.ProcessNodeID = &nodeID
 		}
+	}
+	if order.Status.IsTerminal() {
+		return order
 	}
 	if uerr := e.db.SetProcessNodeRuntimeActiveOrder(nodeID, &order.ID); uerr != nil {
 		log.Printf("bin_ops: update runtime orders for node %d: %v", nodeID, uerr)

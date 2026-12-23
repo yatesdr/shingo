@@ -242,7 +242,7 @@ func TestCancelDoorPin_OrdersPage(t *testing.T) {
 	p.drain()
 	o := p.row(id)
 	before := len(p.history(id))
-	why := fmt.Sprintf("cancelled order %d", id)
+	const why = "Cancelled an order"
 
 	testutil.MustNoErr(t, eng.orderMgr.CancelOrderByPerson(id, "Pat"), "the person's cancel")
 
@@ -397,8 +397,7 @@ func TestCancelDoorPin_CancelSendBack(t *testing.T) {
 // itself. The order not yet with the fleet at a node the changeover acts on
 // keeps its status with no cancel asked and none queued; START asks Core's act
 // naming the node, and goes on to its legs; Core's word, coded not_needed,
-// ends the order, clears the slot it held and toasts as Core's cancel. It inverts
-// TestCancelDoorPin_StartCancels (START asked the cancel itself).
+// ends the order, clears the slot it held and toasts as Core's cancel.
 func TestCancelDoorPin_StartAsksNoCancel(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -466,8 +465,7 @@ func (p *doorPin) coreActs(id int64, why string, previous protocol.Status) {
 // Core's word, coded not_needed, ends each leg and is toasted as Core's
 // cancel, once for the swap; the last end finishes the cancel's own work: the
 // task cancelled, the position's slots cleared, the row cancelled, the style
-// back, no changeover open. It inverts the CANCEL that asked each leg's
-// cancel itself.
+// back, no changeover open.
 func TestCancelDoorPin_ChangeoverCancel(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

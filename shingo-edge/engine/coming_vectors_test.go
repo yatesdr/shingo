@@ -134,13 +134,15 @@ type swapVariant struct {
 var steadySwapModes = []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeTwoRobot,
 	protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeSequential}
 
-// moreSwapVariants: a kept spot on the claim; no staging on either side (the
+// moreSwapVariants: a kept spot on the claim, its inbound staging, the one node
+// a save allows it (claimrules.KeptSpotRefused); no staging on either side (the
 // direct trip, rule 8); a Sequential line with no partner (a one-node line);
 // and a press position (domain.SwapModePressPosition) as the planner
 // synthesizes one.
 func moreSwapVariants() []swapVariant {
 	return []swapVariant{
-		{name: "kept spot", modes: steadySwapModes, edit: func(c *processes.NodeClaim) { c.KeepStagedNode = "SPOT" }},
+		{name: "kept spot", modes: steadySwapModes,
+			edit: func(c *processes.NodeClaim) { c.InboundStaging, c.KeepStagedNode = "SPOT", "SPOT" }},
 		{name: "no staging", modes: []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeTwoRobot},
 			edit: func(c *processes.NodeClaim) { c.InboundStaging, c.OutboundStaging = "", "" }},
 		{name: "one node", modes: []protocol.SwapMode{protocol.SwapModeSequential},
@@ -282,7 +284,7 @@ func otherBuilderLegs() []builtLeg {
 			leg(name+"/add, held "+heldWhere(at), legSteps(a.SupplyOrder))
 		}
 		kept := *to
-		kept.KeepStagedNode = "SPOT"
+		kept.InboundStaging, kept.KeepStagedNode = "SPOT", "SPOT"
 		a := changeover.NodeAction{CoreNodeName: "LINE", SupplyOrder: &changeover.OrderSpec{Retrieve: &changeover.RetrieveOrderSpec{
 			RetrieveEmpty: role == protocol.ClaimRoleProduce, DeliveryNode: "LINE", SourceNode: "IN", PayloadCode: "NEXT"}}}
 		holdInbound(&a, "SPOT", spotNode(&kept))
@@ -305,18 +307,16 @@ func otherBuilderLegs() []builtLeg {
 			}
 		}
 	}
-	// The leaving style's spare on the staging a held trip waits at is carried
-	// out first (carryOutFirst).
+	// What stands in the way on the kept spot a held trip waits at is taken off
+	// it first (carryOutFirst).
 	from, to := claimFor(protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot)
-	leaver := *from
-	leaver.KeepStagedNode = "IN-STG"
 	trip := changeover.NodeAction{CoreNodeName: "LINE", SupplyOrder: complexSpecWithPayload("LINE", "LINE",
 		buildToolingEvacSteps(toolChangeTrip{position: "LINE", from: from, to: to, holdAt: "IN-STG"}), true, "")}
 	toolingChangeover{stageAt: map[string]string{"LINE": "IN-STG"},
-		carryOut: map[string]spotChange{"IN-STG": {spot: "IN-STG", leaver: &leaver}}}.carryOutFirst(&trip, map[string]bool{})
-	leg("tool_change/consume/trip, carrying the leaving spare out first", legSteps(trip.SupplyOrder))
+		carryOut: map[string]string{"IN-STG": "IN"}}.carryOutFirst(&trip, map[string]bool{})
+	leg("tool_change/consume/trip, clearing its kept spot first", legSteps(trip.SupplyOrder))
 	round := changeover.NodeAction{CoreNodeName: "LINE"}
-	setCarryoverRoundTrip(&round, "OUT-STG", "PART")
+	setCarryoverRoundTrip(&round, "OUT-STG", from, from)
 	leg("tool_change/carry-over round trip", legSteps(round.SupplyOrder))
 	curtained, _ := withCurtainWaits(legSteps(round.SupplyOrder), map[string]bool{"LINE": true},
 		func(n string) protocol.ComplexOrderStep { return stationWait(n, release.PurposeReady) })
@@ -473,7 +473,7 @@ func storeComingVector(t *testing.T, db *store.DB, i int, c comingvectors.Case) 
 // names the type, so it shows up in the census, and joins this list.
 var legPrimitives = map[string]bool{
 	"buildStep": true, "stationWait": true, "relayPickup": true, "stagingDropoff": true,
-	"refillPickup": true, "swapWait": true, "readyWait": true, "stageSteps": true,
+	"refillPickup": true, "liftOrFetch": true, "swapWait": true, "readyWait": true, "stageSteps": true,
 	"out": true, "in": true, "singleRobot": true, "twoRobot": true, "pressIndex": true, "trip": true,
 	"takeOut": true, "bringAndHold": true,
 }
@@ -491,11 +491,10 @@ type legSite struct {
 var legSites = map[string]legSite{
 	"changeover_applier.go:createComplexFromSpec": {cases: []string{"tool_change/carry-over round trip, curtained"}},
 	"changeover_planner.go:planDropAction":        {cases: []string{"release/off the line", "release/staged off the line"}},
-	"changeover_tooling.go:carryOutFirst":         {cases: []string{"tool_change/consume/trip, carrying the leaving spare out first"}},
-	"changeover_tooling.go:holdComplexAtSource": {cases: []string{
-		"tool_change/single_robot/consume/changeover evac, held at its source",
-		"tool_change/two_robot/consume/changeover supply, held at its source"}},
+	"changeover_tooling.go:carryOutFirst":         {cases: []string{"tool_change/consume/trip, clearing its kept spot first"}},
 	"changeover_tooling.go:holdComplexInbound": {cases: []string{
+		"tool_change/single_robot/consume/changeover evac, held at its source",
+		"tool_change/two_robot/consume/changeover supply, held at its source",
 		"tool_change/single_robot/consume/changeover evac, held at staging",
 		"tool_change/two_robot/consume/changeover supply, held at staging"}},
 	"changeover_tooling.go:holdInbound":           {cases: []string{"tool_change/consume/add, held", "tool_change/produce/add, held"}},
@@ -531,6 +530,7 @@ var legSites = map[string]legSite{
 	"material_orders.go:buildStep":                  {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:readyWait":                  {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:refillPickup":               {why: "a step, not a leg: the legs of its callers are the cases"},
+	"material_orders.go:liftOrFetch":                {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:relayPickup":                {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:stagingDropoff":             {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:stationWait":                {why: "a step, not a leg: the legs of its callers are the cases"},

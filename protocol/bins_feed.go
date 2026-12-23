@@ -117,7 +117,9 @@ type NodeBinsRow struct {
 	// never as 0.
 	DisplayUOP *int `json:"display_uop,omitempty"`
 	// Inbound is the live orders that will set a bin down at this node, at
-	// their last drop or on the way to it, in order id order.
+	// their last drop or on the way to it, in order id order. This Edge does not
+	// read it: Core asks what is coming as it sends the robots. An older Edge
+	// does, for whether a keep-staged refill is on its way.
 	Inbound []NodeBinsInbound `json:"inbound,omitempty"`
 }
 
@@ -126,9 +128,8 @@ type NodeBinsRow struct {
 // OrderUUID is the Edge UUID of the order a station made: the order's own, or
 // for a dig leg its parent's, the station's order the dig serves (a leg's own
 // UUID is one Core minted, and no Edge has a row for it; Core's
-// orders.ListInFlightByDeliveryNodes). It is the one key: no Edge release
-// reads more of an inbound order, so an older Core's bin_type, payload and
-// from keys reach a decoder that drops them.
+// orders.ListInFlightByDeliveryNodes). It is the one key: an older Core also
+// sends bin_type, payload and from, which the decoder drops.
 // PIN: TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder
 type NodeBinsInbound struct {
 	OrderUUID string `json:"order_uuid"`

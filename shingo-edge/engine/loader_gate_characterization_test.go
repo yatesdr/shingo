@@ -22,9 +22,9 @@ import (
 //     that far. It keeps its own check and its own message.
 //   - Loader.SynthClaim's stamp has its tests in
 //     domain/loader_synthclaim_test.go and engine/loader_synthclaim_test.go.
-//   - guardStyleTransition and guardCatidMismatch have loader-exemption
+//   - guardChangeover and guardCatidMismatch have loader-exemption
 //     coverage in guard_style_transition_test.go and guard_catid_mismatch_test.go;
-//     the bare-line gate's is below.
+//     the request gate's (guardLineRequest) is below.
 
 // notALoaderMessage is the operator-facing refusal the four entry points share
 // today, verbatim. It is asserted rather than paraphrased because it is what a
@@ -185,7 +185,7 @@ func TestLoaderOnlyOperations_RefuseNodesWithNoClaim(t *testing.T) {
 }
 
 // TestRequestGate_ExemptsLoaders nets the third line-cell guard's loader
-// exemption (guardStyleTransition and guardCatidMismatch have theirs in
+// exemption (guardChangeover and guardCatidMismatch have theirs in
 // guard_style_transition_test.go and guard_catid_mismatch_test.go): a loader
 // window runs a multi-order queue on purpose, so the serial-occupancy rules
 // that protect a line cell would read its normal state as a fault and kill the

@@ -111,9 +111,7 @@ const POST_TIMEOUT_MS = 30000;
 // ASK_HOLD_MS is how long a station holds an action whose ask is still out
 // (a 202 pending answer): the ask's lifetime at Core (protocol.AskTTL, 25 s)
 // and the Edge's slack past it (engine askForgetSlack, 10 s). Past it Core can
-// no longer act on the ask, so the action may be sent again. A REQUEST the Edge
-// holds for Core's read of its kept spot answers the same 202; sent again, it
-// joins the held one (engine answerLocked).
+// no longer act on the ask, so the action may be sent again.
 const ASK_HOLD_MS = 35000;
 
 // pendingAsks holds, by action URL (the node and the act), the actions sent
@@ -153,7 +151,7 @@ let lostNotice = null;
 
 // sayLostTap puts the lost-tap notice up until a person takes it down. Lost
 // taps share one: they say the same thing, and the tiles say which.
-function sayLostTap() {
+export function sayLostTap() {
     lostNotice = toast(LOST_TAP, 'warning', { sticky: true, max: STATION_TOASTS.max });
 }
 
@@ -297,8 +295,7 @@ export async function postAction(url, body, loadView, opts) {
             return false;
         }
         // 202 pending: the tap went to Core as an ask and Core had not
-        // answered within the tap's wait, or the Edge holds a REQUEST for
-        // Core's read of its kept spot. Not an error and not a done: a
+        // answered within the tap's wait. Not an error and not a done: a
         // notice, and the action held for ASK_HOLD_MS.
         if (res.status === 202) {
             let parsed = null;
@@ -329,23 +326,11 @@ export async function postAction(url, body, loadView, opts) {
     }
 }
 
-// withQueueCause appends Core's queue-cause sentence to a status label, beside
-// whatever the surface already said: the status word stays and is not renamed,
-// and no cause returns the label untouched (no dangling dash).
-// PIN: TestJSUnits/operator-queue-cause.test.js
-// Core's queue-reason formatter builds the sentence once, from the structured
-// cause (queue_code and queue_cause carry the analytic signal; this the human
-// one), and OrderUpdate pushes it to the Edge order row, which nothing here
-// rebuilds. The Edge writes it apart from the status (SetOrderQueueReason), so
-// it lands even when the status push itself was refused.
-export function withQueueCause(label, order) {
-    const cause = order && order.queue_reason;
-    return cause ? label + ' — ' + cause : label;
-}
-
 // distinctQueueCauses returns the cause sentences across a set of parked
 // orders, in first-seen order, with duplicates dropped. A swap pair parked for
-// the same reason has one reason, not two identical lines.
+// the same reason has one reason, not two identical lines. The sentence is
+// Core's, built once there and pushed to the Edge's order row apart from the
+// status (SetOrderQueueReason), so it lands even when the status push was refused.
 //
 // Orders with no cause contribute nothing rather than a blank entry: the count
 // line already says how many are parked, and an empty line would read as a
@@ -364,11 +349,12 @@ export function distinctQueueCauses(orders) {
 //   < 45s   → "Arriving"
 //   45–90s  → "ETA: ~1 min"
 //   ≥ 90s   → "ETA: ~N min" rounded to the nearest whole minute
-//   overdue by > 60s → "Running late" (overdue: true, the amber pill)
+//   overdue by > 60s → "Running late" (overdue: true)
 // No sub-minute precision past the first bucket. An order with no ETA yet
 // (Core has not stamped one) returns empty: true, and the caller shows
-// nothing rather than a placeholder. It lives here because the node grid's
-// pill and the modal's waiting label both use it.
+// nothing rather than a placeholder. mins is the minutes it says, none under
+// 45s: the node grid's tile says them in its own words (operator-tile.js
+// robotWords), the robot map in these.
 export function formatETA(etaStr) {
     if (!etaStr) return { text: '', overdue: false, empty: true };
     const etaMs = Date.parse(etaStr);
@@ -382,8 +368,8 @@ export function formatETA(etaStr) {
         return { text: 'Arriving', overdue: false };
     }
     if (remainingSec < 90) {
-        return { text: 'ETA: ~1 min', overdue: false };
+        return { text: 'ETA: ~1 min', overdue: false, mins: 1 };
     }
     const mins = Math.round(remainingSec / 60);
-    return { text: 'ETA: ~' + mins + ' min', overdue: false };
+    return { text: 'ETA: ~' + mins + ' min', overdue: false, mins: mins };
 }

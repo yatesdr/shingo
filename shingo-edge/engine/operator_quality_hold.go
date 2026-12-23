@@ -12,9 +12,9 @@ package engine
 //	                       protection) is asked for with it, and Core checks
 //	                       the bin stands there, sets the marker and births
 //	                       the move as one act (OrderRequest.QualityHoldBy).
-//	                       A curtained node's hold is a complex order, which
-//	                       carries no bin: there the marker is still the
-//	                       separate best-effort call.
+//	                       A curtained node's hold is a complex order, whose
+//	                       request has no hold to ask for: there the marker
+//	                       is a separate best-effort call.
 //	ReleaseFromContainment — the containment screen's "Verify Good": a
 //	                       verified bin walks from the containment node to
 //	                       the claim's ordinary outbound (the FG drop). The

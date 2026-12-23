@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"errors"
 	"log"
+
+	"shingo/protocol"
 
 	"shingoedge/domain"
 	"shingoedge/orders"
@@ -10,7 +13,7 @@ import (
 // operator_demand_loader.go — a produce loader's window-free push
 // (rePushOwnLoader, SweepPushLoaders). Its automatic replenishment is Core's.
 // The push, like the operator's REQUEST EMPTY (RequestEmptyBin), asks Core
-// (askLoaderEmpties), which counts what is in flight and orders the rest;
+// (loaderEmptiesAsk), which counts what is in flight and orders the rest;
 // every carrier a loader or unloader asks for is Core's to count
 // (loader_retrieve_ask.go). An order a claim sends straight to a window (a
 // changeover's retrieve, a cell's move) is the Edge's, and Core holds the
@@ -28,57 +31,50 @@ func nodeIDStrings(ns []domain.NodeID) []string {
 	return out
 }
 
-// stageOperatorEmpty asks Core for loader empties when a window frees up on an
-// operator-driven loader: the push is driven by what the operator physically
-// did, which Core does not observe, so the Edge asks; Core counts what is in
-// flight, which windows are spoken for and what stands on them, and orders the
-// rest (askLoaderEmpties). Returns how many Core made.
-//
-// count is the desired total in flight for the payload, as Core reads it: the
-// asking episode's own outstanding orders are subtracted there. origin
-// attributes what Core makes and comes from the CALLER; the opportunistic push
-// serves no demand episode and passes orders.NoDemand().
-func (e *Engine) stageOperatorEmpty(loader *domain.Loader, payload domain.PayloadCode, count int, member domain.NodeID, origin orders.Origin) (int, error) {
-	if loader == nil || count <= 0 {
-		return 0, nil
-	}
-	coreNode := string(loader.ID())
-	if loader.InboundSource() == "" {
-		// No inbound source to pull empties from — a forklift/press-fed loader is
-		// supplied directly (operator stages empties at the window). Nothing to
-		// ask for. Symmetric to the unloader's no-inbound gate in offerUnloaderFulls.
-		e.debugFn("loader_push: loader=%s payload=%s skipped — no inbound source (fed directly)",
-			coreNode, payload)
-		return 0, nil
-	}
-	res, err := e.askLoaderEmpties(loader, payload, count, member, origin)
-	if err != nil {
-		e.logFn("loader_push: loader=%s payload=%s ask: %v", coreNode, payload, err)
-		return 0, err
-	}
-	e.logFn("loader_push: loader=%s payload=%q want=%d created=%d held=%v skipped=%q",
-		coreNode, payload, res.Want, len(res.Created), res.HeldBy, res.Skipped)
-	return len(res.Created), nil
-}
-
-// maybeStageLoaderEmpty asks Core for one empty at an operator-driven loader;
-// Core makes none when one is already coming or a window holds it. The empty
-// names no payload: no part's demand is behind an opportunistic stage, and
-// the operator picks the payload at LoadBin. A blank ask takes any empty
-// Core's window derivation admits (Finder.wantedEmpty).
+// maybeStageLoaderEmpty asks Core for one empty at an operator-driven loader
+// whose window freed up: the operator's own act, which Core does not observe.
+// Core counts what is coming and what stands on the windows, and makes none
+// when one is there already. It does not wait for the answer: a full's landing
+// calls it from the handler of Core's message, and the answer comes on the
+// same reader, so a wait there only holds up every other message.
+// The empty names no payload: no part's demand is behind it, and the operator
+// picks the part at LoadBin.
+// PIN: TestLoaderPush_DoesNotWaitForItsAnswer
 func (e *Engine) maybeStageLoaderEmpty(loader *domain.Loader) {
-	if loader == nil {
-		return
-	}
 	// A loader with no payloads and no positions is set up to load nothing.
 	if len(loader.PayloadSet()) == 0 && len(loader.Positions()) == 0 {
 		return // misconfigured loader — nothing to stage against
 	}
-	// No in-flight pre-check here: Core counts what is coming and what stands
-	// on the windows (HeldBy names the window).
-	if _, err := e.stageOperatorEmpty(loader, "", 1, "", orders.NoDemand()); err != nil { // opportunistic push: payload-agnostic, no member
-		e.logFn("loader-push: stage empty at loader=%s failed: %v", loader.ID(), err)
+	if loader.InboundSource() == "" {
+		// Fed directly: the operator or a forklift brings its empties, and there
+		// is no source to ask from. As the unloader's (offerUnloaderFulls).
+		e.debugFn("loader_push: loader=%s skipped — no inbound source (fed directly)", loader.ID())
+		return
 	}
+	if !e.CoreAnswers(protocol.AskLoaderRetrieve) {
+		e.logFn("loader_push: loader=%s: %v", loader.ID(), doesNotAnswer(protocol.AskLoaderRetrieve))
+		return
+	}
+	req := loaderEmptiesAsk(loader, "", "", orders.NoDemand())
+	a, err := e.AskLate(protocol.AskLoaderRetrieve, req, 0, func(a *protocol.EdgeAnswer) { e.loaderEmptyAnswered(loader, a) })
+	switch {
+	case err == nil:
+		e.loaderEmptyAnswered(loader, a)
+	case !errors.Is(err, ErrAskPending):
+		e.logFn("loader_push: loader=%s ask not sent: %v", loader.ID(), err)
+	}
+}
+
+// loaderEmptyAnswered logs what Core did with a push's ask. The order itself
+// arrives as a projection.
+func (e *Engine) loaderEmptyAnswered(loader *domain.Loader, a *protocol.EdgeAnswer) {
+	res, err := askInto[protocol.LoaderRetrieveResponse](a)
+	if err != nil {
+		e.logFn("loader_push: loader=%s: Core refused the empty: %v", loader.ID(), err)
+		return
+	}
+	e.logFn("loader_push: loader=%s want=%d created=%d held=%v skipped=%q",
+		loader.ID(), res.Want, len(res.Created), res.HeldBy, res.Skipped)
 }
 
 // SweepPushLoaders asks for an empty at every operator-staged produce loader, a

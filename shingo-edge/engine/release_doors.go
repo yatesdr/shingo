@@ -196,7 +196,7 @@ type ReleaseChangeoverWaitResult struct {
 	// still pulling from them: a sweep is not aimed at one aisle, so it does
 	// not move the line for the operator.
 	NeedsFlip []string `json:"needs_flip,omitempty"`
-	// Held is each held leg's sentence (the chip's words), and HeldGate the
+	// Held is each held leg's sentence (the panel's words), and HeldGate the
 	// first hold's gate.
 	Held     []string `json:"held,omitempty"`
 	HeldGate string   `json:"-"`

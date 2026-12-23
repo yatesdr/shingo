@@ -52,14 +52,14 @@ func (s *RecoveryService) RecoverCarriedBin(binID int64, actor string) (*orders.
 }
 
 // RecoverCarriedBin is the bins page's Return button: the person's trigger of
-// the chooser the cancel-return watch uses (chooseHome). The bin goes home, or
-// stays on the deck and the person is told why; an engineer who wants it at a specific node has the bin move. It
-// differs from the watch only in having no cancelled-order precondition and
-// no once-per-episode memo, the person as actor, and the button's audit verb;
-// the return links to the bin's last order when that order is over
-// (recoversTerminalCarrier). The detail is returned, naming the robot, the node
-// and the declaration that chose it. Every refusal is a
-// *CarriedBinNotRecoverable, a legitimate "not now" the caller can retry.
+// the chooser the cancel-return watch uses (dispatch.Dispatcher.BinHome). The
+// bin goes home, or stays on the deck and the person is told why; an engineer
+// who wants it at a specific node has the bin move. It differs from the watch
+// only in having no cancelled-order precondition and no once-per-episode memo,
+// the person as actor, and the button's audit verb; the return links to the
+// bin's last order when that order is over (recoversTerminalCarrier). The detail
+// is returned, naming the robot, the node and the declaration that chose it.
+// Every refusal is a *CarriedBinNotRecoverable, a "not now" the caller can retry.
 func (e *Engine) RecoverCarriedBin(binID int64, actor string) (*orders.Order, string, error) {
 	if actor == "" {
 		return nil, "", fmt.Errorf("actor is required for a recovery order")
@@ -68,7 +68,7 @@ func (e *Engine) RecoverCarriedBin(binID int64, actor string) (*orders.Order, st
 		actor:                   actor,
 		by:                      dispatch.Person(actor),
 		action:                  "carried_bin_recovery_ordered",
-		choose:                  e.chooseHome,
+		choose:                  e.dispatcher.BinHome,
 		recoversTerminalCarrier: true,
 	})
 }
@@ -98,7 +98,7 @@ type onDeckRequest struct {
 	by                      dispatch.Actor
 	recovers                *int64
 	recoversTerminalCarrier bool
-	choose                  func(bin *bins.Bin, robot fleet.RobotStatus, carrier *orders.Order) (*nodes.Node, string, error)
+	choose                  func(bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string, error)
 }
 
 // orderCarriedBinDown is the door: a vehicle-pinned unload-only order for a bin
@@ -181,7 +181,7 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 		return nil, "", &CarriedBinNotRecoverable{BinID: binID, Reason: err.Error()}
 	}
 
-	dest, tier, err := req.choose(bin, robot, carrier)
+	dest, tier, err := req.choose(bin, carrier)
 	if err != nil {
 		return nil, "", &CarriedBinNotRecoverable{BinID: binID, Reason: err.Error()}
 	}
@@ -509,7 +509,7 @@ func recoveryEdgeUUID(binID int64, robotID string) string {
 // whose position the bin lands on, or "" when it lands in storage or on a node
 // Core cannot tie to one Edge.
 //
-// The chooser (chooseHome) puts the bin in a storage group's slot, which tells
+// The chooser (BinHome) puts the bin in a storage group's slot, which tells
 // nobody, or on a node outside storage (a loader's position, a core node it
 // was fetched from, a position it was set aside from), which asks
 // stationClaiming.

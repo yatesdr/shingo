@@ -291,6 +291,8 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 		},
 	})
 
+	prScanPass(t, d, db, "evac-sat-1") // the door's one acquire
+
 	// The order exists at Core, queued, not rejected via sendError.
 	if len(emitter.failed) > 0 {
 		t.Fatalf("complex order should not have hit failed path; got: %+v", emitter.failed)
@@ -299,8 +301,7 @@ func TestDispatcher_ComplexOrder_QueuesOnSaturatedNGRP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get order: %v — capacity-shaped resolution failure should create the order waiting, not reject it", err)
 	}
-	// Parked at the door: the intake knows it waits, so it is `queued` with its
-	// cause.
+	// Parked by its acquire: `queued` with its cause.
 	if order.Status != StatusQueued {
 		t.Errorf("status = %q, want %q (capacity-blocked complex order must wait, not fail)", order.Status, StatusQueued)
 	}
@@ -962,6 +963,7 @@ func TestComplex_BuriedSourceTriggersReshuffle(t *testing.T) {
 		OriginID:    "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
 		OriginClass: protocol.OriginClassAttached,
 	})
+	prScanPass(t, d, db, "complex-buried-1") // the door's one acquire
 
 	o := testdb.RequireOrder(t, db, "complex-buried-1")
 
@@ -1677,6 +1679,7 @@ func TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup(t *testing.T) {
 			Steps: []protocol.ComplexOrderStep{gwWait(g.group),
 				{Action: protocol.ActionPickup, Node: g.group, Empty: true}, prDrop(g.at["LINE"].Name)},
 		})
+		prScanPass(t, g.d, g.db, uuid) // the door's one acquire
 		o := prReloadUUID(t, g.db, uuid)
 		if o.Status != StatusQueued || !strings.Contains(o.QueueReason, "Waiting for an empty bin") {
 			t.Errorf("at intake the order is %s waiting %q, want queued for an empty bin", o.Status, o.QueueReason)

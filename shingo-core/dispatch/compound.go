@@ -788,12 +788,11 @@ func (d *Dispatcher) advanceCompound(parentOrderID int64, dispatched *bool) erro
 		}
 		var swf *StatusWriteFailed
 		if errors.As(err, &swf) {
-			// THE CLAIM COULD NOT BE WRITTEN, which is not the fleet saying no: the
-			// fleet was never asked, and the hand rolled back whole, so nothing is
-			// held. The leg rests `pending` under a read-failed cause for the
-			// re-drive.
-			log.Printf("dispatch: child order %d → dispatched could not be written: %v — NOT dispatching",
-				next.ID, err)
+			// ITS PLAN OR ITS CLAIM COULD NOT BE WRITTEN, which is not the fleet
+			// saying no: the fleet was never asked, and the hand rolled back whole,
+			// so nothing is held. The leg rests `pending` under a read-failed cause
+			// for the re-drive.
+			log.Printf("dispatch: child order %d is not sent: %v", next.ID, err)
 			d.setQueueReason(next, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{Destination: destName})
 			return nil
 		}

@@ -217,7 +217,7 @@ func TestCMSReplace_TheOldToteLeavesAndTheNewLoads(t *testing.T) {
 		const code = "E2E-REPLACE-PAYLOAD"
 		bin, nodeID := clearBoundaryBin(t, db, code, 24, 10)
 		full := int64(24)
-		if _, uop, err := eng.ReplaceAndBookDeparture(bin.ID, nodeID, manifest(code), code, &full); err != nil || uop != 24 {
+		if _, uop, err := eng.ReplaceAndBookDeparture(bin.ID, nodeID, manifest(code), code, &full, nil); err != nil || uop != 24 {
 			t.Fatalf("ReplaceAndBookDeparture = uop %d, %v; want 24, nil", uop, err)
 		}
 		after, err := db.GetBin(bin.ID)
@@ -244,7 +244,7 @@ func TestCMSReplace_TheOldToteLeavesAndTheNewLoads(t *testing.T) {
 			t.Fatalf("install the refusing constraint: %v", err)
 		}
 		full := int64(24)
-		if _, _, err := eng.ReplaceAndBookDeparture(bin.ID, nodeID, manifest(code), code, &full); err == nil {
+		if _, _, err := eng.ReplaceAndBookDeparture(bin.ID, nodeID, manifest(code), code, &full, nil); err == nil {
 			t.Fatal("the replace SUCCEEDED while the old tote's departure could not be written")
 		}
 		after, err := db.GetBin(bin.ID)

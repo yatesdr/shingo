@@ -1743,32 +1743,6 @@ func TestClearBin_PassesTheDeclaredLayers(t *testing.T) {
 	}
 }
 
-// A REQUEST the engine holds (ErrAskPending: a kept spot Core has not yet said
-// what stands on) answers as sent, never as refused, from both doors: the
-// station shows the notice, not an error.
-func TestOperatorStations_AHeldRequestAnswersSent(t *testing.T) {
-	t.Parallel()
-	held := fmt.Errorf("node KS-LINE: %w", engine.ErrAskPending)
-	for path, set := range map[string]func(*stubEngine){
-		"/api/process-nodes/1/request":  func(s *stubEngine) { s.requestNodeMaterialErr = held },
-		"/api/process-nodes/1/finalize": func(s *stubEngine) { s.requestProduceSwapErr = held },
-	} {
-		h, router := newOperatorStationsRouter(t)
-		set(h.orchestration.(*stubEngine))
-		resp := doRequest(t, router, "POST", path, nil, nil)
-		assertStatus(t, resp, http.StatusAccepted)
-		var body struct {
-			Pending bool   `json:"pending"`
-			Notice  string `json:"notice"`
-		}
-		testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&body), "decode "+path)
-		resp.Body.Close()
-		if !body.Pending || body.Notice != askPendingNotice {
-			t.Errorf("%s answered pending %v notice %q, want pending and %q", path, body.Pending, body.Notice, askPendingNotice)
-		}
-	}
-}
-
 // notRefused is an engine refusal that asks nothing of anyone: the thing asked
 // for is already under way (engine alreadySentError).
 type notRefused struct{ error }
@@ -1780,7 +1754,7 @@ func (notRefused) Advisory() bool { return true }
 // the station must not show an error.
 func TestOperatorStations_AlreadySentIsANoticeFromEveryButton(t *testing.T) {
 	t.Parallel()
-	sent := notRefused{errors.New("KS-LINE: already sent, waiting for Core")}
+	sent := notRefused{errors.New("KS-LINE: request already sent")}
 	for path, set := range map[string]func(*stubEngine){
 		"/api/process-nodes/1/request":        func(s *stubEngine) { s.requestNodeMaterialErr = sent },
 		"/api/process-nodes/1/finalize":       func(s *stubEngine) { s.requestProduceSwapErr = sent },

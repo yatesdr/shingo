@@ -72,11 +72,11 @@ func (e *Engine) keepSpotShowing(node *processes.Node, claim *processes.NodeClai
 	switch {
 	case held.Hold == domain.HoldPerson:
 		if wrong != "" {
-			word.Note = fmt.Sprintf("Keep-staged is stopped and bin %s blocks %s. Move it, or restart keep-staged.", wrong, spot)
+			word.Note = fmt.Sprintf("Bin %s blocks %s. Move it, or restart.", wrong, spot)
 		}
 	case !e.coreHeard():
 	case !e.CoreAnswers(protocol.AskSpareKeep):
-		word = domain.KeepStagedWord{Note: "Keep-staged waits: Core needs updating. REQUEST still works."}
+		word = domain.KeepStagedWord{Note: "Core needs updating."}
 	case right && !e.lineWaits(node), held.Holds() && wrong == "":
 	default:
 		origin := e.lineOrigin(node, claim)
@@ -84,7 +84,7 @@ func (e *Engine) keepSpotShowing(node *processes.Node, claim *processes.NodeClai
 			Fill: !held.Holds(), Source: claim.InboundSource, OriginID: origin.ID, OriginClass: origin.Class},
 			func(did protocol.SpareKeepResponse) {
 				if did.Say != "" {
-					word = domain.KeepStagedWord{Note: "Keep-staged waits: " + did.Say}
+					word = domain.KeepStagedWord{Note: did.Say}
 				}
 				e.setKeepStagedNote(line, word)
 			})
@@ -101,14 +101,14 @@ func (e *Engine) changeoverHoldsSpot(node *processes.Node) string {
 	task, co := e.changingTask(node)
 	switch {
 	case task != nil && co.State == domain.ChangeoverCancelling:
-		return "Keep-staged waits: the changeover is being cancelled."
+		return "The changeover is being cancelled."
 	case task != nil && task.State == domain.NodeTaskWaiting:
-		return "Keep-staged waits: the changeover is waiting for Core to clear the robots in process."
+		return "The changeover is waiting for Core to clear the robots in process."
 	}
 	return ""
 }
 
-// lineWaits reports whether an order of the line waits at Core. The bins copy
+// lineWaits reports whether an order of the line is queued at Core. The bins copy
 // shows neither a quality hold nor a lock, so what it shows as the spare may be
 // the very bin the line's swap waits on, which only Core can say.
 func (e *Engine) lineWaits(node *processes.Node) bool {
@@ -136,8 +136,13 @@ func (e *Engine) lineOrigin(node *processes.Node, c *processes.NodeClaim) orderm
 }
 
 // askSpare sends one spare.keep and gives done Core's answer when it comes. An
-// ask Core does not answer is asked again by the next pass.
+// ask Core does not answer is asked again by the next pass, and none is sent
+// while Core is away.
+// PIN: TestKeepSpot_ACoreThatIsAwayIsNotAsked
 func (e *Engine) askSpare(req protocol.SpareKeepRequest, done func(protocol.SpareKeepResponse)) {
+	if !e.coreHeardLately() {
+		return
+	}
 	answered := func(a *protocol.EdgeAnswer) {
 		did, err := askInto[protocol.SpareKeepResponse](a)
 		if err != nil {
@@ -195,7 +200,7 @@ func (e *Engine) clearLeftSpot(spot string, nodeID int64) {
 		return
 	}
 	if held := domain.KeepStagedHeld(st, nil, e.reconcilerClock().Now()); held.Hold == domain.HoldPerson {
-		e.logFn("keep-staged: spot %s, kept by no line now: %s Its bin stays", spot, held.Sentence)
+		e.logFn("keep-staged: spot %s, kept by no line now, its bin stays: %s", spot, held.Sentence)
 		e.leftSpots.Delete(spot)
 		return
 	}

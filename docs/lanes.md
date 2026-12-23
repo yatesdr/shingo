@@ -1,6 +1,6 @@
 # Lanes — mouths, digs, admission and liveness
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 > As of 2026-11 no deployed plant configures LANE nodes; the mechanism is exercised by the sim plants.
 
@@ -427,8 +427,7 @@ creates an order, so neither has a refusal to park. Pinned by
 **Must not ask, because they ask a different question:**
 
 - The reshuffle planners (`planBuriedReshuffle` in `planning_service.go`;
-  `handleComplexBurial` and `handleComplexBuriedOnReplay` in
-  `complex_reshuffle.go`) ask whether they may claim the lane for a dig.
+  `handleComplexBurial` in `complex_reshuffle.go`) ask whether they may claim the lane for a dig.
   Admission would refuse every plan: a buried retrieve is buried by
   construction, and the reachability question refuses exactly what a reshuffle
   exists to fix.

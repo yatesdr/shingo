@@ -1,16 +1,16 @@
 package dispatch
 
 import (
-	"encoding/json"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/shared/comingvectors"
+	"shingocore/domain"
 )
 
 // TestRestVectors_CoreReadsTheRestAsTheEdgeDoes: Core reads an order's rest
 // from its stored plan and steps_done (restOf), as the pair rule does
-// (stillTheProcesss), and the answers over the shared rest cuts are the ones
+// (stillWorksTheProcess), and the answers over the shared rest cuts are the ones
 // the Edge's builders' legs were cut with: arriving and departed over the
 // process node, and departed over the positions a claim pairs.
 func TestRestVectors_CoreReadsTheRestAsTheEdgeDoes(t *testing.T) {
@@ -24,9 +24,9 @@ func TestRestVectors_CoreReadsTheRestAsTheEdgeDoes(t *testing.T) {
 	}
 	cuts := 0
 	for _, c := range cases {
-		var steps []resolvedStep
-		if err := json.Unmarshal(c.Steps, &steps); err != nil {
-			t.Fatalf("%s: decode its steps: %v", c.Name, err)
+		plan, ok := domain.PlanSteps(string(c.Steps))
+		if !ok {
+			t.Fatalf("%s: its steps do not decode: %s", c.Name, c.Steps)
 		}
 		process, positions := c.NodeSets["process"], c.NodeSets["positions"]
 		if len(process) == 0 || len(positions) == 0 {
@@ -34,7 +34,7 @@ func TestRestVectors_CoreReadsTheRestAsTheEdgeDoes(t *testing.T) {
 		}
 		for _, cut := range c.Cuts {
 			cuts++
-			rest := restOf(steps, cut.Done)
+			rest := restOf(plan, cut.Done)
 			if got := protocol.Arriving(rest, process...); got != cut.Arriving["process"] {
 				t.Errorf("%s at %d done: Core reads arriving %v over %v, the cut says %v", c.Name, cut.Done, got, process, cut.Arriving["process"])
 			}

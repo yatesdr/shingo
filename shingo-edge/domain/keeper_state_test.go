@@ -23,7 +23,7 @@ func TestAutoReorderHeld(t *testing.T) {
 	unarmed := &NodeClaim{Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSingleRobot}
 	loader := &NodeClaim{Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeManualSwap, AutoReorder: true}
 	row := func(h KeeperHold) *RuntimeState {
-		return &RuntimeState{AutoReorder: KeeperState{Held: h, At: set, By: "Pat", Why: "cancelled order 7"}}
+		return &RuntimeState{AutoReorder: KeeperState{Held: h, At: set, By: "Pat", Why: "Core cancelled an order"}}
 	}
 	off := &AutoReorderFlip{By: "LINE-OPS", At: set}
 	for _, tc := range []struct {
@@ -36,18 +36,19 @@ func TestAutoReorderHeld(t *testing.T) {
 		says    string        // in the sentence
 	}{
 		{name: "no hold", claim: armed, rt: row(HoldNone)},
-		{name: "a retry at its start", claim: armed, rt: row(HoldRetry), want: HoldRetry, says: "paused until"},
+		{name: "a retry at its start", claim: armed, rt: row(HoldRetry), want: HoldRetry,
+			says: "Until " + clockTime(set.Add(KeeperRetry)) + ". Core cancelled an order."},
 		{name: "a retry a second before its end", claim: armed, rt: row(HoldRetry), at: KeeperRetry - time.Second,
-			want: HoldRetry, says: "cancelled order 7"},
+			want: HoldRetry, says: "Core cancelled an order."},
 		{name: "a retry at its end", claim: armed, rt: row(HoldRetry), at: KeeperRetry},
-		{name: "idle, a day later", claim: armed, rt: row(HoldIdle), at: 24 * time.Hour, want: HoldIdle, says: "is off"},
+		{name: "idle, a day later", claim: armed, rt: row(HoldIdle), at: 24 * time.Hour, want: HoldIdle, says: "Core cancelled an order."},
 		{name: "a person's hold, a week later", claim: armed, rt: row(HoldPerson), at: 7 * 24 * time.Hour,
-			want: HoldPerson, says: "stopped here by Pat"},
+			want: HoldPerson, says: "Stopped by Pat at " + clockTime(set) + "."},
 		{name: "a kind this Edge does not know", claim: armed, rt: row("snoozed"), want: "snoozed", says: "does not know"},
 		{name: "the line switched off", claim: armed, lineOff: off, rt: row(HoldNone), want: HoldLineOff,
-			says: "switched off by LINE-OPS"},
+			says: "Switched off for the line by LINE-OPS at "},
 		{name: "a person's hold under the line switched off", claim: armed, lineOff: off, rt: row(HoldPerson),
-			want: HoldPerson, says: "stopped here by Pat"},
+			want: HoldPerson, says: "Stopped by Pat at " + clockTime(set) + "."},
 		{name: "a retry run out under the line switched off", claim: armed, lineOff: off, rt: row(HoldRetry),
 			at: KeeperRetry, want: HoldLineOff},
 		{name: "an unarmed claim", claim: unarmed, lineOff: off, rt: row(HoldIdle)},
@@ -61,8 +62,8 @@ func TestAutoReorderHeld(t *testing.T) {
 			if got.Hold != tc.want || got.Holds() != (tc.want != "") {
 				t.Fatalf("held = %+v, want kind %q (holds %v)", got, tc.want, tc.want != "")
 			}
-			if !strings.Contains(got.Sentence, tc.says) {
-				t.Errorf("sentence %q does not say %q", got.Sentence, tc.says)
+			if !strings.Contains(got.Sentence, tc.says) || strings.Contains(got.Sentence, "Auto-reorder") {
+				t.Errorf("sentence %q: want %q, and not the keeper's name, which it stands under", got.Sentence, tc.says)
 			}
 			if tc.want == HoldRetry && !got.Until.Equal(set.Add(KeeperRetry)) {
 				t.Errorf("a retry set at %v ends at %v, want %v", set, got.Until, set.Add(KeeperRetry))
@@ -72,8 +73,8 @@ func TestAutoReorderHeld(t *testing.T) {
 }
 
 // TestKeepStagedHeld: the keep-staged keeper is held by its own row, then by
-// the line's switch, which stops both keepers; the sentence names the keeper,
-// and only a row's hold offers the restart at the tile.
+// the line's switch, which stops both keepers; only a row's hold offers the
+// restart at the tile.
 func TestKeepStagedHeld(t *testing.T) {
 	t.Parallel()
 	set := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
@@ -94,9 +95,6 @@ func TestKeepStagedHeld(t *testing.T) {
 		got := KeepStagedHeld(tc.st, tc.lineOff, set.Add(time.Minute))
 		if got.Hold != tc.want || got.Restartable() != tc.restart {
 			t.Errorf("%s: held %q (restart %v), want %q (restart %v)", tc.name, got.Hold, got.Restartable(), tc.want, tc.restart)
-		}
-		if tc.want != "" && !strings.HasPrefix(got.Sentence, "Keep-staged ") {
-			t.Errorf("%s: sentence %q does not name the keeper", tc.name, got.Sentence)
 		}
 	}
 }

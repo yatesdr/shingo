@@ -761,6 +761,26 @@ func ReleaseTerminalEdgeUUID(db *sql.DB, uuid string) (int64, error) {
 	return res.RowsAffected()
 }
 
+// MoveOutOf returns the uuid of the oldest live move that takes bin binID out
+// of node: one that names the bin, carries it or was planned for it, or has no
+// bin yet. "" for none. On a transaction holding the bin's row it sees every
+// move a tap on that bin committed.
+func MoveOutOf(tx *sql.Tx, node string, binID int64) (string, error) {
+	var uuid string
+	err := tx.QueryRow(fmt.Sprintf(`SELECT o.edge_uuid FROM orders o
+		WHERE o.source_node = $1 AND o.order_type = $3 AND o.status IN (%s)
+		  AND COALESCE(o.named_bin_id, (SELECT ob.bin_id FROM order_bins ob WHERE ob.order_id = o.id LIMIT 1),
+		               (NULLIF(o.plan, '')::jsonb->>'bin_id')::bigint, $2) = $2
+		ORDER BY o.id LIMIT 1`, protocol.NonTerminalStatusSQLList()), node, binID, string(protocol.OrderTypeMove)).Scan(&uuid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the move of bin %d out of %s: %w", binID, node, err)
+	}
+	return uuid, nil
+}
+
 // SiblingUUID returns the order's two-robot swap sibling edge UUID, or "".
 func SiblingUUID(db *sql.DB, id int64) (string, error) {
 	var s string
@@ -1861,8 +1881,6 @@ func CountInFlightByDeliveryNodeExcluding(db *sql.DB, deliveryNode string, exclu
 // (helpers.SpeaksAsUUIDSQL, domain.Order.SpeaksAsParent), a dig leg's
 // parent's, since a leg's UUID is one Core minted (dispatch legNeed) and no
 // Edge has a row for it; every other order's own, a home clear's leg included.
-// The Edge counts a keep-staged refill as coming while the spot's bins row
-// lists it inbound (shingo-edge engine spotComing).
 // PIN: TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder
 type DropoffInbound struct {
 	Node         string

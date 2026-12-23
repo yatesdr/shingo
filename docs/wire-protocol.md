@@ -1,6 +1,6 @@
 # Shingo Wire Protocol Specification
 
-Verified against: 3aa05909
+Verified against: b3dfbae2
 
 **Protocol version:** 1
 
@@ -179,10 +179,11 @@ what makes a late copy safe at its receiver. Guards: `TestNoExpiry_ExactMembersh
 | `order.request` | Edge | yes | yes | `order.request` | the station shows an order Core never had, and no robot comes for it | Core picks the bin when it sends the robot, lifts a named bin or none, and answers a second copy of an order it holds with nothing (Dispatcher.requestHeld) |
 | `order.complex_request` | Edge | yes | yes | `order.complex_request` | the station shows a swap Core never had, and no robot comes for it | as order.request's, by the bin each step names (ComplexOrderStep.BinID) |
 | `order.ingest` | Edge | yes | yes | `order.ingest` | a full produce bin left unconfirmed and invisible to sourcing | Core fences a late ingest by its bin_epoch |
-| `order.release` | Edge | yes | yes | `order.release` | a robot Core holds staged that nobody can release | the release echoes the wait it was pressed for (OrderRelease.StationWait), so a copy for a wait already passed is a no-op |
+| `order.release` | Edge | yes | yes | `order.release` | a robot Core holds staged, and the station offers no RELEASE for it until its next ask of Core sends the release again | the release echoes the wait it was pressed for (OrderRelease.StationWait), so a copy for a wait already passed is a no-op |
 | `order.cancel` | Edge | yes | yes | `order.cancel` | a robot keeps working an order its operator ended | one that does not ask cancels what is still live, and one that asks (OrderCancel.Intent) only an order still on its way; either writes nothing at Core on an order that has ended (dispatch.HandleOrderCancel) |
 | `order.receipt` | Edge | yes | yes | `order.receipt` | a cart confirmed at the station that Core reads delivered until its sweep confirms it, and for good on an order the sweep skips | Core confirms only a delivered order, and a confirmed one is a no-op (dispatch.HandleOrderReceipt, LifecycleService.ConfirmReceipt) |
-| `order.update` | Core | no | yes | `order.update` | the station shows a status Core has left, and nothing repairs it on a healthy link | it carries the order's version, and a station applies only a newer one |
+| `order.update` | Core | no | yes | `order.update` | the station shows a status Core has left until its next ask of Core about its live orders | it carries the order's version, and a station applies only a newer one |
+| `order.staged` | Core | yes | yes | `order.staged` | the station does not know which wait the robot stands at, and offers no RELEASE for a second one until it has asked Core again | it moves no order Core has versioned, and a release for a wait the robot has left releases nothing and is answered with the wait it stands at (OrderRelease.StationWait) |
 
 <!-- /generated -->
 
@@ -588,7 +589,7 @@ These are the TTLs applied by the sender when creating a message. The `exp` fiel
 | `order.delivered` | 60 min |
 | `order.error` | 30 min |
 | `order.cancelled` | 30 min |
-| `order.staged` | 10 min |
+| `order.staged` | **none** |
 | `order.skipped` | 30 min |
 
 A type not listed gets `FallbackTTL` (10 min). A `data` envelope's TTL is its subject's (below).
@@ -1056,7 +1057,7 @@ know them ignores them, and Core deploys first. A plant with no levels sends `gr
 | `held_uop` | integer | omitempty | See `uop_capacity`. |
 | `locked_at` | string | omitempty | LockedAt is the bin hold's lock timestamp (RFC 3339) - the tile's countdown reads it against the loader's dwell; empty is not held. Set only for hold locks (locked_by 'hold'): a person's lock travels as nothing. |
 | `display_uop` | integer | omitempty | DisplayUOP is the carrier's count (bins.uop_remaining) as this row was built, for a screen to show beside its part and for nothing to decide on: NodeBinsDigest leaves it out, so a count tick pushes nothing and it is as of the row's last push. Set on an occupied row whose carrier has a part; nil from a Core that sends none, which a screen shows as no count, never as 0. |
-| `inbound` | [`NodeBinsInbound`](#nodebinsinbound)[] | omitempty | Inbound is the live orders that will set a bin down at this node, at their last drop or on the way to it, in order id order. |
+| `inbound` | [`NodeBinsInbound`](#nodebinsinbound)[] | omitempty | Inbound is the live orders that will set a bin down at this node, at their last drop or on the way to it, in order id order. This Edge does not read it: Core asks what is coming as it sends the robots. An older Edge does, for whether a keep-staged refill is on its way. |
 
 <!-- /generated -->
 
@@ -2426,6 +2427,8 @@ Submits a multi-step transport order. Used wherever one order chains pickup, dro
 | `payload_code` | string | omitempty | PayloadCode is the payload this step's bin selection resolves against, for this leg only; empty is the order's. A changeover swap carries the outgoing payload, so its opening pickup finds the bin that is there, and its refill leg names the incoming payload here, so the carrier it fetches is a bin type that payload may ride on. Deploy Core first: an older Core ignores it and fetches by the order's payload, on a changeover the wrong carrier. PIN: TestComplexOrderStep_PayloadCode_MixedVersion |
 | `bin_id` | integer | omitempty | BinID names the one bin a pickup takes: the operator's pick of a held partial to finish, from the list a finish-later claim's REQUEST shows, or the bin a QUALITY HOLD at a curtained line was pressed for. Core lifts that bin where it stands, or the leg waits. 0 for every other pickup, which Core sources as before. |
 | `spare_node` | string | omitempty | SpareNode names the kept spot the bin a pickup fetches may already stand on. Core takes it there when a right one stands on it as the robots are sent, waits for one on its way, and otherwise fetches from Node. Ignored on a dropoff or wait. An older Core ignores it: the swap comes from the source, and stages at the spot like any staging. PIN: TestComplexOrderStep_SpareNode_MixedVersion |
+| `else_from` | string | omitempty | ElseFrom names where a pickup's bin is fetched from when none is at Node and none is on its way there; Empty and PayloadCode say which bin. An index swap's lift off the back position names it, and so does the lift that brings a tool change's bin back. Ignored on a dropoff or wait. An older Core ignores it: a steady swap's back is fetched for as before, and any other such pickup waits for a bin at Node. PIN: TestComplexOrderStep_ElseFrom_MixedVersion |
+| `if_there` | boolean | omitempty | IfThere marks a lift that clears a node the robot is about to hold at: a tool change's, off a kept spot. Core makes it for a bin in the way, and takes that bin home, whatever set-down follows; it leaves the lift and the set-down out where no bin stands, or the one the order's own fetch takes (SpareNode). Ignored on a dropoff or wait. An older Core ignores it: the lift takes the order's part there, or waits for it. PIN: TestComplexOrderStep_IfThere_MixedVersion |
 | `wait_kind` | string | omitempty | WaitKind declares who may advance a wait step, so a station can tell a wait it owns (one an operator ends) from one only Core advances, and Core's release fence keys on the same stamp. Values are WaitKindStation and, on a plan Core authors, WaitKindLane, WaitKindVacate and WaitKindTurn, all Core's; they are declared once, in waitkind.go. Empty is not another kind: it is an order authored before the field, read as station-owned. |
 | `purpose` | string | omitempty | Purpose names the station decision a station wait belongs to: which RELEASE lets the robot past it (the Edge's release.Purpose: swap, ready, tooling_done). The Edge authors it with the wait. Core leaves a swap's wait out when the line holds no bin to swap, and never another's. Absent on a lane wait and on any step that is not a wait. PIN: TestFit_IsTheEdgesPlanOrADifferenceWrittenDown |
 | `exclusive_slot` | boolean | omitempty | ExclusiveSlot declares that this dropoff lands on a node that holds one bin at a time, so Core reserves it before the robot is sent. Core gates a dropoff by node role (a storage slot: storageDropoffOf in shingo-core/dispatch/store_slot.go); a staging node is a parentless station, and only the Edge's cell config knows it is staging, so without this flag two orders can take it. Ignored on a pickup or wait; absent leaves the dropoff ungated, as an older Core does. It should not be set on a line node: a two-robot supply leg delivers to a line node its sibling evac clears, and gating that deadlocks the pair. PIN: TestDeclaredStagingDropoffIsReserved |

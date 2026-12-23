@@ -939,6 +939,40 @@ func TestRunTwice_Cancel(t *testing.T) {
 	}
 }
 
+// TestHandleOrderCancel_AnOrderCoreNeverHad: a station's CANCEL takes its
+// unsent REQUEST back off its outbox, so Core reads the cancel of an order it
+// never had. It answers the station that it holds no such order, and leaves no
+// row in any table.
+func TestHandleOrderCancel_AnOrderCoreNeverHad(t *testing.T) {
+	t.Parallel()
+	for _, intent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("asks %t", intent), func(t *testing.T) {
+			t.Parallel()
+			r := newTwiceRig(t)
+			rows := func() string {
+				t.Helper()
+				var counts string
+				testutil.MustNoErr(t, r.db.QueryRow(`SELECT string_agg(table_name || ' ' ||
+					(xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', table_name), false, true, '')))[1]::text,
+					', ' ORDER BY table_name)
+					FROM information_schema.tables
+					WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'outbox'`).Scan(&counts), "count every table")
+				return counts
+			}
+			mark, before := outboxMark(t, r.db), rows()
+			r.d.HandleOrderCancel(testEnvelope(), &protocol.OrderCancel{OrderUUID: "never-had", Reason: "cancelled by operator", Intent: intent})
+			assertTold(t, "Core's answer", toldSince(t, r.db, mark), []string{
+				`order.error to line-1: {"detail":"order not found or access denied","error_code":"not_found","order_uuid":"never-had"}`})
+			if after := rows(); after != before {
+				t.Errorf("rows in Core's tables after the cancel:\n %s\nbefore it:\n %s", after, before)
+			}
+			if got := r.backend.CancelRequests(); len(got) != 0 {
+				t.Errorf("fleet stops %v, want none", got)
+			}
+		})
+	}
+}
+
 // ── receipt and release: safe run twice today, characterised ────────────────
 
 // TestRunTwice_Receipt: a delivered order confirmed by its station. A repeat

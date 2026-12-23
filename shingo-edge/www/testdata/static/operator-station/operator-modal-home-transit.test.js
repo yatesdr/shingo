@@ -10,15 +10,6 @@
 
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-// The page code under test. This file lives in www/testdata, outside the
-// embedded static tree, so no binary carries or serves it
-// (TestStaticTree_HoldsNoTestJS); the code it reads stays in www/static.
-const SRC_DIR = path.join(__dirname, '..', '..', '..', 'static', 'operator-station');
-
 let passed = 0, failed = 0;
 function eq(got, want, label) {
     if (got === want) { passed++; return; }
@@ -26,58 +17,16 @@ function eq(got, want, label) {
     console.error('FAIL: ' + label + '\n   got:  ' + JSON.stringify(got) + '\n   want: ' + JSON.stringify(want));
 }
 
-// Same brace-matching extraction the other operator-modal tests use: exercise the
-// SHIPPING source rather than a copy that can drift.
-function extractFn(src, name) {
-    const start = src.indexOf('function ' + name + '(');
-    if (start < 0) throw new Error('function ' + name + ' not found');
-    const open = src.indexOf('{', start);
-    if (open < 0) throw new Error('no body for ' + name);
-    let depth = 0;
-    for (let j = open; j < src.length; j++) {
-        if (src[j] === '{') depth++;
-        else if (src[j] === '}') {
-            depth--;
-            if (depth === 0) return src.slice(start, j + 1);
-        }
-    }
-    throw new Error('unbalanced braces in ' + name);
-}
-
-const modalSrc = fs.readFileSync(path.join(SRC_DIR, 'operator-modal.js'), 'utf8');
-const windowSrc = fs.readFileSync(path.join(SRC_DIR, 'operator-window-state.js'), 'utf8');
-const modelSrc = fs.readFileSync(path.join(SRC_DIR, 'operator-board-model.js'), 'utf8')
-    .replace(/^import\s[^;]*;/gm, '').replace(/^export\s+/gm, '');
-const statusSrc = fs.readFileSync(path.join(SRC_DIR, 'order-status.js'), 'utf8')
-    .replace(/^export\s+/gm, '');
-
 const content = { innerHTML: '', querySelectorAll: () => [] };
-const ctx = {
+const ctx = require('./lend-card.js')({
     console, JSON, Number, Array, Math, Date,
     nodeModalContent: content,
-    esc: (s) => String(s),
-    fillColor: () => '#000',
     isReplenishing: () => false,
-    distinctQueueCauses: () => [],
     getView: () => ({ process: { id: 1 } }),
     handleModalAction: () => {},
     REFUSE_LABEL: 'NO PARTS AVAILABLE',
     UNDO_LABEL: 'UNDO',
-};
-vm.createContext(ctx);
-require('./lend-count.js')(ctx);
-vm.runInContext(statusSrc, ctx);
-vm.runInContext(modelSrc, ctx);
-vm.runInContext('var PRESS_MAX_MS = 2000; var pressInFlight = false; var pressStartedAt = 0; var pendingEntry = null;', ctx);
-vm.runInContext(extractFn(modalSrc, 'pressIsStale'), ctx);
-vm.runInContext(extractFn(modalSrc, 'actionBtn'), ctx);
-vm.runInContext("var TO_MARKET_LABEL = 'TO MARKET'; function withQueueCause(s) { return s; }", ctx);
-vm.runInContext(extractFn(modalSrc, 'orderStatusChip'), ctx);
-vm.runInContext(extractFn(windowSrc, 'windowRole'), ctx);
-vm.runInContext(extractFn(windowSrc, 'isOwnEmptyOut'), ctx);
-vm.runInContext(extractFn(modalSrc, 'loaderOffersClear'), ctx);
-vm.runInContext(extractFn(modalSrc, 'skipNoteOf'), ctx);
-vm.runInContext(extractFn(modalSrc, 'renderModal') + '\nthis.renderModal = renderModal;', ctx);
+});
 
 // labelFor returns the status word the demand queue printed for one payload row.
 function labelFor(html, code) {

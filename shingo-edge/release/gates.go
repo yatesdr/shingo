@@ -86,7 +86,7 @@ var Gates = []Gate{
 		[]string{"refuse:pull", "refuse:outgoing-carrier"}},
 	{G6, "the light curtain",
 		"every curtained node the leg's next segment picks up or drops at (Core's point)",
-		"not safe holds: the press is remembered, the chip says release the light curtain, the robot goes when it clears (Q8)",
+		"not safe holds: the press is remembered, the panel says release the light curtain, the robot goes when it clears (Q8)",
 		[]string{"hold:curtain", "refuse:curtain"}},
 	{G7, "the lift dependency",
 		"a leg with AwaitsLift on Core's point",

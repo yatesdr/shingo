@@ -155,6 +155,9 @@ var neverDeadLetterWant = map[string]string{
 	// A lost correction is sent once and never again: the station keeps the
 	// count or cart Core corrected.
 	"data.log.correction": "Core (the correction sender)",
+	// A lost one leaves a robot standing at a wait its station offers no
+	// RELEASE for.
+	"order.staged": "Core (the fleet's staged word, and the echo of a release)",
 }
 
 // msgTypeUniverse is every spelling a row's msg_type can take for a protocol

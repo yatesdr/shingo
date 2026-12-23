@@ -15,7 +15,7 @@ import (
 
 // SurplusEdgeUUIDPrefix marks the surplus arm's own moves, readably, on the row: a
 // resident of a kanban on its way to a window of the kanban's unloader. Dispatch issues them and the engine confirms a landed one
-// (TestKanbanPin_LandedReceiptConfirmsFourPrefixesOnly).
+// (TestKanbanPin_LandedReceiptConfirmsFivePrefixesOnly).
 const SurplusEdgeUUIDPrefix = "core-sp-"
 
 // KanbanWindow is one window of an active unloader whose outbound is the kanban.
