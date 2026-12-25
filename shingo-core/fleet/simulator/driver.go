@@ -56,6 +56,9 @@ type orderProgress struct {
 	// a re-decision, and not rolling keeps a deferral free of PRNG draws, as a
 	// queued wait is.
 	pendingFault bool
+	// noCart: the robot found nothing to lift and the fleet failed the order
+	// (findsNoCart); it holds the robot until Core stops it or it is reaped.
+	noCart bool
 }
 
 // Driver advances simulated orders through their lifecycle on a clock tick,
@@ -130,8 +133,12 @@ type FleetRobot struct {
 	// its order ends; "" until it has completed one. A coarse position: the
 	// robot reads as standing there while it drives to its next block, and a
 	// robot whose order was cancelled after the pickup stands where it lifted
-	// the bin, which the cancel-return reads.
+	// the bin, which the cancel-return reads. "" too while it stands beside a
+	// point rather than on it, or a restart has it without a place.
 	At string
+	// Last is the last point it named, X and Y where it stands, metres.
+	Last string
+	X, Y float64
 	// Loaded is the deck: true when the last pickup or dropoff this robot
 	// completed was a pickup (robotState.blockCompleted), or a scenario forced
 	// it. Reported as the jack state.
@@ -139,6 +146,13 @@ type FleetRobot struct {
 	// Fault is the injected fault toggle: reported as IsError, and the driver
 	// assigns the robot no new order while it is on.
 	Fault bool
+	// HeldBy is the person who has its controls, "" for the fleet, and Unlock
+	// what it reports of that.
+	HeldBy string
+	Unlock int
+	// Connected is false while a restart has it silent, Placed while it has no
+	// place yet (RestartRobot).
+	Connected, Placed bool
 }
 
 // NewDriver builds a Driver from sim config. Exported so a caller can build
@@ -236,6 +250,7 @@ func (d *Driver) run(ctx context.Context) {
 func (d *Driver) step(now time.Time) {
 	d.accrue(now)
 	defer d.publishFleet()
+	d.robots.tickRestarts(now, d.busyRobots())
 	d.landLateAppends(now) // before the walk, so a segment landed now runs this tick
 	for _, vid := range d.sim.VendorOrderIDs() {
 		ov := d.sim.GetOrder(vid)
@@ -258,10 +273,19 @@ func (d *Driver) step(now time.Time) {
 		if p.phase == phaseDone {
 			continue
 		}
+		if p.noCart && ov.State == "FAILED" {
+			continue // its robot stands at the empty spot until Core stops it
+		}
 		// The engine cancelled (or otherwise terminated) the order out from
 		// under us — stop driving it (releasing any robot it held).
 		if isEvictableTerminal(ov.State) {
 			d.markDone(p)
+			continue
+		}
+		if p.robotID != "" && !d.robots.fleetDrives(p.robotID) {
+			// A person has the robot, or it is restarting: the order stands
+			// still, and its next move is a whole one once the fleet has it.
+			p.deadline = now.Add(d.transit)
 			continue
 		}
 		if now.Before(p.deadline) {
@@ -385,6 +409,9 @@ func (d *Driver) advance(now time.Time, vid string, ov *OrderView, p *orderProgr
 		case faultDeferred:
 			return
 		}
+		if d.findsNoCart(now, vid, blocks[p.blockIndex], p) {
+			return
+		}
 
 		// A complete order's final block is reported, then the order's
 		// FINISHED, as rds.Poller.diffBlockStates reports both in one poll;
@@ -477,6 +504,17 @@ func (d *Driver) dequeue(p *orderProgress) {
 	}
 }
 
+// busyRobots names the robots an order holds.
+func (d *Driver) busyRobots() map[string]bool {
+	busy := make(map[string]bool, len(d.progress))
+	for _, p := range d.progress {
+		if p.robotID != "" {
+			busy[p.robotID] = true
+		}
+	}
+	return busy
+}
+
 // publishFleet copies the pool into the snapshot readers see.
 //
 // BOTH HALVES, and that is the point. The free robots are as much a part of
@@ -486,11 +524,8 @@ func (d *Driver) dequeue(p *orderProgress) {
 // answers no.
 func (d *Driver) publishFleet() {
 	snap := make([]FleetRobot, 0, len(d.freeRobots)+len(d.progress))
-	for _, p := range d.progress {
-		if p.robotID == "" {
-			continue
-		}
-		snap = append(snap, FleetRobot{ID: p.robotID, Busy: true})
+	for id := range d.busyRobots() {
+		snap = append(snap, FleetRobot{ID: id, Busy: true})
 	}
 	for _, id := range d.freeRobots {
 		snap = append(snap, FleetRobot{ID: id, Busy: false})
@@ -517,7 +552,15 @@ func (d *Driver) Fleet() []FleetRobot {
 	defer d.robots.mu.Unlock()
 	for i := range out {
 		id := out[i].ID
-		out[i].At = d.robots.at[id]
+		if f := d.robots.floor[id]; f != nil {
+			out[i].At, out[i].Last = f.named(), f.last
+			if f.blank {
+				out[i].Last = ""
+			}
+			out[i].X, out[i].Y = f.place(id)
+			out[i].HeldBy, out[i].Unlock = f.by, f.unlock()
+			out[i].Connected, out[i].Placed = !f.silent, !f.blank
+		}
 		out[i].Loaded = d.robots.loaded[id]
 		out[i].Fault = d.robots.fault[id]
 	}
@@ -525,20 +568,17 @@ func (d *Driver) Fleet() []FleetRobot {
 }
 
 // eligibleFree returns the index in freeRobots of the robot an order may take,
-// or -1. A pinned order may take only its own robot, and only while it is not
-// faulted — a loaded deck does not stop it, because the pinned order is the
-// one that unloads it. An unpinned order takes the first (longest-idle) robot
-// that is neither faulted nor carrying a bin: handing a fresh pickup to a robot
-// with a bin already on its deck is a lift onto a full jack.
+// or -1: one the fleet can drive (fleetDrives) and that is not faulted. A
+// pinned order may take only its own robot, and a loaded deck does not stop it,
+// because the pinned order is the one that unloads it. An unpinned order takes
+// the first (longest-idle) one carrying no bin: handing a fresh pickup to a
+// robot with a bin already on its deck is a lift onto a full jack.
 func (d *Driver) eligibleFree(vehicle string) int {
 	for i, id := range d.freeRobots {
-		if vehicle != "" {
-			if id == vehicle && !d.robots.faulted(id) {
-				return i
-			}
+		if d.robots.faulted(id) || !d.robots.fleetDrives(id) {
 			continue
 		}
-		if !d.robots.faulted(id) && !d.robots.deckLoaded(id) {
+		if id == vehicle || (vehicle == "" && !d.robots.deckLoaded(id)) {
 			return i
 		}
 	}

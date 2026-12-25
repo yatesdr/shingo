@@ -64,10 +64,12 @@ type Need struct {
 	Delivery string
 	// SkipAutoConfirm is carried verbatim, as the sender stated it.
 	SkipAutoConfirm bool
-	// QualityHoldBy puts Cart on quality hold, attributed to this, in the
-	// issue's transaction (protocol.OrderRequest.QualityHoldBy): a station's
-	// containment move. "" for every other order.
-	QualityHoldBy string
+	// Hold is the quality hold the order's bin is put on or taken off, in the
+	// issue's transaction (protocol.OrderRequest.QualityHoldBy, QualityRelease): a
+	// station's order into containment or out of it. A plain move's bin is Cart; a
+	// multi-leg order's is the one its pickup names, which it holds only from its
+	// reserve pass. nil for every other order.
+	Hold *store.HoldMark
 	// SourceIntent is the sourcing intent when the type does not decide it: a
 	// carried-bin recovery's on_deck. Blank takes the type's (SourceIntentForType).
 	SourceIntent string
@@ -119,6 +121,11 @@ type Need struct {
 	// (holdWindow). A dig that outranks the order may take it
 	// (store.TakeSlotByRank).
 	Window *nodes.Node
+	// WaitsForWindow issues the order without its window where another order
+	// holds it, and takes the window from nobody: a tap's order, whose cart waits
+	// where it stands. The scanner takes the window for it when it can, as it does
+	// for any waiting move, and writes the wait until then.
+	WaitsForWindow bool
 	// By is who asked: Person(name) for a person (a station or a page), the zero
 	// value for Core's own errand. It decides whether a stranger's soft hold on
 	// the cart is taken.
@@ -244,8 +251,8 @@ func row(need Need, p plan.Plan) *orders.Order {
 
 // issue writes the order a door's need and the planner's plan describe, on the
 // caller's transaction, holding what the need declares: the row (orders.Create,
-// with its creation history), the hold marker a station asked for
-// (QualityHoldBy), its window, then the order's soft hold on its cart
+// with its creation history), the quality hold a station asked for or ended
+// (Hold), its window, then the order's soft hold on its cart
 // (reservations.Acquire). A person takes a stranger's pending hold out loud,
 // Core's errand takes nothing, nobody takes a confirmed hold; a hold that
 // cannot be taken refuses the issue and rolls the transaction back. The wire
@@ -257,7 +264,7 @@ func issue(tx *sql.Tx, need Need, p plan.Plan) (*orders.Order, Taken, error) {
 	if need.Cart != 0 && need.Source == "" && p.Node == nil {
 		return nil, Taken{}, errors.New("issue: an order for a bin names its source or the node the bin stands on")
 	}
-	if need.QualityHoldBy != "" && need.Cart == 0 {
+	if need.Hold != nil && need.Hold.Bin == 0 {
 		return nil, Taken{}, errors.New("issue: a hold marker needs the bin it marks")
 	}
 	if need.Leg != nil && need.Leg.Bin != 0 && need.Cart != 0 {
@@ -272,17 +279,22 @@ func issue(tx *sql.Tx, need Need, p plan.Plan) (*orders.Order, Taken, error) {
 	if err := orders.Create(tx, o); err != nil {
 		return nil, Taken{}, err
 	}
-	if need.QualityHoldBy != "" {
-		if err := store.HoldBinTx(tx, need.Cart, need.QualityHoldBy); err != nil {
-			return nil, Taken{}, fmt.Errorf("hold bin %d: %w", need.Cart, err)
+	if need.Hold != nil {
+		if err := store.MarkHoldTx(tx, *need.Hold); err != nil {
+			return nil, Taken{}, fmt.Errorf("the quality hold of bin %d: %w", need.Hold.Bin, err)
 		}
 	}
 	// The window, before the cart: a window lost to another order since the
 	// door read it free is no issue, and the door asks at its next window.
 	var taken Taken
 	if need.Window != nil {
+		by := need.By
+		if need.WaitsForWindow {
+			by = Actor{}
+		}
 		var err error
-		if taken.Window, taken.windowTell, err = holdWindow(tx, o.ID, need.Window, need.By); err != nil {
+		taken.Window, taken.windowTell, err = holdWindow(tx, o.ID, need.Window, by)
+		if err != nil && !(need.WaitsForWindow && errors.Is(err, ErrWindowTaken)) {
 			return nil, Taken{}, err
 		}
 	}

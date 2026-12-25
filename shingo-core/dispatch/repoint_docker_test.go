@@ -381,8 +381,8 @@ func TestByContents_ACarrierBroughtBackToItsPositionHasNotLeft(t *testing.T) {
 	prNode(t, c.db, "RPF-PH")
 	stage := prNode(t, c.db, "RPF-STAGE")
 	c.carrier(40)
-	prSubmitLeg(c.d, "rpf-round-trip", "", c.part, c.line.Name, prPick(c.line.Name), prDrop(stage.Name),
-		prWait(stage.Name), prPick(stage.Name), prDrop(c.line.Name))
+	prSubmitLeg(c.d, "rpf-round-trip", "", c.part, c.line.Name, prTake(protocol.TakesOld, c.line.Name), prDrop(stage.Name),
+		prWait(stage.Name), prTake(protocol.TakesOwn, stage.Name), prDrop(c.line.Name))
 	o := prReloadUUID(t, c.db, "rpf-round-trip")
 	steps, ok := decodeSteps(o.StepsJSON)
 	if !ok {
@@ -394,6 +394,58 @@ func TestByContents_ACarrierBroughtBackToItsPositionHasNotLeft(t *testing.T) {
 	got, _ := decodeSteps(prReload(t, c.db, o.ID).StepsJSON)
 	if f := lastDropIndex(got); f < 0 || got[f].Node != c.line.Name {
 		t.Errorf("stored plan %q, want the carrier back on %s", shape(got), c.line.Name)
+	}
+}
+
+// TestByContents_TheNextBinFromTheOldOnesMarketIsNotTheOldOne: an index line's
+// Robot 1 takes the old bin to the node the next one is fetched from, then brings
+// that one to the back. What the old bin holds moves the old bin's set-down, and
+// the next bin still goes to the back; a station older than the word the same.
+func TestByContents_TheNextBinFromTheOldOnesMarketIsNotTheOldOne(t *testing.T) {
+	t.Parallel()
+	for _, words := range []bool{true, false} {
+		take := func(w protocol.Takes, node string) protocol.ComplexOrderStep {
+			if !words {
+				return prPick(node)
+			}
+			return prTake(w, node)
+		}
+		t.Run(fmt.Sprintf("an unfinished one goes to its partial home, words %v", words), func(t *testing.T) {
+			t.Parallel()
+			c := newRPCell(t, "RPM", protocol.ClaimRoleProduce, "RPM-MKT", "RPM-PH")
+			for _, n := range []string{"RPM-PH", "RPM-MKT", "RPM-BACK"} {
+				prNode(t, c.db, n)
+			}
+			b := c.carrier(40)
+			steps := prResolved(prWait(c.line.Name), take(protocol.TakesOld, c.line.Name), prDrop("RPM-MKT"),
+				take(protocol.TakesNew, "RPM-MKT"), prDrop("RPM-BACK"))
+			steps[0].WaitKind = WaitKindStation
+			got := shape(c.release(c.stagedLeg("rpm-leg", b, steps...), 40))
+			want := "wait@RPM-LINE:station pickup@RPM-LINE dropoff@RPM-PH pickup@RPM-MKT dropoff@RPM-BACK"
+			if got != want {
+				t.Errorf("stored plan\n  got  %s\n  want %s", got, want)
+			}
+		})
+		t.Run(fmt.Sprintf("a contained one goes to containment, words %v", words), func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			prod, market, _ := containmentFixture(t, db)
+			testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-QC", UOPCapacity: 10}), "the part")
+			prNode(t, db, "PROD-QC-BACK")
+			d, _ := newTestDispatcherWithResolver(t, db)
+			makeLoaderBin(t, db, "PART-QC", prod.ID, "qc-old", 10, time.Now().UTC())
+			next := take(protocol.TakesNew, market.Name)
+			next.Empty = true
+			makeEmptyBin(t, db, market.ID, "qc-next")
+			prSubmitLeg(d, "qc-market", "", "PART-QC", prod.Name, prWait(prod.Name), take(protocol.TakesOld, prod.Name),
+				prDrop(market.Name), next, prDrop("PROD-QC-BACK"))
+			prScanPass(t, d, db, "qc-market")
+			steps, _ := decodeSteps(prReloadUUID(t, db, "qc-market").StepsJSON)
+			got, want := shape(steps), "wait@PROD-QC pickup@PROD-QC dropoff@QC-HOLD pickup@FGN-QC dropoff@PROD-QC-BACK"
+			if got != want {
+				t.Errorf("stored plan\n  got  %s\n  want %s", got, want)
+			}
+		})
 	}
 }
 

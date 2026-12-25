@@ -307,14 +307,16 @@ export async function postAction(url, body, loadView, opts) {
                 return true;
             }
         }
-        if (opts && typeof opts.onResult === 'function') {
-            // Read before the refresh so a caller can compare against what it
-            // asked for; failures here must not swallow the refresh.
-            try {
-                opts.onResult(await res.clone().json());
-            } catch (e) {
-                console.error('postAction onResult', url, e);
-            }
+        // Read before the refresh so a caller can compare against what it asked
+        // for; failures here must not swallow the refresh. With no reader of its
+        // own, an answer's message is said here: the tap stood, and this is what
+        // else the person needs to know (www writeTap).
+        try {
+            const done = await res.clone().json();
+            if (opts && typeof opts.onResult === 'function') opts.onResult(done);
+            else if (done && done.message) toast(done.message, done.warn ? 'warning' : 'info', STATION_TOASTS);
+        } catch (e) {
+            console.error('postAction answer', url, e);
         }
         if (loadView) await loadView();
         return true;

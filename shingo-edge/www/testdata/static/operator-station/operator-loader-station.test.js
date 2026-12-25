@@ -165,7 +165,6 @@ const document = {
 // ── the network: every request is captured, and answered ─────────────────────
 
 let requests = [];
-const marketBins = [{ node_name: 'MARKET-GROUP.SMN_M1', payload_code: 'PART-A', stocked: true, partial: true, uop_capacity: 48 }];
 const manifests = {
     'PART-A': { uop_capacity: 24, items: [{ part_number: 'PN-A1', parts_per_cycle: 2, description: 'left' }] },
     'PART-K': { uop_capacity: 132, items: [{ part_number: 'PN-K1', parts_per_cycle: 1, description: 'right' }] },
@@ -186,7 +185,6 @@ function fetchStub(url, opts) {
     let answer = {};
     let status = 200;
     if (method === 'GET') {
-        if (/\/market-bins$/.test(url)) answer = marketBins;
         const mm = /^\/api\/payload\/([^/]+)\/manifest$/.exec(url);
         if (mm && manifestBroken.has(decodeURIComponent(mm[1]))) {
             status = 500;
@@ -361,7 +359,7 @@ function order(id, status, o) {
 }
 
 const FULL = (part, uop) => ({ occupied: true, payload_code: part, stocked: (uop == null ? 12 : uop) > 0, bin_label: 'BIN-' + part, bin_type_code: 'TOTE-1' });
-const EMPTY = { occupied: true, payload_code: '', stocked: false, bin_label: 'BIN-E', bin_type_code: 'TOTE-1' };
+const EMPTY = { bin_id: 88, occupied: true, payload_code: '', stocked: false, bin_label: 'BIN-E', bin_type_code: 'TOTE-1' };
 const NONE = { occupied: false };
 
 function setView(nodes, extra) {
@@ -528,8 +526,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // are its cards and its bar).
     eq(headerButtons(), [], 'board: the header carries no buttons (it was REFRESH)');
     eq(topLine(), ['Loader station', '1 to load', 'Show all 1'], 'board: the top line, its counts and Show all');
-    eq(barButtons().map(b => b.textContent), ['Request empty — bin already inbound', 'Pull from market'],
-        'board bar: Request empty greyed while an order is live; Pull from market beside it (sentence case)');
+    eq(barButtons().map(b => b.textContent), ['Request empty — bin already inbound'],
+        'board bar: Request empty alone, greyed while an order is live (sentence case)');
     eq(barButtons()[0].disabled, true, 'board bar: the greyed Request empty is disabled');
     const c = pcCard('PART-A');
     eq(cardText(c), ['SMN_A1', ' · no bin', 'PART-A', '· CELL-1 has 15 UoP left (30 parts)'.slice(2)],
@@ -550,22 +548,6 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tap(req);
     eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }],
         'REQUEST EMPTY: posts request-empty with no payload code');
-
-    // PULL FROM MARKET: a picker filled from market-bins; a bin's tap posts its node.
-    render();
-    await tap(barButtons()[1]);
-    eq(requests.map(r => r.method + ' ' + r.url), ['GET /api/process-nodes/1/market-bins'],
-        'PULL FROM MARKET: the picker reads the market');
-    // CHANGED (the bins table carries no count): the bin says Partial.
-    await tapOverlay('SMN_M1PART-APartial');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/pull-from-market',
-        body: { source_core_node: 'MARKET-GROUP.SMN_M1' } }],
-    'PULL FROM MARKET: a bin\'s tap posts pull-from-market with its full node name');
-
-    // No outbound destination on the claim: no PULL FROM MARKET.
-    setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE, outbound: '' })]);
-    render();
-    eq(barButtons().map(b => b.textContent), ['Request empty'], 'PULL FROM MARKET: absent without an outbound destination');
 
     // A bin parked: Request empty greyed for that reason.
     setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: EMPTY })]);
@@ -813,7 +795,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tap(winCard('ULN_A2'));
     eq(overlayButtons(), ['PUSH EMPTY', 'PUSH AS TOTE-1', 'PUSH AS TOTE-2', 'CANCEL'], 'cart empty: PUSH EMPTY and PUSH AS');
     await tapOverlay('PUSH EMPTY');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/push-empty', body: {} }], 'PUSH EMPTY posts push-empty');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/push-bin', body: { bin_id: EMPTY.bin_id } }], 'PUSH EMPTY posts push-bin with the bin on the card');
     render();
     await tap(winCard('ULN_A2'));
     await tapOverlay('PUSH AS TOTE-1');
@@ -1705,7 +1687,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([reqActs(), modalHTML().includes('No payloads configured')], [[], true],
         'loader tile, no parts: no request card, "No payloads configured"');
     render();
-    eq(barButtons().map(b => b.textContent), ['Request empty', 'Pull from market'], 'loader tile, no parts: the bar still offers Request empty');
+    eq(barButtons().map(b => b.textContent), ['Request empty'], 'loader tile, no parts: the bar still offers Request empty');
     await tap(barButtons()[0]);
     eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }],
         'loader tile, no parts: the bar posts no part');
@@ -2017,34 +1999,26 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 // ── 25. A door the Edge would refuse until Core answers is drawn waiting ────
 {
     // While the bins are not known, or the doors wait on Core (view.bins), the
-    // Edge refuses a LOAD and the market's pull with "Core has not answered…"
-    // (engine BinsNotCurrent). Neither is pressable then: the bar's Pull from
-    // market says so, and the load form every LOAD card opens (here the No
+    // Edge refuses a LOAD with "Core has not answered…" (engine
+    // BinsNotCurrent), so the load form every LOAD card opens (here the No
     // parts available card and the node modal's demand card) draws CONFIRM
-    // LOAD as CORE HAS NOT ANSWERED. The next view once Core answers lights both,
+    // LOAD as CORE HAS NOT ANSWERED. The next view once Core answers lights it,
     // the form still open (syncLoadDoor, from operator.js renderAll). The bar's
     // Request empty asks Core and is not gated on it while the bins are known.
-    // Changed: both were pressable and refused after the press.
     const submit = () => document.getElementById('load-bin-submit');
     const door = () => [submit().textContent, submit().disabled];
     const closeForm = () => document.getElementById('load-bin-cancel').click();
     const bar = () => barButtons().map(b => [b.textContent, b.disabled]);
     const notYet = [
-        ['bins not known', { known: false }, [['Request empty — could not look', true], ['Pull from market — Core has not answered', true]]],
-        ['Core not answering', { known: true, waiting: true }, [['Request empty', false], ['Pull from market — Core has not answered', true]]],
+        ['bins not known', { known: false }, [['Request empty — could not look', true]]],
+        ['Core not answering', { known: true, waiting: true }, [['Request empty', false]]],
     ];
     const idle = () => [loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE })];
     for (const [said, bins, want] of notYet) {
         setView(idle(), { bins: bins });
         render();
-        eq(bar(), want, 'Pull from market, ' + said + ': not pressable, and why');
+        eq(bar(), want, 'Request empty, ' + said);
     }
-    setView(idle(), { bins: { known: true } });
-    render();
-    eq(bar(), [['Request empty', false], ['Pull from market', false]], 'Pull from market, bins known: pressable');
-    await tap(barButtons()[1]);
-    eq(requests.map(r => r.method + ' ' + r.url), ['GET /api/process-nodes/1/market-bins'],
-        'Pull from market, bins known: the picker reads the market');
 
     // The No parts available card: a refused part a cell runs.
     const refused = () => [loaderTile(2, 'SMN_L2', { parts: ['PART-A'], bin: EMPTY, dedicated: true,
@@ -2096,33 +2070,71 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         'No parts available, bins known: CONFIRM LOAD posts load-bin');
 }
 
-// ── 26. PUSH EMPTY waits on Core with the bins ─────────────────────────────
+// ── 26. PUSH EMPTY asks Core, so it does not wait on the bins copy ─────────
 {
-    // While the doors wait on Core the Edge refuses PUSH EMPTY (engine
-    // PushEmptyOut, BinsNotCurrent): its panel draws it "PUSH EMPTY — CORE HAS
-    // NOT ANSWERED", not pressable, and the next view once Core answers lights it,
-    // the panel still open (syncWaitingDoors, from operator.js renderAll).
-    // PUSH AS asks Core and stays live. While the bins are not known the board
-    // draws no window card, so no panel opens. Changed: PUSH EMPTY was
-    // pressable and refused.
+    // The Edge reads nothing of its bins copy for PUSH: Core looks at the bin
+    // and answers. Changed: while the doors waited on Core the panel drew it
+    // "PUSH EMPTY — CORE HAS NOT ANSWERED", not pressable. While the bins are
+    // not known the board draws no window card, so no panel opens.
     const windows = (bins) => setView([
         loaderTile(1, 'ULN_A1', { role: 'consume', parts: ['PART-A', 'PART-B'], bin: NONE, operator: true }),
         loaderTile(2, 'ULN_A2', { role: 'consume', parts: ['PART-A', 'PART-B'], bin: EMPTY, operator: true }),
     ], { bins: bins });
-    const panel = () => overlay().descendants().filter(n => n.tagName === 'BUTTON').map(b => [b.textContent, b.disabled]);
     windows({ known: false });
     render();
     eq(winCard('ULN_A2'), null, 'PUSH EMPTY, bins not known: no window card opens its panel (as before)');
     windows({ known: true, waiting: true });
     render();
     await tap(winCard('ULN_A2'));
-    eq(panel(), [['PUSH EMPTY — CORE HAS NOT ANSWERED', true], ['PUSH AS TOTE-1', false], ['PUSH AS TOTE-2', false], ['CANCEL', false]],
-        'PUSH EMPTY, Core not answering: not pressable; PUSH AS live');
-    windows({ known: true });
-    ctx.syncWaitingDoors();
-    eq(panel()[0], ['PUSH EMPTY', false], 'PUSH EMPTY: Core answers and it lights, the panel still open');
     await tapOverlay('PUSH EMPTY');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/push-empty', body: {} }], 'PUSH EMPTY, bins known: posts push-empty');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/push-bin', body: { bin_id: EMPTY.bin_id } }],
+        'PUSH EMPTY, Core not answering: pressed, and Core is asked');
+}
+
+// ── 27. PUSH in the node modal, and on a station with other tiles beside it ──
+{
+    // A loader's full its window holds, or that nothing takes away, has its
+    // PUSH where every node's acts are: the modal, one tap from the panel the
+    // board's card opens.
+    const full = Object.assign({ bin_id: 71 }, FULL('PART-A'));
+    const seat = (bin, owed) => {
+        const t = loaderTile(1, 'LDR_A1', { parts: ['PART-A'], bin: bin });
+        t.loader.trip_owed = owed;
+        return t;
+    };
+    const pressed = async (t) => {
+        setView([t]);
+        resetDOM();
+        ctx.openModal(1);
+        if (modalButtons().indexOf('PUSH') === -1) return null;
+        await tapModal('push');
+        await tapOverlay('PUSH · TOTE-1');
+        return posts();
+    };
+    const sent = [{ method: 'POST', url: '/api/process-nodes/1/push-bin', body: { bin_id: 71 } }];
+    eq(await pressed(seat(full, true)), sent, 'the modal of a full nothing takes away: PUSH, the panel, push-bin with its bin');
+    eq(await pressed(seat(Object.assign({ locked_at: new Date().toISOString() }, full), false)), sent, 'the modal of a full its window holds: the same');
+    eq(await pressed(seat(full, false)), null, 'the modal of a full whose trip is out: no PUSH');
+
+    // An unloader's window beside a press is a tile of the node grid: its tap
+    // is the board card's (windowAct).
+    const press = { node: { id: 9, process_id: 1, core_node_name: 'PLN_X1', name: 'PLN_X1' },
+        runtime: { remaining_uop_cached: 10, active_bin_id: 1 }, orders: [],
+        active_claim: { id: 4, core_node_name: 'PLN_X1', role: 'produce', swap_mode: 'single_robot',
+            payload_code: 'PART-A', uop_capacity: 20 } };
+    const beside = (bin, owed) => {
+        const t = loaderTile(1, 'ULN_A1', { role: 'consume', parts: ['PART-A'], bin: bin });
+        t.loader.trip_owed = owed;
+        setView([t, press]);
+        render();
+    };
+    beside(Object.assign({ bin_id: 72 }, FULL('PART-A')), false);
+    await tap(slotTile('ULN_A1'));
+    eq(overlayTexts()[0], 'Full pulled, empty filled?', 'an unloader beside a press, a full: the CLEAR panel');
+    beside(EMPTY, true);
+    await tap(slotTile('ULN_A1'));
+    await tapOverlay('PUSH EMPTY');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/push-bin', body: { bin_id: 88 } }], 'an unloader beside a press, an empty: PUSH EMPTY');
 }
 
 eq(census.unmarked(), [], 'every button whose tap sent a request is marked data-sends');

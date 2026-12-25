@@ -109,14 +109,11 @@ type EngineOrchestration interface {
 	ReleaseChangeoverWaitFor(processID, processNodeID int64, purpose release.Purpose, disp engine.ReleaseDisposition) (engine.ReleaseChangeoverWaitResult, error)
 	RequestProduceSwap(nodeID int64, pick int64) (*engine.NodeOrderResult, error)
 	LoadBin(nodeID int64, payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error
-	// PushBin releases a held cart: the bin hold's release (bin.push).
-	PushBin(binID int64) error
+	// PushBin sends a window's bin on its way: PUSH and PUSH EMPTY (bin.push).
+	PushBin(nodeID, binID int64) error
 	ClearBin(nodeID int64, binTypeCode string, unload bool, layers *int) error
 	RecordBinCount(nodeID int64, actualUOP int, actor string) error
 	ClearLoaderHome(nodeID int64) (string, error)
-	FetchMarketBins(nodeID int64) ([]engine.MarketBinInfo, error)
-	PullFromMarket(nodeID int64, sourceCoreName string) error
-	PushEmptyOut(nodeID int64) error
 	RequestEmptyBin(nodeID int64, payloadCode string) (*domain.Order, error)
 	RequestFullBin(nodeID int64, payloadCode string) (*domain.Order, error)
 

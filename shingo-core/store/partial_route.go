@@ -124,34 +124,6 @@ func (db *DB) InPartialHomeOf(nodeID int64, payloadCode string) (bool, error) {
 	return in, err
 }
 
-// StampCarrierForLoad gives a bare cart its carrier's type before a LOAD
-// judges and writes it: a person loading parts onto a bare cart has put a
-// carrier on it, and the carrier rule judges the carrier, not the marker a
-// cart carries while it has none. Returns the marker's type id to restore if
-// the load is refused, or nil when the bin was not a bare cart.
-func (db *DB) StampCarrierForLoad(binID int64) (*int64, error) {
-	var marker int64
-	err := db.DB.QueryRow(`WITH old AS (SELECT b.bin_type_id AS id, bt.bare_of FROM bins b
-			JOIN bin_types bt ON bt.id = b.bin_type_id
-			WHERE b.id = $1 AND bt.bare AND bt.bare_of IS NOT NULL)
-		UPDATE bins SET bin_type_id = old.bare_of, updated_at = NOW() FROM old
-		WHERE bins.id = $1 RETURNING old.id`, binID).Scan(&marker)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &marker, nil
-}
-
-// RestoreBinType puts a bin's type back, after a refused load that had
-// stamped its carrier (StampCarrierForLoad).
-func (db *DB) RestoreBinType(binID, typeID int64) error {
-	_, err := db.DB.Exec(`UPDATE bins SET bin_type_id = $2, updated_at = NOW() WHERE id = $1`, binID, typeID)
-	return err
-}
-
 // AcceptsPartialsNodeIDs is every window of a live loader whose windows take
 // partly filled carriers (accept_partials), and the group above each, and the
 // one above that: the node list marks them so a claim's partial home is never

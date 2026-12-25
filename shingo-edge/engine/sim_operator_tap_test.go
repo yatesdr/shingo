@@ -52,7 +52,7 @@ func TestChooseUnloaderTap(t *testing.T) {
 type tapRig struct {
 	eng    *Engine
 	op     *simOperator
-	core   *clearCaptureCore
+	core   *scCore
 	window string
 	node   int64
 }
@@ -60,8 +60,9 @@ type tapRig struct {
 func newTapRig(t *testing.T, station, mode string) *tapRig {
 	t.Helper()
 	eng := testEngine(t, testEngineDB(t))
-	core := newClearCaptureCore(t)
+	core := newSCCore(t)
 	bridgeCore(t, eng, core.srv.URL)
+	core.bind(t, eng)
 	const window = "ULN_T1"
 	info := sharedLoaderInfo(window, "consume", "operator", "PART-HL", 0, 0)
 	info.InboundSource = ""
@@ -94,6 +95,7 @@ func (r *tapRig) hold(t *testing.T, stocked bool, assigned ...protocol.NodeBinsA
 	if stocked {
 		payload = "PART-HL"
 	}
+	r.core.set(r.window, true, payload)
 	_, own, ok := r.eng.binWatchList()
 	if !ok {
 		t.Fatal("the watch list has no digest")
@@ -102,7 +104,7 @@ func (r *tapRig) hold(t *testing.T, stocked bool, assigned ...protocol.NodeBinsA
 		assigned = []protocol.NodeBinsAssignment{}
 	}
 	snap := protocol.NodeBinsSnapshot{ListDigest: own, Rows: []protocol.NodeBinsRow{{
-		Node: r.window, State: protocol.BinsStateOccupied, Occupied: true, BinID: 91, PayloadCode: payload,
+		Node: r.window, State: protocol.BinsStateOccupied, Occupied: true, BinID: 77, PayloadCode: payload,
 		BinTypeCode: "SMALL-45", Stocked: stocked,
 	}}, Groups: []protocol.NodeBinsGroup{{Group: "K-GROUP", Wants: []protocol.NodeBinsWant{}, Assignments: assigned}}}
 	var err error
@@ -110,13 +112,6 @@ func (r *tapRig) hold(t *testing.T, stocked bool, assigned ...protocol.NodeBinsA
 	testutil.MustNoErr(t, err, "digest")
 	testutil.MustNoErr(t, r.eng.ApplyNodeBinsSnapshot(snap), "apply")
 	ackHeld(r.eng)
-}
-
-func (r *tapRig) moveOrders(t *testing.T) int {
-	t.Helper()
-	moves, err := r.eng.db.ListActiveOrdersByBinAndType(91, protocol.OrderTypeMove)
-	testutil.MustNoErr(t, err, "list moves")
-	return len(moves)
 }
 
 // TestSimOperator_TapsWhatThePanelLights: the tap at a window goes through the
@@ -148,7 +143,7 @@ func TestSimOperator_TapsWhatThePanelLights(t *testing.T) {
 
 			testutil.MustNoErr(t, r.op.tapUnloader(r.node, r.window, tc.mode), "tap")
 
-			clears, _ := r.core.snapshot()
+			clears := r.core.clearsAsked()
 			if !tc.wantClear {
 				if len(clears) != 0 {
 					t.Errorf("bin-clear POSTs = %v, want none: PUSH EMPTY posts no clear", clears)
@@ -157,38 +152,36 @@ func TestSimOperator_TapsWhatThePanelLights(t *testing.T) {
 				if len(clears) != 1 {
 					t.Fatalf("bin-clear POSTs = %d, want 1", len(clears))
 				}
-				if got := clears[0]["bin_type_code"]; got != tc.wantType {
+				if got := clears[0].BinTypeCode; got != tc.wantType {
 					t.Errorf("CLEAR's bin_type_code = %q, want %q", got, tc.wantType)
 				}
 			}
-			if got := r.moveOrders(t); got != 1 {
-				t.Errorf("moves carrying the cart = %d, want the one empty-out", got)
+			if got := len(scMovesFrom(t, r.eng.db, r.window)); got != 1 {
+				t.Errorf("trips out of the window = %d, want the one", got)
 			}
 		})
 	}
 }
 
 // TestSimOperator_LeavesACartWhoseEmptyOutIsFiled: an empty still standing at the
-// window with its move filed is on its way, in the sweep and in the tap. Tapped
-// again, PUSH EMPTY would refuse it and the operator would retry eight times, on
-// every cart, between its CLEAR and its pickup.
+// window with its trip out made is on its way, in the sweep and in the tap.
 func TestSimOperator_LeavesACartWhoseEmptyOutIsFiled(t *testing.T) {
 	t.Parallel()
 	r := newTapRig(t, "KP-UNLOAD-OPS", config.SimTapLit)
 	r.hold(t, false)
 	row := r.eng.LocalNodeBins().Rows[r.window]
 	if !r.op.operatorTapsAt(row) {
-		t.Fatal("an empty standing at a tap window is work before its move is filed")
+		t.Fatal("an empty standing at a tap window is work before its trip is made")
 	}
 	testutil.MustNoErr(t, r.op.tapUnloader(r.node, r.window, config.SimTapLit), "first tap")
 	if r.op.operatorTapsAt(row) {
-		t.Error("the sweep would schedule a cart whose empty-out is already filed")
+		t.Error("the sweep would schedule a cart that has its trip out")
 	}
 	testutil.MustNoErr(t, r.op.tapUnloader(r.node, r.window, config.SimTapLit), "second tap")
-	if got := r.moveOrders(t); got != 1 {
-		t.Errorf("moves carrying the cart = %d, want the one", got)
+	if got := len(r.core.pushes); got != 1 {
+		t.Errorf("PUSHes = %d, want the first tap's alone", got)
 	}
-	if clears, _ := r.core.snapshot(); len(clears) != 0 {
+	if clears := r.core.clearsAsked(); len(clears) != 0 {
 		t.Errorf("bin-clear POSTs = %v, want none", clears)
 	}
 }

@@ -272,7 +272,7 @@ func (s *stubEngine) RequestProduceSwap(int64, int64) (*engine.NodeOrderResult, 
 	return nil, s.requestProduceSwapErr
 }
 func (s *stubEngine) LoadBin(int64, string, *int64, []protocol.IngestManifestItem) error { return nil }
-func (s *stubEngine) PushBin(int64) error                                                { return s.pushBinErr }
+func (s *stubEngine) PushBin(int64, int64) error                                         { return s.pushBinErr }
 func (s *stubEngine) ClearBin(_ int64, _ string, _ bool, layers *int) error {
 	s.lastClearBinLayers = layers
 	return nil
@@ -282,9 +282,6 @@ func (s *stubEngine) ClearLoaderHome(int64) (string, error) {
 	s.clearLoaderHomeCalls++
 	return engine.HomeClearTrade, s.clearLoaderHomeErr
 }
-func (s *stubEngine) FetchMarketBins(int64) ([]engine.MarketBinInfo, error) { return nil, nil }
-func (s *stubEngine) PullFromMarket(int64, string) error                    { return nil }
-func (s *stubEngine) PushEmptyOut(int64) error                              { return nil }
 func (s *stubEngine) RequestEmptyBin(int64, string) (*storeorders.Order, error) {
 	return nil, s.requestEmptyBinErr
 }

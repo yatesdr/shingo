@@ -158,8 +158,7 @@ func (op *simOperator) onDelivered(ev Event) {
 // process node it is tracked against. A move whose source is this slot is the
 // slot's bin leaving (an unloader's U2 is tracked at its window), so its
 // delivery schedules no CLEAR; anything else (a delivery here, a complex leg
-// with no delivery_node, an unreadable row) schedules as before, by the test
-// outboundMoveInFlight uses on the order side.
+// with no delivery_node, an unreadable row) schedules as before.
 // PIN: TestSimOperator_OutboundDeliveryDoesNotScheduleAClear, TestSimOperator_ReconcileOutboundDeliveryDoesNotScheduleAClear
 func (op *simOperator) deliveryLandedHere(d OrderDeliveredEvent) bool {
 	if op.e == nil || op.e.db == nil {

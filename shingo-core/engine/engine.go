@@ -24,6 +24,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/lockcheck"
 	"shingo/protocol/types"
+	"shingo/shared/planttime"
 	"shingocore/cms/poster"
 	"shingocore/config"
 	"shingocore/dispatch"
@@ -62,6 +63,9 @@ type Engine struct {
 	Events     *EventBus
 	logFn      LogFunc
 	debugLog   types.DebugLogFunc
+	// plantZone is the zone a sentence for a person writes its time in: the one
+	// Core's screens use (www's plantLocation), resolved the same way.
+	plantZone *time.Location
 	// strandedNotes is the last anomaly note LOGGED per bin, so the two-second
 	// sweep re-marks every stranded bin (which it must — the note carries the
 	// robot's latest position) without re-printing an identical line forever.
@@ -74,7 +78,8 @@ type Engine struct {
 	// deckSeenLoaded records when this process last watched the deck loaded:
 	// an empty deck with no record is a Core that restarted after the unload,
 	// one with a record older than deckWitnessRecency a Core that heard nothing
-	// in between (freezeDrop). Both are pruned against the watched bins on
+	// in between (freezeDrop). A sample may wait for its place
+	// (fillBlankDrops). Both are pruned against the watched bins on
 	// every sweep and not persisted: they describe what this process witnessed.
 	dropObs        map[int64]dropObservation
 	deckSeenLoaded map[int64]time.Time
@@ -83,6 +88,10 @@ type Engine struct {
 	// (cancel_return.go). Beside the drop maps, under dropObsMu, pruned with
 	// them, because both hosts of the watch write it.
 	returnAttempted map[int64]int64
+	// deckReads is each robot's last deck reading, and handLifts the bins in the
+	// air a person lifted with a robot, by robot (hand_move.go). Under dropObsMu.
+	deckReads map[string]deckReading
+	handLifts map[string]handLift
 	// setDownHeld is the set-down bins this process has said are held
 	// (holdSetDownBin), by setDownReturnRef, so each is said once while the
 	// sweep goes on asking for its home. Not pruned: one entry per held bin.
@@ -293,6 +302,7 @@ func New(c Config) *Engine {
 		Events:      NewEventBus(),
 		logFn:       logFn,
 		debugLog:    c.DebugLog,
+		plantZone:   planttime.ResolveZone(c.AppConfig.Timezone).Loc,
 		stopChan:    make(chan struct{}),
 		after:       newAfterQueue(logFn),
 		bootScanned: make(chan struct{}),

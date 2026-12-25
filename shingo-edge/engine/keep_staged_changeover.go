@@ -111,15 +111,24 @@ func (e *Engine) lockCells(lines []string) func() {
 	}
 }
 
-// startLockedLines is the lines a changeover's start holds for its whole body:
-// every line it changes (changingNodeSet) and every line either style's claim
-// keeps a spot on. A request waiting on one asks the changeover gate again once
-// it has the lock, since the start may have armed the changeover meanwhile.
+// startLockedLines is the lines a changeover's start holds for its whole body,
+// and each later planning of a waiting position: every line the two styles'
+// claims change, every position behind a press either names, and every line
+// either's claim keeps a spot on. From the claims alone, so what stands on the
+// line is read under the locks. A request waiting on one asks the changeover
+// gate again once it has the lock, since the start may have armed the changeover
+// meanwhile.
 // PIN: TestStartLockedLines_EveryChangingLineAndEverySpotLine
-func startLockedLines(plan *changeoverPlan) []string {
-	out := changingNodeSet(plan)
-	for _, claims := range [][]processes.NodeClaim{plan.fromClaims, plan.toClaims} {
+func startLockedLines(fromClaims, toClaims []processes.NodeClaim) []string {
+	var out []string
+	for _, d := range DiffStyleClaims(fromClaims, toClaims) {
+		if d.Situation != SituationUnchanged {
+			out = append(out, d.CoreNodeName)
+		}
+	}
+	for _, claims := range [][]processes.NodeClaim{fromClaims, toClaims} {
 		for i := range claims {
+			out = append(out, claims[i].DependentPositions()...)
 			if spotNode(&claims[i]) != "" {
 				out = append(out, claims[i].CoreNodeName)
 			}
@@ -135,6 +144,9 @@ func startLockedLines(plan *changeoverPlan) []string {
 // PIN: TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpot
 func (e *Engine) cancelledChangeoverSpots(co *processes.Changeover) []spotChange {
 	in, err := e.replanInputsOf(co)
+	if err == nil {
+		err = e.readLine(co.ProcessID, in)
+	}
 	if err != nil {
 		e.logFn("keep-staged: changeover %d cancel: read its styles: %v — spots left as they are", co.ID, err)
 		return nil

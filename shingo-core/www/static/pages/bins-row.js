@@ -49,17 +49,17 @@ export function binContents(b) {
 }
 
 // binTransit is handleBins' binRow decoration (handlers_bins.go): a bin at
-// _TRANSIT or on a robot deck is in transit; at _TRANSIT with no claim it is
-// stranded; the order behind it is its claim (current_order) or, with no
-// claim, its most recent order (recent_orders[0], newest first like
-// transitOrderFor's ListByBin(id, 1)).
+// _TRANSIT or on a robot deck is in transit; at _TRANSIT with no claim, or left
+// lost by a person's set-down, it is stranded; the order behind it is its claim
+// (current_order) or, with no claim, its most recent order (recent_orders[0],
+// newest first like transitOrderFor's ListByBin(id, 1)).
 export function binTransit(detail) {
   var b = detail.bin;
   var name = b.node_name || '';
   var t = { inTransit: false, stranded: false, carriedBy: '', payload: '', source: '', dest: '', orderID: 0, orderStatus: '' };
   if (name === TRANSIT_NODE) {
     t.inTransit = true;
-    t.stranded = !b.claimed_by;
+    t.stranded = !b.claimed_by || !!b.lost_by_hand;
   } else if (name.indexOf(CARRIER_PREFIX) === 0) {
     t.inTransit = true;
     t.carriedBy = name.slice(CARRIER_PREFIX.length);
@@ -93,7 +93,7 @@ export function binRowView(detail, auth, ratios) {
   var loc;
   if (t.stranded) {
     loc = t.orderID
-      ? '<span title="The order this route came from is over; the bin is not moving">last order #' + t.orderID +
+      ? '<span title="The last order that carried it; the bin is not moving">last order #' + t.orderID +
         ' (' + esc(t.orderStatus) + '): ' + esc(t.source) + ' &rarr; ' + esc(t.dest) + '</span>'
       : 'lost in transit';
   } else if (t.inTransit) {

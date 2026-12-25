@@ -16,7 +16,7 @@ import (
 func TestTriggeredByLabel_EveryValue(t *testing.T) {
 	t.Parallel()
 	for _, v := range []string{"manual", "manual-forced", "auto-catid", "auto-catid-forced", "admin-switch",
-		"admin-switch-forced", "auto-catid-flip", "restore", "operator-hmi", "auto-task-terminal"} {
+		"admin-switch-forced", "auto-catid-flip", "restore", "operator-hmi", "auto-task-terminal", domain.TriggeredStartRefused} {
 		if l := triggeredByLabel(v); l == "" || l == v || l == "--" {
 			t.Errorf("%s: label %q", v, l)
 		}

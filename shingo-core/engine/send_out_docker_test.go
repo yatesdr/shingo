@@ -4,12 +4,14 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/service"
@@ -20,21 +22,23 @@ import (
 	"shingocore/store/reservations"
 )
 
-// send_out_docker_test.go — the move a LOAD or a CLEAR at a loader's window owes
-// its bin, issued in the tap's own transaction (dispatch.SendOutWith). The tap
-// through the station's door, and where the bin goes, are the integration
-// scenarios' (TestScenario_LoaderWindow_).
+// send_out_docker_test.go — the trip a LOAD or a CLEAR at a loader's window owes
+// its bin, issued in the tap's own transaction (dispatch.TapWindow). One trip a
+// cart, whatever is tapped, is window_trip_docker_test.go's; the tap through the
+// station's door, and where the bin goes, are the integration scenarios'
+// (TestScenario_LoaderWindow_).
 
-// sendOutRig is a window with a bin on it, an empty for a LOAD or a full for a
-// CLEAR, and the group its bins leave to.
+// sendOutRig is a loader's window with a bin on it, an empty for a LOAD or a
+// full for a CLEAR, and the group its bins leave to.
 type sendOutRig struct {
-	db    *store.DB
-	eng   *Engine
-	clear bool
-	part  string
-	bin   int64
-	win   int64
-	out   *nodes.Node
+	db     *store.DB
+	eng    *Engine
+	clear  bool
+	part   string
+	bin    int64
+	win    int64
+	loader int64
+	out    *nodes.Node
 }
 
 func newSendOutRig(t *testing.T, db *store.DB, clear bool) *sendOutRig {
@@ -42,10 +46,15 @@ func newSendOutRig(t *testing.T, db *store.DB, clear bool) *sendOutRig {
 	_, win, part := testdb.SetupTestData(t, db)
 	r := &sendOutRig{db: db, clear: clear, part: part.Code, win: win.ID}
 	r.out, _ = storeGroupWithSlot(t, db, "SO")
-	held := ""
+	held, role := "", "produce"
 	if clear {
-		held = r.part
+		held, role = r.part, "consume"
 	}
+	loaders := service.NewLoaderService(db, nil)
+	var err error
+	r.loader, err = loaders.CreateLoader(service.LoaderCreate{Name: "SO-LOADER", Role: role, OutboundDest: r.out.Name})
+	testutil.MustNoErr(t, err, "a loader")
+	testutil.MustNoErr(t, loaders.SetHome(r.loader, r.win, "", "", 0), "its window")
 	r.bin = createTestBinAtNode(t, db, held, win.ID, "SO-BIN").ID
 	r.eng = newTestEngine(t, db, simulator.New())
 	return r
@@ -58,17 +67,56 @@ func (r *sendOutRig) read(t *testing.T) *bins.Bin {
 	return b
 }
 
-// tap is the station's LOAD of 10 or its CLEAR, sending the bin to to.
-func (r *sendOutRig) tap(t *testing.T, to string) (string, error) {
+// sendsTo has the loader send its bins to to.
+func (r *sendOutRig) sendsTo(t *testing.T, to string) {
 	t.Helper()
-	tap := WindowTap{Station: "line-1", NodeID: r.win, Bin: r.read(t), SendTo: to}
+	_, err := r.db.Exec(`UPDATE bin_loaders SET outbound_dest = $2 WHERE id = $1`, r.loader, to)
+	testutil.MustNoErr(t, err, "the loader's outbound")
+}
+
+// tap is the station's LOAD of 10 or its CLEAR, run once more as the door does
+// when a trip of the bin was written while it looked.
+func (r *sendOutRig) tap(t *testing.T) (dispatch.Trip, error) {
+	t.Helper()
 	if r.clear {
-		_, sent, err := r.eng.ClearAtWindow(tap, nil, bins.StampNone, nil)
-		return sent, err
+		return r.clearCart(t)
 	}
-	ten := int64(10)
-	_, _, sent, err := r.eng.LoadAtWindow(tap, `{"items":[]}`, r.part, &ten, false)
-	return sent, err
+	return r.load(t, r.part, 10)
+}
+
+func (r *sendOutRig) load(t *testing.T, part string, n int64) (dispatch.Trip, error) {
+	t.Helper()
+	return onceMore(func() (dispatch.Trip, error) {
+		_, _, trip, err := r.eng.LoadAtWindow(r.tapped(t), `{"items":[]}`, part, &n, false)
+		return trip, err
+	})
+}
+
+func (r *sendOutRig) clearCart(t *testing.T) (dispatch.Trip, error) {
+	t.Helper()
+	return onceMore(func() (dispatch.Trip, error) {
+		_, trip, err := r.eng.ClearAtWindow(r.tapped(t), nil, bins.StampNone, nil)
+		return trip, err
+	})
+}
+
+func (r *sendOutRig) push(t *testing.T) (dispatch.Trip, error) {
+	t.Helper()
+	return onceMore(func() (dispatch.Trip, error) { return r.eng.PushAtWindow(r.tapped(t)) })
+}
+
+func (r *sendOutRig) tapped(t *testing.T) WindowTap {
+	t.Helper()
+	return WindowTap{Station: "line-1", NodeID: r.win, Bin: r.read(t), CoreSends: true}
+}
+
+// onceMore is the door's second run (www, Doors.binLoad and its twins).
+func onceMore(tap func() (dispatch.Trip, error)) (dispatch.Trip, error) {
+	trip, err := tap()
+	if errors.Is(err, dispatch.ErrCartChanged) {
+		return tap()
+	}
+	return trip, err
 }
 
 // moves is the uuids of the orders that leave the window.
@@ -87,6 +135,20 @@ func (r *sendOutRig) moves(t *testing.T) []string {
 	return out
 }
 
+// live is the cart's live orders out of the window.
+func (r *sendOutRig) live(t *testing.T) []*orders.Order {
+	t.Helper()
+	var out []*orders.Order
+	for _, u := range r.moves(t) {
+		o, err := r.db.GetOrderByUUID(u)
+		testutil.MustNoErr(t, err, "an order out of the window")
+		if !protocol.IsTerminal(o.Status) {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 // eachTap runs f on a LOAD's rig and on a CLEAR's, each on a database of its own.
 func eachTap(t *testing.T, f func(t *testing.T, r *sendOutRig)) {
 	t.Helper()
@@ -99,15 +161,17 @@ func eachTap(t *testing.T, f func(t *testing.T, r *sendOutRig)) {
 }
 
 // TestSendOut_TwoTapsMakeOneOrder: two taps on one bin, both past their reads
-// before either has written, make one order, and both name it. Nothing but the
-// bin's row stands between them: neither holds the scan lock, which is held here
-// so that no pass takes the order from under the second.
-// MUTATION: have MoveOutOf answer "" and two orders leave the window.
+// before either has written, leave one live order, and neither errs: the second
+// finds the first's trip, runs once more and replaces it. Nothing but the bin's
+// row stands between them: neither holds the scan lock, which is held here so
+// that no pass takes the order from under the second.
+// MUTATION: have AnotherTripOutTx answer false, and Acquire's conflict pass, and
+// two live orders leave the window.
 func TestSendOut_TwoTapsMakeOneOrder(t *testing.T) {
 	t.Parallel()
 	eachTap(t, func(t *testing.T, r *sendOutRig) {
 		type answer struct {
-			sent string
+			trip dispatch.Trip
 			err  error
 		}
 		answers := make(chan answer, 2)
@@ -117,20 +181,21 @@ func TestSendOut_TwoTapsMakeOneOrder(t *testing.T) {
 			testutil.MustNoErr(t, err, "begin")
 			defer tx.Rollback() //nolint:errcheck // no-op after the rollback below
 			var id int64
-			testutil.MustNoErr(t, tx.QueryRow(`SELECT id FROM bins WHERE id = $1 FOR UPDATE`, r.bin).Scan(&id), "hold the bin's row")
+			testutil.MustNoErr(t, tx.QueryRow(`SELECT id FROM bins WHERE id = $1 FOR NO KEY UPDATE`, r.bin).Scan(&id), "hold the bin's row")
 			for range 2 {
 				go func() {
-					sent, err := r.tap(t, r.out.Name)
-					answers <- answer{sent, err}
+					trip, err := r.tap(t)
+					answers <- answer{trip, err}
 				}()
 			}
 			waitForLockWaiters(t, r.db, 2)
 			testutil.MustNoErr(t, tx.Rollback(), "let the taps go")
 			got = append(got, <-answers, <-answers)
 		})
-		moves := r.moves(t)
-		if len(moves) != 1 || got[0] != (answer{moves[0], nil}) || got[1] != got[0] {
-			t.Errorf("the taps answered %+v, the orders leaving the window are %v; want one order and both taps naming it", got, moves)
+		moves, live := r.moves(t), r.live(t)
+		if len(moves) != 2 || len(live) != 1 || live[0].EdgeUUID != moves[1] ||
+			got[0] != (answer{dispatch.Trip{Order: moves[0]}, nil}) || got[1] != (answer{dispatch.Trip{Order: moves[1]}, nil}) {
+			t.Errorf("the taps answered %+v (%v) and %+v (%v), the orders leaving the window are %v, live %v; want the second's order in the first's place", got[0].trip, got[0].err, got[1].trip, got[1].err, moves, said(live))
 		}
 	})
 }
@@ -138,10 +203,22 @@ func TestSendOut_TwoTapsMakeOneOrder(t *testing.T) {
 // waitForLockWaiters returns once n of the database's sessions wait on a lock.
 func waitForLockWaiters(t *testing.T, db *store.DB, n int) {
 	t.Helper()
+	waitForWaiters(t, db, n, "")
+}
+
+// waitForTapsAtTheBin waits for n sessions that wait for a bin's row as a tap
+// takes it (dispatch.TapWindow), and counts none of the engine's own.
+func waitForTapsAtTheBin(t *testing.T, db *store.DB, n int) {
+	t.Helper()
+	waitForWaiters(t, db, n, "FROM bins WHERE id = $1 FOR NO KEY UPDATE")
+}
+
+func waitForWaiters(t *testing.T, db *store.DB, n int, on string) {
+	t.Helper()
 	got := 0
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got), "lock waiters")
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND position($1 in query) > 0`, on).Scan(&got), "lock waiters")
 		if got >= n {
 			return
 		}
@@ -149,11 +226,11 @@ func waitForLockWaiters(t *testing.T, db *store.DB, n int) {
 	t.Fatalf("%d session(s) wait on a lock, want %d", got, n)
 }
 
-// TestSendOut_TheTapStandsWithNoOrder: an order Core cannot make does not undo
-// the tap. The bin is loaded or cleared and the answer names no order: at a
-// place Core does not know, refused before the transaction, and for a bin a
-// robot holds, refused in it, where the order written first goes and the
-// robot's hold stays. A database fault undoes both and is the tap's error.
+// TestSendOut_TheTapStandsWithNoOrder: a bin with nowhere to go, or in another
+// order's hands, does not undo the tap. The bin is loaded or cleared and the
+// answer says why it has no order: a place Core does not know, and a bin a robot
+// holds for another order, whose hold stays. A database fault undoes both and is
+// the tap's error.
 func TestSendOut_TheTapStandsWithNoOrder(t *testing.T) {
 	t.Parallel()
 	done := func(t *testing.T, r *sendOutRig) bool {
@@ -166,9 +243,10 @@ func TestSendOut_TheTapStandsWithNoOrder(t *testing.T) {
 	t.Run("a place Core does not know", func(t *testing.T) {
 		t.Parallel()
 		eachTap(t, func(t *testing.T, r *sendOutRig) {
-			sent, err := r.tap(t, "NO-SUCH-PLACE")
-			if err != nil || sent != "" || !done(t, r) || len(r.moves(t)) != 0 {
-				t.Errorf("answered %q, %v; the tap done %v; orders %v; want the tap alone", sent, err, done(t, r), r.moves(t))
+			r.sendsTo(t, "NO-SUCH-PLACE")
+			trip, err := r.tap(t)
+			if err != nil || trip != (dispatch.Trip{None: protocol.NoTripNoPlace}) || !done(t, r) || len(r.moves(t)) != 0 {
+				t.Errorf("answered %+v, %v; the tap done %v; orders %v; want the tap alone and %s", trip, err, done(t, r), r.moves(t), protocol.NoTripNoPlace)
 			}
 		})
 	})
@@ -179,13 +257,13 @@ func TestSendOut_TheTapStandsWithNoOrder(t *testing.T) {
 		var robot int64
 		testutil.MustNoErr(t, r.db.QueryRow(`SELECT order_id FROM reservations WHERE bin_id = $1`, r.bin).Scan(&robot), "the holder")
 		testutil.MustNoErr(t, reservations.Confirm(r.db, robot, r.bin), "the robot's hold")
-		sent, err := r.tap(t, r.out.Name)
+		trip, err := r.tap(t)
 		var holder int64
 		var state string
 		testutil.MustNoErr(t, r.db.QueryRow(`SELECT order_id, state FROM reservations WHERE bin_id = $1`, r.bin).Scan(&holder, &state), "the hold")
-		if err != nil || sent != "" || !done(t, r) || len(r.moves(t)) != 0 || holder != robot || state != "confirmed" {
-			t.Errorf("answered %q, %v; the tap done %v; orders %v; the bin held by %d (%s), want the CLEAR alone and the robot's hold (%d)",
-				sent, err, done(t, r), r.moves(t), holder, state, robot)
+		if err != nil || trip != (dispatch.Trip{None: protocol.NoTripRobot}) || !done(t, r) || len(r.moves(t)) != 0 || holder != robot || state != "confirmed" {
+			t.Errorf("answered %+v, %v; the tap done %v; orders %v; the bin held by %d (%s), want the CLEAR alone, %s and the robot's hold (%d)",
+				trip, err, done(t, r), r.moves(t), holder, state, protocol.NoTripRobot, robot)
 		}
 	})
 	t.Run("a database fault", func(t *testing.T) {
@@ -195,11 +273,11 @@ func TestSendOut_TheTapStandsWithNoOrder(t *testing.T) {
 				CREATE TRIGGER so_fault BEFORE INSERT ON orders FOR EACH ROW EXECUTE FUNCTION so_fault()`)
 			testutil.MustNoErr(t, err, "a database that takes no order")
 			before := r.read(t)
-			sent, err := r.tap(t, r.out.Name)
+			trip, err := r.tap(t)
 			after := r.read(t)
-			if err == nil || !strings.Contains(err.Error(), "so_fault") || sent != "" || after.PayloadCode != before.PayloadCode ||
+			if err == nil || !strings.Contains(err.Error(), "so_fault") || trip != (dispatch.Trip{}) || after.PayloadCode != before.PayloadCode ||
 				after.UOPRemaining != before.UOPRemaining || after.DeltaEpoch != before.DeltaEpoch {
-				t.Errorf("answered %q, %v; the bin holds %d of %q at %d, want the fault and %d of %q at %d", sent, err,
+				t.Errorf("answered %+v, %v; the bin holds %d of %q at %d, want the fault and %d of %q at %d", trip, err,
 					after.UOPRemaining, after.PayloadCode, after.DeltaEpoch, before.UOPRemaining, before.PayloadCode, before.DeltaEpoch)
 			}
 		})
@@ -240,9 +318,9 @@ func TestSendOut_ADropTakenBeforeThePass(t *testing.T) {
 		testutil.MustNoErr(t, r.db.CreateNode(second), "a second slot")
 		var chosen string
 		r.eng.door(func() {
-			sent, err := r.tap(t, r.out.Name)
+			trip, err := r.tap(t)
 			testutil.MustNoErr(t, err, "the tap")
-			o := r.move(t, "after the tap", func(o *orders.Order) bool { return o.EdgeUUID == sent })
+			o := r.move(t, "after the tap", func(o *orders.Order) bool { return o.EdgeUUID == trip.Order })
 			if chosen = o.DeliveryNode; o.Status != protocol.StatusPending || (chosen != "SO-S1" && chosen != "SO-S2") {
 				t.Fatalf("the tap left order %d %s to %s, want it pending to a slot of %s", o.ID, o.Status, chosen, r.out.Name)
 			}
@@ -264,10 +342,10 @@ func TestSendOut_CoreStopsBeforeThePass(t *testing.T) {
 	t.Parallel()
 	eachTap(t, func(t *testing.T, r *sendOutRig) {
 		r.eng.fulfillment.Door(func() { r.eng.fulfillment.HoldWhile(func() bool { return true }) })
-		sent, err := r.tap(t, r.out.Name)
+		trip, err := r.tap(t)
 		testutil.MustNoErr(t, err, "the tap")
 		r.eng.Stop()
-		if o := r.move(t, "at the stop", func(*orders.Order) bool { return true }); o.EdgeUUID != sent || atTheFleet(o) {
+		if o := r.move(t, "at the stop", func(*orders.Order) bool { return true }); o.EdgeUUID != trip.Order || atTheFleet(o) {
 			t.Fatalf("fixture: the stopped Core left order %d %s (vendor order %q), want it waiting for a pass", o.ID, o.Status, o.VendorOrderID)
 		}
 		r.eng = newTestEngine(t, r.db, simulator.New())

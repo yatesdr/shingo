@@ -58,20 +58,19 @@ func RobotCarryingBin(r fleet.RobotStatus) (carrying, ok bool) {
 // names its points after its stations. A plant's RDS reports map furniture
 // (AP102, CP37, PP95) instead, which the scene alias answers: scene_points, a
 // GeneralLocation row's point_name to its instance_name, keyed on class
-// membership, never the `AP` prefix (scene.StationsForPointName). LastStation
-// is tried after CurrentStation, which is empty between points, per name and
-// not per stage: the newer name is the one being asked about.
+// membership, never the `AP` prefix (scene.StationsForPointName). Only the point
+// a robot stands at is asked about: LastStation is one it has left.
 
 // refusalKind is why a reported point did not name a place a bin can be put.
 //
 // A CODE, NOT A SENTENCE. The resolve path runs on every two-second poll for
 // every stranded bin, and the English costs a query (the point's class, or
 // whether a scene has ever been synced). It is rendered only where it is read
-// — the operator's anomaly note — by DescribeUnresolvedPoints.
+// — the operator's anomaly note — by DescribeUnresolvedPoint.
 type refusalKind int
 
 const (
-	refusalNone refusalKind = iota
+	_ refusalKind = iota // the point resolved
 	// refusalUnknown: nothing in Core names this point. Either it is not a
 	// bin location on the synced map, or no scene has ever been synced.
 	refusalUnknown
@@ -102,24 +101,20 @@ type pointRefusal struct {
 	Detail string
 }
 
-// ResolveReportedPoints resolves point names the caller supplies, in the order
-// supplied, and reports which one answered.
+// ResolveReportedPoint is the spot a point a robot reported stands for, nil when
+// it names none.
 //
-// Taking the names rather than the whole status is what lets a FROZEN
+// Taking the name rather than the whole status is what lets a FROZEN
 // observation resolve by exactly the rules a live one does — the drop sample is
 // kept raw and re-resolved on every tick, so a scene sync that lands after the
 // bin was set down can still rescue it (engine's dropObservation).
-func ResolveReportedPoints(s *NodeService, names ...string) (*nodes.Node, string, bool) {
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		if node, _ := resolvePoint(s, name); node != nil {
-			return node, name, true
-		}
+func ResolveReportedPoint(s *NodeService, name string) *nodes.Node {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
 	}
-	return nil, "", false
+	node, _ := resolvePoint(s, name)
+	return node
 }
 
 // resolvePoint is the whole rule for ONE reported name: identity, then the
@@ -178,7 +173,7 @@ func placeableNode(s *NodeService, name string) (*nodes.Node, pointRefusal) {
 	return node, pointRefusal{}
 }
 
-// DescribeUnresolvedPoints renders, for a person, why the points a robot
+// DescribeUnresolvedPoint renders, for a person, why the point a robot
 // reported did not name a place: the sentence branch C puts on the bin. It is
 // on the refusal path only: it asks the scene what a point is (a charge point,
 // a park point) and, when nothing is known, whether a scene was ever synced,
@@ -186,47 +181,21 @@ func placeableNode(s *NodeService, name string) (*nodes.Node, pointRefusal) {
 // distance and no nearest station: stations stand within 2 m of each other,
 // so a nearest figure looks like evidence and is not.
 // PIN: TestDescribeUnresolvedPoints_CarriesNoDistanceFigure
-func DescribeUnresolvedPoints(s *NodeService, names ...string) string {
-	// One clause per distinct point: a parked robot reports the same value in
-	// CurrentStation and LastStation, and describing both would stutter on the
-	// bins page (strandedNote dedups the same pair).
-	var refusals []pointRefusal
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		if _, why := resolvePoint(s, name); why.Kind != refusalNone {
-			refusals = append(refusals, why)
+func DescribeUnresolvedPoint(s *NodeService, name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "the robot reported no station"
+	}
+	_, why := resolvePoint(s, name)
+	// A plain unknown may be Core's gap and not the point's: an ambiguous or a
+	// disabled one proves the scene is there.
+	if why.Kind == refusalUnknown {
+		if n, err := s.CountStationPoints(); err == nil && n == 0 {
+			return "Core has never synced a scene from the fleet, so no point a robot " +
+				"reports can name a station"
 		}
 	}
-	if len(refusals) == 0 {
-		return "the robot reported no station at all"
-	}
-	if neverSynced(s, refusals) {
-		return "Core has never synced a scene from the fleet, so no point a robot " +
-			"reports can name a station"
-	}
-	parts := make([]string, 0, len(refusals))
-	for _, why := range refusals {
-		parts = append(parts, describeRefusal(s, why))
-	}
-	return strings.Join(parts, "; ")
-}
-
-// neverSynced distinguishes "that point is not a station" from "Core has no
-// map to check against". Only asked when every refusal was a plain unknown —
-// an ambiguous or disabled point proves the scene is there.
-func neverSynced(s *NodeService, refusals []pointRefusal) bool {
-	for _, why := range refusals {
-		if why.Kind != refusalUnknown {
-			return false
-		}
-	}
-	n, err := s.CountStationPoints()
-	return err == nil && n == 0
+	return describeRefusal(s, why)
 }
 
 func describeRefusal(s *NodeService, why pointRefusal) string {

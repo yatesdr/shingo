@@ -122,18 +122,18 @@ func (e *Engine) resolveProjectionNode(p protocol.OrderProjection) *int64 {
 // windowSentFrom is the process node of the loader window a Core-made move
 // takes its bin out of, nil for any other order. The window's tile shows the
 // move, and its landing asks for the window's next bin (applyManualSwap). A
-// window with no outbound, as a loader's home, sends nothing out: a home
-// clear's empty leg names no node.
+// window whose loader names no outbound, or itself, as a loader's home, sends
+// nothing out: a home clear's empty leg names no node.
 func (e *Engine) windowSentFrom(p protocol.OrderProjection) *int64 {
 	if p.OrderType != protocol.OrderTypeMove || p.SourceNode == "" {
 		return nil
 	}
-	claim := e.synthLoaderClaim(p.SourceNode)
-	if claim == nil {
+	l, err := e.loaders().LoaderForNode(domain.NodeID(p.SourceNode))
+	if err != nil || l == nil || l.OutboundDest() == "" || l.OutboundDest() == p.SourceNode {
 		return nil
 	}
 	node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(p.SourceNode, p.OrderUUID)
-	if err != nil || node == nil || e.sendsTo(node, claim, domain.RoleProduce) == "" {
+	if err != nil || node == nil {
 		return nil
 	}
 	return &node.ID

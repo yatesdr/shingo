@@ -449,6 +449,12 @@ var causeReleasers = []causeReleaser{
 			"group; the periodic floor if that pass is missed",
 	},
 	{
+		cause:       CauseCartLocked,
+		populations: []WaitPopulation{PopAcquiring},
+		what: "the lock comes off the order's cart: the window's PUSH or its dwell for a hold, a person's " +
+			"unlock for any other; each emits the bin update the scanner wakes on",
+	},
+	{
 		cause:       CauseBinTaken,
 		populations: []WaitPopulation{PopAcquiring},
 		// The take is the releaser's own trigger: the bin-move door runs one scan
@@ -977,7 +983,8 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseDropoffInflight,
 		populations: []WaitPopulation{PopAcquiring},
-		what:        "the order already inbound to that destination places its bin",
+		what: "the order already inbound to that destination places its bin, or the robot that " +
+			"holds one there is released",
 	},
 	{
 		cause:       CauseNGRPFull,

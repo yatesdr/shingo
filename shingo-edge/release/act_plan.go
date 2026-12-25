@@ -2,6 +2,7 @@ package release
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"shingo/protocol"
@@ -103,9 +104,11 @@ type ActFacts struct {
 	Points   map[int64]Point // by order id
 	// Cancelling (G10): an open changeover being cancelled changes a position
 	// the act releases at, or the act is that changeover's own release (doors
-	// 5 and 6). ChangeoverErr: the changeover could not be read, so whether
-	// it is being cancelled is unknown (G4).
+	// 5 and 6). OldAt (G10): the position of a leg a changeover is still
+	// clearing, "" for none. ChangeoverErr: the changeover could not be read,
+	// so neither is known (G4).
 	Cancelling    bool
+	OldAt         string
 	ChangeoverErr error
 }
 
@@ -214,9 +217,10 @@ func PurposeOrder() []Purpose { return append([]Purpose(nil), purposeOrder...) }
 // PlanAct decides an act over its leg set: an operator act is refused at the
 // first refusal, recording nothing; a re-evaluation holds instead:
 //
-//  0. G10: an act at a position a changeover being cancelled changes is
-//     refused (G4 when that changeover cannot be read); a re-evaluation holds
-//     each leg it covers until the cancel ends;
+//  0. G10: an act with a leg that is being ended (by its changeover's cancel,
+//     by a changeover clearing its position, by its own cancel sent) is refused
+//     (G4 when that changeover cannot be read); a re-evaluation holds each leg
+//     it covers, and a sweep leaves out the press whose leg's cancel is sent;
 //  1. scope: a leg is covered when its current or next station wait carries
 //     the act's purpose (an act with no purpose takes the earliest decision
 //     its legs owe); a re-evaluation covers a leg at its intent's wait;
@@ -244,13 +248,17 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 	if !f.Loaded.Has(NeedChangeover) {
 		return ActPlan{Need: NeedChangeover, NeedLeg: -1}
 	}
-	cgate, cerr := changeoverGate(f)
+	cgate, cerr, chold := endingGate(a, f, legs)
 	if cerr != nil && !a.Reevaluation {
 		return ActPlan{Purpose: purpose, NeedLeg: -1, Gate: cgate, Refusal: cerr}
 	}
 	decisions := make([]Decision, len(legs))
 	for i, l := range legs {
 		d := Decision{OrderID: l.Leg.OrderID, Index: i, Point: l.Point}
+		if a.Origin == OriginChangeoverSweep && cancelSentIn(legs, l.Press) {
+			decisions[i] = Decision{OrderID: d.OrderID, Index: i, Point: l.Point, Verdict: Out, Gate: G10}
+			continue
+		}
 		if l.Leg.ReadErr == nil && l.Point.CoreHeld {
 			// The per-order click names this one order, so it answers in
 			// Core's words rather than reporting a release that sent nothing.
@@ -285,11 +293,8 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 			continue
 		}
 		if cerr != nil {
-			// A re-evaluation: the press it carries holds until the cancel ends.
-			d.Verdict, d.Gate, d.Sentence = Hold, cgate, cerr.Error()
-			if cgate == G10 {
-				d.Sentence = cancellingHold
-			}
+			// A re-evaluation: the press it carries holds.
+			d.Verdict, d.Gate, d.Sentence = Hold, cgate, chold
 			decisions[i] = d
 			continue
 		}
@@ -326,17 +331,29 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 	return plan
 }
 
-// changeoverGate is G10: a changeover being cancelled changes a position of
-// the act (ErrChangeoverCancelling), or the changeover could not be read (G4,
-// never read as "not cancelling"); "" and nil when neither.
-func changeoverGate(f ActFacts) (string, error) {
+// endingGate is G10: a leg of the act is being ended. It answers the gate, the
+// press's refusal and a re-evaluation's hold; "" and nil when none is. The
+// changeover that could not be read is G4, never read as "not cancelling" or
+// "nothing old". A sweep covers many presses, so one's cancel sent does not
+// refuse it (cancelSentIn).
+func endingGate(a Act, f ActFacts, legs []ActLeg) (gate string, refusal error, hold string) {
 	switch {
 	case f.ChangeoverErr != nil:
-		return G4, fmt.Errorf("could not read whether the changeover is being cancelled (%w)", f.ChangeoverErr)
+		err := fmt.Errorf("could not read whether the changeover is ending this order (%w)", f.ChangeoverErr)
+		return G4, err, err.Error()
 	case f.Cancelling:
-		return G10, ErrChangeoverCancelling
+		return G10, ErrChangeoverCancelling, cancellingHold
+	case f.OldAt != "":
+		return G10, OldOrderAt(f.OldAt), oldOrderHold
+	case a.Origin != OriginChangeoverSweep && slices.ContainsFunc(legs, func(l ActLeg) bool { return l.Leg.CancelSent }):
+		return G10, ErrCancelSent, cancelSentHold
 	}
-	return "", nil
+	return "", nil, ""
+}
+
+// cancelSentIn reports whether a leg of press has its own cancel out.
+func cancelSentIn(legs []ActLeg, press string) bool {
+	return slices.ContainsFunc(legs, func(l ActLeg) bool { return l.Press == press && l.Leg.CancelSent })
 }
 
 // holdForThePress is G1's remembering: a leg not yet moving, whose partner on

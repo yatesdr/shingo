@@ -90,6 +90,7 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 		_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: sid, CoreNodeName: []string{"TW-N1", "TW-N2"}[i], Role: protocol.ClaimRoleProduce,
 			SwapMode: protocol.SwapModeSequential, PayloadCode: "SYN-TW-1", UOPCapacity: 10,
+			InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 		})
 		mustNil(t, err, "claim on "+uid)
 		cfg := &config.Config{StationUID: uid}
@@ -268,6 +269,7 @@ func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 		_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: sid, CoreNodeName: node, Role: protocol.ClaimRoleProduce,
 			SwapMode: protocol.SwapModeSequential, PayloadCode: "SYN-OWN-1", UOPCapacity: 10,
+			InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 		})
 		mustNil(t, err, "claim on "+uid)
 		_, err = db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: node, Code: "N1", Name: node, Enabled: true})

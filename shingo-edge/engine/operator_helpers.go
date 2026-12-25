@@ -63,7 +63,7 @@ func (e *Engine) claimAtNode(node *processes.Node) *processes.NodeClaim {
 }
 
 // requireLoaderClaim is the shared precondition of every operator action only a
-// loader window may take: LOAD, CLEAR, push-empty-out, request-full-bin. Its
+// loader window may take: LOAD, CLEAR, PUSH, request-full-bin. Its
 // sentences are what an operator reads when a tap is refused ("not a
 // manual_swap node"), so they are behaviour. It takes an already-loaded node
 // and claim because LoadBin runs its on-deck check between the load and this

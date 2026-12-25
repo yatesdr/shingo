@@ -432,7 +432,7 @@ func containedSetDown(order *orders.Order, steps []resolvedStep) int {
 	if p < 0 {
 		return -1
 	}
-	return carrierSetDown(steps, p)
+	return carrierSetDown(steps, p, order.ProcessNode)
 }
 
 // authoredDrop is the drop as the order asked for it: the group a slot was

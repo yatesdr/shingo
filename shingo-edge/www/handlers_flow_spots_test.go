@@ -655,8 +655,10 @@ func TestComposerCard_ASequentialPairIsTwoSpotsWhateverTheirKind(t *testing.T) {
 	style, err := db.CreateStyle("SYN-SEQ", "", pid)
 	must(t, err, "style")
 	for _, c := range []processes.NodeClaimInput{
-		{StyleID: style, CoreNodeName: "SEQ_A", Role: "consume", SwapMode: "sequential", PayloadCode: "SYN-S", PairedCoreNode: "SEQ_B"},
-		{StyleID: style, CoreNodeName: "SEQ_B", Role: "consume", SwapMode: "sequential", PayloadCode: "SYN-S", PairedCoreNode: "SEQ_A"},
+		{StyleID: style, CoreNodeName: "SEQ_A", Role: "consume", SwapMode: "sequential", PayloadCode: "SYN-S", PairedCoreNode: "SEQ_B",
+			InboundSource: "SMN_SEQ_IN", OutboundDestination: "SMN_SEQ_OUT"},
+		{StyleID: style, CoreNodeName: "SEQ_B", Role: "consume", SwapMode: "sequential", PayloadCode: "SYN-S", PairedCoreNode: "SEQ_A",
+			InboundSource: "SMN_SEQ_IN", OutboundDestination: "SMN_SEQ_OUT"},
 	} {
 		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, c)
 		must(t, err, "claim")

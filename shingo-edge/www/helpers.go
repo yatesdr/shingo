@@ -154,8 +154,8 @@ func templateFuncs() template.FuncMap {
 }
 
 // triggeredByLabels are the history panel's words for each triggered_by value
-// a completed changeover row carries: the seven written today, the two older
-// rows carry, and manual-forced, the withdrawn prompt-mode one-tap's.
+// an ended changeover row carries: those written today, the two older rows
+// carry, and manual-forced, the withdrawn prompt-mode one-tap's.
 var triggeredByLabels = map[string]string{
 	"manual":              "CUTOVER",
 	"manual-forced":       "Cut over now, past the gate",
@@ -167,10 +167,12 @@ var triggeredByLabels = map[string]string{
 	"restore":             "Restored at start-up",
 	"operator-hmi":        "CUTOVER (before 2026-11)",
 	"auto-task-terminal":  "Automatic: tasks done (before 2026-11)",
+
+	domain.TriggeredStartRefused: "Core refused the start",
 }
 
-// triggeredByLabel is a triggered_by value's words: "--" for none (in progress
-// or cancelled), the value itself for one this build does not know.
+// triggeredByLabel is a triggered_by value's words: "--" for none (in progress,
+// or cancelled by a person), the value itself for one this build does not know.
 func triggeredByLabel(v string) string {
 	if v == "" {
 		return "--"

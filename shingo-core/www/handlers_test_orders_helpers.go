@@ -77,15 +77,6 @@ func (req complexSwapRequest) formNode(name string) (field, node string, ok bool
 	return "", "", false
 }
 
-// coreDecides are the fields the form may leave blank ("Core Decides"): a
-// pickup there names no node and Core picks the bin, as it does for a 2-Robot
-// Swap the Edge sends with no source. Every other field a swap's steps name is
-// required, the outbound destination too: Core's intake refuses a set-down
-// that names no node (dispatch/complex_intake.go), and the Edge refuses the
-// blank at REQUEST (requireOutboundDestination).
-// PIN: TestComplexIntake_RefusesASetDownThatNamesNoNode
-var coreDecides = map[string]bool{"inbound_source": true}
-
 // pageLeg is one order of a page swap, as both routes send it: the direct
 // route hands it to the dispatcher, the Kafka route publishes it.
 type pageLeg struct {
@@ -200,7 +191,8 @@ func (req complexSwapRequest) oneNode(unit []parkvectors.Case) error {
 }
 
 // pageLeg puts one vector leg onto the form: its steps' nodes and parts, its
-// process node, and its partner's uuid.
+// process node, and its partner's uuid. Every field the steps name is required,
+// as the Edge requires it before it builds the swap.
 func (req complexSwapRequest) pageLeg(c parkvectors.Case, uuids map[string]string) (pageLeg, error) {
 	var steps []protocol.ComplexOrderStep
 	if err := json.Unmarshal(c.Steps, &steps); err != nil {
@@ -212,7 +204,7 @@ func (req complexSwapRequest) pageLeg(c parkvectors.Case, uuids map[string]strin
 		if !ok {
 			return pageLeg{}, fmt.Errorf("%s names %q, which the form has no field for", c.Name, s.Node)
 		}
-		if node == "" && (!coreDecides[field] || s.Action == protocol.ActionWait) {
+		if node == "" {
 			return pageLeg{}, fmt.Errorf("%s is required for %s", field, req.CycleMode)
 		}
 		s.Node = node

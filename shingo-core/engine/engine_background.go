@@ -103,12 +103,11 @@ func (e *Engine) robotRefreshLoop() {
 			}
 			prevHash = hash
 
-			// A bin riding a deck is placed the moment the deck reports empty.
 			// Behind the hash short-circuit, unlike the sampler: this wants a
-			// transition, and jack_state is in the hashed status, so a deck
-			// going 1 → 3 moves the hash. The reconciliation sweep re-checks the
-			// same population, so a missed edge waits one interval.
-			e.sweepCarriedBins()
+			// deck going up or down, and jack_state is in the hashed status. The
+			// reconciliation sweep re-checks the bins riding a deck, so an edge
+			// missed there waits one interval.
+			e.watchDecks()
 
 			// A table turn re-asks its held orders on a status change (the
 			// table angle and task state are hashed), behind the short-circuit

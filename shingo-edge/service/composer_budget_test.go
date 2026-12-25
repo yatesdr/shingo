@@ -212,12 +212,13 @@ func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 	// Three presets.
 	for i := 0; i < budgetPresets; i++ {
 		// Complete rows, as a recipe saves only rows its mode can run: a back
-		// position each and the set's destination (SMN_12, the third row).
+		// position each, the set's source (SMN_10, the first row) and its
+		// destination (SMN_12, the third).
 		cells := []domain.FlowCell{
 			{CoreNodeName: positions[0], Role: tmpl.Role, SwapMode: tmpl.SwapMode,
-				PairedCoreNode: positions[2], OutboundDestination: "SMN_12"},
+				PairedCoreNode: positions[2], InboundSource: "SMN_10", OutboundDestination: "SMN_12"},
 			{CoreNodeName: positions[1], Role: tmpl.Role, SwapMode: tmpl.SwapMode,
-				PairedCoreNode: positions[3], OutboundDestination: "SMN_12"},
+				PairedCoreNode: positions[3], InboundSource: "SMN_10", OutboundDestination: "SMN_12"},
 		}
 		shape, err := json.Marshal(map[string]any{"cells": cells})
 		testutil.MustNoErr(t, err, "marshal preset")

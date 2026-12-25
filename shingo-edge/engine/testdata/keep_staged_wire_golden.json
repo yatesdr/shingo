@@ -12,7 +12,8 @@
                 "action": "pickup",
                 "node": "SRC",
                 "payload_code": "P-TO",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -27,7 +28,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -36,7 +38,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -44,7 +47,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-OUT"
+                "node": "STG-OUT",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -74,7 +78,8 @@
               {
                 "action": "pickup",
                 "node": "SRC",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -89,7 +94,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -98,7 +104,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -106,7 +113,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-OUT"
+                "node": "STG-OUT",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -139,7 +147,8 @@
               {
                 "action": "pickup",
                 "node": "SRC",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -154,7 +163,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -163,7 +173,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -171,7 +182,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-OUT"
+                "node": "STG-OUT",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -204,7 +216,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -229,7 +242,8 @@
                 "action": "pickup",
                 "node": "SRC",
                 "payload_code": "P-TO",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -244,7 +258,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -275,7 +290,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -299,7 +315,8 @@
               {
                 "action": "pickup",
                 "node": "SRC",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -314,7 +331,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -344,7 +362,8 @@
               {
                 "action": "pickup",
                 "node": "SRC",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -359,7 +378,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -389,7 +409,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -419,7 +440,8 @@
                 "node": "SRC",
                 "empty": true,
                 "payload_code": "P-TO",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -434,7 +456,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -443,7 +466,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -451,7 +475,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-OUT"
+                "node": "STG-OUT",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -482,7 +507,8 @@
                 "action": "pickup",
                 "node": "SRC",
                 "empty": true,
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -497,7 +523,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -506,7 +533,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -514,7 +542,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-OUT"
+                "node": "STG-OUT",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -548,7 +577,8 @@
                 "action": "pickup",
                 "empty": true,
                 "node": "SRC",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -563,7 +593,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -572,7 +603,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -580,7 +612,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-OUT"
+                "node": "STG-OUT",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -613,7 +646,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -639,7 +673,8 @@
                 "node": "SRC",
                 "empty": true,
                 "payload_code": "P-TO",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -654,7 +689,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -685,7 +721,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -710,7 +747,8 @@
                 "action": "pickup",
                 "node": "SRC",
                 "empty": true,
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -725,7 +763,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -756,7 +795,8 @@
                 "action": "pickup",
                 "empty": true,
                 "node": "SRC",
-                "spare_node": "STG-IN"
+                "spare_node": "STG-IN",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -771,7 +811,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -801,7 +842,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",

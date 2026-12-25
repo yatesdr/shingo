@@ -185,7 +185,7 @@ func (a *Allocator) letGoOfStrays(order *orders.Order, steps []resolvedStep) err
 	if err != nil {
 		return err
 	}
-	for _, pk := range complexPickups(steps, order.ProcessNode) {
+	for _, pk := range complexPickups(steps) {
 		if hb := matchHeldToNeed(held, pk.step, pk.kind); hb != nil {
 			hb.used = true
 		}
@@ -235,7 +235,7 @@ func (a *Allocator) logReserveMiss(order *orders.Order, stepIndex int, node stri
 // not through the owner-blind BinUnavailableReason, since re-Acquiring an own
 // hold conflicts on its own row (reservations.Acquire). It takes no claim.
 func (a *Allocator) reserveComplexPlan(order *orders.Order, plan *ComplexPlan, r nodeReads) (assigned []reservedPickup, outcome reserveOutcome, err error) {
-	pickups := complexPickups(plan.ResolvedSteps, order.ProcessNode)
+	pickups := complexPickups(plan.ResolvedSteps)
 
 	held, err := a.heldReservations(order.ID)
 	if err != nil {
@@ -406,7 +406,7 @@ func (a *Allocator) reservePickup(order *orders.Order, pk pickupNeed, bin *binss
 
 // missPickup answers a pickup that found no bin: a relay target skipped (not
 // a miss), a vacant dependent pickup held for the carrier coming to it or
-// re-anchored to its claim's inbound source (reserved there), or a miss,
+// re-anchored to where its step is fetched from (elseFrom; reserved there), or a miss,
 // logged. reserveComplete for a skip or a re-anchor, reserveHoldingForOutside
 // for a carrier coming, reserveHolding for a miss, with plan.InTheWay set when
 // a wrong carrier on a fed position is why; the caller tallies the miss against
@@ -415,11 +415,13 @@ func (a *Allocator) reservePickup(order *orders.Order, pk pickupNeed, bin *binss
 // PIN: TestFedPosition_NoTakeHomeAnywhereElse (engine)
 func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickupNeed, nodeHadBins bool,
 	r nodeReads) (*reservedPickup, reserveOutcome, error) {
-	// Relay rule: a potential relay (an earlier dropoff at N) at a node empty
-	// at this step (binsAtStep, the question the destination gate and the slot
-	// claim ask) is the relay target, not a miss. A node with bins at this step
-	// whose find returned nothing is a genuine miss.
-	if pk.potentialRelay {
+	// Relay rule: the lift of a bin this plan sets down there itself, at a node
+	// empty at this step (binsAtStep, the question the destination gate and the
+	// slot claim ask), is no miss. A node with bins at this step whose find
+	// returned nothing is a genuine one.
+	// PIN: TestStagingRegrabsNotTreatedAsMissing
+	own := pk.step.Takes == protocol.TakesOwn
+	if own {
 		remaining, _, oerr := a.binsAtStep(r, order, plan.ResolvedSteps, pk.stepIndex, pk.step.Node)
 		if oerr != nil {
 			return nil, reserveHolding, oerr
@@ -431,7 +433,7 @@ func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickup
 	// A pickup at a node holding no bins, that is not a removal or relay
 	// target and names no bin, is fetched from where its step says (elseFrom).
 	// Nothing is read on a pass with no such pickup.
-	if !nodeHadBins && pk.kind != pickupRemoval && !pk.potentialRelay && pk.step.BinID == 0 {
+	if !nodeHadBins && pk.kind != pickupRemoval && !own && pk.step.BinID == 0 {
 		if src, fetch := a.elseFrom(order, pk.step); src != "" {
 			// A CARRIER COMING TO THE POSITION IS WAITED FOR, not fetched a
 			// second time: Robot 3's trip, a SEND BACK pull, a previous pair's refill
@@ -457,7 +459,7 @@ func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickup
 	// material: the pair holds on waiting_for_outside from the move's issue to
 	// its lift. With no such move the pickup is named, for the dispatcher to
 	// ask the bin's take-home (ComplexPlan.InTheWay).
-	if nodeHadBins && pk.kind != pickupRemoval && !pk.potentialRelay && pk.step.BinID == 0 {
+	if nodeHadBins && pk.kind != pickupRemoval && !own && pk.step.BinID == 0 {
 		if src, fetch := a.elseFrom(order, pk.step); src != "" {
 			lifting, err := a.db.LiveNamedMoveOff(pk.step.Node, order.ID)
 			if err != nil {
@@ -776,23 +778,15 @@ func matchHeldSlot(held []*heldReservation, nodeName string) *heldReservation {
 	return nil
 }
 
-// isRemovalPickup reports whether a complex pickup is the evac of the order's
-// own line position: a pickup at its process node. It binds by node, not by
-// the order's payload tag, since the resident bin's style can differ from the
-// node's active style (a stale leftover). A pickup at any other node stays
-// payload-filtered.
-func isRemovalPickup(step resolvedStep, processNode string) bool {
-	return processNode != "" && step.Action == protocol.ActionPickup && step.Node == processNode
-}
-
 // findAvailableForNeed returns the first unreserved, claimable bin at the
 // need's node that answers what the step names: a removal binds any resident
-// bin; an empty leg an empty carrier of a type the step's part may ride; a
-// part supply stock of its part (binresolver.StockOnly). nil when none is
-// available yet. nodeHadBins reports whether the node held any bins before the
-// filter, which tells a moot empty node from bins present but taken. It reads
-// live occupancy, so the reserve must run under the scanner's scanMu
-// (Scanner.RunOnce); a call from an unserialized path could misclassify.
+// bin, whose part may not be the order's (a stale leftover); an empty leg an
+// empty carrier of a type the step's part may ride; a part supply stock of its
+// part (binresolver.StockOnly). nil when none is available yet. nodeHadBins
+// reports whether the node held any bins before the filter, which tells a moot
+// empty node from bins present but taken. It reads live occupancy, so the reserve
+// must run under the scanner's scanMu (Scanner.RunOnce); a call from an
+// unserialized path could misclassify.
 func (a *Allocator) findAvailableForNeed(pk pickupNeed, payloadCode string, r nodeReads) (bin *binsstore.Bin, nodeHadBins bool, err error) {
 	step := pk.step
 	node, err := r.GetNodeByDotName(step.Node)

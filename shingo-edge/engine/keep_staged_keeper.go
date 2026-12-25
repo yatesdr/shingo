@@ -52,10 +52,11 @@ func (e *Engine) spareShown(claim *processes.NodeClaim) (right bool, wrong strin
 // that is not (wrong, its name).
 //
 // A person's stop asks nothing. Every other hold stops only the refill, so it
-// asks only for a wrong bin, to be taken home (Fill false). What Core did not
-// do, it says in one sentence, and that is the tile's; until it answers the
-// tile keeps the word it has.
-// PIN: TestKeepSpot_WhatEachSwitchAsks, TestKeepSpot_CoresSentenceIsTheTiles, TestKeepSpot_ACoreThatDoesNotAnswerIt
+// asks only for a wrong bin, to be taken home (Fill false). A line with no
+// inbound source has nowhere to be refilled from, so nothing is asked and the
+// tile says so. What Core did not do, it says in one sentence, and that is the
+// tile's; until it answers the tile keeps the word it has.
+// PIN: TestKeepSpot_WhatEachSwitchAsks, TestKeepSpot_CoresSentenceIsTheTiles, TestKeepSpot_ACoreThatDoesNotAnswerIt, TestABlankSource_HoldsEveryOrderTheLineMakes
 func (e *Engine) keepSpotShowing(node *processes.Node, claim *processes.NodeClaim, right bool, wrong string) {
 	spot, line := spotNode(claim), claim.CoreNodeName
 	if why := e.changeoverHoldsSpot(node); why != "" {
@@ -78,6 +79,8 @@ func (e *Engine) keepSpotShowing(node *processes.Node, claim *processes.NodeClai
 	case !e.CoreAnswers(protocol.AskSpareKeep):
 		word = domain.KeepStagedWord{Note: "Core needs updating."}
 	case right && !e.lineWaits(node), held.Holds() && wrong == "":
+	case claim.InboundSource == "" && !held.Holds():
+		word = domain.KeepStagedWord{Note: "No inbound source is set for this line."}
 	default:
 		origin := e.lineOrigin(node, claim)
 		e.askSpare(protocol.SpareKeepRequest{Spot: spot, Line: line, PayloadCode: claim.PayloadCode, Empty: carriesEmpty(claim),

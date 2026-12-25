@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -8,6 +10,8 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/engine/changeover"
+	"shingoedge/release"
 	"shingoedge/store/processes"
 )
 
@@ -84,6 +88,50 @@ func TestToolChange_ItsLegClearsTheSpotItHoldsOn(t *testing.T) {
 	}
 }
 
+// TestToolChange_ALeavingRowWithNoSourceStillHasItsSpotCleared: the leaving
+// style kept a spare on the spot and names no inbound source, and the entering
+// one keeps none there. The leg that holds at the spot still takes the spare off
+// first, to where its own bin comes from.
+func TestToolChange_ALeavingRowWithNoSourceStillHasItsSpotCleared(t *testing.T) {
+	t.Parallel()
+	for name, source := range map[string]string{"a source": "SRC-OLD", "none": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fx := seedKeepStagedChangeover(t,
+				[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-A", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, true, true}},
+				[]coClaim{{"L1", "SPOT", "SRC", "PART-A", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot, false, false}},
+				map[string]protocol.NodeBinInfo{"L1": {Occupied: true}, "SPOT": {Occupied: true, BinTypeCode: ksTypeA}})
+			_, err := fx.db.DB.Exec(`UPDATE style_node_claims SET inbound_source = ? WHERE style_id <> ?`, source, fx.toStyleID)
+			testutil.MustNoErr(t, err, "the leaving row as it was saved")
+			startKSChangeover(t, fx)
+			if home := cmp.Or(source, "SRC"); !legClearsSpot(t, fx, "L1", "SPOT", home) {
+				t.Errorf("L1's leg holds at SPOT and does not take the spare off it to %s first", home)
+			}
+		})
+	}
+}
+
+// TestToolChange_ALegNotOrderedClearsNoSpot: a position in error orders nothing,
+// so the lift that clears the spot stays with the next leg that holds there.
+func TestToolChange_ALegNotOrderedClearsNoSpot(t *testing.T) {
+	t.Parallel()
+	tooling := toolingChangeover{stageAt: map[string]string{"L1": "SPOT", "L2": "SPOT"}, carryOut: map[string]string{"SPOT": "SRC"}}
+	carried, clears := map[string]bool{}, map[string]bool{}
+	for _, line := range []string{"L1", "L2"} {
+		a := changeover.NodeAction{CoreNodeName: line, SupplyOrder: complexSpecWithPayload(line, line, []protocol.ComplexOrderStep{
+			{Action: protocol.ActionPickup, Node: "SRC", Takes: protocol.TakesNew}, stationWait("SPOT", release.PurposeToolingDone),
+			{Action: protocol.ActionDropoff, Node: line}}, true, "PART-A")}
+		if line == "L1" {
+			a.Err = errors.New("no order is made")
+		}
+		tooling.carryOutFirst(&a, carried)
+		clears[line] = a.SupplyOrder.Complex.Steps[0].Takes == protocol.TakesClear
+	}
+	if clears["L1"] || !clears["L2"] {
+		t.Errorf("the spot is cleared by %v, want by L2's leg alone", clears)
+	}
+}
+
 // A PART CHANGE BETWEEN PARTS THAT RIDE THE SAME CARRIER KEEPS THE EMPTY. The
 // empty standing on the spot serves the incoming part: nothing is asked for the
 // spot, and the changeover's own leg names it for Core to lift it there.
@@ -113,7 +161,7 @@ func mustActive(t *testing.T, fx *coFixture) []domain.Order {
 }
 
 // legClearsSpot reports whether a live leg of line lifts what is in the way off
-// spot (IfThere), sets it down at dest, and later holds on spot (carryOutFirst).
+// spot (TakesClear), sets it down at dest, and later holds on spot (carryOutFirst).
 func legClearsSpot(t *testing.T, fx *coFixture, line, spot, dest string) bool {
 	t.Helper()
 	live, err := fx.db.ListActiveOrders()
@@ -129,7 +177,7 @@ func legClearsSpot(t *testing.T, fx *coFixture, line, spot, dest string) bool {
 		lifted, setDown := false, false
 		for _, s := range steps {
 			switch {
-			case s.IfThere && s.Action == protocol.ActionPickup && s.Node == spot && !lifted:
+			case s.Takes == protocol.TakesClear && s.Node == spot && !lifted:
 				lifted = true
 			case lifted && !setDown && s.Action == protocol.ActionDropoff && s.Node == dest:
 				setDown = true

@@ -585,45 +585,13 @@ func goroutineID() string {
 	return strings.Fields(string(buf))[1]
 }
 
-// waitParkedOnCellLock returns once goroutine gid is blocked in the mutex Lock
-// that requestNodeFromClaim takes, the cell's lock: the scheduler has
-// parked it there (state "sync.Mutex.Lock") and the frame that called Lock is
-// requestNodeFromClaim. It reads every goroutine's stack and yields between
-// reads; no clock decides anything. A request that returns before it gets there
-// fails the test with what it returned.
+// waitParkedOnCellLock returns once goroutine gid is parked on the cell's lock
+// (parkedOnCellLock) that requestNodeFromClaim takes. It yields between looks;
+// no clock decides anything. A request that returns before it gets there fails
+// the test with what it returned.
 func waitParkedOnCellLock(t *testing.T, gid string, done <-chan error) {
 	t.Helper()
-	header := "goroutine " + gid + " [sync.Mutex.Lock"
-	buf := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(buf, true)
-		if n == len(buf) {
-			buf = make([]byte, 2*len(buf))
-			continue
-		}
-		for _, g := range strings.Split(string(buf[:n]), "\n\n") {
-			if !strings.HasPrefix(g, header) {
-				continue
-			}
-			// The first function frame above the mutex is the request, past the
-			// lock's own wrappers (protocol/lockcheck in a guard build, cellLock).
-			lines := strings.Split(g, "\n")
-			for i := range lines {
-				if !strings.HasPrefix(lines[i], "sync.(*Mutex).Lock(") {
-					continue
-				}
-				for _, l := range lines[i+1:] {
-					if strings.HasPrefix(l, "\t") || strings.HasPrefix(l, "shingo/protocol/lockcheck.") ||
-						strings.HasPrefix(l, "shingoedge/engine.cellLock.") {
-						continue
-					}
-					if strings.HasPrefix(l, "shingoedge/engine.(*Engine).requestNodeFromClaim(") {
-						return
-					}
-					break
-				}
-			}
-		}
+	for !parkedOnCellLock(gid, "requestNodeFromClaim") {
 		select {
 		case err := <-done:
 			t.Fatalf("the request returned %v before it waited on the cell lock", err)
@@ -631,6 +599,38 @@ func waitParkedOnCellLock(t *testing.T, gid string, done <-chan error) {
 		}
 		runtime.Gosched()
 	}
+}
+
+// parkedOnCellLock reports whether goroutine gid is blocked in the mutex Lock
+// that the Engine method by calls, read off its stack: the scheduler has
+// parked it there (state "sync.Mutex.Lock") and the frame that called Lock is
+// by's.
+func parkedOnCellLock(gid, by string) bool {
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	for ; n == len(buf); n = runtime.Stack(buf, true) {
+		buf = make([]byte, 2*len(buf))
+	}
+	for _, g := range strings.Split(string(buf[:n]), "\n\n") {
+		if !strings.HasPrefix(g, "goroutine "+gid+" [sync.Mutex.Lock") {
+			continue
+		}
+		// The first function frame above the mutex is the caller, past the
+		// lock's own wrappers (protocol/lockcheck in a guard build, cellLock).
+		lines := strings.Split(g, "\n")
+		for i := range lines {
+			if !strings.HasPrefix(lines[i], "sync.(*Mutex).Lock(") {
+				continue
+			}
+			for _, l := range lines[i+1:] {
+				if !strings.HasPrefix(l, "\t") && !strings.HasPrefix(l, "shingo/protocol/lockcheck.") &&
+					!strings.HasPrefix(l, "shingoedge/engine.cellLock.") {
+					return strings.HasPrefix(l, "shingoedge/engine.(*Engine)."+by+"(")
+				}
+			}
+		}
+	}
+	return false
 }
 
 // A KEEPER REFILL ALREADY OUT IS CORE'S AT START. START names the spot to Core

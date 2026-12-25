@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -62,14 +63,11 @@ func releasesAtLine(steps []protocol.ComplexOrderStep) string {
 	return strings.Join(out, " ")
 }
 
-// TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown is the release
-// facts over the steps every builder writes: for each station wait, by
-// ordinal, whether its release lifts the line's cart and whether it sets a bin
-// down there. The count ships at the release that lifts (liftsCartAt), so a
-// leg with two waits answers for each: a one-robot part change held for the
-// tooling lifts at READY and only sets down at Tooling done.
-func TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown(t *testing.T) {
-	t.Parallel()
+// builderLegs is the steps every builder writes for a line LINE, its second
+// position B: each swap type's part change, the tool change's legs and holds,
+// and the shared vectors' steady and changeover legs.
+func builderLegs(t *testing.T) map[string][]protocol.ComplexOrderStep {
+	t.Helper()
 	claim := func(mode protocol.SwapMode, part string) *processes.NodeClaim {
 		c := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: protocol.ClaimRoleConsume, InboundSource: "IN",
 			InboundStaging: "IN-STG", OutboundStaging: "OUT-STG", OutboundDestination: "OUT", PayloadCode: part}
@@ -123,6 +121,77 @@ func TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown(t *testing.T) {
 			cases["vector "+c.Name] = steps
 		}
 	}
+	return cases
+}
+
+// TestRelease_NoWaitFollowsTheLastWorkAtTheLine: in every leg a builder writes,
+// each wait for the station comes before a lift or a set-down at one of the
+// line's positions. So an order whose robot has done its last there, which is
+// one a changeover leaves to finish (a leg off the line, orderWorksTheCell),
+// never needs another RELEASE, and refusing one while the changeover clears the
+// position holds no robot for good.
+func TestRelease_NoWaitFollowsTheLastWorkAtTheLine(t *testing.T) {
+	t.Parallel()
+	line := []string{"LINE", "B", "PAIR", "PRESS", "PRESS-B", "INDEX-B"}
+	// late is the first wait for the station after the last lift or set-down at
+	// the line, -1 for none.
+	late := func(steps []protocol.ComplexOrderStep) int {
+		at := -1
+		for i, s := range steps {
+			switch {
+			case s.Action != protocol.ActionWait && slices.Contains(line, s.Node):
+				at = -1
+			case s.Action == protocol.ActionWait && protocol.IsStationWaitKind(s.WaitKind) && at < 0:
+				at = i
+			}
+		}
+		return at
+	}
+	legs := builderLegs(t)
+	from := &processes.NodeClaim{CoreNodeName: "PRESS", Role: protocol.ClaimRoleConsume, InboundSource: "MARKET",
+		InboundStaging: "IN-STAGING", OutboundStaging: "OUT-STAGING", OutboundDestination: "OUT", PairedCoreNode: "INDEX-B"}
+	to := *from
+	to.CoreNodeName = "PRESS-B"
+	for name, steps := range keepStagedLegs(from, from, &to) {
+		legs[name] = steps
+	}
+	legs["the direct release"] = BuildReleaseSteps(from)
+	legs["the staged release"] = BuildStagedReleaseSteps(from)
+	legs["the sequential backfill"] = BuildSequentialBackfillSteps(from)
+	for _, c := range buildParkVectors(t) {
+		var steps []protocol.ComplexOrderStep
+		testutil.MustNoErr(t, json.Unmarshal(c.Steps, &steps), c.Name)
+		legs["park "+c.Name] = steps
+	}
+	waits := 0
+	for name, steps := range legs {
+		for _, s := range steps {
+			if s.Action == protocol.ActionWait {
+				waits++
+			}
+		}
+		if i := late(steps); i >= 0 {
+			t.Errorf("%s: its wait at step %d comes after its last lift or set-down at the line: a changeover would leave "+
+				"that robot waiting for a RELEASE nobody is offered. Steps: %+v", name, i, steps)
+		}
+	}
+	if len(legs) < 40 || waits < 40 {
+		t.Fatalf("%d legs with %d waits walked: the fixtures no longer reach the builders", len(legs), waits)
+	}
+	if made := append(BuildSingleSwapSteps(from), stationWait("OUT", release.PurposeSwap)); late(made) != len(made)-1 {
+		t.Errorf("a wait made after the last work at the line is not found (%d)", late(made))
+	}
+}
+
+// TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown is the release
+// facts over the steps every builder writes: for each station wait, by
+// ordinal, whether its release lifts the line's cart and whether it sets a bin
+// down there. The count ships at the release that lifts (liftsCartAt), so a
+// leg with two waits answers for each: a one-robot part change held for the
+// tooling lifts at READY and only sets down at Tooling done.
+func TestRelease_EachBuildersReleasesSayWhatTheyLiftAndSetDown(t *testing.T) {
+	t.Parallel()
+	cases := builderLegs(t)
 	want := map[string]string{
 		"buildToolingEvacSteps, held at source":                          "tooling_done:sets-down",
 		"buildToolingEvacSteps, held at staging":                         "tooling_done:sets-down",

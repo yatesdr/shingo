@@ -12,8 +12,8 @@ import (
 	"shingocore/store/bins"
 )
 
-// handlers_containment_test.go — the quality-hold door the Edge's station
-// action calls, POST /api/telemetry/bin-quality-hold (apiBinQualityHold over
+// handlers_containment_test.go — the quality-hold door the Edge's containment
+// screen calls, POST /api/telemetry/bin-quality-hold (apiBinQualityHold over
 // PayloadService.SetBinHold), pinned arm by arm with the door-pin instruments
 // (runDoorArms, handlers_telemetry_test.go's doorErr and snapDoor).
 

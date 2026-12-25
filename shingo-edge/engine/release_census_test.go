@@ -53,6 +53,18 @@ func callSites(t *testing.T, dir string, want *regexp.Regexp) map[string]int {
 // non-test files of dir, and the function's site, "file:func".
 func funcBodies(t *testing.T, dir string, visit func(site string, n ast.Node)) {
 	t.Helper()
+	funcDecls(t, dir, func(site string, fn *ast.FuncDecl) {
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			visit(site, n)
+			return true
+		})
+	})
+}
+
+// funcDecls calls visit with every function that has a body in the non-test
+// files of dir, and its site, "file:func".
+func funcDecls(t *testing.T, dir string, visit func(site string, fn *ast.FuncDecl)) {
+	t.Helper()
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -68,15 +80,9 @@ func funcBodies(t *testing.T, dir string, visit func(site string, n ast.Node)) {
 			t.Fatalf("parse %s: %v", name, err)
 		}
 		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+				visit(name+":"+fn.Name.Name, fn)
 			}
-			site := name + ":" + fn.Name.Name
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				visit(site, n)
-				return true
-			})
 		}
 	}
 }
@@ -144,8 +150,6 @@ var orderCreationSites = map[string]string{
 	"api_retrieve.go:createRetrieveDirect":            "API retrieve, direct arm",
 	"changeover_applier.go:createComplexFromSpec":     "changeover plan: complex legs (the planner's waits; S7 adds one before the per-position swap's pickup)",
 	"changeover_applier.go:createRetrieveFromSpec":    "changeover plan: simple retrieves (no steps)",
-	"loader_outbound_guard.go:fileLoadedOutbound":     "loader outbound move, filed at the LOAD (no wait)",
-	"operator_bin_ops.go:createUnloaderEmptyOut":      "unloader empty-out (no wait)",
 	"operator_produce.go:carrierToPosition":           "a carrier to a position other than the line, behind a lift there: a plain retrieve from the inbound source (no wait: a drop finishes, at a position no operator stands at)",
 	"operator_produce.go:dispatchPairedLeg":           "produce REQUEST: a paired leg",
 	"operator_send_back.go:SendBack":                  "SEND BACK: the outside cart by name to the outbound, and tops & bottoms to the outside (no wait: the operator's tap is the release, and a drop finishes)",
@@ -153,7 +157,6 @@ var orderCreationSites = map[string]string{
 	"operator_quality_hold.go:ReleaseFromContainment": "quality: release from containment (a creation, not a release door)",
 	"operator_quality_hold.go:SendBinToQualityHold":   "quality: send a bin to hold (a wait in front of a curtained pickup, S7)",
 	"release_commit.go:commitMaterial":                "Material page RELEASE (door 3): a move created at the release",
-	"operator_window_pullback.go:PullFromMarket":      "loader window: pull from market",
 	"sequential_backfill.go:ensureSequentialBackfill": "sequential backfill B, made at Order A's release at the line (no wait: a drop finishes, S7)",
 }
 

@@ -54,7 +54,7 @@ func stepsAsResolved(steps []protocol.ComplexOrderStep) []resolvedStep {
 	out := make([]resolvedStep, 0, len(steps))
 	for _, s := range steps {
 		out = append(out, resolvedStep{Action: s.Action, Node: s.Node, Empty: s.Empty,
-			PayloadCode: s.PayloadCode, BinID: s.BinID, SpareNode: s.SpareNode, ElseFrom: s.ElseFrom, IfThere: s.IfThere,
+			PayloadCode: s.PayloadCode, BinID: s.BinID, SpareNode: s.SpareNode, ElseFrom: s.ElseFrom, Takes: s.Takes,
 			ExclusiveSlot: s.ExclusiveSlot,
 			WaitKind:      s.WaitKind, Purpose: s.Purpose})
 	}
@@ -390,7 +390,7 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 			// PIN: TestWidenStopsAtAStationOrVacateWait
 			break
 		}
-		if step.Action != protocol.ActionPickup || step.Empty || isRemovalPickup(step, order.ProcessNode) {
+		if step.Action != protocol.ActionPickup || step.Empty || step.Takes == protocol.TakesOld {
 			continue
 		}
 		if hb := matchHeldToNeed(held, step, pickupPartSupply); hb != nil {

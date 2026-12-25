@@ -884,7 +884,7 @@ func TestScenario_CountDecl_CoresEchoOfTheStationsLoadKeepsItsTicks(t *testing.T
 
 	n := int64(60)
 	m := `{"items":[{"catid":"` + w.payload + `","qty":60}]}`
-	epoch, count, err := w.manifest.LoadAtLine(w.binID, m, w.payload, &n, nil)
+	epoch, count, err := w.manifest.LoadAtLine(w.binID, m, w.payload, &n, service.Beside{})
 	testutil.MustNoErr(t, err, "the station's LOAD at Core")
 	if epoch != e+1 || count != 60 {
 		t.Fatalf("Core's answer to the LOAD is %d at epoch %d, want 60 at %d", count, epoch, e+1)

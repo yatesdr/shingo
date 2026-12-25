@@ -83,7 +83,7 @@ func boardFixture() domain.OperatorStationView {
 				Role: "consume", Layout: "shared_window", Replenishment: "operator", OutboundDest: "EMPTY-SUPER",
 				Parts: []domain.TileLoaderPart{{Code: "PART-A"}}, Carriers: []string{"TOTE-1"},
 				LeavesBare: true, TakesBare: true, StageTwoSide: "consume", PartialParts: []string{"PART-A"},
-				FullParts: []string{"PART-A"}, PulledDirectly: true, NoClearPartials: true,
+				FullParts: []string{"PART-A"}, PulledDirectly: true, NoClearPartials: true, TripOwed: true,
 				DwellMinutes: 5,
 				Buffer:       []domain.BufferSpot{{Node: "SMN_F1", State: domain.SpotPartial}},
 			},

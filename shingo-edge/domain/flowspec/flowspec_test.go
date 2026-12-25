@@ -173,15 +173,13 @@ func TestStrictPack_ForbiddenOnConsumeAndLoaderClaimsOnly(t *testing.T) {
 // once disagreed. Each case goes red when its state changes: resolving one is
 // a behaviour change with its own commit, which flips the case here.
 //
-//   - Outbound destination on single_robot and two_robot: the save requires it
-//     (domain validateSwapModeRouting), as the planner's builders do
-//     (engine TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle).
+//   - Both ends of a swap, on every robot-served type: the save requires them
+//     (domain BlankRouting), as the station does before it orders one (engine
+//     TestBuildSwapDispatch_EveryModeRefusesABlankRoutingEnd).
 //   - Sequential: no field-set divergence. The save requires outbound
 //     destination and inbound source on every claim; the planner needs the
 //     first on the outgoing claim and the second on the incoming one, and a
 //     unary validator takes the union. No partner is a one-node line.
-//   - UpsertClaim's own arms are fewer: a store fact, held by store
-//     TestStoreStillAcceptsWhatFlowspecRefuses.
 //   - Press-index staging: Steady says Used, the planner reads the incoming
 //     claim's inbound staging for a staged tooling changeover, and the
 //     composer derives its wipe from Steady (composer-model.js
@@ -192,18 +190,13 @@ func TestStrictPack_ForbiddenOnConsumeAndLoaderClaimsOnly(t *testing.T) {
 func TestFlowspecPinsKnownDisagreements(t *testing.T) {
 	t.Parallel()
 	for _, role := range flowspec.Roles() {
-		t.Run("D1_single_robot_outbound_destination_"+string(role), func(t *testing.T) {
-			// RESOLVED: save requires it, as the planner always did.
-			steady := flowspec.Steady(role, protocol.SwapModeSingleRobot)[flowspec.OutboundDestination]
-			if steady != flowspec.Required {
-				t.Errorf("D1 reopened: Steady(%s, single_robot)[outbound_destination] = %v, want Required", role, steady)
-			}
-		})
-		t.Run("D2_two_robot_outbound_destination_"+string(role), func(t *testing.T) {
-			// RESOLVED: save requires it, as the planner always did.
-			steady := flowspec.Steady(role, protocol.SwapModeTwoRobot)[flowspec.OutboundDestination]
-			if steady != flowspec.Required {
-				t.Errorf("D2 reopened: Steady(%s, two_robot)[outbound_destination] = %v, want Required", role, steady)
+		t.Run("both_ends_of_every_swap_"+string(role), func(t *testing.T) {
+			for _, mode := range protocol.ConfigurableSwapModes() {
+				for _, f := range []flowspec.Field{flowspec.OutboundDestination, flowspec.InboundSource} {
+					if got := flowspec.Steady(role, mode)[f]; got != flowspec.Required {
+						t.Errorf("Steady(%s, %s)[%s] = %v, want Required", role, mode, f, got)
+					}
+				}
 			}
 		})
 	}

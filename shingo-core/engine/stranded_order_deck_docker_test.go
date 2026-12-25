@@ -147,7 +147,7 @@ func TestStrandedTransit_ASetDownOffAnySlotStaysStranded(t *testing.T) {
 	if b.NodeName != "_TRANSIT" {
 		t.Fatalf("bin is at %q, want stranded at _TRANSIT: it was set down off any slot", b.NodeName)
 	}
-	for _, want := range []string{"set down at an unknown spot", "x=41.25"} {
+	for _, want := range []string{"at no known spot", "x=41.25"} {
 		if !strings.Contains(b.AnomalyNote, want) {
 			t.Errorf("anomaly note %q is missing %q — the floor needs where it was set down", b.AnomalyNote, want)
 		}

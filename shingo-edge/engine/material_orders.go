@@ -18,8 +18,7 @@ import (
 // replenishment and changeover order construction.
 
 // buildStep constructs a single ComplexOrderStep. Core auto-detects whether
-// the node is a group (NGRP) and resolves it. Empty node triggers global
-// fallback via payloadCode.
+// the node is a group (NGRP) and resolves it.
 func buildStep(action, node string) protocol.ComplexOrderStep {
 	if node != "" {
 		return protocol.ComplexOrderStep{Action: action, Node: node}
@@ -69,11 +68,16 @@ func stagingDropoff(node string) protocol.ComplexOrderStep {
 	}
 }
 
+// takeOld is the lift of the line's old bin at position.
+func takeOld(position string) protocol.ComplexOrderStep {
+	return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: position, Takes: protocol.TakesOld}
+}
+
 // BuildReleaseSteps builds steps to remove material from a node and send it
 // to the configured outbound destination.
 func BuildReleaseSteps(claim *processes.NodeClaim) []protocol.ComplexOrderStep {
 	return []protocol.ComplexOrderStep{
-		{Action: "pickup", Node: claim.CoreNodeName},
+		takeOld(claim.CoreNodeName),
 		buildStep("dropoff", claim.OutboundDestination),
 	}
 }
@@ -101,13 +105,14 @@ func BuildStagedReleaseSteps(claim *processes.NodeClaim) []protocol.ComplexOrder
 // the callers that read only where the carrier comes from pass it.
 func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrderStep {
 	step := buildStep("pickup", toClaim.InboundSource)
+	step.Takes = protocol.TakesNew
 	// A kept spot is named beside the source, in every swap mode: Core takes the
 	// spare when it stands there as it sends the robots, else fetches.
 	// PIN: TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot
 	step.SpareNode = spotNode(toClaim)
 	// A produce node refills with an empty carrier, a consume node with a
 	// payload-matched full, and this flag is the difference, with or without a
-	// source (a blank one lets Core choose the bin).
+	// source: a blank one is held before it is sent (requireInboundSource).
 	// PIN: TestRefill_AProduceRefillAsksForAnEmptyWithOrWithoutASource
 	step.Empty = toClaim.Role == protocol.ClaimRoleProduce
 	// Both roles name the payload on the step: a changeover's order carries the
@@ -122,8 +127,9 @@ func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrder
 
 // liftOrFetch is "lift the bin at node, or fetch one like it where there is
 // none": the entering claim's own fetch (refillPickup), asked at node first.
-// Core reads the floor as it sends the robots. The spare on a kept spot is not
-// this lift's: another step of the swap fetches it.
+// Core reads the floor as it sends the robots. It names no kept spot: in an
+// index swap another step fetches the spare, and a carry-over's lift back adds
+// the spot (setCarryoverRoundTrip).
 // PIN: TestPressIndex_TheLiftAtTheBackNamesWhereToFetch
 func liftOrFetch(node string, from, to *processes.NodeClaim) protocol.ComplexOrderStep {
 	step := refillPickup(from, to)
@@ -152,11 +158,10 @@ func stageSteps(fromClaim, toClaim *processes.NodeClaim, at string, relay protoc
 	return []protocol.ComplexOrderStep{fetch, stagingDropoff(at)}, relay
 }
 
-// relayPickup re-collects the bin this same order parked at node, where the new
-// cart waits, a few steps earlier. It names nothing: Core reads a pickup at a
-// node its own plan dropped on as a relay, not as a source.
+// relayPickup re-collects the bin this same order parked at node a few steps
+// earlier: the new one where it waits, or the old one a one-robot swap set aside.
 func relayPickup(node string) protocol.ComplexOrderStep {
-	return protocol.ComplexOrderStep{Action: "pickup", Node: node}
+	return protocol.ComplexOrderStep{Action: "pickup", Node: node, Takes: protocol.TakesOwn}
 }
 
 // swap is the work at one position, the one shape the normal swap and the
@@ -206,8 +211,8 @@ func readyWait(node string) protocol.ComplexOrderStep {
 func (s swap) out() []protocol.ComplexOrderStep {
 	pos := s.from.CoreNodeName
 	return []protocol.ComplexOrderStep{
-		s.wait(pos),                   // drive to the position and hold
-		{Action: "pickup", Node: pos}, // lift the old bin
+		s.wait(pos),  // drive to the position and hold
+		takeOld(pos), // lift the old bin
 		buildStep("dropoff", s.from.OutboundDestination), // to its destination
 	}
 }
@@ -246,13 +251,13 @@ func (s swap) in() []protocol.ComplexOrderStep {
 func (s swap) singleRobot() []protocol.ComplexOrderStep {
 	stage, collect := stageSteps(s.from, s.to, s.at, relayPickup(s.at))
 	return append(stage,
-		s.wait(s.from.CoreNodeName), // 3
-		protocol.ComplexOrderStep{Action: "pickup", Node: s.from.CoreNodeName}, // 4
-		stagingDropoff(s.park), // 5
-		collect,                // 6
+		s.wait(s.from.CoreNodeName),  // 3
+		takeOld(s.from.CoreNodeName), // 4
+		stagingDropoff(s.park),       // 5
+		collect,                      // 6
 		protocol.ComplexOrderStep{Action: "dropoff", Node: s.to.CoreNodeName}, // 7
-		protocol.ComplexOrderStep{Action: "pickup", Node: s.park},             // 8
-		buildStep("dropoff", s.from.OutboundDestination),                      // 9
+		relayPickup(s.park), // 8
+		buildStep("dropoff", s.from.OutboundDestination), // 9
 	)
 }
 
@@ -653,8 +658,8 @@ type toolChangeTrip struct {
 	// holdAt is where the new cart waits for Tooling done (toolChangeHoldAt),
 	// "" for its source.
 	holdAt string
-	// onDeckEmpty flags takeOut's lift as an empty: a produce Sequential pair's
-	// parked side holds an on-deck empty, as swap.trip's flag says.
+	// onDeckEmpty flags takeOut's lift as an empty, for a produce Sequential
+	// pair's parked side, as swap.trip's flag does.
 	onDeckEmpty bool
 }
 
@@ -664,10 +669,9 @@ type toolChangeTrip struct {
 //	pickup(position)    lift the carrier that blocks the tool
 //	dropoff(outbound)   get it off the line
 func (c toolChangeTrip) takeOut() []protocol.ComplexOrderStep {
-	return []protocol.ComplexOrderStep{
-		{Action: "pickup", Node: c.position, Empty: c.onDeckEmpty},
-		buildStep("dropoff", c.from.OutboundDestination),
-	}
+	lift := takeOld(c.position)
+	lift.Empty = c.onDeckEmpty
+	return []protocol.ComplexOrderStep{lift, buildStep("dropoff", c.from.OutboundDestination)}
 }
 
 // bringAndHold fetches the entering style's cart (refillPickup), holds it for
@@ -733,7 +737,7 @@ func buildToolingEvacSteps(c toolChangeTrip) []protocol.ComplexOrderStep {
 //	dropoff(my position)                — deliver it
 //
 // The active side lifts the leaving style's partial, so its order names the
-// leaving part; a produce pair's parked side (ask.parked) holds an on-deck
+// leaving part; a produce pair's parked side (ask.parked) should hold an on-deck
 // empty, so its lift is Empty and names none. A position with no partner is a
 // one-node line, its active side. With ask.bringNow (a changeover) missing
 // fields are refused (needsDirectTripFields), and so is a pair with no parked side.
@@ -752,8 +756,7 @@ func buildSequentialPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, ask
 
 	// Each side waits at its own node and fetches the new bin only after the
 	// old one clears, so a per-node release can be held indefinitely with
-	// nothing standing in the aisle. Only a lift of an old bin names the
-	// leaving part: the parked produce side lifts an empty.
+	// nothing standing in the aisle.
 	return swap{from: fromClaim, to: toClaim, wait: ask.wait}.trip(onDeckEmpty, false), nil
 }
 

@@ -2,6 +2,7 @@ package store
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"shingo/protocol"
@@ -61,11 +62,10 @@ func TestRuntimesForNodes_MatchesPerNodeGet(t *testing.T) {
 	}
 }
 
-// The batched active-order lookup must agree with the per-node call for every
-// tile. The cases that matter are the ones a naive IN-list rewrite gets wrong:
-// an order that belongs to TWO tiles at once, and a tile with an empty
-// CoreNodeName that must not pick up orders with an empty source_node.
-func TestListActiveByNodeKeys_MatchesPerNodeCalls(t *testing.T) {
+// TestListActiveByNodeKeys_EachTileItsOrders: every tile's active orders in one
+// read: an order that belongs to two tiles is on both, and a tile with an empty
+// CoreNodeName picks up no order by an empty source_node.
+func TestListActiveByNodeKeys_EachTileItsOrders(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 
@@ -114,32 +114,14 @@ func TestListActiveByNodeKeys_MatchesPerNodeCalls(t *testing.T) {
 	got, err := orders.ListActiveByNodeKeys(db.DB, keys)
 	testutil.MustNoErr(t, err, "ListActiveByNodeKeys")
 
-	for _, k := range keys {
-		want, err := db.ListActiveOrdersByProcessNodeOrSource(k.ProcessNodeID, k.CoreNodeName)
-		if err != nil {
-			t.Fatalf("per-node call for %d: %v", k.ProcessNodeID, err)
-		}
-		if !equalOrderUUIDs(got[k.ProcessNodeID], want) {
-			t.Errorf("node %d (%q):\n batched = %v\n per-node = %v",
-				k.ProcessNodeID, k.CoreNodeName, orderUUIDs(got[k.ProcessNodeID]), orderUUIDs(want))
-		}
-	}
-
-	// Spell the fan-out out explicitly rather than relying on the comparison
-	// above, so a regression names itself.
-	if n := len(got[lineNode]); n != 2 {
-		t.Errorf("line node got %d orders, want 2 (shared + line-only): %v", n, orderUUIDs(got[lineNode]))
+	if uuids := orderUUIDs(got[lineNode]); !slices.Equal(uuids, []string{"u-shared", "u-line-only"}) {
+		t.Errorf("line node got %v, want [u-shared u-line-only]: what it is tracked at, no ended order", uuids)
 	}
 	if uuids := orderUUIDs(got[loaderNode]); len(uuids) != 1 || uuids[0] != "u-shared" {
 		t.Errorf("loader node got %v, want exactly [u-shared] via source_node", uuids)
 	}
 	if uuids := orderUUIDs(got[blankNode]); len(uuids) != 1 || uuids[0] != "u-blank" {
 		t.Errorf("blank-named node got %v, want exactly [u-blank]", uuids)
-	}
-	for _, u := range orderUUIDs(got[lineNode]) {
-		if u == "u-terminal" {
-			t.Error("terminal order leaked into the batched result")
-		}
 	}
 }
 
@@ -159,16 +141,6 @@ func orderUUIDs(os []orders.Order) []string {
 		out = append(out, o.UUID)
 	}
 	return out
-}
-
-// Compare by UUID in order: the full structs are equal too, but a UUID list
-// makes a failure readable.
-func equalOrderUUIDs(a, b []orders.Order) bool {
-	ua, ub := orderUUIDs(a), orderUUIDs(b)
-	if len(ua) == 0 && len(ub) == 0 {
-		return true
-	}
-	return reflect.DeepEqual(ua, ub)
 }
 
 // TestListActiveByNodeKeys_LaneHeldDerivation pins the LaneHeld derivation the

@@ -372,7 +372,7 @@ func assertSequentialPlanRoles(t *testing.T, activePull map[string]bool, wantPar
 
 	// BOTH open with a station wait at their own node. What the active-pull
 	// snapshot still decides is the FLAG, not the shape: only the parked side of
-	// a produce press holds an on-deck empty.
+	// a produce pair is lifted as an on-deck empty.
 	for _, pos := range []string{wantParked, wantActive} {
 		steps, ok := byNode[pos]
 		if !ok {
@@ -1210,7 +1210,7 @@ func TestPlanNodeAction_Sequential_AMarkedParkedProduceLiftsAnEmpty(t *testing.T
 // therefore contribute ZERO — if it contributed one, the episode would sit
 // waiting for an order that is never created and never close.
 //
-// Produce same-carrier: ONE order, for the active side only.
+// Produce same-carrier, an empty on one side: ONE order, for the other.
 // Consume same-carrier: TWO, because consume never skips.
 func TestSequentialReuseSkip_PlansExactlyOneOrder(t *testing.T) {
 	t.Parallel()
@@ -1227,7 +1227,7 @@ func TestSequentialReuseSkip_PlansExactlyOneOrder(t *testing.T) {
 		{protocol.ClaimRoleProduce, 1},
 		{protocol.ClaimRoleConsume, 2},
 	} {
-		diffs := ApplySequentialReuseShortcut(seqReuseDiffs(tc.role), ksCatalog(sameCarrier), nil, nil)
+		diffs := ApplySequentialReuseShortcut(seqReuseDiffs(tc.role), ksCatalog(sameCarrier), emptyOn("STANDARD-SM", "A_POS"))
 		plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 		if got := plan.OrderCount(); got != tc.want {
 			t.Errorf("%s same-carrier changeover plans %d orders, want %d. expected_orders is stamped "+

@@ -270,6 +270,8 @@ func BoardBinsFromCopy(rows map[string]protocol.NodeBinsRow) map[string]BoardBin
 //   - on a home holding a stocked bin of its part, the spot whose partial its
 //     clear would bring home (buffer_partial), unless the loader's Clear
 //     partials is off;
+//   - on a loader's window, whether its bin owes a trip out and has none
+//     (loader.trip_owed), from its row and the tile's orders;
 //   - the board's empties, from its unloader's outbound group;
 //   - each cart's tote numbers and its count for display, from its row;
 //   - from the group lines of the Edge's copy (groups; nil from
@@ -302,7 +304,11 @@ func (s *StationService) StampBins(view *domain.OperatorStationView, rows map[st
 			continue
 		}
 		l, err := s.loaders.LoaderForNode(domain.NodeID(name))
-		if err != nil || l == nil || !l.IsDedicated() {
+		if err != nil || l == nil {
+			continue
+		}
+		tile.Loader.TripOwed = l.TripOwed(domain.NodeID(name), rows[name].NodeBinsRow, tile.Orders)
+		if !l.IsDedicated() {
 			continue
 		}
 		if _, done := stripped[l.ID()]; !done && name == stripTile(l, view.Nodes) {

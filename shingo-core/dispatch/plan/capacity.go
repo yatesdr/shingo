@@ -1,7 +1,7 @@
 // capacity.go: the dropoff-capacity gate, asked at every planning-time
 // dispatch path so a full destination queues the order instead of racing the
 // scanner. A concrete node is blocked while a bin stands on it or an order
-// holding a claimed bin is inbound (nodes.DropOccupancy, the answer a person's
+// with a claimed bin takes it (nodes.DropOccupancy, the answer a person's
 // doors read too); an NGRP parent is blocked when every child
 // is (checkNGRPCapacity), which makes "all children full" a queue rather than
 // a fail; a LANE or _TRANSIT passes through to whoever resolves it at
@@ -78,8 +78,8 @@ type CapacityVerdict struct {
 // refusal, which a caller writes through rather than a coarse tag, since the
 // causes have different releasers. excludeOrderID is the caller's own order (0
 // for a preview). Capacity is two physical facts: no bin at the node, and no
-// other order holding a claimed bin that will set one down there, at its last
-// drop or on the way to it (nodes.DropOccupancy). An empty or unknown name is
+// other order with a claimed bin that takes it, setting the bin down there or
+// holding it there on its robot (nodes.DropOccupancy). An empty or unknown name is
 // not blocked, so the dispatch fails with the real error; a failed read is
 // blocked, capacity-check-failed.
 // PIN: TestCollision_PlainStoreIsRefusedFromACorridorAComplexOrderOccupies (dispatch)

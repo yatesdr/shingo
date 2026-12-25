@@ -84,10 +84,12 @@ func actCases() []actCase {
 	driving := StaticPoint{Ordinal: 0, Purpose: PurposeSwap, Driving: true, HasWait: true}
 	notMoving := StaticPoint{Ordinal: 0, Purpose: PurposeSwap, HasWait: true}
 	swap := at(PurposeSwap, 0, swapWaits)
-	// none is an act whose changeover rows read nothing being cancelled.
+	// none is an act whose changeover rows read nothing being ended.
 	none := ActFacts{Loaded: NeedChangeover}
 	points := func(m map[int64]Point) ActFacts { return ActFacts{Loaded: NeedChangeover | NeedPoint, Points: m} }
 	cancelling := ActFacts{Loaded: NeedChangeover, Cancelling: true}
+	old := ActFacts{Loaded: NeedChangeover, OldAt: "SYN-PRESS"}
+	cancelSent := func(l *Leg) { l.CancelSent = true }
 	unread := ActFacts{Loaded: NeedChangeover, ChangeoverErr: errRead}
 	found := Point{Found: true, Enters: []string{"SYN-PRESS"}}
 	awaits := func(lifter int64, node string, co bool) Point {
@@ -151,6 +153,20 @@ func actCases() []actCase {
 			[]ActLeg{evac(swap, nil), supply(swap, nil)}},
 		{"pair: a changeover being cancelled changes its position (G10)", pair, cancelling,
 			[]ActLeg{evac(swap, nil), supply(swap, nil)}},
+		{"pair: the changeover still clears its legs (G10)", pair, old,
+			[]ActLeg{evac(swap, nil), supply(swap, nil)}},
+		{"re-evaluation: a leg the changeover still clears holds (G10)", intent, old,
+			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0} })}},
+		{"pair: one leg's own cancel is sent (G10)", pair, none,
+			[]ActLeg{evac(swap, cancelSent), supply(swap, nil)}},
+		{"re-evaluation: its own cancel is sent, it holds (G10)", intent, none,
+			[]ActLeg{supply(swap, func(l *Leg) { l.Intent, l.CancelSent = &Intent{StationWait: 0}, true })}},
+		{"sweep: one press's cancel is sent, the other press goes (G10)", sweep, points(map[int64]Point{13: found}),
+			[]ActLeg{evac(swap, cancelSent), supply(swap, nil), func() ActLeg {
+				other := leg(13, "evac", protocol.StatusStaged, swap, nil)
+				other.Press = "pair:6"
+				return other
+			}()}},
 		{"per-order click: its changeover cannot be read (G4)", station, unread,
 			[]ActLeg{evac(swap, nil)}},
 		{"re-evaluation: a changeover being cancelled holds the press it carries (G10)", intent, cancelling,

@@ -121,7 +121,8 @@ func newSwapRigOf(t *testing.T, station string, role protocol.ClaimRole, capacit
 	mustNil(t, err, "the style")
 	mustNil(t, db.SetActiveStyle(process, &style), "the style active")
 	_, err = upsertClaimLegacySimple(db, processes.NodeClaimInput{StyleID: style, CoreNodeName: node, Role: role,
-		SwapMode: protocol.SwapModeSequential, PayloadCode: "PART-A", UOPCapacity: capacity})
+		SwapMode: protocol.SwapModeSequential, PayloadCode: "PART-A", UOPCapacity: capacity,
+		InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP"})
 	mustNil(t, err, "the claim")
 	_, err = db.EnsureProcessNodeRuntime(r.seat)
 	mustNil(t, err, "the seat's runtime")

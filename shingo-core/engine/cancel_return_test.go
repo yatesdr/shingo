@@ -8,7 +8,7 @@ import (
 	"shingocore/store/orders"
 )
 
-// The six producers of `cancelled`, each as the terminal row it actually
+// The producers of `cancelled`, each as the terminal row it actually
 // writes (dispatch/lifecycle.go CancelOrder and its callers), and a failure,
 // through the one predicate that decides them. Every one returns: the
 // trigger's physical gates are the safety. A cargo mismatch's failure and a

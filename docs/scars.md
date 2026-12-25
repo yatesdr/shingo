@@ -163,21 +163,6 @@ node, and bound an empty tote to the press. A complex order's destination is
 its steps' final dropoff (deliveredAtNode), not its DeliveryNode.
 PIN: TestDeliveredCheck_AComplexLegIsJudgedByItsStoredStepsLastDropoff
 
-### edge-engine-outbound-stale-claim
-A loader's outbound edited in Core, or a loader retired and recreated, left
-the old outbound on stored claims, and with two L2 doors reading different
-sources one bin's move went to the old destination and the next's to the new.
-Core's loader outbound wins over the claim's (outboundDest).
-Owes a test: a claim whose outbound differs from its Core loader's files the L2 and the U2 to the loader's (TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites runs on the loader's own SynthClaim, so it cannot tell).
-
-### edge-engine-l2-guard-sibling-row
-The L1 confirm once looked up by the process node tapped at and missed a
-shared loader's order tracked at a sibling row (told in
-TestPinConfirmL1_OldestDeliveredAtTheCoreNode). The L2
-guard keys on the core node for the same reason: an L2 filed at a sibling row
-is the slot's bin leaving (outboundMoveInFlight).
-Owes a test: an outbound move tracked at a sibling process row of the same core node reads as in flight.
-
 ### engine-carrier-retire-fk-fallback
 The bulk retire of empty carrier nodes is one DELETE, and one node a foreign key
 pins (a cms_transactions row) failed all of it; the error was logged at debug, so

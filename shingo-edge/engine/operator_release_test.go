@@ -357,8 +357,8 @@ func TestReleaseOrderWithLineside_ConsumeReleaseDoesNotFireL1(t *testing.T) {
 
 // TestHandleLoaderEmptyInCompletion_FilesNoL2: an L1 retrieve_empty confirming
 // at a loader (role produce, manual_swap) files no L2 and leaves no runtime
-// pointer on the confirmed L1. The L2 is the operator's LOAD's
-// (fileLoadedOutbound): a confirm is not a load. Symmetric with the unloader,
+// pointer on the confirmed L1. The L2 goes with the operator's LOAD
+// (tookTrip): a confirm is not a load. Symmetric with the unloader,
 // whose U2 is CLEAR's and not the U1's completion (note below).
 //
 // BEFORE (B3 close-out, stop 1; was ..._FiresL2): the completion filed the L2 as
@@ -393,10 +393,9 @@ func TestHandleLoaderEmptyInCompletion_FilesNoL2(t *testing.T) {
 	}
 }
 
-// The unloader empty-out (U2) is driven by the operator's CLEAR tap (ClearBin →
-// createUnloaderEmptyOut), not by a U1 retrieve completing, so a press- or
-// forklift-fed drain with no U1 still drains (TestClearBin_FiresEmptyOut_* in
-// operator_bin_ops_test.go).
+// The unloader empty-out (U2) goes with the operator's CLEAR tap (ClearBin,
+// tookTrip), not with a U1 retrieve completing, so a press- or forklift-fed
+// drain with no U1 still drains (Core's TestWindowTrip_EveryWindow).
 
 // TestHandleNormalReplenishment_RetrieveStillResets verifies that simple
 // retrieve orders that DELIVER to the process node continue to reset

@@ -37,7 +37,7 @@ func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.
 	var skipped []string
 	carried := map[string]bool{} // hold nodes whose leaving spare a leg already carries out
 	for _, diff := range diffs {
-		if diff.Situation == SituationUnchanged {
+		if diff.Situation == SituationUnchanged || diff.AlreadyDone {
 			continue
 		}
 		node := findNodeByCoreName(nodes, diff.CoreNodeName)
@@ -117,12 +117,42 @@ func planNodeActionIn(places changeoverPlaces, at toolingAt, diff ChangeoverNode
 	markChangeoverRefillEmpty(&action, diff.FromClaim, diff.ToClaim)
 	action.FollowOnPositions = followOnPositions(diff.ToClaim.Positions(), actionLegs(action)...)
 	action.FollowOns = len(action.FollowOnPositions)
+	if action.Err == nil && diff.ToClaim != nil && !diff.ToClaim.IsLoaderNode() && diff.ToClaim.InboundSource == "" &&
+		fetchesFromSource(action) {
+		action.Err = &cannotPlanError{Node: node.Name, Trip: "the new bin", Side: flowspec.SideTo,
+			Field: flowspec.InboundSource, Waits: true}
+		return action
+	}
 	if !(swaps && at.clears) {
-		// After the refill rule: a retrieve the hold makes complex keeps the
-		// empty flag holdInbound gives it, with no carrier named.
+		// After the refill rule: a retrieve the hold makes complex keeps its
+		// own empty flag (holdInbound), with no carrier named.
 		at.holdIncoming(&action)
 	}
 	return action
+}
+
+// fetchesFromSource reports whether an action of a claim that names no inbound
+// source makes an order that would fetch from it: a retrieve or a pickup that
+// names no node, or a follow-on, which has no other place to fetch from. A
+// carried-over bin's round trip makes none.
+func fetchesFromSource(action changeover.NodeAction) bool {
+	if action.FollowOns > 0 {
+		return true
+	}
+	for _, spec := range []*changeover.OrderSpec{action.SupplyOrder, action.EvacOrder} {
+		if spec == nil {
+			continue
+		}
+		if spec.Retrieve != nil && spec.Retrieve.SourceNode == "" {
+			return true
+		}
+		for _, s := range specSteps(spec) {
+			if s.Action == protocol.ActionPickup && s.Node == "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // markChangeoverRefillEmpty is the second half of the produce-refill rule:
@@ -133,9 +163,9 @@ func planNodeActionIn(places changeoverPlaces, at toolingAt, diff ChangeoverNode
 // It writes what refillPickup writes (Empty, and refillCarrierPayload's
 // carrier), so the halves agree. An add's retrieve carries the rule in
 // RetrieveOrderSpec.RetrieveEmpty (planAddAction).
-// PIN: TestEveryChangeoverRefillFetchesAnEmpty
+// PIN: TestEveryChangeoverRefillFetchesAnEmpty, TestRefill_AProduceChangeoverAsksForAnEmptyWithOrWithoutASource
 func markChangeoverRefillEmpty(action *changeover.NodeAction, fromClaim, toClaim *processes.NodeClaim) {
-	if toClaim == nil || toClaim.Role != protocol.ClaimRoleProduce || toClaim.InboundSource == "" {
+	if toClaim == nil || toClaim.Role != protocol.ClaimRoleProduce {
 		return
 	}
 	carrierFor := ""
@@ -165,16 +195,22 @@ func complexSpecWithPayload(deliveryNode, processNode string, steps []protocol.C
 // cannotPlanError is a position the changeover planner cannot plan (rule 13):
 // the field the trip needs and the style whose claim lacks it. A builder
 // returns it with the side and the field (lacking); the planner adds the
-// position and the trip. START refuses the whole changeover on any of them,
-// naming the style; the save preview reports each as a finding on the field.
+// position and the trip. START refuses the whole changeover on any of them but
+// one that Waits, naming the style; the save preview reports each as a finding
+// on the field.
 type cannotPlanError struct {
 	Node  string         // the position's display name
-	Trip  string         // what needs the field: "<leaving swap mode> changeover", or "the drop"
+	Trip  string         // what needs the field: "<leaving swap mode> changeover", "the drop" or "the new bin"
 	Side  flowspec.Side  // flowspec.SideFrom: the leaving style; flowspec.SideTo: the entering style
 	Field flowspec.Field // the field it lacks
 	// Mode is the swap type with no changeover trip of its own, when Field is
 	// flowspec.SwapMode.
 	Mode protocol.SwapMode
+	// Waits: START goes on. The position's orders are not made, and its node
+	// task says why beside Retry (applyPlannedAction): a row stored before the
+	// save asked for an inbound source, on a trip that does not wait at it.
+	// PIN: TestABlankSource_TheChangeoverGoesOnWithoutTheOrder
+	Waits bool
 }
 
 // lacking is a builder's refusal: the claim on side has no field.
@@ -249,7 +285,7 @@ func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff 
 // kept spot it names (toolingAt.incoming), and lifting at START: with no Ready press in front of
 // the lift, a live light curtain holds it (CurtainWaits, S7) and the departing
 // count is locked when the leg is made (ClearsAtStart, lockClearingCount). A
-// produce Sequential pair's parked side lifts its on-deck empty (onDeckEmpty).
+// produce Sequential pair's parked side is planned as an empty's (onDeckEmpty).
 // A trip that lacks its own fields is refused for them (toolChangeTrip.needs).
 // PIN: TestChangeoverRules_ToolChange_AMarkedPositionNeedsOnlyItsTripsFields, TestChangeoverRules_ToolChange_ItsTripIsRefusedForItsOwnFields, TestPlanNodeAction_Sequential_AMarkedParkedProduceLiftsAnEmpty
 func planClearingAction(action changeover.NodeAction, at toolingAt, diff ChangeoverNodeDiff, node *processes.Node, activePullByCoreNode map[string]bool) changeover.NodeAction {

@@ -81,9 +81,9 @@ var bumpPushCensus = map[string]censusNode{
 	"engine:Engine.issueClear":                         {callers: []string{"engine:Engine.clearLoaderHomeLocked"}},
 	"engine:Engine.clearLoaderHomeLocked":              {push: pushBinsChanged},
 	"service:BinManifestService.ClearForReuseResolved": {callers: []string{
-		"engine:Engine.ClearForReuseStampAndBookDeparture", "service:BinManifestService.ClearForReuse"}},
-	"service:BinManifestService.ClearForReuse": {callers: []string{"www:Handlers.binClear"}},
-	"www:Handlers.binClear":                    {push: pushBinUpdated, via: "www:Handlers.emitBinUpdate"},
+		"engine:Engine.ClearForReuseStampAndBookDeparture", "engine:Engine.ClearOnPage"}},
+	"engine:Engine.ClearOnPage": {callers: []string{"www:Handlers.binClear"}},
+	"www:Handlers.binClear":     {push: pushBinUpdated, via: "www:Handlers.emitBinUpdate"},
 
 	// Contents written: the Edge's LOAD, the admin Load Payload, an ingest.
 	"service:BinManifestService.writeProductionTx": {callers: []string{

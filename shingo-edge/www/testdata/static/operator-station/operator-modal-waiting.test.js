@@ -60,11 +60,19 @@ eq(rows([{ status: 'faulted', robot_id: 'AMR-07', fault_line: 'Replanning · R3'
 const refused = [{ status: 'dispatched', robot_id: 'AMR-03', cancel_refused: 'It is already at the line.' }];
 eq(rows(refused), JSON.stringify([['Not cancelled', 'It is already at the line.', false]]), 'a cancel Core refused, with its reason');
 
+// ── A START Core refused ─────────────────────────────────────────────────
+const notStarted = 'cannot start changeover — Core refused it (Core is busy); nothing was changed';
+eq(rows([], { start_refused: notStarted }), JSON.stringify([['Changeover not started', notStarted, false]]),
+    'said where it would have changed the line');
+eq(rows([{ status: 'staged', robot_id: 'AMR-02' }], { start_refused: notStarted }),
+    JSON.stringify([['Changeover not started', notStarted, false]]), 'and with an order still there');
+
 // ── skipNoteOf: "Step skipped" only for a skip ───────────────────────────
 // A waiting position's note is the planner's reason for the desktop's Retry and
-// Skip (Engine.noteWaiting), as error's and capacity_blocked's are: no line.
+// Skip (Engine.noteWaiting), as error's, capacity_blocked's and a position with
+// no order's (swap_required) are: no line.
 const why = 'SYN-POS-01: style SYN-NEXT has no Outbound destination';
-for (const state of ['waiting', 'error', 'capacity_blocked']) {
+for (const state of ['waiting', 'swap_required', 'error', 'capacity_blocked']) {
     eq(ctx.skipNoteOf({ state: state, skip_note: why }), '', state + ' carries a reason, not a skip');
 }
 eq(ctx.skipNoteOf({ state: 'switched', skip_note: why }), why, 'a skipped leg keeps its line');

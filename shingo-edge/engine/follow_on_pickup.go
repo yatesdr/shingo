@@ -66,7 +66,7 @@ func (e *Engine) followOnOnPickup(order *domain.Order, location string) {
 		e.debugFn("follow-on: order %d lifted %s; a carrier is already coming there", order.ID, location)
 		return
 	}
-	made, err := e.carrierToPosition(node.ID, claim, location, 1, e.liftingLegOrigin(order))
+	made, err := e.carrierToPosition(node, claim, location, 1, e.liftingLegOrigin(order))
 	if err != nil {
 		e.logFn("follow-on: order %d lifted %s: the next carrier could not be ordered: %v", order.ID, location, err)
 		return

@@ -1,7 +1,7 @@
 // operator-modal-home-transit.test.js, a case of TestJSUnits: the per-payload
 // label renderModal (operator-modal.js) prints in a loader's demand queue
 // while a consume node's own empty-out (U2) leaves. The U2 names no part
-// (the engine's createUnloaderEmptyOut), so the modal counts it by
+// (Core's Engine.ClearAtWindow), so the modal counts it by
 // source_node (isOwnEmptyOut, shared with cardModel), and only when the node
 // has exactly one row: with several, lighting every row would be a false IN
 // TRANSIT. A produce home receiving a blank L1, and a blank move arriving

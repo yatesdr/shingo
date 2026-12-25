@@ -387,10 +387,6 @@ type Engine struct {
 	// log's answer on each ack (OnCoreAck) and names the log on the heartbeat.
 	logShipper atomic.Pointer[logship.Shipper]
 
-	// The pending market-pullback intent is NOT here: it lives on the order
-	// row (orders.pending_intent, order_intent.go) so an Edge restart between
-	// arming and firing does not lose it.
-
 	// intents is the release intent worker's queue, and relLocks the one lock
 	// per node the click doors and the worker share (release_act.go).
 	intents  intentQueue
@@ -490,12 +486,12 @@ func New(c Config) *Engine {
 	// The card's REQUEST SENT: the reading CANCEL and a second REQUEST decide by.
 	e.stationService.SetCoreWaitResolver(cardCoreWait)
 	e.stationService.SetWorksLineResolver(worksTheCell)
-	// The RELEASE window: a waiting position while a changeover act naming it is out.
-	e.stationService.SetChangeoverActResolver(func(node string) bool { return e.actOutAt(node) })
+	e.stationService.SetOldOrdersResolver(e.OldOrdersAt)
 	// A served row names the carriers its part may ride, and an unloader tile
 	// its CLEAR panels' carriers, both from the payload-to-bin-type catalog
 	// Core delivers with every node-list sync.
 	e.stationService.SetPartCarriers(e.partCarriers)
+	e.stationService.SetBinsRowResolver(e.heldBinsRow)
 	e.stationService.SetCarrierCatalog(e.PayloadBinTypes)
 	e.stationService.SetBinTypeFamilies(e.BinTypeFamilies)
 	// The composer read draws the new-part door only where Core answers it.

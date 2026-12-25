@@ -32,6 +32,11 @@ func LockMovesTx(tx *sql.Tx, intents ...MoveIntent) (*Moves, error) {
 	return helpers.LockMovesTx(tx, intents...)
 }
 
+// LockBinTx locks a bin's row and says where it stands (helpers.LockBinTx).
+func LockBinTx(tx *sql.Tx, binID int64) (node, generation int64, err error) {
+	return helpers.LockBinTx(tx, binID)
+}
+
 // WritePlacementTx writes a move's placement row (helpers.WritePlacementTx).
 func WritePlacementTx(tx *sql.Tx, m *Moves, p Placement) error {
 	return helpers.WritePlacementTx(tx, m, p)

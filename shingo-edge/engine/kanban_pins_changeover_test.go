@@ -139,9 +139,9 @@ func TestKanbanPin_PerPositionSwapDropsTheOldBinAtTheFromOutbound(t *testing.T) 
 		testutil.MustNoErr(t, json.Unmarshal([]byte(raw), &got), "decode steps")
 		want := []protocol.ComplexOrderStep{
 			stationWait(pos, release.PurposeReady),
-			{Action: "pickup", Node: pos},
+			{Action: "pickup", Node: pos, Takes: protocol.TakesOld},
 			{Action: "dropoff", Node: kpFromOut},
-			{Action: "pickup", Node: kpMarket, Empty: true, PayloadCode: "KP-NEW"},
+			{Action: "pickup", Node: kpMarket, Empty: true, PayloadCode: "KP-NEW", Takes: protocol.TakesNew},
 			{Action: "dropoff", Node: pos},
 		}
 		if fmt.Sprint(got) != fmt.Sprint(want) {

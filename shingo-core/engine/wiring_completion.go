@@ -305,7 +305,9 @@ func (e *Engine) settleCarts(order *orders.Order, finals []domain.Cart) []*Arriv
 		// has taken since (takenSinceItsLanding). Skipping strands no claim:
 		// TerminalizeOrderWithReason releases them all.
 		// PIN: TestMultiBinSettle_LandedBinGetsNoInstruction
-		if binAlreadyAt(guardBin, destNode.ID) || e.takenSinceItsLanding(order, guardBin, destNode) {
+		// Nor is a cart a person's set-down left lost: its robot came here without
+		// it, and what stands here is another. PIN: TestHandMove_AFullSpotIsLostWithTheNote
+		if guardBin.LostByHand || binAlreadyAt(guardBin, destNode.ID) || e.takenSinceItsLanding(order, guardBin, destNode) {
 			continue
 		}
 		if r := e.recordArrivalRefusal(refuseArrival(order, guardBin, destNode.ID, arrivalSiteDelivery)); r != nil {
@@ -472,7 +474,7 @@ func (e *Engine) completionNet(order *orders.Order, finals []domain.Cart) {
 			e.logFn("engine: order %d bin %d get for the completion net: %v", order.ID, c.BinID, err)
 			continue
 		}
-		if e.takenSinceItsLanding(order, bin, destNode) {
+		if bin.LostByHand || e.takenSinceItsLanding(order, bin, destNode) {
 			continue
 		}
 		// The net's question — is there anything left to re-apply? — is answered

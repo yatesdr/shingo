@@ -166,8 +166,7 @@ func TestTestOrdersSwapsAreTheEdgesShapes(t *testing.T) {
 
 // TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild pins the page's refusals:
 // a mode, leg or role the vectors hold no steady leg for is refused by name and
-// nothing is built, and every field a swap's steps name is required except the
-// source, which the form offers as "Core Decides" (its pickup names no node).
+// nothing is built, and every field a swap's steps name is required.
 func TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild(t *testing.T) {
 	t.Parallel()
 	full := complexSwapRequest{Location: "F-LINE", PairedCoreNode: "F-BACK", InboundSource: "F-SRC",
@@ -194,6 +193,10 @@ func TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild(t *testing.T) {
 			"outbound_staging is required for single_robot"},
 		{"Index, no back position", with(func(r *complexSwapRequest) { r.CycleMode, r.PairedCoreNode = protocol.SwapModeTwoRobotPressIndex, "" }),
 			"paired_core_node is required for two_robot_press_index"},
+		{"no inbound source", with(func(r *complexSwapRequest) {
+			r.CycleMode, r.Leg, r.InboundSource = protocol.SwapModeSequential, "backfill", ""
+		}),
+			"inbound_source is required for sequential"},
 		{"no outbound destination", with(func(r *complexSwapRequest) { r.CycleMode, r.OutboundDestination = protocol.SwapModeSequential, "" }),
 			"outbound_destination is required for sequential"},
 		{"a staging that is the source (the Edge's home-staging swap, no fetch)",
@@ -218,20 +221,6 @@ func TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild(t *testing.T) {
 		r.CycleMode, r.OutboundDestination = protocol.SwapModeTwoRobot, "F-SRC"
 	})); err != nil || len(legs) != 2 {
 		t.Errorf("2-Robot with the source as its destination: %d orders, %v; want the pair", len(legs), err)
-	}
-
-	// Core Decides: a blank source leaves the source pickup's node blank, and
-	// only that step's.
-	legs, err := buildPageSwap(with(func(r *complexSwapRequest) {
-		r.CycleMode, r.Leg, r.InboundSource = protocol.SwapModeSequential, "backfill", ""
-	}))
-	if err != nil || len(legs) != 1 {
-		t.Fatalf("Order B with Core Decides: %d orders, %v", len(legs), err)
-	}
-	for i, s := range legs[0].Steps {
-		if (s.Node == "") != (i == 0) || legs[0].Steps[0].Action != protocol.ActionPickup {
-			t.Errorf("Order B with Core Decides: step %d %+v; want only the opening pickup to name no node", i, s)
-		}
 	}
 }
 

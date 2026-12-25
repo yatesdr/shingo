@@ -97,20 +97,20 @@ type AskDoor struct {
 }
 
 // AskDoors is every kind Core answers (protocol.AskKinds, in its order), each
-// over its body. Six kinds replay: a repeat gets their first answer. The LOAD
-// and the CLEAR order the bin's move, which that answer names. The home clear
+// over its body. Seven kinds replay: a repeat gets their first answer. The LOAD,
+// the CLEAR and the PUSH order the bin's trip, which that answer names. The home clear
 // refuses a second clear of a live one (engine/clear_home.go). The loader
 // retrieve authors orders, and an unattributed ask subtracts nothing
 // (episodeOutstanding), so a repeat would order again. The part create writes a
 // part, and the changeover act cancels and redirects orders. Every other kind's
 // repeat should be harmless (a read, the reseat's re-announce, a kept spot
-// decided again, a push, a mark) or refused by the epoch its request carries
+// decided again, a mark) or refused by the epoch its request carries
 // (the count).
 // PIN: TestCensus_AskKinds
 func (d *Doors) AskDoors() []AskDoor {
 	return []AskDoor{
 		{protocol.AskBinLoad, d.AskBinLoad, true},
-		{protocol.AskBinPush, d.AskBinPush, false},
+		{protocol.AskBinPush, d.AskBinPush, true},
 		{protocol.AskBinCount, d.AskBinCount, false},
 		{protocol.AskBinClear, d.AskBinClear, true},
 		{protocol.AskQualityHold, d.AskQualityHold, false},
@@ -138,26 +138,15 @@ func errText(err error) string { return err.Error() }
 // asking station.
 func (d *Doors) AskBinLoad(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinLoadRequest) asks.Result {
-		return d.binLoad(station, req)
+		return d.binLoad(station, req, false)
 	})
 }
 
-// AskBinPush answers protocol.AskBinPush: the bin hold's release. The
-// operator pushed the cart; the hold goes, and its bin-update event
-// (engine.HoldUnlockedEvent) wakes the fulfillment scanner and the bins feed.
+// AskBinPush answers protocol.AskBinPush: PUSH's body (binPush), for the asking
+// station.
 func (d *Doors) AskBinPush(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinPushRequest) asks.Result {
-		if req.BinID == 0 {
-			return badRequest("bin_id is required")
-		}
-		released, err := d.engine.BinService().PushBin(req.BinID)
-		if err != nil {
-			return refused(http.StatusInternalServerError, fmt.Sprintf("push bin %d: %v", req.BinID, err))
-		}
-		if released != nil {
-			d.engine.EventBus().Emit(engine.HoldUnlockedEvent(*released, station))
-		}
-		return accepted(protocol.BinPushResponse{Status: "ok"})
+		return d.binPush(station, req, false)
 	})
 }
 
@@ -173,7 +162,7 @@ func (d *Doors) AskBinCount(station string, raw json.RawMessage) asks.Result {
 // the asking station.
 func (d *Doors) AskBinClear(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinClearRequest) asks.Result {
-		return d.binClear(station, req)
+		return d.binClear(station, req, false)
 	})
 }
 

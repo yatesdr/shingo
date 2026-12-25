@@ -175,7 +175,7 @@ func TestCarryover_TheTripBackNamesWhereToFetch(t *testing.T) {
 				t.Fatalf("%s: %s is planned as\n got  %s\n want %s", name, position, got, want)
 			}
 			want := protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: "OUT-STAGE", Empty: true, PayloadCode: "PART-A",
-				ElseFrom: "EMPTIES", SpareNode: spot}
+				ElseFrom: "EMPTIES", SpareNode: spot, Takes: protocol.TakesOwn}
 			if back := a.SupplyOrder.Complex.Steps[3]; back != want {
 				t.Errorf("%s: %s's lift back is %+v, want %+v", name, position, back, want)
 			}

@@ -504,7 +504,7 @@ func TestReaders_TakeTheSharedSettings(t *testing.T) {
 	}
 	if group.SessionTimeout != 0 {
 		t.Errorf("the group reader's SessionTimeout = %v, want 0 (kafka-go's 30 s): at a shorter session a "+
-			"redelivered loader.retrieve ask comes inside its life and acts twice (newGroupReader)", group.SessionTimeout)
+			"loader.retrieve ask Core was killed on before it answered comes back inside its life, and could order twice (newGroupReader)", group.SessionTimeout)
 	}
 
 	eph := newEphemeralReader([]string{"127.0.0.1:1"}, "shingo.pin.ephemeral")

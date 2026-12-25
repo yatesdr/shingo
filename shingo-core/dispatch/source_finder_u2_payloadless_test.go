@@ -16,8 +16,8 @@ import (
 // shared window. The tag still misleads elsewhere: at a home-location unloader
 // it turns the move into a pool Drain selection, and at the destination it
 // gates the store on the stale part
-// (TestU2Destination_StalePartIsGatedByTheDestinationRule). The Edge's U2
-// (createUnloaderEmptyOut) names no part.
+// (TestU2Destination_StalePartIsGatedByTheDestinationRule). An older station's U2
+// names no part, and Core's own (Engine.ClearAtWindow) neither.
 
 // u2Fixture is an unloader window holding an EMPTY carrier of bin type 7, where
 // payload_bin_types says PART-X travels only in type 5.

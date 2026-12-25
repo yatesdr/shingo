@@ -95,9 +95,9 @@ step choreographies are in `material_orders.go`. The four swap modes are `protoc
 | `swap_mode` | inbound_staging | outbound_staging | paired_core_node | keep_staged_node | refill_by | also requires | robots | sim drives? |
 |---|:---:|:---:|:---:|:---:|:---:|---|:---:|:---:|
 | `sequential` (A/B) | – (required with a tool change's marks) | – | the A/B partner (blank: a one-node line) | optional | – | `inbound_source` ✅, `outbound_destination` ✅; `active_pull` arbitration | 1/leg | yes (release) |
-| `single_robot` | both or neither (neither: No staging, needs `inbound_source`), distinct | both or neither | refused | optional (needs the stagings) | – | `outbound_destination` ✅ | 1 | yes (release) |
-| `two_robot` | optional (blank: No staging, the robot waits at `inbound_source`: one node or a group, not a lane, no keep-staged spot) | – | – | optional | – | `outbound_destination` ✅ | 2 | yes (release ×2) |
-| `two_robot_press_index` | – | – | ✅ **required** | optional | optional | `outbound_destination` ✅ | 2 | yes (release ×2) |
+| `single_robot` | both or neither (neither: No staging), distinct | both or neither | refused | optional (needs the stagings) | – | `inbound_source` ✅, `outbound_destination` ✅ | 1 | yes (release) |
+| `two_robot` | optional (blank: No staging, the robot waits at `inbound_source`: one node or a group, not a lane, no keep-staged spot) | – | – | optional | – | `inbound_source` ✅, `outbound_destination` ✅ | 2 | yes (release ×2) |
+| `two_robot_press_index` | – | – | ✅ **required** | optional | optional | `inbound_source` ✅, `outbound_destination` ✅ | 2 | yes (release ×2) |
 | `manual_swap` | – | – | – | – | – | `outbound_destination` ✅ (not on a produce `home_of` position); a demand threshold (loaders) | 0 | yes (LOAD/CLEAR) |
 
 > **The #1 pitfall:** a `single_robot` claim's inbound and outbound staging go together, and

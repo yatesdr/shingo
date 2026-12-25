@@ -792,13 +792,13 @@ type DropOccupancyReads interface {
 }
 
 // DropOccupancy is whether a physical node is free to take a bin: free when no
-// bin stands on it and no order holding a claimed bin will set one down on it,
-// at its last drop or on the way there (orders.CountInFlightByDeliveryNodeExcluding),
+// bin stands on it and no order with a claimed bin takes it, setting that bin down
+// there or holding it there on its robot (orders.CountInFlightByDeliveryNodeExcluding),
 // excludeOrderID left out. It is the one answer the dropoff-capacity gate
 // (dispatch/plan's DropoffCapacityAt and its group arm) and a person's doors
 // (service.BinService's create, hand move and recovery) read. standing is the
-// bins on n; inbound, read only when none stands, the orders that will set one
-// down on deliveryNode, the name as an order names it.
+// bins on n; inbound, read only when none stands, the orders that take
+// deliveryNode, the name as an order names it.
 // PIN: TestRefuseOccupied_ALiveDeliveryHeadingThereIsRefusedAtEveryDoor (service)
 func DropOccupancy(db DropOccupancyReads, n *Node, deliveryNode string, excludeOrderID int64) (standing, inbound int, err error) {
 	if standing, err = db.CountBinsByNode(n.ID); err != nil || standing > 0 {

@@ -46,20 +46,19 @@ func runtimeRow(t *testing.T, db *store.DB, nodeID int64) map[string]string {
 	return out
 }
 
-// everyOrder is the whole orders table: each row's id, status, ends, pending
-// intent and node.
+// everyOrder is the whole orders table: each row's id, status, ends and node.
 func everyOrder(t *testing.T, db *store.DB) string {
 	t.Helper()
-	rows, err := db.Query(`SELECT id, status, source_node, delivery_node, pending_intent,
+	rows, err := db.Query(`SELECT id, status, source_node, delivery_node,
 		COALESCE(process_node_id, 0) FROM orders ORDER BY id`)
 	testutil.MustNoErr(t, err, "read orders")
 	defer rows.Close()
 	var b strings.Builder
 	for rows.Next() {
 		var id, node int64
-		var status, src, dst, intent string
-		testutil.MustNoErr(t, rows.Scan(&id, &status, &src, &dst, &intent, &node), "scan order")
-		fmt.Fprintf(&b, "order %d %s %s->%s intent=%q node=%d\n", id, status, src, dst, intent, node)
+		var status, src, dst string
+		testutil.MustNoErr(t, rows.Scan(&id, &status, &src, &dst, &node), "scan order")
+		fmt.Fprintf(&b, "order %d %s %s->%s node=%d\n", id, status, src, dst, node)
 	}
 	testutil.MustNoErr(t, rows.Err(), "order rows")
 	return b.String()

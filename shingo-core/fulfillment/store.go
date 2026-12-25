@@ -5,6 +5,7 @@ import (
 	"shingocore/dispatch/plan"
 	"shingocore/domain"
 	"shingocore/store"
+	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
@@ -27,6 +28,9 @@ type Store interface {
 	GetOrder(id int64) (*orders.Order, error)
 	// GetOrderByUUID finds a pair leg's partner (orders.sibling_order_uuid).
 	GetOrderByUUID(uuid string) (*orders.Order, error)
+	// GetBin reads an order's own cart, for the lock that keeps it where it
+	// stands (waitsForItsLock).
+	GetBin(id int64) (*bins.Bin, error)
 	// PlannedPickStands is how acquiring reads a birth pick (orders.plan): the
 	// planned bin's node while the pick stands for this asker, nil when it is
 	// stale and the scanner picks again.

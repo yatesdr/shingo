@@ -67,6 +67,7 @@ func seedClaimWithSwapMode(
 		// Required at save for single_robot since flowspec D1; this seed is
 		// about the loader GATE, so it satisfies whichever mode it is given.
 		OutboundStaging: prefix + "-PARK",
+		InboundSource:   "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert %s claim: %v", mode, err)
 	}
@@ -88,7 +89,7 @@ func loaderOnlyOps(e *Engine) []struct {
 	}{
 		{"LoadBin", func(id int64) error { return e.LoadBin(id, "PART-X", nil, nil) }},
 		{"ClearBin", func(id int64) error { return e.ClearBin(id, "", false, nil) }},
-		{"PushEmptyOut", func(id int64) error { return e.PushEmptyOut(id) }},
+		{"PushBin", func(id int64) error { return e.PushBin(id, 1) }},
 		{"RequestFullBin", func(id int64) error { _, err := e.RequestFullBin(id, "PART-X"); return err }},
 	}
 }

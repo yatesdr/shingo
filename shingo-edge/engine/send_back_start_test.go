@@ -10,10 +10,10 @@ import (
 	"shingoedge/store/processes"
 )
 
-// send_back_start_test.go — START's SEND BACK step (sendBackAtStart): a
-// changing tote press's SEND BACK refuses the start while one of its orders
-// moves, and is cancelled with the start's other cancels while none does; an
-// Unchanged press's is left alone.
+// send_back_start_test.go — START and a changing tote press's SEND BACK
+// (sendBackLegs): it refuses the start while one of its orders moves
+// (refuseMovingSendBack), and its unmoved orders are cancelled once Core has
+// answered START's act (cancelSendBack); an Unchanged press's is left alone.
 
 // seedSendBackAtStart is a produce tote press L1 changing over (or not, when
 // the part stays) with its outside KSCO-PAIR-L1 a process node of the process,
@@ -29,7 +29,7 @@ func seedSendBackAtStart(t *testing.T, toPart string) (*coFixture, int64, int64)
 	outside, err := fx.db.CreateProcessNode(processes.NodeInput{ProcessID: proc.ID, CoreNodeName: "KSCO-PAIR-L1",
 		Code: "KSCOP", Name: "KSCO-PAIR-L1", Sequence: 9, Enabled: true})
 	testutil.MustNoErr(t, err, "the outside's process node")
-	move, err := fx.eng.orderMgr.CreateMoveOrderForBin(&outside, "KSCO-PAIR-L1", "KSCO-DEST", "", 77, ordermgr.NoDemand())
+	move, err := fx.eng.orderMgr.CreateMoveOrderForBinServing("", &outside, "KSCO-PAIR-L1", "KSCO-DEST", "", 77, ordermgr.NoDemand())
 	testutil.MustNoErr(t, err, "SEND BACK's move")
 	pull, err := fx.eng.orderMgr.CreateRetrieveOrder(ordermgr.RetrieveSpec{Process: &outside, Delivery: "KSCO-PAIR-L1",
 		Source: "SRC-OLD", Payload: "PART-OLD", Quantity: 1, Empty: true, Want: protocol.TopsAndBottomsOnly,
@@ -87,6 +87,62 @@ func TestChangeoverStart_CancelsAQueuedSendBack(t *testing.T) {
 		if s := fx.status(t, id); s != protocol.StatusCancelled {
 			t.Errorf("SEND BACK's order %d is %s after START, want cancelled", id, s)
 		}
+	}
+}
+
+// TestChangeoverStart_ARefusedStartLeavesSendBack: SEND BACK's unmoved orders
+// stand while START's act is out, and once Core refuses it and the START is
+// taken back; an act nobody answers cancels them when it lapses, as a yes does.
+func TestChangeoverStart_ARefusedStartLeavesSendBack(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		answer func(t *testing.T, fx *coFixture)
+		want   protocol.Status // "" for as they stood
+	}{
+		{"Core refuses it", func(t *testing.T, fx *coFixture) {
+			core := coreFor(t, fx.eng)
+			core.refuseAct = "Core is busy"
+			core.holdActs(false)
+			core.answer(t, fx.eng)
+		}, ""},
+		{"Core takes it", func(t *testing.T, fx *coFixture) {
+			core := coreFor(t, fx.eng)
+			core.holdActs(false)
+			core.answer(t, fx.eng)
+		}, protocol.StatusCancelled},
+		{"nobody answers it", func(t *testing.T, fx *coFixture) {
+			for _, a := range actsOnOutbox(t, fx.eng) {
+				testutil.MustNoErr(t, fx.db.AckOutbox(a.id), "the act, sent")
+			}
+			cancelFx{db: fx.db, eng: fx.eng}.expired()
+			aMinute(fx.eng)
+		}, protocol.StatusCancelled},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fx, move, pull := seedSendBackAtStart(t, "PART-NEW")
+			before := map[int64]protocol.Status{move: fx.status(t, move), pull: fx.status(t, pull)}
+			coreFor(t, fx.eng).holdActs(true)
+			if _, err := fx.eng.StartProcessChangeover(fx.processID, fx.toStyleID, "test", "keep-staged"); err != nil {
+				t.Fatalf("START: %v", err)
+			}
+			for id, was := range before {
+				if s := fx.status(t, id); s != was {
+					t.Errorf("with START's act unanswered SEND BACK's order %d reads %s, want it as it stood (%s)", id, s, was)
+				}
+			}
+			c.answer(t, fx)
+			for id, was := range before {
+				want := c.want
+				if want == "" {
+					want = was
+				}
+				if s := fx.status(t, id); s != want {
+					t.Errorf("%s: SEND BACK's order %d reads %s, want %s", c.name, id, s, want)
+				}
+			}
+		})
 	}
 }
 

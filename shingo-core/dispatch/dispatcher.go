@@ -22,6 +22,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/lockcheck"
+	"shingo/shared/planttime"
 	"shingocore/domain"
 	"shingocore/fleet"
 	"shingocore/internal/lockorder"
@@ -1109,7 +1110,7 @@ func (d *Dispatcher) setDownSentence(order *orders.Order) string {
 		}
 	}
 	return fmt.Sprintf("Not cancelled: its bin was set down at %s on %s. Confirm it at the station.",
-		strings.Join(where, " and "), d.plantTime(at))
+		strings.Join(where, " and "), planttime.InSentence(at, d.plantZone))
 }
 
 // endedSentence is an ended order's refusal sentence: how it ended and when,
@@ -1127,18 +1128,8 @@ func (d *Dispatcher) endedSentence(order *orders.Order) string {
 	if h, err := d.db.LatestOrderHistoryForStatus(order.ID, order.Status); err == nil && h != nil {
 		at = h.CreatedAt
 	}
-	return fmt.Sprintf("Not cancelled: the order had already ended, %s on %s.", order.Status, d.plantTime(at))
-}
-
-// plantTime writes a time for a person at the plant: its date and clock in the
-// plant's zone, with the zone, so a Core with no zone set says UTC rather than
-// passing for local time (shared/planttime's rule).
-func (d *Dispatcher) plantTime(at time.Time) string {
-	loc := d.plantZone
-	if loc == nil {
-		loc = time.UTC
-	}
-	return at.In(loc).Format("Jan 2 at 15:04 MST")
+	return fmt.Sprintf("Not cancelled: the order had already ended, %s on %s.", order.Status,
+		planttime.InSentence(at, d.plantZone))
 }
 
 // HandleOrderReceipt processes a delivery confirmation from ShinGo Edge.

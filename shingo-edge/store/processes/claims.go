@@ -267,6 +267,21 @@ func ListProduceContainmentDestinations(db DBTX) (map[int64]string, error) {
 	return out, rows.Err()
 }
 
+// SetContainmentDestination writes dest, "" to clear it, as the containment
+// destination of every live produce claim of the process's live styles, with
+// who wrote it and when; a claim already there is left alone. One statement,
+// and no other column of the row: a row the claim write would refuse for some
+// other field takes the Quality Hold switch like any other. The caller asks
+// Core's list about dest.
+// PIN: TestProcessContainment_WritesItsOneColumn
+func SetContainmentDestination(db DBTX, processID int64, dest, calledBy string) error {
+	_, err := db.Exec(`UPDATE style_node_claims
+		SET containment_destination = ?1, called_by = ?2, updated_at = datetime('now')
+		WHERE role = 'produce' AND containment_destination <> ?1 AND`+liveClaims+`
+		  AND style_id IN (SELECT id FROM styles WHERE process_id = ?3 AND`+liveStyles+`)`, dest, calledBy, processID)
+	return err
+}
+
 // ListClaims returns every live claim for a style.
 func ListClaims(db DBTX, styleID int64) ([]NodeClaim, error) {
 	rows, err := db.Query(`SELECT `+claimSelect+`
@@ -668,30 +683,15 @@ func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, prio
 
 // modeArmViolation is the per-mode arm of UpsertClaim: the fields a swap mode
 // needs present or absent before a row may be written, the first violation
-// named. two_robot and two_robot_press_index keep hand-written arms
-// (two_robot's staging rule is noStaging's, which needs the stored row); the
-// strict modes read flowspec.Steady through domain.SteadyViolations; every
-// mode is asked about a keep-staged spot, who brings the next carrier and an
-// Out and back with nowhere to step out to. Each arm is the API's refusal
-// (domain.ValidateNodeClaim) asked again, so an import meets it too.
+// named. Every mode is asked for its routing (domain.RefuseBlankRouting), a
+// keep-staged spot, who brings the next carrier and an Out and back with
+// nowhere to step out to; the strict modes for the rest of their row
+// (domain.SteadyViolations). What needs the stored row is noStaging's. Each
+// arm is the API's refusal (domain.ValidateNodeClaim) asked again, so an
+// import meets it too.
 func modeArmViolation(in NodeClaimInput) error {
-	// two_robot needs OutboundDestination: robot B takes the old bin straight
-	// there, and the planner refuses a pair without one.
-	if in.SwapMode == protocol.SwapModeTwoRobot && in.OutboundDestination == "" {
-		return fmt.Errorf("two_robot claims require outbound_destination to be set")
-	}
-	// two_robot_press_index claims need PairedCoreNode (back position B) and
-	// OutboundDestination. R1's multi-step ComplexOrder carries the full bin
-	// from A → outbound and the replacement from inbound → B; R2 indexes B → A.
-	// Without PairedCoreNode or OutboundDestination, BuildTwoRobotPressIndexSwapSteps
-	// returns nil and the operator's RELEASE silently no-ops.
-	if in.SwapMode == protocol.SwapModeTwoRobotPressIndex {
-		if in.PairedCoreNode == "" {
-			return fmt.Errorf("two_robot_press_index claims require paired_core_node (back position) to be set")
-		}
-		if in.OutboundDestination == "" {
-			return fmt.Errorf("two_robot_press_index claims require outbound_destination to be set")
-		}
+	if err := domain.RefuseBlankRouting(in); err != nil {
+		return err
 	}
 	// A keep-staged node in a mode whose row forbids it: no swap of that mode
 	// fetches from the spot.
@@ -1080,7 +1080,7 @@ const seatKinds = `('` + placeOwn + `', '` + placePaired + `')`
 // claims name across every live style that an Edge decision reads from the
 // bins table, sorted, in one statement: every style, so the watch list
 // (StationService.heldBinNodes) does not move with a changeover. Its readers:
-// a produce claim's outbound_destination (the produce loader's pull-back);
+// a produce claim's outbound_destination (Engine.RecallContainedPayload);
 // keep_staged_node (Engine.spotsCleared, keepSpot); the inbound and outbound
 // staging (Engine.runningMoveOccupancy); paired_core_node (Engine.SendBack).
 // Every kind of claimPlacesSQL but the claim's own node,

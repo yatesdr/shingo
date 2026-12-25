@@ -60,14 +60,23 @@ its claim says so (`NodeClaim.IsLoaderNode`); `Loader.SynthClaim` builds the in-
 | Name | What it is | Who makes it |
 |---|---|---|
 | **L1** | a loader's empty-in: a `retrieve_empty` to a loader window | Core, by the loader decision |
-| **L2** | the loaded full's move out to the loader's `outbound_dest` | Core, in the LOAD's own transaction (`Dispatcher.SendOutWith`) |
+| **L2** | the loaded full's trip out to the loader's `outbound_dest` | Core, in the LOAD's own transaction (`Dispatcher.TapWindow`) |
 | **U1** | an unloader's full-in: a `retrieve` of a full to an unloader window | Core, by the loader decision |
-| **U2** | the cleared empty's move out | Core, in the CLEAR's own transaction (`Dispatcher.SendOutWith`) |
+| **U2** | the cleared empty's trip out | Core, in the CLEAR's own transaction (`Dispatcher.TapWindow`) |
 
-The LOAD's and the CLEAR's ask says where the bin goes (`send_to`, the Edge's `sendsTo`) and the answer names the
-order Core made (`sent_order`). The tap stands when Core cannot make the order. An answer that names none, then or
-from an older Core, leaves the move to the Edge, which files it as an order of its own (`loadedSendOut`,
-`createUnloaderEmptyOut`).
+**A cart on a window has at most one trip out of it, and only Core makes one.** Whether it owes one, and to where, is
+one rule both sides ask (`protocol.LoaderWindow.TripOut`): Core writes by it, and the station's tile says "no trip"
+and offers PUSH by it. A LOAD and a CLEAR change what the cart holds, so they end the trip that waited, whoever made
+it, as skipped (`not_needed`), and write the one the cart owes now; a CLEAR at a loader ends it and writes none. PUSH
+changes nothing on the cart: it takes the window's hold off and answers the trip, or makes it if there is none. The
+answer names the order (`sent_order`) or why there is none (`no_trip`). An order that cannot go yet is written and
+waits under its cause: no room at the outbound, the window's hold, a person's lock; behind a lock it holds nothing at
+its drop. Once a robot has the trip, a LOAD and a CLEAR are refused with nothing written. Core finds the trip by its
+cart (`orders.LockTripsOutTx`), so nothing is remembered on either side; a Clear on Core's own bins page ends a
+waiting trip and makes none (`Engine.ClearOnPage`).
+
+A station older than this files the move itself and does not say `core_sends`: for its LOAD and CLEAR Core ends no
+trip and writes none. A station that is told neither a trip nor a reason says Core is older.
 
 ### A multi-order queue
 
@@ -85,8 +94,8 @@ not hold the others.
 (`Engine.LoadBin`). The Edge refuses a part outside the loader's loadable set (`loadablePayloads`), a load on a
 paired or on-deck position (which holds only an empty carrier), and a load on a window whose bin is not empty; the
 bin it checked is the bin the request names. Core writes the manifest and the count (the operator's, or the
-payload's standard pack when none was declared), orders the L2 with it and answers; the follow-up (`afterLoad`)
-seats Core's count on the node and shows the L2 as the window's next order. The tap itself is the L1's receipt, sent
+payload's standard pack when none was declared), writes the L2 with it and answers; the follow-up (`afterLoad`)
+seats Core's count on the node and shows the L2 as the window's next order, or why there is none. The tap itself is the L1's receipt, sent
 ahead of the ask. The bin leaves whether or not the answer reaches the Edge.
 
 **The load modal needs no request until LOAD.** The station view carries, for each part the board's load modal
@@ -168,9 +177,12 @@ offline; Core decides what, if anything, to order.
 
 Before dispatching, the scanner's dropoff gate (`dispatch.CheckDropoffCapacity`, `plan.DropoffCapacity`) refuses a
 node that is not physically free: a bin standing there (the operator has not cleared it yet), or another order that
-holds a claimed bin (`orders.InFlightForDropoffSQL` — a holder, not a status) and will set one down there, at its last
-drop or at a drop on the way still ahead of it (`orders.settingDownSQL`): a swap staging at the node counts until that
-drop is done (`TestASwapStagingAtTheSpotAndARefillOfIt_OnlyOneIsSent`). An order counts from the moment it claims its
+holds a claimed bin (`orders.InFlightForDropoffSQL` — a holder, not a status) and takes the node
+(`orders.takingSpotSQL`). It takes the node if it will set the bin down there, at its last drop or at a drop on the way
+still ahead of it: a swap staging at the node counts until that drop is done
+(`TestASwapStagingAtTheSpotAndARefillOfIt_OnlyOneIsSent`). It also takes a node its robot will stand at with the bin on
+it, until the station releases it: a tool change's trip holding at a staging spot
+(`TestHold_TheRobotAndARefillTakeTurnsAtTheSpot`). An order counts from the moment it claims its
 bin, and the gate runs again before every re-dispatch, so two orders that were both parked — both refused by the fleet
 and demoted, for instance — cannot both go (`TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes`). A read it
 cannot make blocks.
@@ -235,8 +247,8 @@ At a member, set-down *i*:
 **The last branch is a wait.** A set-down with nowhere to go queues the order (`CauseLoaderParkNoSlot`), and the
 scanner places it again every pass until a home or buffer frees
 (`TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits`). Dispatching onto an occupied home would evict the
-occupant's record, or leave the robot standing at the home holding its bin. No code in dispatch reads
-`bin_loaders.outbound_dest`: fulls leave by order.
+occupant's record, or leave the robot standing at the home holding its bin. A set-down
+never reads `bin_loaders.outbound_dest`: fulls leave by order, a trip out of their window.
 
 **A swap's supply picks knowing where the return lands.** A supply that lifts the incoming part's oldest cart from
 its pinned home leaves a return of another part nowhere to go once the return's own home and every buffer are full,

@@ -121,9 +121,9 @@ var uidUnderActorWriters = map[string]uaWriter{
 			"blank on every other op, a lift's included, as at v184"},
 
 	// ── The lifting order's requester ───────────────────────────────────
-	"service:BinService.Lift AppendBinUOP(audit.OpLifted, liftActor)": {n: 1, table: uaLedger,
+	"service:BinService.liftTx AppendBinUOP(audit.OpLifted, liftActor)": {n: 1, table: uaLedger,
 		ops: []string{"lifted"}, actor: uaRequesterActor, station: "liftStation", actorFromStation: true,
-		reading: "the notice's station, materialStation(order) in Engine.handlePickupBlockCompletedFor (a " +
+		reading: "the notice's station: blank for a person's lift (SetDownByHand), and materialStation(order) in Engine.handlePickupBlockCompletedFor (a " +
 			"station-aware order's requester, else its projects_to), split by domain.SplitRequester: a station's " +
 			"uid goes to station_uid; a Core actor's name (core-operator / core-direct / core-test) is the actor, " +
 			"else \"system\". Before v185 the actor's name sat in the station column under actor \"system\""},

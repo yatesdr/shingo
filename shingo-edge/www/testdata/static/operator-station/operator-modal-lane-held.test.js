@@ -61,6 +61,10 @@ eq(isStationReleasable({ status: 'staged', lane_held: true }), false,
 eq(isStationReleasable({ status: 'staged', lane_held: false }), true,
     'a station-held staged order still offers RELEASE');
 
+// Its cancel has gone out: Core may be ending it, and the door refuses a tap.
+eq(isStationReleasable({ status: 'staged', cancel_sent: true }), false,
+    'a staged order whose cancel is out offers no RELEASE');
+
 // Absent field — an older Core/Edge pairing, or a row written before the column
 // was computed. Must read as releasable, i.e. exactly today's behaviour, so the
 // suppression can never be caused by a MISSING signal.

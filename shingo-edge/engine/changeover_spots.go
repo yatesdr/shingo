@@ -101,7 +101,7 @@ func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, s
 func (e *Engine) liveArrivals(p changeoverPlaces, diffs []ChangeoverNodeDiff, toClaims []processes.NodeClaim) map[string]bool {
 	changed := map[string]bool{}
 	for _, d := range diffs {
-		if d.CoreNodeName != "" && changesNode(d) {
+		if d.CoreNodeName != "" && d.Situation != SituationUnchanged {
 			changed[d.CoreNodeName] = true
 		}
 	}

@@ -54,7 +54,7 @@ const (
 // test-and-set costs nothing to retry.
 //
 // The guards run cheapest first. Connected, Busy and the robot gate read the
-// cache, and every field they read is in the poll's status hash, so a robot
+// cache, and the poll hashes the whole status (robotRefreshLoop), so a robot
 // that is busy or faulted at the cancel is asked again, free, on the status
 // change that clears it. The order read comes after them.
 func (e *Engine) maybeReturnCarriedBin(bin *bins.Bin, robotID string, robot fleet.RobotStatus, soleOnNode bool) {

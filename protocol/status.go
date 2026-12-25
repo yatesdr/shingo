@@ -616,9 +616,9 @@ func (a ChangeoverStartAction) String() string {
 
 // ChangeoverStartActionFor classifies one status for changeover initiation:
 // an explicit switch over every status, so a new one falls to default,
-// unclassified, not into the pass set by accident. The block gate, the
-// cancel sweep, SEND BACK and START's SEND BACK step all call it (shingo-edge
-// domain.SendBackLine, engine CancelSendBack and sendBackAtStart). Submitted
+// unclassified, not into the pass set by accident. SEND BACK, its CANCEL and a
+// request's CANCEL read it (shingo-edge domain.SendBackLine, engine
+// CancelSendBack and coreWaitAt). Submitted
 // and acknowledged sit between pending and queued, before a robot holds a
 // bin, and are cancelled. So is reshuffling: the Edge's row reads it while
 // Core digs, the parent is pre-fleet for its own carrier, and Core's cancel

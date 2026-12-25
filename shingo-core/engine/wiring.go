@@ -170,9 +170,8 @@ func (e *Engine) wireEventHandlers() {
 
 	// ── Order skipped ────────────────────────────────────────────────────
 	// Mirrors the failure handler above but for the "work was never needed"
-	// terminal. No return order, no anomaly audit — the operator-facing
-	// surface treats this as a clean no-op. Edge advances the linked
-	// changeover node task via HandleOrderSkipped.
+	// terminal: a skipped order's bins get no return order (recoveryRefused).
+	// Edge advances the linked changeover node task via HandleOrderSkipped.
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, OrderSkippedEvent]) {
 		ev := evt.Payload
 		e.logFn("engine: order %d skipped: %s - %s", ev.OrderID, ev.ErrorCode, ev.Detail)

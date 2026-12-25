@@ -89,6 +89,10 @@ func (e *Engine) ensureSequentialBackfill(orderID int64) {
 		return
 	}
 
+	if err := requireInboundSource(node, claim); err != nil {
+		log.Printf("sequential backfill: no Order B: %v", err)
+		return
+	}
 	steps := BuildSequentialBackfillSteps(claim)
 	nodeID := node.ID
 	// Attributed to the demand that produced Order A, whose plan counted this

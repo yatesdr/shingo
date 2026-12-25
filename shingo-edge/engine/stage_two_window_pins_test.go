@@ -123,7 +123,7 @@ func (r *stageTwoRig) cells(t *testing.T, part, from string) {
 		node string
 		role protocol.ClaimRole
 		in   string
-	}{{"S2-PLN", protocol.ClaimRoleProduce, from}, {"S2-CLN", protocol.ClaimRoleConsume, ""}} {
+	}{{"S2-PLN", protocol.ClaimRoleProduce, from}, {"S2-CLN", protocol.ClaimRoleConsume, "MARKET"}} {
 		id, err := r.db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: c.node, Code: c.node,
 			Name: c.node, Sequence: 1, Enabled: true})
 		testutil.MustNoErr(t, err, "create cell node")
@@ -207,22 +207,22 @@ func TestStageTwoPin_G2Prime_TheClearAsksNoEmpty(t *testing.T) {
 	}
 }
 
-// G3: PUSH EMPTY. Direct, one U2 to the outbound; pulled directly, refused:
-// there is nowhere to send it.
+// G3: PUSH EMPTY. Direct, one trip to the outbound; pulled directly, none, and
+// the person reads that the line takes it.
 func TestStageTwoPin_G3_PushEmpty(t *testing.T) {
 	t.Parallel()
 	b := newStageTwoRig(t, stageTwoMode('b'))
 	b.core.set(s2W1, true, "")
-	testutil.MustNoErr(t, b.eng.PushEmptyOut(b.nodes[s2W1]), "PushEmptyOut direct")
+	testutil.MustNoErr(t, b.eng.PushBin(b.nodes[s2W1], 77), "PUSH EMPTY direct")
 	if moves := scMovesFrom(t, b.db, s2W1); len(moves) != 1 || moves[0].DeliveryNode != s2Out {
 		t.Errorf("U2s direct = %+v, want one to %s", moves, s2Out)
 	}
 
 	a := newStageTwoRig(t, stageTwoMode('a'))
 	a.core.set(s2W1, true, "")
-	err := a.eng.PushEmptyOut(a.nodes[s2W1])
-	if err == nil || !strings.Contains(err.Error(), "nowhere to send") {
-		t.Errorf("PushEmptyOut pulled directly = %v, want the nowhere-to-send refusal", err)
+	err := a.eng.PushBin(a.nodes[s2W1], 77)
+	if want := protocol.NoTripPulled.Say(s2W1); err == nil || err.Error() != want {
+		t.Errorf("PUSH EMPTY pulled directly = %v, want %q", err, want)
 	}
 	if moves := scMovesFrom(t, a.db, s2W1); len(moves) != 0 {
 		t.Errorf("U2s pulled directly = %d, want 0", len(moves))
@@ -256,21 +256,6 @@ func TestStageTwoPin_G4_RequestsAtAStageTwoWindow(t *testing.T) {
 	}
 	if n := r.asks.asks.Load() - before; n != 0 {
 		t.Errorf("asks on the requests = %d (last %+v), want 0", n, r.asks.lastAsk())
-	}
-}
-
-// G5: no PULL FROM MARKET at a stage-2 window.
-func TestStageTwoPin_G5_NoPullFromMarket(t *testing.T) {
-	t.Parallel()
-	r := newStageTwoRig(t, stageTwoMode('b'))
-	if _, err := r.eng.FetchMarketBins(r.nodes[s2W1]); err == nil {
-		t.Error("FetchMarketBins at a stage-2 window succeeded; want it refused")
-	}
-	if err := r.eng.PullFromMarket(r.nodes[s2W1], "S2-OUT-M1"); err == nil {
-		t.Error("PullFromMarket at a stage-2 window succeeded; want it refused")
-	}
-	if moves := scMovesFrom(t, r.db, "S2-OUT-M1"); len(moves) != 0 {
-		t.Errorf("moves out of the market = %d, want 0", len(moves))
 	}
 }
 
@@ -420,8 +405,7 @@ func TestStageTwo_PartialOnLoadsAPartTheLinesSourceFromHere(t *testing.T) {
 	b.core.set(s2W1, true, "")
 	testutil.MustNoErr(t, b.eng.LoadBin(b.nodes[s2W1], s2Part, &typed, manifest), "PARTIAL ON direct")
 	moves := scMovesFrom(t, b.db, s2W1)
-	if len(moves) != 1 || moves[0].DeliveryNode != s2Out || moves[0].PayloadCode != "" ||
-		moves[0].BinID == nil || *moves[0].BinID != 77 {
-		t.Errorf("moves off a direct window after PARTIAL ON = %+v, want one to %s naming bin 77 and no part", moves, s2Out)
+	if len(moves) != 1 || moves[0].DeliveryNode != s2Out {
+		t.Errorf("moves off a direct window after PARTIAL ON = %+v, want one to %s", moves, s2Out)
 	}
 }

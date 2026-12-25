@@ -253,7 +253,7 @@ func TestHold_OffPlanStrokeAtAnABPairHoldsOneShare(t *testing.T) {
 	for _, side := range [][2]string{{"O-A", "O-B"}, {"O-B", "O-A"}} {
 		_, err := upsertClaimRetiredMode(r.db, processes.NodeClaimInput{StyleID: s, CoreNodeName: side[0], Role: "consume",
 			SwapMode: protocol.SwapModeSequential, PayloadCode: "PART-S", UOPCapacity: 100, InboundSource: "SRC",
-			PairedCoreNode: side[1]})
+			OutboundDestination: "DST", PairedCoreNode: side[1]})
 		testutil.MustNoErr(t, err, "claim "+side[0])
 	}
 	r.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: r.pid, StyleID: s, Delta: 2, CATID: "1003", Kind: plc.TickOffPlan})

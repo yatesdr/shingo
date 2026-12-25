@@ -41,7 +41,7 @@ func (db *DB) ListLoaderHomes(loaderID int64) ([]loaders.Home, error) {
 func (db *DB) GetLoaderHomeByPositionNode(positionNodeID int64) (*loaders.Home, error) {
 	return loaders.GetHomeByPositionNode(db.DB, positionNodeID)
 }
-func (db *DB) LoaderWindowRules(positionNodeID int64) (loaders.WindowRules, error) {
+func (db *DB) LoaderWindowRules(positionNodeID int64) (*loaders.WindowRules, error) {
 	return loaders.WindowRulesAt(db.DB, positionNodeID)
 }
 func (db *DB) GetLoaderHomeAndLayout(positionNodeID int64) (*loaders.Home, string, error) {

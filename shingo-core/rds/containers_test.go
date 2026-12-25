@@ -146,10 +146,7 @@ func TestClearAllContainerGoods(t *testing.T) {
 
 func TestClearAllContainerGoods_Disconnect(t *testing.T) {
 	t.Parallel()
-	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {})
-	srv.Close() // Close before invoking — POST should fail with connection error.
-
-	if err := client.ClearAllContainerGoods("AMB-04"); err == nil {
+	if err := unreachable().ClearAllContainerGoods("AMB-04"); err == nil {
 		t.Fatal("expected error when server is unreachable")
 	}
 }

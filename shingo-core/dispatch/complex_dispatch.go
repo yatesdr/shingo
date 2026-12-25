@@ -410,7 +410,7 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 			capDetail := capacityDetailFrom(payload)
 			code := queueCodeForCapacity(capDetail.kindOf())
 			d.setQueueReason(order, code, causeForCapacity(capDetail),
-				queueParamsForCapacity(capDetail, order.PayloadCode, order.DeliveryNode))
+				queueParamsForCapacity(capDetail, capDetail.partShort(resolvedSteps, order.PayloadCode), order.DeliveryNode))
 			d.dbg("complex: order %d still capacity-blocked at NGRP resolution: %s", order.ID, code)
 			return nil, dispatchStep{done: true, err: rerr, byChoice: true}
 		default:
@@ -427,8 +427,10 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 	// PERSISTED WHEN THE PLAN DIFFERS FROM THE ONE STORED, not when a stage says
 	// it moved something: asIntent puts every group choice back, so the stages
 	// report a change on every pass that re-chooses the same slot. Comparing the
-	// result with what was loaded writes only a choice that actually changed.
-	if !reflect.DeepEqual(plan.AsSent(newSteps), stored) {
+	// result with what was loaded writes only a choice that actually changed. A
+	// word Fit filled in on an older plan is none.
+	// PIN: TestPairRule_APartnerWhoseWaitChangesIsToldOnce
+	if !reflect.DeepEqual(plan.AsSent(newSteps), plan.WithTakes(stored, order.ProcessNode)) {
 		if err := d.persistWidenedPlan(order, newSteps); err != nil {
 			return nil, dispatchStep{done: true, err: err}
 		}
@@ -818,6 +820,52 @@ func (d *Dispatcher) applySwapGates(order *orders.Order, resolvedSteps []resolve
 	return dispatchStep{}
 }
 
+// waitForSpot is the queue's word for an order whose what, at node, has no room.
+func (d *Dispatcher) waitForSpot(order *orders.Order, what, node string, cap CapacityBlock) dispatchStep {
+	// cap.Cause, not the coarse tag — see CauseDropoffCapacity's own note.
+	d.setQueueReason(order, protocol.QueueWaitingForSlot, cap.Cause, cap.Params)
+	d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order), "complex: order %d queued — %s, %s, is blocked: %s", order.ID, what, node, cap.Cause)
+	return dispatchStep{done: true, err: fmt.Errorf("dropoff capacity: %s", cap.Cause)}
+}
+
+// holdBlocked is the drop gate for the node step i's robot is to stand at with its
+// bin (plan.HoldsBin), asked before the robot goes: a bin that is there to stay is
+// in its way, the ones its own plan lifts first aside (plan.BinsAtStep). That is
+// one no order holds, or one an order that ends there is bringing. Whatever leaves
+// again is no bar: a bin another order holds or sets down on its way elsewhere,
+// and another robot that is to hold there. A tool change's robots all wait for one
+// release, and one that is not sent has not taken the old bin out for it.
+// PIN: TestHold_TheTripAsksAboutTheSpotBeforeItGoes
+// PIN: TestHold_TwoTripsThatHoldAtOneSpotBothGo
+func (d *Dispatcher) holdBlocked(order *orders.Order, steps []resolvedStep, i int, reads nodeReads) (bool, CapacityBlock) {
+	p := QueueParams{Destination: steps[i].Node}
+	coming, err := d.comingTo(order, steps[i].Node) // before what stands, as lineBare reads it
+	if err != nil {
+		return true, CapacityBlock{Cause: CauseCapacityCheckFailed, Params: p}
+	}
+	standing, _, err := plan.BinsAtStepOver(d.db, reads, order.ID, steps, i, steps[i].Node)
+	if err != nil {
+		return true, CapacityBlock{Cause: CauseCapacityCheckFailed, Params: p}
+	}
+	for _, b := range standing {
+		if binHolder(b) == 0 {
+			p.BlockingBins++
+		}
+	}
+	for _, in := range coming {
+		if in.DeliveryNode == in.Node {
+			p.InboundOrders++
+		}
+	}
+	switch {
+	case p.BlockingBins > 0:
+		return true, CapacityBlock{Cause: CauseDropoffOccupied, Params: p}
+	case p.InboundOrders > 0:
+		return true, CapacityBlock{Cause: CauseDropoffInflight, Params: p}
+	}
+	return false, CapacityBlock{}
+}
+
 // reserveComplexDestination runs the destination-side gates: the
 // dropoff-capacity gate for concrete storage slots and declared-exclusive
 // dropoffs, then the reservation-native slot reserve. done=true means the
@@ -886,10 +934,17 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 	}
 
 	// The declared-exclusive dropoffs, which the final-destination arm cannot
-	// see: a stage-and-accept plan puts a bin down at staging too. The slot
+	// see: a stage-and-accept plan puts a bin down at staging too, or holds one
+	// there on its robot. The slot
 	// reserve arbitrates between orders; this check is the one that reads the
 	// floor (a bin with no order behind it). Queue rather than fail.
 	for i, s := range resolvedSteps {
+		if plan.HoldsBin(resolvedSteps, i) {
+			if blocked, cap := d.holdBlocked(order, resolvedSteps, i, reads); blocked {
+				return d.waitForSpot(order, "the spot its robot holds at", s.Node, cap)
+			}
+			continue
+		}
 		if s.Action != protocol.ActionDropoff || s.Node == "" || !s.ExclusiveSlot {
 			continue
 		}
@@ -920,11 +975,7 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 					continue
 				}
 			}
-			// cap.Cause, not the coarse tag — see CauseDropoffCapacity's own note.
-			d.setQueueReason(order, protocol.QueueWaitingForSlot, cap.Cause, cap.Params)
-			d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
-				"complex: order %d queued — declared-exclusive dropoff %s blocked: %s", order.ID, s.Node, cap.Cause)
-			return dispatchStep{done: true, err: fmt.Errorf("dropoff capacity: %s", cap.Cause)}
+			return d.waitForSpot(order, "declared-exclusive dropoff", s.Node, cap)
 		}
 	}
 

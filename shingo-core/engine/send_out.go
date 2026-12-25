@@ -2,97 +2,188 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
 
 	"shingo/protocol"
 	"shingocore/dispatch"
+	"shingocore/service"
 	"shingocore/store/bins"
+	"shingocore/store/loaders"
 )
 
-// WindowTap is a LOAD's or a CLEAR's bin, as the door read it, and where the
-// station's setup sends it from there; SendTo "" asks for no order.
+// send_out.go: a person's taps on a bin at a loader's window, LOAD, CLEAR and
+// PUSH, each one transaction with the bin's trip out of the window
+// (dispatch.TapWindow), and the Clear of Core's own bins page, which makes none.
+
+// WindowTap is a tap's bin as its door read it.
 type WindowTap struct {
 	Station string
 	NodeID  int64
 	Bin     *bins.Bin
-	SendTo  string
+	// CoreSends leaves the bin's trip out to Core. A station older than the
+	// field files that move itself: for its LOAD and CLEAR Core ends no trip
+	// and writes none.
+	CoreSends bool
 }
 
 // LoadAtWindow is the bin.load ask's write: the LOAD (BinManifestService
 // .LoadAtLine), or the one that replaces a tote (ReplaceAndBookDeparture), and
-// with it, in its transaction, the window's hold and the move that takes the
-// bin to tap.SendTo. It returns the LOAD's epoch and count and that move's
-// uuid (dispatch.SendOutWith).
+// with it, in its transaction, the bin's trip out and the window's hold. It
+// returns the LOAD's epoch and count and the trip.
 //
 // A window whose loader holds what it loads locks the bin until the operator's
 // push or the dwell, so no finder and no robot takes it while the load is being
-// finished. A failed read of the window holds nothing and makes no order: the
-// load is the fact, and the station files the move as it would without an answer.
-func (e *Engine) LoadAtWindow(tap WindowTap, manifestJSON, payloadCode string, declared *int64, replace bool) (epoch int64, uop int, sent string, err error) {
+// finished. A window that cannot be read refuses the LOAD.
+func (e *Engine) LoadAtWindow(tap WindowTap, manifestJSON, payloadCode string, declared *int64, replace bool) (epoch int64, uop int, trip dispatch.Trip, err error) {
 	window, err := e.db.LoaderWindowRules(tap.NodeID)
 	if err != nil {
-		e.logFn("engine: load of bin %d: %v: it is not held and Core orders no move for it", tap.Bin.ID, err)
-		tap.SendTo = ""
+		return 0, 0, dispatch.Trip{}, err
 	}
-	sent, err = e.tapAndSend(tap, window.TakesBare,
-		func() (*bins.Bin, error) { return e.loadedBin(tap.Bin, payloadCode, declared, replace, window.Holds) },
-		func(then func(*sql.Tx) error) (err error) {
-			hold := func(tx *sql.Tx) error {
-				if window.Holds {
-					if err := bins.LockForHold(tx, tap.Bin.ID); err != nil {
-						return err
-					}
-				}
-				if then == nil {
-					return nil
-				}
-				return then(tx)
+	holds := window != nil && window.Holds
+	act := func(first func(*sql.Tx) (int64, error)) (err error) {
+		beside := service.Beside{First: first, Then: func(tx *sql.Tx) error {
+			if !holds {
+				return nil
 			}
-			if replace {
-				epoch, uop, err = e.ReplaceAndBookDeparture(tap.Bin.ID, tap.NodeID, manifestJSON, payloadCode, declared, hold)
-			} else {
-				epoch, uop, err = e.binManifest.LoadAtLine(tap.Bin.ID, manifestJSON, payloadCode, declared, hold)
-			}
-			return err
-		})
-	return epoch, uop, sent, err
+			return bins.LockForHold(tx, tap.Bin.ID)
+		}}
+		if replace {
+			epoch, uop, err = e.ReplaceAndBookDeparture(tap.Bin.ID, tap.NodeID, manifestJSON, payloadCode, declared, beside)
+		} else {
+			epoch, uop, err = e.binManifest.LoadAtLine(tap.Bin.ID, manifestJSON, payloadCode, declared, beside)
+		}
+		return err
+	}
+	if !tap.CoreSends {
+		return epoch, uop, trip, act(nil)
+	}
+	left, err := e.loadedBin(tap.Bin, payloadCode, declared, replace, holds)
+	if err != nil {
+		return 0, 0, dispatch.Trip{}, err
+	}
+	trip, err = e.tapWindow(dispatch.TapLoad, tap, window, left, act)
+	return epoch, uop, trip, err
 }
 
 // ClearAtWindow is the bin.clear ask's write (ClearForReuseStampAndBookDeparture)
-// and, in its transaction, the move that takes the emptied bin to tap.SendTo.
-// It returns the CLEAR's epoch and that move's uuid (dispatch.SendOutWith).
-func (e *Engine) ClearAtWindow(tap WindowTap, binTypeID *int64, stamp bins.BareStamp, layers *int) (epoch int64, sent string, err error) {
-	sent, err = e.tapAndSend(tap, true,
-		func() (*bins.Bin, error) { return e.clearedBin(tap.Bin, binTypeID, stamp, layers) },
-		func(then func(*sql.Tx) error) (err error) {
-			epoch, err = e.ClearForReuseStampAndBookDeparture(tap.Bin.ID, tap.NodeID, binTypeID, stamp, layers, then)
-			return err
-		})
-	return epoch, sent, err
+// and, in its transaction, the emptied bin's trip out. A bin a robot is coming
+// for is refused (dispatch.RefuseRobotComingTx). It returns the CLEAR's epoch
+// and the trip.
+func (e *Engine) ClearAtWindow(tap WindowTap, binTypeID *int64, stamp bins.BareStamp, layers *int) (epoch int64, trip dispatch.Trip, err error) {
+	act := func(first func(*sql.Tx) (int64, error)) (err error) {
+		epoch, err = e.ClearForReuseStampAndBookDeparture(tap.Bin.ID, tap.NodeID, binTypeID, stamp, layers, service.Beside{First: first})
+		return err
+	}
+	if !tap.CoreSends {
+		err = act(func(tx *sql.Tx) (int64, error) { return 0, dispatch.RefuseRobotComingTx(tx, tap.Bin) })
+		return epoch, trip, err
+	}
+	window, err := e.db.LoaderWindowRules(tap.NodeID)
+	if err != nil {
+		return 0, dispatch.Trip{}, err
+	}
+	left, err := e.clearedBin(tap.Bin, binTypeID, stamp, layers)
+	if err != nil {
+		return 0, dispatch.Trip{}, err
+	}
+	trip, err = e.tapWindow(dispatch.TapClear, tap, window, left, act)
+	return epoch, trip, err
 }
 
-// tapAndSend runs act, with the move to tap.SendTo in its transaction when the
-// tap asks for one, and wakes the scanner that dispatches it. as is the bin as
-// act will leave it; one that cannot be told leaves the move to the station.
-func (e *Engine) tapAndSend(tap WindowTap, names bool, as func() (*bins.Bin, error), act func(then func(*sql.Tx) error) error) (string, error) {
-	if tap.SendTo == "" {
-		return "", act(nil)
-	}
-	left, err := as()
+// PushAtWindow is the bin.push ask's write: the window's hold comes off the bin
+// and its trip out goes, made now if it had none. Nothing on the bin changes,
+// and a trip that waits keeps its place. A person's lock stays, and the trip
+// waits for it.
+func (e *Engine) PushAtWindow(tap WindowTap) (dispatch.Trip, error) {
+	window, err := e.db.LoaderWindowRules(tap.NodeID)
 	if err != nil {
-		e.logFn("engine: no move ordered for bin %d at %s: %v", tap.Bin.ID, tap.Bin.NodeName, err)
-		return "", act(nil)
+		return dispatch.Trip{}, err
 	}
-	sent, err := e.dispatcher.SendOutWith(dispatch.SendOut{Station: tap.Station, Window: tap.Bin.NodeName,
-		To: tap.SendTo, Bin: left, Names: names}, act)
-	if sent != "" && e.fulfillment != nil {
+	left := *tap.Bin
+	if left.OnHold() {
+		left.Locked, left.LockedBy = false, ""
+	}
+	var released *bins.HoldRelease
+	trip, err := e.tapWindow(dispatch.TapPush, tap, window, &left, func(first func(*sql.Tx) (int64, error)) error {
+		tx, err := e.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+		if _, err := first(tx); err != nil {
+			return err
+		}
+		if released, err = bins.UnlockHold(tx, tap.Bin.ID); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	if err == nil && released != nil {
+		e.Events.Emit(HoldUnlockedEvent(*released, tap.Station))
+	}
+	return trip, err
+}
+
+// tapWindow runs act with the trip that cart, the bin as act will leave it, owes
+// out of window (protocol.LoaderWindow.TripOut) in its transaction, and wakes
+// the scanner that dispatches it. window is nil where no live loader has the
+// node: the tap stands and the bin has no trip.
+func (e *Engine) tapWindow(kind dispatch.Tap, tap WindowTap, window *loaders.WindowRules, cart *bins.Bin,
+	act func(first func(*sql.Tx) (int64, error)) error) (dispatch.Trip, error) {
+	t := dispatch.WindowTap{Tap: kind, Station: tap.Station, NodeID: tap.NodeID, Cart: cart, None: protocol.NoTripNoLoader}
+	if window != nil {
+		t.To, t.None = window.Trip.TripOut(protocol.WindowCart{Loaded: cart.PayloadCode != "", Bare: cart.BinTypeBare})
+	}
+	trip, err := e.dispatcher.TapWindow(t, act)
+	if trip.Order != "" && e.fulfillment != nil {
 		e.fulfillment.Trigger()
 	}
-	return sent, err
+	return trip, err
+}
+
+// ClearOnPage is the bins page's Clear: a person says what a bin holds. It books
+// no departure and sends no robot. At a loader's window it ends the trip that
+// waited to take what the bin held, and makes none: PUSH at the station does. A
+// trip a robot already has goes on, and one made while this Clear looked refuses
+// it (dispatch.ErrCartChanged).
+// PIN: TestWindowTrip_CoresClearEndsItAndMakesNone
+func (e *Engine) ClearOnPage(b *bins.Bin) error {
+	var (
+		window *loaders.WindowRules
+		ended  func()
+		beside service.Beside
+		err    error
+	)
+	if b.NodeID != nil {
+		if window, err = e.db.LoaderWindowRules(*b.NodeID); err != nil {
+			return err
+		}
+	}
+	if window != nil {
+		beside.First = func(tx *sql.Tx) (int64, error) {
+			_, after, err := e.dispatcher.EndWaitingTripsTx(tx, *b.NodeID, b.ID, fmt.Sprintf("bin %s was cleared on Core's bins page", b.Label))
+			var taken *dispatch.TripTakenError
+			if errors.As(err, &taken) {
+				return 0, nil
+			}
+			ended = after
+			return 0, err
+		}
+	}
+	if _, err := e.binManifest.ClearForReuseResolved(b.ID, func(*sql.Tx) (*int64, error) { return nil, nil },
+		protocol.DeclaredByPerson, nil, beside); err != nil {
+		return err
+	}
+	if ended != nil {
+		ended()
+	}
+	return nil
 }
 
 // loadedBin is b as a LOAD of payloadCode leaves it: what a move's drop is
 // chosen by, read before the LOAD's transaction. A bare cart takes its
-// carrier's type (StampCarrierForLoad).
+// carrier's type (bins.StampCarrierForLoadTx).
 // PIN: TestWindowTap_TheMoveIsPlannedOnTheBinAsWritten
 func (e *Engine) loadedBin(b *bins.Bin, payloadCode string, declared *int64, replace, holds bool) (*bins.Bin, error) {
 	uop, _, err := e.binManifest.LineLoad(b.ID, payloadCode, declared)
@@ -111,7 +202,9 @@ func (e *Engine) loadedBin(b *bins.Bin, payloadCode string, declared *int64, rep
 		left.TotesOnCart = nil
 	}
 	left.PayloadCode, left.UOPRemaining, left.UOPCapacity, left.ManifestConfirmed = payloadCode, uop, part.UOPCapacity, true
-	left.Locked = b.Locked || holds
+	if holds && !b.Locked {
+		left.Locked, left.LockedBy = true, "hold"
+	}
 	return &left, nil
 }
 

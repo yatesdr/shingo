@@ -194,6 +194,7 @@ type heldCase struct {
 	name    string
 	hold    func(t *testing.T, db *store.DB, binID int64) int64 // returns the holder, 0 for none
 	refused bool
+	waiting bool // its holder has no robot yet
 }
 
 // heldCases: refused under a live order's hard claim or soft hold; loaded when
@@ -206,7 +207,7 @@ var heldCases = []heldCase{
 		o := testdb.CreateOrder(t, db, testdb.AskingFor(protocol.StatusPending, "sg-held-asking"))
 		testdb.ClaimBinForTest(t, db, binID, o.ID)
 		return o.ID
-	}, true},
+	}, true, false},
 	// The rest of the order's life before delivery holds the carrier the same
 	// way: in transit, held at a wait (staged), acknowledged by the fleet, and
 	// faulted short of its drop. Delivery gives the hold up (ApplyArrival).
@@ -221,14 +222,14 @@ var heldCases = []heldCase{
 		o := testdb.CreateOrder(t, db)
 		testdb.ReserveBin(t, db, o.ID, binID)
 		return o.ID
-	}, true},
+	}, true, true},
 	{"claimed by a terminal order", func(t *testing.T, db *store.DB, binID int64) int64 {
 		o := testdb.CreateOrder(t, db)
 		testdb.ClaimBinForTest(t, db, binID, o.ID)
 		testdb.SeedOrderStatus(t, db, o.ID, string(protocol.StatusConfirmed), "")
 		return o.ID
-	}, false},
-	{"held by nobody", func(*testing.T, *store.DB, int64) int64 { return 0 }, false},
+	}, false, false},
+	{"held by nobody", func(*testing.T, *store.DB, int64) int64 { return 0 }, false, false},
 }
 
 // claimedAt is a heldCase for a carrier claimed by an order at a status short
@@ -238,13 +239,18 @@ func claimedAt(status protocol.Status) heldCase {
 		o := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = status })
 		testdb.ClaimBinForTest(t, db, binID, o.ID)
 		return o.ID
-	}, true}
+	}, true, false}
 }
 
-// heldRefusalSentence is the held-carrier refusal's sentence, written out here
-// rather than read from the service so a change to it fails these pins.
-func heldRefusalSentence(order int64) string {
-	return fmt.Sprintf("Order %d holds this bin (robot on its way) — cancel it first, or load after it leaves.", order)
+// heldRefusalSentence is the held-carrier refusal's sentence for an order that
+// has a robot, or for one still waiting for its own, written out here rather
+// than read from the service so a change to it fails these pins.
+func heldRefusalSentence(order int64, waiting bool) string {
+	robot := "robot on its way"
+	if waiting {
+		robot = "no robot sent yet"
+	}
+	return fmt.Sprintf("Order %d holds this bin (%s) — cancel it first, or load after it leaves.", order, robot)
 }
 
 // assertHeldAnswer checks one LOAD door's answer against a heldCase: refused
@@ -270,7 +276,7 @@ func assertHeldAnswer(t *testing.T, db *store.DB, tc heldCase, rec *httptest.Res
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("decode the refusal: %v; body=%s", err, rec.Body.String())
 	}
-	if want := heldRefusalSentence(holder); env["error"] != want {
+	if want := heldRefusalSentence(holder, tc.waiting); env["error"] != want {
 		t.Errorf("refusal:\n got %q\nwant %q", env["error"], want)
 	}
 	if got.PayloadCode != bin.PayloadCode || got.UOPRemaining != bin.UOPRemaining {
@@ -356,9 +362,9 @@ func TestBinDetail_LoadRefusalAgreesWithTheLoadDoors(t *testing.T) {
 			}
 			testutil.MustNoErr(t, json.Unmarshal(got.Body.Bytes(), &detail), "decode detail")
 			switch {
-			case tc.refused && (detail.LoadRefusal == nil || *detail.LoadRefusal != heldRefusalSentence(holder)):
+			case tc.refused && (detail.LoadRefusal == nil || *detail.LoadRefusal != heldRefusalSentence(holder, tc.waiting)):
 				t.Errorf("the page offers a load the door refuses: load_refusal %v, want %q",
-					detail.LoadRefusal, heldRefusalSentence(holder))
+					detail.LoadRefusal, heldRefusalSentence(holder, tc.waiting))
 			case !tc.refused && detail.LoadRefusal != nil:
 				t.Errorf("the page withholds a load the door accepts: load_refusal %q", *detail.LoadRefusal)
 			}
@@ -603,7 +609,7 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				return loadBody(f, map[string]any{"uop_count": 30}), []int64{b.ID}
 			},
 			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusConflict, heldRefusalSentence(f.holder))
+				return refusalAt(t, f, storage(f), http.StatusConflict, heldRefusalSentence(f.holder, false))
 			}},
 		{name: "a carrier the part may not ride is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
@@ -619,13 +625,9 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				bare(t, f, b)
 				return loadBody(f, map[string]any{"uop_count": 12}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, foreign),
-			// The carrier is stamped before the judgement and put back after
-			// it, two statements outside the load's transaction: the type ends
-			// where it began, and the row's updated_at has moved.
-			wrote: func(f *doorFix) (map[int64][]string, map[string]int) {
-				return map[int64][]string{binIDOf(f, "LD-A-BARE-FOREIGN"): {"updated_at"}}, map[string]int{}
-			}},
+			// The carrier is stamped in the load's transaction, before the
+			// judgement, and goes with it.
+			answer: refusedAt(storage, http.StatusConflict, foreign)},
 		{name: "no count at a partial home of the part is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				ppHome(t, f.db, f.sd.StorageNode, "LD-PPH")
@@ -812,7 +814,7 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
 			},
 			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusConflict, heldRefusalSentence(f.holder))
+				return refusalAt(t, f, storage(f), http.StatusConflict, heldRefusalSentence(f.holder, false))
 			}},
 		// The replace's sentence is the LOAD's: the carrier at the window is a
 		// partial of the part, and a count of 0 says it holds none, which is

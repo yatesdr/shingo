@@ -524,6 +524,93 @@ func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 	}
 }
 
+// TestRetry_NamesEveryReasonItPlansNothing: a position whose orders failed, and
+// where START would order nothing now, one row per reason. Retry orders nothing
+// and its refusal names that reason; the Skip it points to finishes the position.
+func TestRetry_NamesEveryReasonItPlansNothing(t *testing.T) {
+	t.Parallel()
+	// failed is a changeover whose orders at CO-NODE failed, the row in error.
+	failed := func(t *testing.T) (eng *Engine, co *processes.Changeover, nodeID int64) {
+		db := testEngineDB(t)
+		processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
+		eng = testEngine(t, db)
+		eng.wireEventHandlers()
+		co, _ = startChangeover(t, eng, db, processID, toStyleID)
+		return eng, co, nodeID
+	}
+	for _, c := range []struct {
+		name, reason string
+		stands       func(t *testing.T) (eng *Engine, co *processes.Changeover, nodeID int64)
+		since        func(t *testing.T, eng *Engine, co *processes.Changeover, nodeID int64)
+	}{
+		{"the new part is there", "it already holds the new style's part", failed,
+			func(t *testing.T, eng *Engine, _ *processes.Changeover, nodeID int64) {
+				holdPartAt(t, eng, nodeID, "CO-NODE", "PART-NEW")
+			}},
+		{"an empty the new part may ride is there", "an empty bin the new style can use",
+			func(t *testing.T) (*Engine, *processes.Changeover, int64) {
+				h := newRelHarness(t)
+				h.sequentialAB(protocol.ClaimRoleProduce, true)
+				h.emptyOnBack()
+				h.countAt(h.partnerID, 5)
+				h.coreStagesAt("removal", 0)
+				coreFor(t, h.eng).orders = pickNothing
+				co := h.startPairOver()
+				h.coreEnds("removal")
+				return h.eng, co, h.partnerID
+			},
+			func(t *testing.T, eng *Engine, _ *processes.Changeover, nodeID int64) {
+				_, err := eng.db.DB.Exec(`UPDATE process_node_runtime_states SET remaining_uop_cached=0 WHERE process_node_id=?`, nodeID)
+				testutil.MustNoErr(t, err, "its parts are gone")
+			}},
+		{"both styles want the same there", "neither style changes it", failed,
+			func(t *testing.T, eng *Engine, co *processes.Changeover, _ int64) {
+				_, err := eng.db.DB.Exec(`UPDATE style_node_claims SET payload_code='PART-OLD' WHERE style_id=?`, co.ToStyleID)
+				testutil.MustNoErr(t, err, "the entering style's part, edited")
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng, co, nodeID := c.stands(t)
+			db := eng.db
+			task, err := db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
+			testutil.MustNoErr(t, err, "the position's task")
+			legs := 0
+			for _, id := range []*int64{task.NextMaterialOrderID, task.OldMaterialReleaseOrderID} {
+				if id == nil {
+					continue
+				}
+				o, err := db.GetOrder(*id)
+				testutil.MustNoErr(t, err, "its leg")
+				testutil.MustNoErr(t, db.UpdateOrderStatus(o.ID, string(orders.StatusFailed)), "fail it")
+				emitOrderFailed(eng, o.ID, o.UUID, o.OrderType, "no robot could take it")
+				legs++
+			}
+			if task, err = db.GetChangeoverNodeTaskByNode(co.ID, nodeID); err != nil || legs == 0 || task.State != domain.NodeTaskError {
+				t.Fatalf("fixture: %d legs failed and the position reads %s (%v), want it in error", legs, taskReads(task), err)
+			}
+			c.since(t, eng, co, nodeID)
+
+			var made int
+			count := `SELECT COUNT(*) FROM orders`
+			testutil.MustNoErr(t, db.DB.QueryRow(count).Scan(&made), "the orders before")
+			err = eng.ReplanChangeoverNode(co.ProcessID, nodeID)
+			if err == nil || !strings.Contains(err.Error(), c.reason) || !strings.HasSuffix(err.Error(), "Skip it") {
+				t.Errorf("Retry = %v; want it to say %q and to Skip it", err, c.reason)
+			}
+			var after int
+			testutil.MustNoErr(t, db.DB.QueryRow(count).Scan(&after), "the orders after")
+			if after != made {
+				t.Errorf("Retry made %d orders, want none", after-made)
+			}
+			testutil.MustNoErr(t, eng.SwitchNodeToTarget(co.ProcessID, nodeID), "Skip")
+			if task, err = db.GetChangeoverNodeTaskByNode(co.ID, nodeID); err != nil || !isNodeTaskTerminal(task) {
+				t.Errorf("after Skip the position reads %s (%v), want it finished", taskReads(task), err)
+			}
+		})
+	}
+}
+
 // TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder — rule 13:
 // START cannot plan a drop whose row lost its outbound destination after it
 // was saved, so it places no order and opens no changeover, and its refusal

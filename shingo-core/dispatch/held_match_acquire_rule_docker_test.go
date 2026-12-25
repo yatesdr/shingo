@@ -34,9 +34,9 @@ func TestReserveReconcile_AHeldBinIsKeptByTheRuleThatAcquiredIt(t *testing.T) {
 	lineBin := testdb.CreateBinAtNode(t, db, "", lineNode.ID, "HM-LINE")
 
 	steps := []resolvedStep{
-		{Action: protocol.ActionPickup, Node: lineNode.Name}, // removal: any resident bin, this empty too
+		{Action: protocol.ActionPickup, Takes: protocol.TakesOld, Node: lineNode.Name}, // removal: any resident bin, this empty too
 		{Action: protocol.ActionDropoff, Node: spot.Name + "-OUT"},
-		{Action: protocol.ActionPickup, Node: spot.Name, PayloadCode: bp.Code}, // payload pickup: stock of the part
+		{Action: protocol.ActionPickup, Takes: protocol.TakesNew, Node: spot.Name, PayloadCode: bp.Code}, // payload pickup: stock of the part
 		{Action: protocol.ActionDropoff, Node: lineNode.Name},
 	}
 	order := mkComplexOrder(t, db, "held-match-1", spot.Name, lineNode.Name, lineNode.Name, bp.Code, steps)

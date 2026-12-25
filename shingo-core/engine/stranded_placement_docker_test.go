@@ -10,6 +10,7 @@ import (
 
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingocore/config"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -17,6 +18,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/scene"
 )
 
 // stranded_placement_docker_test.go pins the carried-bin placement: the
@@ -350,11 +352,12 @@ func TestCarriedBin_ObservationBeatsADisagreeingIntent(t *testing.T) {
 	}
 }
 
-// BIN 37. The deck emptied at CP37, a charge point. It declines, the note says
-// what CP37 is and where the order had been going — and carries NO distance.
-// The drop was 2.094 m from an unrelated station and 24.9 m from the intended
-// one; a nearest-station figure would have named the wrong place confidently.
-func TestCarriedBin_ChargePointDeclinesWithItsClassAndNoGeometry(t *testing.T) {
+// BIN 37. The deck emptied at CP37, a charge point. It declines, and the note
+// says what CP37 is, where the order had been going and how far off that is,
+// and nothing of the station that stands nearest. The drop was 2.094 m from an
+// unrelated station and 24.9 m from the intended one; a nearest-station figure
+// would have named the wrong place confidently.
+func TestCarriedBin_ChargePointDeclinesWithItsClassAndNoNearestStation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	eng := newUnstartedEngine(t, db, simulator.New())
@@ -391,11 +394,9 @@ func TestCarriedBin_ChargePointDeclinesWithItsClassAndNoGeometry(t *testing.T) {
 	if n := strings.Count(note, "is a charge point"); n != 1 {
 		t.Errorf("note says the point is a charge point %d times, want 1: %q", n, note)
 	}
-	for _, banned := range []string{" m from", "metres", "meters", "nearest"} {
-		if strings.Contains(strings.ToLower(note), banned) {
-			t.Errorf("note %q carries %q — no nearest-station math, anywhere: the drop was "+
-				"2.094 m from SMN_007, which had nothing to do with it", note, banned)
-		}
+	if n := strings.Count(note, " m from"); n != 1 || strings.Contains(note, near.Name) {
+		t.Errorf("note %q gives %d distances, want the one to SMN_033: the drop was 2.094 m from %s, "+
+			"which had nothing to do with it", note, n, near.Name)
 	}
 }
 
@@ -745,4 +746,91 @@ func mustBinType(t *testing.T, db *store.DB, code string) int64 {
 	bt := &bins.BinType{Code: "PL-" + code, Description: "tote"}
 	testutil.MustNoErr(t, db.CreateBinType(bt), "create bin type")
 	return bt.ID
+}
+
+// TestCarriedBin_TheNoteLeadsWithHowFarFromWhereItWasGoing: the note of a bin
+// set down where no spot's name can be read opens with the distance to the spot
+// its order was taking it to, the robot and the plant's clock. It gives no
+// distance when the scene does not hold that one spot, or the robot never had a
+// place, and never names the spot that happens to be nearest.
+func TestCarriedBin_TheNoteLeadsWithHowFarFromWhereItWasGoing(t *testing.T) {
+	t.Parallel()
+	const goingX, goingY = -7.50, -17.79
+	cases := []struct {
+		name  string
+		areas []string // the areas whose scene holds the spot it was going to
+		place [2]float64
+		lead  func(going string) string
+	}{
+		{"beside the spot", []string{"Area-01"}, [2]float64{goingX + 0.48, goingY - 0.64},
+			func(going string) string { return "set down 0.8 m from " + going + ", where it was going" }},
+		{"the scene does not hold the spot", nil, [2]float64{goingX, goingY},
+			func(going string) string { return "set down, bound for " + going }},
+		{"two areas hold a spot of that name", []string{"Area-01", "Area-02"}, [2]float64{goingX, goingY},
+			func(going string) string { return "set down, bound for " + going }},
+		{"the robot never had a place", []string{"Area-01"}, [2]float64{},
+			func(going string) string { return "set down, bound for " + going }},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			eng := newUnstartedEngineWith(t, db, simulator.New(), func(cfg *config.Config) { cfg.Timezone = "America/Chicago" })
+			robot := fmt.Sprintf("AMR-LEAD%d", i)
+			going := "PRESS-" + robot // where seedCarried's order was taking it
+			bin := seedCarried(t, db, robot, "")
+			for _, area := range c.areas {
+				testutil.MustNoErr(t, db.UpsertScenePoint(&scene.Point{AreaName: area, InstanceName: going,
+					ClassName: "GeneralLocation", PosX: goingX, PosY: goingY, PropertiesJSON: "[]"}), "the spot")
+			}
+			testutil.MustNoErr(t, db.UpsertScenePoint(&scene.Point{AreaName: "Area-01", InstanceName: "NEAREST",
+				ClassName: "GeneralLocation", PosX: c.place[0], PosY: c.place[1], PropertiesJSON: "[]"}), "a nearer spot")
+
+			at := time.Date(2026, 12, 23, 7, 12, 0, 0, time.UTC)
+			eng.placeInferred(bin.ID, robot, observeDrop(robot, atPoint(robot, "", c.place[0], c.place[1]), at), true)
+
+			note := binNote(t, db, bin.ID)
+			if want := c.lead(going) + "; " + robot + ", Dec 23 at 01:12 CST; "; !strings.HasPrefix(note, want) {
+				t.Errorf("note %q, want it to open with %q", note, want)
+			}
+			if strings.Contains(note, "NEAREST") {
+				t.Errorf("note %q names the nearest spot, which is no evidence", note)
+			}
+		})
+	}
+}
+
+// TestStrandedBin_IsNeverBookedAtTheRobotsLastStation: a robot that sets a bin
+// down away from any spot names no point, and still gives the last one it
+// passed: with none on its way, the spot it lifted the bin from. A robot on a
+// spot always names it, so the bin is lost, with the note, whether Core saw it
+// come down or finds the deck empty after its order.
+func TestStrandedBin_IsNeverBookedAtTheRobotsLastStation(t *testing.T) {
+	t.Parallel()
+	for _, watched := range []bool{true, false} {
+		t.Run(fmt.Sprintf("watched=%v", watched), func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			eng := newUnstartedEngine(t, db, simulator.New())
+			testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: "MKT-LIFTED", Enabled: true}), "the spot it was lifted from")
+			bin, ord := seedStranded(t, db, "AMR-BESIDE")
+			down := atPoint("AMR-BESIDE", "", 12.5, 3.25)
+			down.LastStation = "MKT-LIFTED"
+			if watched {
+				cacheRobot(eng, loadedDeck("AMR-BESIDE"))
+				eng.inferStrandedTransitBin(ord.ID)
+				cacheRobot(eng, down)
+				eng.sweepCarriedBins()
+			} else {
+				cacheRobot(eng, down)
+				eng.inferStrandedTransitBin(ord.ID)
+			}
+			if got := binNodeName(t, db, bin.ID); got != "_TRANSIT" {
+				t.Errorf("the bin is booked at %q, a spot its robot had left", got)
+			}
+			if note := binNote(t, db, bin.ID); !strings.Contains(note, "reported no station") || !strings.Contains(note, "x=12.50 y=3.25") {
+				t.Errorf("the note reads %q, want that it named no station, and where it stood", note)
+			}
+		})
+	}
 }

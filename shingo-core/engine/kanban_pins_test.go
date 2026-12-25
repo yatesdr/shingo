@@ -12,10 +12,10 @@ import (
 // kanban_pins_test.go — characterization pins with no database.
 
 // TestKanbanPin_LandedReceiptConfirmsFivePrefixesOnly: Core confirms a landed order
-// of its own two window pulls, of the surplus arm, of a kept spot and of a LOAD's or
-// a CLEAR's move out, by prefix, and no other order it asked for: every other ask waits for its receipt or the
-// auto-confirm sweep. Each prefix is its own: an order read as another arm's is
-// counted as that arm's.
+// of its own two window pulls, of the surplus arm, of a kept spot and of a tap's trip
+// out of a loader's window, by prefix, and no other order it asked for: every other
+// ask waits for its receipt or the auto-confirm sweep. Each prefix is its own: an
+// order read as another arm's is counted as that arm's.
 func TestKanbanPin_LandedReceiptConfirmsFivePrefixesOnly(t *testing.T) {
 	t.Parallel()
 	for uuid, want := range map[string]string{

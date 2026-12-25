@@ -38,15 +38,16 @@ type binRow struct {
 	TransitPayload string
 	TransitSource  string
 	TransitDest    string
-	// Stranded is a _TRANSIT bin nobody is holding — the anomaly. It used to
+	// Stranded is a _TRANSIT bin nobody is holding — the anomaly — or one a
+	// person's set-down left lost, whose order may still be live. It used to
 	// lose its cargo and route decoration at exactly this point, because the
 	// decoration was gated on the claim the terminalisation had just cleared:
 	// the bin an operator most needs to identify was the one the page said
 	// least about.
 	Stranded bool
 	// TransitOrderID and TransitOrderStatus name the order the route above
-	// came from. On a stranded row that order is over — cancelled or failed —
-	// and without them the row read "ALN_006 → SMN_0013 … (in transit)",
+	// came from. On a stranded row that order carries it no longer, and
+	// without them the row read "ALN_006 → SMN_0013 … (in transit)",
 	// indistinguishable from a bin a robot is carrying right now.
 	TransitOrderID     int64
 	TransitOrderStatus string
@@ -134,7 +135,7 @@ func (h *Handlers) handleBins(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case b.NodeName == domain.TransitNodeName:
 			row.InTransit = true
-			row.Stranded = b.ClaimedBy == nil
+			row.Stranded = b.ClaimedBy == nil || b.LostByHand
 		case strings.HasPrefix(b.NodeName, carrierNodePrefix):
 			row.InTransit = true
 			row.CarriedBy = strings.TrimPrefix(b.NodeName, carrierNodePrefix)

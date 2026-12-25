@@ -137,9 +137,21 @@ console.log('stranded: the last order, and the note');
         recent_orders: [{ id: 12, status: 'cancelled', source_node: 'ALN_006', delivery_node: 'SMN_0013', payload_code: 'PART-2' }],
     }, true);
     eq('location', v.location.html,
-        '<span title="The order this route came from is over; the bin is not moving">last order #12 (cancelled): ALN_006 &rarr; SMN_0013</span>' +
+        '<span title="The last order that carried it; the bin is not moving">last order #12 (cancelled): ALN_006 &rarr; SMN_0013</span>' +
         '<div class="text-muted-xs">stranded &mdash; near &lt;dock&gt; 3</div>');
     eq('payload says last order', v.payload.html, '<code>PART-2</code> <span class="text-muted" style="font-size:0.85em">(last order)</span>');
+}
+
+console.log('left lost by a person, its order still live: the note, not a trip');
+{
+    const v = m.binRowView({
+        bin: bin({ node_name: '_TRANSIT', payload_code: '', claimed_by: 31, lost_by_hand: true, anomaly_note: 'set down by hand' }),
+        current_order: { id: 31, status: 'staged', source_node: 'SMN_001', delivery_node: 'P400', payload_code: 'PART-9' },
+        recent_orders: [],
+    }, true);
+    eq('location', v.location.html,
+        '<span title="The last order that carried it; the bin is not moving">last order #31 (staged): SMN_001 &rarr; P400</span>' +
+        '<div class="text-muted-xs">stranded &mdash; set down by hand</div>');
 }
 
 console.log('stranded with no order at all');

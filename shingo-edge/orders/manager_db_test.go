@@ -116,6 +116,7 @@ func seedClaim(t *testing.T, db *store.DB, styleID int64, coreNode, payloadCode 
 		OutboundStaging:     "STG-OUT",
 		OutboundDestination: "STG-DEST",
 		PayloadCode:         payloadCode,
+		InboundSource:       "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "UpsertStyleNodeClaim")
 	return id

@@ -296,6 +296,14 @@ function releaseButtonHTML(button) {
         labels[button] + '</button>';
 }
 
+const PULL_PARTS_LABEL = 'PULL PARTS LINESIDE, RELEASE';
+
+// chipRatio is the ratio a part's chip reads at. The one chip of a prompt is
+// the bin's own part, which may not be the claim's; of several, each part's.
+function chipRatio(state, code) {
+    return ratioFor(null, state.entry, state.payloads.length === 1 ? '' : code);
+}
+
 // releasePromptStep1HTML is the release's first screen, drawn from its offer
 // (state.offer, release.Offer) and nothing else of the release: the header's
 // words, PULL PARTS and its chips when the offer pulls, the count's keypad
@@ -325,11 +333,11 @@ function releasePromptStep1HTML(state) {
             const picked = qty > 0;
             html += '<button type="button" class="os-action-btn os-release-part-btn' +
                 (picked ? ' picked' : '') + '" data-action="release-pick:' + esc(code) + '">' +
-                esc(code) + ' (' + esc(countSaid(qty, ratioFor(null, state.entry, code), String(qty))) + ')</button>';
+                esc(code) + ' (' + esc(countSaid(qty, chipRatio(state, code), String(qty))) + ')</button>';
         });
         html += '</div>';
-        html += '<button type="button" class="os-action-btn request"' +
-            ' data-sends="1" data-action="release-submit-parts">PULL PARTS LINESIDE, RELEASE</button>';
+        html += '<button type="button" class="os-action-btn request"' + (offer.pull_asks ? '' : ' data-sends="1"') +
+            ' data-action="release-submit-parts">' + PULL_PARTS_LABEL + '</button>';
         html += '</div>';
     }
 
@@ -351,44 +359,83 @@ function releasePromptStep1HTML(state) {
     return html;
 }
 
-// renderReleasePromptUnderpackConfirm shows the destructive-action
-// confirmation for the BIN EMPTY (UNDER COUNT) flow, a button the offer
-// carries only with a count above 0 (release.OfferFor). Display the missing
-// amount so the operator knows the magnitude of what they're declaring
-// missing.
-function renderReleasePromptUnderpackConfirm() {
+// renderReleaseConfirm is the screen a button opens when it asks first: what
+// is confirmed (title, lead), the count the station has of the bin, what the
+// answer records (effect, markup), and its yes (button, action). BACK returns
+// to the first screen and sends nothing; a refusal draws this one again.
+function renderReleaseConfirm(confirm) {
     const state = releasePromptState;
     if (!state) return;
-    state.screen = renderReleasePromptUnderpackConfirm;
-    const rt = state.entry && state.entry.runtime;
-    const remainingUOP = rt && rt.remaining_uop_cached != null ? rt.remaining_uop_cached : 0;
+    state.screen = function() { renderReleaseConfirm(confirm); };
+    const count = binCount(state);
 
     let html = '';
     html += '<div class="modal-header">';
-    html += '<div class="modal-node-name">Declare bin empty?</div>';
-    html += '<div class="modal-payload">Confirm: bin is physically empty, system shows UoP remaining.</div>';
+    html += '<div class="modal-node-name">' + esc(confirm.title) + '</div>';
+    html += '<div class="modal-payload">' + esc(confirm.lead) + '</div>';
     html += '</div>';
 
     html += '<div class="os-release-prompt">';
     html += '<div class="os-release-primary-label">';
-    const ratio = ratioFor(null, state.entry, '');
-    const shows = countReading(remainingUOP, ratio);
     // Above a ratio of 1, the UoP and the parts it records (count-words.js).
-    html += 'System shows <strong>' + esc(countBracketed(remainingUOP, ratio, remainingUOP + ' UoP', '')) + '</strong> remaining.<br>';
-    html += 'This will record <strong>' + esc(shows.split ? shows.small : remainingUOP + ' units') + '</strong> as missing inventory.';
+    html += 'System shows <strong>' + esc(countBracketed(count, ratioFor(null, state.entry, ''), count + ' UoP', '')) +
+        '</strong> remaining.<br>';
+    html += confirm.effect;
     html += '</div>';
     html += '</div>';
 
     html += '<div class="modal-actions">';
     html += '<button type="button" class="os-action-btn close" data-action="release-back">BACK</button>';
     html += '<button type="button" class="os-action-btn release-empty"' +
-        ' data-sends="1" data-action="release-submit-underpack">DECLARE EMPTY</button>';
+        ' data-sends="1" data-action="' + confirm.action + '">' + esc(confirm.button) + '</button>';
     html += '</div>';
 
     nodeModalContent.innerHTML = html;
     nodeModalContent.querySelectorAll('[data-action]').forEach(function(btn) {
         btn.addEventListener('click', handleReleasePromptAction);
     });
+}
+
+// binCount is the station's count of the bin on the line, 0 with none.
+function binCount(state) {
+    const rt = state.entry && state.entry.runtime;
+    return rt && rt.remaining_uop_cached != null ? rt.remaining_uop_cached : 0;
+}
+
+// unitsSaid is a number of the bin's parts as a confirm records it.
+function unitsSaid(state, n) {
+    const shows = countReading(n, ratioFor(null, state.entry, ''));
+    return shows.split ? shows.small : n + ' units';
+}
+
+// underpackConfirm is BIN EMPTY (UNDER COUNT)'s, a button the offer carries
+// only with a count above 0 (release.OfferFor): it says how much is declared
+// missing.
+function underpackConfirm(state) {
+    return {
+        title: 'Declare bin empty?',
+        lead: 'Confirm: bin is physically empty, system shows UoP remaining.',
+        effect: 'This will record <strong>' + esc(unitsSaid(state, binCount(state))) + '</strong> as missing inventory.',
+        button: 'DECLARE EMPTY',
+        action: 'release-submit-underpack',
+    };
+}
+
+// pullPartsConfirm is PULL PARTS', on a bin the offer says is not nearly empty
+// (release.Offer PullAsks). It says what the chips record: the bin is booked
+// empty when they take all of it, and when they take nothing (RELEASE EMPTY's
+// body); else the rest stays in it.
+function pullPartsConfirm(state) {
+    const pulled = Object.keys(state.selected).reduce(function(sum, code) { return sum + state.selected[code]; }, 0);
+    const said = '<strong>' + esc(pulled > 0 ? unitsSaid(state, pulled) : 'nothing') + '</strong> at lineside';
+    const rest = pulled > 0 && pulled < binCount(state);
+    return {
+        title: 'Pull the parts lineside?',
+        lead: 'Confirm: the parts are at lineside. The bin is not nearly empty.',
+        effect: 'This will record ' + said + (rest ? '. The rest stays in the bin.' : ' and the bin as <strong>empty</strong>.'),
+        button: PULL_PARTS_LABEL,
+        action: 'release-parts-confirmed',
+    };
 }
 
 // pileTitle is the title over a part's lineside pile as a person types it:
@@ -408,7 +455,7 @@ function renderReleasePromptStep2(code) {
 
     let html = '';
     html += '<div class="modal-header">';
-    html += '<div class="modal-node-name">' + esc(pileTitle(ratioFor(null, state.entry, code), code)) + '</div>';
+    html += '<div class="modal-node-name">' + esc(pileTitle(chipRatio(state, code), code)) + '</div>';
     html += '<div class="modal-payload">Tap the number to change it.</div>';
     html += '</div>';
 
@@ -416,7 +463,7 @@ function renderReleasePromptStep2(code) {
     html += '<button type="button" class="os-release-qty-display" data-action="release-qty-edit:' +
         esc(code) + '">' + qty + '</button>';
     // The pile is typed in parts; above a ratio of 1, the UoP it makes under it.
-    const pileNote = typedNote(qty, ratioFor(null, state.entry, code), 0);
+    const pileNote = typedNote(qty, chipRatio(state, code), 0);
     if (pileNote) html += '<div class="os-count-parts">' + esc(pileNote.text) + '</div>';
     if (showWarn) {
         html += '<div class="os-release-softcap-warn">';
@@ -460,11 +507,14 @@ async function handleReleasePromptAction(evt) {
         return;
     }
 
-    // Underpack confirmation step. Operator clicked "BIN EMPTY (UNDER
-    // COUNT)" on step 1; show the missing-inventory amount and require
-    // an explicit second tap before shipping. Cancel returns to step 1.
+    // The two that ask before they send: BIN EMPTY (UNDER COUNT) always, PULL
+    // PARTS where the offer says so.
     if (action === 'release-underpack-confirm') {
-        renderReleasePromptUnderpackConfirm();
+        renderReleaseConfirm(underpackConfirm(state));
+        return;
+    }
+    if (action === 'release-submit-parts' && state.offer.pull_asks) {
+        renderReleaseConfirm(pullPartsConfirm(state));
         return;
     }
 
@@ -477,7 +527,7 @@ async function handleReleasePromptAction(evt) {
     if (action.startsWith('release-qty-edit:')) {
         const code = action.slice('release-qty-edit:'.length);
         const current = state.selected[code] || 0;
-        const ratio = ratioFor(null, state.entry, code);
+        const ratio = chipRatio(state, code);
         openKeypad(0, current, {
             title: pileTitle(ratio, code),
             note: function(qty) { return typedNote(qty, ratio, 0); },
@@ -519,7 +569,8 @@ async function handleReleasePromptAction(evt) {
     }
 
     //   release-submit:<button>   one of the offer's buttons (releaseButtonBody).
-    //   release-submit-parts      "PULL PARTS LINESIDE, RELEASE" → capture_lineside, picked buckets.
+    //   release-submit-parts,     "PULL PARTS LINESIDE, RELEASE", at the press or
+    //   release-parts-confirmed    after its confirm → capture_lineside, picked buckets.
     //   release-submit-underpack  "DECLARE EMPTY" (after confirmation) →
     //                              release_underpack disposition. Same wire
     //                              shape as RELEASE EMPTY (manifest clear);
@@ -544,7 +595,7 @@ async function handleReleasePromptAction(evt) {
         return;
     }
 
-    if (action === 'release-submit-parts') {
+    if (action === 'release-submit-parts' || action === 'release-parts-confirmed') {
         // Zero-qty entries are dropped: every chip starts at 0 so the button
         // is enabled, and a 0 bucket says nothing to the server.
         const qtyByPart = {};

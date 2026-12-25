@@ -11,9 +11,10 @@ package protocol
 // (TestApplyIngestManifest_TheCountIsAnchoredAtTheRowItNames, its "none" cases).
 
 // peerIngestWireCases are the v0.22.0 cases. Today's Edge adds to a move the
-// row of its log the Material page's count stands at (log_era, log_id); a Core
+// row of its log the Material page's count stands at (log_era, log_id), and to
+// a move out of containment the end of its bin's hold (quality_release); a Core
 // of those releases decodes the body and claims with the same count, ignoring
-// the two keys. An older Edge's move names no row, and Core's claim takes
+// the three keys. An older Edge's move names no row, and Core's claim takes
 // today's path (TestMaterialMove_AnOlderEdgesCountIsClaimedAsToday).
 func peerIngestWireCases() []peerWireCase {
 	return []peerWireCase{
@@ -22,7 +23,7 @@ func peerIngestWireCases() []peerWireCase {
 			map[string]string{"log_era": `2`, "log_id": `41`}},
 		{"v0.22.0/OrderRequest", "the v0.22.0 Edge", nil,
 			func() any { return &OrderRequest{} }, func() any { return &peer22OrderRequest{} },
-			map[string]string{"log_era": `2`, "log_id": `57`}},
+			map[string]string{"log_era": `2`, "log_id": `57`, "quality_release": `true`}},
 	}
 }
 

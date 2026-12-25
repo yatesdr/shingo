@@ -33,8 +33,8 @@ import (
 // Two callers reach it through one door (orderCarriedBinDown): the operator,
 // through www/handlers_diagnostics.go's recover_carried_bin action, and the
 // watch, whose loaded arm asks the cancel-return policy (cancel_return.go) to
-// order a bin down after its order was cancelled; the watch turns a refusal
-// into a carried_bin_return_held row.
+// order a bin down after its order was cancelled or failed; the watch turns a
+// refusal into a carried_bin_return_held row.
 type CarriedBinNotRecoverable struct {
 	BinID  int64
 	Reason string
@@ -54,11 +54,11 @@ func (s *RecoveryService) RecoverCarriedBin(binID int64, actor string) (*orders.
 // RecoverCarriedBin is the bins page's Return button: the person's trigger of
 // the chooser the cancel-return watch uses (dispatch.Dispatcher.BinHome). The
 // bin goes home, or stays on the deck and the person is told why; an engineer
-// who wants it at a specific node has the bin move. It differs from the watch
-// only in having no cancelled-order precondition and no once-per-episode memo,
-// the person as actor, and the button's audit verb; the return links to the
-// bin's last order when that order is over (recoversTerminalCarrier). The detail
-// is returned, naming the robot, the node and the declaration that chose it.
+// who wants it at a specific node has the bin move. It does not ask what the
+// watch asks first (maybeReturnCarriedBin): how the bin's order ended, one try
+// an episode, the only bin on the deck. The return links to the bin's last
+// order when that order is over (recoversTerminalCarrier). The detail is
+// returned, naming the robot, the node and the declaration that chose it.
 // Every refusal is a *CarriedBinNotRecoverable, a "not now" the caller can retry.
 func (e *Engine) RecoverCarriedBin(binID int64, actor string) (*orders.Order, string, error) {
 	if actor == "" {

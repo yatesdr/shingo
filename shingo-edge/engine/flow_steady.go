@@ -5,18 +5,12 @@
 // for a sequential line's Order B at A's release, carrierSpec for Robot 3's
 // carrier to an index press's back at Robot 2's lift). This file decides which
 // of those a cell's legs owe, read from the legs' own steps (followOnPositions)
-// as the runtime does, and whether a cell is complete enough to draw
-// (notComplete).
+// as the runtime does.
 
 package engine
 
 import (
-	"fmt"
-	"strings"
-
 	"shingo/protocol"
-	"shingoedge/domain"
-	"shingoedge/domain/flowspec"
 	"shingoedge/store/processes"
 )
 
@@ -26,7 +20,7 @@ type SteadyCell struct {
 	Role         string `json:"role"`
 	SwapMode     string `json:"swap_mode"`
 	// Error is why the cell has no legs: BuildSwapDispatch's refusal of the
-	// cell as drafted (a field its mode needs is blank), or notComplete's.
+	// cell as drafted (a field its mode needs is blank).
 	Error string `json:"error,omitempty"`
 	// FollowOns is the pair's count of orders made after a lift
 	// (SwapDispatch.FollowOns), the count the plan expects.
@@ -110,42 +104,5 @@ func steadyCell(claim *processes.NodeClaim) SteadyCell {
 		out.Legs = append(out.Legs, SteadyLeg{Leg: SteadyLegFollowOn, Position: pos, Kind: SteadyKindRetrieve,
 			Retrieve: &SteadyRetrieve{Source: spec.Source, Delivery: spec.Delivery, PayloadCode: spec.Payload, Empty: spec.Empty}})
 	}
-	if why := notComplete(claim, out.Legs); why != "" {
-		return SteadyCell{CoreNodeName: out.CoreNodeName, Role: out.Role, SwapMode: out.SwapMode, Error: why, Legs: []SteadyLeg{}}
-	}
 	return out
-}
-
-// notComplete is why a cell's legs are not drawn though the builders made
-// them: a step names no node, and each routing field flowspec requires that the
-// claim leaves blank is named. "" when every step names its node or nothing
-// required is blank (a source flowspec does not require: Core picks the bin).
-// The builders make one such step: Sequential A/B's Order B at a blank inbound
-// source, which the save refuses (flowspec Required) but the preview builds; a
-// blank outbound destination is the builders' own refusal (requireOutboundDestination).
-// PIN: TestPreviewFlow_SteadyIsTheRequestBuilders (sequential/no_source;
-// the */no_destination rows are the builders' refusal; two_robot/no_source is
-// the blank Core picks, drawn as built).
-func notComplete(claim *processes.NodeClaim, legs []SteadyLeg) string {
-	nodeless := false
-	for _, l := range legs {
-		for _, s := range l.Steps {
-			nodeless = nodeless || (s.Node == "" && (s.Action == protocol.ActionPickup || s.Action == protocol.ActionDropoff))
-		}
-		nodeless = nodeless || (l.Retrieve != nil && (l.Retrieve.Source == "" || l.Retrieve.Delivery == ""))
-	}
-	if !nodeless {
-		return ""
-	}
-	need := flowspec.Steady(claim.Role, claim.SwapMode)
-	var blank []string
-	for _, f := range flowspec.RoutingFields() {
-		if need[f] == flowspec.Required && !domain.ClaimHas(claim, f) {
-			blank = append(blank, string(f))
-		}
-	}
-	if len(blank) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("node %s: a step names no node (blank: %s)", claim.CoreNodeName, strings.Join(blank, ", "))
 }

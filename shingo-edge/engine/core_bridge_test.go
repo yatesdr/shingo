@@ -107,12 +107,17 @@ func (b *askBridge) Now() time.Time                         { return b.waits().N
 func (b *askBridge) NewTicker(d time.Duration) clock.Ticker { return b.waits().NewTicker(d) }
 
 // After answers the bridged asks on the outbox (a changeover Core's in
-// process, the stub's over HTTP), then waits d on inner.
+// process, the stub's over HTTP), then waits d on inner. A changeover's asks
+// are answered only within a tap's wait: an ask that waits for nothing may be
+// sent under the cells' locks (CONFIRM's made seats), and START's answer plans
+// under them.
 func (b *askBridge) After(d time.Duration) <-chan time.Time {
 	switch {
 	case b.done.Load():
 	case b.changeover != nil:
-		b.changeover.answer(b.t, b.eng)
+		if d > 0 {
+			b.changeover.answer(b.t, b.eng)
+		}
 	default:
 		bridgeAsks(b.t, b.eng, b.client, b.url)
 	}
@@ -488,7 +493,7 @@ func bridgeAsks(t *testing.T, eng *Engine, client *http.Client, url string) {
 		if rerr != nil {
 			continue
 		}
-		eng.HandleEdgeAnswer(answerTo(&env), bridgedAnswer(ask.Kind, resp.StatusCode, raw))
+		eng.HandleEdgeAnswer(answerTo(&env), bridgedAnswer(ask.Kind, resp.StatusCode, askbridge.WithTrip(ask.Kind, raw)))
 	}
 }
 

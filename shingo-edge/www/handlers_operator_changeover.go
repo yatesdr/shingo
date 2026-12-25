@@ -176,7 +176,8 @@ func (h *Handlers) apiGetPostCutoverFlag(w http.ResponseWriter, r *http.Request)
 
 // apiConfirmPostCutoverFlag is the flag's Update CATID: the reported part joins
 // the style the changeover set, and the flag clears. The corrective-changeover
-// exit clears it on its own via StartProcessChangeover. The clear's event
+// exit clears nothing: the changeover it starts is read as acting on the flag
+// (processes.LatestFlaggedChangeover). The clear's event
 // (EventChangeoverVerifyCleared) takes the banner down on every station.
 func (h *Handlers) apiConfirmPostCutoverFlag(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")

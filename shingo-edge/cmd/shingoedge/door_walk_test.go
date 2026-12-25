@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"shingo/shared/scenefixtures"
 	"shingoedge/config"
 	"shingoedge/engine"
+	"shingoedge/internal/askbridge"
 	"shingoedge/internal/testdb"
 	"shingoedge/messaging"
 	"shingoedge/store"
@@ -100,11 +102,14 @@ var fileServerRoutes = map[string]bool{"/favicon.ico": true, "/static/*": true, 
 
 // routeFixture is one route's walk: prep (optional) runs before the views are
 // read and returns the request; want is the status; moves is whether a station
-// view's ETag moves.
+// view's ETag moves; sends is the messages to Core it leaves in the outbox, by
+// askbridge.Label (nil: none). What a press sends in the states the walk does
+// not reach is package engine's table (TestPress_IsOneMessage).
 type routeFixture struct {
 	req   func(w *walk) (path string, body any)
 	want  int
 	moves bool
+	sends []string
 }
 
 // subjectFixture is one inbound key's walk: the envelope to dispatch.
@@ -213,10 +218,18 @@ func TestDoorWalk_EveryWriteToAStationViewIsAnnounced(t *testing.T) {
 			continue
 		}
 		method := strings.SplitN(key, " ", 2)[0]
+		var head int64
 		w.door(key, fx.moves, fx.want, func() func() int {
 			path, body := fx.req(w)
-			return func() int { return w.request(method, path, body) }
+			return func() int {
+				testutil.MustNoErr(t, w.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM outbox`).Scan(&head), "the outbox's head")
+				return w.request(method, path, body)
+			}
 		})
+		if got := w.sentSince(head); !slices.Equal(got, fx.sends) {
+			t.Errorf("%s left %q in the outbox, its fixture says %q: a door that sends to Core needs its message there, and a row "+
+				"in package engine's pressRows", key, got, fx.sends)
+		}
 	}
 	for key := range fixtures {
 		if !seen[key] {
@@ -311,6 +324,22 @@ func (w *walk) door(name string, wantMoves bool, want int, prep func() func() in
 	if moved != wantMoves {
 		w.t.Errorf("%s moved a station view = %v, its fixture says %v", name, moved, wantMoves)
 	}
+}
+
+// sentSince is the outbox rows after head, by askbridge.Label.
+func (w *walk) sentSince(head int64) (sent []string) {
+	w.t.Helper()
+	rows, err := w.db.Query(`SELECT msg_type, payload FROM outbox WHERE id > ? ORDER BY id`, head)
+	testutil.MustNoErr(w.t, err, "the outbox")
+	defer rows.Close()
+	for rows.Next() {
+		var typ string
+		var payload []byte
+		testutil.MustNoErr(w.t, rows.Scan(&typ, &payload), "an outbox row")
+		sent = append(sent, askbridge.Label(typ, payload))
+	}
+	testutil.MustNoErr(w.t, rows.Err(), "the outbox")
+	return sent
 }
 
 type viewSnap struct {

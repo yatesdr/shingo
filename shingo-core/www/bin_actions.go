@@ -196,8 +196,7 @@ func (h *Handlers) binClear(b *domain.Bin, _ json.RawMessage) error {
 	// seat keeps its binding and zeroes the tile; an unbound one binds the
 	// carrier through the repair path (DeclaredByPerson). Released is binMove's.
 	// PIN: TestExecuteBinAction_Clear_AnnouncesOnceAsAPerson
-	_, err := h.engine.BinService().Manifest().ClearForReuse(b.ID, nil, protocol.DeclaredByPerson)
-	if err != nil {
+	if err := h.orchestration.ClearOnPage(b); err != nil {
 		return err
 	}
 	h.engine.AuditService().Append("bin", b.ID, "cleared", oldCode, "", protocol.AuditActorUI)

@@ -15,11 +15,11 @@ import (
 // line here and its count waits (commitFlip logs the reason); release.withFlip
 // refuses when a carrier is still bound here (loadFlip). A failed read answers
 // ready (a failed changeover read, as steady state), as does a side with no
-// task or no order. Produce leans on the reuse skip's invariant: a parked side
-// holds an empty of the running style's carrier.
+// task or no order.
 //
-//	UNCHANGED      the plan moves nothing at this side (DiffStyleClaims, the
-//	               reuse shortcuts, applyAlreadyDone)
+//	UNCHANGED      the styles agree here (DiffStyleClaims)
+//	NO ORDER       the plan moves nothing at this side (AlreadyDone), or has not
+//	               ordered it
 //	DELIVERED      its changeover order delivered or confirmed; a consume side
 //	               must also hold the incoming style's material
 //	ENDED WITHOUT  failed, cancelled or skipped: no carrier came, so the
@@ -45,7 +45,7 @@ func (e *Engine) flipTargetReady(node *processes.Node) string {
 		return ""
 	}
 	if task.Situation == string(SituationUnchanged) {
-		return "" // UNCHANGED: the plan moves nothing at this side
+		return "" // UNCHANGED
 	}
 	if task.NextMaterialOrderID == nil {
 		return ""

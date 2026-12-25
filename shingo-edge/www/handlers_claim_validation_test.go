@@ -33,6 +33,7 @@ func TestChangeoverView_ResolvesRetiredFromClaim(t *testing.T) {
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "RETIRE-NODE", Role: "consume", SwapMode: "two_robot",
 		PayloadCode: "PART-OLD", InboundStaging: "RETIRE-STG", OutboundDestination: "RETIRE-DST",
+		InboundSource: "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "seed claim")
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state) VALUES (?, ?, 'active')`, pid, sid)

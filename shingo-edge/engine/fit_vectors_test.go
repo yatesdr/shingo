@@ -432,7 +432,7 @@ func TestToolChange_ThePreviewSaysWhereTheNewBinComesFrom(t *testing.T) {
 	for _, c := range toolCases(t) {
 		var steps []protocol.ComplexOrderStep
 		testutil.MustNoErr(t, json.Unmarshal(c.Sent[0].Steps, &steps), c.Name)
-		if slices.ContainsFunc(steps, func(s protocol.ComplexOrderStep) bool { return s.IfThere }) {
+		if slices.ContainsFunc(steps, func(s protocol.ComplexOrderStep) bool { return s.Takes == protocol.TakesClear }) {
 			clears++
 		}
 		got := changeover.ToPreviewSpec(&changeover.OrderSpec{Complex: &changeover.ComplexOrderSpec{DeliveryNode: "LINE", Steps: steps}})

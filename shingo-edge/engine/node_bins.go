@@ -239,6 +239,17 @@ func (e *Engine) LocalNodeBins() NodeBinsState {
 	return st
 }
 
+// heldBinsRow is the bins copy's row for node as held, whatever its age, for
+// words a screen shows; a decision reads binsRowAt.
+func (e *Engine) heldBinsRow(node string) (protocol.NodeBinsRow, bool) {
+	c := e.nodeBins.Load()
+	if c == nil {
+		return protocol.NodeBinsRow{}, false
+	}
+	r, ok := c.rows[node]
+	return r, ok
+}
+
 // lookAtSign nudges the boards when the bins sign (Reading) no longer reads
 // what they were last told: an ack or a snapshot turned it, or the last ack
 // aged past ActableAckWithin, which nothing announces and the release worker's
@@ -504,9 +515,9 @@ func binsWhy(err error) string {
 // an unknown name is present, State unknown and Occupied false. Memory only,
 // but for a miss: a claim edit moves no generation the station lists are keyed
 // on, so on a non-blank name with no row the lists are dropped and rebuilt now
-// (two statements), as groupMembers does, and a new place goes on the list at
-// once. A place only an unsaved draft names is added by the save itself
-// (runningMoveOccupancy, watchAlso).
+// (two statements), and a new place goes on the list at once. A place only an
+// unsaved draft names is added by the save itself (runningMoveOccupancy,
+// watchAlso).
 func (e *Engine) binsForDecision(names ...string) (map[string]protocol.NodeBinsRow, error) {
 	c, why := e.actableCopy()
 	if c == nil {
@@ -544,26 +555,6 @@ func (e *Engine) binsRowAt(node string) (protocol.NodeBinsRow, error) {
 		return protocol.NodeBinsRow{}, &BinsNotCurrent{Node: node, Why: NotActableUnwatched}
 	}
 	return r, nil
-}
-
-// groupMembers is a group's members as Core answers them on the bins copy: the
-// group row's members (non-synthetic children, qualified group.child, Core's
-// own membership; protocol NodeBinsRow). known is false when the copy holds no
-// group row for name: nothing held yet, a Core that sends no group rows, or a
-// group this Edge does not watch. For the last, the station lists are dropped
-// and rebuilt now, so a group a claim edit added is watched from here on and
-// the next ask finds it (the lists are keyed on no claim generation).
-func (e *Engine) groupMembers(name string) (members []string, known bool) {
-	if c := e.nodeBins.Load(); c != nil {
-		if r, ok := c.rows[name]; ok && r.State == protocol.BinsStateGroup {
-			return r.Members, true
-		}
-	}
-	if e.stationService != nil {
-		e.stationService.InvalidateBinNodes()
-		e.stationService.WatchedBinNodes()
-	}
-	return nil, false
 }
 
 // boardBinID is the resident bin the bins copy holds for a node: what the

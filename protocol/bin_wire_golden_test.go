@@ -96,9 +96,9 @@ func TestBinClearRequest_Golden(t *testing.T) {
 			want: `{"node_name":"SMN_A1","bin_id":27,"bin_type_code":"KD-1"}`,
 		},
 		{
-			name: "a named bin, sent on",
-			req:  BinClearRequest{NodeName: "SMN_A1", BinID: 27, SendTo: "SYN_MARKET"},
-			want: `{"node_name":"SMN_A1","bin_id":27,"send_to":"SYN_MARKET"}`,
+			name: "a named bin, its trip left to Core",
+			req:  BinClearRequest{NodeName: "SMN_A1", BinID: 27, CoreSends: true},
+			want: `{"node_name":"SMN_A1","bin_id":27,"core_sends":true}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

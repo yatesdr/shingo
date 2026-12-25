@@ -1144,14 +1144,6 @@ async function pinFirstStyleOneRobot() {
         t.state());
     await t.pick('staging', '-');
     check('No staging picked again blanks both', t.cell().staging === '' && t.cell().parkOld === '', t.state());
-    const lone = await open(c => { c.routing = c.routing.filter(r => r.role !== 'source'); });
-    const u = tools(lone);
-    await u.pick('staging', '-');
-    L.push('  no Inbound box, No staging: ' + u.state());
-    const named = '1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it';
-    check('No staging with no inbound source is the save\'s refusal by name, on the bar and under the picks, Done off',
-        u.cell().staging === '' && u.cell().parkOld === '' && !u.cell().source && u.under().indexOf(named) >= 0 &&
-        u.bar().indexOf(named) > 0 && u.done() === 'off', u.state());
 }
 
 // THE SERVER'S WARNINGS ARE THE STEP'S NOTE. The Styles bar names a saveable

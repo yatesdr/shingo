@@ -27,9 +27,9 @@ type Bin struct {
 	Manifest        *string    `json:"manifest,omitempty"`
 	UOPRemaining    int        `json:"uop_remaining"`
 	// DeltaEpoch is the bin's count generation. Core bumps it at every count
-	// reset (service.BinManifestService's bumpEpoch) and at a lift
-	// (bins.LiftToTransitTx), and tells the station holding the bin of the
-	// new one (protocol.BinEpochRefresh).
+	// reset (service.BinManifestService's bumpEpoch), and tells the station
+	// holding the bin of the new one (protocol.BinEpochRefresh). A lift does not
+	// change it (bins.LiftToTransitTx).
 	DeltaEpoch        int64      `json:"delta_epoch"`
 	ManifestConfirmed bool       `json:"manifest_confirmed"`
 	Locked            bool       `json:"locked"`
@@ -43,9 +43,13 @@ type Bin struct {
 	// the bin was stranded. Free text for a human: most of finding a stranded
 	// bin is the walking, and this turns the search into a map pin. Empty when
 	// nothing could be inferred, and on every bin stranded before v96.
-	AnomalyNote string    `json:"anomaly_note,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	AnomalyNote string `json:"anomaly_note,omitempty"`
+	// LostByHand: a person driving a robot set it down where Core cannot book it,
+	// so it is on no robot, and no order's finish says where it is
+	// (helpers.LostByHandSQL).
+	LostByHand bool      `json:"lost_by_hand,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 	// Joined fields
 	BinTypeCode string `json:"bin_type_code"`
 	// BinFamilyID is its bin type's carrier family: what a CLEAR may not change.

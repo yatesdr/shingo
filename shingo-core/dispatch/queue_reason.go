@@ -7,6 +7,7 @@ import (
 	"shingo/protocol"
 	"shingocore/dispatch/plan"
 	"shingocore/store"
+	"shingocore/store/bins"
 )
 
 // QueueParams carries the values the operator-visible sentence is generated
@@ -18,8 +19,9 @@ import (
 // field that stops being read should be deleted or rendered, not left
 // populated and ignored. PIN: TestQueueParams_EveryFieldIsRead
 type QueueParams struct {
-	// Say is the whole sentence of a wait on the bin at a position the line is
-	// fed from, when Core cannot take it home (plan.KeepSpot's; askFedPosition).
+	// Say is the whole sentence of a wait on one bin where it stands: at a
+	// position the line is fed from, when Core cannot take it home
+	// (plan.KeepSpot's; askFedPosition), or locked (LockedCartWait).
 	Say string
 	// Payload is the part code the order is waiting on material for. Empty for
 	// an empty-carrier wait, and empty when the capacity shape could not be
@@ -260,6 +262,9 @@ func outsideSentence(p QueueParams) string {
 // bottoms, a named payload, and an unclassified shortage, which says only
 // "Waiting for material" rather than sending anyone to find an empty.
 func materialSentence(p QueueParams) string {
+	if p.Say != "" {
+		return p.Say
+	}
 	var s string
 	switch {
 	// Before the payload arm: the pull names the press's part.
@@ -325,6 +330,15 @@ func materialSentence(p QueueParams) string {
 		s += " — partial set already held"
 	}
 	return s
+}
+
+// LockedCartWait is the wait of an order whose own cart is locked where it
+// stands (CauseCartLocked).
+func LockedCartWait(cart *bins.Bin) QueueParams {
+	if cart.OnHold() {
+		return QueueParams{Say: fmt.Sprintf("Waiting for PUSH: bin %s is held at %s", cart.Label, cart.NodeName)}
+	}
+	return QueueParams{Say: fmt.Sprintf("Bin %s is locked at %s: it goes when it is unlocked", cart.Label, cart.NodeName)}
 }
 
 // tableSentence is a lift (or set-down) held for the robot's jack table.

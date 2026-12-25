@@ -35,8 +35,8 @@ const (
 	// spareReceipt is a kept spot's, its refill and its take-home alike
 	// (dispatch.KeepSpare).
 	spareReceipt = "core_spare_landed"
-	// sendOutReceipt is that of the move a LOAD or a CLEAR owes its bin
-	// (dispatch.SendOutWith).
+	// sendOutReceipt is that of a cart's trip out of a loader's window
+	// (dispatch.TapWindow).
 	sendOutReceipt = "core_out_landed"
 )
 

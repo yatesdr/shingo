@@ -132,6 +132,10 @@ const (
 	// sentence names the taking order (TakenByOrderID) and the order's history
 	// keeps the take after the cause is overwritten.
 	CauseBinTaken QueueCause = "bin-taken"
+	// CauseCartLocked — the order's own cart is locked where it stands: by its
+	// window's hold until the PUSH or the dwell, or by a person. The order takes
+	// nothing at its drop while it waits.
+	CauseCartLocked QueueCause = "cart-locked"
 	// CauseSlotTaken — a dig whose demand outranks this order took the slot this
 	// order had only promised itself (the older demand wins; a reshuffle carries
 	// its demand's rank; the loser drops the hold and records who took it). The

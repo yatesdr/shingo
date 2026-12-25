@@ -110,6 +110,7 @@ func seedContainmentPinClaims(t *testing.T, db *store.DB) {
 			SwapMode: "two_robot_press_index", PayloadCode: "FP-PART", UOPCapacity: 10,
 			PairedCoreNode: c.node + "-B", OutboundDestination: c.out,
 			ContainmentDestination: c.dest,
+			InboundSource:          "SRC-GROUP",
 		})
 		testutil.MustNoErr(t, err, "upsert claim "+c.node)
 	}

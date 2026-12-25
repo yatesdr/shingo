@@ -245,8 +245,10 @@ func newRelHarness(t *testing.T) *relHarness {
 	eng := testEngine(t, db)
 	eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
 	eng.wireEventHandlers()
-	// The board resolves a Core loader's node as engine.New wires it.
+	// The board resolves a Core loader's node, and a cart's part from the bins
+	// copy, as engine.New wires them.
 	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
+	eng.stationService.SetBinsRowResolver(eng.heldBinsRow)
 
 	mut := uop.New(db, "test.station", db, db)
 	eng.SetInventoryDeltaSink(mut)
@@ -464,6 +466,10 @@ func errClass(err error) string {
 	}
 	msg := err.Error()
 	switch {
+	case strings.Contains(msg, "the changeover waits on Core to clear the robots"):
+		return "refuse:old-robots"
+	case strings.Contains(msg, "its cancel has been sent"):
+		return "refuse:cancel-sent"
 	case strings.Contains(msg, "light curtain"), strings.Contains(msg, "curtain"):
 		return "refuse:curtain"
 	case strings.Contains(msg, "would land on the carrier still on"):

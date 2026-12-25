@@ -9,6 +9,7 @@ package scenarios
 // station hears Core's answer, which is the wire between them.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -27,6 +28,8 @@ import (
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
 	edgemessaging "shingoedge/messaging"
+	edgeorder "shingoedge/orders"
+	edgeservice "shingoedge/service"
 	edgeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
@@ -44,6 +47,8 @@ type lsoDoor struct {
 	// bring asks for the bin the tap is made on, as the operator does.
 	bring func(e *edgeengine.Engine, window int64) (*edgeorders.Order, error)
 	tap   func(e *edgeengine.Engine, window int64) error
+	// older files the move a station of v0.24.2 files after the tap.
+	older func(r *lsoRig) error
 }
 
 var (
@@ -54,12 +59,20 @@ var (
 		tap: func(e *edgeengine.Engine, window int64) error {
 			pack := int64(40)
 			return e.LoadBin(window, ksrPartA, &pack, nil)
+		},
+		older: func(r *lsoRig) error {
+			_, err := r.edge.Engine.OrderManager().CreateMoveOrderWithUOP(&r.window, 1, lsoWindow, ksrMktA, ksrPartA, nil, true, edgeorder.NoDemand())
+			return err
 		}}
 	lsoClear = lsoDoor{name: "CLEAR", role: protocol.ClaimRoleConsume, in: ksrMktA, out: ksrDest, left: 0,
 		bring: func(e *edgeengine.Engine, window int64) (*edgeorders.Order, error) {
 			return e.RequestFullBin(window, ksrPartA)
 		},
-		tap: func(e *edgeengine.Engine, window int64) error { return e.ClearBin(window, "", false, nil) }}
+		tap: func(e *edgeengine.Engine, window int64) error { return e.ClearBin(window, "", false, nil) },
+		older: func(r *lsoRig) error {
+			_, err := r.edge.Engine.OrderManager().CreateMoveOrderForBinServing("", &r.window, lsoWindow, ksrDest, "", r.bin.ID, edgeorder.NoDemand())
+			return err
+		}}
 )
 
 // lsoRig is a one-window loader or unloader beside a consume line that asks for
@@ -219,11 +232,12 @@ func (r *lsoRig) applied() {
 	}
 }
 
-// trips is every order Core holds that leaves the window, oldest first.
+// trips is every order Core holds that leaves the window, oldest first, but one
+// a later tap put another in the place of.
 func (r *lsoRig) trips() []*coreorders.Order {
 	r.t.Helper()
 	db := r.core.eng.DB()
-	rows, err := db.Query(`SELECT id FROM orders WHERE source_node = $1 ORDER BY id`, lsoWindow)
+	rows, err := db.Query(`SELECT id FROM orders WHERE source_node = $1 AND status <> 'skipped' ORDER BY id`, lsoWindow)
 	mustNil(r.t, err, "the orders leaving the window")
 	defer rows.Close()
 	var ids []int64
@@ -312,7 +326,11 @@ var lsoAnswers = []struct {
 	hear func(r *lsoRig)
 }{
 	{"answered in the tap's wait", func(r *lsoRig) {
-		mustNil(r.t, r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) }), "the tap")
+		err := r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) })
+		var none *edgeengine.TripError // the tap stood, and the person hears why the bin stays
+		if !errors.As(err, &none) {
+			mustNil(r.t, err, "the tap")
+		}
 		r.applied()
 	}},
 	{"answered late", func(r *lsoRig) {
@@ -367,11 +385,11 @@ func TestScenario_LoaderWindow_TheBinLeavesHoweverTheAnswerComes(t *testing.T) {
 	}
 }
 
-// TestScenario_LoaderWindow_OneTripForOneLoad: a bin loaded once leaves once. A
-// second LOAD on it makes no second order, whether the station heard the first
-// one's answer or restarted before it; and when a person cancels the trip, the
-// bin stands on the window and nothing makes the trip again but the person,
-// with another LOAD.
+// TestScenario_LoaderWindow_OneTripForOneLoad: a bin leaves once, however often it
+// is loaded: a second LOAD puts its trip in the first one's place, or is refused
+// once a robot has it, whether the station heard the first one's answer or
+// restarted before it. When a person cancels the trip the bin stands on the
+// window, the station says nothing takes it away, and PUSH makes the trip.
 // cost: 4 leaves, each its own Core, Edge and databases: either side could make a second trip, so that one is
 // made takes both.
 func TestScenario_LoaderWindow_OneTripForOneLoad(t *testing.T) {
@@ -408,10 +426,12 @@ func TestScenario_LoaderWindow_OneTripForOneLoad(t *testing.T) {
 			r.binAt(r.bin.Label) != lsoWindow {
 			t.Fatalf("want the one trip cancelled and the bin on the window; %s", r.stands())
 		}
-		mustNil(t, r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) }), "a second LOAD")
-		r.quiet()
+		if !r.tileOwesTrip() {
+			t.Errorf("the station says nothing of the bin with no trip out; %s", r.stands())
+		}
+		r.push()
 		if trips = r.trips(); len(trips) != 2 || !strings.HasPrefix(r.binAt(r.bin.Label), ksrMktA+"-") {
-			t.Errorf("want the second LOAD to send the bin again; %s", r.stands())
+			t.Errorf("want the PUSH to send the bin again; %s", r.stands())
 		}
 	})
 }
@@ -478,13 +498,36 @@ func (r *lsoRig) holdLoaded() {
 	r.settle()
 }
 
-// push is the operator's PUSH of the held bin, which must be on the window.
+// tileOwesTrip is the station's screen saying that nothing takes the window's bin
+// away.
+func (r *lsoRig) tileOwesTrip() bool {
+	r.t.Helper()
+	r.bus.PushBins()
+	r.settle()
+	node, err := r.edge.DB.GetProcessNode(r.window)
+	mustNil(r.t, err, "the window")
+	if node.OperatorStationID == nil {
+		r.t.Fatalf("fixture: the window is on no screen")
+	}
+	view, err := r.edge.Engine.StationService().BuildView(context.Background(), *node.OperatorStationID)
+	mustNil(r.t, err, "the loader's screen")
+	r.edge.Engine.StationService().StampBins(view, edgeservice.BoardBinsFromCopy(r.edge.Engine.LocalNodeBins().Rows), true, nil)
+	for _, tile := range view.Nodes {
+		if tile.Node.CoreNodeName == lsoWindow {
+			return tile.Loader != nil && tile.Loader.TripOwed
+		}
+	}
+	r.t.Fatalf("fixture: the loader's screen has no tile for %s", lsoWindow)
+	return false
+}
+
+// push is the operator's PUSH of the bin, which must be on the window.
 func (r *lsoRig) push() {
 	r.t.Helper()
 	if at := r.binAt(r.bin.Label); at != lsoWindow {
 		r.t.Fatalf("the held bin left before the PUSH: it is at %s; %s", at, r.stands())
 	}
-	mustNil(r.t, r.bus.Asking(func() error { return r.edge.Engine.PushBin(r.bin.ID) }), "PUSH")
+	mustNil(r.t, r.bus.Asking(func() error { return r.edge.Engine.PushBin(r.window, r.bin.ID) }), "PUSH")
 	r.quiet()
 }
 
@@ -531,6 +574,15 @@ func (r *lsoRig) fillMarket() (last *corebins.Bin) {
 	return last
 }
 
+// openMarket takes last, the bin fillMarket set down last, off the market.
+func (r *lsoRig) openMarket(last *corebins.Bin) {
+	r.t.Helper()
+	elsewhere, err := r.core.eng.DB().GetNodeByName(ksrDest + "-6")
+	mustNil(r.t, err, "a slot elsewhere")
+	r.moveByHand(last, elsewhere.ID, "a bin off the outbound")
+	r.quiet()
+}
+
 // standAt stands an empty of the part's carrier on a node.
 func (r *lsoRig) standAt(node string) *corebins.Bin {
 	r.t.Helper()
@@ -553,53 +605,53 @@ func (r *lsoRig) wantOne(to string, count int) {
 	}
 }
 
-// lsoSendTo is the name a LOAD's or a CLEAR's ask says its bin's outbound by.
-var lsoSendTo = regexp.MustCompile(`,"send_to":"[^"]*"`)
+// lsoCoreSends is how a LOAD's or a CLEAR's ask leaves the bin's trip to Core.
+var lsoCoreSends = regexp.MustCompile(`,"core_sends":true`)
 
-// lsoWires are who makes the trip. Core does when both sides know the ask's
-// send_to. Where one is older the station does, as every station once did: an
-// older station sends none, and an older Core reads none, so taking it off the
-// wire is either.
-var lsoWires = []struct {
-	name   string
-	byCore bool
-}{{"Core makes the trip", true}, {"one side is older, the station makes it", false}}
-
-func (r *lsoRig) wire(byCore bool) {
-	if !byCore {
-		r.bus.RewriteEdgeToCore(func(raw []byte) []byte { return lsoSendTo.ReplaceAll(raw, nil) })
-	}
-}
-
-// eachWire runs f on a rig of door's under each wire.
-func eachWire(t *testing.T, door lsoDoor, f func(r *lsoRig)) {
-	t.Helper()
-	for _, wire := range lsoWires {
-		t.Run(door.name+"/"+wire.name, func(t *testing.T) {
-			t.Parallel()
-			r := newLsoRig(t, door, nil)
-			r.wire(wire.byCore)
-			f(r)
-			for _, o := range r.trips() {
-				if byCore := strings.HasPrefix(o.EdgeUUID, "core-out-"); byCore != wire.byCore {
-					t.Errorf("order %d (%s) was made by Core %v, want %v", o.ID, o.EdgeUUID, byCore, wire.byCore)
-				}
-			}
-		})
-	}
-}
-
-// TestScenario_LoaderWindow_EitherSideOlder: a station and a Core of different
-// ages send the bin on, once, as two of an age do.
+// TestScenario_LoaderWindow_EitherSideOlder: an older side takes core_sends off
+// the wire. An older station files the bin's move itself, after a LOAD naming no
+// bin, as v0.24.2 does, and it is the bin's one trip, at a PUSH too: with the
+// outbound full it waits with no bin on record. An older Core makes none and
+// says nothing of it: the tap stands, the person is told, and the bin stays.
 // cost: 4 leaves, each its own Core, Edge and databases: what an older side leaves off the ask or its answer
 // shows only with the other side there.
 func TestScenario_LoaderWindow_EitherSideOlder(t *testing.T) {
 	t.Parallel()
 	for _, door := range []lsoDoor{lsoLoad, lsoClear} {
-		eachWire(t, door, func(r *lsoRig) {
-			lsoAnswers[0].hear(r)
+		older := func(t *testing.T) (*lsoRig, error) {
+			r := newLsoRig(t, door, nil)
+			r.bus.RewriteEdgeToCore(func(raw []byte) []byte { return lsoCoreSends.ReplaceAll(raw, nil) })
+			err := r.bus.Asking(func() error { return door.tap(r.edge.Engine, r.window) })
+			r.applied()
 			r.quiet()
-			r.wantTrip("the tap")
+			r.wantStay("before anything makes the trip")
+			return r, err
+		}
+		t.Run(door.name+"/an older Core", func(t *testing.T) {
+			t.Parallel()
+			_, err := older(t)
+			var none *edgeengine.TripError
+			if !errors.As(err, &none) || !none.Warn {
+				t.Errorf("the tap answered %v, want it done, with a warning that nothing takes the bin away", err)
+			}
+		})
+		t.Run(door.name+"/an older station", func(t *testing.T) {
+			t.Parallel()
+			r, _ := older(t)
+			var last *corebins.Bin
+			if door.out == ksrMktA {
+				last = r.fillMarket()
+			}
+			mustNil(t, door.older(r), "the older station's own move")
+			r.settle()
+			_ = r.bus.Asking(func() error { return r.edge.Engine.PushBin(r.window, r.bin.ID) })
+			r.quiet()
+			if last != nil {
+				r.openMarket(last)
+			}
+			if n := len(r.trips()); n != 1 || !strings.HasPrefix(r.binAt(r.bin.Label), door.out+"-") {
+				t.Errorf("want the older station's one move to take the bin to %s, and a PUSH to add none; %s", door.out, r.stands())
+			}
 		})
 	}
 }
@@ -607,10 +659,9 @@ func TestScenario_LoaderWindow_EitherSideOlder(t *testing.T) {
 // TestScenario_LoaderWindow_AShortLoadGoesWhereItsLineKeepsPartials: a bin loaded
 // with less than a full one goes to the partial home of the line that makes its
 // part, and to the loader's outbound where the line has none. Behind the
-// window's hold it goes to the outbound at the PUSH, home or not. The same
-// whoever makes the trip.
-// cost: 6 leaves, each its own Core, Edge and databases: the station says where a partial goes and Core sends
-// it there, or the station files the trip itself.
+// window's hold it goes to the outbound at the PUSH, home or not.
+// cost: 3 leaves, each its own Core, Edge and databases: the line that keeps partials is the station's, and the
+// trip Core's.
 func TestScenario_LoaderWindow_AShortLoadGoesWhereItsLineKeepsPartials(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -624,79 +675,89 @@ func TestScenario_LoaderWindow_AShortLoadGoesWhereItsLineKeepsPartials(t *testin
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			eachWire(t, lsoLoad, func(r *lsoRig) {
-				if tc.home {
-					r.partialHome()
-				}
-				if tc.held {
-					r.holdLoaded()
-				}
-				r.load(10)
-				if tc.held {
-					r.push()
-				}
-				r.wantOne(tc.to, 10)
-			})
+			r := newLsoRig(t, lsoLoad, nil)
+			if tc.home {
+				r.partialHome()
+			}
+			if tc.held {
+				r.holdLoaded()
+			}
+			r.load(10)
+			if tc.held {
+				r.push()
+			}
+			r.wantOne(tc.to, 10)
 		})
 	}
 }
 
 // TestScenario_LoaderWindow_ASecondLoadBeforeTheRobot: until a robot is on its
-// way for a loaded bin the operator may load it again, and the one trip takes
-// it with the second count: behind the window's hold, and while the outbound is
-// full. A trip that held its bin would refuse the second LOAD.
-// cost: 4 leaves, each its own Core, Edge and databases: the second LOAD is asked by the station and must meet
+// way for a loaded bin the operator may load it again. The second LOAD ends the
+// first one's trip and makes its own, for what the bin now holds, and that one
+// takes it: behind the window's hold, and while the outbound is full.
+// cost: 2 leaves, each its own Core, Edge and databases: the second LOAD is asked by the station and must meet
 // the trip Core made for the first.
 func TestScenario_LoaderWindow_ASecondLoadBeforeTheRobot(t *testing.T) {
 	t.Parallel()
+	again := func(r *lsoRig) {
+		r.load(10)
+		first := r.trips()
+		if len(first) != 1 {
+			r.t.Fatalf("fixture: want one trip waiting after the first LOAD; %s", r.stands())
+		}
+		r.load(40)
+		o, err := r.core.eng.DB().GetOrder(first[0].ID)
+		mustNil(r.t, err, "the first LOAD's trip")
+		row, err := r.edge.DB.GetOrderByUUID(o.EdgeUUID)
+		mustNil(r.t, err, "the station's row of it")
+		if second := r.trips(); o.Status != protocol.StatusSkipped || row.Status != protocol.StatusSkipped ||
+			len(second) != 1 || second[0].ID == o.ID {
+			r.t.Fatalf("want the first LOAD's trip skipped, at the station too (%s), and one of the second's; %s", row.Status, r.stands())
+		}
+	}
 	t.Run("behind the hold", func(t *testing.T) {
 		t.Parallel()
-		eachWire(t, lsoLoad, func(r *lsoRig) {
-			r.partialHome()
-			r.holdLoaded()
-			r.load(10)
-			r.load(40)
-			r.push()
-			r.wantOne(ksrMktA+"-", 40)
-		})
+		r := newLsoRig(t, lsoLoad, nil)
+		r.partialHome()
+		r.holdLoaded()
+		again(r)
+		r.push()
+		r.wantOne(ksrMktA+"-", 40)
 	})
 	t.Run("the outbound full", func(t *testing.T) {
 		t.Parallel()
-		eachWire(t, lsoLoad, func(r *lsoRig) {
-			last := r.fillMarket()
-			r.load(10)
-			r.load(40)
-			elsewhere, err := r.core.eng.DB().GetNodeByName(ksrDest + "-6")
-			mustNil(r.t, err, "a slot elsewhere")
-			r.moveByHand(last, elsewhere.ID, "a bin off the outbound")
-			r.quiet()
-			r.wantOne(ksrMktA+"-", 40)
-		})
+		r := newLsoRig(t, lsoLoad, nil)
+		last := r.fillMarket()
+		again(r)
+		r.openMarket(last)
+		r.wantOne(ksrMktA+"-", 40)
 	})
 }
 
-// TestScenario_LoaderWindow_ADropTakenWhileTheBinWaits: the trip waits behind
-// the window's hold with the slot it chose, and another bin takes that slot. At
-// the PUSH the bin goes to another slot of the outbound, whoever made the trip.
-// cost: 2 leaves, each its own Core, Edge and databases: the hold and the PUSH are the station's, the trip and
-// its slot Core's.
-func TestScenario_LoaderWindow_ADropTakenWhileTheBinWaits(t *testing.T) {
+// TestScenario_LoaderWindow_AHeldBinKeepsNoSlot: the trip of a bin its window
+// holds waits for the PUSH and keeps no slot of the outbound meanwhile, so a bin
+// set down there takes the one it might have had, and the PUSH sends the held
+// bin to another.
+func TestScenario_LoaderWindow_AHeldBinKeepsNoSlot(t *testing.T) {
 	t.Parallel()
-	eachWire(t, lsoLoad, func(r *lsoRig) {
-		r.holdLoaded()
-		r.load(40)
-		trips := r.trips()
-		if len(trips) != 1 || !strings.HasPrefix(trips[0].DeliveryNode, ksrMktA+"-") {
-			r.t.Fatalf("fixture: want one trip waiting with a slot of %s; %s", ksrMktA, r.stands())
-		}
-		taken := trips[0].DeliveryNode
+	r := newLsoRig(t, lsoLoad, nil)
+	r.holdLoaded()
+	r.load(40)
+	var slots int
+	mustNil(t, r.core.eng.DB().QueryRow(`SELECT count(*) FROM reservations WHERE resource_kind = 'slot'
+		AND order_id IN (SELECT id FROM orders WHERE source_node = $1)`, lsoWindow).Scan(&slots), "its slots")
+	if len(r.trips()) != 1 || slots != 0 {
+		t.Fatalf("want one trip waiting, holding no slot (it holds %d); %s", slots, r.stands())
+	}
+	taken := ksrMktA + "-1"
+	if len(r.binsAt(taken)) == 0 {
 		r.standAt(taken)
-		r.push()
-		r.wantOne(ksrMktA+"-", 40)
-		if at := r.binAt(r.bin.Label); at == taken {
-			r.t.Errorf("the bin went to %s, where another bin stands", at)
-		}
-	})
+	}
+	r.push()
+	r.wantOne(ksrMktA+"-", 40)
+	if at := r.binAt(r.bin.Label); at == taken {
+		t.Errorf("the bin went to %s, where another bin stands", at)
+	}
 }
 
 // TestScenario_LoaderWindow_TheAnswerIsLost: Core's answer never reaches the
@@ -711,7 +772,7 @@ func TestScenario_LoaderWindow_TheAnswerIsLost(t *testing.T) {
 			var ask []byte
 			var answers []string
 			r.bus.RewriteEdgeToCore(func(raw []byte) []byte {
-				if lsoSendTo.Match(raw) {
+				if lsoCoreSends.Match(raw) {
 					ask = raw
 				}
 				return raw

@@ -761,26 +761,6 @@ func ReleaseTerminalEdgeUUID(db *sql.DB, uuid string) (int64, error) {
 	return res.RowsAffected()
 }
 
-// MoveOutOf returns the uuid of the oldest live move that takes bin binID out
-// of node: one that names the bin, carries it or was planned for it, or has no
-// bin yet. "" for none. On a transaction holding the bin's row it sees every
-// move a tap on that bin committed.
-func MoveOutOf(tx *sql.Tx, node string, binID int64) (string, error) {
-	var uuid string
-	err := tx.QueryRow(fmt.Sprintf(`SELECT o.edge_uuid FROM orders o
-		WHERE o.source_node = $1 AND o.order_type = $3 AND o.status IN (%s)
-		  AND COALESCE(o.named_bin_id, (SELECT ob.bin_id FROM order_bins ob WHERE ob.order_id = o.id LIMIT 1),
-		               (NULLIF(o.plan, '')::jsonb->>'bin_id')::bigint, $2) = $2
-		ORDER BY o.id LIMIT 1`, protocol.NonTerminalStatusSQLList()), node, binID, string(protocol.OrderTypeMove)).Scan(&uuid)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the move of bin %d out of %s: %w", binID, node, err)
-	}
-	return uuid, nil
-}
-
 // SiblingUUID returns the order's two-robot swap sibling edge UUID, or "".
 func SiblingUUID(db *sql.DB, id int64) (string, error) {
 	var s string
@@ -940,8 +920,9 @@ func Complete(db *sql.DB, id int64) error {
 	return tx.Commit()
 }
 
-// Get fetches an order by ID.
-func Get(db *sql.DB, id int64) (*Order, error) {
+// Get fetches an order by ID, on a connection of its own or on a caller's
+// transaction.
+func Get(db helpers.QueryRower, id int64) (*Order, error) {
 	row := db.QueryRow(fmt.Sprintf(`SELECT %s FROM orders WHERE id=$1`, SelectCols), id)
 	return ScanOrder(row)
 }
@@ -1814,7 +1795,7 @@ func UpdatePayloadCode(db *sql.DB, orderID int64, payloadCode string) error {
 // leg takes its claim at its handover, store.ClaimCompoundLegBinTx). A
 // reservation is a plan and does not count: two orders parked on paper for one
 // node are kept apart by the gate re-running before every dispatch, not by
-// this. Where it brings the bin is settingDownSQL's, its one reader.
+// this. Where it takes the bin is takingSpotSQL's, its one reader.
 // PIN: TestInFlightForDropoff_CountsHoldersNotStatuses
 // PIN: TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes
 // PIN: TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes
@@ -1826,37 +1807,55 @@ func InFlightForDropoffSQL() string {
 	             AND ` + AwaitingFleetSQL("orders") + `))`
 }
 
-// settingDownSQL is the FROM and WHERE of "the orders that will set a bin down
-// on these nodes", $1 the nodes' names (text[]): the one spelling of the
-// dropoff-capacity gate's population, a row per order and node (at.node). The
-// order brings a bin (InFlightForDropoffSQL), and the node is its delivery node
-// or, while it is live, the node of a dropoff among the steps of its plan still
-// to run (past steps_done), whatever its last drop: a two-robot supply's
-// staging, a one-robot swap's line. Its readers are the gate's count, the bins
-// row's inbound list and a person's doors. An order's plan is read once however
-// many nodes are asked, and only a holder's; the delivery_node or status term
-// is what the indexes serve.
-// PIN: TestListInFlightByDeliveryNodes_IsTheGatesSet
+// takingSpotSQL is the FROM and WHERE of "the orders that take these nodes", $1
+// the nodes' names (text[]): the dropoff-capacity gate's population, a row per
+// order and node (at.node). The order has a bin (InFlightForDropoffSQL) and sets
+// one down there, or its robot will stand there with one until the station
+// releases it (at.holds, for one that only stands). It is the SQL twin of
+// domain.SpotUse, which has what each of the two reads. The delivery node counts
+// as long as the order holds a bin. A plan is read once however many nodes are
+// asked, and only a holder's; delivery_node or status is what the indexes serve.
+// PIN: TestTakingSpot_TheSQLAndTheGoAgree
 // PIN: TestASwapStagingAtTheSpotAndARefillOfIt_OnlyOneIsSent (engine)
-func settingDownSQL() string {
+func takingSpotSQL() string {
 	live := `orders.status IN (` + protocol.NonTerminalStatusSQLList() + `)`
 	return `
 		  FROM orders CROSS JOIN LATERAL (
-		       SELECT orders.delivery_node
-		        UNION
-		       SELECT rest.step->>'node' FROM jsonb_array_elements(
-		              CASE WHEN left(COALESCE(orders.steps_json, ''), 1) = '[' THEN orders.steps_json::jsonb ELSE '[]'::jsonb END
-		              ) WITH ORDINALITY AS rest(step, pos)
-		        WHERE ` + live + ` AND rest.pos > orders.steps_done AND rest.step->>'action' = '` + protocol.ActionDropoff + `'
-		       ) AS at(node)
+		       SELECT spot.node, bool_and(spot.holds) FROM (
+		              SELECT orders.delivery_node AS node, false AS holds
+		               UNION ALL
+		              SELECT plan.node, plan.action = '` + protocol.ActionWait + `' FROM (
+		                     SELECT rest.step->>'node' AS node, rest.step->>'action' AS action, rest.pos,
+		                            COALESCE(rest.step->>'wait_kind', '') IN ('', '` + protocol.WaitKindStation + `') AS stations,
+		                            COUNT(*) FILTER (WHERE rest.step->>'action' = '` + protocol.ActionWait + `') OVER ahead AS waits,
+		                            MAX(rest.pos) FILTER (WHERE rest.step->>'action' = '` + protocol.ActionPickup + `') OVER ahead AS lifted,
+		                            MAX(rest.pos) FILTER (WHERE rest.step->>'action' = '` + protocol.ActionDropoff + `') OVER ahead AS set_down
+		                       FROM jsonb_array_elements(
+		                            CASE WHEN left(COALESCE(orders.steps_json, ''), 1) = '[' THEN orders.steps_json::jsonb ELSE '[]'::jsonb END
+		                            ) WITH ORDINALITY AS rest(step, pos)
+		                     WINDOW ahead AS (ORDER BY rest.pos ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+		                     ) plan
+		               WHERE ` + live + ` AND (
+		                     (plan.action = '` + protocol.ActionDropoff + `' AND plan.pos > orders.steps_done)
+		                  OR (plan.action = '` + protocol.ActionWait + `' AND plan.stations AND plan.waits >= orders.wait_index
+		                      AND plan.lifted > COALESCE(plan.set_down, 0)))
+		              ) spot GROUP BY spot.node
+		       ) AS at(node, holds)
 		  LEFT JOIN orders parent ON parent.id = orders.parent_order_id
 		 WHERE (orders.delivery_node = ANY($1::text[]) OR ` + live + `)
 		   AND ` + InFlightForDropoffSQL() + `
 		   AND at.node = ANY($1::text[])`
 }
 
-// CountInFlightByDeliveryNode counts the orders that will set a bin down on a
-// node (settingDownSQL).
+// settingDownSQL is takingSpotSQL's narrower question, "the orders that will set
+// a bin down on these nodes": without the robots that only stand there. Who waits
+// for a bin to land asks this one, since a robot's own bin never does.
+// PIN: TestListInFlightByDeliveryNodes_IsTheGatesSet
+func settingDownSQL() string {
+	return takingSpotSQL() + ` AND NOT at.holds`
+}
+
+// CountInFlightByDeliveryNode counts the orders that take a node (takingSpotSQL).
 func CountInFlightByDeliveryNode(db *sql.DB, deliveryNode string) (int, error) {
 	return CountInFlightByDeliveryNodeExcluding(db, deliveryNode, 0)
 }
@@ -1868,7 +1867,7 @@ func CountInFlightByDeliveryNode(db *sql.DB, deliveryNode string) (int, error) {
 // exclusion).
 func CountInFlightByDeliveryNodeExcluding(db *sql.DB, deliveryNode string, excludeID int64) (int, error) {
 	var count int
-	err := db.QueryRow(`SELECT COUNT(*)`+settingDownSQL()+` AND orders.id != $2`,
+	err := db.QueryRow(`SELECT COUNT(*)`+takingSpotSQL()+` AND orders.id != $2`,
 		[]string{deliveryNode}, excludeID).Scan(&count)
 	return count, err
 }
@@ -1876,7 +1875,8 @@ func CountInFlightByDeliveryNodeExcluding(db *sql.DB, deliveryNode string, exclu
 // DropoffInbound is one order counted as on its way to a node
 // (settingDownSQL): the node as it was asked, the order's id, the UUID of the
 // order its station made, and its delivery node as it names it, a later one
-// when it sets a bin down at Node on its way there. EdgeUUID is the station's
+// when it sets a bin down at Node on its way there; Holds, that it sets none down
+// at Node and its robot stands there with one. EdgeUUID is the station's
 // order, not the claim's holder: the order a notice about it names
 // (helpers.SpeaksAsUUIDSQL, domain.Order.SpeaksAsParent), a dig leg's
 // parent's, since a leg's UUID is one Core minted (dispatch legNeed) and no
@@ -1887,20 +1887,27 @@ type DropoffInbound struct {
 	OrderID      int64
 	EdgeUUID     string
 	DeliveryNode string
+	Holds        bool
 }
 
-// ListInFlightByDeliveryNodes is the set CountInFlightByDeliveryNodeExcluding
-// counts (excludeID 0), as rows, for many nodes in one statement
-// (settingDownSQL), in order id order. An order that sets a bin down on two
-// of them has a row for each.
+// ListInFlightByDeliveryNodes lists the orders that will set a bin down on any of
+// many nodes, in one statement (settingDownSQL), in order id order. An order that
+// sets a bin down on two of them has a row for each. It is what
+// CountInFlightByDeliveryNodeExcluding counts, less the robots that only stand
+// there.
 // PIN: TestListInFlightByDeliveryNodes_IsTheGatesSet
 func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string) ([]DropoffInbound, error) {
-	if len(deliveryNodes) == 0 {
+	return listInbound(db, settingDownSQL(), deliveryNodes)
+}
+
+// listInbound is population's orders (takingSpotSQL, settingDownSQL) at nodes.
+func listInbound(db helpers.RowsQuerier, population string, nodes []string) ([]DropoffInbound, error) {
+	if len(nodes) == 0 {
 		return nil, nil
 	}
 	rows, err := db.Query(`SELECT at.node, orders.id, `+helpers.SpeaksAsUUIDSQL("orders", "parent")+`,
-		       orders.delivery_node`+settingDownSQL()+`
-		 ORDER BY orders.id, at.node`, deliveryNodes)
+		       orders.delivery_node, at.holds`+population+`
+		 ORDER BY orders.id, at.node`, nodes)
 	if err != nil {
 		return nil, err
 	}
@@ -1908,7 +1915,7 @@ func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string)
 	var out []DropoffInbound
 	for rows.Next() {
 		var in DropoffInbound
-		if err := rows.Scan(&in.Node, &in.OrderID, &in.EdgeUUID, &in.DeliveryNode); err != nil {
+		if err := rows.Scan(&in.Node, &in.OrderID, &in.EdgeUUID, &in.DeliveryNode, &in.Holds); err != nil {
 			return nil, err
 		}
 		out = append(out, in)
@@ -1916,11 +1923,19 @@ func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string)
 	return out, rows.Err()
 }
 
-// ListSettingDownAt is ListInFlightByDeliveryNodes for one node: the orders a
-// person's doors name when they refuse it (service.BinService's refuseOccupied).
-// PIN: TestRefuseOccupied_AnOrderStillToSetABinDownThereIsRefusedAtEveryDoor (service)
+// ListSettingDownAt is ListInFlightByDeliveryNodes for one node: whether a bin is
+// about to land there (dispatch's binComing).
+// PIN: TestHold_AnotherOrdersFetchThatNamesTheSpotGoesToTheMarket (engine)
 func ListSettingDownAt(db helpers.RowsQuerier, node string) ([]DropoffInbound, error) {
 	return ListInFlightByDeliveryNodes(db, []string{node})
+}
+
+// ListTakingSpot is the orders CountInFlightByDeliveryNode counts, as rows: the
+// ones a person's doors name when they refuse the node (service.BinService's
+// refuseOccupied).
+// PIN: TestRefuseOccupied_AnOrderStillToSetABinDownThereIsRefusedAtEveryDoor (service)
+func ListTakingSpot(db helpers.RowsQuerier, node string) ([]DropoffInbound, error) {
+	return listInbound(db, takingSpotSQL(), []string{node})
 }
 
 // CountLiveByOrigin returns a demand episode's own live order count, a bare

@@ -8197,7 +8197,7 @@ No assertion read any of the twelve.
 
 ### STALE — `TestSequentialReuseSkip_NoCatalogAnswerBuildsBothOrders`
 - test: `TestSequentialReuseSkip_NoCatalogAnswerBuildsBothOrders` · pkg `shingoedge/engine` · run `-run '^TestSequentialReuseSkip_NoCatalogAnswerBuildsBothOrders$'` · `shingo-edge/engine/changeover_test.go:1613` @ `896b4cbb` · tags `none`
-- code: STALE (split into `TestSequentialReuseSkip_NoCatalogNoSkip` and `TestSequentialReuseSkip_TheParkedSideStaysWhenTheEnteringPartRidesItsEmpty`, same file; the stage 6 part B rulings: a part with no carrier rows rides anything, so "one side only" and "blank entries" are no longer unknowns; the one unknown is Core's catalog not yet arrived, and the shortcut then does not run, `payloadBinTypesKnown`)
+- code: STALE (split into `TestSequentialReuseSkip_NoCatalogNoSkip` and `TestSequentialReuseSkip_ASideStaysWhenTheEnteringPartRidesItsEmpty`, same file; the stage 6 part B rulings: a part with no carrier rows rides anything, so "one side only" and "blank entries" are no longer unknowns; the one unknown is Core's catalog not yet arrived, and the shortcut then does not run, `payloadBinTypesKnown`)
 - assertion map: "core down: both sides swapped" → no catalog held: actions at both sides, through `PreviewChangeoverPlan`; "one side only: both swapped" → the entering part with no rows rides the parked empty: the parked side kept (C5); "blank entries" dropped (Core sends no row without a bin type); added: two carriers for the entering part (C3), two for the running part (C4), the record naming no type (C9 and ruling 1), and Core's catalog arriving empty keeps the parked side
 - mutation: the shortcut run before Core's catalog arrives (`if true || e.payloadBinTypesKnown()`) · rewritten red at tip: `go test -count=1 -run '^TestSequentialReuseSkip_NoCatalogNoSkip$' ./engine/` → `changeover_test.go:1670: no catalog from Core: actions at "LINE_B", want "LINE LINE_B"`; and the first-code compare restored: `changeover_test.go:1641: the entering part rides two carriers, the parked empty its second: A_POS is "swap", want "unchanged"` (and C4, ruling 1)
 - coverage Δ: not measured (no before/after profile was taken)
@@ -8863,7 +8863,7 @@ No assertion read any of the twelve.
 ### STALE — `TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing`
 - test: `TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing$'` · `shingo-edge/engine/keep_staged_keeper_test.go:146` @ `debec180` · tags `none`
 - code: STALE
-- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepSpot` (shingo-core/dispatch/plan) "a robot waiting there with the bin it lifted"
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepSpot` (shingo-core/dispatch/plan) "bare, a robot that is to hold its bin there"
 - mutation: none run
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
@@ -9016,7 +9016,7 @@ No assertion read any of the twelve.
 ### STALE — `TestKeepStagedOneOwner_ABareSpotIsRefilledBehindTheLeg`
 - test: `TestKeepStagedOneOwner_ABareSpotIsRefilledBehindTheLeg` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_ABareSpotIsRefilledBehindTheLeg$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:67` @ `debec180` · tags `none`
 - code: STALE
-- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepSpot` (shingo-core/dispatch/plan) "bare, a queued swap that lifts there first"
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepSpot` (shingo-core/dispatch/plan) "bare, a queued swap to set down there"
 - mutation: none run
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
@@ -9638,6 +9638,465 @@ No assertion read any of the twelve.
 - test: `TestStageOperatorEmpty_NoInboundTracePrefix` · pkg `shingoedge/engine` · run `-run '^TestStageOperatorEmpty_NoInboundTracePrefix$'` · `shingo-edge/engine/loader_retrieve_ask_test.go:179` @ `896b4cbb` · tags `none`
 - code: FOLD
 - assertion map: renamed `TestLoaderPush_NoInboundTracePrefix` with the function it calls; the skip still asks nothing and says so under the same prefix, without the payload, which the push never names
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestComplexPickups_SwapRelay`
+- test: `TestComplexPickups_SwapRelay` · pkg `shingocore/dispatch` · run `-run '^TestComplexPickups_SwapRelay$'` · `shingo-core/dispatch/distinct_bin_pure_test.go:48` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: which lifts are the plan's own is no longer read from the step list: the station says it (`protocol.TakesOwn`). The one-robot swap's four words → `TestTakes_EveryPickupAStationWritesSaysWhichBinItIsFor` (every builder), and from an older station → `TestFit_AMissingWordIsFilledIn` ("one robot parks the old bin and brings the new one"). That the reserve passes over an own lift at an empty node → `TestStagingRegrabsNotTreatedAsMissing`, kept
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestComplexPickups_DropoffBeforePickupIsRelay`
+- test: `TestComplexPickups_DropoffBeforePickupIsRelay` · pkg `shingocore/dispatch` · run `-run '^TestComplexPickups_DropoffBeforePickupIsRelay$'` · `shingo-core/dispatch/distinct_bin_pure_test.go:87` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the flag it pins (`pickupNeed.potentialRelay`) is deleted. A lift after a set-down at its node is the plan's own, or a new bin where it names one or follows at once → `TestFit_AMissingWordIsFilledIn`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestComplexPickups_EmptyLegIsATrueSource`
+- test: `TestComplexPickups_EmptyLegIsATrueSource` · pkg `shingocore/dispatch` · run `-run '^TestComplexPickups_EmptyLegIsATrueSource$'` · `shingo-core/dispatch/distinct_bin_pure_test.go:108` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: an Empty lift away from the line is an empty supply, and where its bin is next set down → `TestComplexPickups_KindAndSetDown`, which holds the same step
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestRoutingRequiredMessagesAreTotal`
+- test: `TestRoutingRequiredMessagesAreTotal` · pkg `shingoedge/domain` · run `-run '^TestRoutingRequiredMessagesAreTotal$'` · `shingo-edge/domain/claim_validation_test.go:615` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN
+- assertion map: the words are one map for every swap type, so it is renamed `TestRequiredRoutingWordsAreTotal`: a word for every routing field some type requires, and none for a field no type does
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the PIN on `requiredRoutingWords`
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination`
+- test: `TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination` · pkg `shingoedge/engine` · run `-run '^TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination$'` · `shingo-edge/engine/swap_blank_routing_test.go:37` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN
+- assertion map: every assertion kept for the destination and made for the source too → `TestBuildSwapDispatch_EveryModeRefusesABlankRoutingEnd`
+- mutation: `requireInboundSource` not asked at the swap: red
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `TestFlowspecPinsKnownDisagreements`' comment
+- verified at: the commit that adds this row
+
+### STALE — `TestStoreStillAcceptsWhatFlowspecRefuses`
+- test: `TestStoreStillAcceptsWhatFlowspecRefuses` · pkg `shingoedge/store` · run `-run '^TestStoreStillAcceptsWhatFlowspecRefuses$'` · `shingo-edge/store/store_test.go:1553` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: it held that the store saves a Sequential A/B claim with no source and no destination, which the page refuses. The store asks the same table now → `TestUpsertClaim_EnforcesFlowspec` (a blank source and a blank destination, each swap type)
+- mutation: the store's guard not asked, and each type's row without the source: red
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `StrictModes`' comment
+- verified at: the commit that adds this row
+
+### FOLD — `TestCarriedBin_ChargePointDeclinesWithItsClassAndNoGeometry`
+- test: `TestCarriedBin_ChargePointDeclinesWithItsClassAndNoGeometry` · pkg `shingocore/engine` · run `-run '^TestCarriedBin_ChargePointDeclinesWithItsClassAndNoGeometry$'` · `shingo-core/engine/stranded_placement_docker_test.go:357` @ `896b4cbb` · tags `docker`
+- code: FOLD
+- assertion map: renamed `TestCarriedBin_ChargePointDeclinesWithItsClassAndNoNearestStation`: the charge point, its one mention, where the order was going and x are kept; "no distance at all" became one distance, to where the order was going, and no mention of the station 2.094 m off, since the note now leads with that one distance
+- mutation: the source before this commit: "gives 0 distances, want the one to SMN_033"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullFromMarket_DecidesFromTheTable`
+- test: `TestPullFromMarket_DecidesFromTheTable` · pkg `shingoedge/engine` · run `-run '^TestPullFromMarket_DecidesFromTheTable$'` · `shingo-edge/engine/operator_window_pullback_test.go:31` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the picker and its pull are gone with the button, the two routes and their engine methods; nothing reads a market's bins at a loader
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullFromMarket_AnUnknownMarketIsNotAnEmptyOne`
+- test: `TestPullFromMarket_AnUnknownMarketIsNotAnEmptyOne` · pkg `shingoedge/engine` · run `-run '^TestPullFromMarket_AnUnknownMarketIsNotAnEmptyOne$'` · `shingo-edge/engine/operator_window_pullback_test.go:78` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the picker is gone; the homes' picker says the same thing for itself (operator-safe-taps.test.js, "the homes' picker")
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullbackIntentFiresOnceWithoutRestart`
+- test: `TestPullbackIntentFiresOnceWithoutRestart` · pkg `shingoedge/engine` · run `-run '^TestPullbackIntentFiresOnceWithoutRestart$'` · `shingo-edge/engine/order_intent_restart_test.go:141` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: a delivery makes no clear → TestDelivered_ABinMovedIntoALoadersWindowKeepsItsParts
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullbackIntentSurvivesRestart`
+- test: `TestPullbackIntentSurvivesRestart` · pkg `shingoedge/engine` · run `-run '^TestPullbackIntentSurvivesRestart$'` · `shingo-edge/engine/order_intent_restart_test.go:153` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: nothing is armed on an order, so nothing has to survive a restart
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullbackIntent_ADugPullbackClearsOnCoresConfirm`
+- test: `TestPullbackIntent_ADugPullbackClearsOnCoresConfirm` · pkg `shingoedge/engine` · run `-run '^TestPullbackIntent_ADugPullbackClearsOnCoresConfirm$'` · `shingo-edge/engine/order_intent_restart_test.go:181` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: a delivery makes no clear → TestDelivered_ABinMovedIntoALoadersWindowKeepsItsParts; the delivered facts a Core confirm meets stay TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` line in `coreMoved`
+- verified at: the commit that adds this row
+
+### DEAD — `TestTakeIntent_UnknownKindDropsWithoutBreakingDelivery`
+- test: `TestTakeIntent_UnknownKindDropsWithoutBreakingDelivery` · pkg `shingoedge/engine` · run `-run '^TestTakeIntent_UnknownKindDropsWithoutBreakingDelivery$'` · `shingo-edge/engine/order_intent_restart_test.go:214` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: no kind of intent is read; what an older station armed goes with the column → TestV80_TheColumnGoesAndEveryOrderStays (its fixture holds one)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestArmIntentCost`
+- test: `TestArmIntentCost` · pkg `shingoedge/engine` · run `-run '^TestArmIntentCost$'` · `shingo-edge/engine/order_intent_restart_test.go:242` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: an instrument that asserted nothing; the arm it counted is gone
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: its line in `scripts/gate-skips.txt`
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullFromMarket_TheMoveNamesTheBin`
+- test: `TestPullFromMarket_TheMoveNamesTheBin` · pkg `shingoedge/engine` · run `-run '^TestPullFromMarket_TheMoveNamesTheBin$'` · `shingo-edge/engine/order_intent_restart_test.go:274` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the pull's move is gone; a named move from a person stays with the Move door's own tests
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPendingIntentTakeIsExactlyOnce`
+- test: `TestPendingIntentTakeIsExactlyOnce` · pkg `shingoedge/store` · run `-run '^TestPendingIntentTakeIsExactlyOnce$'` · `shingo-edge/store/orders_pending_intent_test.go:16` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the three store calls and the column are gone → TestV80_TheColumnGoesAndEveryOrderStays
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullbackAutoClear_TheCarrierStaysKnownEmpty`
+- test: `TestPullbackAutoClear_TheCarrierStaysKnownEmpty` · pkg `shingoedge/engine` · run `-run '^TestPullbackAutoClear_TheCarrierStaysKnownEmpty$'` · `shingo-edge/engine/carrier_left_test.go:225` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the clear by itself is gone; a clear that leaves the carrier standing keeps its pointer, zero count and known-empty identity at a home → TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing, which now reads the identity's source too
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestFloorWire_ADeliveredWithNoNoticeOfItsOwn`
+- test: `TestFloorWire_ADeliveredWithNoNoticeOfItsOwn` · pkg `shingoedge/engine` · run `-run '^TestFloorWire_ADeliveredWithNoNoticeOfItsOwn$'` · `shingo-edge/engine/floor_wire_test.go:117` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: it pinned that a delivered with no order.delivered behind it never ran the clear by itself; no delivery does now → TestDelivered_ABinMovedIntoALoadersWindowKeepsItsParts, and that such a delivered is said stays TestDeliveredNotBound_TheCheckCoversEveryOrigin
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` line on `handleNodeOrderDelivered`
+- verified at: the commit that adds this row
+
+### DEAD — `TestStageTwoPin_G5_NoPullFromMarket`
+- test: `TestStageTwoPin_G5_NoPullFromMarket` · pkg `shingoedge/engine` · run `-run '^TestStageTwoPin_G5_NoPullFromMarket$'` · `shingo-edge/engine/stage_two_window_pins_test.go:263` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the door it refused at is gone
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestGroupMembers_FromTheGroupRow`
+- test: `TestGroupMembers_FromTheGroupRow` · pkg `shingoedge/engine` · run `-run '^TestGroupMembers_FromTheGroupRow$'` · `shingo-edge/engine/node_bins_test.go:492` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: groupMembers had the picker as its one caller; the group row's other readers keep theirs
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide`
+- test: `TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide` · pkg `shingoedge/engine` · run `-run '^TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide$'` · `shingo-edge/engine/changeover_test.go:1541` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the parked side was left out by the pull bit, whatever stood there; it is now either side holding an empty → `TestSequentialReuseSkip_OnlyASideHoldingAnEmptyIsLeftOut`, whose first row is this test's line with the empty said
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` line on `ApplySequentialReuseShortcut`, `docs/changeover-rules.md` rule 10
+- verified at: the commit that adds this row
+
+### DEAD — `TestClearBin_DoubleTapCreatesOneEmptyOut`
+- test: `TestClearBin_DoubleTapCreatesOneEmptyOut` · pkg `shingoedge/engine` · run `-run '^TestClearBin_DoubleTapCreatesOneEmptyOut$'` · `shingo-edge/engine/operator_bin_ops_clear_order_test.go:92` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: one trip for two taps is Core's → TestWindowTrip_ClearThenPushEmptyIsOneTrip, TestWindowTrip_TwoTapsAtOnce; the station files none → TestTap_TheStationAsksAndFilesNoMove
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestClearBin_EmptyOutIsCreatedAfterTheClearCommits`
+- test: `TestClearBin_EmptyOutIsCreatedAfterTheClearCommits` · pkg `shingoedge/engine` · run `-run '^TestClearBin_EmptyOutIsCreatedAfterTheClearCommits$'` · `shingo-edge/engine/operator_bin_ops_clear_order_test.go:63` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the clear and its trip are one commit → TestWindowTrip_EveryWindow; the station files none → TestTap_TheStationAsksAndFilesNoMove
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestClearBin_FiresEmptyOut_AMRFed`
+- test: `TestClearBin_FiresEmptyOut_AMRFed` · pkg `shingoedge/engine` · run `-run '^TestClearBin_FiresEmptyOut_AMRFed$'` · `shingo-edge/engine/operator_bin_ops_test.go:160` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the full's order confirmed by the clear → TestClearBin_ConfirmsTheFullItEmptied; the empty-out → TestWindowTrip_EveryWindow
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestClearBin_FiresEmptyOut_PressFed`
+- test: `TestClearBin_FiresEmptyOut_PressFed` · pkg `shingoedge/engine` · run `-run '^TestClearBin_FiresEmptyOut_PressFed$'` · `shingo-edge/engine/operator_bin_ops_test.go:203` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the empty-out with no full's order to confirm → TestWindowTrip_EveryWindow, TestTap_TheStationAsksAndFilesNoMove
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestEmptyOut_ClearNamesTheBinItCleared`
+- test: `TestEmptyOut_ClearNamesTheBinItCleared` · pkg `shingoedge/engine` · run `-run '^TestEmptyOut_ClearNamesTheBinItCleared$'` · `shingo-edge/engine/operator_bin_ops_empty_out_names_bin_test.go:87` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the trip names its cart → TestWindowTrip_EveryWindow; the ask names it → TestTap_TheStationAsksAndFilesNoMove
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestEmptyOut_EnvelopeNamesNoPart`
+- test: `TestEmptyOut_EnvelopeNamesNoPart` · pkg `shingoedge/engine` · run `-run '^TestEmptyOut_EnvelopeNamesNoPart$'` · `shingo-edge/engine/operator_bin_ops_empty_out_test.go:20` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: an empty's trip names no part → TestWindowTrip_EveryWindow; no envelope leaves the station
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestEmptyOut_PushEmptyNamesTheBinItRead`
+- test: `TestEmptyOut_PushEmptyNamesTheBinItRead` · pkg `shingoedge/engine` · run `-run '^TestEmptyOut_PushEmptyNamesTheBinItRead$'` · `shingo-edge/engine/operator_bin_ops_empty_out_names_bin_test.go:108` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: PUSH names the bin the tile showed and its window → TestTap_TheStationAsksAndFilesNoMove; the page sends it → operator-render-clear-panels.test.js
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestFileLoadedOutbound_FilesOnceForOneBin`
+- test: `TestFileLoadedOutbound_FilesOnceForOneBin` · pkg `shingoedge/engine` · run `-run '^TestFileLoadedOutbound_FilesOnceForOneBin$'` · `shingo-edge/engine/loader_outbound_guard_test.go:88` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: one trip for a bin loaded twice → TestWindowTrip_ASecondLoadReplacesTheTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestFileLoadedOutbound_NoDestinationFilesNothing`
+- test: `TestFileLoadedOutbound_NoDestinationFilesNothing` · pkg `shingoedge/engine` · run `-run '^TestFileLoadedOutbound_NoDestinationFilesNothing$'` · `shingo-edge/engine/loader_outbound_guard_test.go:117` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: no outbound, no trip, and the reason → TestTripOut_EveryWindow, TestWindowTrip_EveryWindow, TestPush_SaysWhyThereIsNothingToSend
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestKanbanPin_ACartLeavesForTheOneOutboundWhateverItsType`
+- test: `TestKanbanPin_ACartLeavesForTheOneOutboundWhateverItsType` · pkg `shingoedge/engine` · run `-run '^TestKanbanPin_ACartLeavesForTheOneOutboundWhateverItsType$'` · `shingo-edge/engine/kanban_pins_cart_out_test.go:15` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the trip goes to the loader's one outbound → TestWindowTrip_EveryWindow; the type it leaves as decides the slot → TestWindowTap_TheMoveIsPlannedOnTheBinAsWritten
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestLoadFallback_RefusesASameNodeL2`
+- test: `TestLoadFallback_RefusesASameNodeL2` · pkg `shingoedge/engine` · run `-run '^TestLoadFallback_RefusesASameNodeL2$'` · `shingo-edge/engine/side_cycle_pins_test.go:940` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: a window that sends to itself makes none → TestTripOut_EveryWindow (a home's full, sent to itself), TestWindowTrip_EveryWindow
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestOutboundMoveInFlight_IgnoresArrivals`
+- test: `TestOutboundMoveInFlight_IgnoresArrivals` · pkg `shingoedge/engine` · run `-run '^TestOutboundMoveInFlight_IgnoresArrivals$'` · `shingo-edge/engine/loader_outbound_guard_test.go:51` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: an order coming in is no trip out → TestTile_ACartWithNoTripIsReadFromTheRows (an order coming in)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestOutboundMoveInFlight_SeesTheSlotsOwnMove`
+- test: `TestOutboundMoveInFlight_SeesTheSlotsOwnMove` · pkg `shingoedge/engine` · run `-run '^TestOutboundMoveInFlight_SeesTheSlotsOwnMove$'` · `shingo-edge/engine/loader_outbound_guard_test.go:29` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the window's live trip is seen → TestTile_ACartWithNoTripIsReadFromTheRows; Core finds it by its cart → TestWindowTrip_ClearThenPushEmptyIsOneTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `docs/scars.md`, edge-engine-l2-guard-sibling-row: the entry goes with the guard
+- verified at: the commit that adds this row
+
+### DEAD — `TestOutboundMoveInFlight_TerminalDoesNotBlock`
+- test: `TestOutboundMoveInFlight_TerminalDoesNotBlock` · pkg `shingoedge/engine` · run `-run '^TestOutboundMoveInFlight_TerminalDoesNotBlock$'` · `shingo-edge/engine/loader_outbound_guard_test.go:72` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: an ended trip is none → TestTile_ACartWithNoTripIsReadFromTheRows (an ended trip); PUSH then makes one → TestScenario_LoaderWindow_OneTripForOneLoad (a cancelled trip)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn`
+- test: `TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn` · pkg `shingoedge/engine` · run `-run '^TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn$'` · `shingo-edge/engine/side_cycle_pins_test.go:691` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the last bin's trip is not this one's → TestWindowTrip_AnotherCartsTripHasTheSamePlace; TestTile_ACartWithNoTripIsReadFromTheRows (the last bin's trip, naming it)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinDoubleTapGuard_ClearAfterPushEmptySkips`
+- test: `TestPinDoubleTapGuard_ClearAfterPushEmptySkips` · pkg `shingoedge/engine` · run `-run '^TestPinDoubleTapGuard_ClearAfterPushEmptySkips$'` · `shingo-edge/engine/side_cycle_pins_test.go:738` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestWindowTrip_ClearThenPushEmptyIsOneTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinDoubleTapGuard_KeysOnTheCart`
+- test: `TestPinDoubleTapGuard_KeysOnTheCart` · pkg `shingoedge/engine` · run `-run '^TestPinDoubleTapGuard_KeysOnTheCart$'` · `shingo-edge/engine/side_cycle_pins_test.go:661` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: a trip is found by its cart → TestWindowTrip_AnotherCartsTripHasTheSamePlace
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinEcho_Stage1DoubleTapSeesItsOwnU2AfterTheEcho`
+- test: `TestPinEcho_Stage1DoubleTapSeesItsOwnU2AfterTheEcho` · pkg `shingoedge/engine` · run `-run '^TestPinEcho_Stage1DoubleTapSeesItsOwnU2AfterTheEcho$'` · `shingo-edge/engine/echo_crossnode_pins_test.go:315` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: one trip at stage 1 however often tapped → TestWindowTrip_TwoTapsAtOnce, TestWindowTrip_EveryWindow (a stage 1's bare cart); the station guards nothing of its own
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestPinFold_ClearWhenThePreReadFails`
+- test: `TestPinFold_ClearWhenThePreReadFails` · pkg `shingoedge/engine` · run `-run '^TestPinFold_ClearWhenThePreReadFails$'` · `shingo-edge/engine/fold_pins_test.go:201` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: its case, a Core whose node-bins read fails, is the fixture of TestPinFold_ClearAgainstTodaysCoreResponse: the clear stands and no node-bins read is made
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinOutbound_BlankFilesNothing_AtAllThreeSites`
+- test: `TestPinOutbound_BlankFilesNothing_AtAllThreeSites` · pkg `shingoedge/engine` · run `-run '^TestPinOutbound_BlankFilesNothing_AtAllThreeSites$'` · `shingo-edge/engine/side_cycle_pins_test.go:839` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestTripOut_EveryWindow, TestWindowTrip_EveryWindow, TestPush_SaysWhyThereIsNothingToSend
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites`
+- test: `TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites` · pkg `shingoedge/engine` · run `-run '^TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites$'` · `shingo-edge/engine/side_cycle_pins_test.go:790` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: one site, Core's, reads the loader's own row → TestWindowTrip_EveryWindow, TestWindowTrip_AFixedSetupThenPush
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `docs/scars.md`, edge-engine-outbound-stale-claim: the entry goes, the station resolves no outbound
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites`
+- test: `TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites` · pkg `shingoedge/engine` · run `-run '^TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites$'` · `shingo-edge/engine/side_cycle_pins_test.go:900` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestTripOut_EveryWindow (a home's full, sent to itself), TestWindowTrip_EveryWindow
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPin_ALoadWhoseReplyWasLostFilesItsOutboundOnTheRetry`
+- test: `TestPin_ALoadWhoseReplyWasLostFilesItsOutboundOnTheRetry` · pkg `shingoedge/engine` · run `-run '^TestPin_ALoadWhoseReplyWasLostFilesItsOutboundOnTheRetry$'` · `shingo-edge/engine/load_reply_lost_pin_test.go:16` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the trip is in the LOAD's commit, so a lost reply loses none → TestScenario_LoaderWindow_TheAnswerIsLost, TestScenario_LoaderWindow_TheBinLeavesHoweverTheAnswerComes
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_DoubleTap_StillExactlyOneMove`
+- test: `TestPushEmptyOut_DoubleTap_StillExactlyOneMove` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_DoubleTap_StillExactlyOneMove$'` · `shingo-edge/engine/operator_bin_ops_test.go:359` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestWindowTrip_TwoTapsAtOnce, TestWindowTrip_ClearThenPushEmptyIsOneTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_EmptyWindow_CreatesExactlyOneMove`
+- test: `TestPushEmptyOut_EmptyWindow_CreatesExactlyOneMove` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_EmptyWindow_CreatesExactlyOneMove$'` · `shingo-edge/engine/operator_bin_ops_test.go:290` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestTap_TheStationAsksAndFilesNoMove (PUSH EMPTY), TestPush_AfterARestartMakesTheTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_FullWindow_ReturnsError`
+- test: `TestPushEmptyOut_FullWindow_ReturnsError` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_FullWindow_ReturnsError$'` · `shingo-edge/engine/operator_bin_ops_test.go:312` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: a full an unloader has not cleared: Core's reason → TestPush_SaysWhyThereIsNothingToSend (an unloader's full)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_NonManualSwapNode_ReturnsError`
+- test: `TestPushEmptyOut_NonManualSwapNode_ReturnsError` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_NonManualSwapNode_ReturnsError$'` · `shingo-edge/engine/operator_bin_ops_test.go:335` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: a node no loader names: Core says so → TestWindowTrip_EveryWindow (a window no loader names)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_UnreachableCoreSaysSoInsteadOfClaimingTheSlotIsEmpty`
+- test: `TestPushEmptyOut_UnreachableCoreSaysSoInsteadOfClaimingTheSlotIsEmpty` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_UnreachableCoreSaysSoInsteadOfClaimingTheSlotIsEmpty$'` · `shingo-edge/engine/core_unreachable_messages_test.go:58` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: PUSH reads nothing of the station's bins copy: it asks Core, and an answer that does not come is every ask's (TestOperatorStations_APendingPushBinIsHeldAsAnAsk)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestListActiveByNodeKeys_MatchesPerNodeCalls`
+- test: `TestListActiveByNodeKeys_MatchesPerNodeCalls` · pkg `shingoedge/store` · run `-run '^TestListActiveByNodeKeys_MatchesPerNodeCalls$'` · `shingo-edge/store/station_view_batch_test.go:68` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the per-node read it was compared with is gone with its last caller; each tile's orders are asserted by value → TestListActiveByNodeKeys_EachTileItsOrders
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestResolveReportedPoints_CurrentStationWinsEvenWhenOnlyTheAliasReadsIt`
+- test: `TestResolveReportedPoints_CurrentStationWinsEvenWhenOnlyTheAliasReadsIt` · pkg `shingocore/service` · run `-run '^TestResolveReportedPoints_CurrentStationWinsEvenWhenOnlyTheAliasReadsIt$'` · `shingo-core/service/robot_station_resolver_docker_test.go:106` @ `896b4cbb` · tags `docker`
+- code: DEAD
+- assertion map: the resolver takes one name, so no order between two is left to pin; that the last station never places a bin → TestStrandedBin_IsNeverBookedAtTheRobotsLastStation
 - mutation: none run
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none

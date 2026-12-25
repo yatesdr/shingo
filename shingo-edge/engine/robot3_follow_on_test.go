@@ -227,7 +227,7 @@ func TestRobot3_TheFollowOnsRetrieveSpec(t *testing.T) {
 			}
 			node, err := db.GetProcessNode(nodeID)
 			testutil.MustNoErr(t, err, "node")
-			counted, err := eng.carrierToPosition(nodeID, requestedClaimAtNode(db, node), "INDEX-B", 4, ordermgr.Attached("EP-COUNT"))
+			counted, err := eng.carrierToPosition(node, requestedClaimAtNode(db, node), "INDEX-B", 4, ordermgr.Attached("EP-COUNT"))
 			testutil.MustNoErr(t, err, "a carrier asked for with a count")
 			wantCounted := int64(4)
 			if c.empty {

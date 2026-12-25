@@ -486,24 +486,6 @@ func holdGroupRow(t *testing.T, eng *Engine, group string, members ...string) {
 	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply")
 }
 
-// TestGroupMembers_FromTheGroupRow: a group's members come from its group row
-// on the bins copy; a name with no group row there is not known, and the miss
-// rebuilds the station lists so an unwatched group is watched from then on.
-func TestGroupMembers_FromTheGroupRow(t *testing.T) {
-	t.Parallel()
-	eng, _ := binsEngine(t, testEngineDB(t))
-	if _, known := eng.groupMembers("MKT"); known {
-		t.Error("nothing held: a group read as known")
-	}
-	holdGroupRow(t, eng, "MKT", "MKT.S1", "MKT.S2")
-	if got, known := eng.groupMembers("MKT"); !known || !slices.Equal(got, []string{"MKT.S1", "MKT.S2"}) {
-		t.Errorf("members = %v (known %v), want [MKT.S1 MKT.S2]", got, known)
-	}
-	if _, known := eng.groupMembers("MKT.S1"); known {
-		t.Error("a member row (not a group) read as a group")
-	}
-}
-
 // TestContainmentNodeMatches_FromTheContainmentCopy: a group containment
 // destination's members are the containment copy's children; no copy held is
 // no match.

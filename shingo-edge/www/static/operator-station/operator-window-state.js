@@ -79,11 +79,10 @@ export function nodeFacts(entry) {
 }
 
 // isOwnEmptyOut reports whether order o is this CONSUME node's own empty-out:
-// a move whose source_node is this node. The Edge sends the empty-out with no
-// part (createUnloaderEmptyOut), so it is attributed by where it leaves FROM;
-// matched by payload_code it would drop from every card while its carrier
-// leaves. Nothing broader: a blank move arriving at a produce home, or from
-// another node, is not this node's carrier leaving.
+// a move whose source_node is this node. The empty-out names no part, so it is
+// attributed by where it leaves FROM; matched by payload_code it would drop from
+// every card while its carrier leaves. Nothing broader: a blank move arriving at
+// a produce home, or from another node, is not this node's carrier leaving.
 // PIN: TestJSUnits/operator-window-state.test.js (cases 24 to 27)
 export function isOwnEmptyOut(entry, o) {
     const coreNode = (entry.node && entry.node.core_node_name) || '';

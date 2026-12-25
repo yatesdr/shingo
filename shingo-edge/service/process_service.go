@@ -1,11 +1,9 @@
 package service
 
 import (
-	"database/sql"
 	"fmt"
 	"strings"
 
-	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/lineside"
@@ -84,53 +82,19 @@ func (s *ProcessService) ContainmentStates() (map[int64]string, error) {
 // SetContainment stamps or clears the containment destination on every live
 // style's PRODUCE claims of one process — the settings toggle's write, a
 // batch editor over the claims, which remain the storage. Produce claims
-// only: the divert scopes to FG-bound legs, which ride produce claims.
-//
-// Each claim is echoed through InputFromClaim, so the stamp touches only the
-// containment route, and called_by records the actor. One transaction for the
-// whole stamp: the store's claim write refuses a lane on any leg (kinds, Core's
-// lane set), and a refusal on any claim leaves the process as it was.
+// only: the divert scopes to FG-bound legs, which ride produce claims. The
+// destination is asked of Core's list (kinds) as a claim's leg is, and nothing
+// is written when it is refused; what else a claim names is not the switch's
+// to judge (processes.SetContainmentDestination).
 func (s *ProcessService) SetContainment(kinds domain.CoreNodeKinds, processID int64, enabled bool, destination, by string) error {
 	dest := strings.TrimSpace(destination)
 	if enabled && dest == "" {
 		return fmt.Errorf("a containment destination is required when the hold is enabled")
 	}
-	styles, err := s.db.ListStylesByProcess(processID)
-	if err != nil {
+	if err := kinds.RefuseLegs(domain.NodeClaimInput{ContainmentDestination: dest}); err != nil {
 		return err
 	}
-	type stamp struct {
-		in    domain.NodeClaimInput
-		node  string
-		style string
-	}
-	var stamps []stamp
-	for _, st := range styles {
-		claims, err := s.db.ListStyleNodeClaims(st.ID)
-		if err != nil {
-			return err
-		}
-		for _, c := range claims {
-			if c.Role != protocol.ClaimRoleProduce {
-				continue
-			}
-			if c.ContainmentDestination == dest {
-				continue // already there — idempotent on replays
-			}
-			in := domain.InputFromClaim(c)
-			in.ContainmentDestination = dest
-			in.CalledBy = by
-			stamps = append(stamps, stamp{in: in, node: c.CoreNodeName, style: st.Name})
-		}
-	}
-	return s.db.Transaction(func(tx *sql.Tx) error {
-		for _, st := range stamps {
-			if _, _, err := processes.UpsertClaimChecked(tx, kinds, st.in); err != nil {
-				return fmt.Errorf("stamp containment on %s (style %s): %w", st.node, st.style, err)
-			}
-		}
-		return nil
-	})
+	return processes.SetContainmentDestination(s.db.DB, processID, dest, by)
 }
 
 // Create inserts a new process and returns the new row id. (The

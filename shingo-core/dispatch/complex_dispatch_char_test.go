@@ -154,6 +154,65 @@ func TestComplexIntake_RefusesASetDownThatNamesNoNode(t *testing.T) {
 	}
 }
 
+// TestComplexIntake_RefusesALiftThatNamesNoPlace pins that a lift with neither a
+// node nor a bin is refused at intake, naming its step, with no row written, though
+// a bin of its part stands in the plant: a line draws from its own source, never
+// from wherever its part is. A station whose save did not ask for the source sends
+// one. A lift that names its bin goes to where that bin stands.
+//
+// Scar: with an earlier step's group full, the order was stored with the lift as
+// sent, which no later pass reads.
+func TestComplexIntake_RefusesALiftThatNamesNoPlace(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	storage, line, bp := testdb.SetupTestData(t, db)
+	bin := testdb.CreateBinAtNode(t, db, bp.Code, storage.ID, "BIN-NOPLACE")
+	ngrp, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
+	testutil.MustNoErr(t, err, "the group type")
+	full := &nodes.Node{Name: "NOPLACE-FULL", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrp.ID}
+	testutil.MustNoErr(t, db.CreateNode(full), "a group")
+	slot := &nodes.Node{Name: "NOPLACE-FULL-S1", Enabled: true, ParentID: &full.ID}
+	testutil.MustNoErr(t, db.CreateNode(slot), "its one slot")
+	testdb.CreateBinAtNode(t, db, bp.Code, slot.ID, "BIN-NOPLACE-FULL")
+	const says = "lifts a bin but names no place to find it: check the line's inbound source"
+	for _, c := range []struct {
+		name, uuid, want string
+		steps            []protocol.ComplexOrderStep
+	}{
+		{name: "a full of the part", uuid: "noplace-full", want: "step 1 of 2 " + says,
+			steps: []protocol.ComplexOrderStep{{Action: protocol.ActionPickup}, prDrop(line.Name)}},
+		{name: "an empty for the part", uuid: "noplace-empty", want: "step 1 of 2 " + says,
+			steps: []protocol.ComplexOrderStep{{Action: protocol.ActionPickup, Empty: true}, prDrop(line.Name)}},
+		{name: "after a set-down in a full group", uuid: "noplace-after-full", want: "step 3 of 4 " + says,
+			steps: []protocol.ComplexOrderStep{prPick(line.Name), prDrop(full.Name), {Action: protocol.ActionPickup}, prDrop(line.Name)}},
+		{name: "it names its bin", uuid: "noplace-names-bin",
+			steps: []protocol.ComplexOrderStep{{Action: protocol.ActionPickup, BinID: bin.ID}, prDrop(line.Name)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, _ := newTestDispatcherWithResolver(t, db)
+			env := testEnvelope()
+			env.ID = "env-" + c.uuid
+			refusals := d.RefusalsFor(env, func() {
+				d.HandleComplexOrderRequest(env, &protocol.ComplexOrderRequest{OrderUUID: c.uuid,
+					PayloadCode: bp.Code, Quantity: 1, Steps: c.steps})
+			})
+			o, err := db.GetOrderByUUID(c.uuid)
+			if c.want == "" {
+				testutil.MustNoErr(t, err, "the order")
+			} else if err == nil && o != nil {
+				t.Errorf("an order was written with the steps %s, want none", o.StepsJSON)
+			}
+			if c.want == "" {
+				if len(refusals) != 0 {
+					t.Errorf("refusals = %+v, want none", refusals)
+				}
+			} else if len(refusals) != 1 || refusals[0].ErrorCode != "invalid_steps" || refusals[0].Detail != c.want {
+				t.Errorf("refusals = %+v, want one invalid_steps saying %q", refusals, c.want)
+			}
+		})
+	}
+}
+
 // ── DispatchPreparedComplex: guard / fail / queue-reason branches ─────────────
 
 // TestChar_DispatchPreparedComplex_NonAcquiringStatus_NoOp pins the entry guard

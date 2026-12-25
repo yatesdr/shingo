@@ -227,7 +227,7 @@ func (m *Manager) coreMoved(order *orders.Order, w CoreWord) {
 	// Held delivered facts can meet no delivered word now. A dug order's
 	// confirm is its delivery (Core never says delivered), so they run the
 	// follow-ons once; any other end drops them.
-	// PIN: TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept, TestPullbackIntent_ADugPullbackClearsOnCoresConfirm
+	// PIN: TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept
 	if v, held := m.deliveredFacts.LoadAndDelete(order.ID); held && w.Status == StatusConfirmed {
 		m.DebugLog.Log("delivered follow-ons on Core's confirm: id=%d uuid=%s (no delivered word)", order.ID, order.UUID)
 		m.deliveredFollowOns(order, v.(deliveredSeed), true)
@@ -340,8 +340,8 @@ func (m *Manager) resendCancel(order *orders.Order, w CoreWord) {
 }
 
 // coreDelivered is Core's word that an order is delivered, at the applier's
-// edge. The delivered follow-ons (EventOrderDelivered's carrier check and
-// pullback clear, an auto-confirmed order's confirm) need order.delivered's
+// edge. The delivered follow-ons (EventOrderDelivered's carrier check, an
+// auto-confirmed order's confirm) need order.delivered's
 // facts as well, which Core queues before the status write, so they normally
 // land first. Whichever of the two lands second runs them, once
 // (deliveredFollowOns). Both halves are held in memory: an Edge restart between

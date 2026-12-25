@@ -11,14 +11,14 @@ package engine
 //	                       the hold marker (the audit and the re-release
 //	                       protection) is asked for with it, and Core checks
 //	                       the bin stands there, sets the marker and births
-//	                       the move as one act (OrderRequest.QualityHoldBy).
-//	                       A curtained node's hold is a complex order, whose
-//	                       request has no hold to ask for: there the marker
-//	                       is a separate best-effort call.
+//	                       the order as one act (OrderRequest.QualityHoldBy;
+//	                       a curtained node's is a complex order and asks the
+//	                       same, ComplexOrderRequest.QualityHoldBy).
 //	ReleaseFromContainment — the containment screen's "Verify Good": a
 //	                       verified bin walks from the containment node to
 //	                       the claim's ordinary outbound (the FG drop). The
-//	                       hold marker clears with it.
+//	                       move asks for the end of the bin's hold, as one act
+//	                       with its birth (OrderRequest.QualityRelease).
 //	RecallContainedPayload — the containment screen's recall: bins of a
 //	                       contained payload still sitting at their claims'
 //	                       FG outbound nodes get walked into containment, each
@@ -29,9 +29,9 @@ package engine
 //
 // SCOPE NOTE: the divert itself is Core's (dispatch/ placeForContainment),
 // keyed on the payload flag. These verbs are the human half: one specific
-// bin parked or returned. Both directions are ordinary move orders, so the
+// bin parked or returned. Both directions are ordinary orders, so the
 // order page, the runtime pointer and the provenance machinery treat them
-// like any operator move — which is the point.
+// like any the operator makes — which is the point.
 
 import (
 	"fmt"
@@ -87,9 +87,8 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order
 		return nil, fmt.Errorf("no bin at node %s to hold", node.Name)
 	}
 
-	// Double-tap guard (the U2 empty-out guard's shape): the order layer has
-	// no dedup for move orders, so a second tap while one is in flight would
-	// send two robots for one carrier.
+	// Double-tap guard: the order layer has no dedup for move orders, so a
+	// second tap while one is in flight would file a second move of this bin.
 	if existing, lerr := e.db.ListActiveOrdersByProcessNodeAndType(nodeID, protocol.OrderTypeMove); lerr != nil {
 		return nil, fmt.Errorf("check in-flight move: %w", lerr)
 	} else if len(existing) > 0 {
@@ -115,22 +114,15 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order
 		// the wait until the curtain clears. The pickup names the bin read above:
 		// Core sends the robot for that one, where it then stands, and no other.
 		steps, firstWait := withCurtainWaits([]protocol.ComplexOrderStep{
-			{Action: protocol.ActionPickup, Node: node.CoreNodeName, BinID: bin.BinID},
+			{Action: protocol.ActionPickup, Node: node.CoreNodeName, BinID: bin.BinID, Takes: protocol.TakesOld},
 			{Action: protocol.ActionDropoff, Node: containment},
 		}, curtained, func(n string) protocol.ComplexOrderStep { return stationWait(n, release.PurposeSwap) })
-		order, err = e.orderMgr.CreateComplexOrderWithPayload(&nodeIDCopy, 1, containment, node.CoreNodeName, steps, true,
-			bin.PayloadCode, ordermgr.NoDemand())
+		order, err = e.orderMgr.CreateHoldComplexOrder(&nodeIDCopy, containment, node.CoreNodeName, steps, bin.PayloadCode, actor,
+			ordermgr.NoDemand())
 		if err != nil {
 			return nil, fmt.Errorf("create containment move: %w", err)
 		}
 		e.writeCreationIntent(order.ID, firstWait, release.PurposeSwap, actor, release.Choices{})
-		// A complex request has no hold to ask for (OrderRequest.QualityHoldBy is
-		// a move's), so the marker is a separate best-effort call. The move IS the
-		// containment: a failed marker write logs and continues rather than telling
-		// an operator their hold failed when the robot is already coming.
-		if err := e.SetBinQualityHold(bin.BinID, true, actor); err != nil {
-			log.Printf("quality-hold: move %d created but the Core hold marker failed for bin %d: %v", order.ID, bin.BinID, err)
-		}
 	} else {
 		// THE HOLD IS ONE CORE ACT: the move names the bin read above and asks
 		// for its hold, and Core refuses the move unless that bin stands on the
@@ -274,18 +266,12 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 		return nil, fmt.Errorf("a move order (%d) is already in flight for node %s", existing[0].ID, cont.Name)
 	}
 
-	// The move FIRST, naming the verified bin, and the hold clear after it: every
-	// refusal above precedes every side effect, and the marker write is the
-	// release's audit tail, not its gate. A failed clear leaves the marker on a
-	// bin that is leaving: logged, and the bin's arrival at the FG outbound
-	// supersedes the stale chip on any screen that refreshes.
-	order, err := e.orderMgr.CreateMoveOrderWithPayloadCodeForBin(&nodeID, 1, containmentNodeName, outbound, payloadCode, binID, true,
-		ordermgr.NoDemand())
+	// THE RELEASE IS ONE CORE ACT: the move names the verified bin and asks for
+	// the end of its hold, and Core refuses the move, the hold left on, unless
+	// that bin stands on the node.
+	order, err := e.orderMgr.CreateHoldReleaseMoveOrder(&nodeID, containmentNodeName, outbound, payloadCode, binID, ordermgr.NoDemand())
 	if err != nil {
 		return nil, fmt.Errorf("create release move: %w", err)
-	}
-	if err := e.SetBinQualityHold(binID, false, actor); err != nil {
-		log.Printf("quality-hold: release move %d created but the hold clear failed for bin %d: %v", order.ID, binID, err)
 	}
 	if err := e.db.UpdateProcessNodeRuntimeOrders(nodeID, &order.ID, nil); err != nil {
 		log.Printf("quality-hold: update runtime orders for containment node %d: %v", nodeID, err)
@@ -363,12 +349,12 @@ func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []strin
 	return created, refusals, nil
 }
 
-// SetBinQualityHold sets or clears a bin's quality-hold marker on Core: an ask
-// (bin.quality_hold). ErrAskPending when Core has not answered within
-// AskWait; the marker is then Core's to set when the ask arrives, and the
-// containment feed shows it.
-func (e *Engine) SetBinQualityHold(binID int64, hold bool, by string) error {
-	req := map[string]any{"bin_id": binID, "hold": hold, "by": by}
+// ClearBinQualityHold takes a bin's quality hold off on Core with no move: an
+// ask (bin.quality_hold), for a bin no VERIFY GOOD reaches. ErrAskPending when
+// Core has not answered within AskWait; the marker is then Core's to clear when
+// the ask arrives, and the containment feed shows it.
+func (e *Engine) ClearBinQualityHold(binID int64, by string) error {
+	req := map[string]any{"bin_id": binID, "hold": false, "by": by}
 	_, err := askOrRefuse[struct{}](e, protocol.AskQualityHold, req)
 	return err
 }

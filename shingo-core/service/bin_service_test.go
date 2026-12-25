@@ -675,7 +675,8 @@ func TestRefuseOccupied_ALiveDeliveryHeadingThereIsRefusedAtEveryDoor(t *testing
 // person cannot put a bin on a node a live order is still to set a bin down on,
 // whatever its last drop. A two-robot supply sets its bin down on its staging,
 // lifts it again and sets it on the line: until the staging set-down has run
-// (steps_done) each door refuses the staging, naming the order. Once it has
+// (steps_done) each door refuses the staging, naming the order. So does a robot
+// that is to stand there with its bin until it is released. Once it has
 // run, at a node no step still to run touches, and for its own cart, it does not.
 //
 // Scar: in the certification kit's run a hand move put a bin on a staging a
@@ -715,6 +716,38 @@ func TestRefuseOccupied_AnOrderStillToSetABinDownThereIsRefusedAtEveryDoor(t *te
 			}
 			if n, err := f.db.CountBinsByNode(stage.ID); err != nil || n != 0 {
 				t.Errorf("%s: %s holds %d bins (err %v) after the refusal, want 0", door.name, stage.Name, n, err)
+			}
+		}
+	})
+
+	t.Run("refused while its robot is to hold its bin there", func(t *testing.T) {
+		t.Parallel()
+		f := newDoorsFixture(t)
+		// holding is an order whose robot fetched its bin and stands at a spot with
+		// it, released from there or not.
+		holding := func(name string, released int) (spot, line *nodes.Node, order *orders.Order) {
+			spot, line = f.node(name+"-SPOT"), f.node(name+"-LINE")
+			order = testdb.CreateOrder(t, f.db, func(o *orders.Order) {
+				o.OrderType, o.Status = protocol.OrderTypeComplex, protocol.StatusStaged
+				o.SourceNode, o.DeliveryNode = f.from.Name, line.Name
+				o.StepsJSON = fmt.Sprintf(`[{"action":"pickup","node":%q},{"action":"wait","node":%q,"wait_kind":"station"},`+
+					`{"action":"dropoff","node":%q}]`, f.from.Name, spot.Name, line.Name)
+			})
+			testutil.MustNoErr(t, f.db.AdvanceOrderStepsDone(order.ID, 2), "its robot is there")
+			testutil.MustNoErr(t, f.db.UpdateOrderWaitIndex(order.ID, 0, released), "its release")
+			testdb.ClaimBinForTest(t, f.db, f.newBin(name+"-CART", f.transit.ID).ID, order.ID)
+			return spot, line, order
+		}
+		for i, door := range f.doors() {
+			spot, line, order := holding(fmt.Sprintf("MR-HOLD-%d", i), 0)
+			want := fmt.Sprintf("%s already has order %d on its way to it (the robot of order %d holds a bin there "+
+				"before it goes on to %s); put the bin somewhere else, or cancel that order first",
+				spot.Name, order.ID, order.ID, line.Name)
+			if err := door.put(spot); err == nil || err.Error() != want {
+				t.Errorf("%s onto %s, where the robot of order %d holds its bin: error = %v, want %q", door.name, spot.Name, order.ID, err, want)
+			}
+			if left, _, _ := holding(fmt.Sprintf("MR-LEFT-%d", i), 1); door.put(left) != nil {
+				t.Errorf("%s onto %s, which the robot has left, was refused", door.name, left.Name)
 			}
 		}
 	})

@@ -99,7 +99,7 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 	// Core's release points, answered from the database (release_fake_points_test.go).
 	eng.points = dbPoints{db: db}
 	eng.stationService = service.NewStationService(db)
-	eng.stationService.SetChangeoverActResolver(func(node string) bool { return eng.actOutAt(node) })
+	eng.stationService.SetOldOrdersResolver(eng.OldOrdersAt)
 	eng.stationService.SetCoreWaitResolver(cardCoreWait)
 	eng.stationService.SetWorksLineResolver(worksTheCell)
 	eng.changeoverService = service.NewChangeoverService(db)
@@ -504,6 +504,7 @@ func TestReleaseStagedOrders_RejectsNonTwoRobot(t *testing.T) {
 		UOPCapacity:         100,
 		InboundStaging:      "PRODUCE-IN-STAGING",
 		OutboundStaging:     "PRODUCE-OUT-STAGING",
+		InboundSource:       "EMPTY-STORAGE",
 		OutboundDestination: "FILLED-STORAGE",
 	}); err != nil {
 		t.Fatalf("flip claim swap mode: %v", err)

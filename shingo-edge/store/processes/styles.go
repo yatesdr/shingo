@@ -7,7 +7,6 @@ package processes
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -211,49 +210,28 @@ func DeleteStyle(db *sql.DB, id int64) error {
 
 // RestoreStyle un-retires a style, the undo that makes the delete reversible.
 // DeleteStyle retires no claim, so the style's live claims come back with it,
-// and each is asked what a claim write is asked of Core's list: one naming a
-// node another station claims refuses the restore, with the same exemption
-// (refuseClaimedElsewhere), before the one write. It does not re-enable the
-// reporting points: resuming a PLC poll is its own deliberate act, not a side
-// effect of undoing a delete.
-// PIN: TestRestoreStyle_ANodeAnotherStationClaimsIsRefusedByName.
+// and each is asked what a claim write is asked, before the one write: its
+// swap type's routing (refuseBlankRouting), and Core's list, one naming a node
+// another station claims refusing the restore, with the same exemption
+// (refuseClaimedElsewhere). It does not re-enable the reporting points:
+// resuming a PLC poll is its own deliberate act, not a side effect of undoing
+// a delete.
+// PIN: TestRestoreStyle_ANodeAnotherStationClaimsIsRefusedByName, TestABlankSource_NoDoorSpreadsIt.
 func RestoreStyle(db *sql.DB, kinds domain.CoreNodeKinds, id int64) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := refuseRestoredClaims(tx, kinds, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE styles SET deleted_at = NULL WHERE id=? AND deleted_at IS NOT NULL`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// refuseRestoredClaims is refuseClaimedElsewhere over the live claims of the
-// style a restore brings back. A list that marks no node reads nothing.
-func refuseRestoredClaims(tx *sql.Tx, kinds domain.CoreNodeKinds, styleID int64) error {
-	if len(kinds.ClaimedBy) == 0 {
-		return nil
-	}
-	rows, err := tx.Query(`SELECT core_node_name, COALESCE(paired_core_node, '') FROM style_node_claims
-		WHERE style_id = ? AND`+liveClaims, styleID)
+	style, err := GetStyle(tx, id)
 	if err != nil {
 		return err
 	}
-	var claims []NodeClaimInput
-	for rows.Next() {
-		var in NodeClaimInput
-		if err := rows.Scan(&in.CoreNodeName, &in.PairedCoreNode); err != nil {
-			rows.Close()
-			return err
-		}
-		claims = append(claims, in)
+	claims, err := storedRouting(tx, id)
+	if err != nil {
+		return err
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := refuseBlankRouting(claims, style.Name); err != nil {
 		return err
 	}
 	for _, in := range claims {
@@ -261,7 +239,10 @@ func refuseRestoredClaims(tx *sql.Tx, kinds domain.CoreNodeKinds, styleID int64)
 			return err
 		}
 	}
-	return nil
+	if _, err := tx.Exec(`UPDATE styles SET deleted_at = NULL WHERE id=? AND deleted_at IS NOT NULL`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // cloneClaimColumns is the verbatim-copy column list for cloneStyleTx, one
@@ -298,10 +279,12 @@ const notLoaderClaim = ` swap_mode != '` + string(protocol.SwapModeManualSwap) +
 // cloneStyleTx inserts a new style in src's process and copies src's live
 // claims verbatim, less what notLoaderClaim leaves behind, in the caller's
 // transaction, stamping the copies with source and calledBy: a clone is its
-// own act. It returns the new style id (CloneStyle). A copied claim naming a
-// lane on any leg refuses the clone, naming the source style, the claim's node
-// and the leg (refuseStoredLegs): the source is fixed first, nothing is
-// cleared on the way. The dedicated-spot check is the caller's.
+// own act. It returns the new style id (CloneStyle). The copy never meets
+// UpsertClaim, so what that refuses of a claim's legs refuses the clone,
+// naming the source style, the claim's node and the leg: a routing field its
+// swap type requires left blank (refuseBlankRouting), and a leg Core's list
+// refuses (refuseStoredLegs). The source is fixed first, nothing is cleared on
+// the way. The dedicated-spot check is the caller's.
 func cloneStyleTx(tx *sql.Tx, kinds domain.CoreNodeKinds, src *Style, name, description, source, calledBy string) (int64, error) {
 	res, err := tx.Exec(
 		`INSERT INTO styles (name, description, process_id) VALUES (?, ?, ?)`,
@@ -321,7 +304,14 @@ func cloneStyleTx(tx *sql.Tx, kinds domain.CoreNodeKinds, src *Style, name, desc
 	if err != nil {
 		return 0, err
 	}
-	if err := refuseStoredLegs(tx, kinds, newID, fmt.Sprintf("style %q", src.Name)); err != nil {
+	copied, err := storedRouting(tx, newID)
+	if err != nil {
+		return 0, err
+	}
+	if err := refuseBlankRouting(copied, src.Name); err != nil {
+		return 0, err
+	}
+	if err := refuseStoredLegs(kinds, copied, src.Name); err != nil {
 		return 0, err
 	}
 	return newID, nil
@@ -360,92 +350,56 @@ func CloneStyle(db *sql.DB, kinds domain.CoreNodeKinds, srcID int64, name, descr
 	return newID, nil
 }
 
-// copiedClaim is the slice of a freshly copied claim row the clone's lane
-// refusal reads (readCopiedClaims, refuseCopiedLegs).
-type copiedClaim struct {
-	node                               string
-	swapMode                           protocol.SwapMode
-	payload                            string
-	allowed                            []string
-	inboundSource, outboundDestination string
-	inboundStaging, outboundStaging    string
-	containment                        string
-	partial                            string
-	paired                             string
-	keepStagedNode                     string
-	pairedStaging                      string
-}
-
-// legs is the copied row's legs (domain.ClaimLegs) as a claim input, for the
-// lane refusal.
-func (c *copiedClaim) legs() NodeClaimInput {
-	return NodeClaimInput{
-		InboundSource: c.inboundSource, OutboundDestination: c.outboundDestination,
-		ContainmentDestination: c.containment,
-		PartialDestination:     c.partial,
-		InboundStaging:         c.inboundStaging, OutboundStaging: c.outboundStaging,
-		KeepStagedNode:          &c.keepStagedNode,
-		ChangeoverPairedStaging: &c.pairedStaging,
-	}
-}
-
-// refuseStoredLegs reads one style's live claims as this transaction has
-// written them and refuses the first leg the leg rule refuses. One SELECT, and
-// none when no node list is heard (empty kinds refuse nothing).
-func refuseStoredLegs(tx *sql.Tx, kinds domain.CoreNodeKinds, styleID int64, from string) error {
-	if kinds.Empty() {
-		return nil
-	}
-	rows, err := readCopiedClaims(tx, styleID)
+// storedRouting reads one style's live claims as this transaction sees them,
+// in node order, as claim inputs that carry the routing alone: what a claim's
+// legs name (domain.ClaimLegs), its swap type and its paired position.
+func storedRouting(tx *sql.Tx, styleID int64) ([]NodeClaimInput, error) {
+	rows, err := tx.Query(`SELECT core_node_name, role, swap_mode, COALESCE(paired_core_node, ''),
+		inbound_source, outbound_destination, inbound_staging, outbound_staging,
+		containment_destination, partial_destination, keep_staged_node, changeover_paired_staging
+		FROM style_node_claims WHERE style_id = ? AND`+liveClaims+` ORDER BY core_node_name`, styleID)
 	if err != nil {
-		return fmt.Errorf("read copied claims for the lane check: %w", err)
+		return nil, err
 	}
-	return refuseCopiedLegs(kinds, rows, from)
+	defer rows.Close()
+	var out []NodeClaimInput
+	for rows.Next() {
+		in := NodeClaimInput{KeepStagedNode: new(string), ChangeoverPairedStaging: new(string)}
+		if err := rows.Scan(&in.CoreNodeName, &in.Role, &in.SwapMode, &in.PairedCoreNode,
+			&in.InboundSource, &in.OutboundDestination, &in.InboundStaging, &in.OutboundStaging,
+			&in.ContainmentDestination, &in.PartialDestination, in.KeepStagedNode, in.ChangeoverPairedStaging); err != nil {
+			return nil, err
+		}
+		out = append(out, in)
+	}
+	return out, rows.Err()
 }
 
-// refuseCopiedLegs refuses the first copied claim, by node name, with a
-// refused leg: "<from>, claim at <node>: <leg>: <sentence>".
-func refuseCopiedLegs(kinds domain.CoreNodeKinds, rows map[string]*copiedClaim, from string) error {
-	nodes := make([]string, 0, len(rows))
-	for node := range rows {
-		nodes = append(nodes, node)
-	}
-	slices.Sort(nodes)
-	for _, node := range nodes {
-		if err := kinds.RefuseLegs(rows[node].legs()); err != nil {
-			return fmt.Errorf("%s, claim at %s: %w", from, node, err)
+// refuseBlankRouting refuses the first of style's stored claims that leaves
+// blank a routing field its swap type requires (domain.RefuseBlankRouting):
+// `style "<name>", claim at <node>: <field>: <sentence>`. A loader or unloader
+// row is not asked: what it carries is Core's to say.
+func refuseBlankRouting(claims []NodeClaimInput, style string) error {
+	for _, in := range claims {
+		if in.IsLoaderNode() {
+			continue
+		}
+		if err := domain.RefuseBlankRouting(in); err != nil {
+			return fmt.Errorf("style %q, claim at %s: %w", style, in.CoreNodeName, err)
 		}
 	}
 	return nil
 }
 
-// readCopiedClaims loads the just-inserted copies for the lane refusal. An
-// allowed_payload_codes value that does not parse (the column's legacy empty
-// default) reads as no allowed list.
-func readCopiedClaims(tx *sql.Tx, targetID int64) (map[string]*copiedClaim, error) {
-	gr, err := tx.Query(`SELECT core_node_name, swap_mode, payload_code, allowed_payload_codes,
-		inbound_source, outbound_destination, inbound_staging, outbound_staging,
-		containment_destination, partial_destination,
-		paired_core_node, keep_staged_node, changeover_paired_staging FROM style_node_claims WHERE style_id = ? AND`+liveClaims, targetID)
-	if err != nil {
-		return nil, err
-	}
-	defer gr.Close()
-	out := map[string]*copiedClaim{}
-	for gr.Next() {
-		var c copiedClaim
-		var allowed string
-		if err := gr.Scan(&c.node, &c.swapMode, &c.payload, &allowed, &c.inboundSource,
-			&c.outboundDestination, &c.inboundStaging, &c.outboundStaging,
-			&c.containment, &c.partial, &c.paired, &c.keepStagedNode, &c.pairedStaging); err != nil {
-			return nil, err
+// refuseStoredLegs is refuseBlankRouting for the legs Core's node list refuses
+// (domain.CoreNodeKinds.RefuseLegs); an empty list refuses none.
+func refuseStoredLegs(kinds domain.CoreNodeKinds, claims []NodeClaimInput, style string) error {
+	for _, in := range claims {
+		if err := kinds.RefuseLegs(in); err != nil {
+			return fmt.Errorf("style %q, claim at %s: %w", style, in.CoreNodeName, err)
 		}
-		var allowedList []string
-		_ = json.Unmarshal([]byte(allowed), &allowedList)
-		c.allowed = allowedList
-		out[c.node] = &c
 	}
-	return out, gr.Err()
+	return nil
 }
 
 // StyleImpact is what a style carries, counted so a confirmation can say it.

@@ -302,6 +302,13 @@ type OrderRequest struct {
 	// marker (the move still takes the bin to containment); an older Edge
 	// sends none and keeps its own hold call.
 	QualityHoldBy string `json:"quality_hold_by,omitempty"`
+	// QualityRelease asks Core to take the named bin (BinID) off quality hold: a
+	// station sending a verified bin out of containment. In the move's birth, as
+	// QualityHoldBy is, so a move that is refused leaves the hold on. Ignored
+	// without BinID and on any type but a move. Additive: an older Core ignores
+	// it and leaves the hold on (the containment screen's unhold takes it off);
+	// an older Edge sends none and asks for the clear by itself.
+	QualityRelease bool `json:"quality_release,omitempty"`
 }
 
 // Order origin classes (OrderRequest.OriginClass): how an order related to a
@@ -721,6 +728,24 @@ type OrderCancelled struct {
 
 // --- Complex order payloads ---
 
+// Takes says which bin a pickup of a swap or a tool change is for.
+// PIN: TestTakes_EveryPickupAStationWritesSaysWhichBinItIsFor (shingo-edge)
+type Takes string
+
+const (
+	// TakesOld is the line's old bin: lifted at a line position, it ends off the
+	// line.
+	TakesOld Takes = "old"
+	// TakesNew is a bin this plan has not set down before; it ends on a line
+	// position.
+	TakesNew Takes = "new"
+	// TakesOwn is the bin this plan set down at the same node before.
+	TakesOwn Takes = "own"
+	// TakesClear is what stands in the way at a node the robot is about to hold
+	// at. It ends off the line, and the lift is left out where nothing stands.
+	TakesClear Takes = "clear"
+)
+
 // ComplexOrderStep describes a single step in a complex (multi-leg) order.
 // Node can be a concrete node name or a group node name — Core auto-detects
 // and resolves groups via the group resolver.
@@ -763,14 +788,14 @@ type ComplexOrderStep struct {
 	// any other such pickup waits for a bin at Node.
 	// PIN: TestComplexOrderStep_ElseFrom_MixedVersion
 	ElseFrom string `json:"else_from,omitempty"`
-	// IfThere marks a lift that clears a node the robot is about to hold at: a
-	// tool change's, off a kept spot. Core makes it for a bin in the way, and
-	// takes that bin home, whatever set-down follows; it leaves the lift and the
-	// set-down out where no bin stands, or the one the order's own fetch takes
-	// (SpareNode). Ignored on a dropoff or wait. An older Core ignores it: the
-	// lift takes the order's part there, or waits for it.
-	// PIN: TestComplexOrderStep_IfThere_MixedVersion
-	IfThere bool `json:"if_there,omitempty"`
+	// Takes says which bin this pickup is for, and Core fits the plan to the
+	// floor by it. Core makes a clearing lift for a bin in the way, and takes
+	// that bin home, whatever set-down follows; it leaves the two out where no
+	// bin stands, or the one the order's own fetch takes (SpareNode). On a pickup
+	// only. Blank from an older station: Core fills it in. An older Core ignores
+	// it: a clearing lift takes the order's part there, or waits for it.
+	// PIN: TestComplexOrderStep_Takes_MixedVersion
+	Takes Takes `json:"takes,omitempty"`
 	// WaitKind declares who may advance a wait step, so a station can tell a
 	// wait it owns (one an operator ends) from one only Core advances, and
 	// Core's release fence keys on the same stamp. Values are WaitKindStation
@@ -846,6 +871,12 @@ type ComplexOrderRequest struct {
 	// rows, and counting two would read every swap-mode episode twice high.
 	OriginID    string `json:"origin_id,omitempty"`
 	OriginClass string `json:"origin_class,omitempty"`
+	// QualityHoldBy is OrderRequest.QualityHoldBy for the bin a pickup names
+	// (ComplexOrderStep.BinID): a station sending a bin to containment off a line
+	// with a light curtain, whose order waits before it lifts. The hold goes on
+	// the bin where it stands, as the pickup goes to it there. Core refuses the
+	// order when no pickup names a bin. Additive, as there.
+	QualityHoldBy string `json:"quality_hold_by,omitempty"`
 }
 
 // UOPDispositionKind names the operator's release-time intent, one per
@@ -1266,14 +1297,14 @@ type LoaderInfo struct {
 	AutoPush bool `json:"auto_push,omitempty"`
 	// PulledDirectly marks a loader whose finished carriers the process pulls
 	// straight off its windows (a two-stage unloader's stage 2, or any loader
-	// but a stage 1): the Edge's CLEAR there sends the carrier nowhere,
+	// but a stage 1): a LOAD or a CLEAR there sends the carrier nowhere,
 	// quietly, and the board says it waits for the line. False, also what a
 	// Core predating this field sends, is the empty-out to OutboundDest.
 	PulledDirectly bool `json:"pulled_directly,omitempty"`
-	// HoldLoaded marks a stage-2 loader whose loaded carts hold until the
+	// HoldLoaded marks a produce loader whose loaded carts hold until the
 	// operator pushes them (or the dwell expires): the load registers, the
-	// tile says holding, and no demand fires until the push. False, also what
-	// a Core predating this field sends, is the load-and-source-at-once.
+	// tile says holding, and no order takes the cart until the push. False,
+	// also what a Core predating this field sends, holds nothing.
 	HoldLoaded bool `json:"hold_loaded,omitempty"`
 	// DwellMinutes is HoldLoaded's safety net, in minutes: the cart
 	// auto-releases this long after a load with no push. Zero, also what a

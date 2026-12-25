@@ -51,8 +51,8 @@ type toolingChangeover struct {
 	// release. Empty for every other position.
 	roundTrip map[string]string
 	// carryOut is each kept spot a leg holds at (withCarryOuts), with where its
-	// bin is set down by a Core that does not choose that itself: the leg takes
-	// what stands there off it first.
+	// bin is set down by a Core that does not choose that itself ("" for where
+	// the leg's own bin comes from): the leg takes what stands there off it first.
 	carryOut map[string]string
 	// toByNode is each incoming claim by the line node it stands on as its own
 	// (planToolingChangeover), for incomingAt.
@@ -61,9 +61,9 @@ type toolingChangeover struct {
 
 // withCarryOuts is t with the kept spots its legs clear on their way in: each
 // spot of either style a leg holds at, but one whose keeping a person stopped
-// (stopped). The leg holds its own bin on the robot there, and nothing on Core
-// keeps a robot away from a spot it only waits on. What stands there is Core's
-// to read, as it sends the robot (protocol.ComplexOrderStep.IfThere).
+// (stopped). The leg's robot waits there with its own bin on it, so the spot
+// should be bare. What stands there is Core's to read, as it sends the robot
+// (protocol.TakesClear).
 // PIN: TestToolChange_ItsLegClearsTheSpotItHoldsOn
 func (t toolingChangeover) withCarryOuts(spots []spotChange, stopped func(spotChange) bool) toolingChangeover {
 	holds := map[string]bool{}
@@ -78,8 +78,8 @@ func (t toolingChangeover) withCarryOuts(spots []spotChange, stopped func(spotCh
 	}
 	t.carryOut = map[string]string{}
 	for _, ch := range spots {
-		if to := cmp.Or(source(ch.leaver), source(ch.keeper)); holds[ch.spot] && to != "" && !stopped(ch) {
-			t.carryOut[ch.spot] = to
+		if holds[ch.spot] && !stopped(ch) {
+			t.carryOut[ch.spot] = cmp.Or(source(ch.leaver), source(ch.keeper))
 		}
 	}
 	return t
@@ -399,13 +399,14 @@ func changeoverTouchedNodes(t toolingChangeover, participants []domain.Participa
 
 // carryOutFirst gives the leg holding on a carryOut node a lift to make first:
 // in front of the pickup of the leg's own incoming carrier, it takes what stands
-// in the way off the node (IfThere), so the hold that follows lands on an empty
-// one. One leg per node (carried); a leg whose hold is elsewhere is left as it
-// is.
+// in the way off the node (TakesClear), so the hold that follows lands on an empty
+// one. One leg per node (carried); a leg whose hold is elsewhere, or that is in
+// error and never ordered, is left as it is.
+// PIN: TestToolChange_ALeavingRowWithNoSourceStillHasItsSpotCleared, TestToolChange_ALegNotOrderedClearsNoSpot
 func (t toolingChangeover) carryOutFirst(a *changeover.NodeAction, carried map[string]bool) {
 	stage := t.stageAt[a.CoreNodeName]
-	to := t.carryOut[stage]
-	if to == "" || carried[stage] {
+	to, holds := t.carryOut[stage]
+	if !holds || carried[stage] || a.Err != nil {
 		return
 	}
 	for _, spec := range []*changeover.OrderSpec{a.SupplyOrder, a.EvacOrder} {
@@ -419,7 +420,8 @@ func (t toolingChangeover) carryOutFirst(a *changeover.NodeAction, carried map[s
 			continue
 		}
 		spec.Complex.Steps = slices.Insert(slices.Clone(steps), pick,
-			protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: stage, IfThere: true}, buildStep("dropoff", to))
+			protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: stage, Takes: protocol.TakesClear},
+			buildStep("dropoff", cmp.Or(to, steps[pick].Node)))
 		carried[stage] = true
 		return
 	}
@@ -483,16 +485,16 @@ func pressRoundTrips(all map[string]string, positions []string) map[string]strin
 //
 // One robot makes the whole trip, and its wait is released with every inbound leg
 // of the line. Its set-down at staging is a bare dropoff, not stagingDropoff: Core
-// neither checks nor holds the spot for it. The lift that brings the bin back
-// names its part, where to fetch one (ElseFrom) and the claim's kept spot: Core
+// neither checks nor holds the spot for it. The lift back names its part, the
+// claim's source as where to fetch one (ElseFrom) and the claim's kept spot: Core
 // sends the robot there where the position holds no bin to carry out.
 // PIN: TestCarryover_TheTripBackNamesWhereToFetch
 func setCarryoverRoundTrip(a *changeover.NodeAction, staging string, from, to *processes.NodeClaim) {
 	position := a.CoreNodeName
 	back := liftOrFetch(staging, nil, to)
-	back.PayloadCode, back.SpareNode = to.PayloadCode, spotNode(to)
+	back.Takes, back.PayloadCode, back.SpareNode = protocol.TakesOwn, to.PayloadCode, spotNode(to)
 	steps := []protocol.ComplexOrderStep{
-		{Action: protocol.ActionPickup, Node: position},
+		takeOld(position),
 		{Action: protocol.ActionDropoff, Node: staging},
 		stationWait(staging, release.PurposeToolingDone),
 		back,
@@ -522,13 +524,16 @@ func (at toolingAt) holdIncoming(a *changeover.NodeAction) {
 //
 // An Add's supply order is a plain retrieve, which has no steps to hold: it
 // becomes the equivalent complex order so the changeover's release can reach
-// it, its fetch naming spare, the incoming claim's kept spot ("" for none), as
-// every fetch of the line does (refillPickup).
+// it, its fetch wanting what the retrieve wanted and naming spare, the incoming
+// claim's kept spot ("" for none), as every fetch of the line does (refillPickup).
+// PIN: TestRefill_AProduceChangeoverAsksForAnEmptyWithOrWithoutASource
 func holdInbound(a *changeover.NodeAction, staging, spare string) {
 	if a.SupplyOrder != nil && a.SupplyOrder.Retrieve != nil {
 		r := a.SupplyOrder.Retrieve
+		fetch := protocol.ComplexOrderStep{Action: protocol.ActionPickup, Takes: protocol.TakesNew,
+			Node: r.SourceNode, Empty: r.RetrieveEmpty, SpareNode: spare}
 		steps := []protocol.ComplexOrderStep{
-			{Action: protocol.ActionPickup, Node: r.SourceNode, SpareNode: spare},
+			fetch,
 			stationWait(staging, release.PurposeToolingDone),
 			{Action: protocol.ActionDropoff, Node: r.DeliveryNode},
 		}
@@ -538,12 +543,9 @@ func holdInbound(a *changeover.NodeAction, staging, spare string) {
 			// shape (a wait, then the pickup at the same node).
 			steps = []protocol.ComplexOrderStep{
 				stationWait(r.SourceNode, release.PurposeToolingDone),
-				{Action: protocol.ActionPickup, Node: r.SourceNode, SpareNode: spare},
+				fetch,
 				{Action: protocol.ActionDropoff, Node: r.DeliveryNode},
 			}
-		}
-		if r.RetrieveEmpty && r.SourceNode != "" {
-			markInboundEmpty(steps, r.SourceNode, "")
 		}
 		a.SupplyOrder = complexSpecWithPayload(
 			r.DeliveryNode, a.CoreNodeName, steps, r.AutoConfirm, r.PayloadCode)

@@ -21,10 +21,10 @@ func TestPressIndexPair_StepsGolden(t *testing.T) {
 	const (
 		waitPress = `{"action":"wait","node":"PRESS","wait_kind":"station","purpose":"swap"}`
 		waitB     = `{"action":"wait","node":"INDEX-B","wait_kind":"station","purpose":"swap"}`
-		liftPress = `{"action":"pickup","node":"PRESS"}`
+		liftPress = `{"action":"pickup","node":"PRESS","takes":"old"}`
 		toMarket  = `{"action":"dropoff","node":"MARKET"}`
-		fetch     = `{"action":"pickup","node":"MARKET-EMPTIES","empty":true}`
-		liftB     = `{"action":"pickup","node":"INDEX-B","empty":true,"else_from":"MARKET-EMPTIES"}`
+		fetch     = `{"action":"pickup","node":"MARKET-EMPTIES","empty":true,"takes":"new"}`
+		liftB     = `{"action":"pickup","node":"INDEX-B","empty":true,"else_from":"MARKET-EMPTIES","takes":"new"}`
 		toPress   = `{"action":"dropoff","node":"PRESS"}`
 		toB       = `{"action":"dropoff","node":"INDEX-B"}`
 	)

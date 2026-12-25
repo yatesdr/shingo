@@ -8,6 +8,7 @@ import (
 	"shingo/protocol"
 
 	"shingocore/material"
+	"shingocore/service"
 	"shingocore/store/bins"
 	"shingocore/store/cms"
 )
@@ -81,16 +82,16 @@ func (e *Engine) RecordMovementTransactions(ev BinUpdatedEvent) {
 // ClearForReuseAndBookDeparture clears a bin's manifest and, when its node
 // resolves to a CMS boundary, books the departure of its contents in the same
 // database transaction; it returns the new delta_epoch, as
-// BinManifestService.ClearForReuse does. It is the unloader's door: the clear
+// BinManifestService.ClearForReuseResolved does. It is the unloader's door: the clear
 // is the departure, so without it the storeroom climbs forever. One
 // transaction because the clear destroys the quantities the rows derive from:
 // rows written after it cannot be rebuilt, rows committed before it become a
-// departure the plant never made if the clear fails. Not the UI's binClear
-// (www/bin_actions.go), the admin repair door, which books nothing.
+// departure the plant never made if the clear fails. Not the bins page's Clear
+// (ClearOnPage), the admin repair door, which books nothing.
 // PIN: TestCMSClearEndToEnd_AFailedBookingRefusesTheClear
 // PIN: TestCMSClearEndToEnd_TheServiceClearStaysSilent
 func (e *Engine) ClearForReuseAndBookDeparture(binID, nodeID int64, binTypeID *int64) (int64, error) {
-	return e.ClearForReuseStampAndBookDeparture(binID, nodeID, binTypeID, bins.StampNone, nil, nil)
+	return e.ClearForReuseStampAndBookDeparture(binID, nodeID, binTypeID, bins.StampNone, nil, service.Beside{})
 }
 
 // ClearForReuseStampAndBookDeparture is ClearForReuseAndBookDeparture with the
@@ -101,9 +102,9 @@ func (e *Engine) ClearForReuseAndBookDeparture(binID, nodeID int64, binTypeID *i
 //
 // layers is the height a person declared with the CLEAR (BinClearRequest
 // .Layers), nil when none was: written after the clear and the stamp, as layers
-// × the cart's own totes per layer (BinManifestService.DeclareTotesTx). then is
-// what the caller commits with the clear (ClearForReuseResolved).
-func (e *Engine) ClearForReuseStampAndBookDeparture(binID, nodeID int64, binTypeID *int64, stamp bins.BareStamp, layers *int, then func(*sql.Tx) error) (int64, error) {
+// × the cart's own totes per layer (BinManifestService.DeclareTotesTx). beside
+// is what the caller commits with the clear.
+func (e *Engine) ClearForReuseStampAndBookDeparture(binID, nodeID int64, binTypeID *int64, stamp bins.BareStamp, layers *int, beside service.Beside) (int64, error) {
 	// No rows when nothing is owed to CMS: the node resolves to no boundary (an
 	// untagged clear is invisible to CMS), the bin is drained or bare, or the
 	// build failed, which buildClearDeparture has already counted and named.
@@ -116,7 +117,7 @@ func (e *Engine) ClearForReuseStampAndBookDeparture(binID, nodeID int64, binType
 			return binTypeID, nil
 		}
 		return bins.ResolveBareStampTx(tx, binID, stamp)
-	}, protocol.DeclaredByLifecycle, layers, then)
+	}, protocol.DeclaredByLifecycle, layers, beside)
 	if err != nil {
 		return 0, err
 	}
@@ -154,13 +155,13 @@ func (e *Engine) departureBooked(txns []*cms.Transaction) {
 // count leaves the ledger. A departure whose rows cannot be written refuses
 // the replace with them; a build that fails is counted and logged by
 // buildClearDeparture and does not block it, as at the CLEAR. The event goes
-// after the commit. then is ReplaceAtLine's. Returns the final epoch and the
+// after the commit. beside is ReplaceAtLine's. Returns the final epoch and the
 // count written.
-func (e *Engine) ReplaceAndBookDeparture(binID, nodeID int64, manifestJSON, payloadCode string, declared *int64, then func(*sql.Tx) error) (int64, int, error) {
+func (e *Engine) ReplaceAndBookDeparture(binID, nodeID int64, manifestJSON, payloadCode string, declared *int64, beside service.Beside) (int64, int, error) {
 	txns := e.buildClearDeparture(binID, nodeID)
 	epoch, uop, err := e.binManifest.ReplaceAtLine(binID, manifestJSON, payloadCode, declared, func(tx *sql.Tx) error {
 		return bookDepartureTx(tx, binID, txns, "replace")
-	}, then)
+	}, beside)
 	if err != nil {
 		return 0, 0, err
 	}

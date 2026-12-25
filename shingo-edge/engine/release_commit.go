@@ -138,7 +138,7 @@ func (e *Engine) applyLeg(act *releaseAct, p release.LegPlan, ll *legLoad) error
 		}
 		return nil
 	}
-	return e.releaseOrderWithFullLineside(order, ll.node, ll.runtime, ll.toClaim, ll.marks(), disp, p.SuppressManifest, p.Finalize, ll.echo())
+	return e.releaseOrderWithFullLineside(order, ll.node, ll.runtime, ll.toClaim, ll.nodeTask, disp, p.SuppressManifest, p.Finalize, ll.echo())
 }
 
 // commitFlip moves the line to the partner (the release is the flip): the

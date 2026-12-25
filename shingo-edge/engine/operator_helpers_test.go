@@ -53,6 +53,7 @@ func TestFindActiveClaim_AddNodeChangeoverFallback(t *testing.T) {
 		OutboundDestination: "STG-DEST",
 		PayloadCode:         "PART-ADD",
 		UOPCapacity:         3600,
+		InboundSource:       "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "upsert to-style claim")
 
@@ -91,14 +92,16 @@ func TestFindActiveClaim_PrefersActiveOverTarget(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	fromClaimID, _ := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+	fromClaimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: "PREF-NODE", Role: protocol.ClaimRoleConsume,
-		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-OLD", UOPCapacity: 100, InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
+		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-OLD", UOPCapacity: 100, InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", InboundSource: "STG-SRC", OutboundDestination: "STG-DEST",
 	})
-	toClaimID, _ := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+	testutil.MustNoErr(t, err, "from-style claim")
+	toClaimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "PREF-NODE", Role: protocol.ClaimRoleConsume,
-		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-NEW", UOPCapacity: 200, InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
+		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-NEW", UOPCapacity: 200, InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", InboundSource: "STG-SRC", OutboundDestination: "STG-DEST",
 	})
+	testutil.MustNoErr(t, err, "to-style claim")
 
 	node, _ := db.GetProcessNode(nodeID)
 	got := requestedClaimAtNode(db, node)

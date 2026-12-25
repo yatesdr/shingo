@@ -475,7 +475,7 @@ var legPrimitives = map[string]bool{
 	"buildStep": true, "stationWait": true, "relayPickup": true, "stagingDropoff": true,
 	"refillPickup": true, "liftOrFetch": true, "swapWait": true, "readyWait": true, "stageSteps": true,
 	"out": true, "in": true, "singleRobot": true, "twoRobot": true, "pressIndex": true, "trip": true,
-	"takeOut": true, "bringAndHold": true,
+	"takeOld": true, "takeOut": true, "bringAndHold": true,
 }
 
 // legSite is a census row: the cases of vectors.json and legs.json that drive
@@ -532,6 +532,7 @@ var legSites = map[string]legSite{
 	"material_orders.go:refillPickup":               {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:liftOrFetch":                {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:relayPickup":                {why: "a step, not a leg: the legs of its callers are the cases"},
+	"material_orders.go:takeOld":                    {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:stagingDropoff":             {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:stationWait":                {why: "a step, not a leg: the legs of its callers are the cases"},
 	"material_orders.go:swapWait":                   {why: "a step, not a leg: the legs of its callers are the cases"},

@@ -138,9 +138,8 @@ func (m *Mutator) SetClaim(nodeID int64, activeClaimID *int64) error {
 // lands only while binID, the carrier Core's reply named, is the one bound
 // here, or the seat holds no cart as the act read it (read): Core picks the
 // carrier from its own view of the node. Its one caller is
-// Engine.setSeatCountLocked (a CLEAR, a home clear, the market pull-back's
-// auto-clear, an unfenced Record Count), under the count lock. Reports
-// whether it landed.
+// Engine.setSeatCountLocked (a CLEAR, a home clear, an unfenced Record
+// Count), under the count lock. Reports whether it landed.
 // PIN: TestArch_CarrierLeavesThroughOneVerb
 func (m *Mutator) SetClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, uop int, binID, deltaEpoch int64, by string) (bool, error) {
 	return m.rw.SetProcessNodeRuntimeClaimCountAndEpoch(read, activeClaimID, uop, binID, deltaEpoch, by)

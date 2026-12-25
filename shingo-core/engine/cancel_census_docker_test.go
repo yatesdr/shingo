@@ -581,7 +581,7 @@ func (cr *censusRun) fixtures(steps []protocol.ComplexOrderStep) {
 	}
 	cr.plainFixtures()
 	// A station's quality-hold move holds its bin from the order's issue
-	// (dispatch.Need.QualityHoldBy); the legs file says so only by the name.
+	// (dispatch.Need.Hold); the legs file says so only by the name.
 	if strings.HasPrefix(cr.c.Name, "quality hold/") {
 		_, err := db.Exec(`UPDATE bins SET quality_hold = true WHERE node_id = $1`, cr.node("LINE").ID)
 		testutil.MustNoErr(t, err, "hold the line's bin")

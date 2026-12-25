@@ -112,6 +112,26 @@ func GetActiveChangeover(db DBTX, processID int64) (*Changeover, error) {
 	return &c, nil
 }
 
+// LatestChangeover is the process's open changeover, else the last one made,
+// in one read; nil when it has none.
+// PIN: TestLatestChangeover_TheOpenOneElseTheLastMade
+func LatestChangeover(db DBTX, processID int64) (*Changeover, error) {
+	c, err := scanChangeover(db.QueryRow(`SELECT `+changeoverSelect+`
+		FROM process_changeovers c
+		LEFT JOIN processes p ON p.id = c.process_id
+		LEFT JOIN styles fs ON fs.id = c.from_style_id
+		LEFT JOIN styles ts ON ts.id = c.to_style_id
+		WHERE c.id = (SELECT id FROM process_changeovers WHERE process_id = ?
+			ORDER BY state IN ('completed', 'cancelled'), id DESC LIMIT 1)`, processID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
 // GetChangeoverByID returns one changeover, or nil when the row is gone.
 //
 // The demand reconciler needs the row BY ID rather than by process:
@@ -226,8 +246,12 @@ func SetChangeoverVerifyMismatch(db *sql.DB, changeoverID int64, liveCATID strin
 }
 
 // LatestFlaggedChangeover returns the most recent changeover for a process that
-// carries a post-cutover verification flag (verify_live_catid set), or
-// (nil, nil) when none is flagged.
+// carries a post-cutover verification flag (verify_live_catid set) no START has
+// acted on since, or (nil, nil) for none. A START made after it (its row has an
+// episode, which a switch's record has not) acts on the flag unless Core refused
+// it (domain.TriggeredStartRefused): that one was taken back, and the flag
+// stands with its one-tap start.
+// PIN: TestLatestFlagged_AStartActsOnItUnlessCoreRefusedIt
 func LatestFlaggedChangeover(db *sql.DB, processID int64) (*Changeover, error) {
 	c, err := scanChangeover(db.QueryRow(`SELECT `+changeoverSelect+`
 		FROM process_changeovers c
@@ -235,7 +259,9 @@ func LatestFlaggedChangeover(db *sql.DB, processID int64) (*Changeover, error) {
 		LEFT JOIN styles fs ON fs.id = c.from_style_id
 		LEFT JOIN styles ts ON ts.id = c.to_style_id
 		WHERE c.process_id = ? AND c.verify_live_catid != ''
-		ORDER BY c.id DESC LIMIT 1`, processID))
+		  AND NOT EXISTS (SELECT 1 FROM process_changeovers n WHERE n.process_id = c.process_id
+			AND n.id > c.id AND n.origin_id <> '' AND n.triggered_by <> ?)
+		ORDER BY c.id DESC LIMIT 1`, processID, domain.TriggeredStartRefused))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -382,8 +408,7 @@ var ErrNodeTaskMove = errors.New("the node task's state may not move there")
 // may move to state (domain.NodeTaskStatesBefore), in the statement's own
 // condition, so a late writer cannot move a task another writer has moved on.
 // A refusal wraps ErrNodeTaskMove and names the state the task is in; a task
-// that does not exist is written nothing, as before the guard. It is the one
-// writer of a node task's state after its insert.
+// that does not exist is written nothing.
 // PIN: TestUpdateChangeoverNodeTaskState_RefusesAMoveTheTableDoesNotHold
 func UpdateChangeoverNodeTaskState(db *sql.DB, id int64, state domain.NodeTaskState) error {
 	from := domain.NodeTaskStatesBefore(state)
@@ -425,6 +450,30 @@ func ReopenCancellingChangeover(db *sql.DB, id int64) (bool, error) {
 	return moveChangeoverState(db, id, domain.ChangeoverCancelling, domain.ChangeoverActive)
 }
 
+// MarkStartRefused begins the taking back of the changeover id, whose START
+// Core refused: it reads cancelling, with domain.TriggeredStartRefused and why
+// (the sentence, appended to the notes), only while it is active and every
+// position it changes still waits, so nothing of its own has been ordered; all
+// in the statement's own condition. CANCEL's writes end it from there
+// (engine cancelChangeoverWrites), at boot when the Edge stops in between. It
+// reports whether this call marked it.
+// PIN: TestMarkStartRefused_OnlyWhileEveryPositionWaits
+func MarkStartRefused(db *sql.DB, id int64, why string) (bool, error) {
+	res, err := db.Exec(`UPDATE process_changeovers SET state=?, triggered_by=?,
+		notes=CASE WHEN notes = '' THEN ? ELSE notes || '; ' || ? END, updated_at=?
+		WHERE id=? AND state=? AND completed_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM changeover_node_tasks t WHERE t.process_changeover_id = process_changeovers.id
+			AND t.situation <> ? AND t.state <> ?)`,
+		domain.ChangeoverCancelling, domain.TriggeredStartRefused, why, why,
+		clock.Now().UTC().Format(helpers.TimeLayout), id, domain.ChangeoverActive,
+		domain.SituationUnchanged, domain.NodeTaskWaiting)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // moveChangeoverState writes to on changeover id only while it is from.
 func moveChangeoverState(ex interface {
 	Exec(string, ...any) (sql.Result, error)
@@ -438,21 +487,23 @@ func moveChangeoverState(ex interface {
 	return n > 0, err
 }
 
-// ClaimWaitingNodeTask moves a waiting node task to swap_required for the one
-// caller that plans it: only while the task is waiting and its changeover is
-// active, in the statement's own condition (a move the transition table holds,
-// domain.NodeTaskState.CanMoveTo). It reports whether this call moved it;
-// false is a task another caller claimed, one no longer waiting, or a
-// changeover a CANCEL marked first.
+// ClaimWaitingNodeTask moves a waiting node task to to for the one caller that
+// plans it: swap_required, its orders to be made, or unchanged, a position the
+// plan moves nothing at, which is finished. Its note goes with the same write,
+// whatever it says: it was why the position waited. Only while the task is
+// waiting and its changeover is active, in the statement's own condition (a move
+// the transition table holds, domain.NodeTaskState.CanMoveTo). It reports
+// whether this call moved it; false is a task another caller claimed, one no
+// longer waiting, or a changeover a CANCEL marked first.
 // PIN: TestClaimWaitingNodeTask_OnceAndOnlyWhileItsChangeoverIsActive
-func ClaimWaitingNodeTask(db *sql.DB, id int64) (bool, error) {
-	if !domain.NodeTaskWaiting.CanMoveTo(domain.NodeTaskSwapRequired) {
-		return false, fmt.Errorf("node task %d not claimed: %w", id, ErrNodeTaskMove)
+func ClaimWaitingNodeTask(db *sql.DB, id int64, to domain.NodeTaskState) (bool, error) {
+	if (to != domain.NodeTaskSwapRequired && to != domain.NodeTaskUnchanged) || !domain.NodeTaskWaiting.CanMoveTo(to) {
+		return false, fmt.Errorf("node task %d not claimed to %s: %w", id, to, ErrNodeTaskMove)
 	}
-	res, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, updated_at=? WHERE id=? AND state=?
+	res, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, skip_note='', updated_at=? WHERE id=? AND state=?
 		AND EXISTS (SELECT 1 FROM process_changeovers c
 			WHERE c.id = changeover_node_tasks.process_changeover_id AND c.state=?)`,
-		domain.NodeTaskSwapRequired, clock.Now().UTC().Format(helpers.TimeLayout), id, domain.NodeTaskWaiting,
+		to, clock.Now().UTC().Format(helpers.TimeLayout), id, domain.NodeTaskWaiting,
 		domain.ChangeoverActive)
 	if err != nil {
 		return false, err

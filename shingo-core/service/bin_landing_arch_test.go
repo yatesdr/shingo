@@ -57,8 +57,8 @@ func TestArch_EveryArrivalWriterAnnouncesOrIsNamed(t *testing.T) {
 			toldBy: [2]string{"service/bin_landing.go:sendCartWord", "p.Evicted"},
 			why:    "moves a ghost OFF the node to _TRANSIT inside the placement; the placement's word tells the node each ghost left"},
 		"store/bins/bins.go:LiftToTransitTx": {
-			toldBy: [2]string{"service/bin_service.go:Lift", "s.sendCartWord("},
-			why:    "the lift, to _TRANSIT, with the generation bump of a streamed bin; its word is the pickup, written by BinService.Lift in its transaction"},
+			toldBy: [2]string{"service/bin_service.go:liftTx", "s.sendCartWord("},
+			why:    "the lift, to _TRANSIT; its word is the pickup, written in its transaction (BinService.Lift, SetDownByHand)"},
 
 		// ── Named, not told ──
 		"store/bins/bins.go:MoveToTransit": {why: "the old lift, to _TRANSIT; no production caller (BinService.Lift is the lift); test fixtures"},
@@ -72,6 +72,7 @@ func TestArch_EveryArrivalWriterAnnouncesOrIsNamed(t *testing.T) {
 	placeCallers := map[string]string{
 		"service/bin_service.go:applyArrival":                       "s.sendCartWord(",
 		"service/bin_service.go:PlaceObserved":                      "s.sendCartWord(",
+		"service/bin_service.go:placeByHandTx":                      "s.sendCartWord(",
 		"store/order_bins.go:ApplyMultiBinArrival":                  "onPlaced(tx, placed)",
 		"store/recovery/recovery.go:RepairConfirmedOrderCompletion": "onPlaced(tx, placed)",
 		"store/order_bins.go:PlaceBinTx":                            "return helpers.PlaceBinTx(tx, p)",

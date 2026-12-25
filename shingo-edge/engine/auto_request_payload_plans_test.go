@@ -111,8 +111,8 @@ func autoRequestPlans(t *testing.T, mode protocol.SwapMode, role protocol.ClaimR
 	eng := testEngine(t, db)
 	coreNeverAnswers(t, eng)
 	if mode == protocol.SwapModeSequential {
-		// The parts ride different carriers, so the parked side's empty is not
-		// one the target rides and is swapped (sequentialParkedSideReuses).
+		// The parts ride different carriers, so an empty standing on a side is
+		// not one the target rides and is swapped (sideHoldsAnEmpty).
 		eng.SetPayloadBinTypes([]protocol.PayloadBinTypeInfo{
 			{PayloadCode: "PART-OLD", BinTypeCode: "ARP-CART-OLD"}, {PayloadCode: "PART-NEW", BinTypeCode: "ARP-CART-NEW"}})
 	}

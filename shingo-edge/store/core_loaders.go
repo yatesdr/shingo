@@ -58,7 +58,7 @@ type CoreLoader struct {
 	// false, the clear, is also what a row from a Core predating the field
 	// reads as.
 	NoClearPartials bool
-	// HoldLoaded: a stage-2 loader's loaded carts hold until the operator
+	// HoldLoaded: this loader's loaded carts hold until the operator
 	// pushes them or the dwell expires. Core owns it
 	// (bin_loaders.hold_loaded); false is also what a row from a Core
 	// predating the field reads as.

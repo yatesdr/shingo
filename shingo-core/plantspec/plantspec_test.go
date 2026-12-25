@@ -45,7 +45,7 @@ func validPlant() *Plant {
 				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"},
 			{CoreNode: "PRESS-1", Style: "STYLE-A", Role: "produce", SwapMode: "single_robot",
 				Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT",
-				OutboundDestination: "SM-A"},
+				InboundSource: "SM-A", OutboundDestination: "SM-A"},
 			{CoreNode: "LINE1-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
 				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"},
 		},
@@ -104,15 +104,15 @@ func TestValidate_CatchesProblems(t *testing.T) {
 		}, "a manual_swap loader has no positions to clear"},
 		// No staging, the Edge's save rule: the supply waits at the source, so
 		// the source is one node or a group, not a lane, and no keep-staged spot
-		// is set.
+		// is set. A blank source is the table's, as on any type.
 		{"two_robot with no staging from a lane", func(p *Plant) {
 			c := &p.Claims[1]
 			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "SM-A-LANE-1", "SM-A"
 		}, `"SM-A-LANE-1" is a lane`},
 		{"two_robot with no staging and no source", func(p *Plant) {
 			c := &p.Claims[1]
-			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.OutboundDestination = "two_robot", "", "", "SM-A"
-		}, "waits at its inbound_source, and none is set"},
+			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "", "SM-A"
+		}, "two_robot requires inbound_source"},
 		{"two_robot with no staging beside a keep-staged spot", func(p *Plant) {
 			c := &p.Claims[1]
 			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "LOADER-1", "SM-A"

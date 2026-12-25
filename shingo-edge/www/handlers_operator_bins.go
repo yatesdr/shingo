@@ -1,8 +1,7 @@
 // handlers_operator_bins.go — operator-driven bin operations: load, request
-// empty/full, clear (a bin, a loader's home, a node's order pointers), the
-// market's bins and pull, push an empty out, record a count, the loader's
-// supply refusal and the cell's answer, and the payload-manifest read from the
-// Edge's catalog copy.
+// empty/full, clear (a bin, a loader's home, a node's order pointers), push a
+// window's bin on its way, record a count, the loader's supply refusal and the
+// line's answer, and the payload-manifest read from the Edge's catalog copy.
 
 package www
 
@@ -17,7 +16,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol"
-	"shingoedge/domain"
 	"shingoedge/engine"
 )
 
@@ -36,14 +34,29 @@ func (h *Handlers) apiLoadBin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.orchestration.LoadBin(id, req.PayloadCode, req.UOPCount, req.Manifest); err != nil {
-		if writeAskPending(w, r, err) {
-			return
-		}
+	writeTap(w, r, h.orchestration.LoadBin(id, req.PayloadCode, req.UOPCount, req.Manifest))
+}
+
+// writeTap answers a LOAD, a CLEAR or a PUSH: still out with Core
+// (writeAskPending), refused (writeRefusal), or done. A tap Core did while the
+// bin has no trip out (engine.TripError) is done, and its answer carries the
+// sentence, which the station shows beside the tap's own (operator-util.js
+// postAction): warn where a person has something to do about it.
+// PIN: TestWriteTap
+func writeTap(w http.ResponseWriter, r *http.Request, err error) {
+	if err != nil && writeAskPending(w, r, err) {
+		return
+	}
+	body := map[string]any{"status": "ok"}
+	var noTrip *engine.TripError
+	switch {
+	case errors.As(err, &noTrip):
+		body["message"], body["warn"] = noTrip.Error(), noTrip.Warn
+	case err != nil:
 		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
+	writeJSONWithTrigger(w, r, body, "refreshMaterial")
 }
 
 func (h *Handlers) apiRequestEmptyBin(w http.ResponseWriter, r *http.Request) {
@@ -139,46 +152,6 @@ func (h *Handlers) apiClearLoaderHome(w http.ResponseWriter, r *http.Request) {
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok", "message": sentence}, "refreshMaterial")
 }
 
-func (h *Handlers) apiGetMarketBins(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
-		return
-	}
-	bins, err := h.orchestration.FetchMarketBins(id)
-	if err != nil {
-		writeRefusal(w, http.StatusBadRequest, err)
-		return
-	}
-	if bins == nil {
-		bins = []engine.MarketBinInfo{}
-	}
-	writeJSON(w, bins)
-}
-
-func (h *Handlers) apiPullFromMarket(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
-		return
-	}
-	var req struct {
-		SourceCoreName string `json:"source_core_node"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if h.refusePicked(w, pickedNode{domain.RoutingRoleSource, req.SourceCoreName}) {
-		return
-	}
-	if err := h.orchestration.PullFromMarket(id, req.SourceCoreName); err != nil {
-		writeRefusal(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
-}
-
 func (h *Handlers) apiClearBin(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -194,14 +167,7 @@ func (h *Handlers) apiClearBin(w http.ResponseWriter, r *http.Request) {
 		Layers *int `json:"layers"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	if err := h.orchestration.ClearBin(id, body.BinTypeCode, body.Unload, body.Layers); err != nil {
-		if writeAskPending(w, r, err) {
-			return
-		}
-		writeRefusal(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
+	writeTap(w, r, h.orchestration.ClearBin(id, body.BinTypeCode, body.Unload, body.Layers))
 }
 
 // apiRecordCount is the operator declaring the count on the carrier in front of
@@ -236,19 +202,6 @@ func (h *Handlers) apiRecordCount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
-}
-
-func (h *Handlers) apiPushEmptyOut(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
-		return
-	}
-	if err := h.orchestration.PushEmptyOut(id); err != nil {
-		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
@@ -395,11 +348,10 @@ func (h *Handlers) apiAckSupplyRefusal(w http.ResponseWriter, r *http.Request) {
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
 }
 
-// apiPushBin releases a held cart: the bin hold's push (bin.push). The
-// body carries the bin; the node in the path is the tile the tap came from -
-// the push is the bin's, but the redraw scope is the tile's. An ask Core has
-// not answered within the tap's wait is "sent" (writeAskPending), as at every
-// other ask's door. PIN: TestOperatorStations_APendingPushBinIsHeldAsAnAsk
+// apiPushBin sends a window's bin on its way: PUSH and PUSH EMPTY (bin.push).
+// The node in the path is the window, and the body carries the bin its tile
+// showed.
+// PIN: TestOperatorStations_APendingPushBinIsHeldAsAnAsk
 func (h *Handlers) apiPushBin(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil || id == 0 {
@@ -417,12 +369,5 @@ func (h *Handlers) apiPushBin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bin_id is required")
 		return
 	}
-	if err := h.orchestration.PushBin(req.BinID); err != nil {
-		if writeAskPending(w, r, err) {
-			return
-		}
-		writeRefusal(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
+	writeTap(w, r, h.orchestration.PushBin(id, req.BinID))
 }

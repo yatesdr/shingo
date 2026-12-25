@@ -16,11 +16,11 @@ import (
 	"shingocore/store"
 )
 
-// PUSH EMPTY, Core's half. The Edge's PUSH EMPTY (its Engine.PushEmptyOut)
-// sends one order: a move from the unloader window to its outbound that names
-// no part. Core has no push-empty handler; this drives that move as the Edge
-// sends it, through intake, the pickup block and the delivery, and reads the
-// carrier's row whole before and after. Only the move's own columns change:
+// An emptied carrier's way out of its window: a move to the unloader's outbound
+// that names no part, as a PUSH makes it (Engine.PushAtWindow) and an older
+// station files it. This drives the older station's, through intake, the pickup
+// block and the delivery, and reads the carrier's row whole before and after.
+// Only the move's own columns change:
 // where the carrier is (node_id, the arrival's status and staged_at) and what
 // the lift writes (bins.LiftToTransitTx). Its type, payload, manifest, count
 // and findings are not written, and no statement that empties a carrier runs on
@@ -56,8 +56,7 @@ func TestPushEmpty_CoreWritesNothingTheCarrierCarries(t *testing.T) {
 	testutil.MustNoErr(t, db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM bin_uop_ledger WHERE bin_id=$1`,
 		carrier.ID).Scan(&ledgerBefore), "ledger high-water mark")
 
-	// The U2 exactly as createUnloaderEmptyOut sends it: a move from the window
-	// to the outbound, naming no part and no bin.
+	// The move from the window to the outbound, naming no part and no bin.
 	eng.Dispatcher().HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{
 		OrderUUID: "pe-move", OrderType: dispatch.OrderTypeMove,
 		SourceNode: window.Name, DeliveryNode: outbound.Name, Quantity: 1,

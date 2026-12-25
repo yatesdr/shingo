@@ -75,9 +75,9 @@ const (
 	intakeDoorNoWindow = 8
 	// parkedArm is a scanner pass with one push parked at K, no slot of K free, that Z45 takes, however
 	// many of its positions are free, from the pass's start to the re-aim: the order
-	// list and read, K's node, the cart, the door's one read, Z45's properties, slot
-	// state and children's types.
-	parkedArm = 8
+	// list and read, the cart for its lock, K's node, the cart, the door's one read,
+	// Z45's properties, slot state and children's types.
+	parkedArm = 9
 	// parkedPass is that whole pass: the arm, then the acquire's lane admission and
 	// the hand to the fleet. The tail reads an order's cart from order_bins; the
 	// hand writes the ask and the dispatch's tell (one INSERT outbox) in its
@@ -85,7 +85,7 @@ const (
 	// tell in a transaction of its own. The lane questions ask LaneOf of the nodes
 	// the pass holds, and the destination's settle reads its node once
 	// (dispatch.settleDropoff).
-	parkedPass = 47
+	parkedPass = 48
 	// cancelReturnDoor is the cancel-return's store of a window's cancelled push into
 	// K, Z45 short: the position's loader, the door's one read, Z45's three.
 	cancelReturnDoor = 5

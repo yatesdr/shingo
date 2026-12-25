@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,30 +52,6 @@ func seedManualSwapConsume(t *testing.T, db *store.DB, coreNode string) int64 {
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	return nodeID
-}
-
-func TestPushEmptyOut_UnreachableCoreSaysSoInsteadOfClaimingTheSlotIsEmpty(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	eng := testEngine(t, db)
-	nodeID := seedManualSwapConsume(t, db, "PUSH-NODE")
-	unreachableCore(t, eng)
-
-	err := eng.PushEmptyOut(nodeID)
-	if err == nil {
-		t.Fatal("PushEmptyOut succeeded with Core unreachable — it must fail closed")
-	}
-	if strings.Contains(err.Error(), "has no bin to push") {
-		t.Errorf("message = %q. That is a claim about the physical world made from a read that "+
-			"never completed, told to an operator looking at the carrier.", err)
-	}
-	// CHANGED (site 5 of the reads): the window is read from the bins table,
-	// and a table that cannot be decided from says so — the reason is the
-	// error's (BinsNotCurrent.Why), for the log.
-	var nc *BinsNotCurrent
-	if !errors.As(err, &nc) || err.Error() != "Core has not answered for PUSH-NODE, nothing was done" {
-		t.Errorf("message = %q, want the waiting-on-Core sentence", err)
-	}
 }
 
 func TestLoadBin_UnreachableCoreDoesNotPrescribeAWrongFix(t *testing.T) {

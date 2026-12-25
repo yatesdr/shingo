@@ -108,7 +108,7 @@ func TestLoad_ADeliveredPullsCarrierLoadsAsARestingOneDoes(t *testing.T) {
 	before := loadEffect(t, db, empty.ID)
 
 	// Before delivery the carrier is the order's: a direct POST is refused.
-	sentence := heldRefusalSentence(o.ID)
+	sentence := heldRefusalSentence(o.ID, false)
 	for _, step := range []struct {
 		drive  string
 		status protocol.Status

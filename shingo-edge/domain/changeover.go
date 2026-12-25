@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Changeover is one in-flight (or completed) style change for a
 // Process. Tracks who called it, the from/to styles, and the
@@ -16,16 +19,16 @@ type Changeover struct {
 	Notes       string          `json:"notes"`
 	StartedAt   time.Time       `json:"started_at"`
 	CompletedAt *time.Time      `json:"completed_at,omitempty"`
-	// TriggeredBy records what drove the row to completed; empty while in
-	// progress and on a cancel. "manual" is the operator's CUTOVER,
+	// TriggeredBy records what drove the row to its end; empty while in
+	// progress and on a person's cancel. "manual" is the operator's CUTOVER,
 	// "auto-catid" the CATID monitor's declaration (and its counted-part
 	// force), "admin-switch" the admin's "Mark as running" (including the
 	// record row of a switch with no changeover), "restore" the boot restore of
-	// a row flipped before a stop; a completion past a red gate appends
-	// "-forced" and writes the overridden blockers to Notes. Older rows may
-	// carry "operator-hmi", "auto-task-terminal", "manual-forced" or
-	// "auto-catid-flip", from withdrawn paths. The history panel labels each
-	// (www triggeredByLabel).
+	// a row flipped before a stop, TriggeredStartRefused a START Core refused; a
+	// completion past a red gate appends "-forced", the overridden blockers in
+	// Notes. Older rows may carry "operator-hmi", "auto-task-terminal",
+	// "manual-forced" or "auto-catid-flip", from withdrawn paths. The history
+	// panel labels each (www triggeredByLabel).
 	TriggeredBy string `json:"triggered_by,omitempty"`
 	// VerifyLiveCATID is the live PLC part id observed disagreeing with this
 	// changeover's new active style within the short window after it completed
@@ -64,6 +67,39 @@ func (c *Changeover) CancellingAt(task *NodeTask) bool {
 		task.Situation != string(SituationUnchanged)
 }
 
+// TriggeredStartRefused is the TriggeredBy of a START taken back because Core
+// refused its act (store MarkStartRefused): nothing had been changed.
+const TriggeredStartRefused = "start-refused"
+
+// startRefusedFor is how long the stations show that a START was taken back.
+const startRefusedFor = 10 * time.Minute
+
+// startRefusedOpens opens the sentence a taken-back START keeps in its Notes
+// (StartRefusedSentence), after anything the START was given.
+const startRefusedOpens = "cannot start changeover — Core refused it ("
+
+// StartRefusedSentence is what a START Core refused says, on the tap and in
+// the row's Notes: sentence is Core's.
+func StartRefusedSentence(sentence string) string {
+	return startRefusedOpens + sentence + "); nothing was changed"
+}
+
+// StartRefused is the sentence c's stations show, in the notice line of the
+// positions c would have changed, while it is news: c is a START taken back on
+// Core's refusal less than startRefusedFor ago. "" for any other changeover,
+// and for none.
+// PIN: TestStartRefused_IsSaidForTenMinutes
+func (c *Changeover) StartRefused(now time.Time) string {
+	if c == nil || c.State != ChangeoverCancelled || c.TriggeredBy != TriggeredStartRefused || c.CompletedAt == nil ||
+		now.Sub(*c.CompletedAt) >= startRefusedFor {
+		return ""
+	}
+	if i := strings.LastIndex(c.Notes, startRefusedOpens); i >= 0 {
+		return c.Notes[i:]
+	}
+	return ""
+}
+
 // NodeTask is the per-process-node leg of a Changeover. Each node
 // drives a from-claim → to-claim transition; the orchestration
 // layer creates material orders against this task as needed.
@@ -77,13 +113,13 @@ type NodeTask struct {
 	State                     NodeTaskState `json:"state"`
 	NextMaterialOrderID       *int64        `json:"next_material_order_id,omitempty"`
 	OldMaterialReleaseOrderID *int64        `json:"old_material_release_order_id,omitempty"`
-	// SkipNote is the task's one operator-facing sentence: why a linked
-	// order was skipped or cancelled, why the node was abandoned or its drop
-	// cleared or held for capacity (the station card shows it as its
-	// "Auto-skipped" chip), and on a task in error why: the reason START gave
-	// (failNodeTask), which the desktop Changeover row shows, or a
-	// straggler's. Empty when none was recorded. Retry clears it
-	// (ReplanChangeoverNode); nothing else should.
+	// SkipNote is the task's one operator-facing sentence. On a finished leg:
+	// why a linked order was skipped or cancelled, or the node abandoned or its
+	// drop cleared (the tile's "Step skipped" row). On a task in error, held
+	// for capacity or waiting: why, which the desktop Changeover row shows.
+	// Empty when none was recorded. Planning the position clears it, a claim
+	// (ClaimWaitingNodeTask) or a Retry (ReplanChangeoverNode).
+	// PIN: TestChangeoverStart_APlannedPositionDropsWhyItWaited
 	SkipNote  string    `json:"skip_note,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// Joined fields

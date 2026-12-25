@@ -152,8 +152,9 @@ const (
 	// EventChangeoverVerifyCleared fires when a standing post-cutover flag
 	// clears, by whatever path (ClearPostCutoverFlag): the press now reports a
 	// part of the style it was set to, the station's Dismiss or Update CATID, a
-	// new changeover, a switch. Every station of the process takes the banner
-	// down (SSE "changeover-verify-cleared").
+	// switch. Every station of the process takes the banner down (SSE
+	// "changeover-verify-cleared"). A START clears nothing: while its changeover
+	// stands, the flag is read as acted on (processes.LatestFlaggedChangeover).
 	EventChangeoverVerifyCleared
 
 	// EventChangeoverChanged fires when the engine changes a changeover with

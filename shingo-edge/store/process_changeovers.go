@@ -31,6 +31,12 @@ func (db *DB) GetActiveProcessChangeover(processID int64) (*processes.Changeover
 	return processes.GetActiveChangeover(db.DB, processID)
 }
 
+// LatestProcessChangeover returns a process's open changeover, else the last
+// one made, or nil when it has none (processes.LatestChangeover).
+func (db *DB) LatestProcessChangeover(processID int64) (*processes.Changeover, error) {
+	return processes.LatestChangeover(db.DB, processID)
+}
+
 // GetProcessChangeoverByID returns one changeover, or nil when the row is gone
 // (processes.GetChangeoverByID).
 func (db *DB) GetProcessChangeoverByID(id int64) (*processes.Changeover, error) {
@@ -132,11 +138,17 @@ func (db *DB) ReopenCancellingChangeover(id int64) (bool, error) {
 	return processes.ReopenCancellingChangeover(db.DB, id)
 }
 
-// ClaimWaitingNodeTask moves a waiting node task to swap_required for the one
-// caller that plans it, while its changeover is active
+// MarkStartRefused begins the taking back of a START Core refused
+// (processes.MarkStartRefused).
+func (db *DB) MarkStartRefused(id int64, why string) (bool, error) {
+	return processes.MarkStartRefused(db.DB, id, why)
+}
+
+// ClaimWaitingNodeTask moves a waiting node task to to, swap_required or
+// unchanged, for the one caller that plans it, while its changeover is active
 // (processes.ClaimWaitingNodeTask).
-func (db *DB) ClaimWaitingNodeTask(id int64) (bool, error) {
-	return processes.ClaimWaitingNodeTask(db.DB, id)
+func (db *DB) ClaimWaitingNodeTask(id int64, to domain.NodeTaskState) (bool, error) {
+	return processes.ClaimWaitingNodeTask(db.DB, id, to)
 }
 
 // PutBackReleasedNodeTask writes was on a node task still at released by

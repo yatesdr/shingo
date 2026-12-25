@@ -71,10 +71,11 @@ func (r fitRig) onItsWay(prefix, to, part string) {
 	testdb.ClaimBinForTest(r.t, r.db, b.ID, o.ID)
 }
 
-// land sets the bin of onItsWay's order down at its node, which ends the order.
+// land sets the bin the order uuid carries down at the order's end, which ends
+// the order.
 func (r fitRig) land(on interface {
 	Exec(string, ...any) (sql.Result, error)
-}, prefix string) {
+}, uuid string) {
 	r.t.Helper()
 	for _, q := range []string{
 		`UPDATE bins SET claimed_by=NULL, node_id=(SELECT n.id FROM nodes n JOIN orders o ON o.delivery_node=n.name WHERE o.edge_uuid=$1)
@@ -82,8 +83,8 @@ func (r fitRig) land(on interface {
 		`DELETE FROM reservations WHERE order_id=(SELECT id FROM orders WHERE edge_uuid=$1)`,
 		`UPDATE orders SET status='confirmed' WHERE edge_uuid=$1`,
 	} {
-		_, err := on.Exec(q, prefix+"refill")
-		testutil.MustNoErr(r.t, err, "land the refill")
+		_, err := on.Exec(q, uuid)
+		testutil.MustNoErr(r.t, err, "land the bin of "+uuid)
 	}
 }
 
@@ -324,6 +325,52 @@ func TestFitToFloor_ARefusedCreateGoesBackToThePlanAsSent(t *testing.T) {
 			}
 			if got, want := planWords(storedPlan(t, o), "", "PART"), planWords(sent, "", "PART"); got != want {
 				t.Errorf("the spare gone, the robot went on\n got  %s\n want %s", got, want)
+			}
+		})
+	}
+}
+
+// TestFitToFloor_ThePartnersNewBinIsNotTheOldOne: the fleet takes the robot that
+// brings the new bin and refuses its partner, and the new bin is set down on a
+// line that holds no old one before the partner is sent. The partner takes
+// nothing off the line: an index press's Robot 1 still fills the back, and a leg
+// with nothing left to do is skipped.
+func TestFitToFloor_ThePartnersNewBinIsNotTheOldOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, want string }{
+		{"index/robot 1 refills, consume, changeover, line empty, spot none, back right",
+			"wait LINE, pickup IN NEXT, dropoff B"},
+		{"two_robot, consume, steady, line full, spot none", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newFitRig(t)
+			table := fitCase(t, c.name)
+			r.lay("", table)
+			r.backend.SetOnCreate(func() { r.backend.SetFail(true) })
+			legs := r.send("", table, testEnvelope())
+			brings, other := legs[0], legs[1]
+			if brings.VendorOrderID == "" || brings.DeliveryNode != "LINE" || other.VendorOrderID != "" {
+				t.Fatalf("the fleet took %q to %s and %q, want the first leg alone, to LINE", brings.VendorOrderID, brings.DeliveryNode, other.VendorOrderID)
+			}
+			// An old bin goes off the line by hand, and OUT has room for another.
+			_, err := r.db.Exec(`UPDATE bins SET node_id=(SELECT id FROM nodes WHERE name='OUT-STG') WHERE node_id=(SELECT id FROM nodes WHERE name='LINE')`)
+			testutil.MustNoErr(t, err, "move the old bin")
+			r.clear("OUT")
+			r.land(r.db, brings.EdgeUUID)
+			r.backend.SetOnCreate(nil)
+			r.backend.SetFail(false)
+			prScanPass(t, r.d, r.db, other.EdgeUUID)
+			other = prReload(t, r.db, other.ID)
+			if c.want == "" {
+				if other.Status != StatusSkipped {
+					t.Errorf("the other leg is %s (%s) on %s, want it skipped: its line holds the new bin", other.Status, other.QueueReason,
+						planWords(storedPlan(t, other), "", other.PayloadCode))
+				}
+				return
+			}
+			if got := planWords(withoutInsertedWaits(storedPlan(t, other)), "", other.PayloadCode); other.VendorOrderID == "" || got != c.want {
+				t.Errorf("the other leg is %s (%s) on\n got  %s\n want %s", other.Status, other.QueueReason, got, c.want)
 			}
 		})
 	}

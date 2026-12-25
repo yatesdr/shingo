@@ -242,6 +242,13 @@ func TestPlanGolden(t *testing.T) {
 		{"a changeover being cancelled (G10)", Changeover{Tasks: []Task{
 			{NodeName: "N-paired", Situation: "swap", InScope: true, Evac: ptr(4), Supply: ptr(5), Lifts: []int64{4}},
 		}}, ActFacts{Cancelling: true}},
+		{"node click at a position not ordered for yet (G10)", Changeover{Tasks: []Task{
+			{NodeName: "N-waiting", CoreName: "SYN-WAITING", Situation: "swap", Waiting: true},
+		}}, ActFacts{}},
+		{"sweep: a position not ordered for yet is out of scope", Changeover{Sweep: true, Tasks: []Task{
+			{NodeName: "N-waiting", Situation: "swap", Waiting: true},
+			{NodeName: "N-paired", Situation: "swap", InScope: true, Evac: ptr(4), Supply: ptr(5), Lifts: []int64{4}},
+		}}, ActFacts{}},
 		{"sweep: unchanged, out of scope, pulled, unreadable, paired, evacuate, lone supply, a lifting supply, produce", Changeover{Sweep: true, Tasks: []Task{
 			{NodeName: "N-unchanged", Situation: "unchanged"},
 			{NodeName: "N-other", Situation: "swap", Evac: ptr(1)},

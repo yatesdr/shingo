@@ -306,7 +306,7 @@ func (h *Handlers) apiContainmentRelease(w http.ResponseWriter, r *http.Request)
 // otherwise stays on the held list: no release path reaches it, and the
 // hold's purpose (keeping it out of the ordinary flow) is served by the
 // marker, not by anything that would clear it. The clear is an ask to Core
-// (engine.SetBinQualityHold), attributed to the containment screen.
+// (engine.ClearBinQualityHold), attributed to the containment screen.
 func (h *Handlers) apiContainmentUnhold(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		BinID int64 `json:"bin_id"`
@@ -324,7 +324,7 @@ func (h *Handlers) apiContainmentUnhold(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "the hold marker cannot be cleared from here")
 		return
 	}
-	if err := marker.SetBinQualityHold(req.BinID, false, "containment-screen"); err != nil {
+	if err := marker.ClearBinQualityHold(req.BinID, "containment-screen"); err != nil {
 		if writeAskPending(w, r, err) {
 			return
 		}
@@ -361,8 +361,8 @@ func (h *Handlers) apiContainmentRecall(w http.ResponseWriter, r *http.Request) 
 
 // holdMarker is what the containment screen's unhold of a bin asks of
 // the engine beyond EngineOrchestration: the marker's clear, an ask to Core
-// (engine.SetBinQualityHold). Asserted, as catalogFeedClock is, so the
+// (engine.ClearBinQualityHold). Asserted, as catalogFeedClock is, so the
 // orchestration interface does not widen for it.
 type holdMarker interface {
-	SetBinQualityHold(binID int64, hold bool, by string) error
+	ClearBinQualityHold(binID int64, by string) error
 }

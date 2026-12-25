@@ -2,7 +2,6 @@ package engine
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 
@@ -47,12 +46,11 @@ func (e *Engine) legLeftNoBinHereByDesign(delivered OrderDeliveredEvent) bool {
 // in the transaction that moved the bin. It keeps one check,
 // checkDeliveredCarrier, for a delivery whose bin came to rest at this Edge's
 // seat (deliveredAtNode), with the by-name fallback and the multi-bin backstop
-// where the event names no process node or no bin, and for a noticed delivery
-// the pullback auto-clear, a declared clear. Whether an order.delivered is
-// behind the event is its own fact (OrderDeliveredEvent.FromNotice); a
+// where the event names no process node or no bin. Whether an order.delivered
+// is behind the event is its own fact (OrderDeliveredEvent.FromNotice); a
 // version-0 reconcile snapshot (orders.ApplyCoreStatusSnapshot), the origin
-// without one, is said and clears nothing.
-// PIN: TestDeliveredNotBound_TheCheckCoversEveryOrigin, TestFloorWire_ADeliveredWithNoNoticeOfItsOwn
+// without one, is said. No delivery clears a bin.
+// PIN: TestDeliveredNotBound_TheCheckCoversEveryOrigin, TestDelivered_ABinMovedIntoALoadersWindowKeepsItsParts
 func (e *Engine) handleNodeOrderDelivered(delivered OrderDeliveredEvent) {
 	if delivered.ProcessNodeID == nil || delivered.BinID == nil {
 		switch {
@@ -98,49 +96,6 @@ func (e *Engine) handleNodeOrderDelivered(delivered OrderDeliveredEvent) {
 		return
 	}
 	e.checkDeliveredCarrier(node, delivered)
-	if !delivered.FromNotice {
-		return
-	}
-
-	// Auto-clear: if this was a pull-from-market delivery, zero the bin UOP
-	// immediately so the operator doesn't need to hit a separate Clear Bin button.
-	// The intent is read off the order row, so it fires after an Edge restart
-	// too; the take is exactly-once, so a replayed delivery does not clear twice.
-	if _, isPullback := e.takeOrderIntent(order.ID, intentPullback); isPullback {
-		// The auto-clear is for the carrier this delivery brought (0 from a Core
-		// that sent no bin id): Core refuses it if another stands there.
-		var deliveredBin int64
-		if delivered.BinID != nil {
-			deliveredBin = *delivered.BinID
-		}
-		req := protocol.BinClearRequest{NodeName: node.CoreNodeName, BinID: deliveredBin}
-		answered := func(cleared *BinClearResponse, err error) {
-			if err != nil {
-				log.Printf("market_pullback: auto-clear bin at %s: %v", node.CoreNodeName, e.refused(err))
-				return
-			}
-			log.Printf("market_pullback: auto-cleared bin at %s on delivery", node.CoreNodeName)
-			// The stamp and the identity: the auto-clear started this carrier's
-			// next life, and it is known-empty now (the Clear button's shape).
-			// The claim is the seat's own, from the read the zero is guarded by.
-			rt, rerr := e.db.GetProcessNodeRuntime(node.ID)
-			if rerr != nil || rt == nil {
-				log.Printf("market_pullback: read the seat at %s to record the clear: %v", node.CoreNodeName, rerr)
-				return
-			}
-			if err := e.carrierClearedInPlace(processes.CarrierOf(rt), node.CoreNodeName, rt.ActiveClaimID, cleared.BinID, cleared.DeltaEpoch, byMarketClear); err != nil {
-				log.Printf("market_pullback: record the clear at %s: %v", node.CoreNodeName, err)
-			}
-		}
-		// An ask (bin.clear); an answer after the wait is taken the same way
-		// when it comes.
-		cleared, err := askLateOrRefuse(e, protocol.AskBinClear, req, answered)
-		if errors.Is(err, ErrAskPending) {
-			log.Printf("market_pullback: auto-clear at %s sent to Core, not answered yet", node.CoreNodeName)
-			return
-		}
-		answered(cleared, err)
-	}
 }
 
 // deliveredAtNode reports whether the order's carried bin came to rest at
@@ -182,8 +137,8 @@ func (e *Engine) deliveredAtNode(order *storeorders.Order, node *processes.Node,
 // cart Core has there, as ours when it is that order's cart (repairsDelivery);
 // the operator's Record Count on the bin tab binds it too. A delivered with no
 // order.delivered behind it is said even where the seat holds the carrier:
-// nothing from the wire says it landed, and the pullback auto-clear does not
-// run for it. One read, the seat's runtime row, and the ask's outbox row.
+// nothing from the wire says it landed. One read, the seat's runtime row, and
+// the ask's outbox row.
 func (e *Engine) checkDeliveredCarrier(node *processes.Node, delivered OrderDeliveredEvent) {
 	rt, err := e.db.GetProcessNodeRuntime(node.ID)
 	if err != nil || rt == nil {
@@ -193,7 +148,7 @@ func (e *Engine) checkDeliveredCarrier(node *processes.Node, delivered OrderDeli
 	if rt.ActiveBinID != nil && *rt.ActiveBinID == *delivered.BinID {
 		if !delivered.FromNotice {
 			e.raiseDeliveredNotBound(delivered, node.CoreNodeName,
-				"delivered here with no order.delivered behind it — nothing bound or cleared")
+				"delivered here with no order.delivered behind it — nothing bound")
 		}
 		return
 	}

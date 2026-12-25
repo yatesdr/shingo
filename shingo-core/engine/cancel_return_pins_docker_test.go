@@ -4,13 +4,17 @@ package engine
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/fleet"
+	"shingocore/fleet/seerrds"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
@@ -190,6 +194,53 @@ func TestPin_Watch_LoadedDeckAfterACancelOrdersTheReturn(t *testing.T) {
 	eng.dropObsMu.Unlock()
 	if !marked {
 		t.Error("the loaded arm did not record the witness")
+	}
+}
+
+// personDrivingRow is a robot a person drives, as the fleet reports it: a
+// captured row, its names and numbers blanked and its flags as recorded
+// (fleet/seerrds/testdata), read through the adapter Core reads the fleet with.
+func personDrivingRow(t *testing.T) fleet.RobotStatus {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "../fleet/seerrds/testdata/robotsstatus_person_driving_2026-12-23.json")
+	}))
+	defer srv.Close()
+	rows, err := seerrds.New(seerrds.Config{BaseURL: srv.URL, Timeout: 5 * time.Second}).GetRobotsStatus()
+	testutil.MustNoErr(t, err, "read the captured row")
+	if len(rows) != 1 || !rows[0].HeldByPerson() {
+		t.Fatalf("captured rows %+v, want one robot a person holds", rows)
+	}
+	return rows[0]
+}
+
+// TestPin_Watch_ARobotAPersonHoldsIsNotSentHome: a cancelled order's bin on the
+// deck of a robot a person drives stays there, driving or stopped, and the
+// return is ordered once the controls are given back: a robot a person has is
+// never dispatchable (robotCanTakeARecoveryOrder), and the watch asks again.
+func TestPin_Watch_ARobotAPersonHoldsIsNotSentHome(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+
+	grp, slot := storeGroupWithSlot(t, db, "PIN-H")
+	seedClaim(t, db, "PROC-PIN-H", "STYLE-A", "LINE-PIN-H", "PART-PIN-H", grp.Name, true)
+	bin, _ := seedCancelledCarry(t, db, "AMR-PIN-H", "PART-PIN-H", "LINE-PIN-H")
+
+	person := personDrivingRow(t)
+	held := loadedDispatchable("AMR-PIN-H")
+	held.Available, held.Busy, held.Undispatchable = person.Available, person.Busy, person.Undispatchable
+	for _, busy := range []bool{person.Busy, false} {
+		held.Busy = busy
+		cacheRobot(eng, held)
+		eng.sweepCarriedBins()
+		assertNoRecoveryOrder(t, db, bin.ID)
+	}
+
+	cacheRobot(eng, loadedDispatchable("AMR-PIN-H"))
+	eng.sweepCarriedBins()
+	if ret := onDeckOrders(t, db, bin.ID); len(ret) != 1 || ret[0].DeliveryNode != slot.Name {
+		t.Fatalf("on-deck orders once the controls were given back = %d, want one return into %s", len(ret), slot.Name)
 	}
 }
 

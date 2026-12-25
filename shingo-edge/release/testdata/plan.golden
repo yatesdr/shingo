@@ -147,6 +147,11 @@ changeover unreadable
   refuse: disk I/O error
 a changeover being cancelled (G10)
   refuse: the changeover is being cancelled, so nothing is released where it changes the line
+node click at a position not ordered for yet (G10)
+  refuse: RELEASE is not offered at SYN-WAITING: the changeover has not ordered its robots there yet, nothing was done
+sweep: a position not ordered for yet is out of scope
+  N-waiting: in-scope=false needs-flip=false slots=[]
+  N-paired: in-scope=true needs-flip=false slots=[evac=4+count,supply=5]
 sweep: unchanged, out of scope, pulled, unreadable, paired, evacuate, lone supply, a lifting supply, produce
   N-unchanged: in-scope=false needs-flip=false slots=[]
   N-other: in-scope=false needs-flip=false slots=[]
@@ -287,17 +292,36 @@ pair: its changeover rows not yet read
 pair: a changeover being cancelled changes its position (G10)
   purpose="swap"
   refuse G10: the changeover is being cancelled, so nothing is released where it changes the line
+pair: the changeover still clears its legs (G10)
+  purpose="swap"
+  refuse G10: RELEASE is not offered at SYN-PRESS: the changeover waits on Core to clear the robots already in process there, nothing was done
+re-evaluation: a leg the changeover still clears holds (G10)
+  purpose=""
+  order 12: hold G10: waiting for Core to clear the robots already in process for the changeover
+  held: waiting for Core to clear the robots already in process for the changeover
+pair: one leg's own cancel is sent (G10)
+  purpose="swap"
+  refuse G10: RELEASE is not offered: its cancel has been sent and Core has not answered, nothing was done
+re-evaluation: its own cancel is sent, it holds (G10)
+  purpose=""
+  order 12: hold G10: waiting for Core's answer to its cancel
+  held: waiting for Core's answer to its cancel
+sweep: one press's cancel is sent, the other press goes (G10)
+  purpose="swap"
+  order 11: out G10
+  order 12: out G10
+  order 13: go lineside flip=false finalize=false suppress=false u1=false
 per-order click: its changeover cannot be read (G4)
   purpose="swap"
-  refuse G4: could not read whether the changeover is being cancelled (disk I/O error)
+  refuse G4: could not read whether the changeover is ending this order (disk I/O error)
 re-evaluation: a changeover being cancelled holds the press it carries (G10)
   purpose=""
   order 12: hold G10: waiting for the changeover's cancel to end
   held: waiting for the changeover's cancel to end
 re-evaluation: its changeover cannot be read, it holds (G4)
   purpose=""
-  order 12: hold G4: could not read whether the changeover is being cancelled (disk I/O error)
-  held: could not read whether the changeover is being cancelled (disk I/O error)
+  order 12: hold G4: could not read whether the changeover is ending this order (disk I/O error)
+  held: could not read whether the changeover is ending this order (disk I/O error)
 re-evaluation: a leg at its intent's wait goes
   purpose=""
   order 12: go lineside flip=false finalize=false suppress=true u1=false

@@ -59,9 +59,9 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 	// pickup line full → store at storeNode → pickup EMPTY at src → deliver to line.
 	steps := []resolvedStep{
 		{Action: "wait", Node: lineNode.Name},
-		{Action: "pickup", Node: lineNode.Name},
+		{Action: "pickup", Takes: protocol.TakesOld, Node: lineNode.Name},
 		{Action: "dropoff", Node: storeNode.Name},
-		{Action: "pickup", Node: src.Name, Empty: true},
+		{Action: "pickup", Takes: protocol.TakesNew, Node: src.Name, Empty: true},
 		{Action: "dropoff", Node: lineNode.Name},
 	}
 	// The plan as persisted: the order's rows point into it.

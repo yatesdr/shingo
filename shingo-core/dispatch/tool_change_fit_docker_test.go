@@ -202,12 +202,12 @@ func toolCase(t *testing.T, line, spot string) fitvectors.Case {
 		", spot "+spot+", kept by both, held at spot, markets two")
 }
 
-// TestIfThere_WhatStandsOnTheSpotIsSeenTo: a bin in the way that Core cannot move
+// TestClearingLift_WhatStandsOnTheSpotIsSeenTo: a bin in the way that Core cannot move
 // yet holds the order under spare.keep's own sentence, and the order goes once it
 // can. One another order is taking off is waited for, and then nothing is carried
 // out. A home chosen on an earlier pass is not read as full by the order's own
 // hold on it.
-func TestIfThere_WhatStandsOnTheSpotIsSeenTo(t *testing.T) {
+func TestClearingLift_WhatStandsOnTheSpotIsSeenTo(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name     string
@@ -269,11 +269,11 @@ func TestIfThere_WhatStandsOnTheSpotIsSeenTo(t *testing.T) {
 	}
 }
 
-// TestIfThere_TwoSetDownsInOneMarketTakeTwoSlots: the bin on the spot was fetched
+// TestClearingLift_TwoSetDownsInOneMarketTakeTwoSlots: the bin on the spot was fetched
 // from the market the line's old bin goes to. The trip sets the two down on slots
 // of their own, in a lane the first of them deeper, and where the market has room
 // for one it waits and goes once there is room for both.
-func TestIfThere_TwoSetDownsInOneMarketTakeTwoSlots(t *testing.T) {
+func TestClearingLift_TwoSetDownsInOneMarketTakeTwoSlots(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
@@ -355,13 +355,14 @@ func TestSpareKeep_ARobotThatIsToHoldAtTheSpotKeepsTheRefillOff(t *testing.T) {
 	if o.VendorOrderID == "" {
 		t.Fatalf("the trip did not go: %s", o.QueueReason)
 	}
+	const holds = "A robot waits at SPOT with a bin, or is on its way there."
 	for _, at := range []struct {
 		name, set, say string
 		made           bool
 	}{
-		{name: "on its way", set: `steps_done = 0`, say: "A robot is still on its way to SPOT."},
-		{name: "with its bin", set: `steps_done = 3`, say: "A robot is still on its way to SPOT."},
-		{name: "at the spot", set: `steps_done = 3, status = 'staged'`, say: "A robot is still at SPOT."},
+		{name: "on its way", set: `steps_done = 0`, say: holds},
+		{name: "with its bin", set: `steps_done = 3`, say: holds},
+		{name: "at the spot", set: `steps_done = 3, status = 'staged'`, say: holds},
 		{name: "released to the line", set: `wait_index = 1, status = 'in_transit'`, made: true},
 	} {
 		_, err := r.db.Exec(`UPDATE orders SET `+at.set+` WHERE id = $1`, o.ID)

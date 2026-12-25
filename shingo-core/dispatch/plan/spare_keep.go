@@ -36,14 +36,12 @@ type SpotOrder struct {
 	Sent bool
 	// Brings is that it is a plain order bringing the spot the very bin asked for.
 	Brings bool
-	// SetsDown is that it will set a bin down there; NeedsBin, that it or its
-	// partner lifts one there first.
-	SetsDown, NeedsBin bool
+	// SetsDown is that it will set a bin down there; Holds, that its robot will
+	// stand there with one (domain.SpotUse).
+	SetsDown, Holds bool
 	// Takes is that it will lift the bin standing there; Away, that it carries it
 	// off, not to the line.
 	Takes, Away bool
-	// Stands is that its robot stands there with a bin it lifted there.
-	Stands bool
 }
 
 // SpotAct is what Core does for a kept spot.
@@ -61,10 +59,10 @@ const (
 //
 // A wrong bin goes home past an order still queued to set down there, since that
 // order waits for the bin to go; one a robot may be on its way for holds it. A
-// bare spot is filled once nothing is still to set down there. A queued order
-// that needs a bin there first holds nothing back: its lift waits for one. A
-// bare spot that is not to be filled is not done with while a bin is still
-// coming to it, so that is said: the station forgets a spot with nothing to say.
+// bare spot is filled unless a robot may be on its way to use it or a refill is
+// asked for already: a queued order reads the spot when its turn comes (Fit). One
+// that is not to be filled is said while a bin is still coming to it, since the
+// station forgets a spot with nothing to say.
 // PIN: TestKeepSpot
 func KeepSpot(f SpotFacts) (SpotAct, string) {
 	if f.Bin != nil {
@@ -84,7 +82,7 @@ func KeepSpot(f SpotFacts) (SpotAct, string) {
 		}
 	}
 	for _, o := range f.Orders {
-		if o.Sent || (o.SetsDown && !o.NeedsBin) {
+		if o.Sent {
 			return SpotLeave, f.busy(o)
 		}
 	}
@@ -116,10 +114,10 @@ func (f SpotFacts) standing() (SpotAct, string) {
 // busy says what an order still to work at the spot is doing there.
 func (f SpotFacts) busy(o SpotOrder) string {
 	switch {
-	case o.Stands:
-		return fmt.Sprintf("A robot is still at %s.", f.Spot)
 	case o.SetsDown:
 		return fmt.Sprintf("An order is still bringing a bin to %s.", f.Spot)
+	case o.Holds:
+		return fmt.Sprintf("A robot waits at %s with a bin, or is on its way there.", f.Spot)
 	}
 	return fmt.Sprintf("A robot is still on its way to %s.", f.Spot)
 }

@@ -68,13 +68,13 @@ func TestPlainOrdersNameThePressTheyServe(t *testing.T) {
 			return mgr.CreateMoveOrderWithUOP(&nid, 1, ppPress, "PP-FG", "PP-PART", nil, false, NoDemand())
 		}},
 		{"move for a bin", func() (*orders.Order, error) {
-			return mgr.CreateMoveOrderForBin(&nid, ppPress, "PP-FG", "PP-PART", 7, NoDemand())
-		}},
-		{"move with payload for a bin", func() (*orders.Order, error) {
-			return mgr.CreateMoveOrderWithPayloadCodeForBin(&nid, 1, ppPress, "PP-FG", "PP-PART", 7, false, NoDemand())
+			return mgr.CreateMoveOrderForBinServing("", &nid, ppPress, "PP-FG", "PP-PART", 7, NoDemand())
 		}},
 		{"hold move", func() (*orders.Order, error) {
 			return mgr.CreateHoldMoveOrder(&nid, ppPress, "PP-QH", "PP-PART", 7, "operator", NoDemand())
+		}},
+		{"hold release move", func() (*orders.Order, error) {
+			return mgr.CreateHoldReleaseMoveOrder(&nid, ppPress, "PP-FG", "PP-PART", 7, NoDemand())
 		}},
 	} {
 		o, err := door.create()
@@ -101,7 +101,7 @@ func TestPlainOrdersNameNoPressWithoutAClaimedCell(t *testing.T) {
 
 	person, err := mgr.CreateMoveOrder(nil, 1, "PP-A", "PP-B", false, NoDemand())
 	testutil.MustNoErr(t, err, "a person's move")
-	loader, err := mgr.CreateMoveOrderWithPayloadCodeForBin(&nid, 1, "PP-LOADER", "PP-SUPER", "PP-PART", 0, true, NoDemand())
+	loader, err := mgr.CreateMoveOrderWithUOP(&nid, 1, "PP-LOADER", "PP-SUPER", "PP-PART", nil, true, NoDemand())
 	testutil.MustNoErr(t, err, "a loader's move")
 	for name, o := range map[string]*orders.Order{"a person's move": person, "a loader's move": loader} {
 		if got := wireOrderRequest(t, db, o.UUID).ProcessNode; got != "" {
@@ -127,7 +127,7 @@ func TestPlainOrdersOnAnOutsideRowNameThePressTheyAreGiven(t *testing.T) {
 	outside, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: "PP-OUT", Name: "PP-OUT", Enabled: true})
 	testutil.MustNoErr(t, err, "outside row")
 
-	unnamed, err := mgr.CreateMoveOrderForBin(&outside, "PP-OUT", "PP-FG", "PP-PART", 9, NoDemand())
+	unnamed, err := mgr.CreateMoveOrderForBinServing("", &outside, "PP-OUT", "PP-FG", "PP-PART", 9, NoDemand())
 	testutil.MustNoErr(t, err, "a move on the outside's row")
 	move, err := mgr.CreateMoveOrderForBinServing(ppPress, &outside, "PP-OUT", "PP-FG", "PP-PART", 9, NoDemand())
 	testutil.MustNoErr(t, err, "a move naming its press")

@@ -22,7 +22,6 @@ import (
 	"shingoedge/orders"
 	"shingoedge/plc"
 	"shingoedge/release"
-	"shingoedge/service"
 	"shingoedge/store"
 	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
@@ -166,7 +165,7 @@ type legLoad struct {
 	claimErr error
 	nodeTask *processes.NodeTask
 	// coTask is the node's task in its process's open changeover, nil with
-	// none, as the act's changeover group read it (loadCancelling); coRead,
+	// none, as the act's changeover group read it (loadEnding); coRead,
 	// it did, so NeedKind takes it rather than reading the rows again.
 	coTask  *processes.NodeTask
 	coRead  bool
@@ -185,17 +184,6 @@ func (ll *legLoad) echo() *int {
 	}
 	n := ll.point.Ordinal
 	return &n
-}
-
-// marks is the changeover task this release moves to released: the position's,
-// none while it waits. A waiting position has no leg of its own yet, so the leg
-// released is the leaving style's, and the position is planned once that is gone.
-// PIN: TestChangeoverStart_AReleaseOfTheOldPairLeavesThePositionToPlan
-func (ll *legLoad) marks() *processes.NodeTask {
-	if ll.nodeTask == nil || ll.nodeTask.State == domain.NodeTaskWaiting {
-		return nil
-	}
-	return ll.nodeTask
 }
 
 func newLegLoad(orderID int64, label, taskNode string, disp ReleaseDisposition) *legLoad {
@@ -304,17 +292,21 @@ func (e *Engine) loadLeg(act *releaseAct, ll *legLoad, need release.Need) {
 	s.Loaded |= need
 }
 
-// loadCancelling is the act's changeover group (release.NeedChangeover): each
-// leg's node (its NeedNode, read once for both), and once per node its
-// process's open changeover and its task there (positionTask), kept on the leg
-// for NeedKind. Cancelling is domain.Changeover.CancellingAt over them; a row
-// that cannot be read is ChangeoverErr, never "not cancelling".
-func (e *Engine) loadCancelling(act *releaseAct, lls []*legLoad) {
+// loadEnding is the act's changeover group (release.NeedChangeover): each leg's
+// node (its NeedNode, read once for both), and once per node its process's
+// changeover and its task there (positionTask), the task kept on the leg for
+// NeedKind. Cancelling is domain.Changeover.CancellingAt over them, OldAt
+// whether the changeover still clears one of the legs (oldOrdersOf: an act's
+// legs are of one process); a row that cannot be read is ChangeoverErr, never
+// "not cancelling" or "nothing old".
+func (e *Engine) loadEnding(act *releaseAct, lls []*legLoad) {
 	type rows struct {
 		co   *processes.Changeover
 		task *processes.NodeTask
 	}
 	byNode := map[int64]rows{}
+	var co *processes.Changeover
+	var legs []domain.Order
 	for _, ll := range lls {
 		s := &ll.snap
 		if s.ReadErr != nil || !s.HasProcessNode {
@@ -337,18 +329,34 @@ func (e *Engine) loadCancelling(act *releaseAct, lls []*legLoad) {
 		}
 		ll.coTask, ll.coRead = r.task, true
 		act.actFacts.Cancelling = act.actFacts.Cancelling || r.co.CancellingAt(r.task)
+		if r.co != nil {
+			co, legs = r.co, append(legs, *ll.order)
+		}
+	}
+	old, err := e.oldOrdersOf(co, legs)
+	if err != nil {
+		act.actFacts.ChangeoverErr = fmt.Errorf("read what the changeover still clears: %w", err)
+		return
+	}
+	for i := range legs {
+		if at := old.at[legs[i].ID]; at != "" {
+			act.actFacts.OldAt = at
+			return
+		}
 	}
 }
 
-// positionTask is node's process's open changeover and node's task in it,
-// each nil when there is none, and an error when either cannot be read.
+// positionTask is node's process's open changeover, else its last, and node's
+// task in an open one, each nil when there is none, and an error when either
+// cannot be read. The last one is read for what a forced cutover left at the
+// position (oldOrdersOf), in the one read that finds none open.
 func (e *Engine) positionTask(node *processes.Node) (*processes.Changeover, *processes.NodeTask, error) {
-	co, err := e.db.GetActiveProcessChangeover(node.ProcessID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil
-	}
+	co, err := e.db.LatestProcessChangeover(node.ProcessID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("node %s: read its process's changeover: %w", node.Name, err)
+	}
+	if co == nil || co.State.IsTerminal() {
+		return co, nil, nil
 	}
 	task, err := e.db.GetChangeoverNodeTaskByNode(co.ID, node.ID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -368,6 +376,7 @@ func (e *Engine) takeOrder(act *releaseAct, ll *legLoad, order *storeorders.Orde
 	s := &ll.snap
 	ll.order = order
 	s.Status, s.QueueReason, s.QueueCode = order.Status, order.QueueReason, order.QueueCode
+	s.CancelSent = order.CancelSent && !protocol.IsTerminal(order.Status)
 	if order.ProcessNodeID != nil {
 		s.HasProcessNode, s.ProcessNodeID = true, *order.ProcessNodeID
 	}
@@ -967,11 +976,14 @@ func (e *Engine) loadChangeover(act *releaseAct, processID, onlyNodeID int64, di
 	cl.tasks = tasks
 	cl.countDisp = make([]ReleaseDisposition, len(tasks))
 	for i, task := range tasks {
+		clicked := task.Situation != "unchanged" && (onlyNodeID == 0 || task.ProcessNodeID == onlyNodeID)
 		t := release.Task{
 			NodeID: task.ProcessNodeID, NodeName: task.NodeName, Situation: task.Situation,
-			InScope: task.Situation != "unchanged" && task.State != domain.NodeTaskWaiting &&
-				(onlyNodeID == 0 || task.ProcessNodeID == onlyNodeID),
+			InScope: clicked && task.State != domain.NodeTaskWaiting, Waiting: clicked && task.State == domain.NodeTaskWaiting,
 			Evac: task.OldMaterialReleaseOrderID, Supply: task.NextMaterialOrderID,
+		}
+		if t.Waiting && onlyNodeID != 0 {
+			t.CoreName = coreNameOf(e, task)
 		}
 		if t.InScope {
 			if onlyNodeID == 0 {
@@ -1110,7 +1122,7 @@ func (e *Engine) offerFacts(act *releaseAct, ll *legLoad) (release.OfferFacts, e
 	if ll.claimErr != nil {
 		return release.OfferFacts{}, ll.claimErr
 	}
-	f := service.SeatOfferFacts(ll.toClaim, ll.runtime)
+	f := e.stationService.SeatOfferFacts(ll.node.CoreNodeName, ll.toClaim, ll.runtime)
 	co, err := e.changeoverLeg(ll)
 	if err != nil || !co {
 		return f, err
@@ -1184,31 +1196,4 @@ func (e *Engine) loadMaterial(act *releaseAct, ml *materialLoad, need release.Ne
 		s.InFlight = prior.OrderType == orders.TypeMove && prior.SourceNode == ml.claim.CoreNodeName && !orders.IsTerminal(prior.Status)
 	}
 	s.Loaded |= need
-}
-
-// loadWaitsOnCore is the core node name of process node nodeID when it is a
-// position of an open changeover still waiting (changingTask's task in
-// NodeTaskWaiting) while a changeover act naming it is out (actOutAt), the
-// station's RELEASE window (StationService.waitsOnCore); "" otherwise or when
-// the node cannot be read (the door's own reads say what is wrong with it).
-// PIN: TestChangeoverStart_ARefusedActOffersTheStagedRobotsReleaseAgain
-func (e *Engine) loadWaitsOnCore(nodeID int64) string {
-	node, err := e.db.GetProcessNode(nodeID)
-	if err != nil || node == nil || !e.actOutAt(node.CoreNodeName) {
-		return ""
-	}
-	if task, _ := e.changingTask(node); task == nil || task.State != domain.NodeTaskWaiting {
-		return ""
-	}
-	return node.CoreNodeName
-}
-
-// loadOrderWaitsOnCore is loadWaitsOnCore for the process node of order
-// orderID, "" when it has none or cannot be read.
-func (e *Engine) loadOrderWaitsOnCore(orderID int64) string {
-	o, err := e.db.GetOrder(orderID)
-	if err != nil || o == nil || o.ProcessNodeID == nil {
-		return ""
-	}
-	return e.loadWaitsOnCore(*o.ProcessNodeID)
 }

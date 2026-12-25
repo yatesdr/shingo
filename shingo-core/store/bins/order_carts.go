@@ -3,6 +3,8 @@ package bins
 import (
 	"database/sql"
 	"strings"
+
+	"shingocore/store/internal/helpers"
 )
 
 // order_carts.go — the bins reads an order's carts need at a block: which of
@@ -43,12 +45,14 @@ func StandingAt(db *sql.DB, ids []int64, claimedBy int64, location string) ([]*B
 // by the order and standing on _TRANSIT or a robot's carrier node: a fact read
 // off the plant, not a stamped column. Of several, the one lifted last is the one
 // in the forks (an earlier set-down whose block was lost leaves the other there
-// too). ok=false when none is. One statement.
+// too). A cart a person's set-down left lost is in no robot's hands
+// (helpers.LostByHandSQL). ok=false when none is. One statement.
 func InHandAmong(db *sql.DB, ids []int64, orderID int64) (int64, bool, error) {
 	var id int64
 	err := db.QueryRow(`SELECT b.id FROM bins b JOIN nodes n ON n.id = b.node_id
 		WHERE b.id = ANY($1::bigint[]) AND b.claimed_by = $2
 		  AND (n.name = '_TRANSIT' OR left(n.name, length($3)) = $3)
+		  AND NOT `+helpers.LostByHandSQL+`
 		ORDER BY b.last_lift_at DESC NULLS LAST, b.id DESC LIMIT 1`, ids, orderID, CarrierNodePrefix).Scan(&id)
 	if err == sql.ErrNoRows {
 		return 0, false, nil

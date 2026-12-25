@@ -249,8 +249,8 @@ func htSwapReturn(t *testing.T, prefix string) (r *htRig, supply, ret string, pa
 func htSwapReturnPlans(t *testing.T, r *htRig, supply, ret, p string) {
 	t.Helper()
 	htEq(t, "supply steps_json", r.steps(supply),
-		`[{"action":"pickup","node":"LX-B1","group":"LX-P1"},{"action":"dropoff","node":"`+p+`-STAGE","exclusive_slot":true},`+
-			`{"action":"wait","node":"`+p+`-STAGE","wait_kind":"station"},{"action":"pickup","node":"`+p+`-STAGE"},`+
+		`[{"action":"pickup","node":"LX-B1","group":"LX-P1","takes":"new"},{"action":"dropoff","node":"`+p+`-STAGE","exclusive_slot":true},`+
+			`{"action":"wait","node":"`+p+`-STAGE","wait_kind":"station"},{"action":"pickup","node":"`+p+`-STAGE","takes":"own"},`+
 			`{"action":"dropoff","node":"`+p+`-LINE"}]`)
 	htEq(t, "return steps_json", r.steps(ret),
 		`[{"action":"wait","node":"`+p+`-LINE","wait_kind":"station"},{"action":"pickup","node":"`+p+`-LINE"},`+
@@ -315,8 +315,8 @@ const htHeldNotice = "wait=nil kind=vacate cause=vacate-waiting-lift"
 func htSwapReturnHeldPlans(t *testing.T, r *htRig, supply, ret, p string) {
 	t.Helper()
 	htEq(t, "held supply steps_json", r.steps(supply),
-		`[{"action":"pickup","node":"LX-B1","group":"LX-P1"},{"action":"dropoff","node":"`+p+`-STAGE","exclusive_slot":true},`+
-			`{"action":"wait","node":"`+p+`-STAGE","wait_kind":"station"},{"action":"pickup","node":"`+p+`-STAGE"},`+
+		`[{"action":"pickup","node":"LX-B1","group":"LX-P1","takes":"new"},{"action":"dropoff","node":"`+p+`-STAGE","exclusive_slot":true},`+
+			`{"action":"wait","node":"`+p+`-STAGE","wait_kind":"station"},{"action":"pickup","node":"`+p+`-STAGE","takes":"own"},`+
 			`{"action":"dropoff","node":"`+p+`-LINE","vacate":{"node":"`+p+`-LINE","bin":"`+p+`-RESIDENT","partner":"`+ret+`",`+
 			`"kind":"sibling","stamped_at":"<T>","held_at":"<T>"}}]`)
 	htEq(t, "held return steps_json", r.steps(ret),
@@ -393,7 +393,7 @@ func TestHeldStepBase_TwoRobotEvac(t *testing.T) {
 				`{"action":"wait","node":"HTM-STAGE","wait_kind":"station"},{"action":"pickup","node":"HTM-STAGE"},`+
 				`{"action":"dropoff","node":"LINE1-IN"}]`)
 		htEq(t, "evac steps_json", r.steps("htm-evac"),
-			`[{"action":"wait","node":"LINE1-IN","wait_kind":"station"},{"action":"pickup","node":"LINE1-IN"},`+
+			`[{"action":"wait","node":"LINE1-IN","wait_kind":"station"},{"action":"pickup","node":"LINE1-IN","takes":"old"},`+
 				`{"action":"dropoff","node":"HTM-C1","group":"HTM-MKT","vacate":{"node":"HTM-C1","bin":"HTM-FRESH","partner":"htm-supply","stamped_at":"<T>"}}]`)
 		htEq(t, "supply create", r.create("htm-supply"), "HTM-C1/JackLoad HTM-STAGE/JackUnload HTM-STAGE/Wait")
 		htEq(t, "evac create", r.create("htm-evac"), "LINE1-IN/Wait")

@@ -225,14 +225,13 @@ var issueWalk = map[string]issueEntry{
 	"dispatch/clear_home.go:Dispatcher.IssueClearTx":                  {issueSite, []string{"dispatcher"}, "the home clear: its parent and the partial's move"},
 	"dispatch/clear_home.go:Dispatcher.issueClearSpot":                {issueSite, []string{"d"}, "the home clear: the empty's move to the open spot"},
 	"dispatch/clear_home.go:Dispatcher.issueClearTrade":               {issueSite, []string{"d"}, "the home clear: the trade's two moves"},
-	"dispatch/send_out.go:Dispatcher.issueBeside":                     {issueSite, []string{"d"}, "a LOAD's or a CLEAR's move out, on the tap's transaction"},
+	"dispatch/send_out.go:Dispatcher.TapWindow":                       {issueSite, []string{"d", "dispatcher"}, "a cart's trip out of a loader's window, on the tap's transaction"},
 
 	// A door's body on the way: the walk goes on through it.
 	"dispatch/loader_replenish.go:Dispatcher.AdmitCoreAsk":      {issueThrough, []string{"d", "dispatcher"}, "the Core ask through admission"},
 	"engine/carried_bin_recovery.go:Engine.orderCarriedBinDown": {issueThrough, []string{"e"}, "the recovery's door body, which two openers reach"},
 	"dispatch/loader_window.go:Dispatcher.pullInto":             {issueThrough, []string{"d"}, "the window pulls' loop: a move per free window"},
-	"dispatch/send_out.go:Dispatcher.SendOutWith":               {issueThrough, []string{"d", "dispatcher"}, "the tap's act with its move out"},
-	"engine/send_out.go:Engine.tapAndSend":                      {issueThrough, []string{"e"}, "the act's body, which the LOAD and the CLEAR share"},
+	"engine/send_out.go:Engine.tapWindow":                       {issueThrough, []string{"e"}, "the taps' shared body: what the bin owes, by the window's rules"},
 
 	// The openers: where a door is entered.
 	"dispatch/lifecycle_service.go:LifecycleService.CreateInboundOrder": {issueOpener, nil, "the wire intake (a plain order or a named move)"},
@@ -255,6 +254,7 @@ var issueWalk = map[string]issueEntry{
 	"dispatch/clear_home.go:Dispatcher.chooseClearTrade":  {issueOpener, nil, "the home clear's choice at confirm: the trade"},
 	"engine/send_out.go:Engine.LoadAtWindow":              {issueOpener, nil, "a LOAD at a loader's window, in its transaction"},
 	"engine/send_out.go:Engine.ClearAtWindow":             {issueOpener, nil, "a CLEAR at an unloader's window, in its transaction"},
+	"engine/send_out.go:Engine.PushAtWindow":              {issueOpener, nil, "a PUSH at a loader's window, for a bin that has no trip"},
 }
 
 // callee is one call in a function's body: the receiver's last name ("" for a
@@ -458,8 +458,9 @@ func TestCensus_OrderReceivedAtBirth(t *testing.T) {
 		"wire plain order":       {"dispatch/lifecycle_service.go", "the Edge wire intake: receipt of a request, with the sender's values"},
 		"wire named move":        {"dispatch/lifecycle_service.go", "the same receipt"},
 		"complex intake":         {"dispatch/complex_intake.go", "a multi-leg Edge request: the same receipt"},
-		"a LOAD's move out":      {"dispatch/lifecycle_service.go", "the tap's move, through the wire intake's body: the same receipt"},
-		"a CLEAR's move out":     {"dispatch/lifecycle_service.go", "the same"},
+		"a LOAD's trip out":      {"dispatch/lifecycle_service.go", "the tap's order, through the wire intake's body: the same receipt"},
+		"a CLEAR's trip out":     {"dispatch/lifecycle_service.go", "the same"},
+		"a PUSH's trip out":      {"dispatch/lifecycle_service.go", "the same"},
 		"loader replenish":       {"dispatch/loader_replenish.go", "AdmitCoreAsk, the loader replenishment's ask: Core's part and window"},
 		"kanban level keeper":    {"dispatch/loader_replenish.go", "the keeper reaches the orders table through AdmitCoreAsk"},
 		"dig legs":               {"", "a dig's children: internal moves under a parent already received; seen at dispatch"},

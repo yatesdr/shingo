@@ -27,7 +27,7 @@ const (
 	// Clean terminal states.
 	NodeTaskReleased  NodeTaskState = "released"
 	NodeTaskSwitched  NodeTaskState = "switched"
-	NodeTaskUnchanged NodeTaskState = "unchanged"
+	NodeTaskUnchanged NodeTaskState = "unchanged" // nothing moves there: the styles agree, or what the new one wants already stands
 
 	// Failure-disposition states.
 	NodeTaskCancelled NodeTaskState = "cancelled"
@@ -60,10 +60,10 @@ const (
 // nodeTaskMoves is the transition table: from each state, the states a write
 // may move a task to; writing a task's own state again is always allowed.
 // Nothing leaves cancelled (a late completion must not revive a CANCEL's task).
-// No write moves a task into unchanged or waiting: both are inserted. A
-// waiting task is claimed to swap_required by the one caller that plans it
-// (processes.ClaimWaitingNodeTask), or leaves as a planned one would, except
-// to released: it has no leg yet, so no RELEASE is its own. A
+// No write moves a task into waiting: it is inserted. The one caller that plans
+// a waiting task claims it (processes.ClaimWaitingNodeTask), to swap_required
+// or, where the plan moves nothing, to unchanged, finished. Else it leaves as a
+// planned one would, but not to released: it has no leg yet to release. A
 // finished task leaves only for Switch or CANCEL; a released one also for its
 // other leg's end (error, abandoned) and, by that door only, for the RELEASE
 // put-back. The guarded write is processes.UpdateChangeoverNodeTaskState.
@@ -75,7 +75,7 @@ var nodeTaskMoves = func() map[NodeTaskState][]NodeTaskState {
 	unplanned := slices.DeleteFunc(slices.Clone(working), func(s NodeTaskState) bool { return s == NodeTaskReleased })
 	return map[NodeTaskState][]NodeTaskState{
 		NodeTaskSwapRequired:     working,
-		NodeTaskWaiting:          append(unplanned, NodeTaskSwapRequired),
+		NodeTaskWaiting:          append(unplanned, NodeTaskSwapRequired, NodeTaskUnchanged),
 		NodeTaskStagingRequested: working,
 		NodeTaskEmptyRequested:   working,
 		NodeTaskLineCleared:      working,

@@ -241,7 +241,7 @@ func TestToolingSurvivesTheDiffPipeline(t *testing.T) {
 		}
 		return NodeState{Seat: SeatBin, Drain: NotDrained}
 	}
-	diffs, err := eng.applyChangeoverDiffPostProcessorsAt(1, drainedFront, DiffStyleClaims(fromClaims, toClaims))
+	diffs, err := eng.applyChangeoverDiffPostProcessorsAt(drainedFront, DiffStyleClaims(fromClaims, toClaims))
 	testutil.MustNoErr(t, err, "the diff pipeline")
 	nodes := []processes.Node{{ID: 1, CoreNodeName: "PRESS", Name: "PRESS"}, {ID: 2, CoreNodeName: "PRESS_B", Name: "PRESS_B"}}
 	plan := BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims), changeoverPlaces{})

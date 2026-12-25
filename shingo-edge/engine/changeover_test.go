@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1038,10 +1039,10 @@ func createHeldLeg(t *testing.T, eng *Engine, co *processes.Changeover, nodeID i
 	if claim == nil || claim.PairedCoreNode == "" {
 		return
 	}
-	action, ok := eng.planHeldPullingLeg(co, task, node.CoreNodeName, claim.PairedCoreNode)
-	if !ok {
-		t.Fatalf("the held leg at %s did not plan", node.CoreNodeName)
-	}
+	in, err := eng.replanInputsOf(co)
+	testutil.MustNoErr(t, err, "the changeover's inputs")
+	action, err := eng.planHeldPullingLeg(&heldLeg{co: co, task: task, pulling: node.CoreNodeName, partner: claim.PairedCoreNode}, in)
+	testutil.MustNoErr(t, err, "plan the held leg")
 	eng.applyNodeAction(task, action)
 }
 
@@ -1235,12 +1236,11 @@ func activePullOf(t *testing.T, db *store.DB, nodeID int64) bool {
 //
 // The release of a sequential position moves the line onto its partner, so the
 // release trunk asks flipTargetReady of the partner before it lets the click
-// through. Every arm is answered from state this Edge owns: a produce press's
-// parked side holds an empty of the running style's carrier, the steady-state
-// invariant the reuse-skip leans on.
+// through. Every arm is answered from state this Edge owns.
 //
-//	SKIPPED       the reuse shortcut turned this side Unchanged, which happens
-//	              only when the catalog says both styles ride the same carrier.
+//	SKIPPED       this side was left out of the plan and its task finished
+//	              Unchanged: it holds an empty the entering part may ride
+//	              (ApplySequentialReuseShortcut).
 //	DELIVERED     this side's own changeover order is terminal — the Edge watched
 //	              its robot deliver.
 //	STEADY STATE  no changeover; a bin is present.
@@ -1425,12 +1425,12 @@ func TestFlipGuard_SteadyStateWantsABinPresent(t *testing.T) {
 
 // ── THE PRODUCE REUSE-SKIP ────────────────────────────────────────────────
 //
-// The question the index asks of the bin it moves forward (ridesBinAt): may
-// the entering part ride the empty standing there, by Core's rule over Core's
-// catalog, of the type Core's record names, or, where it names none, of every
-// carrier the running style rides (the mode's steady-state invariant: the
-// parked side holds an empty the running style rode). If it may, that empty is
-// already one the new style wants, so swapping it is a trip that moves nothing.
+// A side of a produce A/B line is left out of the plan when an empty the
+// entering part may ride stands on it: swapping it is a trip that moves nothing.
+// What stands there is a bin bound at the seat, no parts in it by the station's
+// count, and the same bin in Core's record. May it ride is ridesBinAt's
+// question: Core's rule over Core's catalog, of the type Core's record names,
+// or, where it names none, of every carrier the running style rides.
 func seqReuseDiffs(role protocol.ClaimRole) []ChangeoverNodeDiff {
 	mk := func(own, partner, payload string) processes.NodeClaim {
 		c := fullSwapClaim(own, payload, role)
@@ -1446,47 +1446,86 @@ func seqReuseDiffs(role protocol.ClaimRole) []ChangeoverNodeDiff {
 	}
 }
 
-func TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide(t *testing.T) {
-	t.Parallel()
-	// Empty active-pull snapshot → canonical tie-break → A_POS is parked.
-	sameCarrier := map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "STANDARD-SM"}
+// emptyOn is a line whose sides at hold an empty of binType, as the station and
+// Core's record both read it, and whose other sides hold parts.
+func emptyOn(binType string, at ...string) func(string) NodeState {
+	return func(n string) NodeState {
+		st := NodeState{Seat: SeatBin, Shown: true, Drain: NotDrained, BinType: binType}
+		if slices.Contains(at, n) {
+			st.Drain = Drained
+		}
+		return st
+	}
+}
 
-	out := ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), ksCatalog(sameCarrier), nil, nil)
-	got := map[string]ChangeoverSituation{}
-	for _, d := range out {
-		got[d.CoreNodeName] = d.Situation
+// leftOut is the nodes of diffs the plan moves nothing at, in name order.
+func leftOut(diffs []ChangeoverNodeDiff) string {
+	var out []string
+	for _, d := range diffs {
+		if d.AlreadyDone {
+			out = append(out, d.CoreNodeName)
+		}
 	}
-	if got["A_POS"] != SituationUnchanged {
-		t.Errorf("the PARKED side is %q, want unchanged. Both styles ride STANDARD-SM, so the empty "+
-			"already standing there is the one the new style wants — no order, no button, no release.",
-			got["A_POS"])
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
+// TestSequentialReuseSkip_OnlyASideHoldingAnEmptyIsLeftOut: what stands on a
+// side decides it, whichever side the line pulls from: a bin with no parts in it
+// by a wired counter, that Core's record shows too. No bin, parts in it, a count
+// with no counter behind it, a copy that cannot answer or one that names another
+// bin sends the swap. A side left out keeps its situation: it changes part.
+func TestSequentialReuseSkip_OnlyASideHoldingAnEmptyIsLeftOut(t *testing.T) {
+	t.Parallel()
+	sameCarrier := ksCatalog(map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "STANDARD-SM"})
+	empty := NodeState{Seat: SeatBin, Shown: true, Drain: Drained}
+	with := func(change func(*NodeState)) NodeState { st := empty; change(&st); return st }
+	for _, c := range []struct {
+		name string
+		a, b NodeState
+		want string
+	}{
+		{"an empty on one side", empty, with(func(s *NodeState) { s.Drain, s.Pulls = NotDrained, true }), "A_POS"},
+		{"an empty on the side that pulls", with(func(s *NodeState) { s.Drain = NotDrained }), with(func(s *NodeState) { s.Pulls = true }), "B_POS"},
+		{"an empty on both", empty, empty, "A_POS B_POS"},
+		{"no bin", NodeState{Seat: SeatEmpty, Empty: true}, NodeState{Seat: SeatEmpty, Empty: true}, ""},
+		{"parts in both", with(func(s *NodeState) { s.Drain = NotDrained }), with(func(s *NodeState) { s.Drain = NotDrained }), ""},
+		{"no counter to ask", with(func(s *NodeState) { s.Drain = DrainUnknown }), NodeState{}, ""},
+		{"Core's record shows another bin, or cannot answer", with(func(s *NodeState) { s.Shown = false }), NodeState{}, ""},
+	} {
+		state := func(n string) NodeState { return map[string]NodeState{"A_POS": c.a, "B_POS": c.b}[n] }
+		out := ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), sameCarrier, state)
+		if got := leftOut(out); got != c.want {
+			t.Errorf("%s: left out %q, want %q", c.name, got, c.want)
+		}
+		for _, d := range out {
+			if d.Situation != SituationSwap {
+				t.Errorf("%s: %s is %q, want swap: its part changes, and START's act names it", c.name, d.CoreNodeName, d.Situation)
+			}
+		}
 	}
-	if got["B_POS"] != SituationSwap {
-		t.Errorf("the ACTIVE side is %q, want swap — it holds the outgoing style's partial full and "+
-			"that has to leave whatever the carrier does", got["B_POS"])
+	if got := leftOut(ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), sameCarrier, nil)); got != "" {
+		t.Errorf("no reading of the line: left out %q, want none", got)
 	}
 }
 
 func TestSequentialReuseSkip_NeverSkipsConsume(t *testing.T) {
 	t.Parallel()
 	sameCarrier := map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "STANDARD-SM"}
-	for _, d := range ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleConsume), ksCatalog(sameCarrier), nil, nil) {
-		if d.Situation != SituationSwap {
-			t.Errorf("consume position %s was skipped (%q). A consume press's parked side holds a FULL "+
-				"standby of the OUTGOING style — material, not an empty carrier — and material is "+
-				"material: it leaves and is replaced whatever the carrier does.", d.CoreNodeName, d.Situation)
-		}
+	if got := leftOut(ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleConsume), ksCatalog(sameCarrier),
+		emptyOn("STANDARD-SM", "A_POS", "B_POS"))); got != "" {
+		t.Errorf("consume positions %s were left out. A consume line changes both sides: a full of the outgoing "+
+			"part leaves, and an empty feeds the entering style nothing.", got)
 	}
 }
 
 func TestSequentialReuseSkip_DifferentCarrierSwapsBothSides(t *testing.T) {
 	t.Parallel()
 	diffCarrier := map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "DEEP-LG"}
-	for _, d := range ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), ksCatalog(diffCarrier), nil, nil) {
-		if d.Situation != SituationSwap {
-			t.Errorf("position %s was skipped on a CARRIER CHANGE (%q) — the resident empty is the "+
-				"wrong shape for the incoming style", d.CoreNodeName, d.Situation)
-		}
+	if got := leftOut(ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), ksCatalog(diffCarrier),
+		emptyOn("STANDARD-SM", "A_POS", "B_POS"))); got != "" {
+		t.Errorf("positions %s were left out on a CARRIER CHANGE — the resident empty is the wrong shape for the "+
+			"incoming style", got)
 	}
 }
 
@@ -1503,51 +1542,40 @@ func TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide(t *testing.T) {
 	for i := range diffs {
 		diffs[i].ToClaim.Role = protocol.ClaimRoleConsume
 	}
-	for _, d := range ApplySequentialReuseShortcut(diffs, ksCatalog(sameCarrier), nil, nil) {
-		if d.Situation != SituationSwap {
-			t.Errorf("position %s is %q, want swap: the leaving style produced into empties there, the entering "+
-				"one consumes a full of its part, and the empty standing on the parked side is not that",
-				d.CoreNodeName, d.Situation)
-		}
+	if got := leftOut(ApplySequentialReuseShortcut(diffs, ksCatalog(sameCarrier), emptyOn("STANDARD-SM", "A_POS", "B_POS"))); got != "" {
+		t.Errorf("positions %s were left out, want both swapped: the leaving style produced into empties there, the "+
+			"entering one consumes a full of its part, and an empty is not that", got)
 	}
 }
 
-// TestSequentialReuseSkip_TheParkedSideStaysWhenTheEnteringPartRidesItsEmpty:
-// the parked side (A_POS) is kept when the entering part may ride the empty
-// standing there by Core's rule: the type Core's record names, or, where it
-// names none, every carrier the running style rides. A part with no carrier
-// rows rides anything.
-func TestSequentialReuseSkip_TheParkedSideStaysWhenTheEnteringPartRidesItsEmpty(t *testing.T) {
+// TestSequentialReuseSkip_ASideStaysWhenTheEnteringPartRidesItsEmpty: the side
+// holding an empty (A_POS) is kept when the entering part may ride it by Core's
+// rule: the type Core's record names, or, where it names none, every carrier the
+// running style rides. A part with no carrier rows rides anything.
+func TestSequentialReuseSkip_ASideStaysWhenTheEnteringPartRidesItsEmpty(t *testing.T) {
 	t.Parallel()
 	twoForTheEntering := [][2]string{{"PART-FROM", "TOTE"}, {"PART-TO", "RACK"}, {"PART-TO", "TOTE"}}
 	twoForTheRunning := [][2]string{{"PART-FROM", "RACK"}, {"PART-FROM", "TOTE"}, {"PART-TO", "RACK"}}
 	for _, c := range []struct {
 		name     string
 		catalog  [][2]string
-		standing string // the type Core's record names on the parked side
-		want     ChangeoverSituation
+		standing string // the type Core's record names on the side holding the empty
+		leftOut  bool
 	}{
-		{"the entering part rides two carriers, the parked empty its second", twoForTheEntering, "TOTE", SituationUnchanged},
-		{"the running part rides two, the parked empty one the entering part does not", twoForTheRunning, "TOTE", SituationSwap},
-		{"the entering part has no carrier rows", [][2]string{{"PART-FROM", "TOTE"}}, "TOTE", SituationUnchanged},
+		{"the entering part rides two carriers, the parked empty its second", twoForTheEntering, "TOTE", true},
+		{"the running part rides two, the parked empty one the entering part does not", twoForTheRunning, "TOTE", false},
+		{"the entering part has no carrier rows", [][2]string{{"PART-FROM", "TOTE"}}, "TOTE", true},
 		{"one carrier each, the same; the record names no type", [][2]string{{"PART-FROM", "TOTE"}, {"PART-TO", "TOTE"}}, "",
-			SituationUnchanged},
-		{"the record names no type; the running part rides one the entering part does not", twoForTheRunning, "", SituationSwap},
+			true},
+		{"the record names no type; the running part rides one the entering part does not", twoForTheRunning, "", false},
 	} {
-		state := func(n string) NodeState {
-			if n == "A_POS" {
-				return NodeState{BinType: c.standing}
-			}
-			return NodeState{}
+		want := ""
+		if c.leftOut {
+			want = "A_POS"
 		}
-		for _, d := range ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), rulesCatalog(c.catalog), state, nil) {
-			want := SituationSwap
-			if d.CoreNodeName == "A_POS" {
-				want = c.want
-			}
-			if d.Situation != want {
-				t.Errorf("%s: %s is %q, want %q", c.name, d.CoreNodeName, d.Situation, want)
-			}
+		if got := leftOut(ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), rulesCatalog(c.catalog),
+			emptyOn(c.standing, "A_POS"))); got != want {
+			t.Errorf("%s: left out %q, want %q", c.name, got, want)
 		}
 	}
 }
@@ -1556,15 +1584,17 @@ func TestSequentialReuseSkip_TheParkedSideStaysWhenTheEnteringPartRidesItsEmpty(
 // Core (no node list, so no catalog) swaps both sides of a produce pair: a
 // skip acts on the carrier answer, and without the catalog every part would
 // read as riding anything. Once Core's catalog arrives, empty, its parts have
-// no carrier rows and ride anything, as on Core, and the parked side (LINE,
-// the lower name with neither side pulling) stays.
+// no carrier rows and ride anything, as on Core, and the side holding an empty
+// (LINE, as rulesTableSeed seats a pair) stays.
 func TestSequentialReuseSkip_NoCatalogNoSkip(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	seq := rulesVariant{protocol.SwapModeSequential, 2}
-	rulesTableSeed(t, testEngine(t, db), rulesClaimsOn(1, seq, protocol.ClaimRoleProduce, "LINE", "PART-L", false),
-		rulesClaimsOn(2, seq, protocol.ClaimRoleProduce, "LINE", "PART-E", false), nil)
+	leave, enter := rulesClaimsOn(1, seq, protocol.ClaimRoleProduce, "LINE", "PART-L", false),
+		rulesClaimsOn(2, seq, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
+	rulesTableSeed(t, testEngine(t, db), leave, enter, nil)
 	eng := testEngine(t, db)
+	holdActableBins(t, eng, rulesLineRecord(leave, enter, true)...)
 	for _, c := range []struct {
 		name, want string
 		arrive     bool
@@ -1592,12 +1622,10 @@ func TestSequentialReuseSkip_LeavesPressIndexAlone(t *testing.T) {
 		diffs[i].FromClaim.SwapMode = protocol.SwapModeTwoRobotPressIndex
 		diffs[i].ToClaim.SwapMode = protocol.SwapModeTwoRobotPressIndex
 	}
-	for _, d := range ApplySequentialReuseShortcut(diffs, ksCatalog(sameCarrier), nil, nil) {
-		if d.Situation != SituationSwap {
-			t.Errorf("press-index position %s was rewritten to %q by the SEQUENTIAL shortcut. HK runs "+
-				"this mode, and no reuse pass touches it: a press-index position keeping its part is "+
-				"planned Unchanged by domain.ChangeoverSituation.", d.CoreNodeName, d.Situation)
-		}
+	if got := leftOut(ApplySequentialReuseShortcut(diffs, ksCatalog(sameCarrier), emptyOn("STANDARD-SM", "A_POS", "B_POS"))); got != "" {
+		t.Errorf("press-index positions %s were left out by the SEQUENTIAL shortcut. HK runs this mode, and no "+
+			"reuse pass touches it: a press-index position keeping its part is planned Unchanged by "+
+			"domain.ChangeoverSituation.", got)
 	}
 }
 

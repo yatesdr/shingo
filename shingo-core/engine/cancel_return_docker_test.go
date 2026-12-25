@@ -1593,8 +1593,8 @@ func pairWaits(t *testing.T, db *store.DB, say string) {
 // one.
 // MUTATION: read a queued order as sent in orderAtSpot: the wrong bin stays under the swap that waits to set down on
 // it.
-// MUTATION: count the last set-down as done in touches: a second refill is made as the first one lands.
-// cost: 26 leaves, each its own cloned database, three asks each: that asking again makes nothing is the rows the ask
+// MUTATION: count the last set-down as done in domain.SpotUseOf: a second refill is made as the first one lands.
+// cost: 27 leaves, each its own cloned database, three asks each: that asking again makes nothing is the rows the ask
 // before it left.
 func TestSpareKeep_WhatTheSpotNeeds(t *testing.T) {
 	t.Parallel()
@@ -1649,8 +1649,13 @@ func TestSpareKeep_WhatTheSpotNeeds(t *testing.T) {
 			o := testdb.RequireOrder(f.t, f.db, "th-refill-before")
 			testutil.MustNoErr(f.t, f.db.AdvanceOrderStepsDone(o.ID, len(domain.OrderPlan(o))), "its last block finished")
 		}, req: full},
-		{name: "bare, the line's swap to set down there", floor: func(f floor) { stock(f, "TH-LINE", "TH-A"); spareSwap(f.t, f.eng) },
-			req: full, say: "is still bringing a bin to TH-SPOT.", again: "is still bringing a bin to TH-SPOT."},
+		{name: "bare, the line's queued swap to set down there", floor: func(f floor) { stock(f, "TH-LINE", "TH-A"); spareSwap(f.t, f.eng) },
+			req: full, made: retrieve},
+		{name: "bare, the line's swap on its way to set down there", floor: func(f floor) {
+			stock(f, "TH-SRC-S1", "TH-A")
+			stock(f, "TH-LINE", "TH-A")
+			spareSwap(f.t, f.eng)
+		}, req: full, say: "is still bringing a bin to TH-SPOT.", again: "is still bringing a bin to TH-SPOT."},
 		{name: "the right bin", floor: func(f floor) { stock(f, "TH-SPOT", "TH-A") }, req: full},
 		{name: "the right bin, held by the line's own swap", floor: func(f floor) {
 			stock(f, "TH-SPOT", "TH-A")

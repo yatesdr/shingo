@@ -143,7 +143,8 @@ const BinJoinQuery = `SELECT b.id, b.bin_type_id, b.label, b.description, b.node
 	COALESCE(b.quality_hold, false) AS quality_hold,
 	COALESCE(n.is_synthetic, false) AS node_synthetic,
 	NOT COALESCE(n.enabled, true) AS node_disabled,
-	b.totes_on_cart, bt.totes_per_layer, b.held_since
+	b.totes_on_cart, bt.totes_per_layer, b.held_since,
+	` + helpers.LostByHandSQL + ` AS lost_by_hand
 	` + BinFromClause
 
 // BinFromClause is the FROM/JOIN half of every bin-reading query, split out of
@@ -664,7 +665,8 @@ func ScanBin(row interface{ Scan(...any) error }) (*Bin, error) {
 		&b.LoadedAt, &b.AnomalyAt, &b.AnomalyNote, &b.CreatedAt, &b.UpdatedAt, &b.BinTypeCode, &b.NodeName, &b.UOPCapacity,
 		&b.CarrierRequiredRobotGroup, &b.BinTypeBare, &b.BinFamilyID, &b.PayloadRobotGroup,
 		&b.PayloadNearEmptyEnabled, &b.PayloadNearEmptyGroup, &b.PayloadNearEmptyPct,
-		&reservedBy, &b.QualityHold, &b.AtSyntheticNode, &b.AtDisabledNode, &b.TotesOnCart, &b.TotesPerLayer, &b.HeldSince)
+		&reservedBy, &b.QualityHold, &b.AtSyntheticNode, &b.AtDisabledNode, &b.TotesOnCart, &b.TotesPerLayer, &b.HeldSince,
+		&b.LostByHand)
 	if err != nil {
 		return nil, err
 	}
@@ -1779,7 +1781,7 @@ func ListOnTransit(db *sql.DB, transitName string) ([]TransitBin, error) {
 // the bin last was, so the operator gets a map pin instead of a search. COALESCE
 // keeps an earlier stamp (the state is "still unresolved"), and the note is
 // overwritten: a later sweep may know better. An unchanged note writes nothing,
-// since the stranded sweep re-marks every stranded bin every two seconds and
+// since a sweep re-marks a bin it still finds stranded every time it runs, and
 // updated_at is the "when did this bin last do something" proxy. A cleared
 // stamp is re-stamped even under the same note: ClearAnomaly and RecordCount
 // clear the stamp and keep the note, so a bin stranded again the same way
@@ -1994,7 +1996,7 @@ func scanHoldRelease(row interface{ Scan(...any) error }) (HoldRelease, error) {
 // expired. ONLY a hold lock is touched - a lock a person placed by hand stays
 // until they clear it. It returns the bin when a hold came off, nil when the
 // bin held none, so the caller announces only a real unlock.
-func UnlockHold(db *sql.DB, binID int64) (*HoldRelease, error) {
+func UnlockHold(db helpers.QueryRower, binID int64) (*HoldRelease, error) {
 	r, err := scanHoldRelease(db.QueryRow(`UPDATE bins SET locked=false, locked_by='', locked_at=NULL, updated_at=$2
 		WHERE id=$1 AND locked_by='hold'`+holdReleaseReturning, binID, clock.Now().UTC()))
 	if errors.Is(err, sql.ErrNoRows) {

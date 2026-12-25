@@ -25,7 +25,7 @@ func TestScenario_ALateMoveLiftsTheBinItWasPressedForOrNone(t *testing.T) {
 	t.Parallel()
 	for _, press := range []struct {
 		name    string
-		follows bool // the robot comes for the bin where it was moved to
+		follows bool // the robot comes for the bin where it was moved to, held there
 		do      func(c *ksrCell) error
 	}{
 		{"Material page RELEASE", false, func(c *ksrCell) error {
@@ -96,6 +96,11 @@ func TestScenario_ALateMoveLiftsTheBinItWasPressedForOrNone(t *testing.T) {
 					mustNil(t, err, b.what)
 					if got := now.ClaimedBy != nil; got != b.want {
 						t.Errorf("%s, at %s: a robot comes for it = %t, want %t", b.what, c.nodeName(now.NodeID), got, b.want)
+					}
+					held, by, err := db.BinQualityHold(b.id)
+					mustNil(t, err, b.what+"'s hold")
+					if want := press.follows && b.id == onLine.ID; held != want {
+						t.Errorf("%s, at %s: on quality hold = %t (by %q), want %t", b.what, c.nodeName(now.NodeID), held, by, want)
 					}
 				}
 				if t.Failed() {

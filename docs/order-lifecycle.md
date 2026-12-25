@@ -440,11 +440,12 @@ unrecoverable once the supply leg has shipped.
 positions, where bins index forward through the press rather than swapping in
 place. Requires `paired_core_node` (the back position) and an outbound
 destination. R1 `wait(A) → pickup(A) → dropoff(outbound) → pickup(source) →
-dropoff(B)`, R2 `wait(B) → pickup(B) → dropoff(A)`. Both robots
-fire on operator release; the fleet manager handles cross-leg sequencing on
-shared nodes (`BuildTwoRobotPressIndexSwapSteps`). The `refill_by` flip (Robot 2,
-`index_robot`) moves the supermarket trip from R1 to R2 without moving the press
-pickup or dropoff.
+dropoff(B)`, R2 `wait(B) → pickup(B) → dropoff(A)`
+(`BuildTwoRobotPressIndexSwapSteps`). The operator releases the pair once; a leg
+that sets a bin down where its partner has still to lift is held until that
+lift, unless Core says the two may go together (G7 of `release.PlanAct`). The
+`refill_by` flip (Robot 2, `index_robot`) moves the supermarket trip from R1 to
+R2 without moving the press pickup or dropoff.
 
 **Single Robot** (`single_robot`) — One robot executes a **nine**-step sequence
 using both staging nodes: pickup from inbound source → drop at inbound staging →
@@ -483,7 +484,7 @@ It holds a `protocol.SwapMode` value. The configured field on a claim is
 |---|---|---|
 | **Incoming bins** | Full (parts to use) | Empty (capacity to fill) |
 | **Outgoing bins** | Empty (spent) | Full (finished goods) |
-| **Inbound pickup** | a full bin of the claim's part | an empty carrier: the step is flagged `Empty` (`markInboundEmpty`) |
+| **Inbound pickup** | a full bin of the claim's part | an empty carrier: the step is flagged `Empty` (`refillPickup`) |
 
 The role is the claim's (`consume` or `produce`). Operators do not configure
 retrieval direction directly.
@@ -506,6 +507,8 @@ resolve the pair through `store.ResolveSwapPair`, so the button and the click na
 row's `StagedOrderID` and `ActiveOrderID`; else the node's two staged legs, linked to each other by
 `sibling_order_id`; else the changeover task's `OldMaterialReleaseOrderID`, with the missing half read off the found
 leg's sibling pointer. A node with no linked pair (a drop, a single leg) reads not ready, and the click is refused.
+So is a pair with a leg that is being ended: its cancel is sent, or a changeover waits on Core to clear it
+(`release.endingGate`).
 
 The resolver's names are positional: the staged slot is the evac and the active slot the supply. That is
 `two_robot`'s shape, and it is inverted for `two_robot_press_index`, where R1 (the first leg) clears the press and R2
@@ -522,21 +525,24 @@ Guards: `TestResolveSwapPair_FindsThePairFromTheDurableRecord`, `TestComputeSwap
 ### Node configuration
 
 Each swap mode reads a set of node assignments off the claim. Nodes can be
-configured as a specific node, a node group (Core resolves to a physical node),
-or left blank for Core's global fallback. What each mode makes of each field is
+configured as a specific node or a node group (Core resolves to a physical node).
+What each mode makes of each field is
 `claimrules.Steady` (`shared/claimrules`, which the Edge reads as `flowspec.Steady`
 in `shingo-edge/domain/flowspec`): a **required** field left
-blank is refused at save, on the field (`validateSwapModeRouting`: "*mode*
-requires *field*"); a **forbidden** one is cleared at save; a **used** one is
-saved as entered. `BuildSwapDispatch` refuses the staging, paired and
-destination blanks again at dispatch (`requireOutboundDestination`,
-`normalSwapNeeds`).
+blank is refused at save, on the field (`BlankRouting`: "*mode*
+requires *field*"), and by the copy and the restore of a style; a **forbidden**
+one is cleared by the editor, and refused at save where the server has a rule
+for the field (`StrictModes`); a **used** one is saved as entered. A row stored
+blank before the save asked still loads and starts: `BuildSwapDispatch` refuses
+the staging, paired, destination and source blanks again at dispatch
+(`requireOutboundDestination`, `requireInboundSource`, `normalSwapNeeds`), so its
+next swap waits at the station, which names the blank field.
 
 | Claim field | Sequential | Two Robot | 2-Robot Press Index | Single Robot |
 |---|---|---|---|---|
-| `inbound_source` | **required** | used | used | used |
+| `inbound_source` | **required** | **required** | **required** | **required** |
 | `inbound_staging` | used (a tool change) | used (blank: No staging, waits at the source) | used | used (both or neither: No staging, the direct trip) |
-| `outbound_staging` | forbidden | forbidden | used | used (both or neither) |
+| `outbound_staging` | used (a tool change's Out and back) | used (a tool change's Out and back) | used (a tool change's Out and back) | used (both or neither) |
 | `outbound_destination` | **required** | **required** | **required** | **required** |
 | `paired_core_node` | used (blank: one node) | forbidden | **required** (back position) | forbidden |
 | `payload_code` | **required** | **required** | **required** | **required** |
@@ -689,6 +695,7 @@ AND not departed). They must never disagree:
 | `sweepNodeLevel` (auto-reorder) | the durable rows at the node |
 | Station card (`cellCardAction`) | the orders it lists, as `!o.departed && !o.elsewhere` |
 | `clearTasks` (a changeover's waiting position, `planClearPositions`) | the process's live rows at the position's positions, the changeover's own left out |
+| `oldOrdersOf` (what a changeover still clears: no RELEASE, and the act asked again) | the process's live rows at the positions it changes, its own left out |
 | `finishCancelIfClear` (a cancelling changeover) | the process's live rows of the changeover's own origin, at the positions it changes |
 
 Auto-reorder and the card excuse an order for another of the line's positions

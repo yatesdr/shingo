@@ -561,10 +561,6 @@ type NodeClaim struct {
 	// asks nothing for it. A Core-owned loader window takes it from the loader
 	// (bin_loaders.auto_push) through Loader.SynthClaim.
 	AutoPush bool `json:"auto_push"`
-	// PulledDirectly is set by Loader.SynthClaim at a window of a two-stage
-	// unloader's stage 2 whose finished carts the process pulls straight off
-	// it: the CLEAR there sends the cart nowhere. Never stored on a claim.
-	PulledDirectly bool `json:"-"`
 	// TakesBare is set by Loader.SynthClaim at a window of a two-stage
 	// unloader's stage 2 (Loader.TakesBare): the window acts as an unloader's
 	// whatever the role (ActsAsUnloader), and nothing is asked into it. Never

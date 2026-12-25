@@ -25,8 +25,8 @@ const (
 )
 
 // ResolveBareStampTx returns the type a clear of binID stamps under stamp, or
-// nil for "leave the type as it is". It locks the bin row, so the type it
-// reads is the type the clear then overwrites.
+// nil for "leave the type as it is". It locks the bin row as the clear's write
+// does, so the type it reads is the type the clear then overwrites.
 func ResolveBareStampTx(tx *sql.Tx, binID int64, stamp BareStamp) (*int64, error) {
 	if stamp == StampNone {
 		return nil, nil
@@ -34,7 +34,7 @@ func ResolveBareStampTx(tx *sql.Tx, binID int64, stamp BareStamp) (*int64, error
 	var typeID int64
 	var bareOf sql.NullInt64
 	if err := tx.QueryRow(`SELECT b.bin_type_id, bt.bare_of FROM bins b
-		JOIN bin_types bt ON bt.id = b.bin_type_id WHERE b.id=$1 FOR UPDATE OF b`, binID).Scan(&typeID, &bareOf); err != nil {
+		JOIN bin_types bt ON bt.id = b.bin_type_id WHERE b.id=$1 FOR NO KEY UPDATE OF b`, binID).Scan(&typeID, &bareOf); err != nil {
 		return nil, fmt.Errorf("read cart type of bin %d: %w", binID, err)
 	}
 	switch stamp {
@@ -51,6 +51,20 @@ func ResolveBareStampTx(tx *sql.Tx, binID int64, stamp BareStamp) (*int64, error
 		return &bareOf.Int64, nil
 	}
 	return nil, fmt.Errorf("unknown bare stamp %d", stamp)
+}
+
+// StampCarrierForLoadTx gives a bare cart its carrier's type in a LOAD's
+// transaction, before the LOAD judges and writes it: a person loading parts
+// onto a bare cart has put a carrier on it, and the carrier rule judges the
+// carrier, not the marker the cart had while it held none. Any other bin is
+// left as it is.
+func StampCarrierForLoadTx(tx *sql.Tx, binID int64) error {
+	_, err := tx.Exec(`UPDATE bins SET bin_type_id = bt.bare_of, updated_at = NOW() FROM bin_types bt
+		WHERE bins.id = $1 AND bt.id = bins.bin_type_id AND bt.bare AND bt.bare_of IS NOT NULL`, binID)
+	if err != nil {
+		return fmt.Errorf("stamp the carrier of bin %d: %w", binID, err)
+	}
+	return nil
 }
 
 // RealTypeCode is the code of the bin's cart type as an operator knows it: the

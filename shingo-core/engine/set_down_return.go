@@ -188,17 +188,20 @@ func (e *Engine) holdSetDownBin(carrier *orders.Order, bin *bins.Bin, why string
 // return was made once already, the bin is gone, it stands on its home, or
 // another order holds it (its claim or its soft hold, read first and met again
 // at the issue) and it is that order's now: a station's move may be taking it
-// home already.
+// home already. So is a bin a person has lifted from there and not set down
+// (hand_move.go): the next sweep asks again, of where it stands then.
+// PIN: TestHandMove_NoRobotIsSentForABinInTheAir
 func (e *Engine) issueSetDownReturn(carrier *orders.Order, binID int64) (*orders.Order, *bins.Bin, string) {
 	ref := setDownReturnRef(binID, carrier.ID)
 	if prior, err := e.db.GetOrderByUUID(ref); err == nil && prior != nil {
 		return nil, nil, ""
 	}
+	lift, lifted := e.liftedByHand(binID)
 	bin, err := e.BinService().GetBin(binID)
 	if err != nil || bin == nil || bin.NodeID == nil {
 		return nil, nil, ""
 	}
-	if bin.HasPendingReservation || bin.ClaimedBy != nil {
+	if lifted && *bin.NodeID == lift.NodeID || bin.HasPendingReservation || bin.ClaimedBy != nil {
 		return nil, nil, ""
 	}
 	at, err := e.db.GetNode(*bin.NodeID)

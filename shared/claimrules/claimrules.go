@@ -61,7 +61,7 @@ type Field string
 
 // The claim columns the readers consult. The first five are the routing
 // fields, the ones a swap mode's choreography drives, in the order the Edge's
-// validateSwapModeRouting reports them (RoutingFields).
+// BlankRouting reports them (RoutingFields).
 // PIN: TestFlowspecRoutingFieldsOrder
 const (
 	InboundStaging      Field = "inbound_staging"
@@ -200,40 +200,42 @@ func toolChangeNone(m map[Field]Need) {
 }
 
 // steadyRows is Steady's table: one row per mode, role-neutral; Steady applies
-// the role-dependent entries on top. Each entry is what a reader does: the
-// Required ones match the Edge's validateSwapModeRouting and ValidateNodeClaim's
+// the role-dependent entries on top. Every type a robot serves requires both
+// ends of its swap, the inbound source and the outbound destination. The
+// Required entries match the Edge's BlankRouting and ValidateNodeClaim's
 // payload rule, the Forbidden ones ValidateNodeClaim's refusals, and the
 // composer derives its controls and its mode-change wipe from this table
-// (composer-model.js advancedShows, clearForbidden). Where a reader once
-// disagreed, the Edge's flowspec tests hold what it does now.
+// (composer-model.js advancedShows, clearForbidden).
 // PIN: TestFlowspecPinsKnownDisagreements
 func steadyRows() map[protocol.SwapMode]map[Field]Need {
 	rows := map[protocol.SwapMode]map[Field]Need{}
 
 	// single_robot: one robot stages the new bin, parks the old one mid-swap
-	// and takes it to its destination, which the planner needs at START. Its
-	// stagings are both set or both blank (No staging: the direct trip); the
-	// Edge's domain.SingleRobotStagingRefusal holds that cross-field rule.
+	// and takes it to its destination. Its stagings are both set or both blank
+	// (No staging: the direct trip); the Edge's domain.SingleRobotStagingRefusal
+	// holds that cross-field rule.
 	sr := steadyBase()
 	noChoreography(sr)
 	sr[PayloadCode] = Required
 	sr[InboundStaging] = Used
 	sr[OutboundStaging] = Used
 	sr[OutboundDestination] = Required
+	sr[InboundSource] = Required
 	sr[KeepStagedNode] = Used
 	rows[protocol.SwapModeSingleRobot] = sr
 
 	// two_robot: robot A waits at inbound staging, or under the new cart at
 	// its source when it is blank (the Edge's CoreNodeKinds.NoStagingRefusal
 	// holds where that is refused); robot B takes the old bin straight to its
-	// destination, needed at START. The swap never reads outbound staging: a
-	// tool change's Out and back does (flowspec.StagingReads).
+	// destination. The swap never reads outbound staging: a tool change's Out
+	// and back does (flowspec.StagingReads).
 	tr := steadyBase()
 	noChoreography(tr)
 	tr[PayloadCode] = Required
 	tr[InboundStaging] = Used
 	tr[OutboundStaging] = Used
 	tr[OutboundDestination] = Required
+	tr[InboundSource] = Required
 	tr[KeepStagedNode] = Used
 	rows[protocol.SwapModeTwoRobot] = tr
 
@@ -246,6 +248,7 @@ func steadyRows() map[protocol.SwapMode]map[Field]Need {
 	pi[PayloadCode] = Required
 	pi[PairedCoreNode] = Required
 	pi[OutboundDestination] = Required
+	pi[InboundSource] = Required
 	pi[AutoPush] = Forbidden
 	// Nothing reads reuse_compatible_bins: a changeover plans a position
 	// keeping its part Unchanged without an opt-in (the Edge's
@@ -378,12 +381,9 @@ func HasRow(mode protocol.SwapMode) bool {
 // rule of its own for the field. The Edge's two doors (SteadyViolations) and
 // Core's plant-spec checker ask this one list, so widening it stops a stored
 // claim with a populated field from re-saving.
+// A Required routing field is refused blank at every door whatever the type
+// (the Edge's BlankRouting), so what the list decides is the Forbidden half.
 // PIN: TestFlowspecMatchesValidateNodeClaim
-//
-// Not sequential: its claim needs a destination and a source only at a
-// changeover and the Edge engine's tests seed it without, so the Edge's store
-// accepts one its API refuses (validateSwapModeRouting).
-// PIN: TestStoreStillAcceptsWhatFlowspecRefuses
 func StrictModes() []protocol.SwapMode {
 	return []protocol.SwapMode{protocol.SwapModeSingleRobot}
 }

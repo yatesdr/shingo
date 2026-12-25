@@ -142,9 +142,14 @@ type StationNodeView struct {
 	ReleaseOffers map[string]release.Offer `json:"release_offers,omitempty"`
 	// ReleaseRefused is why nothing at the node is offered RELEASE, in the
 	// words its door refuses a tap with: its changeover is being cancelled
-	// (release.ErrChangeoverCancelling). The card greys a staged leg's RELEASE
-	// with it (operator-modal.js cellCardAction). Omitted when "".
+	// (release.ErrChangeoverCancelling), or is still clearing the robots there
+	// (release.OldOrderAt). The card greys a staged leg's RELEASE with it
+	// (operator-modal.js cellCardAction). Omitted when "".
 	ReleaseRefused string `json:"release_refused,omitempty"`
+	// StartRefused is the sentence of a START Core refused, for some minutes
+	// after it, on the nodes that START would have changed
+	// (Changeover.StartRefused). The panel's notice line. Omitted when "".
+	StartRefused string `json:"start_refused,omitempty"`
 	// CoreWait is set while an order working this node's line has been sent and
 	// Core has not taken it (Order.AwaitsCore): the card's button says so, and
 	// whether CANCEL can call it off. Decided by the engine, which answers the
@@ -522,9 +527,7 @@ type TileLoader struct {
 	Layout string `json:"layout"`
 	// Replenishment is Core's: operator (a person stages it) or threshold.
 	Replenishment string `json:"replenishment"`
-	// OutboundDest is where the loader's bins go; blank when Core names none,
-	// and then the board offers no PULL FROM MARKET (the door refuses it,
-	// engine/operator_window_pullback.go).
+	// OutboundDest is where the loader's bins go; blank when Core names none.
 	OutboundDest string `json:"outbound_dest"`
 	// Parts are the parts loadable at this node: the loader's set on a shared
 	// window, the position's own part at a dedicated home, none at a buffer.
@@ -553,6 +556,10 @@ type TileLoader struct {
 	// PulledDirectly marks a stage-2 window whose finished carts the process
 	// pulls straight off it.
 	PulledDirectly bool `json:"pulled_directly"`
+	// TripOwed: the bin on this window owes a trip out and has none
+	// (Loader.TripOwed), so the board says so and offers PUSH. Stamped with the
+	// bins (StationService.StampBins).
+	TripOwed bool `json:"trip_owed,omitempty"`
 	// DwellMinutes is the hold's safety net, in minutes (CoreLoader.
 	// DwellMinutes, owned by bin_loaders.dwell_minutes): the minutes a held
 	// cart waits for its push before the timer releases it. The board's

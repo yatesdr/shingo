@@ -916,20 +916,6 @@ func ListStagedByProcessNode(db *sql.DB, processNodeID int64) ([]Order, error) {
 	return scanOrders(rows)
 }
 
-// ListActiveByBinAndType returns non-terminal orders of one type that carry the
-// bin (bin_id: Core's id, which a move naming its bin records at its birth and
-// every order learns at delivery), oldest first, wherever they are tracked.
-func ListActiveByBinAndType(db *sql.DB, binID int64, orderType protocol.OrderType) ([]Order, error) {
-	rows, err := db.Query(fmt.Sprintf(`SELECT `+selectCols+` `+joinClause+`
-		WHERE o.bin_id = ? AND o.order_type = ? AND o.status NOT IN (%s)
-		ORDER BY o.created_at`, protocol.TerminalStatusSQLList()), binID, orderType)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanOrders(rows)
-}
-
 // ListActiveByProcessNodeAndType returns non-terminal orders for a
 // process node filtered by order type.
 func ListActiveByProcessNodeAndType(db *sql.DB, processNodeID int64, orderType protocol.OrderType) ([]Order, error) {
@@ -1183,26 +1169,6 @@ func ListActiveByNodeKeys(db *sql.DB, keys []NodeKey) (map[int64][]Order, error)
 	return out, nil
 }
 
-// ListActiveByProcessNodeOrSource returns non-terminal orders tracked at the
-// process node or sourcing from sourceNodeName (orders.source_node, the Core
-// node name), so a loader sees the demand for orders that take its bins but
-// are tracked at the line node. An empty sourceNodeName skips the source match
-// (ListActiveByProcessNode).
-func ListActiveByProcessNodeOrSource(db *sql.DB, processNodeID int64, sourceNodeName string) ([]Order, error) {
-	if sourceNodeName == "" {
-		return ListActiveByProcessNode(db, processNodeID)
-	}
-	rows, err := db.Query(fmt.Sprintf(`SELECT `+selectCols+` `+joinClause+`
-		WHERE (o.process_node_id = ? OR o.source_node = ?)
-		  AND o.status NOT IN (%s)
-		ORDER BY o.created_at`, protocol.TerminalStatusSQLList()), processNodeID, sourceNodeName)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanOrders(rows)
-}
-
 // ListHistory returns the status history for one order, oldest first.
 func ListHistory(db *sql.DB, orderID int64) ([]History, error) {
 	rows, err := db.Query(`SELECT id, order_id, old_status, new_status, detail, created_at FROM order_history WHERE order_id = ? ORDER BY created_at`, orderID)
@@ -1221,43 +1187,6 @@ func ListHistory(db *sql.DB, orderID int64) ([]History, error) {
 		out = append(out, h)
 	}
 	return out, rows.Err()
-}
-
-// SetPendingIntent writes the order's armed future action (pending_intent, an
-// opaque string the engine encodes; "" disarms). It does NOT bump updated_at:
-// the intent is bookkeeping for a later event, not a change to the order, and
-// updated_at is read by staleness sweeps (see SetFaultClock).
-func SetPendingIntent(db *sql.DB, id int64, intent string) error {
-	_, err := db.Exec(`UPDATE orders SET pending_intent=? WHERE id=?`, intent, id)
-	return err
-}
-
-// GetPendingIntent returns the order's armed intent, "" when none is armed.
-// sql.ErrNoRows when the order does not exist.
-func GetPendingIntent(db *sql.DB, id int64) (string, error) {
-	var s string
-	err := db.QueryRow(`SELECT pending_intent FROM orders WHERE id=?`, id).Scan(&s)
-	return s, err
-}
-
-// TakePendingIntent clears the order's intent iff it still equals expected,
-// and reports whether THIS call cleared it. The conditional UPDATE is the
-// exactly-once decision: of any number of takers racing one intent (a replayed
-// Core event, two handlers), one sees RowsAffected == 1 and fires; the rest see
-// 0 and do nothing. No updated_at bump, as SetPendingIntent.
-func TakePendingIntent(db *sql.DB, id int64, expected string) (bool, error) {
-	if expected == "" {
-		return false, nil
-	}
-	res, err := db.Exec(`UPDATE orders SET pending_intent='' WHERE id=? AND pending_intent=?`, id, expected)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n == 1, nil
 }
 
 // nullInt converts a nullable integer column to *int.

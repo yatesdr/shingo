@@ -316,7 +316,8 @@ func (e *Engine) completeCutoverLocked(processID, changeoverID int64, by string,
 // START's ask for the changeover (changeoverAskOfOpen), whose own orders Core
 // leaves alone, so an order still bringing the outgoing part to its nodes is
 // turned back while what the changeover put in motion carries on. Core not
-// answering the kind, or the ask not queued, is logged and the flip goes on.
+// answering the kind, a changeover with no episode (Core could not tell its
+// orders from the rest), or the ask not queued, is logged and the flip goes on.
 // PIN: TestForcedCutover_AsksCoresActBeforeTheFlip
 func (e *Engine) actBeforeForcedFlip(co *processes.Changeover) {
 	if !e.CoreAnswers(protocol.AskChangeoverAct) {
@@ -324,6 +325,9 @@ func (e *Engine) actBeforeForcedFlip(co *processes.Changeover) {
 		return
 	}
 	ask, err := e.changeoverAskOfOpen(co)
+	if err == nil && ask.Origin == "" {
+		err = errors.New("the changeover has no episode")
+	}
 	var act *outAsk
 	if err == nil {
 		act, err = e.openAsk(protocol.AskChangeoverAct, ask, nil, nil)

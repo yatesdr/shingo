@@ -191,6 +191,13 @@ var ErrNotTheNamedBin = fmt.Errorf("reservations: the order names another bin, o
 //	                           legs: every lane's lock first, then each leg's CAS
 //	                           and its statements in turn, each testing only its
 //	                           own row.
+//	dispatch.TapWindow         a LOAD, a CLEAR or a PUSH at a loader's window: its
+//	                           stations FOR SHARE (audit.LockAnchorsTx); *SELECT
+//	                           the cart's trips out and the orders that softly
+//	                           hold it, by id, FOR UPDATE (orders.LockTripsOutTx);
+//	                           the ended trips' terminalize; the new trip's row,
+//	                           slot and hold (the issue, testing the row it wrote);
+//	                           then the cart's row and the tap's own write.
 func OwnerLiveSQL(param int) string {
 	return fmt.Sprintf(`EXISTS (SELECT 1 FROM orders o WHERE o.id = $%d AND o.status NOT IN (%s) FOR SHARE OF o)`,
 		param, protocol.TerminalStatusSQLList())

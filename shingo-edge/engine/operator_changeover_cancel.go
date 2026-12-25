@@ -50,7 +50,7 @@ func (e *Engine) CancelChangeover(processID int64, confirmed bool) error {
 	}
 	if co.State == domain.ChangeoverCancelling {
 		e.actAskedAgain(co.ID)
-		return ErrCancelAwaitsCore
+		return e.cancelOnAnswer(co, nil, ErrAskPending)
 	}
 	if err := e.refuseWithoutCoresAct(cancelDoor); err != nil {
 		return err
@@ -148,9 +148,10 @@ func (e *Engine) cancelOnAnswer(co *processes.Changeover, a *protocol.EdgeAnswer
 	return fmt.Errorf("cannot cancel changeover — %w", errNotTheOpenChangeover)
 }
 
-// cancelChangeoverWrites is CANCEL's writes, once none of the cancelling
-// changeover's own orders works the cell (finishCancelIfClear), under the
-// door's mutex, so a Cancel and a completion never interleave
+// cancelChangeoverWrites is CANCEL's writes, and the writes that take back a
+// START Core refused (takeStartBack), once none of the cancelling changeover's
+// own orders works the cell (finishCancelIfClear), under the door's mutex, so a
+// Cancel and a completion never interleave
 // (TestCancel_InsideTheDoorsFlipWaitsForTheDoor). Core ended the legs, their tasks
 // left as they stood (handleOrphanedTaskOrderCompleted); the tasks, slots,
 // row, episode and style are written here, and then the keep-staged spots it
@@ -176,19 +177,18 @@ func (e *Engine) cancelChangeoverWrites(processID, coID int64) error {
 		}
 	}
 
-	// Clear each affected node's runtime order refs and re-seat its active bin
-	// against Core's bin-at-node: an operator may have swapped material, and a
-	// stale pointer keeps consume ticks draining a bin that left the slot.
+	// Clear each affected node's order refs that are over or the changeover's
+	// own (clearEndedPointers) and re-seat its active bin against Core's
+	// bin-at-node: an operator may have swapped material, and a stale pointer
+	// keeps consume ticks draining a bin that left the slot. A START taken back
+	// moved nothing, so its seats are not asked about.
 	// PIN: TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical
-	for _, task := range nodeTasks {
-		runtime, err := e.db.GetProcessNodeRuntime(task.ProcessNodeID)
-		if err != nil || runtime == nil {
+	own := e.changeoverOrigin(changeover.ID).ID
+	for i := range nodeTasks {
+		if !e.clearEndedPointers(&nodeTasks[i], own) || changeover.TriggeredBy == domain.TriggeredStartRefused {
 			continue
 		}
-		if err := e.db.ClearProcessNodeRuntimeOrders(task.ProcessNodeID); err != nil {
-			log.Printf("changeover: update runtime orders for node %d: %v", task.ProcessNodeID, err)
-		}
-		e.reconcileActiveBinAfterCancel(task.ProcessNodeID)
+		e.reconcileActiveBinAfterCancel(nodeTasks[i].ProcessNodeID)
 	}
 
 	if err := e.db.UpdateProcessChangeoverStateWithTrigger(changeover.ID, domain.ChangeoverCancelled, "", ""); err != nil {
@@ -218,6 +218,34 @@ func (e *Engine) cancelChangeoverWrites(processID, coID int64) error {
 		e.keepSpotsAt(ch.spot)
 	}
 	return nil
+}
+
+// clearEndedPointers clears each runtime order pointer of task's node that
+// names an order that is over or gone, or one of the changeover's own (its
+// episode's origin, own, or a leg the task links). One at a live order of the
+// style that stays is kept: the line runs on with it. It reports whether the
+// node has a runtime row.
+// PIN: TestChangeoverCancel_KeepsThePointerAtALiveOldOrder
+func (e *Engine) clearEndedPointers(task *processes.NodeTask, own string) bool {
+	runtime, err := e.db.GetProcessNodeRuntime(task.ProcessNodeID)
+	if err != nil || runtime == nil {
+		return false
+	}
+	kept := func(id *int64) *int64 {
+		if id == nil {
+			return nil
+		}
+		o, err := e.db.GetOrder(*id)
+		if err != nil || o == nil || protocol.IsTerminal(o.Status) || (own != "" && o.OriginID == own) || taskLinksLeg(task, o) {
+			return nil
+		}
+		return id
+	}
+	if err := e.db.UpdateProcessNodeRuntimeOrders(task.ProcessNodeID, kept(runtime.ActiveOrderID),
+		kept(runtime.StagedOrderID)); err != nil {
+		log.Printf("changeover: update runtime orders for node %d: %v", task.ProcessNodeID, err)
+	}
+	return true
 }
 
 // reconcileActiveBinAfterCancel re-seats a node after a changeover cancel or a

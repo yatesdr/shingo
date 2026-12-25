@@ -69,7 +69,7 @@ func TestPair_TheTakeAwayIsSkippedOnlyWhenItsPartnerGoes(t *testing.T) {
 					take, fill := dry(fed.prefix, fed.coming)
 					r.clear(fed.prefix + "OUT")
 					if fed.coming {
-						r.land(r.db, fed.prefix)
+						r.land(r.db, fed.prefix+"refill")
 					} else {
 						r.standAt(fed.prefix+"LINE", "PART")
 					}

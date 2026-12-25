@@ -9,6 +9,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/internal/testdb"
+	"shingocore/store/orders"
 )
 
 // holds_at_rest_docker_test.go — the invariant that no order holds a hard claim
@@ -84,9 +85,11 @@ func TestHoldsAtRest_OrdinaryTrafficHoldsNothingWhileWaiting(t *testing.T) {
 // confirmed in the order's hand (DispatchHand), one transaction, so a bin
 // refusal rolls the slot back and the order waits holding only its soft
 // reservations, which it keeps, so the next tick re-enters through the held-bin
-// arm without re-shopping. The lever is a lock on the bin after the order
-// soft-held it: the hold still stands (the transient "retry" arm, not the
+// arm without re-shopping. The lever is another order's claim on the bin after the
+// order soft-held it: the hold still stands (the transient "retry" arm, not the
 // lost-hold one), the slot confirms inside the hand, the bin's claim CAS refuses.
+// A lock would not reach the hand: an order whose cart is locked waits before it
+// asks for its drop (TestWindowTrip_AHeldCartHoldsNoSlotUntilThePush).
 //
 // Scar: the slot and the bin were once confirmed in two transactions, so a bin
 // refusal parked the order holding a hard claim (nodes.claimed_by) and a
@@ -118,9 +121,10 @@ func TestHoldsAtRest_SplitConfirmParksHoldingTheSlot(t *testing.T) {
 		t.Fatalf("fixture: the demoted move already holds hard before the split confirm runs: %v", v)
 	}
 
-	// The bin is locked under the order's soft hold; the fleet is back.
-	_, err := db.DB.Exec(`UPDATE bins SET locked = true WHERE id = $1`, bin.ID)
-	testutil.MustNoErr(t, err, "lock the bin")
+	// The bin is claimed under the order's soft hold; the fleet is back.
+	other := testdb.CreateOrder(t, db, testdb.FleetHas("har-job"), func(o *orders.Order) { o.EdgeUUID = "har-claims" })
+	_, err := db.DB.Exec(`UPDATE bins SET claimed_by = $2 WHERE id = $1`, bin.ID, other.ID)
+	testutil.MustNoErr(t, err, "claim the bin for another order")
 	backend.SetFail(false)
 	eng.RunFulfillmentScan()
 

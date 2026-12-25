@@ -155,7 +155,7 @@ transaction, or nothing is written:
 |--------------|-----------------------------|
 | `Cart` | the one carrier the order is for: the order's cart (its `order_bins` row, `Order.HoldFromBirth`) and `named_bin_id` are written with the INSERT, and its pending bin reservation is taken in the same transaction |
 | `Window` | the drop when it is one carrier's at a time (a loader window, a storage slot), which **is** the delivery: a pending slot reservation, taken before the cart. See *An order bound to a window* below |
-| `QualityHoldBy` | a station's containment move: the cart's hold marker |
+| `Hold` | a station's order into containment or out of it: the quality hold of its bin, set or taken off, while the bin stands where the station read it |
 | `Robot` | a carried-bin recovery's pin, in the INSERT |
 | `SourceIntent` | the intent when the type does not decide it: the carried-bin recovery's `on_deck` |
 | `Leg` | a compound's child: parent and turn. A dig leg's bin is written as its cart with the INSERT and held by its parent's lane, with no bin reservation of its own |

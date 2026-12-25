@@ -165,14 +165,13 @@ func TestReleaseOffers_EachButtonGetsItsReleasesOffer(t *testing.T) {
 		return orders.Order{ID: id, ProcessNodeID: &nodeID, Status: protocol.StatusStaged, StationWait: iptr(at),
 			WaitKind: st, ReleaseFacts: facts}
 	}
-	claim := &processes.NodeClaim{Role: protocol.ClaimRoleConsume, PayloadCode: "SYN-PART"}
 	rows := func(legs []orders.Order, named []int64, changes bool) ReleaseOfferRows {
 		co := map[int64]bool{}
 		for _, id := range named {
 			co[id] = true
 		}
-		return ReleaseOfferRows{NodeID: nodeID, CoreNode: node, Claim: claim,
-			Runtime: &processes.RuntimeState{RemainingUOPCached: 30}, Legs: legs, Changeover: co, TaskChanges: changes}
+		return ReleaseOfferRows{NodeID: nodeID, CoreNode: node, Seat: release.OfferFacts{Role: protocol.ClaimRoleConsume,
+			Parts: []string{"SYN-PART"}, Count: iptr(30)}, Legs: legs, Changeover: co, TaskChanges: changes}
 	}
 	say := func(o *release.Offer) string {
 		if o == nil {
@@ -233,7 +232,7 @@ func TestReleaseOffers_EachButtonGetsItsReleasesOffer(t *testing.T) {
 	}
 	// The seat with no runtime row: the count is unknown, not 0.
 	r := rows([]orders.Order{leg(41, 0, supply)}, nil, false)
-	r.Runtime = nil
+	r.Seat.Count = nil
 	if _, offers := ReleaseOffers(r, nil); !offers["41"].Asks || offers["41"].Count {
 		t.Errorf("no runtime row: offer %+v, want one that asks and keys no count", offers["41"])
 	}

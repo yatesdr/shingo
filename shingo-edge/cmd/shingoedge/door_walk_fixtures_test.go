@@ -32,7 +32,7 @@ func routeFixtures() map[string]routeFixture {
 		"POST /logout": {want: 303, req: at("/logout", nil)},
 
 		// ── shop floor: process-node verbs ──
-		"POST /api/confirm-delivery/{orderID}": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+		"POST /api/confirm-delivery/{orderID}": {want: 200, moves: true, sends: []string{protocol.TypeOrderReceipt}, req: on(func(w *walk) (string, any) {
 			return "/api/confirm-delivery/" + id(w.orderID(w.freshOrder("delivered"))), map[string]any{}
 		})},
 		"POST /api/process-nodes/{id}/request": {want: 400, req: on(func(w *walk) (string, any) { return pn(w) + "/request", map[string]any{} })},
@@ -74,28 +74,21 @@ func routeFixtures() map[string]routeFixture {
 		"POST /api/process-nodes/{id}/clear-loader-home": {want: 502, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/clear-loader-home", map[string]any{}
 		})},
-		"POST /api/process-nodes/{id}/pull-from-market": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/pull-from-market", map[string]any{"bin_label": "BIN-1"}
-		})},
-		"POST /api/process-nodes/{id}/push-empty": {want: 400, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/push-empty", map[string]any{}
-		})},
-		// The bin hold's release: with no Core behind the walk, the ask
-		// bridge answers 400 (Core does not answer the bin.push ask) having
-		// changed nothing.
+		// PUSH: with no Core behind the walk, the ask bridge answers 400 (Core
+		// does not answer the bin.push ask) having changed nothing.
 		"POST /api/process-nodes/{id}/push-bin": {want: 400, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/push-bin", map[string]any{"bin_id": 1}
 		})},
-		"POST /api/process-nodes/{id}/request-empty": {want: 400, req: on(func(w *walk) (string, any) {
+		"POST /api/process-nodes/{id}/request-empty": {want: 400, sends: []string{protocol.SubjectDemandOrigin}, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/request-empty", map[string]any{}
 		})},
-		"POST /api/process-nodes/{id}/supply-refusal": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+		"POST /api/process-nodes/{id}/supply-refusal": {want: 200, moves: true, sends: []string{protocol.SubjectSupplyRefusal}, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/supply-refusal", map[string]any{"payload_code": "PART-W", "refused_by": "Walk"}
 		})},
 		"DELETE /api/process-nodes/{id}/supply-refusal": {want: 200, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/supply-refusal?payload_code=PART-W", map[string]any{"payload_code": "PART-W"}
 		})},
-		"POST /api/process-nodes/{id}/supply-refusal/ack": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+		"POST /api/process-nodes/{id}/supply-refusal/ack": {want: 200, moves: true, sends: []string{protocol.SubjectSupplyRefusal}, req: on(func(w *walk) (string, any) {
 			return pn(w) + "/supply-refusal/ack", map[string]any{"loader_node": "SMN_W1", "payload_code": "PART-W", "choice": "wait"}
 		})},
 		"POST /api/process-nodes/{id}/request-full": {want: 400, req: on(func(w *walk) (string, any) {
@@ -167,10 +160,10 @@ func routeFixtures() map[string]routeFixture {
 		// ── order lifecycle ──
 		"POST /api/orders/{orderID}/release": {want: 200, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/release", map[string]any{} })},
 		"POST /api/orders/{orderID}/submit":  {want: 200, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/submit", map[string]any{} })},
-		"POST /api/orders/{orderID}/cancel":  {want: 200, moves: true, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/cancel", map[string]any{} })},
+		"POST /api/orders/{orderID}/cancel":  {want: 200, moves: true, sends: []string{protocol.TypeOrderCancel}, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/cancel", map[string]any{} })},
 		// The cancel's old route, kept one release (router.go): a live order of
 		// its own, since the walk's order is the cancel route's.
-		"POST /api/orders/{orderID}/abort": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+		"POST /api/orders/{orderID}/abort": {want: 200, moves: true, sends: []string{protocol.TypeOrderCancel}, req: on(func(w *walk) (string, any) {
 			o, err := w.db.GetOrderByUUID(w.freshOrder("acknowledged"))
 			if err != nil {
 				w.t.Fatalf("read the fresh order: %v", err)
@@ -188,10 +181,10 @@ func routeFixtures() map[string]routeFixture {
 		})},
 
 		// ── admin: order creation ──
-		"POST /api/orders/retrieve": {want: 200, req: at("/api/orders/retrieve", map[string]any{"delivery_node": "PLN_01", "payload_code": "PART-W", "quantity": 1})},
+		"POST /api/orders/retrieve": {want: 200, sends: []string{protocol.TypeOrderRequest}, req: at("/api/orders/retrieve", map[string]any{"delivery_node": "PLN_01", "payload_code": "PART-W", "quantity": 1})},
 		// A node in no group: an API move's source is where Core picks, and a
 		// member of a group is refused there (SMN_01 is one of Supermarket Area's).
-		"POST /api/orders/move":    {want: 200, req: at("/api/orders/move", map[string]any{"source_node": "SMN_011", "delivery_node": "PLN_04", "quantity": 1})},
+		"POST /api/orders/move":    {want: 200, sends: []string{protocol.TypeOrderRequest}, req: at("/api/orders/move", map[string]any{"source_node": "SMN_011", "delivery_node": "PLN_04", "quantity": 1})},
 		"POST /api/orders/complex": {want: 400, req: at("/api/orders/complex", map[string]any{"steps": []any{}})},
 		"POST /api/orders/ingest":  {want: 400, req: at("/api/orders/ingest", map[string]any{"node": "PLN_01", "payload_code": "PART-W"})},
 

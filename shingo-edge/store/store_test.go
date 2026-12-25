@@ -1237,6 +1237,7 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 	// Insert with an explicit configurable mode (role blank → "consume").
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", SwapMode: "single_robot", PayloadCode: "PL-1", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
+		InboundSource: "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "upsert insert")
 	got, _ := db.GetStyleNodeClaim(id)
@@ -1250,6 +1251,7 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 	// Second insert on a different node — sequence auto-increments.
 	id2, _ := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N2", Role: "produce", SwapMode: "single_robot", PayloadCode: "PL-2", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
+		InboundSource: "SRC-GROUP",
 	})
 	got2, _ := db.GetStyleNodeClaim(id2)
 	if got2.Sequence != 2 {
@@ -1260,6 +1262,7 @@ func TestStyleNodeClaims_InsertUpdateGetList(t *testing.T) {
 	id3, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", Role: "produce", SwapMode: "single_robot", PayloadCode: "PL-1-v2", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 		AllowedPayloadCodes: []string{"PL-1-v2", "PL-FALLBACK"},
+		InboundSource:       "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "upsert existing")
 	if id3 != id {
@@ -1392,6 +1395,7 @@ func TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip(t *testing.T) {
 	// Default (unset) persists as 0.
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", SwapMode: "single_robot", PayloadCode: "PL", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
+		InboundSource: "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "insert default")
 	got, _ := db.GetStyleNodeClaim(id)
@@ -1403,6 +1407,7 @@ func TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip(t *testing.T) {
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N1", SwapMode: "single_robot", PayloadCode: "PL", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 		LinesideSoftThreshold: 12,
+		InboundSource:         "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("update with threshold: %v", err)
 	}
@@ -1421,6 +1426,7 @@ func TestStyleNodeClaims_LinesideSoftThreshold_Roundtrip(t *testing.T) {
 	id2, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "N2", SwapMode: "single_robot", PayloadCode: "PL2", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
 		LinesideSoftThreshold: 5,
+		InboundSource:         "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "insert with threshold")
 	got2, _ := db.GetStyleNodeClaim(id2)
@@ -1433,9 +1439,10 @@ func TestStyleNodeClaims_Delete(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
 	_, sid := seedProcessStyle(t, db, "P", "S")
-	id, _ := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
-		StyleID: sid, CoreNodeName: "N", SwapMode: "single_robot", PayloadCode: "PL", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
+	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+		StyleID: sid, CoreNodeName: "N", SwapMode: "single_robot", PayloadCode: "PL", InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", InboundSource: "STG-SRC", OutboundDestination: "STG-DEST",
 	})
+	testutil.MustNoErr(t, err, "seed")
 	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(id), "delete")
 	if _, err := db.GetStyleNodeClaim(id); err == nil {
 		t.Fatal("expected error after delete")
@@ -1443,12 +1450,12 @@ func TestStyleNodeClaims_Delete(t *testing.T) {
 }
 
 // TestUpsertClaim_EnforcesFlowspec pins the store's per-mode arms
-// (modeArmViolation): a single_robot claim is held to its whole flowspec.Steady
-// row through domain.SteadyViolations, as the API's ValidateNodeClaim holds
-// it, and a two_robot claim needs its destination, so an import cannot store
-// a claim the planner refuses. Each refusal names its field; the accepted rows
-// are the positive controls. The store has no sequential arm
-// (TestStoreStillAcceptsWhatFlowspecRefuses).
+// (modeArmViolation): every swap type is held to its row's required routing
+// (domain.RefuseBlankRouting), and a single_robot claim to its whole
+// flowspec.Steady row through domain.SteadyViolations, as the API's
+// ValidateNodeClaim holds them, so an import cannot store a claim the planner
+// refuses. Each refusal names its field; the accepted rows are the positive
+// controls.
 func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -1460,18 +1467,11 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 		field flowspec.Field
 	}{
 		{
-			// Both stagings or neither: one set is refused on the blank one;
-			// neither (No staging) needs a source for its trip.
+			// Both stagings or neither: one set is refused on the blank one.
 			name: "single_robot_one_staging",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-ONE", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
 				OutboundStaging: "OUT", OutboundDestination: "OD", InboundSource: "SRC"},
 			field: flowspec.InboundStaging,
-		},
-		{
-			name: "single_robot_no_staging_no_source",
-			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-BLANK", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
-				OutboundDestination: "OD"},
-			field: flowspec.InboundSource,
 		},
 		{
 			name: "single_robot_no_staging_kept_spot",
@@ -1482,33 +1482,63 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 		{
 			name: "single_robot_blank_outbound_destination",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-NO-OD", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
-				InboundStaging: "IN", OutboundStaging: "OUT"},
+				InboundStaging: "IN", OutboundStaging: "OUT", InboundSource: "SRC-GROUP"},
 			field: flowspec.OutboundDestination,
 		},
 		{
 			name: "single_robot_index_robot_flip",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-FLIP", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
-				InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD", RefillBy: &indexRobot},
+				InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD", RefillBy: &indexRobot, InboundSource: "SRC-GROUP"},
 			field: flowspec.RefillBy,
 		},
 		{
 			name: "single_robot_paired_node",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-PAIR", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
-				InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD", PairedCoreNode: "B"},
+				InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD", PairedCoreNode: "B", InboundSource: "SRC-GROUP"},
 			field: flowspec.PairedCoreNode,
 		},
 		{
 			// Equal stagings: the new bin and the parked old one on one node.
 			name: "single_robot_equal_stagings",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-EQ", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
-				InboundStaging: "STG", OutboundStaging: "STG", OutboundDestination: "OD"},
+				InboundStaging: "STG", OutboundStaging: "STG", OutboundDestination: "OD", InboundSource: "SRC-GROUP"},
 			field: flowspec.OutboundStaging,
 		},
 		{
 			name: "two_robot_blank_outbound_destination",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "TR-NO-OD", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
-				InboundStaging: "IN"},
+				InboundStaging: "IN", InboundSource: "SRC-GROUP"},
 			field: flowspec.OutboundDestination,
+		},
+		{
+			name: "sequential_blank_outbound_destination",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SQ-NO-OD", SwapMode: protocol.SwapModeSequential, PayloadCode: "PL",
+				InboundSource: "SRC"},
+			field: flowspec.OutboundDestination,
+		},
+		{
+			name: "single_robot_blank_inbound_source",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-NO-SRC", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+				InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD"},
+			field: flowspec.InboundSource,
+		},
+		{
+			name: "two_robot_blank_inbound_source",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "TR-NO-SRC", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
+				InboundStaging: "IN", OutboundDestination: "OD"},
+			field: flowspec.InboundSource,
+		},
+		{
+			name: "press_index_blank_inbound_source",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "PI-NO-SRC", SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "PL",
+				PairedCoreNode: "PI-B", OutboundDestination: "OD"},
+			field: flowspec.InboundSource,
+		},
+		{
+			name: "sequential_blank_inbound_source",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SQ-NO-SRC", SwapMode: protocol.SwapModeSequential, PayloadCode: "PL",
+				OutboundDestination: "OD"},
+			field: flowspec.InboundSource,
 		},
 		// keep_staged_node is Used by every configurable swap mode, so no row
 		// here: the store's refusal by the table answers only for the modes it
@@ -1525,44 +1555,19 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 			}
 		})
 	}
-	// The positive controls: a complete single_robot claim and a two_robot
-	// claim with its destination both store.
+	// The positive controls: a complete claim of each stores.
 	accepted := []processes.NodeClaimInput{
 		{StyleID: sid, CoreNodeName: "SR-OK", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
-			InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD"},
+			InboundStaging: "IN", OutboundStaging: "OUT", InboundSource: "SRC", OutboundDestination: "OD"},
 		// No staging: the direct trip, from its source.
 		{StyleID: sid, CoreNodeName: "SR-NOSTG", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
 			OutboundDestination: "OD", InboundSource: "SRC"},
 		{StyleID: sid, CoreNodeName: "TR-OK", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
-			InboundStaging: "IN", OutboundDestination: "OD"},
+			InboundStaging: "IN", InboundSource: "SRC", OutboundDestination: "OD"},
 	}
 	for _, in := range accepted {
 		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in); err != nil {
 			t.Errorf("complete %s claim refused: %v", in.SwapMode, err)
-		}
-	}
-}
-
-// TestStoreStillAcceptsWhatFlowspecRefuses pins that the store has no
-// sequential arm: flowspec.Steady requires a destination and a source for a
-// sequential claim and the API refuses a blank one, but the store saves it.
-// domain/flowspec's TestFlowspecPinsKnownDisagreements pins the table's half;
-// claimrules.StrictModes says why the arm is held. A case goes red when the
-// store gains the arm, and that change moves it into
-// TestUpsertClaim_EnforcesFlowspec.
-func TestStoreStillAcceptsWhatFlowspecRefuses(t *testing.T) {
-	t.Parallel()
-	db := coverageDB(t)
-	_, sid := seedProcessStyle(t, db, "D4SQ", "D4SQ")
-	row := flowspec.Steady(protocol.ClaimRoleConsume, protocol.SwapModeSequential)
-	if row[flowspec.OutboundDestination] != flowspec.Required || row[flowspec.InboundSource] != flowspec.Required {
-		t.Fatal("table changed under the pin: sequential no longer requires a destination and a source")
-	}
-	for _, in := range []processes.NodeClaimInput{
-		{StyleID: sid, CoreNodeName: "SQ-BLANK", SwapMode: protocol.SwapModeSequential, PayloadCode: "PL"},
-	} {
-		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in); err != nil {
-			t.Errorf("D4 (sequential) resolved at the store: %s refused (%v) — flip this case in the commit that did it", in.CoreNodeName, err)
 		}
 	}
 }
@@ -1584,9 +1589,9 @@ func TestUpsertClaim_StoresNoPairOnAModeThatNamesNone(t *testing.T) {
 		paired string
 	}{
 		{processes.NodeClaimInput{StyleID: sid, CoreNodeName: "TR", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
-			InboundStaging: "IN", OutboundDestination: "OD", PairedCoreNode: "TR-B"}, ""},
+			InboundStaging: "IN", OutboundDestination: "OD", PairedCoreNode: "TR-B", InboundSource: "SRC-GROUP"}, ""},
 		{processes.NodeClaimInput{StyleID: sid, CoreNodeName: "PI", SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "PL",
-			OutboundDestination: "OD", PairedCoreNode: "PI-B"}, "PI-B"},
+			OutboundDestination: "OD", PairedCoreNode: "PI-B", InboundSource: "SRC-GROUP"}, "PI-B"},
 		{processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SQ", SwapMode: protocol.SwapModeSequential, PayloadCode: "PL",
 			OutboundDestination: "OD", InboundSource: "SRC", PairedCoreNode: "SQ-B"}, "SQ-B"},
 	} {
@@ -1631,11 +1636,11 @@ func TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo(t *testing.T) 
 	outAndBack := domain.CarryoverOutboundStaging
 	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{StyleID: sid, CoreNodeName: "OAB-L",
 		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL", InboundStaging: "IN", OutboundStaging: "OUT",
-		OutboundDestination: "OD", ChangeoverEvacNodes: &marks, ChangeoverCarryoverDisposition: &outAndBack})
+		OutboundDestination: "OD", ChangeoverEvacNodes: &marks, ChangeoverCarryoverDisposition: &outAndBack, InboundSource: "SRC-GROUP"})
 	testutil.MustNoErr(t, err, "a 2-Robot Swap with Out and back to OUT")
 
 	blanked := processes.NodeClaimInput{StyleID: sid, CoreNodeName: "OAB-L", SwapMode: protocol.SwapModeTwoRobot,
-		PayloadCode: "PL", InboundStaging: "IN", OutboundDestination: "OD"}
+		PayloadCode: "PL", InboundStaging: "IN", OutboundDestination: "OD", InboundSource: "SRC-GROUP"}
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, blanked); err == nil ||
 		!strings.Contains(err.Error(), "changeover_carryover_disposition") {
 		t.Errorf("an update blanking the outbound staging under a stored Out and back = %v, want refused on changeover_carryover_disposition", err)
@@ -1810,6 +1815,7 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: baseID, CoreNodeName: "IN", Role: "consume", SwapMode: "single_robot", PayloadCode: "RAW-1", UOPCapacity: 100, InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
+		InboundSource: "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("seed consume claim: %v", err)
 	}
@@ -1819,6 +1825,7 @@ func TestCloneStyle_CopiesClaimsVerbatim(t *testing.T) {
 		StyleID: baseID, CoreNodeName: "OUT_L", Role: "produce", SwapMode: "two_robot_press_index",
 		PayloadCode: "FIN-1L", UOPCapacity: 40, PairedCoreNode: "OUT_L_B", OutboundDestination: "SMN",
 		ChangeoverCarryoverDisposition: &keep,
+		InboundSource:                  "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("seed produce claim: %v", err)
 	}
@@ -1875,6 +1882,7 @@ func TestCloneStyle_LeavesWithheldConfigurationBehind(t *testing.T) {
 		// only thing under test.
 		InboundStaging: "LINE-IN", OutboundStaging: "LINE-OUT", OutboundDestination: "LINE-DEST",
 		KeepStagedNode: domain.Ptr("LINE-IN"),
+		InboundSource:  "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("seed line claim: %v", err)
 	}
@@ -1905,6 +1913,55 @@ func TestCloneStyle_LeavesWithheldConfigurationBehind(t *testing.T) {
 	}
 	if !foundLine {
 		t.Fatal("the clone lost its LINE claim — only the loader claim is to be left behind")
+	}
+}
+
+// TestABlankSource_NoDoorSpreadsIt: a line's row saved before the save asked
+// for a source is refused by the two doors that write a style without meeting
+// UpsertClaim, whether or not Core's node list is heard: the copy of its style
+// and the restore of it, each naming the position and the field. A stored
+// loader row, whose source is Core's to say, stops neither. With the source
+// filled in both go.
+func TestABlankSource_NoDoorSpreadsIt(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	_, baseID := seedProcessStyle(t, db, "LINE-P", "BASE")
+	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+		StyleID: baseID, CoreNodeName: "LINE", Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "RAW-1",
+		InboundStaging: "LINE-IN", InboundSource: "LINE-SRC", OutboundDestination: "LINE-DEST",
+	})
+	testutil.MustNoErr(t, err, "seed the line's claim")
+	_, err = upsertClaimRetiredMode(t, db, processes.NodeClaimInput{
+		StyleID: baseID, CoreNodeName: "LOADER", Role: protocol.ClaimRoleConsume,
+		SwapMode: protocol.SwapModeManualSwap, PayloadCode: "RAW-1", OutboundDestination: "OUT",
+	})
+	testutil.MustNoErr(t, err, "seed a stored loader claim")
+	source := func(v string) {
+		t.Helper()
+		_, err := db.Exec(`UPDATE style_node_claims SET inbound_source = ? WHERE core_node_name = 'LINE' AND style_id = ?`, v, baseID)
+		testutil.MustNoErr(t, err, "the line's source")
+	}
+	doors := []struct {
+		name string
+		do   func(name string) error
+	}{
+		{"the copy", func(name string) error {
+			_, err := db.CloneStyle(domain.CoreNodeKinds{}, baseID, name, "", "tester")
+			return err
+		}},
+		{"the restore", func(string) error {
+			testutil.MustNoErr(t, db.DeleteStyle(baseID), "delete the style")
+			return db.RestoreStyle(domain.CoreNodeKinds{}, baseID)
+		}},
+	}
+	for _, d := range doors {
+		source("")
+		err := d.do("COPY-BLANK")
+		if want := `style "BASE", claim at LINE: inbound_source: 2‑Robot Swap requires an inbound source`; err == nil || err.Error() != want {
+			t.Errorf("%s of a style with a blank source = %v\n  want %q", d.name, err, want)
+		}
+		source("LINE-SRC")
+		testutil.MustNoErr(t, d.do("COPY-OK"), d.name+" with the source filled in")
 	}
 }
 

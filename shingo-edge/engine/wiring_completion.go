@@ -424,8 +424,8 @@ func matchLoaderEmptyIn(ctx *orderCompletionCtx) bool {
 }
 
 // applyLoaderEmptyIn is the L1's bookkeeping: no runtime pointer keeps naming
-// a confirmed order, and no outbound move is filed. The L2 is the operator's
-// LOAD's (fileLoadedOutbound), which knows what the carrier holds: a confirm,
+// a confirmed order, and no outbound move is filed. The L2 is Core's, made with
+// the operator's LOAD (tookTrip), which knows what the carrier holds: a confirm,
 // the LOAD's own included, comes before the load. It is its own row because
 // normal_replenishment reads the Edge's spelling of the type only, and an
 // echoed L1 is retrieve_empty.

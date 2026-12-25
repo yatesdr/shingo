@@ -93,6 +93,7 @@ func seedHoldNode(t *testing.T, db interface {
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-HOLD", UOPCapacity: 30,
 		PairedCoreNode: coreNode + "-B", OutboundDestination: "FG-1",
 		ContainmentDestination: "CONT-1",
+		InboundSource:          "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "upsert claim")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
@@ -125,7 +126,7 @@ func TestSendBinToQualityHold_HoldsThePresentBin(t *testing.T) {
 	if holds, _ := stub.holdCalls(); len(holds) != 0 {
 		t.Errorf("hold marker calls = %v, want none: the move carries the hold", holds)
 	}
-	moves := emptyOutMoves(t, eng, "PLN-HOLD")
+	moves := moveRequestsFrom(t, eng, "PLN-HOLD")
 	if len(moves) != 1 || moves[0].BinID != 42 || moves[0].QualityHoldBy != "station-3" {
 		t.Errorf("hold moves = %+v, want one naming bin 42 held by station-3", moves)
 	}
@@ -154,7 +155,7 @@ func TestSendBinToQualityHold_RefusesWithoutRouteOrBin(t *testing.T) {
 	if _, err := eng.SendBinToQualityHold(nodeID, "s"); err == nil || !strings.Contains(err.Error(), "no bin at node") {
 		t.Errorf("hold with no bin: err = %v, want the no-bin refusal", err)
 	}
-	if moves := emptyOutMoves(t, eng, "PLN-HOLD2"); len(moves) != 0 {
+	if moves := moveRequestsFrom(t, eng, "PLN-HOLD2"); len(moves) != 0 {
 		t.Errorf("refused holds created moves: %+v", moves)
 	}
 
@@ -173,6 +174,7 @@ func TestSendBinToQualityHold_RefusesWithoutRouteOrBin(t *testing.T) {
 		StyleID: styleID, CoreNodeName: "PLN-NOROUTE", Role: "produce",
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-X", UOPCapacity: 10,
 		PairedCoreNode: "PLN-NOROUTE-B", OutboundDestination: "FG-9",
+		InboundSource: "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "upsert claim")
 	_, err = eng.db.EnsureProcessNodeRuntime(node2)
@@ -212,9 +214,13 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	if order.SourceNode != "CONT-1" || order.DeliveryNode != "FG-1" {
 		t.Errorf("order = %s → %s, want CONT-1 → FG-1", order.SourceNode, order.DeliveryNode)
 	}
-	_, unholds := stub.holdCalls()
-	if len(unholds) != 1 || unholds[0] != 42 {
-		t.Errorf("unhold calls = %v, want [42]", unholds)
+	// The release is one Core act: the move names bin 42 and asks for the end of
+	// its hold, and no separate marker call is made (it was one, best-effort).
+	if holds, unholds := stub.holdCalls(); len(holds)+len(unholds) != 0 {
+		t.Errorf("hold marker calls = %v and %v, want none: the move carries the release", holds, unholds)
+	}
+	if moves := moveRequestsFrom(t, eng, "CONT-1"); len(moves) != 1 || moves[0].BinID != 42 || !moves[0].QualityRelease {
+		t.Errorf("release moves = %+v, want one naming bin 42 and releasing it", moves)
 	}
 	// The bin reaches the FG drop: the next press is for another bin's stay.
 	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(order.ID, string(protocol.StatusConfirmed)), "the release confirmed")
@@ -240,6 +246,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-OTHER", UOPCapacity: 5,
 		PairedCoreNode: "PLN-OTHER-B", OutboundDestination: "FG-2",
 		ContainmentDestination: "CONT-1",
+		InboundSource:          "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "upsert second producer's claim")
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
@@ -263,13 +270,13 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	// A copy that may not be decided from (Core has not answered for longer
 	// than the decision rule allows) refuses with its sentence, and nothing
 	// is walked (site 9 of the reads: the containment copy, under Actable).
-	before := len(emptyOutMoves(t, eng, "CONT-1"))
+	before := len(moveRequestsFrom(t, eng, "CONT-1"))
 	eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
 	_, err = eng.ReleaseFromContainment("CONT-1", 99, "quality")
 	if err == nil || err.Error() != "Core has not answered for CONT-1, nothing was done" {
 		t.Errorf("not actable: err = %v, want the waiting-on-Core sentence", err)
 	}
-	if after := len(emptyOutMoves(t, eng, "CONT-1")); after != before {
+	if after := len(moveRequestsFrom(t, eng, "CONT-1")); after != before {
 		t.Errorf("not actable: moves %d → %d, want none created", before, after)
 	}
 }
@@ -309,7 +316,7 @@ func TestRecallContainedPayload_EachMoveNamesItsBinAndHold(t *testing.T) {
 	if holds, _ := stub.holdCalls(); len(holds) != 0 {
 		t.Errorf("hold marker calls = %v, want none: the move carries the hold", holds)
 	}
-	moves := emptyOutMoves(t, eng, "FG-1")
+	moves := moveRequestsFrom(t, eng, "FG-1")
 	if len(moves) != 1 || moves[0].BinID != 43 || moves[0].QualityHoldBy != "quality-lead" || moves[0].DeliveryNode != "CONT-1" {
 		t.Errorf("recall moves = %+v, want one to CONT-1 naming bin 43 held by quality-lead", moves)
 	}
@@ -355,7 +362,7 @@ func TestQualityHold_EachMoveNamesTheBinOnTheFloorAtThePress(t *testing.T) {
 	} {
 		t.Run(press.name, func(t *testing.T) {
 			testutil.MustNoErr(t, press.press(t), press.name)
-			moves := emptyOutMoves(t, eng, press.node)
+			moves := moveRequestsFrom(t, eng, press.node)
 			if len(moves) != 1 {
 				t.Fatalf("%s sent %d moves from %s, want 1", press.name, len(moves), press.node)
 			}
@@ -388,12 +395,15 @@ func TestQualityHold_EachMoveNamesTheBinOnTheFloorAtThePress(t *testing.T) {
 				continue
 			}
 			lifts++
-			if s.BinID != 42 {
-				t.Errorf("the hold's pickup at %s names bin %d (0 is none), want 42", s.Node, s.BinID)
+			if s.BinID != 42 || s.Takes != protocol.TakesOld {
+				t.Errorf("the hold's pickup at %s names bin %d (0 is none) and takes %q, want 42, the old bin", s.Node, s.BinID, s.Takes)
 			}
 		}
 		if lifts != 1 {
 			t.Errorf("the hold lifts %d times, want once: %+v", lifts, req.Steps)
+		}
+		if holds, _ := stub.holdCalls(); req.QualityHoldBy != "quality" || len(holds) != 0 {
+			t.Errorf("the request asks for a hold by %q and %v marker calls went beside it, want quality's and none", req.QualityHoldBy, holds)
 		}
 	})
 }
@@ -423,11 +433,8 @@ func TestReleaseFromContainment_ASecondTapSendsNoSecondRobot(t *testing.T) {
 	if _, err := eng.ReleaseFromContainment("CONT-1", 42, "quality"); err == nil || !strings.Contains(err.Error(), "already in flight") {
 		t.Errorf("the second tap: err = %v, want the already-in-flight refusal", err)
 	}
-	if moves := emptyOutMoves(t, eng, "CONT-1"); len(moves) != 1 {
-		t.Errorf("two taps sent %d moves from CONT-1, want 1", len(moves))
-	}
-	if _, unholds := stub.holdCalls(); len(unholds) != 1 {
-		t.Errorf("two taps cleared the hold %d times, want once", len(unholds))
+	if moves := moveRequestsFrom(t, eng, "CONT-1"); len(moves) != 1 || !moves[0].QualityRelease {
+		t.Errorf("two taps sent %+v from CONT-1, want one move, releasing the bin", moves)
 	}
 
 	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(first.ID, string(protocol.StatusCancelled)), "the move ended")
@@ -487,4 +494,20 @@ func TestQualityHold_TheMovesAreTheLiveNodes(t *testing.T) {
 	if len(moves) != 1 {
 		t.Errorf("live FG-1 row's moves = %d, want the recall's one", len(moves))
 	}
+}
+
+// moveRequestsFrom is the move order.requests out of node on the outbox.
+func moveRequestsFrom(t *testing.T, eng *Engine, node string) []protocol.OrderRequest {
+	t.Helper()
+	var moves []protocol.OrderRequest
+	for _, m := range findOutboxByType(t, eng.db, protocol.TypeOrderRequest) {
+		var env protocol.Envelope
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "unmarshal envelope")
+		var req protocol.OrderRequest
+		testutil.MustNoErr(t, env.DecodePayload(&req), "decode order request")
+		if req.OrderType == protocol.OrderTypeMove && req.SourceNode == node {
+			moves = append(moves, req)
+		}
+	}
+	return moves
 }

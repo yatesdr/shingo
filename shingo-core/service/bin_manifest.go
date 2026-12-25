@@ -198,34 +198,50 @@ const emptiedCarrierSET = `payload_code='', manifest=NULL, uop_remaining=0,
 	manifest_confirmed=false, loaded_at=NULL, undeclared_carrier_at=NULL, totes_on_cart=NULL,
 	held_since=NULL`
 
-// ClearForReuse empties a bin's manifest in its own transaction
-// (ClearForReuseTx) and returns the new delta_epoch. The bin becomes an empty
-// to the empty finders, except on a live loader's position, which their loader
-// arm excludes (bins.emptyCarrierWhere) save a buffer of the asking
-// destination's own loader and a home whose clear is running
-// (engine/clear_home.go). binTypeID nil leaves bin_type_id; non-nil writes it
-// with the clear, so a carrier's dunnage type matches its empty state.
-func (s *BinManifestService) ClearForReuse(binID int64, binTypeID *int64, by protocol.Declarer) (int64, error) {
-	return s.ClearForReuseResolved(binID, func(*sql.Tx) (*int64, error) { return binTypeID, nil }, by, nil, nil)
+// Beside is what a caller commits with a bin's write, the trip out of a loader's
+// window that a tap owes its cart among them. The zero value adds no statement.
+type Beside struct {
+	// First runs before anything of the bin is read or locked, after the shares
+	// the declaration takes on its stations (beginDeclaring). It names the order
+	// it issued for the bin (0 for none), whose hold is no reason to refuse a
+	// LOAD. Its error undoes the write.
+	First func(*sql.Tx) (issued int64, err error)
+	// Then runs after the last write; its error undoes the write.
+	Then func(*sql.Tx) error
 }
 
-// ClearForReuseResolved is ClearForReuse with the type to stamp decided INSIDE
-// the clear's transaction, by resolve, against the bin as it stands at that
-// moment. The two-stage stamp needs it: the marker a stage-1 CLEAR stamps is
-// derived from the cart's current type and may be created by the same
-// transaction (bins.ResolveBareStampTx).
+func (b Beside) first(tx *sql.Tx) (int64, error) {
+	if b.First == nil {
+		return 0, nil
+	}
+	return b.First(tx)
+}
+
+func (b Beside) then(tx *sql.Tx) error {
+	if b.Then == nil {
+		return nil
+	}
+	return b.Then(tx)
+}
+
+// ClearForReuseResolved empties a bin's manifest in a transaction of its own
+// (ClearForReuseTx) and returns the new delta_epoch. The type to stamp is
+// resolve's, asked inside it (nil leaves bin_type_id): the marker a stage-1
+// CLEAR stamps is derived from the cart's type as it stands then
+// (bins.ResolveBareStampTx).
 //
 // layers is the height a person declared with the CLEAR, nil when none was:
-// written after the clear and the stamp (DeclareTotesTx). then is what the
-// caller commits with the clear, run after its last write; its error undoes
-// the clear. Both are in the transaction, and nil adds no statement.
-func (s *BinManifestService) ClearForReuseResolved(binID int64, resolve func(*sql.Tx) (*int64, error), by protocol.Declarer, layers *int, then func(*sql.Tx) error) (int64, error) {
+// written after the clear and the stamp (DeclareTotesTx).
+func (s *BinManifestService) ClearForReuseResolved(binID int64, resolve func(*sql.Tx) (*int64, error), by protocol.Declarer, layers *int, beside Beside) (int64, error) {
 	tx, err := beginDeclaring(s.db, binID)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
 
+	if _, err := beside.first(tx); err != nil {
+		return 0, err
+	}
 	binTypeID, err := resolve(tx)
 	if err != nil {
 		return 0, err
@@ -239,10 +255,8 @@ func (s *BinManifestService) ClearForReuseResolved(binID int64, resolve func(*sq
 			return 0, err
 		}
 	}
-	if then != nil {
-		if err := then(tx); err != nil {
-			return 0, err
-		}
+	if err := beside.then(tx); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
@@ -468,12 +482,12 @@ func carrierNoFor(by protocol.Declarer) carrierNo {
 // door is the admin Load Payload (SetFromTemplate), a LOAD, so a carrier a live
 // order holds is refused.
 func (s *BinManifestService) setForProductionTx(tx *sql.Tx, binID int64, manifestJSON, payloadCode string, uop int, by protocol.Declarer) (int64, error) {
-	return s.writeProductionTx(tx, binID, manifestJSON, payloadCode, uop, by, carrierNoFor(by), refuseHeld, nil)
+	return s.writeProductionTx(tx, binID, manifestJSON, payloadCode, uop, by, carrierNoFor(by), refuseHeld, 0, nil)
 }
 
-// heldRule is what a contents write does about a carrier a live order holds.
-// Every caller of writeProductionTx names one, so a new door cannot reach the
-// write without saying which it is.
+// heldRule is what a contents write does about a carrier a live order holds,
+// and by that which statement writes the bin (writeProductionTx). Every caller
+// names one, so a new door cannot reach the write without saying which it is.
 type heldRule uint8
 
 const (
@@ -489,18 +503,18 @@ const (
 )
 
 // writeProductionTx is the write itself, with the announcement's declarer and
-// the carrier verdict's consequence asked separately. They agree at every door
-// but one: the loader's LOAD (LoadAtLine) is a person's declaration for the
-// carrier rule and a lifecycle announcement on the wire, because the Edge
-// applied that act from the LOAD's own reply (see LoadAtLine).
+// the carrier verdict's consequence asked apart: at the loader's LOAD
+// (LoadAtLine) alone they differ, a person's declaration for the carrier rule
+// and a lifecycle announcement on the wire.
 //
 // `held` is the held-carrier rule (heldRule): a LOAD door passes refuseHeld and
 // the check runs here, in the write's transaction, before anything is written.
-// producedInPlace skips it and writes through the produce writer instead.
+// producedInPlace skips it and writes through the produce writer instead. own is
+// the order issued in this transaction for the bin (Beside.First), 0 for none.
 // at anchors the count it declares (nil: none).
-func (s *BinManifestService) writeProductionTx(tx *sql.Tx, binID int64, manifestJSON, payloadCode string, uop int, by protocol.Declarer, no carrierNo, held heldRule, at *LogAnchor) (int64, error) {
+func (s *BinManifestService) writeProductionTx(tx *sql.Tx, binID int64, manifestJSON, payloadCode string, uop int, by protocol.Declarer, no carrierNo, held heldRule, own int64, at *LogAnchor) (int64, error) {
 	if held == refuseHeld {
-		if err := refuseHeldCarrierTx(tx, binID); err != nil {
+		if err := refuseHeldCarrierTx(tx, binID, own); err != nil {
 			return 0, err
 		}
 	}
@@ -775,9 +789,10 @@ type production struct {
 	// PIN: TestLoadAtLine_NeverStamps
 	full *DeclaredFull
 	at   *LogAnchor // anchors the three counts it declares; a LOAD's is nil
-	// before runs ahead of the set and then after the confirm, in the
-	// transaction; nil runs nothing, and an error undoes all of it.
-	before, then func(*sql.Tx) error
+	// beside is what the caller commits with it. before runs between beside's
+	// First and the set; nil runs nothing, and an error undoes all of it.
+	beside Beside
+	before func(*sql.Tx) error
 }
 
 // recordProduced is the set-and-confirm in one transaction, returning the new
@@ -789,12 +804,16 @@ func (s *BinManifestService) recordProduced(p production) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	own, err := p.beside.first(tx)
+	if err != nil {
+		return 0, err
+	}
 	if p.before != nil {
 		if err := p.before(tx); err != nil {
 			return 0, err
 		}
 	}
-	epoch, err := s.writeProductionTx(tx, p.binID, p.manifestJSON, p.payloadCode, p.uop, protocol.DeclaredByLifecycle, p.no, p.held, p.at)
+	epoch, err := s.writeProductionTx(tx, p.binID, p.manifestJSON, p.payloadCode, p.uop, protocol.DeclaredByLifecycle, p.no, p.held, own, p.at)
 	if err != nil {
 		return 0, err
 	}
@@ -804,10 +823,8 @@ func (s *BinManifestService) recordProduced(p production) (int64, error) {
 	if err := s.confirmTx(tx, p.binID, p.producedAt, p.at); err != nil {
 		return 0, err
 	}
-	if p.then != nil {
-		if err := p.then(tx); err != nil {
-			return 0, err
-		}
+	if err := p.beside.then(tx); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
@@ -922,29 +939,19 @@ var ErrNoStandardPack = errors.New("this part has no standard pack: type the cou
 // (*HeldCarrierError) and an unknown payload; the count is LineLoad's. The
 // announcement is lifecycle: the Edge seats the LOAD from this call's reply,
 // and a person's echo would bind the carrier to a slot it finds empty. The
-// check, set and confirm commit together, with what then writes after them
-// (recordProduced). Returns the new epoch and the count written.
+// carrier a bare cart now has (StampCarrierForLoadTx), the check, the set and the
+// confirm commit together, with what beside writes (recordProduced). Returns the
+// new epoch and the count written.
 // PIN: TestLoadAtLine_RefusesACarrierThePartMayNotRide
 // PIN: TestLoadAtLine_AnnouncesAsLifecycle
-func (s *BinManifestService) LoadAtLine(binID int64, manifestJSON, payloadCode string, declared *int64, then func(*sql.Tx) error) (int64, int, error) {
+func (s *BinManifestService) LoadAtLine(binID int64, manifestJSON, payloadCode string, declared *int64, beside Beside) (int64, int, error) {
 	uop, atHome, err := s.LineLoad(binID, payloadCode, declared)
 	if err != nil {
 		return 0, 0, err
 	}
-	// A bare cart a person loads parts onto now carries a carrier: the rule
-	// judges that, and a refused load puts the marker back.
-	marker, err := s.db.StampCarrierForLoad(binID)
-	if err != nil {
-		return 0, 0, err
-	}
 	epoch, err := s.recordAtLine(production{binID: binID, manifestJSON: manifestJSON, payloadCode: payloadCode, uop: uop,
-		then: then}, atHome)
+		beside: beside, before: func(tx *sql.Tx) error { return bins.StampCarrierForLoadTx(tx, binID) }}, atHome)
 	if err != nil {
-		if marker != nil {
-			if rErr := s.db.RestoreBinType(binID, *marker); rErr != nil {
-				log.Printf("bin manifest: restore bin %d's cart type after a refused load: %v", binID, rErr)
-			}
-		}
 		return 0, 0, err
 	}
 	return epoch, uop, nil
@@ -1012,17 +1019,17 @@ func (s *BinManifestService) LineLoad(binID int64, payloadCode string, declared 
 // rules. One transaction, since a clear committed without its load records a
 // full tote as empty for a robot to carry off; bookDeparture, when not nil,
 // writes the clear's CMS departure first (engine.ReplaceAndBookDeparture), and
-// then what the caller commits with the replace (recordProduced). The
+// beside is what the caller commits with the replace (recordProduced). The
 // confirm is given the time, since keepFIFODate would read the clear and set
 // as a correction and keep the old date. Returns the set's epoch and the count.
 // PIN: TestBinLoadDoor_Arms
-func (s *BinManifestService) ReplaceAtLine(binID int64, manifestJSON, payloadCode string, declared *int64, bookDeparture, then func(*sql.Tx) error) (int64, int, error) {
+func (s *BinManifestService) ReplaceAtLine(binID int64, manifestJSON, payloadCode string, declared *int64, bookDeparture func(*sql.Tx) error, beside Beside) (int64, int, error) {
 	uop, atHome, err := s.LineLoad(binID, payloadCode, declared)
 	if err != nil {
 		return 0, 0, err
 	}
 	epoch, err := s.recordAtLine(production{binID: binID, manifestJSON: manifestJSON, payloadCode: payloadCode, uop: uop,
-		producedAt: clock.Now().UTC().Format(time.RFC3339Nano), then: then,
+		producedAt: clock.Now().UTC().Format(time.RFC3339Nano), beside: beside,
 		before: func(tx *sql.Tx) error {
 			if bookDeparture != nil {
 				if err := bookDeparture(tx); err != nil {
@@ -1042,46 +1049,52 @@ func (s *BinManifestService) ReplaceAtLine(binID int64, manifestJSON, payloadCod
 // HeldCarrierError is a LOAD's refusal of a carrier a live order holds, naming
 // the order. Typed so a door answers it as a conflict rather than as a server
 // failure. Error() is the one sentence every LOAD door shows: the holding
-// order and the way through, with no admin bypass; cancelling the order is the
-// audited override.
+// order, whether a robot has the bin for it, and the way through, with no admin
+// bypass; cancelling the order is the audited override.
 type HeldCarrierError struct {
 	OrderID int64
+	Waiting bool // that order has no robot yet
 }
 
 // heldCarrierRefusal is that sentence, the one spelling of it.
-const heldCarrierRefusal = "Order %d holds this bin (robot on its way) — cancel it first, or load after it leaves."
+const heldCarrierRefusal = "Order %d holds this bin (%s) — cancel it first, or load after it leaves."
 
 func (e *HeldCarrierError) Error() string {
-	return fmt.Sprintf(heldCarrierRefusal, e.OrderID)
+	robot := "robot on its way"
+	if e.Waiting {
+		robot = "no robot sent yet"
+	}
+	return fmt.Sprintf(heldCarrierRefusal, e.OrderID, robot)
 }
 
 // refuseHeldCarrierTx refuses the LOAD of a carrier a live order holds by hard
 // claim (bins.claimed_by, while its holder is live, as
 // helpers.EvictStaleGhostBinsTx reads it) or soft hold (the pending
 // reservation reservations.BinSpokenForByOrderSQL names, the finders' own row
-// set). The operator lock is not a hold: a LOAD accepts a locked bin. Every
-// LOAD door asks it through writeProductionTx's heldRule; the produce writer
-// (bins.RecordProducedTx) is the one exemption. One statement, FOR UPDATE, so
-// no claim lands between this read and the write.
+// set). own is the order the LOAD itself issued for the carrier, whose hold
+// refuses nothing. The operator lock is not a hold: a LOAD accepts a locked
+// bin. Every LOAD door asks it through writeProductionTx's heldRule; the produce
+// writer (bins.RecordProducedTx) is the one exemption. One statement, with the
+// row locked as the write locks it, so no claim lands between the two.
 // PIN: TestApiBinLoad_AHeldCarrierIsRefused
 // PIN: TestExecuteBinAction_LoadPayload_AHeldCarrierIsRefused
 // PIN: TestBinContentsWriters_EveryLoadDoorRunsTheHeldCheck
-func refuseHeldCarrierTx(tx *sql.Tx, binID int64) error {
+func refuseHeldCarrierTx(tx *sql.Tx, binID, own int64) error {
 	var claimant, spoken sql.NullInt64
 	err := tx.QueryRow(`
 		SELECT (SELECT o.id FROM orders o WHERE o.id = b.claimed_by
 		           AND o.status NOT IN (`+protocol.TerminalStatusSQLList()+`)),
 		       `+reservations.BinSpokenForByOrderSQL+`
 		FROM bins b WHERE b.id = $1
-		FOR UPDATE OF b`, binID).Scan(&claimant, &spoken)
+		FOR NO KEY UPDATE OF b`, binID).Scan(&claimant, &spoken)
 	if err != nil {
 		return fmt.Errorf("read the holds on bin %d: %w", binID, err)
 	}
 	switch {
 	case claimant.Valid:
 		return &HeldCarrierError{OrderID: claimant.Int64}
-	case spoken.Valid:
-		return &HeldCarrierError{OrderID: spoken.Int64}
+	case spoken.Valid && spoken.Int64 != own:
+		return &HeldCarrierError{OrderID: spoken.Int64, Waiting: true}
 	}
 	return nil
 }
@@ -1102,7 +1115,7 @@ func LoadRefusalFor(b *domain.Bin, claimant *domain.Order) string {
 		return (&HeldCarrierError{OrderID: *b.ClaimedBy}).Error()
 	}
 	if b.PendingReservedBy != nil {
-		return (&HeldCarrierError{OrderID: *b.PendingReservedBy}).Error()
+		return (&HeldCarrierError{OrderID: *b.PendingReservedBy, Waiting: true}).Error()
 	}
 	return ""
 }

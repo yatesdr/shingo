@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"shingo/protocol"
 	"shingoedge/domain"
@@ -12,7 +13,7 @@ import (
 )
 
 // operator_send_back.go — SEND BACK on a tote press: the route, its CANCEL,
-// and START's step. The line is decided pure (domain.SendBackLine); here are
+// and a changeover's step. The line is decided pure (domain.SendBackLine); here are
 // the reads it is decided from, under the line's lock, and the two orders.
 //
 // SEND BACK sends the cart standing on the press's outside position to the
@@ -28,7 +29,7 @@ type SendBackResult struct {
 	Pull *domain.Order `json:"pull"`
 }
 
-// sendBackCell is what the route, CANCEL and START read of one press: its
+// sendBackCell is what the route and CANCEL read of one press: its
 // claim, the outside's process node and its live orders.
 type sendBackCell struct {
 	node    *processes.Node
@@ -138,6 +139,9 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 	if f.Outside == nil || f.Outside.BinID == 0 {
 		return nil, fmt.Errorf("%s: the bin on %s is not known to Core", node.Name, f.Paired)
 	}
+	if err := requireInboundSource(node, claim); err != nil {
+		return nil, err // before the move: a cart sent back with nothing to come
+	}
 	// Both orders are made on the outside's row, whose claim lookup finds no
 	// claim (the press's claim is under the press's name), so each names the
 	// press it serves itself.
@@ -161,60 +165,83 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 	return &SendBackResult{Move: move, Pull: pull}, nil
 }
 
-// sendBackAtStart is START's one SEND BACK step, taken before its cancel from
-// the live orders START already read: for the fed outside of each claim the
-// changeover changes (the claims behind changingNodeSet; an Unchanged press's
-// SEND BACK is not read), SEND BACK's orders on the outside's process node
-// (plan.nodes holds it). Any in a Block status refuses START, and nothing is
-// cancelled: a faulted one naming the fault (maintenance's, not this
-// screen's), any other with "<outside>: SEND BACK in progress — start the
-// changeover when it finishes". Otherwise the unmoved ones are returned, for
-// the start's cancel to abort with its own.
-func sendBackAtStart(plan *changeoverPlan, live []domain.Order) ([]int64, error) {
-	changing := map[string]bool{}
-	for _, n := range changingNodeSet(plan) {
-		changing[n] = true
-	}
+// sendBackLeg is one of SEND BACK's live orders at outside, a press's paired
+// position (sendBackLegs).
+type sendBackLeg struct {
+	outside string
+	order   domain.Order
+}
+
+// sendBackLegs is SEND BACK's orders among live at the fed outside of each
+// press of claims that changes takes, on the outside's process node.
+func sendBackLegs(claims []processes.NodeClaim, nodes []processes.Node, live []domain.Order,
+	changes func(coreNode string) bool) []sendBackLeg {
 	claimed := map[string]bool{}
-	for i := range plan.fromClaims {
-		claimed[plan.fromClaims[i].CoreNodeName] = true
+	for i := range claims {
+		claimed[claims[i].CoreNodeName] = true
 	}
-	nodeOf := map[string]int64{}
-	for _, n := range plan.nodes {
-		nodeOf[n.CoreNodeName] = n.ID
-	}
-	var cancel []int64
-	for i := range plan.fromClaims {
-		c := &plan.fromClaims[i]
-		if !changing[c.CoreNodeName] || c.Role != protocol.ClaimRoleProduce ||
+	var out []sendBackLeg
+	for i := range claims {
+		c := &claims[i]
+		if !changes(c.CoreNodeName) || c.Role != protocol.ClaimRoleProduce ||
 			!domain.FedShape(c.PairedCoreNode, domain.PairedClaimed(c, claimed)) {
 			continue
 		}
-		id, ok := nodeOf[c.PairedCoreNode]
-		if !ok {
+		outside := findNodeByCoreName(nodes, c.PairedCoreNode)
+		if outside == nil {
 			continue
 		}
 		var rows []domain.Order
 		for _, o := range live {
-			if o.ProcessNodeID != nil && *o.ProcessNodeID == id {
+			if o.ProcessNodeID != nil && *o.ProcessNodeID == outside.ID {
 				rows = append(rows, o)
 			}
 		}
 		for _, o := range domain.SendBackOrders(rows, c.PairedCoreNode) {
-			switch protocol.ChangeoverStartActionFor(o.Status) {
-			case protocol.ChangeoverStartBlock:
-				if o.Status == protocol.StatusFaulted {
-					return nil, fmt.Errorf("cannot start changeover — %s: order %d faulted mid-move and still holds its bin. "+
-						"Needs maintenance or a team lead — it is not clearable from this screen", c.PairedCoreNode, o.ID)
-				}
-				return nil, fmt.Errorf("cannot start changeover — %s: SEND BACK in progress — start the changeover when it finishes",
-					c.PairedCoreNode)
-			case protocol.ChangeoverStartCancel:
-				cancel = append(cancel, o.ID)
-			}
+			out = append(out, sendBackLeg{c.PairedCoreNode, o})
 		}
 	}
-	return cancel, nil
+	return out
+}
+
+// refuseMovingSendBack is START's SEND BACK refusal: one of SEND BACK's orders
+// in a Block status at a press the changeover changes (changingNodeSet; an
+// Unchanged press's is not read) refuses it, a faulted one naming the fault
+// (maintenance's, not this screen's). The unmoved ones refuse nothing: the
+// changeover's one point cancels them (cancelSendBack).
+func refuseMovingSendBack(plan *changeoverPlan, live []domain.Order) error {
+	changing := changingNodeSet(plan)
+	for _, l := range sendBackLegs(plan.fromClaims, plan.nodes, live, func(n string) bool { return slices.Contains(changing, n) }) {
+		switch {
+		case protocol.ChangeoverStartActionFor(l.order.Status) != protocol.ChangeoverStartBlock:
+		case l.order.Status == protocol.StatusFaulted:
+			return fmt.Errorf("cannot start changeover — %s: order %d faulted mid-move and still holds its bin. "+
+				"Needs maintenance or a team lead — it is not clearable from this screen", l.outside, l.order.ID)
+		default:
+			return fmt.Errorf("cannot start changeover — %s: SEND BACK in progress — start the changeover when it finishes", l.outside)
+		}
+	}
+	return nil
+}
+
+// cancelSendBack asks Core to cancel SEND BACK's orders that have not moved
+// (protocol.ChangeoverStartActionFor says Cancel) among legs: the one cancel a
+// changeover makes itself, beside Core's act, at its one point
+// (planClearPositions), so a START Core refused has cancelled none. It decides
+// the orders' spot (domain.CancelByDecided: their completion leaves the
+// keep-staged keeper's pass to the changeover). One failure is logged and the
+// rest proceed; one whose cancel is already out is not asked for again.
+// PIN: TestChangeoverStart_ARefusedStartLeavesSendBack
+func (e *Engine) cancelSendBack(legs []sendBackLeg) {
+	for _, l := range legs {
+		if l.order.CancelSent || protocol.ChangeoverStartActionFor(l.order.Status) != protocol.ChangeoverStartCancel {
+			continue
+		}
+		if err := e.orderMgr.AskCancel(l.order.ID, ordermgr.CancelAsk{
+			Reason: "cancelled at changeover start — the line is changing over (SEND BACK)", By: domain.CancelByDecided}); err != nil {
+			e.logFn("changeover: cancel %s order %d at %s: %v", l.order.Status, l.order.ID, l.outside, err)
+		}
+	}
 }
 
 // sendBackRefusal is why the route did not act, in the operator's words.

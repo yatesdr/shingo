@@ -109,6 +109,8 @@ type recordingDispatcher struct {
 
 	// skipCalls records each order the scanner ended as skipped.
 	skipCalls []int64
+	// skipDetails is what each was ended with.
+	skipDetails []string
 
 	// backToGroup names the group BackToGroupOnSlotBlock re-aims an order at, by
 	// id; an order not named stays parked. backCalls records each ask's cause.
@@ -150,6 +152,7 @@ type directCall struct {
 
 func (d *recordingDispatcher) SkipOrder(o *orders.Order, code, detail string) {
 	d.skipCalls = append(d.skipCalls, o.ID)
+	d.skipDetails = append(d.skipDetails, detail)
 }
 
 func (d *recordingDispatcher) DispatchDirect(o *orders.Order, src, dst *nodes.Node) (string, error) {

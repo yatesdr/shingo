@@ -6,10 +6,9 @@ package www
 // screens render the containment feed's copy, not a read of this API.
 //
 // The per-bin hold has its own write: binQualityHold below, the
-// bin.quality_hold ask's body (Doors.AskQualityHold), which the Edge's release
-// of a held bin asks (its hold is born with its move). It sets or clears the
-// bins.quality_hold marker (v100); the move order carries the bin, and its
-// provenance is the audit.
+// bin.quality_hold ask's body (Doors.AskQualityHold), which the Edge's unhold
+// of a stray asks (a station's hold and its release each ride the order that
+// moves the bin). It sets or clears the bins.quality_hold marker (v100).
 
 import (
 	"database/sql"

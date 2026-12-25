@@ -112,12 +112,13 @@ const (
 )
 
 // nodeStateAt reads what stands on each of a process's nodes, by core node
-// name: the seat, the carrier's part and the counter's drain answer, all from
-// the node's one runtime row, and the bin's type from Core's record. It is the
-// one reader behind the changeover planner's passes (the carrier rule, the
-// reuse shortcut, applyAlreadyDone, rule 12): the process and its nodes are read
-// once, and each node's row at most once, however many passes ask. A node the process does
-// not own answers the zero NodeState: seat, part, drain and type unknown.
+// name: the seat, the carrier's part, the counter's drain answer and the pull
+// bit, all from the node's one runtime row, and what Core's record shows there. It
+// is the one reader behind the changeover planner's passes (the carrier rule,
+// the reuse shortcut, applyAlreadyDone, rule 12) and its running side (pullsOf):
+// the process and its nodes are read once, and each node's row at most once,
+// however many passes ask. A node the process does not own answers the zero
+// NodeState: seat, part, drain and type unknown.
 func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 	process, _ := e.db.GetProcess(processID)
 	wired := counterWired(process)
@@ -126,14 +127,14 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 		return func(string) NodeState { return NodeState{} }
 	}
 	read := map[string]NodeState{}
-	var record map[string]binAnswer // Core's bins record of the process's nodes, read once on first ask
-	var types map[string]string     // the bin type that record names at each node it reads a bin on
+	var record map[string]binAnswer           // Core's bins record of the process's nodes, read once on first ask
+	var shown map[string]protocol.NodeBinsRow // the rows of that record that show a bin
 	return func(coreNode string) NodeState {
 		if st, ok := read[coreNode]; ok {
 			return st
 		}
 		if record == nil {
-			record, types = e.processRecord(nodes)
+			record, shown = e.processRecord(nodes)
 		}
 		var st NodeState
 		if node := findNodeByCoreName(nodes, coreNode); node != nil {
@@ -141,7 +142,8 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 			rt, err := e.db.GetProcessNodeRuntime(node.ID)
 			if err == nil || errors.Is(err, sql.ErrNoRows) {
 				st = nodeStateOf(rt, wired)
-				st.Empty, st.BinType = record[coreNode] == binNone, types[coreNode]
+				st.Empty, st.BinType = record[coreNode] == binNone, shown[coreNode].BinTypeCode
+				st.Shown = rt != nil && rt.ActiveBinID != nil && shown[coreNode].BinID == *rt.ActiveBinID
 			}
 		}
 		read[coreNode] = st
@@ -150,13 +152,15 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 }
 
 // nodeStateOf is what the Edge's own runtime row says of a node: the seat, the
-// part and the drain. rt nil is a node with no runtime row: none of them.
+// part, the drain and the pull bit. rt nil is a node with no runtime row: none
+// of them.
 func nodeStateOf(rt *processes.RuntimeState, wired bool) NodeState {
 	var st NodeState
 	if rt == nil {
 		return st
 	}
 	st.Part, st.PartKnown, st.Drain = string(rt.LinesidePayloadCode), rt.LinesidePayloadKnown, drainOf(rt, wired)
+	st.Pulls = rt.ActivePull
 	switch {
 	case rt.ActiveBinID != nil:
 		st.Seat = SeatBin
@@ -216,10 +220,10 @@ func (e *Engine) recordKnownNodesOnly(record map[string]binAnswer) map[string]bi
 
 // processRecord is Core's bins record of a process's nodes
 // (recordKnownNodesOnly): one read of the Edge's in-memory copy
-// (binsForDecision), no query and no round trip. With it, the bin type the same
-// rows name at each node they read a bin on.
-func (e *Engine) processRecord(nodes []processes.Node) (map[string]binAnswer, map[string]string) {
-	rec, types := map[string]binAnswer{}, map[string]string{}
+// (binsForDecision), no query and no round trip. With it, the rows that show a
+// bin.
+func (e *Engine) processRecord(nodes []processes.Node) (map[string]binAnswer, map[string]protocol.NodeBinsRow) {
+	rec, shown := map[string]binAnswer{}, map[string]protocol.NodeBinsRow{}
 	names := make([]string, 0, len(nodes))
 	for i := range nodes {
 		names = append(names, nodes[i].CoreNodeName)
@@ -227,15 +231,15 @@ func (e *Engine) processRecord(nodes []processes.Node) (map[string]binAnswer, ma
 	}
 	rows, err := e.binsForDecision(names...)
 	if err != nil {
-		return rec, types
+		return rec, shown
 	}
 	for _, n := range names {
 		rec[n] = coreRecordAt(rows, n)
 		if rec[n] == binThere {
-			types[n] = rows[n].BinTypeCode
+			shown[n] = rows[n]
 		}
 	}
-	return e.recordKnownNodesOnly(rec), types
+	return e.recordKnownNodesOnly(rec), shown
 }
 
 // storedStepsOf is a stored order's steps.

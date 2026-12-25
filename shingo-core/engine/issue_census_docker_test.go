@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -73,23 +74,35 @@ func strangerOn(stranger bool, cart func(*clearRig) int64) func(*clearRig) int64
 	return nil
 }
 
-// censusSendOut taps a LOAD or a CLEAR at a loader's window and returns the
-// move out it issued.
-func censusSendOut(clear bool) testdb.IssueDriver {
+// censusSendOut taps a bin at a loader's window, on a CLEAR's rig or a LOAD's,
+// and returns the trip out it issued, none where the tap was refused.
+func censusSendOut(clear bool, tap func(*sendOutRig, *testing.T) (dispatch.Trip, error)) testdb.IssueDriver {
 	return func(t *testing.T, stranger bool) (*store.DB, int64) {
 		r := newSendOutRig(t, testdb.IssueCensusDB(t), clear)
 		if stranger {
 			testdb.StrangerHolds(t, r.db, r.bin)
 		}
-		sent, err := r.tap(t, r.out.Name)
-		testutil.MustNoErr(t, err, "the tap")
-		return r.db, censusOrderByUUID(t, r.db, sent)
+		trip, err := tap(r, t)
+		if err != nil {
+			t.Logf("the tap was refused: %v", err)
+			return r.db, 0
+		}
+		return r.db, censusOrderByUUID(t, r.db, trip.Order)
 	}
 }
 
+// censusPush pushes an empty that stands at an unloader's window with no trip.
+func censusPush(r *sendOutRig, t *testing.T) (dispatch.Trip, error) {
+	t.Helper()
+	_, err := r.db.Exec(`UPDATE bins SET payload_code = '', uop_remaining = 0 WHERE id = $1`, r.bin)
+	testutil.MustNoErr(t, err, "an empty at the window")
+	return r.push(t)
+}
+
 var engineIssueDrivers = map[string]testdb.IssueDriver{
-	"a LOAD's move out":  censusSendOut(false),
-	"a CLEAR's move out": censusSendOut(true),
+	"a LOAD's trip out":  censusSendOut(false, (*sendOutRig).tap),
+	"a CLEAR's trip out": censusSendOut(true, (*sendOutRig).tap),
+	"a PUSH's trip out":  censusSendOut(true, censusPush),
 	"person's bin move": func(t *testing.T, stranger bool) (*store.DB, int64) {
 		db := testdb.IssueCensusDB(t)
 		storage, line, bp := testdb.SetupTestData(t, db)

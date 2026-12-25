@@ -37,7 +37,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -76,7 +77,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -85,7 +87,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -114,7 +117,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -123,7 +127,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -174,7 +179,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -228,7 +234,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -258,7 +265,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -273,7 +281,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -282,7 +291,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "STG-IN"
+                  "node": "STG-IN",
+                  "takes": "own"
                 },
                 {
                   "action": "dropoff",
@@ -290,7 +300,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "STG-OUT"
+                  "node": "STG-OUT",
+                  "takes": "own"
                 },
                 {
                   "action": "dropoff",
@@ -323,7 +334,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -332,7 +344,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -363,7 +376,8 @@
             {
               "action": "pickup",
               "node": "SRC",
-              "payload_code": "P-TO"
+              "payload_code": "P-TO",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -378,7 +392,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -387,7 +402,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-IN"
+              "node": "STG-IN",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -395,7 +411,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-OUT"
+              "node": "STG-OUT",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -418,7 +435,8 @@
           "Steps": [
             {
               "action": "pickup",
-              "node": "SRC"
+              "node": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -433,7 +451,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -442,7 +461,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-IN"
+              "node": "STG-IN",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -450,7 +470,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-OUT"
+              "node": "STG-OUT",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -478,7 +499,8 @@
             "steps": [
               {
                 "action": "pickup",
-                "node": "SRC"
+                "node": "SRC",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -493,7 +515,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -502,7 +525,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -510,7 +534,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-OUT"
+                "node": "STG-OUT",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -564,7 +589,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -599,7 +625,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -623,7 +650,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -638,7 +666,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "STG-IN"
+                  "node": "STG-IN",
+                  "takes": "own"
                 },
                 {
                   "action": "dropoff",
@@ -667,7 +696,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -676,7 +706,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -712,7 +743,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -733,7 +765,8 @@
             {
               "action": "pickup",
               "node": "SRC",
-              "payload_code": "P-TO"
+              "payload_code": "P-TO",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -748,7 +781,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-IN"
+              "node": "STG-IN",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -776,7 +810,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -796,7 +831,8 @@
           "Steps": [
             {
               "action": "pickup",
-              "node": "SRC"
+              "node": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -811,7 +847,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-IN"
+              "node": "STG-IN",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -839,7 +876,8 @@
             "steps": [
               {
                 "action": "pickup",
-                "node": "SRC"
+                "node": "SRC",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -854,7 +892,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -884,7 +923,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -938,7 +978,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -973,7 +1014,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -982,7 +1024,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -1013,7 +1056,8 @@
                   "action": "pickup",
                   "node": "PAIR-1",
                   "payload_code": "P-TO",
-                  "else_from": "SRC"
+                  "else_from": "SRC",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -1042,7 +1086,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1051,7 +1096,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -1084,7 +1130,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "PAIR-1"
+                  "node": "PAIR-1",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1099,7 +1146,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -1129,7 +1177,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -1138,7 +1187,8 @@
             {
               "action": "pickup",
               "node": "SRC",
-              "payload_code": "P-TO"
+              "payload_code": "P-TO",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -1166,7 +1216,8 @@
               "action": "pickup",
               "node": "PAIR-1",
               "payload_code": "P-TO",
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -1194,7 +1245,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -1202,7 +1254,8 @@
             },
             {
               "action": "pickup",
-              "node": "SRC"
+              "node": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -1229,7 +1282,8 @@
             {
               "action": "pickup",
               "node": "PAIR-1",
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -1263,7 +1317,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -1271,7 +1326,8 @@
               },
               {
                 "action": "pickup",
-                "node": "SRC"
+                "node": "SRC",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -1302,7 +1358,8 @@
               {
                 "action": "pickup",
                 "else_from": "SRC",
-                "node": "PAIR-1"
+                "node": "PAIR-1",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -1356,7 +1413,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1391,7 +1449,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1422,7 +1481,8 @@
                   "action": "pickup",
                   "node": "PAIR-1",
                   "payload_code": "P-TO",
-                  "else_from": "SRC"
+                  "else_from": "SRC",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -1431,7 +1491,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -1460,7 +1521,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1469,7 +1531,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -1502,7 +1565,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "PAIR-1"
+                  "node": "PAIR-1",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1517,7 +1581,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -1547,7 +1612,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -1575,7 +1641,8 @@
               "action": "pickup",
               "node": "PAIR-1",
               "payload_code": "P-TO",
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -1584,7 +1651,8 @@
             {
               "action": "pickup",
               "node": "SRC",
-              "payload_code": "P-TO"
+              "payload_code": "P-TO",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -1612,7 +1680,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -1639,7 +1708,8 @@
             {
               "action": "pickup",
               "node": "PAIR-1",
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -1647,7 +1717,8 @@
             },
             {
               "action": "pickup",
-              "node": "SRC"
+              "node": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -1681,7 +1752,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -1712,7 +1784,8 @@
               {
                 "action": "pickup",
                 "else_from": "SRC",
-                "node": "PAIR-1"
+                "node": "PAIR-1",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -1720,7 +1793,8 @@
               },
               {
                 "action": "pickup",
-                "node": "SRC"
+                "node": "SRC",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -1774,7 +1848,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1809,7 +1884,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1840,7 +1916,8 @@
                   "action": "pickup",
                   "node": "PAIR-1",
                   "payload_code": "P-TO",
-                  "else_from": "SRC"
+                  "else_from": "SRC",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -1869,7 +1946,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1878,7 +1956,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -1911,7 +1990,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "PAIR-1"
+                  "node": "PAIR-1",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -1926,7 +2006,8 @@
                 {
                   "action": "pickup",
                   "node": "SRC",
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -1956,7 +2037,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -1984,7 +2066,8 @@
               "action": "pickup",
               "node": "PAIR-1",
               "payload_code": "P-TO",
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -2012,7 +2095,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -2039,7 +2123,8 @@
             {
               "action": "pickup",
               "node": "PAIR-1",
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -2073,7 +2158,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -2104,7 +2190,8 @@
               {
                 "action": "pickup",
                 "else_from": "SRC",
-                "node": "PAIR-1"
+                "node": "PAIR-1",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -2158,7 +2245,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -2198,7 +2286,8 @@
                 {
                   "action": "pickup",
                   "node": "LINE",
-                  "empty": true
+                  "empty": true,
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -2208,7 +2297,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -2238,7 +2328,8 @@
                 {
                   "action": "pickup",
                   "node": "LINE",
-                  "empty": true
+                  "empty": true,
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -2248,7 +2339,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -2299,7 +2391,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -2353,7 +2446,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -2384,7 +2478,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -2399,7 +2494,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -2408,7 +2504,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "STG-IN"
+                  "node": "STG-IN",
+                  "takes": "own"
                 },
                 {
                   "action": "dropoff",
@@ -2416,7 +2513,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "STG-OUT"
+                  "node": "STG-OUT",
+                  "takes": "own"
                 },
                 {
                   "action": "dropoff",
@@ -2449,7 +2547,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -2459,7 +2558,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -2491,7 +2591,8 @@
               "action": "pickup",
               "node": "SRC",
               "empty": true,
-              "payload_code": "P-TO"
+              "payload_code": "P-TO",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -2506,7 +2607,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -2515,7 +2617,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-IN"
+              "node": "STG-IN",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -2523,7 +2626,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-OUT"
+              "node": "STG-OUT",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -2547,7 +2651,8 @@
             {
               "action": "pickup",
               "node": "SRC",
-              "empty": true
+              "empty": true,
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -2562,7 +2667,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -2571,7 +2677,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-IN"
+              "node": "STG-IN",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -2579,7 +2686,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-OUT"
+              "node": "STG-OUT",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -2608,7 +2716,8 @@
               {
                 "action": "pickup",
                 "empty": true,
-                "node": "SRC"
+                "node": "SRC",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -2623,7 +2732,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -2632,7 +2742,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -2640,7 +2751,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-OUT"
+                "node": "STG-OUT",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -2694,7 +2806,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -2729,7 +2842,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -2754,7 +2868,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -2769,7 +2884,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "STG-IN"
+                  "node": "STG-IN",
+                  "takes": "own"
                 },
                 {
                   "action": "dropoff",
@@ -2798,7 +2914,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -2808,7 +2925,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -2844,7 +2962,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -2866,7 +2985,8 @@
               "action": "pickup",
               "node": "SRC",
               "empty": true,
-              "payload_code": "P-TO"
+              "payload_code": "P-TO",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -2881,7 +3001,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-IN"
+              "node": "STG-IN",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -2909,7 +3030,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -2930,7 +3052,8 @@
             {
               "action": "pickup",
               "node": "SRC",
-              "empty": true
+              "empty": true,
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -2945,7 +3068,8 @@
             },
             {
               "action": "pickup",
-              "node": "STG-IN"
+              "node": "STG-IN",
+              "takes": "own"
             },
             {
               "action": "dropoff",
@@ -2974,7 +3098,8 @@
               {
                 "action": "pickup",
                 "empty": true,
-                "node": "SRC"
+                "node": "SRC",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -2989,7 +3114,8 @@
               },
               {
                 "action": "pickup",
-                "node": "STG-IN"
+                "node": "STG-IN",
+                "takes": "own"
               },
               {
                 "action": "dropoff",
@@ -3019,7 +3145,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -3073,7 +3200,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3108,7 +3236,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3118,7 +3247,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -3150,7 +3280,8 @@
                   "node": "PAIR-1",
                   "empty": true,
                   "payload_code": "P-TO",
-                  "else_from": "SRC"
+                  "else_from": "SRC",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -3179,7 +3310,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3189,7 +3321,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -3222,7 +3355,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "PAIR-1"
+                  "node": "PAIR-1",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3238,7 +3372,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -3268,7 +3403,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -3278,7 +3414,8 @@
               "action": "pickup",
               "node": "SRC",
               "empty": true,
-              "payload_code": "P-TO"
+              "payload_code": "P-TO",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -3307,7 +3444,8 @@
               "node": "PAIR-1",
               "empty": true,
               "payload_code": "P-TO",
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -3335,7 +3473,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -3344,7 +3483,8 @@
             {
               "action": "pickup",
               "node": "SRC",
-              "empty": true
+              "empty": true,
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -3372,7 +3512,8 @@
               "action": "pickup",
               "node": "PAIR-1",
               "empty": true,
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -3406,7 +3547,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -3415,7 +3557,8 @@
               {
                 "action": "pickup",
                 "empty": true,
-                "node": "SRC"
+                "node": "SRC",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -3447,7 +3590,8 @@
                 "action": "pickup",
                 "else_from": "SRC",
                 "empty": true,
-                "node": "PAIR-1"
+                "node": "PAIR-1",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -3501,7 +3645,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3536,7 +3681,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3568,7 +3714,8 @@
                   "node": "PAIR-1",
                   "empty": true,
                   "payload_code": "P-TO",
-                  "else_from": "SRC"
+                  "else_from": "SRC",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -3578,7 +3725,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -3607,7 +3755,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3617,7 +3766,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -3650,7 +3800,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "PAIR-1"
+                  "node": "PAIR-1",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3666,7 +3817,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -3696,7 +3848,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -3725,7 +3878,8 @@
               "node": "PAIR-1",
               "empty": true,
               "payload_code": "P-TO",
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -3735,7 +3889,8 @@
               "action": "pickup",
               "node": "SRC",
               "empty": true,
-              "payload_code": "P-TO"
+              "payload_code": "P-TO",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -3763,7 +3918,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -3791,7 +3947,8 @@
               "action": "pickup",
               "node": "PAIR-1",
               "empty": true,
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -3800,7 +3957,8 @@
             {
               "action": "pickup",
               "node": "SRC",
-              "empty": true
+              "empty": true,
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -3834,7 +3992,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -3866,7 +4025,8 @@
                 "action": "pickup",
                 "else_from": "SRC",
                 "empty": true,
-                "node": "PAIR-1"
+                "node": "PAIR-1",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -3875,7 +4035,8 @@
               {
                 "action": "pickup",
                 "empty": true,
-                "node": "SRC"
+                "node": "SRC",
+                "takes": "new"
               },
               {
                 "action": "dropoff",
@@ -3929,7 +4090,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3964,7 +4126,8 @@
                 },
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -3996,7 +4159,8 @@
                   "node": "PAIR-1",
                   "empty": true,
                   "payload_code": "P-TO",
-                  "else_from": "SRC"
+                  "else_from": "SRC",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -4025,7 +4189,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -4035,7 +4200,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "wait",
@@ -4068,7 +4234,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "PAIR-1"
+                  "node": "PAIR-1",
+                  "takes": "old"
                 },
                 {
                   "action": "dropoff",
@@ -4084,7 +4251,8 @@
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
-                  "payload_code": "P-TO"
+                  "payload_code": "P-TO",
+                  "takes": "new"
                 },
                 {
                   "action": "dropoff",
@@ -4114,7 +4282,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -4143,7 +4312,8 @@
               "node": "PAIR-1",
               "empty": true,
               "payload_code": "P-TO",
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -4171,7 +4341,8 @@
             },
             {
               "action": "pickup",
-              "node": "LINE"
+              "node": "LINE",
+              "takes": "old"
             },
             {
               "action": "dropoff",
@@ -4199,7 +4370,8 @@
               "action": "pickup",
               "node": "PAIR-1",
               "empty": true,
-              "else_from": "SRC"
+              "else_from": "SRC",
+              "takes": "new"
             },
             {
               "action": "dropoff",
@@ -4233,7 +4405,8 @@
               },
               {
                 "action": "pickup",
-                "node": "LINE"
+                "node": "LINE",
+                "takes": "old"
               },
               {
                 "action": "dropoff",
@@ -4265,7 +4438,8 @@
                 "action": "pickup",
                 "else_from": "SRC",
                 "empty": true,
-                "node": "PAIR-1"
+                "node": "PAIR-1",
+                "takes": "new"
               },
               {
                 "action": "dropoff",

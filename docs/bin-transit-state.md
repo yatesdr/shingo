@@ -249,8 +249,11 @@ concrete node, free            → not blocked
 
 `excludeOrderID` excludes the calling order's own row from the
 in-flight count, which counts orders holding a claimed bin
-(`orders.InFlightForDropoffSQL`) that will set one down at the node, at
-their last drop or on the way (`orders.settingDownSQL`). Callers dispatching an order pass its
+(`orders.InFlightForDropoffSQL`) that take the node: they will set the bin
+down there, at their last drop or on the way, or their robot will stand there
+with it until the station releases it (`orders.takingSpotSQL`). Who waits for a
+bin to land asks the narrower `orders.settingDownSQL`, the first half: a bin
+that stays on its robot never lands. Callers dispatching an order pass its
 `order.ID`, so an order re-checking after it has claimed does not count itself.
 Callers with no order of their own to exclude pass 0: the preview route.
 
@@ -260,7 +263,11 @@ The gate is consulted at:
   retrieve_empty, move)
 - `Scanner.fulfill` — every acquire of a plain order, queued replays included
 - complex dispatch (`complex_dispatch.go`) — the delivery node when it is a
-  storage dropoff (`isStorageDropoff`), and each declared-exclusive dropoff step
+  storage dropoff (`isStorageDropoff`), and each declared-exclusive dropoff step.
+  A node its robot is to hold a bin at has its own check (`holdBlocked`): only a
+  bin that is there to stay, or an order that ends there, keeps the robot from
+  going, since a tool change's robots all wait for one release
+  (`TestHold_TwoTripsThatHoldAtOneSpotBothGo`)
 - the loader placements (`loader_place.go`) and placement by contents
   (`place_by_contents.go`)
 - `Dispatcher.PreviewDropoffCapacity` — the read-only preview, with 0
@@ -278,7 +285,7 @@ The ladder an order climbs (`pending` → `dispatched`, or `pending` → `queued
 with a cause) and the doors that hold the scanner's lock across their issue and
 one acquire are [order-lifecycle.md](order-lifecycle.md). What makes the gate
 safe under that lock: the in-flight tally counts an order that HOLDS a claimed
-bin it will set down at the dropoff (`orders.InFlightForDropoffSQL` — a holder,
+bin and takes the dropoff with it (`orders.InFlightForDropoffSQL` — a holder,
 not a status), so of two concurrent intakes for one dropoff the first to claim is
 counted and the second sees in-flight=1 and waits.
 

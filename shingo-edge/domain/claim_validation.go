@@ -334,7 +334,8 @@ func (k CoreNodeKinds) RefusedLegs(in NodeClaimInput) []FieldError {
 // 500 without knowing which leg it was.
 var ErrRefusedLeg = errors.New("a leg names a node it may not")
 
-// LegError is a claim or routing write refused by LegRefusal.
+// LegError is a claim or routing write refused by LegRefusal, or for a leg its
+// swap type requires left blank (RefuseBlankRouting).
 // Field is the claim's wire field, or "" for a routing row, whose role is
 // already in the sentence.
 type LegError struct {
@@ -575,8 +576,7 @@ var KeepStagedModesMessage = "A keep-staged node applies to swap claims only: " 
 // like. Pure: no database, no HTTP, no logging. A check only the browser holds
 // is not a check: the same write arrives from the API, an import and a stale
 // tab. UpsertClaim keeps its own guards, so a caller that skips this still
-// meets the store's; the store's are fewer (it takes a Sequential A/B claim
-// with no source or destination, StrictSteadyModes says why). The two doors'
+// meets the store's; the store's are fewer. The two doors'
 // answers for every swap type sit side by side in the shared save-rules golden
 // (shared/saverules, PIN: TestSaveRules_TheEdgesColumns), with Core's
 // plant-spec checker's. It returns findings in field order, errors and
@@ -646,7 +646,9 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 		add("payload_code", "Select a part")
 	}
 
-	validateSwapModeRouting(in, spec, add)
+	for _, f := range BlankRouting(in) {
+		add(f.Field, f.Message)
+	}
 	if msg := StagingsCollide(in); msg != "" && !reported[string(flowspec.OutboundStaging)] {
 		add(string(flowspec.OutboundStaging), msg)
 	}
@@ -732,10 +734,9 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 	// is a step that moves a bin to where it is, and an A/B pair on one node
 	// has both orders evacuate and refill one slot (resolveSequentialActivePull
 	// answers that name for both sides). PIN: TestValidateNodeClaim_Invariants.
-	if in.SwapMode == protocol.SwapModeTwoRobotPressIndex || in.SwapMode == protocol.SwapModeSequential {
-		if in.PairedCoreNode != "" && in.PairedCoreNode == in.CoreNodeName {
-			add("paired_core_node", "Paired core node must differ from this claim's own (Core Node)")
-		}
+	if (in.SwapMode == protocol.SwapModeTwoRobotPressIndex || in.SwapMode == protocol.SwapModeSequential) &&
+		in.PairedCoreNode != "" && in.PairedCoreNode == in.CoreNodeName {
+		add("paired_core_node", "Paired core node must differ from this claim's own (Core Node)")
 	}
 
 	// No partner on Sequential A/B is a one-node line, or a partner forgotten,
@@ -818,10 +819,10 @@ func (in NodeClaimInput) SavedStaging(spot string, marked bool) string {
 // cart at the source (docs/changeover-rules.md rule 6, engine
 // changeoverPlaces.newBinWaitsAt), so the source must be a place a robot can
 // wait: one spot, or a group, where Core sends the wait to the member its
-// pickup resolves; a lane is refused. A keep-staged spot leaves it nowhere to
-// wait (the carrier is fetched from the spot). The sentence names the source,
-// or "" when the claim is fine. A lane is told only when Core's node list says
-// so; an empty list refuses nothing on that account, as LegRefusal.
+// pickup resolves; a lane is refused, and a blank source is BlankRouting's. A
+// keep-staged spot leaves it nowhere to wait (the carrier is fetched from the
+// spot). "" when the claim is fine. A lane is told only when Core's node list
+// says so; an empty list refuses nothing on that account, as LegRefusal.
 func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked bool) string {
 	if in.SwapMode != protocol.SwapModeTwoRobot || in.SavedStaging(spot, marked) != "" {
 		return ""
@@ -830,8 +831,6 @@ func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked b
 	word := swapModeLabel(protocol.SwapModeTwoRobot)
 	const waits = "with No staging the robot waits under the new bin at the source"
 	switch {
-	case src == "":
-		return word + " requires a staging spot or a source: " + waits + ", and this line names none"
 	case spot != "":
 		return fmt.Sprintf("%s requires a staging spot here: this line fetches its bin from its keep-staged spot %s, "+
 			"so it cannot wait at the source", word, spot)
@@ -846,11 +845,11 @@ func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked b
 // stagings, the type that parks the old bin (flowspec.Facts.ParksOldBin): both
 // set, or neither. With neither (No staging) one robot takes the old bin out to
 // the outbound destination, then fetches the new one from the inbound source
-// (the direct trip, docs/changeover-rules.md rule 8), so the source is
-// required, and a kept spot is refused (it needs a staging node). One staging
-// set and one blank is refused on the blank one. It returns the field and the
-// sentence, or "" when the claim is fine. spot is the keep-staged node as it
-// will be stored. The outbound destination is the row's own Required field.
+// (the direct trip, docs/changeover-rules.md rule 8), and a kept spot is
+// refused (it needs a staging node). One staging set and one blank is refused
+// on the blank one. It returns the field and the sentence, or "" when the claim
+// is fine. spot is the keep-staged node as it will be stored. Both ends of the
+// swap are the row's own Required fields.
 func SingleRobotStagingRefusal(in NodeClaimInput, spot string) (field, msg string) {
 	if f, _ := flowspec.FactsOf(in.SwapMode); !f.ParksOldBin {
 		return "", ""
@@ -867,9 +866,6 @@ func SingleRobotStagingRefusal(in NodeClaimInput, spot string) (field, msg strin
 	case strings.TrimSpace(spot) != "":
 		return string(flowspec.InboundStaging), fmt.Sprintf("%s requires a staging spot here: this line fetches "+
 			"its bin from its keep-staged spot %s, and a kept spot needs a staging node", word, spot)
-	case strings.TrimSpace(in.InboundSource) == "":
-		return string(flowspec.InboundSource), word + " requires an inbound source with No staging: one robot " +
-			"takes the old bin out, then fetches the new one from it"
 	}
 	return "", ""
 }
@@ -911,38 +907,16 @@ func describeProcessIDs(ids []int64) string {
 	}
 }
 
-// routingRequiredMessages is what each routing refusal says the mode requires,
-// per mode; validateSwapModeRouting puts swapModeLabel in front of it, so the
-// mode is named by the one word table and never spelled here. Which fields a
-// mode requires is flowspec.Steady's answer; this map only phrases it, and an
-// entry with no wording still refuses, on the field's label. Sequential's
-// fields are the ones its per-node builder cannot do without and names when it
-// refuses (engine needsDirectTripFields), so the save refuses them rather than
-// START; its partner is not among them, since no partner is a one-node line.
-// PIN: TestRoutingRequiredMessagesAreTotal.
-var routingRequiredMessages = map[protocol.SwapMode]map[flowspec.Field]string{
-	protocol.SwapModeSingleRobot: {
-		// Its two stagings are Used: both or neither, SingleRobotStagingRefusal.
-		flowspec.OutboundDestination: "an outbound destination",
-	},
-	protocol.SwapModeTwoRobot: {
-		// Robot B takes the old cart straight there. Its staging is Used: No
-		// staging waits at the source, and NoStagingRefusal is its rule.
-		flowspec.OutboundDestination: "an outbound destination",
-	},
-	protocol.SwapModeManualSwap: {
-		// Without it the post-swap bin has nowhere to go and the node
-		// deadlocks.
-		flowspec.OutboundDestination: "an outbound destination",
-	},
-	protocol.SwapModeTwoRobotPressIndex: {
-		flowspec.PairedCoreNode:      "a paired core node",
-		flowspec.OutboundDestination: "an outbound destination",
-	},
-	protocol.SwapModeSequential: {
-		flowspec.OutboundDestination: "an outbound destination",
-		flowspec.InboundSource:       "an inbound source",
-	},
+// requiredRoutingWords is what each refusal of a blank routing field says the
+// swap type requires; BlankRouting puts swapModeLabel in front of it, so the
+// type is named by the one word table and never spelled here. Which fields a
+// type requires is flowspec.Steady's answer: this map only phrases it, and a
+// field with no wording still refuses, on its label.
+// PIN: TestRequiredRoutingWordsAreTotal.
+var requiredRoutingWords = map[flowspec.Field]string{
+	flowspec.PairedCoreNode:      "a paired core node",
+	flowspec.OutboundDestination: "an outbound destination",
+	flowspec.InboundSource:       "an inbound source",
 }
 
 // StagingsCollide is the refusal of a swap that parks the old bin (a 1-Robot
@@ -981,21 +955,35 @@ func swapModeLabel(mode protocol.SwapMode) string {
 	return string(mode)
 }
 
-// validateSwapModeRouting refuses a claim whose ROUTING does not match the
-// choreography its swap mode will run. It consults flowspec.Steady for the
-// mode's Required routing fields — the same table the planner reads at plan
-// time — and reports them in flowspec.RoutingFields order. It is the per-mode
-// half of ValidateNodeClaim, and takes the caller's add so findings keep their
-// order.
-func validateSwapModeRouting(in NodeClaimInput, spec map[flowspec.Field]flowspec.Need, add func(field, msg string)) {
+// BlankRouting is every routing field the claim's swap type requires
+// (flowspec.Steady, the table the planner and the editor read) and the claim
+// leaves blank, each with the save's sentence, in flowspec.RoutingFields
+// order. Every door that writes a claim asks it: ValidateNodeClaim and a
+// recipe's save (missingRouting) here, and the store's claim write, style copy
+// and style restore through RefuseBlankRouting.
+// PIN: TestUpsertClaim_EnforcesFlowspec, TestABlankSource_NoDoorSpreadsIt
+func BlankRouting(in NodeClaimInput) []FieldError {
+	spec := flowspec.Steady(in.Role, in.SwapMode)
+	var out []FieldError
 	for _, f := range flowspec.RoutingFields() {
 		if spec[f] != flowspec.Required || ClaimInputHas(in, f) {
 			continue
 		}
-		what, ok := routingRequiredMessages[in.SwapMode][f]
+		what, ok := requiredRoutingWords[f]
 		if !ok {
 			what = flowspec.Label(f)
 		}
-		add(string(f), swapModeLabel(in.SwapMode)+" requires "+what)
+		out = append(out, FieldError{Field: string(f), Message: swapModeLabel(in.SwapMode) + " requires " + what,
+			Severity: SeverityError})
 	}
+	return out
+}
+
+// RefuseBlankRouting is the store's form of BlankRouting: the first blank as a
+// *LegError, or nil.
+func RefuseBlankRouting(in NodeClaimInput) error {
+	if blank := BlankRouting(in); len(blank) > 0 {
+		return &LegError{Field: blank[0].Field, Message: blank[0].Message}
+	}
+	return nil
 }

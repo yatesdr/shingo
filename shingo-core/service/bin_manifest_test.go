@@ -3,6 +3,7 @@
 package service
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"shingocore/store/reservations"
@@ -26,6 +27,12 @@ import (
 
 func testDB(t *testing.T) *store.DB {
 	return testdb.Open(t)
+}
+
+// ClearForReuse is the clear of a bin nobody taps at: the type given, no height
+// and nothing beside it.
+func (s *BinManifestService) ClearForReuse(binID int64, binTypeID *int64, by protocol.Declarer) (int64, error) {
+	return s.ClearForReuseResolved(binID, func(*sql.Tx) (*int64, error) { return binTypeID, nil }, by, nil, Beside{})
 }
 
 // createTestBin creates a bin at the given node with a manifest and returns it.
@@ -1460,7 +1467,7 @@ func TestLoadAtLine_NeverStamps(t *testing.T) {
 	svc := NewBinManifestService(db, EpochAnnounce{})
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-LOAD-NOSTAMP", "", 0)
 	declared := int64(3)
-	if _, _, err := svc.LoadAtLine(bin.ID, `{"items":[{"part_number":"P1"}]}`, sd.Payload.Code, &declared, nil); err != nil {
+	if _, _, err := svc.LoadAtLine(bin.ID, `{"items":[{"part_number":"P1"}]}`, sd.Payload.Code, &declared, Beside{}); err != nil {
 		t.Fatalf("LoadAtLine: %v", err)
 	}
 	var n int

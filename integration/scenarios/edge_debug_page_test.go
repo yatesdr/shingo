@@ -101,6 +101,7 @@ func newDebugRig(t *testing.T) *debugRig {
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: r.sd.LineNode.Name, Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeSequential, PayloadCode: r.sd.Payload.Code, UOPCapacity: 10,
+		InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 	})
 	mustNil(t, err, "claim the line node")
 	_, err = db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: r.sd.LineNode.Name, Code: "N1",

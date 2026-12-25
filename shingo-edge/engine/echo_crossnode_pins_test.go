@@ -173,11 +173,13 @@ const (
 // TestPinEcho_CrossNodeMoves is the per-creator table: after the echo every
 // creator's order is still A's, and every reader follows A.
 //
+// A trip out of a loader's window is Core's own order, not an echo
+// (TestProjection_AMoveOutOfALoaderWindowIsTheWindows).
+//
 // Scar: the conflict arm took the delivery-node guess over the stored value, so
 // the order became B's: B's tile listed it, the completion chain ran for B and
-// wiped B's pointer to its own order, A's pointer named a finished order, the
-// carrier bound at B, and for a U2 B's double-tap guard refused PUSH EMPTY while
-// A's went blind and filed a second U2.
+// wiped B's pointer to its own order, A's pointer named a finished order, and the
+// carrier bound at B.
 func TestPinEcho_CrossNodeMoves(t *testing.T) {
 	t.Parallel()
 
@@ -218,31 +220,6 @@ func TestPinEcho_CrossNodeMoves(t *testing.T) {
 			},
 			want: moveAfterEcho,
 		},
-		{
-			// The U2 from CLEAR — stage 1's empty-out to a stage-2 window.
-			name: "u2_clear", role: protocol.ClaimRoleConsume,
-			create: func(t *testing.T, n *echoNodes) *storeorders.Order {
-				srv := fakeCoreBinServer(t, true, "PART-EC")
-				bridgeCore(t, n.eng, srv.URL)
-				holdProcessNodes(t, n.eng, true, "PART-EC")
-				testutil.MustNoErr(t, n.eng.ClearBin(n.aID, "", false, nil), "ClearBin")
-				return echoOnlyMoveFrom(t, n)
-			},
-			want: moveAfterEcho,
-		},
-		{
-			// The L2 from LOAD's fallback, to an outbound that is a node here.
-			name: "l2_load_fallback", role: protocol.ClaimRoleProduce,
-			create: func(t *testing.T, n *echoNodes) *storeorders.Order {
-				c := newSCCore(t)
-				c.set(n.aCore, true, "")
-				bridgeCore(t, n.eng, c.srv.URL)
-				c.bind(t, n.eng)
-				testutil.MustNoErr(t, n.eng.LoadBin(n.aID, "PART-EC", nil, scManifest), "LoadBin")
-				return echoOnlyMoveFrom(t, n)
-			},
-			want: moveAfterEcho,
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,16 +229,6 @@ func TestPinEcho_CrossNodeMoves(t *testing.T) {
 			checkEcho(t, n, observeAfterEcho(t, n, o), tc.want)
 		})
 	}
-}
-
-// echoOnlyMoveFrom returns the one active move leaving A.
-func echoOnlyMoveFrom(t *testing.T, n *echoNodes) *storeorders.Order {
-	t.Helper()
-	moves := scMovesFrom(t, n.db, n.aCore)
-	if len(moves) != 1 {
-		t.Fatalf("fixture: moves leaving %s = %d, want 1", n.aCore, len(moves))
-	}
-	return &moves[0]
 }
 
 // TestPinEcho_SharedWindowL1ToASiblingWindow: an operator REQUEST EMPTY at
@@ -303,36 +270,6 @@ func TestPinEcho_SharedWindowL1ToASiblingWindow(t *testing.T) {
 		rowNode: echoA, boardA: true, boardB: false, ctxNode: echoA,
 		aActive: false, bOwnKept: true, boundAtA: false, boundAtB: false,
 	})
-}
-
-// TestPinEcho_Stage1DoubleTapSeesItsOwnU2AfterTheEcho: CLEAR at stage 1 files
-// the U2; after the echo a second CLEAR at stage 1 still sees it and skips, and
-// stage 2's PUSH EMPTY is not blocked by a U2 that is not its own. Before the fix
-// the echo re-credited the U2 to stage 2: the second CLEAR filed a second U2 for
-// the same carrier and stage 2 refused PUSH EMPTY — the B5 wedge. The guard
-// keys on the cart now (TestPinDoubleTapGuard_KeysOnTheCart), so each window
-// holds its own here.
-func TestPinEcho_Stage1DoubleTapSeesItsOwnU2AfterTheEcho(t *testing.T) {
-	t.Parallel()
-	n := newEchoNodes(t, "EDT1", protocol.ClaimRoleConsume, "BDT2")
-	srv := fakeCoreBinServer(t, true, "")
-	bridgeCore(t, n.eng, srv.URL)
-	holdActableBins(t, n.eng, protocol.NodeBinsRow{Node: n.aCore, Occupied: true, BinID: 77},
-		protocol.NodeBinsRow{Node: n.bCore, Occupied: true, BinID: 78})
-
-	testutil.MustNoErr(t, n.eng.ClearBin(n.aID, "", false, nil), "first CLEAR")
-	u2 := echoOnlyMoveFrom(t, n)
-	_, err := n.eng.ApplyOrderProjection(echoProjectionOf(u2))
-	testutil.MustNoErr(t, err, "echo")
-
-	testutil.MustNoErr(t, n.eng.ClearBin(n.aID, "", false, nil), "second CLEAR")
-	if got := len(scMovesFrom(t, n.db, n.aCore)); got != 1 {
-		t.Errorf("U2s leaving stage 1 after CLEAR, echo, CLEAR = %d, want 1 — the second CLEAR "+
-			"must see the first U2 at its own process node", got)
-	}
-	if err := n.eng.PushEmptyOut(n.bID); err != nil {
-		t.Errorf("PUSH EMPTY at stage 2 = %v, want accepted — stage 1's U2 is not stage 2's empty-out", err)
-	}
 }
 
 // TestPinEcho_CoreAuthoredRowTakesTheDeliveryNodeGuess: a projection of an order

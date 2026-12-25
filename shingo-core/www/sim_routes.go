@@ -25,11 +25,16 @@ func (h *Handlers) registerSimRoutes(r chi.Router) {
 
 	// Fault injection for scripted scenarios (the cancel-mid-carry return
 	// above all): read the fleet's deck/fault state, force a deck, fault a
-	// robot, make cancels refuse. All query-string driven so a curl one-liner
+	// robot, make cancels refuse, hand a robot to a person, stand it somewhere,
+	// restart it, empty a pickup. All query-string driven so a curl one-liner
 	// or a no-preflight browser POST can drive them.
 	r.Get("/sim/robots", h.apiSimRobots)
 	r.Post("/sim/robot/fault", h.apiSimRobotFault)
 	r.Post("/sim/robot/deck", h.apiSimRobotDeck)
+	r.Post("/sim/robot/hold", h.apiSimRobotHold)
+	r.Post("/sim/robot/place", h.apiSimRobotPlace)
+	r.Post("/sim/robot/restart", h.apiSimRobotRestart)
+	r.Post("/sim/no-cart", h.apiSimNoCart)
 	r.Post("/sim/cancel-fails", h.apiSimCancelFails)
 	r.Post("/sim/create-fails", h.apiSimCreateFails)
 
@@ -48,6 +53,10 @@ type simFleetControl interface {
 	SimRobots() ([]simulator.FleetRobot, error)
 	SetRobotFault(id string, on bool) error
 	SetRobotDeck(id string, loaded bool) error
+	HoldRobot(id, by string) error
+	PlaceRobot(id, at string, off float64) error
+	RestartRobot(id string, off, blank time.Duration) error
+	SetNoCart(at string, on bool) error
 	SetCancelFails(on bool) error
 	CancelFails() bool
 	SetCreateFails(on bool) error
@@ -60,10 +69,18 @@ type simRobotJSON struct {
 	At         string `json:"at"`
 	DeckLoaded bool   `json:"deck_loaded"`
 	Fault      bool   `json:"fault"`
+	// HeldBy is the person at the controls, "" for the fleet. Connected and
+	// Placed are false through a restart's two halves.
+	HeldBy    string  `json:"held_by"`
+	Connected bool    `json:"connected"`
+	Placed    bool    `json:"placed"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
 }
 
 func toSimRobotJSON(r simulator.FleetRobot) simRobotJSON {
-	return simRobotJSON{ID: r.ID, Busy: r.Busy, At: r.At, DeckLoaded: r.Loaded, Fault: r.Fault}
+	return simRobotJSON{ID: r.ID, Busy: r.Busy, At: r.At, DeckLoaded: r.Loaded, Fault: r.Fault,
+		HeldBy: r.HeldBy, Connected: r.Connected, Placed: r.Placed, X: r.X, Y: r.Y}
 }
 
 // simControl resolves the simulator behind the engine, writing the 503 itself
@@ -150,6 +167,100 @@ func (h *Handlers) apiSimRobotDeck(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[sim] api: robot %s deck forced loaded=%v", id, loaded)
 	writeSimJSON(w, map[string]any{"ok": true, "id": id, "deck_loaded": loaded})
+}
+
+// simNumberParam reads a numeric query parameter, fallback when it is absent,
+// writing the 400 itself when it is unreadable.
+func simNumberParam(w http.ResponseWriter, r *http.Request, name string, fallback float64) (float64, bool) {
+	q := r.URL.Query().Get(name)
+	if q == "" {
+		return fallback, true
+	}
+	v, err := strconv.ParseFloat(q, 64)
+	if err != nil {
+		http.Error(w, name+" must be a number", http.StatusBadRequest)
+		return 0, false
+	}
+	return v, true
+}
+
+// simAnswer writes an injection's outcome: 400 with the simulator's own words,
+// or ok with what was set.
+func simAnswer(w http.ResponseWriter, err error, set map[string]any) {
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	set["ok"] = true
+	writeSimJSON(w, set)
+}
+
+// apiSimRobotHold: POST /api/sim/robot/hold?id=AMR-03&by=person-1 takes the
+// robot's controls from the fleet; no by gives them back.
+func (h *Handlers) apiSimRobotHold(w http.ResponseWriter, r *http.Request) {
+	sc, ok := h.simControl(w)
+	if !ok {
+		return
+	}
+	id, by := r.URL.Query().Get("id"), r.URL.Query().Get("by")
+	simAnswer(w, sc.HoldRobot(id, by), map[string]any{"id": id, "held_by": by})
+}
+
+// apiSimRobotPlace: POST /api/sim/robot/place?id=AMR-03&at=SMN_031[&off=0.8]
+// stands the robot at a point, or off metres beside it.
+func (h *Handlers) apiSimRobotPlace(w http.ResponseWriter, r *http.Request) {
+	sc, ok := h.simControl(w)
+	if !ok {
+		return
+	}
+	id, at := r.URL.Query().Get("id"), r.URL.Query().Get("at")
+	off, ok := simNumberParam(w, r, "off", 0)
+	if !ok {
+		return
+	}
+	simAnswer(w, sc.PlaceRobot(id, at, off), map[string]any{"id": id, "at": at, "off": off})
+}
+
+// The restart a plant's robots gave: about a minute silent, then 20 to 36
+// seconds without a place.
+const (
+	simRestartOff   = 60.0
+	simRestartBlank = 25.0
+)
+
+// apiSimRobotRestart: POST /api/sim/robot/restart?id=AMR-03[&off=60][&blank=25]
+// restarts a robot; both are seconds on the sim clock.
+func (h *Handlers) apiSimRobotRestart(w http.ResponseWriter, r *http.Request) {
+	sc, ok := h.simControl(w)
+	if !ok {
+		return
+	}
+	id := r.URL.Query().Get("id")
+	off, ok := simNumberParam(w, r, "off", simRestartOff)
+	if !ok {
+		return
+	}
+	blank, ok := simNumberParam(w, r, "blank", simRestartBlank)
+	if !ok {
+		return
+	}
+	seconds := func(v float64) time.Duration { return time.Duration(v * float64(time.Second)) }
+	simAnswer(w, sc.RestartRobot(id, seconds(off), seconds(blank)), map[string]any{"id": id, "off": off, "blank": blank})
+}
+
+// apiSimNoCart: POST /api/sim/no-cart?at=SLN_004&on=1|0. While on, a robot sent
+// to lift there finds nothing and its order fails at the fleet.
+func (h *Handlers) apiSimNoCart(w http.ResponseWriter, r *http.Request) {
+	sc, ok := h.simControl(w)
+	if !ok {
+		return
+	}
+	on, ok := simBoolParam(w, r, "on")
+	if !ok {
+		return
+	}
+	at := r.URL.Query().Get("at")
+	simAnswer(w, sc.SetNoCart(at, on), map[string]any{"at": at, "no_cart": on})
 }
 
 // apiSimCancelFails: POST /api/sim/cancel-fails?on=1|0. While on, every fleet

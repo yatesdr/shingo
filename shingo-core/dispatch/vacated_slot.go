@@ -122,7 +122,7 @@ func (s *siblingLeg) planned() *plan.Sibling {
 
 // stageOneOrder is the order the pair's legs acquire in, and so the order the
 // pair's one hand takes them (acquireHands): lifters first; between two legs
-// that tie, the leg whose lift clears a gated node its sibling sets down on;
+// that tie, the leg whose lift clears a gated node its sibling takes;
 // ties in id order. It is not the leader election ("lowest acquiring id"). The
 // clearing leg goes first because the slot claim's partner arm (ClaimSlotTx)
 // credits only a bin the sibling claimed earlier in the same transaction. A
@@ -150,12 +150,14 @@ func stageOneOrder(legs []*orders.Order, isStorage func(string) bool) []*orders.
 	return out
 }
 
-// clearsGatedFor reports whether x's lift clears a gated node y sets down on:
-// y drops there (exclusive, or on a storage node), and x's last pickup or drop
-// there lifts the bin standing on it (plan.PartnerLiftsResident).
+// clearsGatedFor reports whether x's lift clears a gated node y takes: y drops
+// there (exclusive, or on a storage node) or holds its bin there (plan.HoldsBin),
+// and x's last pickup or drop there lifts the bin standing on it
+// (plan.PartnerLiftsResident).
 func clearsGatedFor(x, y []resolvedStep, isStorage func(string) bool) bool {
-	for _, s := range y {
-		if s.Action != protocol.ActionDropoff || s.Node == "" {
+	for i, s := range y {
+		holds := plan.HoldsBin(y, i)
+		if (s.Action != protocol.ActionDropoff && !holds) || s.Node == "" {
 			continue
 		}
 		k := -1
@@ -168,7 +170,7 @@ func clearsGatedFor(x, y []resolvedStep, isStorage func(string) bool) bool {
 		if k < 0 || x[k].Action != protocol.ActionPickup || !plan.PartnerLiftsResident(x, k, s.Node) {
 			continue
 		}
-		if s.ExclusiveSlot || isStorage(s.Node) {
+		if holds || s.ExclusiveSlot || isStorage(s.Node) {
 			return true
 		}
 	}

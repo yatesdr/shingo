@@ -17,11 +17,11 @@ type ChangeoverState string
 // these constants cover the Go-side comparison/update surface.
 const (
 	ChangeoverActive ChangeoverState = "active"
-	// ChangeoverCancelling is an open changeover a CANCEL has marked, its act
-	// queued with the mark: not terminal, and finished (cancelled) once none of
-	// its own orders works the cell (Engine.finishCancelIfClear), or put back
-	// to active by Core's refusal (Engine.cancelRefused). The column is TEXT
-	// with no CHECK, so it needs no migration.
+	// ChangeoverCancelling is an open changeover marked by a CANCEL, its act
+	// queued with the mark, or by Core's refusal of its START
+	// (Engine.takeStartBack): not terminal, and finished (cancelled) once none
+	// of its own orders works the line (Engine.finishCancelIfClear). Core's
+	// refusal of a CANCEL puts it back to active (Engine.cancelRefused).
 	ChangeoverCancelling ChangeoverState = "cancelling"
 	ChangeoverCompleted  ChangeoverState = "completed"
 	ChangeoverCancelled  ChangeoverState = "cancelled"

@@ -1166,7 +1166,7 @@ func TestDeclaration_EveryClearWaitsForTheStationBeforeItHoldsTheCart(t *testing
 		const station = "edge-clear-lock.line"
 		testdb.OnTheLog(t, db, station, n.Name, 3)
 		if err := testdb.DeclaresAfterTheStation(t, db, station, booked.ID, "the booked CLEAR", func() error {
-			_, err := eng.ClearForReuseStampAndBookDeparture(booked.ID, nodeID, nil, bins.StampNone, nil, nil)
+			_, err := eng.ClearForReuseStampAndBookDeparture(booked.ID, nodeID, nil, bins.StampNone, nil, service.Beside{})
 			return err
 		}); err != nil {
 			t.Fatalf("the booked CLEAR after the page: %v", err)

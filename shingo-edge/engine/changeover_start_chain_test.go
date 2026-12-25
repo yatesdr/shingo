@@ -34,7 +34,7 @@ func TestChangeoverStart_CancelsWhatWorksThePositionBehindTheFront(t *testing.T)
 			nodeID := fx.nodeIDs["L1"]
 			deck := "KSCO-PAIR-L1"
 
-			off, err := fx.eng.orderMgr.CreateMoveOrderForBin(&nodeID, deck, "KSCO-DEST", "OTHER", 77, orders.Origin{})
+			off, err := fx.eng.orderMgr.CreateMoveOrderForBinServing("", &nodeID, deck, "KSCO-DEST", "OTHER", 77, orders.Origin{})
 			testutil.MustNoErr(t, err, "a move off the position")
 			to, err := fx.eng.orderMgr.CreateMoveOrder(&nodeID, 1, "SRC-OLD", deck, false, orders.Origin{})
 			testutil.MustNoErr(t, err, "a move to the position")
@@ -106,13 +106,29 @@ func TestPressRequest_ARequestLetInAfterAStartIsRefused(t *testing.T) {
 func TestStartLockedLines_EveryChangingLineAndEverySpotLine(t *testing.T) {
 	t.Parallel()
 	for _, mode := range protocol.ConfigurableSwapModes() {
-		claims := []processes.NodeClaim{{CoreNodeName: "CHANGES", SwapMode: mode},
-			{CoreNodeName: "SPOTTED", SwapMode: mode, KeepStagedNode: "SPOT"}, {CoreNodeName: "SAME", SwapMode: mode}}
-		plan := &changeoverPlan{fromClaims: claims, diffs: []ChangeoverNodeDiff{
-			{CoreNodeName: "CHANGES", Situation: SituationSwap}, {CoreNodeName: "SPOTTED", Situation: SituationUnchanged},
-			{CoreNodeName: "SAME", Situation: SituationUnchanged}}}
-		if got, want := startLockedLines(plan), []string{"CHANGES", "SPOTTED"}; !slices.Equal(got, want) {
+		from := []processes.NodeClaim{{CoreNodeName: "CHANGES", PayloadCode: "OLD", SwapMode: mode},
+			{CoreNodeName: "SPOTTED", PayloadCode: "P", SwapMode: mode, KeepStagedNode: "SPOT"},
+			{CoreNodeName: "SAME", PayloadCode: "P", SwapMode: mode}}
+		to := slices.Clone(from)
+		to[0].PayloadCode = "NEW"
+		got := startLockedLines(from, to)
+		slices.Sort(got)
+		if want := []string{"CHANGES", "SPOTTED"}; !slices.Equal(slices.Compact(got), want) {
 			t.Errorf("%s: START holds %v, want %v", mode, got, want)
+		}
+	}
+	// Whatever stands on the line, every node the plan changes is held: the
+	// locks are taken before the line is read.
+	for _, r := range append(rulesTableRows(), rulesAxisRows()...) {
+		leave, enter := r.claims()
+		held := startLockedLines(leave, enter)
+		for _, binTypes := range [][][2]string{{{"PART-L", "TOTE"}, {"PART-E", "TOTE"}}, {{"PART-L", "TOTE"}, {"PART-E", "RACK"}}} {
+			plan := &changeoverPlan{diffs: PlanPressPositions(DiffStyleClaims(leave, enter), rulesCatalog(binTypes), nil)}
+			for _, n := range changingNodeSet(plan) {
+				if !slices.Contains(held, n) {
+					t.Errorf("%s: the plan changes %s, which START does not hold (%v)", r.key(), n, held)
+				}
+			}
 		}
 	}
 }

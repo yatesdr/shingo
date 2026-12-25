@@ -107,10 +107,12 @@ func TestUpdateChangeoverNodeTaskState_RefusesAMoveTheTableDoesNotHold(t *testin
 }
 
 // TestClaimWaitingNodeTask_OnceAndOnlyWhileItsChangeoverIsActive: the claim
-// of a waiting position moves it to swap_required once, for one caller: a
-// second claim writes nothing, nor does a claim of a task that is not waiting,
-// or of a waiting task whose changeover is no longer active (a CANCEL marked
-// it first).
+// of a waiting position moves it once, for one caller, to swap_required or,
+// where the plan moves nothing, to unchanged: a second claim writes nothing,
+// nor does a claim of a task that is not waiting, or of a waiting task whose
+// changeover is no longer active (a CANCEL marked it first). A claim to any
+// other state is refused. The claim takes the note with it, whatever it says:
+// it was why the position waited. A claim that writes nothing leaves it.
 func TestClaimWaitingNodeTask_OnceAndOnlyWhileItsChangeoverIsActive(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -126,19 +128,27 @@ func TestClaimWaitingNodeTask_OnceAndOnlyWhileItsChangeoverIsActive(t *testing.T
 		testutil.MustNoErr(t, err, "changeover id")
 		nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: node, Name: node})
 		testutil.MustNoErr(t, err, "create node")
-		res, err = db.Exec(`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id, situation, state)
-			VALUES (?, ?, 'swap', ?)`, coID, nodeID, state)
+		res, err = db.Exec(`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id, situation, state, skip_note)
+			VALUES (?, ?, 'swap', ?, 'why')`, coID, nodeID, state)
 		testutil.MustNoErr(t, err, "insert node task")
 		id, err := res.LastInsertId()
 		testutil.MustNoErr(t, err, "node task id")
 		return id
 	}
-	claim := func(id int64) bool {
+	claimed := map[int64]bool{} // by task: a claim moved it
+	claimTo := func(id int64, to domain.NodeTaskState) bool {
 		t.Helper()
-		ok, err := db.ClaimWaitingNodeTask(id)
+		ok, err := db.ClaimWaitingNodeTask(id, to)
 		testutil.MustNoErr(t, err, "claim")
+		claimed[id] = claimed[id] || ok
+		var note string
+		testutil.MustNoErr(t, db.QueryRow(`SELECT skip_note FROM changeover_node_tasks WHERE id=?`, id).Scan(&note), "read note")
+		if want := map[bool]string{true: "", false: "why"}[claimed[id]]; note != want {
+			t.Errorf("task %d, claimed %v: its note reads %q, want %q", id, claimed[id], note, want)
+		}
 		return ok
 	}
+	claim := func(id int64) bool { t.Helper(); return claimTo(id, domain.NodeTaskSwapRequired) }
 	stateOf := func(id int64) domain.NodeTaskState {
 		var s domain.NodeTaskState
 		testutil.MustNoErr(t, db.QueryRow(`SELECT state FROM changeover_node_tasks WHERE id=?`, id).Scan(&s), "read state")
@@ -160,6 +170,18 @@ func TestClaimWaitingNodeTask_OnceAndOnlyWhileItsChangeoverIsActive(t *testing.T
 		stateOf(cancelling) != domain.NodeTaskWaiting {
 		t.Errorf("a claim under a changeover being cancelled moved its task to %s, want it left waiting",
 			stateOf(cancelling))
+	}
+	left := task("CLM_04", "active", domain.NodeTaskWaiting)
+	if !claimTo(left, domain.NodeTaskUnchanged) || stateOf(left) != domain.NodeTaskUnchanged {
+		t.Errorf("a waiting task the plan moves nothing at reads %s after its claim, want unchanged", stateOf(left))
+	}
+	if claim(left) {
+		t.Error("a task claimed to unchanged was claimed again, want one claimer")
+	}
+	refused := task("CLM_05", "active", domain.NodeTaskWaiting)
+	if _, err := db.ClaimWaitingNodeTask(refused, domain.NodeTaskSwitched); !errors.Is(err, processes.ErrNodeTaskMove) ||
+		stateOf(refused) != domain.NodeTaskWaiting {
+		t.Errorf("a claim to switched = %v and left the task %s, want ErrNodeTaskMove and waiting", err, stateOf(refused))
 	}
 }
 
@@ -229,12 +251,156 @@ func TestChangeoverCancelling_MarkedFromActiveAndReopenedFromCancellingOnly(t *t
 	}
 }
 
+// changeoverRows makes a process with one style and returns a maker of its
+// changeovers, each with the state, triggered_by and episode given.
+func changeoverRows(t *testing.T, db *DB, name string) (int64, func(state, trigger, origin string) int64) {
+	t.Helper()
+	pid, err := db.CreateProcess(name, "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	sid, err := db.CreateStyle(name+"-S", "", pid)
+	testutil.MustNoErr(t, err, "create style")
+	return pid, func(state, trigger, origin string) int64 {
+		t.Helper()
+		res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state, triggered_by, origin_id, completed_at)
+			VALUES (?, ?, ?, ?, ?, CASE WHEN ? IN ('completed', 'cancelled') THEN CURRENT_TIMESTAMP END)`,
+			pid, sid, state, trigger, origin, state)
+		testutil.MustNoErr(t, err, "insert changeover")
+		id, err := res.LastInsertId()
+		testutil.MustNoErr(t, err, "changeover id")
+		return id
+	}
+}
+
+// TestLatestChangeover_TheOpenOneElseTheLastMade: the process's open changeover,
+// though a later row (a switch's record) has ended; else the last one made; nil
+// for a process with none, another's being its own.
+func TestLatestChangeover_TheOpenOneElseTheLastMade(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	pid, row := changeoverRows(t, db, "CO-LATEST")
+	_, others := changeoverRows(t, db, "CO-LATEST-OTHER")
+	others("active", "", "")
+	latest := func() int64 {
+		t.Helper()
+		co, err := db.LatestProcessChangeover(pid)
+		testutil.MustNoErr(t, err, "the latest changeover")
+		if co == nil {
+			return 0
+		}
+		return co.ID
+	}
+	if got := latest(); got != 0 {
+		t.Errorf("a process with no changeover reads %d, want none", got)
+	}
+	row("cancelled", "", "")
+	last := row("completed", "manual", "")
+	if got := latest(); got != last {
+		t.Errorf("with none open it reads %d, want the last made, %d", got, last)
+	}
+	for _, state := range []string{"active", "cancelling"} {
+		open := row(state, "", "")
+		row("completed", "admin-switch", "")
+		if got := latest(); got != open {
+			t.Errorf("with a changeover %s it reads %d, want that one, %d", state, got, open)
+		}
+		_, err := db.Exec(`UPDATE process_changeovers SET state='completed', completed_at=CURRENT_TIMESTAMP WHERE id=?`, open)
+		testutil.MustNoErr(t, err, "end it")
+	}
+}
+
+// TestLatestFlagged_AStartActsOnItUnlessCoreRefusedIt: a cutover's flag stands
+// until a START is made after it, whatever became of that changeover; one Core
+// refused acted on nothing, nor does a switch's record.
+func TestLatestFlagged_AStartActsOnItUnlessCoreRefusedIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name                   string
+		state, trigger, origin string // the changeover made since; no state: none
+		stands                 bool
+	}{
+		{"nothing since", "", "", "", true},
+		{"a switch's record", "completed", "admin-switch", "", true},
+		{"a START Core refused", "cancelled", domain.TriggeredStartRefused, "ep-1", true},
+		{"a START in progress", "active", "", "ep-1", false},
+		{"a START a person cancelled", "cancelled", "", "ep-1", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := coverageDB(t)
+			pid, row := changeoverRows(t, db, "CO-FLAGGED")
+			flagged := row("completed", "manual", "ep-0")
+			testutil.MustNoErr(t, db.SetChangeoverVerifyMismatch(flagged, "1005"), "flag it")
+			if c.state != "" {
+				row(c.state, c.trigger, c.origin)
+			}
+			co, err := db.LatestFlaggedChangeover(pid)
+			testutil.MustNoErr(t, err, "the flagged changeover")
+			if stands := co != nil && co.ID == flagged; stands != c.stands {
+				t.Errorf("the flag reads %+v, want it standing: %v", co, c.stands)
+			}
+		})
+	}
+}
+
+// TestMarkStartRefused_OnlyWhileEveryPositionWaits: a START is taken back only
+// from an active changeover all of whose changed positions still wait, an
+// unchanged one aside; the row then reads cancelling, by whom and why, after
+// what its notes already said. Refused, it writes nothing.
+func TestMarkStartRefused_OnlyWhileEveryPositionWaits(t *testing.T) {
+	t.Parallel()
+	const waits, swap, unchanged = domain.NodeTaskWaiting, "swap", string(domain.SituationUnchanged)
+	type task struct {
+		situation string
+		state     domain.NodeTaskState
+	}
+	for _, c := range []struct {
+		name  string
+		state string
+		notes string
+		tasks []task
+		want  string // the notes once marked, "" for not marked
+	}{
+		{"every position waits", "active", "", []task{{swap, waits}, {"add", waits}}, "why"},
+		{"beside one it leaves unchanged", "active", "second shift", []task{{swap, waits}, {unchanged, domain.NodeTaskUnchanged}}, "second shift; why"},
+		{"one ordered", "active", "", []task{{swap, waits}, {swap, domain.NodeTaskStagingRequested}}, ""},
+		{"one skipped", "active", "", []task{{swap, waits}, {swap, domain.NodeTaskSwitched}}, ""},
+		{"a CANCEL asked", "cancelling", "", []task{{swap, waits}}, ""},
+		{"cut over by force", "completed", "", []task{{swap, waits}}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := coverageDB(t)
+			pid, row := changeoverRows(t, db, "CO-REFUSED")
+			id := row(c.state, "", "ep-1")
+			_, err := db.Exec(`UPDATE process_changeovers SET notes=? WHERE id=?`, c.notes, id)
+			testutil.MustNoErr(t, err, "its notes")
+			for i, tk := range c.tasks {
+				node := "PLN_0" + string(rune('1'+i))
+				nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: node, Name: node})
+				testutil.MustNoErr(t, err, "create node")
+				_, err = db.Exec(`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id, situation, state)
+					VALUES (?, ?, ?, ?)`, id, nodeID, tk.situation, tk.state)
+				testutil.MustNoErr(t, err, "insert node task")
+			}
+			marked, err := db.MarkStartRefused(id, "why")
+			testutil.MustNoErr(t, err, "mark it")
+			co, err := db.GetProcessChangeoverByID(id)
+			testutil.MustNoErr(t, err, "read it")
+			wantState, wantBy, wantNotes := domain.ChangeoverState(c.state), "", c.notes
+			if c.want != "" {
+				wantState, wantBy, wantNotes = domain.ChangeoverCancelling, domain.TriggeredStartRefused, c.want
+			}
+			if marked != (c.want != "") || co.State != wantState || co.TriggeredBy != wantBy || co.Notes != wantNotes {
+				t.Errorf("marked %v: reads %s by %q, notes %q; want %s by %q, notes %q", marked, co.State, co.TriggeredBy, co.Notes,
+					wantState, wantBy, wantNotes)
+			}
+		})
+	}
+}
+
 // TestNodeTaskState_OneWriterAfterTheInsert: every statement in the Edge's
 // non-test code that writes a node task's state after its insert is in
-// store/processes/changeovers.go and guards on the state it moves from: the
-// guarded write (processes.UpdateChangeoverNodeTaskState), and the RELEASE
-// put-back, guarded on released (domain.NodeTaskState.CanPutBackTo). No
-// writer goes around the transition table.
+// store/processes/changeovers.go and guards on the state it moves from.
 func TestNodeTaskState_OneWriterAfterTheInsert(t *testing.T) {
 	t.Parallel()
 	root := moduleRoot(t)

@@ -9,6 +9,7 @@ import (
 	"shingo/protocol"
 	"shingocore/dispatch/plan"
 	"shingocore/domain"
+	"shingocore/store"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
@@ -40,17 +41,19 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 		return
 	}
 
-	// A set-down must name where the cart goes: nothing in Core fills a
-	// dropoff with no node. Refused here, naming the step, with no row
-	// written. The Edge's step builders name one; the door this answers is
-	// the Edge's /api/orders/complex posted by hand.
-	// PIN: TestComplexIntake_RefusesASetDownThatNamesNoNode
+	// A set-down must name where the bin goes, and a lift that names no bin
+	// where to find one: nothing in Core fills either in. Refused here, naming
+	// the step, with no row written, before a step that must wait keeps the
+	// rest as sent (stepsAsResolved).
+	// PIN: TestComplexIntake_RefusesASetDownThatNamesNoNode, TestComplexIntake_RefusesALiftThatNamesNoPlace
 	if i := slices.IndexFunc(p.Steps, func(s protocol.ComplexOrderStep) bool {
-		return s.Action == protocol.ActionDropoff && s.Node == ""
+		return s.Node == "" && (s.Action == protocol.ActionDropoff || (s.Action == protocol.ActionPickup && s.BinID == 0))
 	}); i >= 0 {
-		d.refuseComplexIntake(env, p, "invalid_steps", fmt.Sprintf(
-			"step %d of %d sets the bin down but names no node: every set-down must name where the bin goes",
-			i+1, len(p.Steps)))
+		why := "sets the bin down but names no node: every set-down must name where the bin goes"
+		if p.Steps[i].Action == protocol.ActionPickup {
+			why = "lifts a bin but names no place to find it: check the line's inbound source"
+		}
+		d.refuseComplexIntake(env, p, "invalid_steps", fmt.Sprintf("step %d of %d %s", i+1, len(p.Steps), why))
 		return
 	}
 
@@ -82,6 +85,12 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	}
 
 	need := complexNeed(stationID, p, resolvedSteps, string(stepsJSON))
+	if p.QualityHoldBy != "" {
+		if need.Hold, err = d.pickupHold(p); err != nil {
+			d.refuseComplexIntake(env, p, "internal_error", err.Error())
+			return
+		}
+	}
 
 	// Do the things this order names exist (checkOrderRefs)? Before the issue
 	// and the ack, so a refusal leaves nothing behind. Only the checks: the
@@ -112,6 +121,9 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 		}
 	}
 	d.emitter.EmitOrderReceived(order.ID, order.EdgeUUID, stationID, OrderTypeComplex, payloadCode, order.DeliveryNode)
+	if need.Hold != nil {
+		d.emitter.EmitBinHeld(need.Hold.Bin)
+	}
 
 	// Ack to edge before the acquire so the edge's order-table row exists when
 	// the dispatched-event fires (the acquire dispatches synchronously, and the
@@ -119,6 +131,26 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	d.sendAck(env, order.EdgeUUID, order.ID, order.SourceNode)
 
 	d.acquireBorn(order, nil)
+}
+
+// pickupHold is the quality hold p asks for (protocol.ComplexOrderRequest's
+// QualityHoldBy), on the bin a pickup names, where it stands now: that pickup
+// sends the robot there (plan.Planner's StepNode), so a bin a person has moved
+// since the press gets both. A request no pickup of which names a bin gets a
+// hold on none, which the issue refuses.
+// PIN: TestQualityHold_ACurtainedLinesHoldRidesItsOrder
+func (d *Dispatcher) pickupHold(p *protocol.ComplexOrderRequest) (*store.HoldMark, error) {
+	i := slices.IndexFunc(p.Steps, func(s protocol.ComplexOrderStep) bool {
+		return s.Action == protocol.ActionPickup && s.BinID != 0
+	})
+	if i < 0 {
+		return &store.HoldMark{By: p.QualityHoldBy}, nil
+	}
+	bin, err := d.db.GetBin(p.Steps[i].BinID)
+	if err != nil {
+		return nil, fmt.Errorf("the bin to hold (%d): %w", p.Steps[i].BinID, err)
+	}
+	return &store.HoldMark{Bin: bin.ID, At: bin.NodeName, By: p.QualityHoldBy}, nil
 }
 
 // complexNeed is the row complex intake writes, stated as a need: the request's

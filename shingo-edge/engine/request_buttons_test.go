@@ -1041,9 +1041,9 @@ func TestCancelRequest_LeavesTheBackItsBin(t *testing.T) {
 		t.Run(string(role), func(t *testing.T) {
 			t.Parallel()
 			w := newButtonWorld(t, role, protocol.SwapModeTwoRobotPressIndex)
-			_, _, claim, err := w.eng.loadActiveNode(w.node)
+			node, _, claim, err := w.eng.loadActiveNode(w.node)
 			testutil.MustNoErr(t, err, "the line's claim")
-			backs, err := w.eng.carrierToPosition(w.node, claim, censusDeck, 1, orders.Origin{})
+			backs, err := w.eng.carrierToPosition(node, claim, censusDeck, 1, orders.Origin{})
 			testutil.MustNoErr(t, err, "Robot 3's bin")
 			w.request()
 			n, err := w.eng.CancelRequest(w.node)

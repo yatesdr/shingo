@@ -30,9 +30,9 @@ var rawClaimWriters = []struct {
 }{
 	// ── Core: the terminal/park chokepoint and its two callers ──────────
 	{
-		file: "../orders.go", fn: "func (db *DB) TerminalizeOrderWithReason(",
+		file: "../orders.go", fn: "func (db *DB) TerminalizeOrderTx(",
 		mustContain:  "",
-		why:          "TerminalizeOrderWithReason itself does not hand-write a claim clear — releaseOrderHoldingsTx does, and the pin sits on that function's row below. This row exists to fail loudly if a claimed_by=NULL statement ever appears here instead (a second spelling beside the chokepoint).",
+		why:          "TerminalizeOrderTx itself does not hand-write a claim clear — releaseOrderHoldingsTx does, and the pin sits on that function's row below. This row exists to fail loudly if a claimed_by=NULL statement ever appears here instead (a second spelling beside the chokepoint).",
 		noClaimClear: true,
 	},
 	{

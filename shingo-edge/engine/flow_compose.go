@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -102,8 +103,8 @@ type FlowPreview struct {
 	// and not planned. The bar reads it rather than inferring it from a missing
 	// count, which would also be true of a preview that failed to plan.
 	Running bool `json:"running,omitempty"`
-	// AlreadyDone names the nodes the styles change that already hold the
-	// incoming part (applyAlreadyDone): a changeover planned again after a
+	// AlreadyDone names the nodes the styles change where what the incoming one
+	// wants already stands (ChangeoverNodeDiff.AlreadyDone): a changeover planned again after a
 	// cancel. They move nothing, so a flow whose every change is already done
 	// fires no orders and is still a changeover to start — the style flips at
 	// cutover — not a flow that "changes nothing".
@@ -210,9 +211,8 @@ func (e *Engine) runningMoveOccupancy(req FlowSaveRequest) runningOccupancy {
 }
 
 // FlowSaveResult is what a save returns: the NEW fingerprint (post-save),
-// which start then carries, and the row counts. Written counts upserts; a
-// locked cell whose claim already exists is not rewritten — the HMI did not
-// author it, and stamping it hmi would say it did.
+// which start then carries, and the row counts: Written the claims saved,
+// Deleted the stored ones the request left out.
 type FlowSaveResult struct {
 	Fingerprint string `json:"fingerprint"`
 	Written     int    `json:"written"`
@@ -553,9 +553,9 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 		return nil, err
 	}
 	tooling := e.toolingWithCarryOuts(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
-	orderPlan, skipped := BuildChangeoverPlanReporting(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places)
+	orderPlan, skipped := BuildChangeoverPlanReporting(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), plan.pulls, tooling, plan.places)
 
-	findings = append(findings, planFindings(orderPlan)...)
+	findings = append(findings, planFindings(orderPlan, findings)...)
 
 	count := orderPlan.OrderCount()
 	preview := &FlowPreview{
@@ -592,8 +592,9 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 // side it names (cannotPlanError), any other refusal an error on the position
 // (START refuses on either, rule 13; SaveFlow plans nothing, so each is marked
 // FindingStartCheck); a position it plans by rule 8's direct trip is a
-// warning, which refuses nothing.
-func planFindings(plan changeover.Plan) []domain.NodeFinding {
+// warning, which refuses nothing. A blank that said already names as an error
+// is not said again: the save's sentence is the one that stops the save too.
+func planFindings(plan changeover.Plan, said []domain.NodeFinding) []domain.NodeFinding {
 	var out []domain.NodeFinding
 	for _, a := range plan.Actions {
 		switch {
@@ -603,6 +604,11 @@ func planFindings(plan changeover.Plan) []domain.NodeFinding {
 			var c *cannotPlanError
 			if errors.As(a.Err, &c) {
 				f.Side, f.Field = c.Side, c.Field
+				if slices.ContainsFunc(said, func(s domain.NodeFinding) bool {
+					return s.Severity == domain.SeverityError && s.CoreNodeName == f.CoreNodeName && s.Side == f.Side && s.Field == f.Field
+				}) {
+					continue
+				}
 			}
 			out = append(out, f)
 		case a.Warning != "":
@@ -797,7 +803,7 @@ func gateRefusal(process *processes.Process, req FlowSaveRequest, _ []processes.
 // ValidateNodeClaim (*FlowValidationError). Saving the running style writes the
 // rows and starts nothing. Every cell goes through UpsertClaim with the
 // request's Source and CalledBy, every stored claim the request left out
-// through DeleteClaim; a locked cell's claim is left as it is.
+// through DeleteClaim.
 func (e *Engine) SaveFlow(processID int64, req FlowSaveRequest) (*FlowSaveResult, error) {
 	if req.Source != domain.ClaimSourceHMI && req.Source != domain.ClaimSourceAdmin {
 		return nil, fmt.Errorf("%w: got %q", ErrFlowSourceUnset, req.Source)

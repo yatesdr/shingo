@@ -101,7 +101,7 @@ func flipRig(t *testing.T) (eng *Engine, pid, from, to int64, nodes map[string]i
 				part = "PART-P"
 			}
 			c, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{StyleID: from, CoreNodeName: s.name, Role: s.fromRole,
-				SwapMode: s.fromMode, PayloadCode: part, UOPCapacity: 40, InboundSource: "SRC"})
+				SwapMode: s.fromMode, PayloadCode: part, UOPCapacity: 40, InboundSource: "SRC", OutboundDestination: "DST-GROUP"})
 			testutil.MustNoErr(t, err, "from claim "+s.name)
 			claim = &c
 		}

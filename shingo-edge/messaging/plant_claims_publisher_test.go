@@ -42,12 +42,13 @@ func seedClaimsProcess(t *testing.T, db *store.DB, name string, styles, claims i
 		ids = append(ids, sid)
 		for j := 0; j < claims; j++ {
 			if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
-				StyleID:      sid,
-				CoreNodeName: fmt.Sprintf("N-%d", j),
-				Role:         protocol.ClaimRoleProduce,
-				SwapMode:     protocol.SwapModeSequential,
-				PayloadCode:  fmt.Sprintf("%s-P-%03d-%d", name, i, j),
-				UOPCapacity:  100,
+				StyleID:       sid,
+				CoreNodeName:  fmt.Sprintf("N-%d", j),
+				Role:          protocol.ClaimRoleProduce,
+				SwapMode:      protocol.SwapModeSequential,
+				PayloadCode:   fmt.Sprintf("%s-P-%03d-%d", name, i, j),
+				UOPCapacity:   100,
+				InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 			}); err != nil {
 				t.Fatalf("upsert claim: %v", err)
 			}
@@ -103,6 +104,7 @@ func TestPlantClaimsPublisher_BuildProcessQueryCountIsConstant(t *testing.T) {
 				StyleID: sid, CoreNodeName: fmt.Sprintf("N-%d", j),
 				Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSequential,
 				PayloadCode: fmt.Sprintf("SMALL-P-%03d-%d", i, j), UOPCapacity: 100,
+				InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 			}); err != nil {
 				t.Fatalf("upsert claim: %v", err)
 			}
@@ -169,7 +171,8 @@ func TestPlantClaimsPublisher_BuildProcessReportShape(t *testing.T) {
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: ids[1], CoreNodeName: "N-1", Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeSequential, PayloadCode: "SHAPE-P-001-1", UOPCapacity: 100,
-		Sequence: &nine,
+		Sequence:      &nine,
+		InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 	}); err != nil {
 		t.Fatalf("resequence N-1: %v", err)
 	}
@@ -295,6 +298,7 @@ func TestPlantClaimsPublisher_ChangedPublishesOnlyThatProcess(t *testing.T) {
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: idsA[0], CoreNodeName: "N-NEW", Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeSequential, PayloadCode: "NEW-PAYLOAD", UOPCapacity: 5,
+		InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert claim: %v", err)
 	}
@@ -456,16 +460,17 @@ func assertPublishedLegs(t *testing.T, claim protocol.PlantClaim, src processes.
 	}
 }
 
-// A claim with NO legs configured must publish no leg keys at all. This is the
-// fleet's case and the old-Edge case in one: omitempty is what keeps the
-// message the same size it has always been for the claims — most of them, at
-// most plants — that name no source, no destination and no partner.
+// A claim with NO legs configured must publish no leg keys at all. The save
+// refuses one now, so this is a row stored before it asked: omitempty keeps a
+// blank leg off the wire, where Core would read it as a name.
 func TestPlantClaimsPublisher_ClaimWithNoLegsPublishesNoLegKeys(t *testing.T) {
 	t.Parallel()
 	db, _ := countingPublisherDB(t)
 	p := NewPlantClaimsPublisher(db, "plant-a.line-1", 0)
 
 	pid, _ := seedClaimsProcess(t, db, "NOLEGS", 1, 1)
+	_, err := db.Exec(`UPDATE style_node_claims SET inbound_source = '', outbound_destination = ''`)
+	testutil.MustNoErr(t, err, "a row stored with no legs")
 	proc, err := processes.Get(db.DB, pid)
 	testutil.MustNoErr(t, err, "get process")
 	data, err := p.buildProcess(*proc)
@@ -480,9 +485,7 @@ func TestPlantClaimsPublisher_ClaimWithNoLegsPublishesNoLegKeys(t *testing.T) {
 	testutil.MustNoErr(t, json.Unmarshal(encoded, &keys), "unmarshal the wire claim into a key map")
 	for _, leg := range []string{"inbound_source", "outbound_destination", "paired_core_node"} {
 		if _, present := keys[leg]; present {
-			t.Errorf("a claim with no legs configured still publishes %q. Every claim at every "+
-				"plant is sent on every spec edit and every hourly snapshot, from a Pi — the "+
-				"unconfigured case has to stay free.", leg)
+			t.Errorf("a claim with no legs configured still publishes %q: a blank leg stays off the wire", leg)
 		}
 	}
 }

@@ -1629,7 +1629,22 @@ func (db *DB) TerminalizeOrderWithReason(orderID int64, status protocol.Status, 
 		return orders.Told{}, "", false, err
 	}
 	defer tx.Rollback()
+	told, job, won, err := db.TerminalizeOrderTx(tx, orderID, status, detail, reason, tell)
+	if err != nil {
+		return orders.Told{}, "", false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return orders.Told{}, "", false, err
+	}
+	return told, job, won, nil
+}
 
+// TerminalizeOrderTx is TerminalizeOrderWithReason on the caller's transaction,
+// for an ending that commits with the act that made the order needless (a tap
+// at a loader's window ends the trip its cart no longer owes). An ending may
+// lock the cart's row, by the claim it releases; an order with no claim, one
+// that waits, locks none.
+func (db *DB) TerminalizeOrderTx(tx *sql.Tx, orderID int64, status protocol.Status, detail string, reason HistoryReason, tell protocol.OrderUpdate) (orders.Told, string, bool, error) {
 	// error_detail is suppressed only for the clean success 'confirmed' (which
 	// would otherwise surface receipt text as an "error").
 	errDetail := detail
@@ -1685,9 +1700,6 @@ func (db *DB) TerminalizeOrderWithReason(orderID int64, status protocol.Status, 
 		return orders.Told{}, "", false, err
 	}
 	if err := releaseOrderHoldingsTx(tx, orderID); err != nil {
-		return orders.Told{}, "", false, err
-	}
-	if err := tx.Commit(); err != nil {
 		return orders.Told{}, "", false, err
 	}
 	if !won {
@@ -1823,8 +1835,8 @@ func demoteHoldsTx(tx *sql.Tx, orderID int64, releaseLanes bool) error {
 	return nil
 }
 
-// CountInFlightOrdersByDeliveryNodeExcluding counts the orders holding a claimed
-// bin that will set one down on a node, at their last drop or on the way there
+// CountInFlightOrdersByDeliveryNodeExcluding counts the orders with a claimed bin
+// that take a node: they set one down there, or their robot holds one there
 // (orders.CountInFlightByDeliveryNodeExcluding), excluding a specific order ID
 // (the caller's own row, so an order re-checking after it has claimed does not
 // count itself).

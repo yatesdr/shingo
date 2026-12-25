@@ -240,9 +240,9 @@ func (e *Engine) carrierLeftIfBound(nodeID int64, nodeName string, binID, endedS
 // setSeatCountLocked writes a count Core made for binID, the carrier Core
 // named, with its new generation stamp (uop.SetClaimCountAndEpoch), under
 // countMu, while that carrier is bound or the seat holds no cart as the act
-// read it (read): a CLEAR's zero, a home clear's zero, the market pull-back's
-// auto-clear and an unfenced Record Count. Every caller is past the network
-// call that made the count and holds no lock. by names the door (or the
+// read it (read): a CLEAR's zero, a home clear's zero and an unfenced Record
+// Count. Every caller is past the network call that made the count and holds
+// no lock. by names the door (or the
 // person) for the count row. landed is false when the seat holds another cart;
 // a nil sink writes nothing and refuses nothing (true).
 // PIN: TestSeatWriters_TakeTheCountLock, TestClearBin_TheZeroLandsOnlyOnTheClearedCarrier
@@ -260,11 +260,10 @@ func (e *Engine) setSeatCountLocked(read processes.Carrier, claimID *int64, coun
 // actors (holdDropBy*): a cart word's rows name the word (stationlog.Word*),
 // and Core's counts the adjustment's actor.
 const (
-	byClear       = "edge:clear"
-	byHomeClear   = "edge:home-clear"
-	byMarketClear = "edge:market-clear"
-	byOrderB      = "edge:order-b"
-	byRelease     = "edge:release"
+	byClear     = "edge:clear"
+	byHomeClear = "edge:home-clear"
+	byOrderB    = "edge:order-b"
+	byRelease   = "edge:release"
 )
 
 // carrierGone reads what carrierLeft writes: no bin bound to the seat, and the
@@ -283,10 +282,10 @@ func carrierGone(rt *processes.RuntimeState) bool {
 // a slot that the carrier does NOT leave: the count and the new generation
 // stamp land (uop.SetClaimCountAndEpoch), and the carrier is known-empty, said
 // by the operator whose clear it was — the shape operator_bin_ops.go's CLEAR
-// records. Used by the market-pullback auto-clear and a dedicated loader's
-// home clear (ClearLoaderHome). Not a departure: the pointer stays, and the
-// identity is an answer, not an absence. The count is written under countMu
-// (setSeatCountLocked); neither caller holds it, and by names its door. read
+// records. A dedicated loader's home clear (ClearLoaderHome) calls it. Not a
+// departure: the pointer stays, and the identity is an answer, not an absence.
+// The count is written under countMu (setSeatCountLocked), which the caller
+// does not hold, and by names its door. read
 // is the seat as the act read it; a seat holding another cart than binID takes
 // neither the zero nor the identity, and says so.
 func (e *Engine) carrierClearedInPlace(read processes.Carrier, nodeName string, claimID *int64, binID, deltaEpoch int64, by string) error {

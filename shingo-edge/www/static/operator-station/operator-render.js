@@ -4,10 +4,10 @@ import { toast } from '/static/shared/notice.js';
 import { countBracketed, typedNote } from '/static/shared/count-words.js';
 import { getView, claimedNodes, getLink } from './operator-state.js';
 import { tileView } from './operator-tile.js';
-import { loaderOf, takesBare, stageTwoOn, carriersOf, isDedicated, isUnloaderWindow, boardLayout, isBoard, staleSign } from './operator-board-model.js';
+import { loaderOf, isDedicated, isUnloaderWindow, windowAct, boardLayout, isBoard, staleSign } from './operator-board-model.js';
 import { clearChoices, choiceLabel, heightWords, isLit, clearHighlight } from './operator-board-model.js';
 import { ratioFor } from './operator-board-model.js';
-import { binsActable, binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
+import { binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
 import { renderBoard, resetBoard } from './operator-board.js';
 import { mountFlowPanel, openFlowPanel, syncFlowPanel } from './operator-flow.js';
 import { ensureComposer } from './composer-boot.js';
@@ -333,19 +333,18 @@ function postFromBar(a, url, body) {
         renderGrid();
     });
 }
-const boardActs = {
+export const boardActs = {
     act: function (a) {
         switch (a.kind) {
         case 'load': openLoadBinRef(a.node, a.codes, 0); break;
         case 'unload': confirmUnloadSwap(a.node, a.carriers, a.discarding, a.leavesBare, a.lit, a.cart); break;
         case 'unload-held': confirmUnloadHeld(a.node, a.heldFor, a.count, a.stageTwo, a.pack, a.part); break;
-        case 'push-empty': confirmPushEmpty(a.node, a.carriers, a.bare, a.lit, a.stageTwo, a.cart); break;
+        case 'push-empty': confirmPushEmpty(a.node, a.bin, a.carriers, a.bare, a.lit, a.stageTwo, a.cart); break;
         case 'push': confirmPush(a.node, a.bin, a.payload, a.cart); break;
         case 'clear-home': confirmClearLoaderHome(a.node, a.home, a.spot, a.partial); break;
         case 'modal': openModalRef(a.node); break;
         case 'request-empty': postFromBar(a, '/api/process-nodes/' + a.node + '/request-empty', {}); break;
         case 'request-full': postFromBar(a, '/api/process-nodes/' + a.node + '/request-full', { payload_code: a.payload }); break;
-        case 'pull-from-market': showPullFromMarketPicker(a.node); break;
         }
     },
     busy: function (a) { return barPosting.has(barKey(a)); },
@@ -664,39 +663,9 @@ function confirmStageTwoOn(nodeID, carriers, lit, on) {
         on.empty ? sendOnHeights(carriers) : [], lit, extras);
 }
 
-// openWaitingDoor is the open panel's button that the Edge refuses while the
-// bins copy is not actable (binsActable): with its overlay and its label. One
-// panel is open at a time (showOverlay).
-let openWaitingDoor = null;
-
-// waitingDoor draws btn as label, or, while the doors refuse until Core
-// answers, as "label — CORE HAS NOT ANSWERED" and not pressable, and keeps it for
-// syncWaitingDoors. Returns btn.
-function waitingDoor(overlay, btn, label) {
-    openWaitingDoor = { overlay: overlay, btn: btn, label: label };
-    drawWaitingDoor(openWaitingDoor);
-    return btn;
-}
-
-function drawWaitingDoor(door) {
-    const waits = !binsActable(getView());
-    door.btn.disabled = waits;
-    door.btn.textContent = waits ? door.label + ' — ' + CORE_NOT_ANSWERED.toUpperCase() : door.label;
-}
-
-// syncWaitingDoors redraws the open panel's waiting door from the view now
-// held, so it lights once Core answers with the panel still open (operator.js
-// renderAll, on every view). A closed panel's door is let go.
-// PIN: TestJSUnits/operator-refresh.test.js
-export function syncWaitingDoors() {
-    if (!openWaitingDoor) return;
-    if (!openWaitingDoor.overlay.parentNode) { openWaitingDoor = null; return; }
-    drawWaitingDoor(openWaitingDoor);
-}
-
 // confirmPushEmpty shows a confirmation panel for an empty carrier sitting in an
-// unloader window. Tapping PUSH EMPTY fires the push-empty endpoint so the carrier is
-// sent to the supermarket and the node can request a fresh full bin.
+// unloader window. PUSH EMPTY has Core send the carrier binID, the one the tile
+// showed, to the supermarket, and the node can request a fresh full bin.
 //
 // bare is the carrier's bin_state.bare: a stage-2 cart with no bin on it gets
 // the one-tap Send on panel instead (confirmSendOn), or, at a takes_bare
@@ -704,7 +673,7 @@ export function syncWaitingDoors() {
 // stageTwoOn decided, null anywhere else). lit is the choice the board's card
 // says to send it back as: its PUSH AS is lit. cartType is the cart's type: PUSH
 // AS offers the types of its family, and lit (clearChoices).
-function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
+function confirmPushEmpty(nodeID, binID, carriers, bare, lit, stageTwo, cartType) {
     if (bare) {
         if (stageTwo) confirmStageTwoOn(nodeID, carriers, lit, stageTwo);
         else confirmSendOn(nodeID, carriers, lit);
@@ -716,19 +685,18 @@ function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
         textContent: 'Send the empty carrier to the supermarket so a full bin can be requested.' }));
 
-    // PUSH EMPTY declares nothing: the cart keeps its tote number. It waits on
-    // Core with the bins copy (waitingDoor); PUSH AS asks Core, and does not.
-    const push = el('button', { className: 'os-co-picker-btn os-co-picker-btn--waits', dataset: SENDS });
+    // PUSH EMPTY declares nothing: the cart keeps its tote number.
+    const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH EMPTY', dataset: SENDS });
     push.addEventListener('click', function() {
         overlay.remove();
-        postAction('/api/process-nodes/' + nodeID + '/push-empty', undefined, loadViewRef);
+        postAction('/api/process-nodes/' + nodeID + '/push-bin', { bin_id: binID }, loadViewRef);
     });
-    panel.appendChild(waitingDoor(overlay, push, 'PUSH EMPTY'));
+    panel.appendChild(push);
 
     // RE-CLEAR: say what this carrier is, on the way out. It posts the CLEAR,
-    // not push-empty: on an empty carrier a clear discards nothing, writes the
-    // declared bin type (and a wanted height), and fires push-empty's move, so
-    // a carrier Core typed wrong leaves typed right. The operator asserts, as
+    // not the push: on an empty carrier a clear discards nothing, writes the
+    // declared bin type (and a wanted height), and sends the carrier on, so a
+    // carrier Core typed wrong leaves typed right. The operator asserts, as
     // RecoverTransitAnomaly believes a person, from the cart's family's types.
     const choices = clearChoices(getView(), carriers, cartType, lit);
     if (choices.length > 0) {
@@ -754,17 +722,17 @@ function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
     showOverlay(overlay);
 }
 
-// confirmPush shows the bin hold's release: the same picker panel the
-// load used, one state later - the cart is loaded and holding, and the
-// button sends it on its way. The type rides the button the way EMPTY ON
-// carried it, because that is the operator's whole vocabulary: tap, panel,
-// button. Core clears the hold and the demand resolver takes it from there.
+// confirmPush is PUSH for a loaded bin: one its window holds until a person
+// sends it, or one nothing is taking away (pushOf). The type rides the button
+// the way EMPTY ON carried it, because that is the operator's whole vocabulary:
+// tap, panel, button. Core takes the hold off and makes the bin's trip out if
+// it has none.
 function confirmPush(nodeID, binID, payload, cartType) {
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
-    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Release bin' }));
+    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Send the bin' }));
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Send the loaded bin on its way - the line waiting for it gets the order.' }));
+        textContent: 'The loaded bin goes on its way.' }));
     const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH · ' + (cartType || payload || ''), dataset: SENDS });
     push.addEventListener('click', function() {
         overlay.remove();
@@ -875,91 +843,6 @@ function openPullFullFromHomePicker() {
     showOverlay(overlay);
 }
 
-// marketBinContents is the pull-back picker's word for what a market bin
-// holds, from its row in the bins table (stocked, partial), as the Production
-// page's bin modal says it.
-function marketBinContents(b) {
-    if (!b.stocked) return 'Empty';
-    if (b.partial) return 'Partial';
-    return b.uop_capacity > 0 ? 'Full' : 'Has parts';
-}
-
-// showPullFromMarketPicker fetches the bins sitting in the loader's outbound
-// supermarket and offers them, so the operator can pull one back to the loader
-// window (a cell launch recovering bins from the market before the normal
-// empty-request and load-full flow).
-function showPullFromMarketPicker(nodeID) {
-    const overlay = el('div', { className: 'os-co-picker-overlay' });
-    const panel = el('div', { className: 'os-co-picker' });
-    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Pull bin from market' }));
-    panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Select a bin in the outbound market to pull back to this loader window.' }));
-
-    const listDiv = el('div', { style: 'margin:8px 0 4px;display:flex;flex-direction:column;gap:10px;' });
-    listDiv.textContent = 'Loading…';
-    panel.appendChild(listDiv);
-
-    const cancel = el('button', { className: 'os-co-picker-btn cancel', textContent: 'CANCEL' });
-    cancel.addEventListener('click', () => overlay.remove());
-    panel.appendChild(cancel);
-
-    overlay.appendChild(panel);
-    overlay.addEventListener('click', evt => { if (evt.target === overlay) overlay.remove(); });
-    showOverlay(overlay);
-
-    // Bounded, so a severed connection trips the .catch below ("Could not load
-    // market bins.") rather than leaving the picker on "Loading…". A refusal
-    // says its own sentence (Core not having answered for the market among
-    // them, engine FetchMarketBins), so "No bins" is a market that was read.
-    // PIN: TestJSUnits/operator-safe-taps.test.js
-    fetchWithTimeout('/api/process-nodes/' + nodeID + '/market-bins', { credentials: 'same-origin' })
-        .then(function(r) { return r.json().then(function(body) { return { ok: r.ok, body: body }; }); })
-        .then(function(answer) {
-            listDiv.textContent = '';
-            if (!answer.ok) {
-                listDiv.textContent = (answer.body && answer.body.error) || 'Could not load market bins.';
-                return;
-            }
-            const bins = answer.body;
-            if (!bins || bins.length === 0) {
-                listDiv.textContent = 'No bins available in the market.';
-                return;
-            }
-            bins.forEach(function(b) {
-                // Strip group prefix — "AMR Supermarket.SMN_0010" → "SMN_0010"
-                var nodeShort = b.node_name.replace(/^.*\./, '');
-
-                var btn = el('button', { className: 'os-co-picker-btn', dataset: SENDS });
-                btn.style.cssText = 'text-align:left;padding:14px 18px;display:block;width:100%;';
-
-                var nodeEl = el('div', { textContent: nodeShort });
-                nodeEl.style.cssText = 'font-size:22px;font-weight:700;letter-spacing:0.03em;';
-
-                var payloadEl = el('div', { textContent: b.payload_code });
-                payloadEl.style.cssText = 'font-size:17px;font-weight:600;margin-top:5px;';
-
-                // The bins table says whether the bin holds parts and fewer
-                // than its part's capacity, not how many (marketBinContents).
-                var uopEl = el('div', { textContent: marketBinContents(b) });
-                uopEl.style.cssText = 'font-size:13px;margin-top:3px;opacity:0.7;';
-
-                btn.appendChild(nodeEl);
-                btn.appendChild(payloadEl);
-                btn.appendChild(uopEl);
-
-                btn.addEventListener('click', function() {
-                    overlay.remove();
-                    postAction('/api/process-nodes/' + nodeID + '/pull-from-market',
-                        { source_core_node: b.node_name }, loadViewRef);
-                });
-                listDiv.appendChild(btn);
-            });
-        })
-        .catch(function() {
-            listDiv.textContent = 'Could not load market bins.';
-        });
-}
-
 function gridDimensions() {
     var w = window.innerWidth;
     // Columns per screen size (7": 2, 10": 3, 15"+: 4) and rows that hold
@@ -1006,22 +889,11 @@ function createNodeButton(entry) {
     }
 
     if (isUnloaderWindow(entry)) {
-        // Unloader window tap logic:
-        //   full parked  → confirm-swap panel (with optional carrier picker)
-        //   empty parked → push-empty confirmation panel
-        //   no bin       → no-op
+        // The board's own tap (windowAct); a window with no bin does nothing.
+        // The panel lights what the window should go back as (clearHighlight).
         btn.addEventListener('click', () => {
-            const bs = entry.bin_state;
-            const fullPresent = bs && bs.occupied && bs.payload_code;
-            const emptyPresent = bs && bs.occupied && !bs.payload_code;
-            if (bs && bs.held_since) { confirmUnloadHeld(entry.node.id, bs.held_for, bs.held_uop, takesBare(entry), bs.uop_capacity, bs.payload_code); return; }
-            // The panel lights what the window should go back as (clearHighlight),
-            // and offers the types of the bin's own family (clearChoices).
-            const lit = loader.leaves_bare ? null : clearHighlight(entry, getView().serves);
-            if (fullPresent) confirmUnloadSwap(entry.node.id, carriersOf(entry),
-                entry.runtime && entry.runtime.remaining_uop_cached, !!loader.leaves_bare, lit, bs.bin_type_code);
-            else if (emptyPresent) confirmPushEmpty(entry.node.id, carriersOf(entry), !!bs.bare, lit,
-                bs.bare && takesBare(entry) ? stageTwoOn(entry) : null, bs.bin_type_code);
+            if (!entry.bin_state || !entry.bin_state.occupied) return;
+            boardActs.act(windowAct(entry, 'grid', loader.leaves_bare ? null : clearHighlight(entry, getView().serves)));
         });
     } else {
         btn.addEventListener('click', () => openModalRef(entry.node.id));

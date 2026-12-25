@@ -149,19 +149,19 @@ eq(p.texts.indexOf('This slot still counts 5. Confirming writes it to zero.') >=
     'stage 1: the discard count is still stated');
 
 // ── confirmPushEmpty: the empty-carrier panel ──
-p = open(function () { ctx.confirmPushEmpty(21, ['TOTE-S', 'TOTE-L']); });
+p = open(function () { ctx.confirmPushEmpty(21, 900, ['TOTE-S', 'TOTE-L']); });
 eq(p.texts[0], 'Empty bin in slot', 'empty: title');
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'PUSH AS TOTE-L', 'CANCEL'],
     'empty: PUSH EMPTY and PUSH AS <type> for the node payloads are both offered');
-eq(p.click('PUSH EMPTY'), [{ url: '/api/process-nodes/21/push-empty', body: undefined }],
-    'empty: PUSH EMPTY posts push-empty');
-p = open(function () { ctx.confirmPushEmpty(21, ['TOTE-S', 'TOTE-L']); });
+eq(p.click('PUSH EMPTY'), [{ url: '/api/process-nodes/21/push-bin', body: { bin_id: 900 } }],
+    'empty: PUSH EMPTY posts push-bin with the bin the tile showed');
+p = open(function () { ctx.confirmPushEmpty(21, 900, ['TOTE-S', 'TOTE-L']); });
 eq(p.click('PUSH AS TOTE-S'), [{ url: '/api/process-nodes/21/clear-bin', body: { bin_type_code: 'TOTE-S' } }],
     'empty: PUSH AS posts clear-bin with the type');
 
 // A window whose parts match nothing in the catalog carries the whole catalog
 // (carriersFor), and the panel offers every type in it.
-p = open(function () { ctx.confirmPushEmpty(22, ['TOTE-S', 'TOTE-L', 'RACK-C']); });
+p = open(function () { ctx.confirmPushEmpty(22, 900, ['TOTE-S', 'TOTE-L', 'RACK-C']); });
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'PUSH AS TOTE-L', 'PUSH AS RACK-C', 'CANCEL'],
     'empty: the window\'s carriers, each a PUSH AS');
 
@@ -169,7 +169,7 @@ eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'PUSH AS TOTE-L', 'PUSH AS RACK-C
 // One tap, Send on, with a blank code: Core stamps the cart back to the type
 // it is the marker of. No PUSH EMPTY (it would send the cart on still bare) and
 // no PUSH AS picker — there is no type to pick, and none is shown.
-p = open(function () { ctx.confirmPushEmpty(25, ['TOTE-S', 'TOTE-L'], true); });
+p = open(function () { ctx.confirmPushEmpty(25, 900, ['TOTE-S', 'TOTE-L'], true); });
 eq(p.texts[0], 'Cart, no bin', 'stage 2: title');
 eq(p.buttons, ['Send on', 'CANCEL'], 'stage 2: bare -> one tap, no PUSH EMPTY, no PUSH AS');
 eq(p.texts.indexOf('Put an empty bin on it, then send it on.') >= 0, true,
@@ -177,13 +177,13 @@ eq(p.texts.indexOf('Put an empty bin on it, then send it on.') >= 0, true,
 noTypeOnPanel(p, 'stage 2');
 eq(p.click('Send on'), [{ url: '/api/process-nodes/25/clear-bin', body: undefined }],
     'stage 2: Send on posts clear-bin with a blank code');
-p = open(function () { ctx.confirmPushEmpty(27, [], true); });
+p = open(function () { ctx.confirmPushEmpty(27, 900, [], true); });
 eq(p.buttons, ['Send on', 'CANCEL'], 'stage 2: no carriers, no picker either');
 noTypeOnPanel(p, 'stage 2 zero-payload');
-p = open(function () { ctx.confirmPushEmpty(26, [], false); });
+p = open(function () { ctx.confirmPushEmpty(26, 900, [], false); });
 eq(p.buttons[0], 'PUSH EMPTY', 'stage 2: a carrier that is not bare keeps PUSH EMPTY');
 
-p = open(function () { ctx.confirmPushEmpty(24, []); });
+p = open(function () { ctx.confirmPushEmpty(24, 900, []); });
 eq(p.buttons, ['PUSH EMPTY', 'CANCEL'], 'empty: no carriers (no catalog from Core) -> PUSH EMPTY only');
 
 
@@ -216,20 +216,20 @@ p = open(function () { ctx.confirmUnloadSwap(33, ['TOTE-S'], 0, true, null); });
 eq(p.buttons, ['BIN OFF', 'CANCEL'], 'heights: stage 1 offers no height');
 eq(p.click('BIN OFF'), [{ url: '/api/process-nodes/33/clear-bin', body: undefined }], 'heights: BIN OFF posts no layers');
 // The empty-cart panel: PUSH EMPTY unchanged, PUSH AS by height.
-p = open(function () { ctx.confirmPushEmpty(34, ['TOTE-S', 'RACK-C'], false, { bin_type: 'TOTE-S', layers: 3 }); });
+p = open(function () { ctx.confirmPushEmpty(34, 900, ['TOTE-S', 'RACK-C'], false, { bin_type: 'TOTE-S', layers: 3 }); });
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'PUSH AS TOTE-S · 3 high', 'PUSH AS RACK-C', 'CANCEL'],
     'heights: the re-declare offers each height');
-eq(p.click('PUSH EMPTY'), [{ url: '/api/process-nodes/34/push-empty', body: undefined }], 'heights: PUSH EMPTY unchanged');
-p = open(function () { ctx.confirmPushEmpty(34, ['TOTE-S', 'RACK-C'], false, null); });
+eq(p.click('PUSH EMPTY'), [{ url: '/api/process-nodes/34/push-bin', body: { bin_id: 900 } }], 'heights: PUSH EMPTY unchanged');
+p = open(function () { ctx.confirmPushEmpty(34, 900, ['TOTE-S', 'RACK-C'], false, null); });
 eq(p.click('PUSH AS TOTE-S · 3 high'), [{ url: '/api/process-nodes/34/clear-bin', body: { bin_type_code: 'TOTE-S', layers: 3 } }],
     'heights: PUSH AS a height posts its type and layers');
 // Stage 2's Send on: a tap per height, posting layers and still no type.
-p = open(function () { ctx.confirmPushEmpty(35, ['TOTE-S'], true, null); });
+p = open(function () { ctx.confirmPushEmpty(35, 900, ['TOTE-S'], true, null); });
 eq(p.buttons, ['Send on', 'Send on · 3 high', 'CANCEL'], 'heights: stage 2 Send on, one tap per height, naming no type');
 noTypeOnPanel(p, 'stage 2 with heights');
 eq(p.click('Send on · 3 high'), [{ url: '/api/process-nodes/35/clear-bin', body: { layers: 3 } }],
     'heights: Send on at a height posts its layers and no type (the cart\'s type is Core\'s)');
-p = open(function () { ctx.confirmPushEmpty(35, ['TOTE-S'], true, null); });
+p = open(function () { ctx.confirmPushEmpty(35, 900, ['TOTE-S'], true, null); });
 eq(p.click('Send on'), [{ url: '/api/process-nodes/35/clear-bin', body: undefined }],
     'heights: the plain Send on posts no layers');
 // A group with a "Tops & bottoms" row: that choice on CLEAR, PUSH AS and Send on,
@@ -243,10 +243,10 @@ eq(p.buttons, ['TOTE-S', 'TOTE-S · 3 high', 'TOTE-S · tops & bottoms', 'RACK-C
 eq(litOf(p), ['TOTE-S · tops & bottoms'], 'tops & bottoms row: an assignment of tops & bottoms is lit');
 eq(p.click('TOTE-S · tops & bottoms'), [{ url: '/api/process-nodes/37/clear-bin', body: { bin_type_code: 'TOTE-S', layers: 0 } }],
     'tops & bottoms row: it posts layers 0');
-p = open(function () { ctx.confirmPushEmpty(38, ['TOTE-S'], false, null); });
+p = open(function () { ctx.confirmPushEmpty(38, 900, ['TOTE-S'], false, null); });
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'PUSH AS TOTE-S · 3 high', 'PUSH AS TOTE-S · tops & bottoms', 'CANCEL'],
     'tops & bottoms row: PUSH AS offers it');
-p = open(function () { ctx.confirmPushEmpty(39, ['TOTE-S'], true, null); });
+p = open(function () { ctx.confirmPushEmpty(39, 900, ['TOTE-S'], true, null); });
 eq(p.buttons, ['Send on', 'Send on · 3 high', 'Send on · tops & bottoms', 'CANCEL'],
     'tops & bottoms row: stage 2 Send on offers it, naming no type');
 eq(p.click('Send on · tops & bottoms'), [{ url: '/api/process-nodes/39/clear-bin', body: { layers: 0 } }],

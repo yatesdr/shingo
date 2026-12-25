@@ -84,10 +84,9 @@ func TestSteady_PageHarnessFixture(t *testing.T) {
 					add(st.ID, prior, domain.Collapse(prior), r, false)
 				}
 			}
-			// A swap not complete: a 2-Robot Swap drafted with its
-			// destination cleared, which BuildSwapDispatch refuses, and a
-			// Sequential A/B, which it takes and the preview does not draw
-			// (notComplete).
+			// A swap not complete: a 2-Robot Swap and a Sequential A/B
+			// drafted with the destination cleared, which BuildSwapDispatch
+			// refuses.
 			if prior.SwapMode == protocol.SwapModeTwoRobot || prior.SwapMode == protocol.SwapModeSequential {
 				cell := domain.Collapse(prior)
 				cell.OutboundDestination = ""

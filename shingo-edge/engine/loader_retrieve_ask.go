@@ -54,8 +54,7 @@ func noneOrderedSentence(node, carrier string, res *protocol.LoaderRetrieveRespo
 // the window it delivers to, and on a shared loader that can be a sibling's;
 // the order is the node that asked, as an Edge-made one was, and a later
 // projection keeps a stored node (UpsertProjection). Made on Core and not yet
-// projected here: the board shows it when the projection lands, and the tap's
-// answer is the order Core named.
+// projected here: the board shows it when the projection lands.
 // PIN: TestTrackAskedOrder_AnEndedOrderIsNotTheNodesNext
 func (e *Engine) trackAskedOrder(nodeID int64, node *processes.Node, uuid string, retrieveEmpty bool) *storeorders.Order {
 	order, gerr := e.db.GetOrderByUUID(uuid)

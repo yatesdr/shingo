@@ -63,6 +63,7 @@ func TestScenario_RemovedStationComesBack(t *testing.T) {
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: seat, Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeSequential, PayloadCode: "RM-PART", UOPCapacity: 10,
+		InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 	})
 	mustNil(t, err, "claim")
 	eng := edgeengine.New(edgeengine.Config{AppConfig: &config.Config{StationUID: uid}, DB: db, LogFunc: t.Logf})

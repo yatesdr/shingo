@@ -104,10 +104,12 @@ type BinLoadRequest struct {
 	// refuses a LOAD of 0 (to mark a carrier empty, CLEAR it).
 	UOPCount *int64        `json:"uop_count,omitempty"`
 	Manifest []BinLoadItem `json:"manifest"`
-	// SendTo is where the bin goes once it is loaded: the window's outbound as
-	// the station's setup names it. Core makes that move with the LOAD and names
-	// it in the answer (SentOrder). Blank asks for no move, and the key is absent.
-	SendTo string `json:"send_to,omitempty"`
+	// CoreSends says the station leaves the bin's trip out of the window to
+	// Core, which writes it in the LOAD's own commit, by its own setup
+	// (LoaderWindow.TripOut), and answers with it (SentOrder) or with why there
+	// is none (NoTrip). A tap that does not say it, an older station's, files
+	// its own move: Core ends none and writes none.
+	CoreSends bool `json:"core_sends,omitempty"`
 }
 
 // The values of BinLoadRequest.Expect.
@@ -129,19 +131,22 @@ const (
 // BinLoadResponse is Core's response after loading a bin.
 type BinLoadResponse struct {
 	// Fields in key order (the file header's byte shape).
-	BinID       int64  `json:"bin_id"`
-	BinLabel    string `json:"bin_label"`
-	DeltaEpoch  int64  `json:"delta_epoch"`
-	Detail      string `json:"detail,omitempty"`
-	Error       string `json:"error,omitempty"`
+	BinID      int64  `json:"bin_id"`
+	BinLabel   string `json:"bin_label"`
+	DeltaEpoch int64  `json:"delta_epoch"`
+	Detail     string `json:"detail,omitempty"`
+	Error      string `json:"error,omitempty"`
+	// NoTrip is why the bin has no trip out, on an accept that names none in
+	// SentOrder. An accept of a tap that said CoreSends with neither is an
+	// older Core's.
+	NoTrip      NoTrip `json:"no_trip,omitempty"`
 	PayloadCode string `json:"payload_code"`
 	// Rows is set on a refusal: Core's current bins rows for the node the LOAD
 	// named (NodeBinsRow), for the Edge to write into its bins copy before it
 	// shows the sentence. Absent on an accept.
 	Rows []NodeBinsRow `json:"rows,omitempty"`
-	// SentOrder is the uuid of the move Core made for SendTo. Blank, and absent,
-	// where none was asked for or none could be made, and from a Core that
-	// predates the field: the station files the move then.
+	// SentOrder is the uuid of the bin's trip out of the window, which Core
+	// wrote with the LOAD. Blank, and absent, where there is none.
 	SentOrder    string `json:"sent_order,omitempty"`
 	Status       string `json:"status"`
 	UOPRemaining int    `json:"uop_remaining"`
@@ -219,8 +224,8 @@ type BinClearRequest struct {
 	// 0 declares tops & bottoms. nil declares nothing and the key is absent
 	// (TestBinClearRequest_Golden).
 	Layers *int `json:"layers,omitempty"`
-	// SendTo is where the empty goes once it is cleared, as BinLoadRequest.SendTo.
-	SendTo string `json:"send_to,omitempty"`
+	// CoreSends leaves the empty's trip out to Core, as BinLoadRequest.CoreSends.
+	CoreSends bool `json:"core_sends,omitempty"`
 }
 
 // BinClearResponse is Core's reply to a bin clear. DeltaEpoch is the
@@ -247,10 +252,11 @@ type BinClearResponse struct {
 	DeltaEpoch int64  `json:"delta_epoch"`
 	Detail     string `json:"detail,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// NoTrip is why the bin has no trip out, as BinLoadResponse.NoTrip.
+	NoTrip NoTrip `json:"no_trip,omitempty"`
 	// Rows is set on a refusal, as BinLoadResponse.Rows.
 	Rows []NodeBinsRow `json:"rows,omitempty"`
-	// SentOrder is the uuid of the move Core made for SendTo, as
-	// BinLoadResponse.SentOrder.
+	// SentOrder is the uuid of the bin's trip out, as BinLoadResponse.SentOrder.
 	SentOrder string `json:"sent_order,omitempty"`
 	Status    string `json:"status"`
 }
@@ -393,16 +399,22 @@ type PartCreateResponse struct {
 	Repeat    bool                 `json:"repeat,omitempty"`
 }
 
-// BinPushRequest is the bin hold's release (the bin.push ask): the bin
-// to release. The operator pushed the cart; its hold goes and the demand
-// resolver finds it sourceable on the next pass.
+// BinPushRequest is the bin.push ask: send the bin on its way. Its window's
+// hold comes off, and where NodeName names the window Core gives a bin that has
+// no trip out of it one. A trip it has is kept as it is. A request that names no
+// window, an older station's, takes the hold off and nothing more.
 type BinPushRequest struct {
-	BinID int64 `json:"bin_id"`
+	BinID    int64  `json:"bin_id"`
+	NodeName string `json:"node_name,omitempty"`
 }
 
-// BinPushResponse is the push's answer.
+// BinPushResponse is the push's answer: the bin's trip out, or why it has none,
+// as BinLoadResponse's.
 type BinPushResponse struct {
-	Status string `json:"status"`
+	// Fields in key order (the file header's byte shape).
+	NoTrip    NoTrip `json:"no_trip,omitempty"`
+	SentOrder string `json:"sent_order,omitempty"`
+	Status    string `json:"status"`
 }
 
 // ChangeoverAsk is the body of a changeover's two asks, its look and its act:

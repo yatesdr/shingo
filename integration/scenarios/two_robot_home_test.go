@@ -985,8 +985,8 @@ func TestScenario_ForcedCutover_SendsHomeARobotBringingTheOldPart(t *testing.T) 
 		{Action: protocol.ActionWait, Node: ksrOutStg, WaitKind: protocol.WaitKindStation},
 		{Action: protocol.ActionPickup, Node: ksrOutStg}, {Action: protocol.ActionDropoff, Node: ksrLine},
 	}
-	made, err := c.edge.Engine.OrderManager().CreateComplexOrderWithPayload(&c.nodeID, 1, ksrLine, ksrLine, steps, false,
-		ksrPartA, edgeorders.NoDemand())
+	made, err := c.edge.Engine.OrderManager().CreateComplexOrderPaired(&c.nodeID, 1, ksrLine, ksrLine, steps, false,
+		ksrPartA, "", edgeorders.NewOrderUUID(), edgeorders.NoDemand())
 	mustNil(t, err, "the order bringing A")
 	c.settle()
 	old := *c.edgeRow(made.ID)
@@ -1081,8 +1081,8 @@ func TestScenario_TwoRobotSwap_AReleaseBehindTheConfirmedStartIsRefused(t *testi
 	}
 	relErr := c.edge.Engine.ReleaseStagedOrders(c.nodeID, edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"})
 	t.Logf("after CONFIRM: the RELEASE at the Edge: %v", relErr)
-	if relErr == nil || !strings.Contains(relErr.Error(), "Core is deciding what the changeover does with the robots") {
-		t.Errorf("the RELEASE behind the confirmed START = %v, want refused at the station while Core decides", relErr)
+	if relErr == nil || !strings.Contains(relErr.Error(), "the changeover waits on Core to clear the robots already in process there") {
+		t.Errorf("the RELEASE behind the confirmed START = %v, want refused at the station while the old robots are there", relErr)
 	}
 	if got, intent := task(), c.edgeRow(supply.ID).ReleaseIntent; got != string(domain.NodeTaskWaiting) || intent != "" {
 		t.Errorf("the refused RELEASE wrote: task %s, supply's intent %q; want the task waiting and no intent", got, intent)

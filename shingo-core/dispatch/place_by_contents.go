@@ -36,33 +36,27 @@ func isUnfinished(payload string, count, capacity int) bool {
 }
 
 // carrierSetDown is the index of the dropoff that sets down for good the
-// carrier the pickup at index p lifts: the next dropoff, followed through any
-// later pickup at that same node (the same carrier lifted again). -1 when the
-// plan drops nothing after p.
-func carrierSetDown(steps []resolvedStep, p int) int {
-	at := p
-	for {
-		d := -1
-		for i := at + 1; i < len(steps); i++ {
-			if steps[i].Action == protocol.ActionDropoff {
-				d = i
-				break
-			}
+// carrier the pickup at index p lifts: the next dropoff, followed through each
+// lift of the plan's own bin there (protocol.TakesOwn). -1 when the plan drops
+// nothing after p. line is the order's, for a plan from before the word.
+// PIN: TestByContents_TheNextBinFromTheOldOnesMarketIsNotTheOldOne
+func carrierSetDown(steps []resolvedStep, p int, line string) int {
+	steps = plan.WithTakes(steps, line)
+	next := func(from int, is func(s resolvedStep) bool) int {
+		if i := slices.IndexFunc(steps[from:], is); i >= 0 {
+			return from + i
 		}
+		return -1
+	}
+	for {
+		d := next(p+1, func(s resolvedStep) bool { return s.Action == protocol.ActionDropoff })
 		if d < 0 {
 			return -1
 		}
-		again := -1
-		for i := d + 1; i < len(steps); i++ {
-			if steps[i].Action == protocol.ActionPickup && steps[i].Node == steps[d].Node {
-				again = i
-				break
-			}
-		}
-		if again < 0 {
+		p = next(d+1, func(s resolvedStep) bool { return s.Takes == protocol.TakesOwn && s.Node == steps[d].Node })
+		if p < 0 {
 			return d
 		}
-		at = again
 	}
 }
 
@@ -364,7 +358,7 @@ func (d *Dispatcher) placeByContentsAtRelease(order *orders.Order, steps []resol
 	if p < 0 {
 		return false
 	}
-	f := carrierSetDown(steps, p)
+	f := carrierSetDown(steps, p, line)
 	if f < 0 {
 		return false
 	}
@@ -472,7 +466,7 @@ func (d *Dispatcher) placeByContentsAtReserve(order *orders.Order, plan *Complex
 	if p < 0 || waitBefore(steps, p) {
 		return
 	}
-	f := carrierSetDown(steps, p)
+	f := carrierSetDown(steps, p, line)
 	if f < 0 {
 		return
 	}

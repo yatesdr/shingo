@@ -106,7 +106,6 @@ func TestComposerModelCharacterization(t *testing.T) {
 		{ParkOld: "STG_2", Source: "SRC_1"},
 		{Staging: "STG_1", Source: "SRC_1"},
 		{Source: "SRC_1"},
-		{},
 		{Source: "SRC_1", Spot: "KEEP_1"},
 	} {
 		p.Field, p.Message = domain.SingleRobotStagingRefusal(domain.NodeClaimInput{

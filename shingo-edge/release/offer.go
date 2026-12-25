@@ -25,9 +25,12 @@ type OfferFacts struct {
 	// Changeover: an active changeover's task names a leg of the release,
 	// under either pointer, in any situation but unchanged.
 	Changeover bool
-	// Payloads are the payloads the claim allows: the parts PULL PARTS can
-	// name.
-	Payloads []string
+	// Parts are the parts PULL PARTS can name: the part on the cart, or what
+	// the claim allows where the cart's part is not known.
+	Parts []string
+	// Capacity is a full cart of the part at the seat, 0 where it is not known
+	// or the cart may hold one of several parts.
+	Capacity int
 }
 
 // Merge is the facts of a press that releases both: it lifts or sets down
@@ -71,6 +74,9 @@ type Offer struct {
 	// node allows no payloads).
 	Pull  bool     `json:"pull"`
 	Parts []string `json:"parts,omitempty"`
+	// PullAsks: PULL PARTS asks first: the cart holds more than a tenth of a
+	// full one, and pulling all of it books the cart empty.
+	PullAsks bool `json:"pull_asks,omitempty"`
 	// Count: the count is asked, on RELEASE PARTIAL's keypad.
 	Count   bool     `json:"count"`
 	Buttons []Button `json:"buttons"`
@@ -107,6 +113,8 @@ func (o Offer) TakesCount() bool {
 //     a steady release whose claim allows no payloads, or a changeover's
 //     that lifts the cart, which offers no PULL PARTS whatever its claim
 //     allows.
+//   - PULL PARTS asks first over a tenth of the capacity by the seat's count,
+//     whatever is left on the chips; with no capacity it never asks.
 //
 // PIN: TestOfferGolden
 func OfferFor(f OfferFacts) Offer {
@@ -122,7 +130,8 @@ func OfferFor(f OfferFacts) Offer {
 	}
 	o := Offer{Header: HeaderSteady, Pull: !f.Changeover}
 	if o.Pull {
-		o.Parts = slices.Clone(f.Payloads)
+		o.Parts = slices.Clone(f.Parts)
+		o.PullAsks = f.Capacity > 0 && n*10 > f.Capacity
 	}
 	switch {
 	case f.Changeover && !f.Lifts && f.SetsDown:

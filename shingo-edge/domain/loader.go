@@ -148,7 +148,7 @@ type Loader struct {
 	// Optional runtime config carried so the empty-in / completion paths need
 	// no claim and no second lookup. Set via LoaderOption.
 	inboundSource      string // the empty market L1s source from
-	outboundDest       string // the market filled (L2) / emptied (U2) bins go to on completion
+	outboundDest       string // where a loaded (L2) or cleared (U2) bin goes from a window
 	funnelWindows      bool   // shared_window only: take one window at a time instead of spreading (see FunnelWindows)
 	leavesBare         bool   // stage 1 of a two-stage unloader: its CLEAR leaves the cart bare (see LeavesBare)
 	takesBare          bool   // stage 2 of a two-stage unloader: its windows take stage 1's bare carts (see TakesBare)
@@ -171,9 +171,8 @@ func WithInboundSource(src string) LoaderOption {
 	return func(l *Loader) { l.inboundSource = src }
 }
 
-// WithOutboundDest sets the market a loader's FILLED bin (L2) / an unloader's
-// EMPTIED bin (U2) is sent to on completion (claim.OutboundDestination /
-// CoreLoader.OutboundDest). The completion handlers read it off the aggregate.
+// WithOutboundDest sets where Core sends a bin loaded (L2) or cleared (U2) at one
+// of this loader's windows (claim.OutboundDestination / CoreLoader.OutboundDest).
 func WithOutboundDest(dst string) LoaderOption {
 	return func(l *Loader) { l.outboundDest = dst }
 }
@@ -278,9 +277,10 @@ func (l *Loader) Replenishment() LoaderReplenishment { return l.replenishment }
 // from (empty when not configured — Core then falls back to a global FIFO scan).
 func (l *Loader) InboundSource() string { return l.inboundSource }
 
-// OutboundDest is the market this loader's filled bin (L2) / unloader's emptied bin
-// (U2) is sent to on completion. Empty when not configured — the completion handler
-// then logs and skips rather than firing a malformed move.
+// OutboundDest is where Core sends a bin loaded (L2) or cleared (U2) at one of this
+// loader's windows. Blank when none is set: the bin stays, and the tap says so
+// (protocol.LoaderWindow.TripOut).
+// PIN: TestTripOut_EveryWindow, TestClearBin_NoOutboundTellsTheOperator
 func (l *Loader) OutboundDest() string { return l.outboundDest }
 
 // UsesOperatorStaging reports whether this loader is supplied by operator-driven
@@ -365,7 +365,7 @@ func WithPulledDirectly(on bool) LoaderOption {
 // board says the cart waits for the line.
 func (l *Loader) PulledDirectly() bool { return l.pulledDirectly }
 
-// WithHoldLoaded marks a stage-2 loader whose loaded carts hold until the
+// WithHoldLoaded marks a loader whose loaded carts hold until the
 // operator pushes them or the dwell expires (CoreLoader.HoldLoaded, owned by
 // Core's bin_loaders.hold_loaded).
 func WithHoldLoaded(on bool) LoaderOption {
@@ -592,9 +592,40 @@ func (l *Loader) SynthClaim(coreNode NodeID) *NodeClaim {
 		OutboundDestination: l.outboundDest,
 		AutoConfirm:         true, // mandatory for bin_loader claims (auto-confirm delivery)
 		AutoPush:            l.autoPush,
-		PulledDirectly:      l.pulledDirectly,
 		TakesBare:           l.takesBare,
 	}
+}
+
+// Window is this loader's setup at node, one of its members, as the trip rule
+// asks for it (protocol.LoaderWindow.TripOut). Core reads the same from its own
+// rows (loaders.WindowRulesAt).
+// PIN: TestLoaderWindow_IsCoresReading
+func (l *Loader) Window(node NodeID) protocol.LoaderWindow {
+	return protocol.LoaderWindow{
+		Name: string(node), Role: protocol.ClaimRole(l.role), TakesBare: l.takesBare,
+		PulledDirectly: l.pulledDirectly, Home: l.IsDedicated(), Outbound: l.outboundDest,
+	}
+}
+
+// TripOwed reports whether bin, which stands at this loader's window node, owes
+// a trip out and has none: nothing live among orders is to take it from there.
+// An order counts as another bin's once it says so, or once its robot waits at a
+// lane gate, which is past the lift. The previous bin's trip still counts until
+// then, so the answer comes late rather than wrong: Core answers a PUSH of a bin
+// that has a trip with that trip. A delivered one takes nothing off the window,
+// this bin's own last trip included, as Core reads it (orders.LockTripsOutTx).
+// PIN: TestTile_ACartWithNoTripIsReadFromTheRows
+func (l *Loader) TripOwed(node NodeID, bin protocol.NodeBinsRow, orders []Order) bool {
+	if !bin.Occupied {
+		return false
+	}
+	if _, none := l.Window(node).TripOut(protocol.WindowCart{Loaded: bin.PayloadCode != "", Bare: bin.Bare}); none != "" {
+		return false
+	}
+	return !slices.ContainsFunc(orders, func(o Order) bool {
+		return o.SourceNode == string(node) && !protocol.IsTerminal(o.Status) && o.Status != protocol.StatusDelivered && !o.LaneHeld && !o.Departed &&
+			(o.BinID == nil || *o.BinID == bin.BinID)
+	})
 }
 
 // Contains reports whether node is one of this loader's member nodes (a window or a

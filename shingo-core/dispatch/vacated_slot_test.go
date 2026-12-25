@@ -201,6 +201,13 @@ func TestStageOneOrder_LifterFirst(t *testing.T) {
 	if got := stageOneOrder([]*orders.Order{sup, ret}, storage("HOME")); got[0].ID != 2 || got[1].ID != 1 {
 		t.Fatalf("supply first: order %d then %d, want it kept", got[0].ID, got[1].ID)
 	}
+	// A leg whose robot is to stand on SPOT with its bin wants SPOT cleared as one
+	// that sets a bin down there does.
+	holds := leg(1, []resolvedStep{vsStation("IN"), vsPick("IN"), vsStation("SPOT"), vsDrop("LINE")})
+	clears := leg(2, []resolvedStep{vsStation("SPOT"), vsPick("SPOT"), vsDrop("OUT")})
+	if got := stageOneOrder([]*orders.Order{holds, clears}, storage()); got[0].ID != 2 || got[1].ID != 1 {
+		t.Fatalf("SPOT held at by order 1: order %d then %d, want the one that clears it (2) first", got[0].ID, got[1].ID)
+	}
 }
 
 // Each boundary predicate stays ONE named function, and the rule asks it by

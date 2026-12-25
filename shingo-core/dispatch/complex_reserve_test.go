@@ -571,9 +571,9 @@ func TestStagingRegrabsNotTreatedAsMissing(t *testing.T) {
 	binSrc := testdb.CreateBinAtNode(t, db, bp.Code, src.ID, "RG-BIN")
 
 	steps := []resolvedStep{
-		{Action: protocol.ActionPickup, Node: src.Name},      // true source
-		{Action: protocol.ActionDropoff, Node: staging.Name}, // park at staging
-		{Action: protocol.ActionPickup, Node: staging.Name},  // RE-GRAB (relay, not a need)
+		{Action: protocol.ActionPickup, Node: src.Name},                               // true source
+		{Action: protocol.ActionDropoff, Node: staging.Name},                          // park at staging
+		{Action: protocol.ActionPickup, Takes: protocol.TakesOwn, Node: staging.Name}, // RE-GRAB (relay, not a need)
 		{Action: protocol.ActionDropoff, Node: lineNode.Name},
 	}
 	order := mkComplexOrder(t, db, "regrab-1", src.Name, src.Name, lineNode.Name, bp.Code, steps)

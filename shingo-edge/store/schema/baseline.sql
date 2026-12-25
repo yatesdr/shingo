@@ -1,4 +1,4 @@
--- The Edge's schema at v79: GENERATED, never edited by hand.
+-- The Edge's schema at v80: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -1022,12 +1022,6 @@ CREATE TABLE orders (
     -- completes the departure when the placement lands second. NULL means the
     -- leg has not left the cell's nodes.
     cell_left_at    TEXT,
-    -- pending_intent (Edge v4): the future action this order armed when it was
-    -- dispatched, as a JSON envelope (engine/order_intent.go) — today only a
-    -- pull-from-market's auto-clear on delivery (a row an older build armed for
-    -- a clear-loader-home is read as an unknown kind and dropped at its take).
-    -- '' = nothing armed. Taken exactly once by the firing site.
-    pending_intent  TEXT NOT NULL DEFAULT '',
     -- station_wait / wait_kind (Edge v7): where Core last staged this order —
     -- the station wait's ordinal among the plan's station waits (NULL at a
     -- lane wait, and until a Core that reports it), and the wait's kind.
@@ -1083,4 +1077,4 @@ INSERT INTO schema_migrations (version) VALUES
     (41), (42), (43), (44), (45), (46), (47), (48), (49), (50),
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
     (61), (62), (63), (64), (65), (66), (67), (68), (69), (70),
-    (71), (72), (73), (74), (75), (76), (77), (78), (79);
+    (71), (72), (73), (74), (75), (76), (77), (78), (79), (80);

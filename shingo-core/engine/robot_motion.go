@@ -55,7 +55,7 @@ func (e *Engine) markRobotMotion(robots []fleet.RobotStatus, now time.Time) {
 // scene. A robot missing from the poll is forgotten, so its return is a first
 // sight; a first sight is not a move.
 func (m *robotMotion) mark(robots []fleet.RobotStatus, now time.Time, scale float64) {
-	eps := max(scale*robotMoveShare, robotMoveFloor)
+	eps := moveJitter(scale)
 	seen := make(map[string]motionMark, len(robots))
 	for i := range robots {
 		r := &robots[i]
@@ -74,6 +74,9 @@ func (m *robotMotion) mark(robots []fleet.RobotStatus, now time.Time, scale floa
 	}
 	m.last = seen
 }
+
+// moveJitter is the largest change of place that is not a move, metres.
+func moveJitter(scale float64) float64 { return max(scale*robotMoveShare, robotMoveFloor) }
 
 // medianRowLength is the median length of the scene's rows, metres, 0 with
 // none: the scale shared/scene-net.js gives Core's robot map from the same rows

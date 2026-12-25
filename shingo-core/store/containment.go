@@ -13,13 +13,15 @@ package store
 //	                              off, which RELEASES NOTHING — held bins are
 //	                              individually verified).
 //	bins.quality_hold           — the station's "Send to Quality Hold" sets
-//	                              it in the containment move's birth
-//	                              transaction (OrderRequest.QualityHoldBy,
-//	                              HoldBinTx), or through the Core API's hold
-//	                              door for an Edge that predates that; the
-//	                              source finder refuses held bins so a held
-//	                              bin cannot be quietly sourced back into
-//	                              the ordinary flow while it waits.
+//	                              it, and "Verify Good" clears it, in the
+//	                              birth transaction of the order that takes
+//	                              the bin away (HoldMark, MarkHoldTx); the
+//	                              containment screen's unhold, and an Edge
+//	                              that predates that, write it through the
+//	                              Core API's hold door. The source finder
+//	                              refuses held bins so a held bin cannot be
+//	                              quietly sourced back into the ordinary
+//	                              flow while it waits.
 //
 // Every write stamps who and when. Containment nobody can attribute is
 // containment nobody can defend — these are not optional columns.
@@ -34,8 +36,10 @@ import (
 	"shingo/protocol"
 
 	"shingocore/domain"
+	"shingocore/store/internal/helpers"
 	"shingocore/store/internal/nodetree"
 	"shingocore/store/nodes"
+	"shingocore/store/reservations"
 )
 
 // PayloadContainmentRow is one payload's containment state as the UI reads it.
@@ -123,18 +127,40 @@ func (db *DB) ListPayloadContainment() ([]PayloadContainmentRow, error) {
 	return out, rows.Err()
 }
 
-// holdBinSQL is the hold marker's write, one spelling for both writers.
-const holdBinSQL = `UPDATE bins SET quality_hold = TRUE, hold_by = $2, hold_at = NOW(), updated_at = NOW()
+// markHoldSQL is the hold marker's write, one spelling for both writers: bin $1
+// held ($2) by $3, or not held, by nobody.
+const markHoldSQL = `UPDATE bins SET quality_hold = $2, hold_by = CASE WHEN $2 THEN $3 ELSE '' END,
+			hold_at = CASE WHEN $2 THEN NOW() END, updated_at = NOW()
 			WHERE id = $1`
 
-// HoldBinTx sets a bin's hold marker inside the caller's transaction: the
-// station's containment move, whose birth carries the hold. by is required, as
-// SetBinQualityHold requires it.
-func HoldBinTx(tx *sql.Tx, binID int64, by string) error {
-	if by == "" {
+// HoldMark is what an order's birth writes on a bin's hold marker: Bin held,
+// attributed to By, or released (Release), while it stands on At (a node, plain
+// or PARENT.CHILD).
+type HoldMark struct {
+	Bin     int64
+	At      string
+	By      string
+	Release bool
+}
+
+// MarkHoldTx writes m inside the caller's transaction: the order that takes the
+// bin to containment or out of it is born with its hold or not at all. A hold
+// needs its By, as SetBinQualityHold's does. A bin that does not stand on m.At
+// is reservations.ErrNotTheNamedBin, and nothing is written.
+// PIN: TestQualityHold_TheMarkIsWrittenWhereTheBinStands
+func MarkHoldTx(tx *sql.Tx, m HoldMark) error {
+	if !m.Release && m.By == "" {
 		return fmt.Errorf("quality hold requires an attribution (station)")
 	}
-	_, err := tx.Exec(holdBinSQL, binID, by)
+	res, err := tx.Exec(markHoldSQL+` AND EXISTS (SELECT 1 FROM nodes n WHERE n.id = bins.node_id AND `+
+		helpers.AtDotNameSQL("n", "$4::text")+`)`, m.Bin, !m.Release, m.By, m.At)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		err = reservations.ErrNotTheNamedBin
+	}
 	return err
 }
 
@@ -149,14 +175,7 @@ func (db *DB) SetBinQualityHold(binID int64, hold bool, by string) error {
 	if hold && by == "" {
 		return fmt.Errorf("quality hold requires an attribution (station)")
 	}
-	var res sql.Result
-	var err error
-	if hold {
-		res, err = db.DB.Exec(holdBinSQL, binID, by)
-	} else {
-		res, err = db.DB.Exec(`UPDATE bins SET quality_hold = FALSE, hold_by = '', hold_at = NULL, updated_at = NOW()
-		WHERE id = $1`, binID)
-	}
+	res, err := db.DB.Exec(markHoldSQL, binID, hold, by)
 	if err != nil {
 		return err
 	}
@@ -206,9 +225,8 @@ func (db *DB) BinQualityHold(binID int64) (bool, string, error) {
 	return hold, by, nil
 }
 
-// ListHeldBins returns every bin carrying the hold marker, oldest hold first —
-// the containment screen's queue of bins an operator parked that have not yet
-// been picked up.
+// ListHeldBins returns every bin carrying the hold marker, whoever set it and
+// wherever the bin is, oldest hold first: the containment screen's held list.
 func (db *DB) ListHeldBins() ([]HeldBinRow, error) {
 	rows, err := db.DB.Query(`SELECT b.id, b.label, b.payload_code,
 		COALESCE(n.name, ''), b.hold_by, b.hold_at

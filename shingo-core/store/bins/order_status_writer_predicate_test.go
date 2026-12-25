@@ -29,9 +29,9 @@ var orderStatusWriters = []struct {
 }{
 	// ── Core: order store ──────────────────────────────────────────────
 	{
-		file: "../orders.go", fn: "func (db *DB) TerminalizeOrderWithReason(",
+		file: "../orders.go", fn: "func (db *DB) TerminalizeOrderTx(",
 		mustStatusGuard: "AND status <> ALL($4)",
-		why:             "The terminal chokepoint's raw status write. The `AND status <> ALL($4)` arm refuses to terminalize a row already in a terminal status — a dropped arm double-terminalizes and writes a second terminal history row. (TerminalizeOrder delegates here.)",
+		why:             "The terminal chokepoint's raw status write. The `AND status <> ALL($4)` arm refuses to terminalize a row already in a terminal status — a dropped arm double-terminalizes and writes a second terminal history row. (TerminalizeOrder and TerminalizeOrderWithReason delegate here.)",
 	},
 	{
 		file: "../orders/orders.go", fn: "func UpdateStatusFromWithReasonTx(",

@@ -14,10 +14,10 @@ import { openLoadBin } from './operator-load-bin.js';
 import { openReleasePrompt, closeReleasePrompt, releasePostsAtPress } from './operator-release.js';
 import { isActive, isPreDispatch } from './order-status.js';
 import { emptyCarrierHeld, isOwnEmptyOut, clearRunning, CLEAR_RUNNING } from './operator-window-state.js';
-import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, clearHighlight, replacePartialPart, bringHomeOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
+import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, clearHighlight, replacePartialPart, bringHomeOf, pushOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
 import { binsActable, CORE_NOT_ANSWERED } from './operator-board-model.js';
 import { robotWords } from './operator-tile.js';
-import { confirmUnloadSwap, confirmClearLoaderHome } from './operator-render.js';
+import { boardActs, confirmUnloadSwap, confirmClearLoaderHome } from './operator-render.js';
 
 const nodeModal = document.getElementById('node-modal');
 const nodeModalContent = document.getElementById('node-modal-content');
@@ -445,6 +445,10 @@ export function renderModal(entry) {
             if (binsKnown(getView()) && bringHomeOf(entry)) {
                 html += actionBtn('BRING PARTIAL HOME', 'request', true, 'bring-home');
             }
+            // PUSH: the board's card, the same rule (pushOf) and the same panel.
+            if (binsKnown(getView()) && pushOf(entry, null)) {
+                html += actionBtn('PUSH', 'request', true, 'push');
+            }
             // CLEAR BIN. An unloader's goes through the CLEAR panel the board's
             // tap opens, which names the carrier type; a loader's posts
             // clear-bin itself.
@@ -614,9 +618,10 @@ export function cellCardAction(entry, claim, remaining) {
         return changeoverReleaseAction(entry, coPurpose);
     }
     if (entry.release_refused && staged) {
-        // The server's refusal of every RELEASE here (a changeover being
-        // cancelled changes this position): the staged leg's RELEASE shows
-        // greyed in the words its door would answer, never a button it refuses.
+        // The server's refusal of every RELEASE here (the position's changeover
+        // is being cancelled, or still clears the robots already here): the
+        // staged leg's RELEASE shows greyed in the words its door would answer,
+        // never a button it refuses.
         // PIN: TestJSUnits/operator-modal-departed.test.js
         return { label: releaseWord, cls: 'close', enabled: false, action: '', why: entry.release_refused };
     }
@@ -776,9 +781,11 @@ function changeoverReleaseAction(entry, purpose) {
 // release on, so it gets no button: it drops to the waiting arm, which shows
 // its status and Core's reason (the control goes, the information stays). A
 // leg whose release has gone out (release_sent) is released, still staged
-// until Core says its robot moves. PIN: TestJSUnits/operator-modal-lane-held.test.js
+// until Core says its robot moves. One whose cancel has gone out (cancel_sent)
+// may be ending, and its door refuses the tap until Core answers.
+// PIN: TestJSUnits/operator-modal-lane-held.test.js
 function isStationReleasable(o) {
-    return o.status === 'staged' && !o.lane_held && !o.release_sent;
+    return o.status === 'staged' && !o.lane_held && !o.release_sent && !o.cancel_sent;
 }
 
 // CURTAIN_HELD is a RELEASE the FG light curtain holds.
@@ -951,6 +958,9 @@ function panelRows(entry) {
     if (entry.containment_flagged) {
         add({ bold: 'Goes to quality hold', why: 'This part goes to the hold spot until it is released.' });
     }
+    // A START Core refused, on the positions it would have changed, for some
+    // minutes (domain.Changeover.StartRefused): the sentence START answers with.
+    if (entry.start_refused) add({ bold: 'Changeover not started', why: entry.start_refused });
     const skipped = skipNoteOf(entry.changeover_task);
     if (skipped) add({ bold: 'Step skipped', why: skipped, then: 'Recover by hand if needed.' });
     return rows;
@@ -967,13 +977,14 @@ function panelRow(r, nodeID) {
         '</div>';
 }
 
-// skipNoteOf is a changeover task's skip_note when it records a skip: a
-// linked complex order ended "skipped" (Core's no_source_bin) and the
-// changeover went past the leg. A task the desktop offers Retry and Skip for
-// (error, waiting, capacity_blocked; node-actions.html) carries the reason for
-// them instead: not a skip, so ''. PIN: TestJSUnits/operator-modal-waiting.test.js
+// skipNoteOf is a changeover task's skip_note on a leg the changeover went past:
+// its order was skipped or cancelled, or its drop had no bin to clear (the note
+// says which). A task the desktop offers Retry and Skip for (error,
+// swap_required, capacity_blocked), or Skip alone (waiting; node-actions.html),
+// carries the reason for them instead, Core's refusal among them, so ''.
+// PIN: TestJSUnits/operator-modal-waiting.test.js
 function skipNoteOf(task) {
-    if (!task || ['error', 'waiting', 'capacity_blocked'].indexOf(task.state) >= 0) return '';
+    if (!task || ['error', 'waiting', 'swap_required', 'capacity_blocked'].indexOf(task.state) >= 0) return '';
     return task.skip_note || '';
 }
 
@@ -1080,6 +1091,16 @@ const ACTION_HANDLERS = {
         if (!bring) return;
         closeModal();
         confirmClearLoaderHome(entry.node.id, bring.home, bring.spot, bring.partial);
+    },
+
+    // PUSH: the board card's panel (operator-render.js boardActs).
+    'push': () => {
+        const sid = getSelectedNodeID();
+        const entry = sid !== null ? findNodeByID(sid) : null;
+        const push = entry ? pushOf(entry, null) : null;
+        if (!push) return;
+        closeModal();
+        boardActs.act(push);
     },
 
     // An unloader's CLEAR BIN: the CLEAR panel the board's tap opens, with the

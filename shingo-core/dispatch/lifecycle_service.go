@@ -96,6 +96,11 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 			lerr.Touched = []string{p.SourceNode}
 			return nil, "", lerr
 		}
+		// A person's lock refuses the move. A window's hold does not: the cart
+		// is behind it only until the PUSH, and its move waits for that.
+		if cart.Locked && !cart.OnHold() {
+			return nil, "", lifecycleErr(string(protocol.TermNoSourceBin), fmt.Sprintf("bin %s is locked", cart.Label), nil)
+		}
 	}
 	return s.createInbound(stationID, p, cart, decide, func(order *orders.Order, need Need, pl plan.Plan) (Taken, error) {
 		return s.issue(order, need, pl)
@@ -113,7 +118,7 @@ type writeFunc func(order *orders.Order, need Need, p plan.Plan) (Taken, error)
 // createInbound is a station's plain order from its request to its projection.
 // cart is the bin it is for, as its door read it, nil for none; write is the
 // transaction it is issued in: its own, or that of the act it goes with
-// (Dispatcher.SendOutWith).
+// (Dispatcher.TapWindow).
 func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequest, cart *bins.Bin, decide decideFunc, write writeFunc) (*orders.Order, string, *lifecycleError) {
 	payloadCode := p.PayloadCode
 	// Wire-protocol normalization: edge may send OrderTypeRetrieve + RetrieveEmpty=true.
@@ -181,17 +186,15 @@ func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequ
 	// pending hold out loud. Another type's named bin is ignored.
 	named := cart != nil && p.BinID == cart.ID
 	if named {
-		if cart.Locked {
-			return nil, "", lifecycleErr(string(protocol.TermNoSourceBin), fmt.Sprintf("bin %s is locked", cart.Label), nil)
-		}
 		order.NamedBinID = &cart.ID
 	}
-	// A station sending the bin to containment asks for its hold with the move
-	// (protocol.OrderRequest.QualityHoldBy): the issue sets the marker on the
-	// cart in its own transaction. Without a cart there is nothing to hold.
-	holdBy := ""
-	if named {
-		holdBy = p.QualityHoldBy
+	// A station sending the bin to containment asks for its quality hold with the
+	// move, and one sending a verified bin out of it asks for the hold's end
+	// (Need.Hold): the issue writes it on the cart in its own transaction.
+	// Without a cart there is nothing to hold.
+	var hold *store.HoldMark
+	if named && (p.QualityHoldBy != "" || p.QualityRelease) {
+		hold = &store.HoldMark{Bin: cart.ID, At: order.SourceNode, By: p.QualityHoldBy, Release: p.QualityHoldBy == ""}
 	}
 	// Issued once admission has checked. The need is what the station stated,
 	// with the delivery as admission resolved it; the plan is the pick, when the
@@ -218,7 +221,7 @@ func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequ
 			Source:          order.SourceNode,
 			Delivery:        order.DeliveryNode,
 			SkipAutoConfirm: order.SkipAutoConfirm,
-			QualityHoldBy:   holdBy,
+			Hold:            hold,
 			By:              Person(stationID),
 			Want:            order.Want,
 		}
@@ -252,10 +255,10 @@ func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequ
 	// Core-born order has no sender. AdmitCoreAsk emits its own;
 	// TestCensus_OrderReceivedAtBirth states each door's answer.
 	s.emitter.EmitOrderReceived(order.ID, order.EdgeUUID, stationID, p.OrderType, payloadCode, p.DeliveryNode)
-	// The hold the issue set pushes the containment snapshot, as the hold door's
+	// The hold the issue wrote pushes the containment snapshot, as the hold door's
 	// write does (PayloadService.SetBinHold).
-	if holdBy != "" {
-		s.emitter.EmitBinHeld(*order.NamedBinID)
+	if hold != nil {
+		s.emitter.EmitBinHeld(hold.Bin)
 	}
 	// The sending Edge already has this row, and it is projected back anyway:
 	// real traffic on the projection path, where a bug shows as a redundant

@@ -124,6 +124,10 @@ func (f *fakeStore) GetOrderByUUID(uuid string) (*orders.Order, error) {
 	return nil, errors.New("order not found")
 }
 
+// GetBin has no bin to read: an order whose cart cannot be read goes on to the
+// hand, which asks again (waitsForItsLock).
+func (f *fakeStore) GetBin(int64) (*bins.Bin, error) { return nil, errors.New("bin not found") }
+
 func (f *fakeStore) GetOrder(id int64) (*orders.Order, error) {
 	if f.errGetOrder != nil {
 		return nil, f.errGetOrder

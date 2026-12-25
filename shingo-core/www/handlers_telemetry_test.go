@@ -681,7 +681,7 @@ func TestBinClearDoor_Arms(t *testing.T) {
 			answer: refusedAt(storage, http.StatusConflict, "bin CL-HELD holds 7 of CL-PPH, unfinished and held here to be called "+
 				"back to its line; UNLOAD to clear it anyway")},
 		// A cart a robot is coming for is not cleared: its claimant is an order
-		// the fleet holds whose plan lifts it here (robotComingRefusal), one
+		// the fleet holds whose plan lifts it here (dispatch.RefuseRobotComingTx), one
 		// sentence for a robot staged at the node, one for on its way. These
 		// clear: a cart set down here and not lifted again, a claim the fleet
 		// has not taken, a reservation, an ended order's claim, an unreadable one.

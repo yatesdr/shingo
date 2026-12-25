@@ -497,6 +497,32 @@ func (s *Scanner) overflowsWhileParked(order *orders.Order, block dispatch.Capac
 	return took
 }
 
+// waitsForItsLock parks an order whose own cart, named or held, is locked where
+// the order lifts it: no lock lets a robot take it, so the order asks for no
+// drop and holds none until the lock comes off. A cart that has left the source
+// is the hold statement's to refuse (skipForNamedBin).
+// PIN: TestWindowTrip_AHeldCartHoldsNoSlotUntilThePush (dispatch)
+func (s *Scanner) waitsForItsLock(order *orders.Order) bool {
+	cart := order.NamedBinID
+	if cart == nil {
+		held, err := order.OnlyBin()
+		if err != nil || held == nil {
+			return false // several or none: the held-bin arm and the finder say which
+		}
+		cart = held
+	}
+	bin, err := s.db.GetBin(*cart)
+	if err != nil || !bin.Locked || bin.NodeID == nil {
+		return false
+	}
+	source, err := s.db.GetNodeByDotName(order.SourceNode)
+	if err != nil || source.ID != *bin.NodeID {
+		return false
+	}
+	s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseCartLocked, dispatch.LockedCartWait(bin))
+	return true
+}
+
 // windowPushArm is the gate arm for a push off an unloader's window (the shape:
 // dispatch.WindowPushShaped; the rest the chooser's one statement asks). A push is
 // decided on Short, so it asks the chooser in the capacity gate's place: the gate is
@@ -602,6 +628,10 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 			s.setQueueReason(order, "", "", dispatch.QueueParams{})
 		}
 		return true
+	}
+
+	if s.waitsForItsLock(order) {
+		return false
 	}
 
 	// The plain path. A plain order takes the capacity gate (a window's push asks
@@ -894,14 +924,18 @@ func (s *Scanner) endedOrSkipped(order *orders.Order, err error, found int64, so
 // claim statement refused the bin it found (reservations.NamedBinSQL): it is not
 // the bin the move was for, or that bin no longer stands on the source. Either
 // way the move's work is gone, and waiting would only lift whatever lands there
-// next. The skip releases whatever the order holds (SkipOrderAtomic).
+// next. found is the bin refused, the move's own when it held that one and looked
+// for no other. The skip releases whatever the order holds (SkipOrderAtomic).
+// PIN: TestScanner_AMovesEndingSaysWhatStandsOnItsSource
 func (s *Scanner) skipForNamedBin(order *orders.Order, found int64, source string) {
 	named := int64(0)
 	if order.NamedBinID != nil {
 		named = *order.NamedBinID
 	}
-	detail := fmt.Sprintf("move %d was for bin %d, which is no longer on %s (found bin %d there)",
-		order.ID, named, source, found)
+	detail := fmt.Sprintf("move %d was for bin %d, which is no longer on %s", order.ID, named, source)
+	if found != named {
+		detail += fmt.Sprintf(" (found bin %d there)", found)
+	}
 	s.logFn("fulfillment: %s — skipped", detail)
 	s.dispatcher.SkipOrder(order, string(protocol.TermNotNeeded), detail)
 }

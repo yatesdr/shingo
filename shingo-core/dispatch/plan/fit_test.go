@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -21,7 +22,7 @@ func fitWords(steps []Step, orderPart string) string {
 		case protocol.ActionPickup:
 			what := s.PayloadCode
 			switch {
-			case s.IfThere:
+			case s.Takes == protocol.TakesClear:
 				what = "its bin"
 			case what == "":
 				what = orderPart
@@ -37,6 +38,10 @@ func fitWords(steps []Step, orderPart string) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+func lift(takes protocol.Takes, node string) Step {
+	return Step{Action: protocol.ActionPickup, Takes: takes, Node: node}
 }
 
 func fitSteps(t *testing.T, l fitvectors.Leg) []Step {
@@ -243,7 +248,8 @@ func TestFit_IsTheEdgesPlanOrADifferenceWrittenDown(t *testing.T) {
 
 // TestFit_AnOlderEdgesPlan: an Edge that names no kept spot plans from its own
 // copy of Core's bins, so what it sends for a floor is already that floor's
-// plan, and Core changes none of it.
+// plan, and Core changes none of it. It says of no lift which bin it is for: Core
+// fills the words in.
 func TestFit_AnOlderEdgesPlan(t *testing.T) {
 	t.Parallel()
 	cases, err := fitvectors.Cases()
@@ -264,9 +270,57 @@ func TestFit_AnOlderEdgesPlan(t *testing.T) {
 			}
 			sent := fitSteps(t, l)
 			got, at := Fit(sent, partner, Floor{Line: "LINE", LineBare: c.Floor.Line == "empty", Part: l.Payload})
+			for j := range got {
+				if lifts := got[j].Action == protocol.ActionPickup; lifts != (got[j].Takes != "") {
+					t.Errorf("%s leg %d: step %d is left with the word %q", c.Name, i, j, got[j].Takes)
+				}
+				got[j].Takes = ""
+			}
 			if at != "" || !reflect.DeepEqual(got, sent) {
 				t.Errorf("%s leg %d: waits %q\n sent %s\n got  %s", c.Name, i, at, fitWords(sent, l.Payload), fitWords(got, l.Payload))
 			}
+		}
+	}
+}
+
+// TestFit_AMissingWordIsFilledIn: a plan from before the word is read as it was:
+// what its lift at the line takes is the old bin, what it lifts again where it
+// set a bin down is its own, and any other is a new one. A lift that says which
+// bin it is for keeps its word.
+func TestFit_AMissingWordIsFilledIn(t *testing.T) {
+	t.Parallel()
+	pick := func(node string) Step { return lift("", node) }
+	set := func(node string) Step { return Step{Action: protocol.ActionDropoff, Node: node} }
+	wait := func(node string) Step { return Step{Action: protocol.ActionWait, Node: node} }
+	fetchNamed := func(node, part string) Step {
+		return Step{Action: protocol.ActionPickup, Node: node, PayloadCode: part}
+	}
+	for _, c := range []struct {
+		name, want string
+		steps      []Step
+	}{
+		{"one robot parks the old bin and brings the new one", "new old own own", []Step{pick("IN"), set("AT"), wait("LINE"),
+			pick("LINE"), set("PARK"), pick("AT"), set("LINE"), pick("PARK"), set("OUT")}},
+		{"a tool change's bin out and back", "old own", []Step{pick("LINE"), set("PARK"), wait("PARK"), pick("PARK"), set("LINE")}},
+		{"the old bin goes to the market the new one comes from", "old new", []Step{wait("LINE"), pick("LINE"), set("IN"), pick("IN"), set("B")}},
+		{"held at that market", "old new", []Step{pick("LINE"), set("IN"), wait("IN"), fetchNamed("IN", "NEXT"), set("LINE")}},
+		{"Core chooses both", "old new", []Step{pick("LINE"), set(""), wait("LINE"), pick(""), set("LINE")}},
+		{"a spare taken off the spot first", "new new", []Step{fetchNamed("SPOT", "PART"), set("IN"), fetchNamed("IN", "NEXT"), wait("SPOT"), set("LINE")}},
+		{"the word it has", "clear old", []Step{lift(protocol.TakesClear, "SPOT"), set("IN"), pick("LINE"), set("OUT")}},
+	} {
+		before := fmt.Sprint(c.steps)
+		got, _ := Fit(c.steps, nil, Floor{Line: "LINE", InTheWay: map[string]InTheWay{"SPOT": {Bin: 5, Home: "IN"}}})
+		var words []string
+		for _, s := range got {
+			if s.Action == protocol.ActionPickup {
+				words = append(words, string(s.Takes))
+			}
+		}
+		if w := strings.Join(words, " "); w != c.want {
+			t.Errorf("%s: the lifts take %s, want %s", c.name, w, c.want)
+		}
+		if fmt.Sprint(c.steps) != before {
+			t.Errorf("%s: the fill changed the plan it was given", c.name)
 		}
 	}
 }
@@ -317,6 +371,50 @@ func TestFit_AnOldBinGoesWhereTheNewOneComesFrom(t *testing.T) {
 	}
 }
 
+// TestFit_ACarriedOverBinComesBack: a tool change's out-and-back brings back the
+// bin it took off the line, its claim's source named or not and whatever its
+// kept spot holds; with none on the line it brings the spare, or one from the
+// source.
+func TestFit_ACarriedOverBinComesBack(t *testing.T) {
+	t.Parallel()
+	trip := func(source string) []Step {
+		return []Step{lift(protocol.TakesOld, "LINE"), {Action: protocol.ActionDropoff, Node: "OUT-STG"},
+			{Action: protocol.ActionWait, Node: "OUT-STG", Purpose: "tooling_done"},
+			{Action: protocol.ActionPickup, Takes: protocol.TakesOwn, Node: "OUT-STG", PayloadCode: "PART", SpareNode: "SPOT", ElseFrom: source},
+			{Action: protocol.ActionDropoff, Node: "LINE"}}
+	}
+	const itsOwn = "lift LINE (PART), set OUT-STG, wait OUT-STG (tooling_done), lift OUT-STG (PART), set LINE"
+	const spare = "wait SPOT (tooling_done), lift SPOT (PART), set LINE"
+	for _, c := range []struct {
+		name  string
+		spare Spare
+		bare  string            // a bare line, whatever the source
+		none  map[string]string // a bare line where the spot offers nothing, by source
+	}{
+		{name: "no spare", spare: SpareNone, none: map[string]string{
+			"IN": "wait IN (tooling_done), lift IN (PART), set LINE",
+			"":   "wait OUT-STG (tooling_done), lift OUT-STG (PART), set LINE"}},
+		{name: "the spare stands", spare: SpareStands, bare: spare},
+		{name: "a spare is coming", spare: SpareComes, bare: "waits for SPOT"},
+	} {
+		for _, source := range []string{"IN", ""} {
+			for _, bare := range []bool{false, true} {
+				got, at := Fit(trip(source), nil, Floor{Line: "LINE", LineBare: bare, Part: "PART", Spares: map[string]Spare{"SPOT": c.spare}})
+				w, want := fitWords(got, "PART"), itsOwn
+				if at != "" {
+					w = "waits for " + at
+				}
+				if bare {
+					want = cmp.Or(c.bare, c.none[source])
+				}
+				if w != want {
+					t.Errorf("%s, source %q, line bare %v:\n got  %s\n want %s", c.name, source, bare, w, want)
+				}
+			}
+		}
+	}
+}
+
 // TestFit_WhatTheTableCannotHold: a request that was old when Core first read
 // it keeps its wait at a line that reads bare; a fetch that names its bin (the
 // operator's pick) still names it where it takes it off the spot, and neither it
@@ -328,18 +426,18 @@ func TestFit_WhatTheTableCannotHold(t *testing.T) {
 	t.Parallel()
 	step := func(action, node string) Step { return Step{Action: action, Node: node} }
 	wait := Step{Action: protocol.ActionWait, Node: "LINE", Purpose: "swap"}
-	fetch := Step{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT", BinID: 7}
-	swap := []Step{fetch, step("dropoff", "SPOT"), wait, step("pickup", "LINE"), step("dropoff", "PARK"),
-		step("pickup", "SPOT"), step("dropoff", "LINE"), step("pickup", "PARK"), step("dropoff", "OUT")}
+	fetch := Step{Action: protocol.ActionPickup, Takes: protocol.TakesNew, Node: "IN", SpareNode: "SPOT", BinID: 7}
+	swap := []Step{fetch, step("dropoff", "SPOT"), wait, lift(protocol.TakesOld, "LINE"), step("dropoff", "PARK"),
+		lift(protocol.TakesOwn, "SPOT"), step("dropoff", "LINE"), lift(protocol.TakesOwn, "PARK"), step("dropoff", "OUT")}
 	bare := Floor{Line: "LINE", LineBare: true, Part: "PART"}
 	old := slices.Clone(swap)
 	old[2].KeepWait = true
 	spare := Floor{Line: "LINE", Part: "PART", Spares: map[string]Spare{"SPOT": SpareStands}}
 	carried := func(fetch Step) []Step {
-		return []Step{step("pickup", "SPOT"), step("dropoff", "IN"), fetch, step("dropoff", "LINE")}
+		return []Step{lift(protocol.TakesNew, "SPOT"), step("dropoff", "IN"), fetch, step("dropoff", "LINE")}
 	}
 	held := []Step{{Action: protocol.ActionWait, Node: "IN", Purpose: "tooling_done"},
-		{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "LINE")}
+		{Action: protocol.ActionPickup, Takes: protocol.TakesNew, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "LINE")}
 	for _, c := range []struct {
 		name string
 		sent []Step
@@ -349,9 +447,9 @@ func TestFit_WhatTheTableCannotHold(t *testing.T) {
 		{"a bare line", swap, bare, "lift IN (PART), set LINE"},
 		{"a bare line, an old request", old, bare, "lift IN (PART), set SPOT, wait LINE (swap), lift SPOT (PART), set LINE"},
 		{"the picked bin on the spot", swap, spare, "wait LINE (swap), lift LINE (PART), set PARK, lift SPOT (PART), set LINE, lift PARK (PART), set OUT"},
-		{"a spare set down where the picked bin stands", carried(Step{Action: protocol.ActionPickup, Node: "IN", BinID: 7}), bare,
+		{"a spare set down where the picked bin stands", carried(Step{Action: protocol.ActionPickup, Takes: protocol.TakesNew, Node: "IN", BinID: 7}), bare,
 			"lift SPOT (PART), set IN, lift IN (PART), set LINE"},
-		{"a spare set down where the next one comes from", carried(Step{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT"}), bare,
+		{"a spare set down where the next one comes from", carried(Step{Action: protocol.ActionPickup, Takes: protocol.TakesNew, Node: "IN", SpareNode: "SPOT"}), bare,
 			"lift SPOT (PART), set IN, lift IN (PART), set LINE"},
 		{"held at its source", held, spare, "wait SPOT (tooling_done), lift SPOT (PART), set LINE"},
 	} {
@@ -372,9 +470,9 @@ func TestFit_WhatTheTableCannotHold(t *testing.T) {
 func TestAsSent_KeepsWhatWasChosenSince(t *testing.T) {
 	t.Parallel()
 	step := func(action, node string) Step { return Step{Action: action, Node: node} }
-	sent := []Step{{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "SPOT"),
-		{Action: protocol.ActionWait, Node: "LINE", Purpose: "swap"}, step("pickup", "LINE"), step("dropoff", "GROUP"),
-		step("pickup", "SPOT"), step("dropoff", "LINE")}
+	sent := []Step{{Action: protocol.ActionPickup, Takes: protocol.TakesNew, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "SPOT"),
+		{Action: protocol.ActionWait, Node: "LINE", Purpose: "swap"}, lift(protocol.TakesOld, "LINE"), step("dropoff", "GROUP"),
+		lift(protocol.TakesOwn, "SPOT"), step("dropoff", "LINE")}
 	fitted, _ := Fit(sent, nil, Floor{Line: "LINE", Part: "PART", Spares: map[string]Spare{"SPOT": SpareStands}})
 	if w := fitWords(fitted, "PART"); w != "wait LINE (swap), lift LINE (PART), set GROUP, lift SPOT (PART), set LINE" {
 		t.Fatalf("fitted: %s", w)
@@ -394,7 +492,7 @@ func TestAsSent_KeepsWhatWasChosenSince(t *testing.T) {
 		t.Errorf("as sent:\n got  %+v\n want %+v", got, want)
 	}
 	atSource := []Step{{Action: protocol.ActionWait, Node: "IN"},
-		{Action: protocol.ActionPickup, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "LINE")}
+		{Action: protocol.ActionPickup, Takes: protocol.TakesNew, Node: "IN", SpareNode: "SPOT"}, step("dropoff", "LINE")}
 	moved, _ := Fit(atSource, nil, Floor{Line: "LINE", Part: "PART", Spares: map[string]Spare{"SPOT": SpareStands}})
 	if got := AsSent(moved); !reflect.DeepEqual(got, atSource) {
 		t.Errorf("a wait moved to the spot does not go back to its source: %+v", got)

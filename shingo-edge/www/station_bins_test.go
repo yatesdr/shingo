@@ -400,6 +400,7 @@ func containmentRig(t *testing.T) *binsRig {
 		StyleID: styleID, CoreNodeName: "PLN-1", Role: "produce",
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-S", UOPCapacity: 20,
 		PairedCoreNode: "PLN-1B", OutboundDestination: "ULN-X", ContainmentDestination: "HOLD-GRP",
+		InboundSource: "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert claim: %v", err)
 	}

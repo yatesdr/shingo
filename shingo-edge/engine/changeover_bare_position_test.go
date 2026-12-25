@@ -81,9 +81,9 @@ func TestPressIndex_TheLiftAtTheBackNamesWhereToFetch(t *testing.T) {
 				s    swap
 				want protocol.ComplexOrderStep
 			}{
-				"steady": {normalSwap(&to), protocol.ComplexOrderStep{Action: "pickup", Node: "B", ElseFrom: "NEW-SOURCE"}},
+				"steady": {normalSwap(&to), protocol.ComplexOrderStep{Action: "pickup", Node: "B", ElseFrom: "NEW-SOURCE", Takes: protocol.TakesNew}},
 				"changeover": {swap{from: &from, to: &to, wait: readyWait},
-					protocol.ComplexOrderStep{Action: "pickup", Node: "B", ElseFrom: "NEW-SOURCE", PayloadCode: "PART-B"}},
+					protocol.ComplexOrderStep{Action: "pickup", Node: "B", ElseFrom: "NEW-SOURCE", PayloadCode: "PART-B", Takes: protocol.TakesNew}},
 			} {
 				c.want.Empty = role == protocol.ClaimRoleProduce
 				_, r2 := c.s.pressIndex()

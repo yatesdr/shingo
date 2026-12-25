@@ -284,20 +284,22 @@ func TestListLinesideLevels_StrandedPileIsNotSummedIn(t *testing.T) {
 }
 
 // upsertClaimRetiredMode upserts a claim with a swap mode the allowlist
-// refuses (manual_swap), by upserting a placeholder and rewriting the column:
+// refuses (manual_swap), by upserting placeholders and rewriting the columns:
 // the legacy row shape the read paths still meet until the Edge takes Core's
 // loader sync, which quarantines it (Engine.SetCoreLoaders). The engine's
 // tests carry the same helper (shingo-edge/engine/legacy_claim_seed_test.go);
 // store cannot import it.
 func upsertClaimRetiredMode(t *testing.T, db *DB, in processes.NodeClaimInput) (int64, error) {
 	t.Helper()
-	want := in.SwapMode
-	in.SwapMode = protocol.SwapModeSequential // placeholder to pass the allowlist
+	want := in
+	in.SwapMode = protocol.SwapModeSequential // placeholders to pass the allowlist
+	in.InboundSource, in.OutboundDestination = "SEED-SRC", "SEED-DST"
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 	if err != nil {
 		return id, err
 	}
-	_, err = db.DB.Exec(`UPDATE style_node_claims SET swap_mode=? WHERE id=?`, string(want), id)
+	_, err = db.DB.Exec(`UPDATE style_node_claims SET swap_mode=?, inbound_source=?, outbound_destination=? WHERE id=?`,
+		string(want.SwapMode), want.InboundSource, want.OutboundDestination, id)
 	return id, err
 }
 

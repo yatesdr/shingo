@@ -53,7 +53,7 @@ func TestRule5_EveryStepKindAgainstEveryCarrierState(t *testing.T) {
 		cells [5]bool // whether it binds, by state, in the order of states
 	}{
 		{"Lift", pickupRemoval, func(p r5Position, out string) []protocol.ComplexOrderStep {
-			return []protocol.ComplexOrderStep{prWait(p.press.Name), prPick(p.press.Name), prDrop(out)}
+			return []protocol.ComplexOrderStep{prWait(p.press.Name), prTake(protocol.TakesOld, p.press.Name), prDrop(out)}
 		}, [5]bool{binds, binds, binds, binds, binds}},
 		{"Empty", pickupEmptySupply, func(p r5Position, _ string) []protocol.ComplexOrderStep {
 			return []protocol.ComplexOrderStep{prWait(p.deck.Name),
@@ -72,7 +72,7 @@ func TestRule5_EveryStepKindAgainstEveryCarrierState(t *testing.T) {
 		for _, k := range kinds {
 			for i, st := range states {
 				p := positions[i]
-				pk := complexPickups(prResolved(k.steps(p, out.Name)...), p.press.Name)[0]
+				pk := complexPickups(prResolved(k.steps(p, out.Name)...))[0]
 				standing := p.onDeck
 				if k.kind == pickupRemoval {
 					standing = p.onPress

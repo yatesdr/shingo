@@ -295,21 +295,21 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 	return nil
 }
 
-// transitionTx is transition's non-terminal write on the caller's transaction,
-// for a caller that has to commit the status with other work — acquireHand
-// commits slot, bins, lanes and `dispatched` together.
+// transitionTx is transition's write on the caller's transaction, for a caller
+// that commits the status with other work: acquireHand's slot, bins and lanes,
+// or a tap that ends the trip its cart no longer owes (skipTx). Of the
+// terminals it writes `skipped` alone: the others stop a fleet job or tell a
+// line, which is transition's to do.
 //
-// It validates and writes; it does NOT touch ord or run the transition's
-// actions, because the caller may still roll back. It returns the function that
-// does both, which the caller runs only after its commit succeeds. A 0-row CAS
-// is a ConcurrentTransition, exactly as in transition: the order moved under us,
-// and the caller rolls back and yields.
+// It does NOT touch ord or run the transition's actions: it returns the
+// function that does both, which the caller runs once its commit succeeds. A
+// 0-row CAS is a ConcurrentTransition, as in transition.
 func (s *LifecycleService) transitionTx(tx *sql.Tx, ord *orders.Order, to protocol.Status, ev Event) (func(), error) {
 	from := ord.Status
 	if !protocol.IsValidTransition(from, to) {
 		return nil, IllegalTransition{From: from, To: to}
 	}
-	if protocol.IsTerminal(to) {
+	if protocol.IsTerminal(to) && to != StatusSkipped {
 		return nil, fmt.Errorf("transitionTx: %s→%s is terminal; terminal writes go through transition", from, to)
 	}
 	if to == StatusQueued && ord.QueueCode == "" {
@@ -322,7 +322,14 @@ func (s *LifecycleService) transitionTx(tx *sql.Tx, ord *orders.Order, to protoc
 	}
 	// The station's tell rides tx with the status: it is sent if and only if
 	// the caller commits.
-	told, moved, err := s.db.UpdateOrderStatusFromWithReasonTx(tx, ord.ID, string(from), string(to), detail, s.historyReason(ord, to, ev), s.tellOf(ev))
+	var told orders.Told
+	var moved bool
+	var err error
+	if to == StatusSkipped {
+		told, _, moved, err = s.db.TerminalizeOrderTx(tx, ord.ID, to, detail, s.historyReason(ord, to, ev), s.tellOf(ev))
+	} else {
+		told, moved, err = s.db.UpdateOrderStatusFromWithReasonTx(tx, ord.ID, string(from), string(to), detail, s.historyReason(ord, to, ev), s.tellOf(ev))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("persist %s→%s: %w", from, to, err)
 	}
@@ -654,13 +661,23 @@ func (s *LifecycleService) Skip(ord *orders.Order, stationID, errorCode, detail 
 	if protocol.IsTerminal(ord.Status) {
 		return IllegalTransition{From: ord.Status, To: StatusSkipped}
 	}
-	return s.transition(ord, StatusSkipped, Event{
+	return s.transition(ord, StatusSkipped, skipEvent(stationID, errorCode, detail))
+}
+
+// skipTx is Skip on the caller's transaction (transitionTx): the caller runs
+// the function it returns once its commit has succeeded.
+func (s *LifecycleService) skipTx(tx *sql.Tx, ord *orders.Order, stationID, errorCode, detail string) (func(), error) {
+	return s.transitionTx(tx, ord, StatusSkipped, skipEvent(stationID, errorCode, detail))
+}
+
+func skipEvent(stationID, errorCode, detail string) Event {
+	return Event{
 		Actor:       "system:" + stationID,
 		Reason:      detail,
 		ErrorCode:   errorCode,
 		ErrorDetail: detail,
 		StationID:   stationID,
-	})
+	}
 }
 
 // BeginReshuffle transitions {Pending, Queued} → Reshuffling for a compound

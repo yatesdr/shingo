@@ -54,6 +54,11 @@ func prPick(n string) protocol.ComplexOrderStep {
 	return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: n}
 }
 
+// prTake is prPick saying which bin it is for.
+func prTake(takes protocol.Takes, n string) protocol.ComplexOrderStep {
+	return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Takes: takes, Node: n}
+}
+
 func prDrop(n string) protocol.ComplexOrderStep {
 	return protocol.ComplexOrderStep{Action: protocol.ActionDropoff, Node: n}
 }
@@ -74,7 +79,7 @@ func prResolved(steps ...protocol.ComplexOrderStep) []resolvedStep {
 	out := make([]resolvedStep, 0, len(steps))
 	for _, s := range steps {
 		out = append(out, resolvedStep{Action: s.Action, Node: s.Node, Empty: s.Empty,
-			PayloadCode: s.PayloadCode, ExclusiveSlot: s.ExclusiveSlot})
+			PayloadCode: s.PayloadCode, Takes: s.Takes, ExclusiveSlot: s.ExclusiveSlot})
 	}
 	return out
 }

@@ -49,16 +49,8 @@ var loaderModeReaders = map[string]modeReader{
 
 	"shingo-core/cmd/simcalc/main.go": {1, "shape", "fleetMovesPerSwap costs each step-list shape in " +
 		"floor crossings and robots. It switches over every mode because the shape is the question"},
-	"shingo-edge/domain/claim_validation.go": {2, "shape", "TWO reads, of two kinds, in one file. " +
-		"(1) the per-mode required-field registry — now a map keyed by mode rather than a switch. The " +
-		"OTHER entries are shape-of-swap questions; THIS one is not — a loader has no shape of swap, and " +
-		"the entry only says a loader claim needs an outbound_destination. It is a node-kind entry sitting " +
-		"in a table over the mode, which is the honest description and the reason it is a `shape` " +
-		"entry only by adjacency. Rewriting it to ask IsLoaderNode for this one entry is a " +
-		"change to a validated input path, not a comment fix, so it is left alone deliberately. " +
-		"(2) swapModeLabel, a `label` read: the mode's STRING as the editor's messages say it " +
-		"(\"Loader/unloader claims\"), one arm of a table that names all five. Same case as " +
-		"completion_table.go below — the string IS the subject, and there is no node to ask"},
+	"shingo-edge/domain/claim_validation.go": {1, "label", "swapModeLabel: the mode's STRING as the " +
+		"editor's messages say it (\"A loader/unloader claim\"), for the one mode the label table leaves out"},
 
 	"shared/claimrules/claimrules.go": {2, "shape", "THE per-mode registry itself: the table " +
 		"that says, for every (role, mode), which claim fields a reader Requires, Uses, leaves Unused " +

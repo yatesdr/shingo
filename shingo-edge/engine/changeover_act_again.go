@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
@@ -10,8 +9,6 @@ import (
 
 	"shingo/protocol"
 	"shingoedge/domain"
-	"shingoedge/orders"
-	"shingoedge/release"
 	"shingoedge/store/processes"
 )
 
@@ -31,8 +28,7 @@ import (
 // event followed, and its act is owed to the next ack while it still waits on
 // an order (actStill), as is that of the last one, forced past a position
 // still waiting. A process whose START or CANCEL is being taken now
-// (holdStartAsk) is left to that tap. A process with none open and none
-// waiting costs three reads.
+// (holdStartAsk) is left to that tap.
 // PIN: TestChangeoverStart_TheMinutePassPlansAWaitingPosition
 func (e *Engine) sweepChangeovers() {
 	procs, err := e.db.ListProcesses()
@@ -44,7 +40,7 @@ func (e *Engine) sweepChangeovers() {
 		if _, tapped := e.startAsks.Load(procs[i].ID); tapped {
 			continue
 		}
-		co, err := e.lastChangeover(procs[i].ID)
+		co, err := e.db.LatestProcessChangeover(procs[i].ID)
 		if err == nil && co != nil && !co.State.IsTerminal() {
 			e.changeoverPointFor(co)
 			co, err = e.db.GetProcessChangeoverByID(co.ID)
@@ -63,20 +59,6 @@ func (e *Engine) sweepChangeovers() {
 			e.asks.mu.Unlock()
 		}
 	}
-}
-
-// lastChangeover is the process's open changeover, else its newest, nil for
-// none.
-func (e *Engine) lastChangeover(processID int64) (*processes.Changeover, error) {
-	co, err := e.db.GetActiveProcessChangeover(processID)
-	if !errors.Is(err, sql.ErrNoRows) {
-		return co, err
-	}
-	recent, err := e.db.ListRecentProcessChangeovers(processID, 1)
-	if err != nil || len(recent) == 0 {
-		return nil, err
-	}
-	return &recent[0], nil
 }
 
 // oweActLocked owes changeover coID's act to the next ack (setAskKinds).
@@ -99,12 +81,13 @@ func (e *Engine) actOutFor(co *processes.Changeover) bool {
 	})
 }
 
-// actAskedAgain asks changeover coID's act again if it still waits on an order
-// (actStill), unless one is out: at boot after its one point
-// (restoreChangeoverState), at the ack one is owed to, at Core's answer that
-// the act came too late (AnswerExpired), and at a second CANCEL. One still
-// unsent on the outbox is held in the ask book again (adoptAsk), so Core's
-// refusal of it is told.
+// actAskedAgain is a changeover's look at boot (restoreChangeoverState), at the
+// ack its act is owed to, at Core's answer that the act came too late
+// (AnswerExpired), and at a second CANCEL; nothing while an act of its own is
+// out. One still unsent on the outbox is held in the ask book again (adoptAsk),
+// so its answer is START's or CANCEL's as if no restart had come between. Then
+// the changeover is decided at its one point, and its act asked again if it
+// still waits on an order (actStill).
 // PIN: TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow, TestChangeoverStart_ItsActIsAskedAgainWhileAPositionWaits
 // PIN: TestChangeoverCancel_AnExpiredActIsAskedAgainWhenCoreAnswers, TestChangeoverStart_AnExpiredActIsAskedAgainWhenCoreAnswers
 func (e *Engine) actAskedAgain(coID int64) {
@@ -112,8 +95,13 @@ func (e *Engine) actAskedAgain(coID int64) {
 	if err != nil || co == nil || e.actOutFor(co) {
 		return
 	}
-	if e.adoptActOnOutbox(co) {
+	adopted := e.adoptActOnOutbox(co)
+	e.changeoverPointFor(co)
+	if adopted {
 		log.Printf("changeover %d (%s): its act, still unsent, is held for Core's answer", co.ID, co.State)
+		return
+	}
+	if co, err = e.db.GetProcessChangeoverByID(coID); err != nil || co == nil {
 		return
 	}
 	ask, err := e.actStill(co)
@@ -169,9 +157,9 @@ func (e *Engine) adoptActOnOutbox(co *processes.Changeover) bool {
 
 // actStill is the act changeover co still needs, nil for none: a cancelling
 // one's while an order of its own works a position it changes, any other's
-// while an order not its own works a waiting position. An order the act would
-// do nothing with does not count (actWouldEnd). A changeover whose episode
-// cannot be read asks nothing: Core could not tell its orders from the rest.
+// while it still clears an old order (oldOrdersOf). An order the act would do
+// nothing with does not count (actWouldEnd). A changeover with no episode asks
+// nothing: Core could not tell its orders from the rest.
 func (e *Engine) actStill(co *processes.Changeover) (*protocol.ChangeoverAsk, error) {
 	switch co.State {
 	case domain.ChangeoverActive, domain.ChangeoverCompleted:
@@ -196,76 +184,38 @@ func (e *Engine) actStill(co *processes.Changeover) (*protocol.ChangeoverAsk, er
 	return &ask, nil
 }
 
-// startActStill is actStill for an open changeover, or one forced past a
-// waiting position. It names the waiting positions an order still works and no
-// other: a position already planned has orders made since, which Core would
-// end too. Nothing new is ordered at one that waits (changeoverHolds, and the
-// keeper), so while co is open the spots only such lines keep are named with
-// them, as START named them. Once co is over the keeper fills those for the
-// style running, and an order for a part that style runs there is the line's.
+// startActStill is actStill for an open changeover, or one forced past an old
+// order. It names the lines an old order still works and no other: a position
+// already planned has orders made since, which Core would end too. (At one gone
+// over it does end one made since for the style that runs: Core ends every order
+// at a position it is told of but the changeover's own.) Nothing new is ordered
+// where a position waits (changeoverHolds, and the keeper), so the spots only
+// such lines keep are named with them, as START named them.
 // PIN: TestChangeoverAct_AskedAgainNamesOnlyTheWaitingPositions
 // PIN: TestForcedCutover_ItsActIsAskedAgainWhileAnOldOrderWorksThePosition
+// PIN: TestChangeoverAct_ASwitchedPositionsOldOrderIsNamed
 func (e *Engine) startActStill(co *processes.Changeover) (*protocol.ChangeoverAsk, error) {
-	waiting := e.waitingTasks(co.ID)
-	if len(waiting) == 0 {
-		return nil, nil
+	live, err := e.db.ListActiveOrdersByProcessStrict(co.ProcessID)
+	if err != nil {
+		return nil, err
 	}
-	origin := e.changeoverOrigin(co.ID).ID
-	if origin == "" {
-		return nil, nil
+	old, err := e.oldOrdersOf(co, live)
+	if err != nil || len(old.at) == 0 {
+		return nil, err
 	}
 	process, err := e.db.GetProcess(co.ProcessID)
 	if err != nil {
 		return nil, err
 	}
-	in, err := e.replanInputsOf(co)
-	if err != nil {
-		return nil, err
-	}
-	live, err := e.db.ListActiveOrdersByProcessStrict(co.ProcessID)
-	if err != nil {
-		return nil, err
-	}
-	over := co.State.IsTerminal()
-	live = slices.DeleteFunc(live, func(o domain.Order) bool {
-		return !actWouldEnd(&o) || (over && (o.PayloadCode == "" || in.entersWith(&o)))
-	})
-	clear := e.clearTasks(co, in, waiting, live)
-	var lines, names []string
-	for _, n := range in.nodes {
-		if waiting[n.ID] != nil && clear[n.ID] == nil {
-			lines = append(lines, in.positionsOf(n.CoreNodeName)...)
-		}
-	}
-	if len(lines) == 0 {
-		return nil, nil
-	}
-	names = append(names, lines...)
-	for _, ch := range changeoverSpots(in.fromClaims, in.toClaims, in.nodes) {
-		if !over && ch.keptOnlyBy(lines) {
+	names := old.lines
+	for _, ch := range changeoverSpots(old.in.fromClaims, old.in.toClaims, old.in.nodes) {
+		if ch.keptOnlyBy(old.waiting) {
 			names = append(names, ch.spot)
 		}
 	}
 	slices.Sort(names)
-	return &protocol.ChangeoverAsk{Process: process.Name, Changeover: co.ID, Origin: origin,
+	return &protocol.ChangeoverAsk{Process: process.Name, Changeover: co.ID, Origin: old.origin,
 		Nodes: slices.Compact(names)}, nil
-}
-
-// actWouldEnd reports whether Core's act could still do something with the
-// live order o: not one it already sent home, nor one delivered, which waits
-// on its confirm.
-func actWouldEnd(o *domain.Order) bool {
-	return o.Status != orders.StatusDelivered && !release.SentHomeIn(o.ReleaseFacts)
-}
-
-// entersWith reports whether the entering style runs o's part at o's position.
-func (in *replanInputs) entersWith(o *domain.Order) bool {
-	return slices.ContainsFunc(in.nodes, func(n processes.Node) bool {
-		return o.ProcessNodeID != nil && n.ID == *o.ProcessNodeID &&
-			slices.ContainsFunc(in.toClaims, func(c processes.NodeClaim) bool {
-				return c.PayloadCode == o.PayloadCode && slices.Contains(c.Positions(), n.CoreNodeName)
-			})
-	})
 }
 
 // keptOnlyBy reports whether every line that keeps or kept the spot is one of
@@ -277,15 +227,4 @@ func (ch spotChange) keptOnlyBy(lines []string) bool {
 		}
 	}
 	return true
-}
-
-// startActTaken is Core's OK to a START's act: a refusal of an earlier one is
-// no longer said on the positions still waiting (startActRefused).
-// PIN: TestChangeoverAct_ARefusalsNoteGoesWithTheNextAnswer
-func (e *Engine) startActTaken(coID int64) {
-	for _, t := range e.waitingTasks(coID) {
-		if strings.HasPrefix(t.SkipNote, actRefusedSaid) {
-			e.noteWaiting(map[int64]*processes.NodeTask{t.ProcessNodeID: t}, "")
-		}
-	}
 }

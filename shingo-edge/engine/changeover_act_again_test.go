@@ -2,7 +2,6 @@ package engine
 
 import (
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +10,6 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/orders"
-	"shingoedge/store/processes"
 )
 
 // changeover_act_again_test.go: a changeover's act asked again. While a
@@ -126,7 +124,7 @@ func TestChangeoverStart_ItsActIsAskedAgainWhileAPositionWaits(t *testing.T) {
 	})
 	t.Run("the Edge restarted with it still on the outbox", func(t *testing.T) {
 		t.Parallel()
-		f, _ := openLostActFx(t)
+		f, old := openLostActFx(t)
 		eng := f.restarted(t)
 		aMinute(eng)
 		if n := len(actsOnOutbox(t, eng)); n != 1 {
@@ -136,8 +134,11 @@ func TestChangeoverStart_ItsActIsAskedAgainWhileAPositionWaits(t *testing.T) {
 		core.refuseAct = "Core is busy"
 		core.holdActs(false)
 		core.answer(t, eng)
-		if tk := f.tasks(t)[0]; !strings.Contains(tk.SkipNote, "Core is busy") {
-			t.Errorf("Core refused the act sent before the restart: the position's note is %q, want it said", tk.SkipNote)
+		if co, err := f.db.GetProcessChangeoverByID(f.co.ID); err != nil || co.State != domain.ChangeoverCancelled {
+			t.Errorf("Core refused START's own act after the restart: the changeover reads %+v (%v), want it taken back", co, err)
+		}
+		if s := reloadStatus(t, f.db, old.ID); s != old.Status {
+			t.Errorf("the old order reads %s, want it as it was (%s)", s, old.Status)
 		}
 	})
 }
@@ -244,17 +245,7 @@ func TestChangeoverAct_AskedAgainNamesOnlyTheWaitingPositions(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, nodeID, from, to, _, _ := seedChangeoverScenario(t, db)
-	otherID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: processID, CoreNodeName: "CO-NODE-2", Code: "CO2",
-		Name: "Second Node", Sequence: 2, Enabled: true})
-	testutil.MustNoErr(t, err, "the second position")
-	for style, part := range map[int64]string{from: "PART-OLD-2", to: "PART-NEW-2"} {
-		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{StyleID: style,
-			CoreNodeName: "CO-NODE-2", Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot, PayloadCode: part,
-			UOPCapacity: 100, InboundSource: "SOURCE-2", InboundStaging: "IN-STAGING-2", OutboundDestination: "DEST-2"})
-		testutil.MustNoErr(t, err, "the second position's claim")
-	}
-	_, err = db.EnsureProcessNodeRuntime(otherID)
-	testutil.MustNoErr(t, err, "its runtime")
+	otherID := twoPositions(t, db, processID, from, to)
 	eng := testEngineWithOrderBridge(t, db)
 	core := coreFor(t, eng)
 	core.orders = pickNothing
@@ -286,32 +277,103 @@ func TestChangeoverAct_AskedAgainNamesOnlyTheWaitingPositions(t *testing.T) {
 	}
 }
 
-// TestChangeoverAct_ARefusalsNoteGoesWithTheNextAnswer: Core refuses START's
-// act, said on the waiting position, and takes it when it is asked again,
-// sending the old order's robot home. The position waits on that robot, and no
-// longer says Core refused.
-func TestChangeoverAct_ARefusalsNoteGoesWithTheNextAnswer(t *testing.T) {
+// TestChangeoverAct_ASwitchedPositionsOldOrderIsNamed: Complete Station taken
+// at a position still waiting on an old order. The act asked again names the
+// position until the old order ends, though the position itself has gone over.
+// Core ends every order at a position it is told of but the changeover's own, so
+// one made there since for the entering style ends with it.
+func TestChangeoverAct_ASwitchedPositionsOldOrderIsNamed(t *testing.T) {
 	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, from, to, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngineWithOrderBridge(t, db)
-	seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-old-leg", "PART-OLD", orders.StatusStaged)
-	core := coreFor(t, eng)
-	core.refuseAct = "Core is busy"
-	co, err := eng.StartChangeover(processID, to, "test", "", true)
-	testutil.MustNoErr(t, err, "START")
-	f := cancelFx{db: db, eng: eng, core: core, processID: processID, from: from, co: co}
-	if tk := f.tasks(t)[0]; !strings.Contains(tk.SkipNote, "Core refused") {
-		t.Fatalf("fixture: the waiting position's note is %q, want Core's refusal", tk.SkipNote)
+	f, old := openWaitingCancelFx(t)
+	f.core.holdActs(true)
+	testutil.MustNoErr(t, f.eng.SwitchNodeToTarget(f.processID, *old.ProcessNodeID), "Complete Station")
+	if tk := f.tasks(t)[0]; tk.State != domain.NodeTaskSwitched {
+		t.Fatalf("fixture: the position reads %s, want switched", taskReads(&tk))
 	}
-	core.mu.Lock()
-	core.refuseAct = ""
-	core.mu.Unlock()
-	aMinute(eng)
-	core.answer(t, eng)
-	if tk := f.tasks(t)[0]; tk.State != domain.NodeTaskWaiting || tk.SkipNote != "" {
-		t.Errorf("once Core took the act the position reads %s, note %q, want waiting with no refusal said",
-			taskReads(&tk), tk.SkipNote)
+	since := seedOrderAt(t, f.db, *old.ProcessNodeID, "CO-NODE", "uuid-since", "PART-NEW", orders.StatusQueued)
+	f.core.mu.Lock()
+	f.core.orders = nil
+	f.core.mu.Unlock()
+	aMinute(f.eng)
+	f.oldOrderEnds(t, f.eng, old)
+	if s := reloadStatus(t, f.db, since); s != orders.StatusCancelled {
+		t.Errorf("the entering style's order made since reads %s; Core ends every order there but the changeover's own", s)
+	}
+	f.core.holdActs(true)
+	aMinute(f.eng)
+	if n := len(actsOnOutbox(t, f.eng)); n != 0 {
+		t.Errorf("%d act(s) asked with nothing old left at the position, want none", n)
+	}
+}
+
+// TestOldOrders_WhatAChangeoverStillClears: the one answer the RELEASE doors,
+// the tile and the act asked again share, by where the order's position stands
+// in the changeover. One order at CO-NODE, made before START unless since.
+func TestOldOrders_WhatAChangeoverStillClears(t *testing.T) {
+	t.Parallel()
+	const waiting, planned, switched = domain.NodeTaskWaiting, domain.NodeTaskStagingRequested, domain.NodeTaskSwitched
+	const active, completed = domain.ChangeoverActive, domain.ChangeoverCompleted
+	at := func(s protocol.Status) string { return `UPDATE orders SET status='` + string(s) + `' WHERE id=?` }
+	for _, c := range []struct {
+		name  string
+		co    domain.ChangeoverState
+		task  domain.NodeTaskState
+		part  string
+		since bool
+		set   string // done to the order
+		want  bool
+	}{
+		{"at a position that waits", active, waiting, "PART-OLD", false, "", true},
+		{"at one that waits, whatever its part and time", active, waiting, "PART-NEW", true, "", true},
+		{"at one that waits, with a bin on it already", active, waiting, "PART-OLD", false, at(orders.StatusInTransit), true},
+		{"at one that waits, the changeover's own", active, waiting, "PART-OLD", false,
+			`UPDATE orders SET origin_id=(SELECT origin_id FROM process_changeovers) WHERE id=?`, false},
+		{"at one that waits, delivered", active, waiting, "PART-OLD", false, at(orders.StatusDelivered), false},
+		{"at one that waits, its robot gone with the bin", active, waiting, "PART-OLD", false,
+			`UPDATE orders SET departed_at=CURRENT_TIMESTAMP WHERE id=?`, false},
+		{"at one already ordered for", active, planned, "PART-OLD", false, "", false},
+		{"at one switched, the old style's", active, switched, "PART-OLD", false, "", true},
+		{"at one switched, the entering style's", active, switched, "PART-NEW", false, "", false},
+		{"at one switched, made since", active, switched, "PART-OLD", true, "", false},
+		{"cut over by force past it, the old style's", completed, waiting, "PART-OLD", false, "", true},
+		{"cut over by force past it, made since", completed, waiting, "PART-OLD", true, "", false},
+		{"cut over by force past it, with no part named", completed, waiting, "", false, "", false},
+		{"the changeover being cancelled", domain.ChangeoverCancelling, waiting, "PART-OLD", false, "", false},
+		{"the changeover cancelled", domain.ChangeoverCancelled, waiting, "PART-OLD", false, "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f, old := openWaitingCancelFx(t)
+			exec := func(q string, args ...any) {
+				t.Helper()
+				_, err := f.db.DB.Exec(q, args...)
+				testutil.MustNoErr(t, err, q)
+			}
+			exec(`UPDATE process_changeovers SET state=?, started_at='2026-01-05 08:00:00'`, c.co)
+			exec(`UPDATE changeover_node_tasks SET state=?`, c.task)
+			made := "2026-01-05 07:00:00"
+			if c.since {
+				made = "2026-01-05 09:00:00"
+			}
+			exec(`UPDATE orders SET payload_code=?, created_at=? WHERE id=?`, c.part, made, old.ID)
+			if c.set != "" {
+				exec(c.set, old.ID)
+			}
+			co := changeoverRow(t, f.db, f.co.ID)
+			live, err := f.db.ListActiveOrdersByProcessStrict(f.processID)
+			testutil.MustNoErr(t, err, "the live orders")
+			got, err := f.eng.OldOrdersAt(co, live)
+			testutil.MustNoErr(t, err, "the old orders")
+			if (got[old.ID] == "CO-NODE") != c.want || (!c.want && len(got) != 0) {
+				t.Errorf("still clearing %v; want order %d at CO-NODE: %v", got, old.ID, c.want)
+			}
+			// With no episode the changeover's own orders cannot be told from
+			// the rest, so none is said to be old.
+			exec(`UPDATE process_changeovers SET origin_id=''`)
+			if got, err := f.eng.OldOrdersAt(co, live); err != nil || len(got) != 0 {
+				t.Errorf("a changeover with no episode still clears %v (%v), want nothing", got, err)
+			}
+		})
 	}
 }
 

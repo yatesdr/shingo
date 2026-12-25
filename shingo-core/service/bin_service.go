@@ -190,8 +190,8 @@ func (s *BinService) ensurePhysicalNodeEmpty(nodeID int64) error {
 // refuseOccupied refuses a person putting bin b (nil at create) on a physical
 // node that is not free, at create, the hand move and recovery. Free is the
 // dropoff-capacity gate's answer (nodes.DropOccupancy: no bin on the node and no
-// order holding a claimed bin still to set one down there), so a person cannot
-// fill a node a robot is heading to. The order b is claimed by is left out: a
+// order with a bin that takes it), so a person cannot fill a node a robot is
+// heading to or holds its bin at. The order b is claimed by is left out: a
 // cart is not refused its own order's drop. A synthetic node (LANE, NGRP) holds its bins
 // through its children and is not refused. The sentence names the node and what
 // fills it; "already has" stays in it for httpStatusForCreate's conflict.
@@ -240,10 +240,10 @@ func (s *BinService) refuseBinsOn(node *nodes.Node) error {
 }
 
 // refuseOrdersTo is refuseOccupied's sentence for a node orders are on their way
-// to set a bin down on: each by id but the claimer, one that sets it down there
-// on its way elsewhere with where it goes on to.
+// to take: each by id but the claimer, one that goes on elsewhere from there with
+// where to, and that its robot only holds its bin there.
 func (s *BinService) refuseOrdersTo(node *nodes.Node, claimer int64) error {
-	coming, err := orders.ListSettingDownAt(s.db.DB, node.Name)
+	coming, err := orders.ListTakingSpot(s.db.DB, node.Name)
 	if err != nil {
 		return fmt.Errorf("check what is on its way to %s: %w", node.Name, err)
 	}
@@ -253,9 +253,12 @@ func (s *BinService) refuseOrdersTo(node *nodes.Node, claimer int64) error {
 			continue
 		}
 		ids = append(ids, strconv.FormatInt(in.OrderID, 10))
+		does := "order %d sets a bin down there before going on to %s"
+		if in.Holds {
+			does = "the robot of order %d holds a bin there before it goes on to %s"
+		}
 		if in.DeliveryNode != node.Name {
-			onward = append(onward, fmt.Sprintf("order %d sets a bin down there before going on to %s",
-				in.OrderID, in.DeliveryNode))
+			onward = append(onward, fmt.Sprintf(does, in.OrderID, in.DeliveryNode))
 		}
 	}
 	what, their, those := "order "+strings.Join(ids, ", "), "its", "that order"
@@ -1219,8 +1222,20 @@ func (s *BinService) Lift(binID int64, n PickupNotice) (bins.Lift, error) {
 		return bins.Lift{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
+	l, err := s.liftTx(tx, binID, transitNode.ID, n)
+	if err != nil {
+		return bins.Lift{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return bins.Lift{}, fmt.Errorf("commit lift bin %d: %w", binID, err)
+	}
+	return l, nil
+}
+
+// liftTx is Lift's body, on the caller's transaction.
+func (s *BinService) liftTx(tx *sql.Tx, binID, transitID int64, n PickupNotice) (bins.Lift, error) {
 	now := clock.Now().UTC()
-	l, err := s.db.LiftBinToTransitTx(tx, binID, transitNode.ID, now)
+	l, err := s.db.LiftBinToTransitTx(tx, binID, transitID, now)
 	if err != nil {
 		return bins.Lift{}, fmt.Errorf("move bin %d to transit: %w", binID, err)
 	}
@@ -1251,10 +1266,147 @@ func (s *BinService) Lift(binID int64, n PickupNotice) (bins.Lift, error) {
 	if err := s.sendCartWord(tx, cartWord{lift: &liftWord{binID: binID, lift: l, notice: n, pickedUpAt: now}}); err != nil {
 		return bins.Lift{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return bins.Lift{}, fmt.Errorf("commit lift bin %d: %w", binID, err)
-	}
 	return l, nil
+}
+
+// HandSetDown is a person setting down, with a robot they are driving, the bin
+// they had lifted with it (engine's followHandMoves).
+type HandSetDown struct {
+	BinID int64
+	// From is the node Core has the bin on, where it was lifted.
+	From int64
+	// To is the node it came down on, 0 when the robot named none.
+	To     int64
+	Staged bool
+	// Holder is the live order that claims the bin, 0 for none; it keeps the
+	// claim. OwnDrop: To is where that order sets this bin down last, so the
+	// landing is its delivery to the station and names it. Anywhere else the
+	// landing names no order, since a station reads the one it names as having
+	// brought the bin (the Edge's HandleBinLanded).
+	Holder  int64
+	OwnDrop bool
+	// EndTrips ends the trip that waits to take the bin off From, a loader's
+	// window; nil anywhere else and for a bin an order claims. It runs on the
+	// set-down's transaction ahead of every row lock but the stations', and its
+	// error undoes the set-down.
+	EndTrips func(*sql.Tx) error
+	// Moved and Lost are the record's sentence for either outcome, Note the lost
+	// bin's.
+	Moved, Lost, Note string
+}
+
+// SetDownResult is what SetDownByHand did with the bin.
+type SetDownResult int
+
+const (
+	// SetDownStale: the bin is no longer where it was lifted; nothing written.
+	SetDownStale SetDownResult = iota
+	// SetDownBooked: the bin is recorded where it came down.
+	SetDownBooked
+	// SetDownLost: off its old node, and lost (helpers.LostByHandSQL).
+	SetDownLost
+)
+
+// HandMoveAction is the recovery_actions verb of a person's set-down, on the
+// order that claims the bin, or on the bin when none does. It is a record: the
+// order's page shows it, and nothing decides by it.
+const HandMoveAction = "bin_moved_by_hand"
+
+// SetDownByHand books a person's set-down in one transaction: the bin is lifted
+// off From (liftTx), so that seat hears it left, then placed on To. It moves no
+// other bin's record aside, as a robot's own arrival does: a person parks beside
+// a full spot, so a To Core shows full leaves the bin lost, as no To does. A bin
+// no order claims gives up a waiting order's soft hold, as at any placement.
+// Its locks, in order: the stations of both nodes, the bin's trips out of a
+// loader's window (EndTrips), the bin.
+// PIN: TestHandMove_EachPlaceItComesDown
+// PIN: TestHandMove_ASetDownMeetsAPushOrTheHand
+// PIN: TestHandMove_AFullSpotIsLostWithTheNote
+func (s *BinService) SetDownByHand(d HandSetDown) (SetDownResult, error) {
+	fail := func(err error) (SetDownResult, error) {
+		return SetDownStale, fmt.Errorf("bin %d set down by hand: %w", d.BinID, err)
+	}
+	transit, err := s.db.GetNodeByName(domain.TransitNodeName)
+	if err != nil {
+		return fail(err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback()
+	// Both nodes' stations before the first bins write (placements.go).
+	moves, err := store.LockMovesTx(tx, store.MoveIntent{BinID: d.BinID, To: d.To})
+	if err != nil {
+		return fail(err)
+	}
+	from := moves.From(d.BinID)
+	if from.ID != d.From {
+		return SetDownStale, nil
+	}
+	if d.EndTrips != nil {
+		if err := d.EndTrips(tx); err != nil {
+			return fail(err)
+		}
+	}
+	if stands, err := moves.HoldTx(tx, d.BinID); err != nil {
+		return fail(err)
+	} else if !stands {
+		return SetDownStale, nil
+	}
+	result, target, targetID, said := SetDownLost, "bin", d.BinID, d.Lost
+	if d.To != 0 {
+		var full bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM bins WHERE node_id=$1 AND status<>'retired')`, d.To).Scan(&full); err != nil {
+			return fail(err)
+		}
+		if !full {
+			result, said = SetDownBooked, d.Moved
+		}
+	}
+	if _, err := s.liftTx(tx, d.BinID, transit.ID, PickupNotice{Location: from.Name}); err != nil {
+		return fail(err)
+	}
+	if result == SetDownBooked {
+		err = s.placeByHandTx(tx, moves, d)
+	} else {
+		_, err = tx.Exec(`UPDATE bins SET anomaly_at=last_lift_at, anomaly_note=$2 WHERE id=$1`, d.BinID, d.Note)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if d.Holder != 0 {
+		target, targetID = "order", d.Holder
+	}
+	if err := s.db.RecordRecoveryActionTx(tx, HandMoveAction, target, targetID, said, InferredActor); err != nil {
+		return fail(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(err)
+	}
+	return result, nil
+}
+
+// placeByHandTx is SetDownByHand's placement and its landing.
+func (s *BinService) placeByHandTx(tx *sql.Tx, moves *store.Moves, d HandSetDown) error {
+	placed, err := s.db.PlaceBinTx(tx, store.BinPlacement{
+		BinID:                  d.BinID,
+		ToNodeID:               d.To,
+		PlacedByOrder:          d.Holder,
+		ReleaseClaim:           d.Holder == 0,
+		ReleaseDestinationSlot: d.Holder != 0,
+		Staged:                 d.Staged,
+		Source:                 store.PlacedByObserved,
+		Moves:                  moves,
+	})
+	if err != nil {
+		return err
+	}
+	word := cartWord{placed: &placed}
+	if d.OwnDrop {
+		word.order = d.Holder
+	}
+	return s.sendCartWord(tx, word)
 }
 
 // MarkAnomaly stamps `bins.anomaly_at = NOW()` for the given bin. Repeated

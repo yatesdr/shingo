@@ -74,21 +74,19 @@ func releasePurposes(legs []orders.Order) []domain.ReleasePurpose {
 type ReleaseOfferRows struct {
 	NodeID   int64
 	CoreNode string
-	// Claim is the claim the node's offers are decided against (OfferClaim);
-	// Runtime is the seat's row, nil when it has none (SeatOfferFacts).
-	Claim   *processes.NodeClaim
-	Runtime *processes.RuntimeState
-	Legs    []orders.Order // the node's live orders; another node's are skipped
+	// Seat is what the node's seat says of every release at it
+	// (StationService.SeatOfferFacts), against OfferClaim's claim.
+	Seat release.OfferFacts
+	Legs []orders.Order // the node's live orders; another node's are skipped
 	// Changeover holds the orders an active changeover's task names, under
 	// either pointer, in any situation but unchanged (changeoverLegs).
 	Changeover map[int64]bool
 	// TaskChanges: the node's own task in that changeover changes it, so its
 	// tile draws a changeover RELEASE for each ready purpose but swap.
 	TaskChanges bool
-	// WaitsOnCore: the node's own task waits and a changeover act naming the
-	// node is out (StationService.waitsOnCore): until Core answers, nothing at
-	// the node is offered RELEASE (engine refuseWhileCoreActs).
-	WaitsOnCore bool
+	// Old is the orders a changeover is still clearing, by id, with their
+	// positions (StationService.oldOrders).
+	Old map[int64]string
 	// Cancelling: the changeover is being cancelled and changes the node
 	// (domain.Changeover.CancellingAt): nothing at it is offered RELEASE, as
 	// its doors refuse (release G10).
@@ -96,6 +94,19 @@ type ReleaseOfferRows struct {
 	// Steps holds, by order ID, the steps of each leg stored before
 	// per-release facts (storedBeforeSteps).
 	Steps map[int64]string
+}
+
+// ends reports whether o is being ended, so that neither it nor a press that
+// takes it with others is offered: its changeover still clears it (Old), or its
+// own cancel is sent and not answered, as its doors refuse both (release G10).
+func (rows *ReleaseOfferRows) ends(o *orders.Order) bool { return rows.Old[o.ID] != "" || o.CancelSent }
+
+// presses reports whether the node's legs can be released together: none at it
+// is being ended (ends).
+func (rows *ReleaseOfferRows) presses() bool {
+	return !rows.Cancelling && !slices.ContainsFunc(rows.Legs, func(o orders.Order) bool {
+		return o.ProcessNodeID != nil && *o.ProcessNodeID == rows.NodeID && !protocol.IsTerminal(o.Status) && rows.ends(&o)
+	})
 }
 
 // storedBeforeSteps reads the steps of each live leg whose facts were stored
@@ -214,19 +225,52 @@ func (s *StationService) loaderClaim(coreNode string) *processes.NodeClaim {
 }
 
 // SeatOfferFacts are the facts of a node's release that come from its seat:
-// the count, and the claim's role, payloads and release_short. The door's
-// offerFacts reads them through this too.
-func SeatOfferFacts(claim *processes.NodeClaim, runtime *processes.RuntimeState) release.OfferFacts {
+// the count, the parts PULL PARTS can name and a full cart's count, and the
+// claim's role and release_short. The parts are the part on the cart (cartPart)
+// or, not known, what the claim allows. The capacity is this Edge's catalog's
+// for that one part; a cart that may hold one of several has none, and a seat
+// with no cart bound counts no cart. The door's offerFacts reads them through
+// this too. No statement but the catalog's, on the first call after it is
+// written (heldLoadTemplates).
+// PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
+func (s *StationService) SeatOfferFacts(coreNode string, claim *processes.NodeClaim, runtime *processes.RuntimeState) release.OfferFacts {
 	var f release.OfferFacts
-	if runtime != nil {
-		n := runtime.RemainingUOPCached
-		f.Count = &n
-	}
 	if claim != nil {
-		f.Role, f.Payloads = claim.Role, claim.AllowedPayloads()
-		f.Short = f.Count != nil && claim.ReleaseShort(*f.Count)
+		f.Role, f.Parts = claim.Role, claim.AllowedPayloads()
+	}
+	if part := s.cartPart(coreNode, runtime); part != "" {
+		f.Parts = []string{part}
+	}
+	if runtime == nil {
+		return f
+	}
+	n := runtime.RemainingUOPCached
+	f.Count = &n
+	f.Short = claim != nil && claim.ReleaseShort(n)
+	if runtime.ActiveBinID != nil && len(f.Parts) == 1 {
+		f.Capacity = s.heldLoadTemplates()[f.Parts[0]].UOPCapacity
 	}
 	return f
+}
+
+// cartPart is the part of the cart at a seat: the one the seat records
+// (RuntimeState.SeatPart), else the one the bins copy shows there, "" when
+// neither says. A row for another cart than the seat's says nothing of it.
+func (s *StationService) cartPart(coreNode string, runtime *processes.RuntimeState) string {
+	if runtime == nil {
+		return ""
+	}
+	if part := runtime.SeatPart(""); part != "" {
+		return part
+	}
+	if s.binsRow == nil {
+		return ""
+	}
+	row, ok := s.binsRow(coreNode)
+	if bound := runtime.ActiveBinID; !ok || !row.Occupied || (bound != nil && *bound != row.BinID) {
+		return ""
+	}
+	return row.PayloadCode
 }
 
 // ReleaseOffers decides, through release.OfferFor, what each release the
@@ -240,14 +284,16 @@ func SeatOfferFacts(claim *processes.NodeClaim, runtime *processes.RuntimeState)
 // PIN: TestReleaseOffers_EachButtonGetsItsReleasesOffer
 // PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
 func ReleaseOffers(rows ReleaseOfferRows, purposes []domain.ReleasePurpose) ([]domain.ReleasePurpose, map[string]release.Offer) {
-	if rows.WaitsOnCore || rows.Cancelling {
-		out := slices.Clone(purposes)
+	out, presses := slices.Clone(purposes), rows.presses()
+	if !presses {
 		for i := range out {
 			out[i].Ready, out[i].Offer = false, nil
 		}
+	}
+	if rows.Cancelling {
 		return out, nil
 	}
-	seat := SeatOfferFacts(rows.Claim, rows.Runtime)
+	seat := rows.Seat
 	pair := seat
 	byPurpose := map[release.Purpose]release.OfferFacts{}
 	offers := map[string]release.Offer{}
@@ -258,6 +304,9 @@ func ReleaseOffers(rows ReleaseOfferRows, purposes []domain.ReleasePurpose) ([]d
 		}
 		if facts, _ := release.DecodeFacts(o.ReleaseFacts); facts.SentHome {
 			continue // Core is sending it home: nothing of it is offered
+		}
+		if rows.ends(o) {
+			continue
 		}
 		f, pt := legOfferFacts(rows, seat, o)
 		offers[strconv.FormatInt(o.ID, 10)] = release.OfferFor(f)
@@ -270,10 +319,9 @@ func ReleaseOffers(rows ReleaseOfferRows, purposes []domain.ReleasePurpose) ([]d
 			byPurpose[pt.Purpose] = acc.Merge(f)
 		}
 	}
-	if len(offers) > 0 {
+	if len(offers) > 0 && presses {
 		offers["pair"] = release.OfferFor(pair)
 	}
-	out := slices.Clone(purposes)
 	for i := range out {
 		f, ok := byPurpose[release.Purpose(out[i].Purpose)]
 		if ok && rows.TaskChanges && out[i].Ready && out[i].Purpose != string(release.PurposeSwap) {
@@ -350,13 +398,16 @@ func (s *StationService) nodeOfferRows(nodeID int64) (ReleaseOfferRows, error) {
 	if err != nil {
 		return ReleaseOfferRows{}, fmt.Errorf("node %d: read its orders: %w", nodeID, err)
 	}
-	rows := ReleaseOfferRows{NodeID: nodeID, CoreNode: node.CoreNodeName, Runtime: runtime, Legs: legs,
+	rows := ReleaseOfferRows{NodeID: nodeID, CoreNode: node.CoreNodeName, Legs: legs,
 		Steps: storedBeforeSteps(s.db.DB, legs)}
-	co, err := s.db.GetActiveProcessChangeover(node.ProcessID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	co, err := s.db.LatestProcessChangeover(node.ProcessID)
+	if err != nil {
 		return ReleaseOfferRows{}, fmt.Errorf("node %d: read its process's changeover: %w", nodeID, err)
 	}
-	if co != nil {
+	if rows.Old, err = s.oldOrders(co, legs); err != nil {
+		return ReleaseOfferRows{}, fmt.Errorf("node %d: read what its changeover still clears: %w", nodeID, err)
+	}
+	if co != nil && !co.State.IsTerminal() {
 		tasks, terr := s.db.ListChangeoverNodeTasks(co.ID)
 		if terr != nil {
 			return ReleaseOfferRows{}, fmt.Errorf("node %d: read changeover %d's tasks: %w", nodeID, co.ID, terr)
@@ -368,25 +419,27 @@ func (s *StationService) nodeOfferRows(nodeID int64) (ReleaseOfferRows, error) {
 		rows.Changeover = changeoverLegs(byNode)
 		t, ok := byNode[nodeID]
 		rows.TaskChanges = ok && t.Situation != string(domain.SituationUnchanged)
-		rows.WaitsOnCore = ok && s.waitsOnCore(&t, node.CoreNodeName)
 		rows.Cancelling = ok && co.CancellingAt(&t)
 	}
-	if rows.Claim, err = s.OfferClaimAt(node, runtime); err != nil {
+	claim, err := s.OfferClaimAt(node, runtime)
+	if err != nil {
 		return ReleaseOfferRows{}, err
 	}
+	rows.Seat = s.SeatOfferFacts(node.CoreNodeName, claim, runtime)
 	return rows, nil
 }
 
 // OrderReleaseOffers is what each staged order's own RELEASE offers, for the
-// Orders page's Release button, and why its door refuses one now (its position's
-// changeover is being cancelled, release.ErrChangeoverCancelling), both by order
-// and read once per node. An order whose node cannot be read has neither, and
-// the page asks for a count; the door decides the press either way.
+// Orders page's Release button, and why its door refuses one now (release G10,
+// refusedNow), both by order and read once per node. An order whose node cannot
+// be read has neither, and the page asks for a count; the door decides the
+// press either way.
 // PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides, TestChangeoverCancel_NoReleaseAtAPositionItChanges
+// PIN: TestChangeoverStart_NoReleaseWhileCoreActs
 func (s *StationService) OrderReleaseOffers(list []orders.Order) (map[int64]*release.Offer, map[int64]string) {
 	offers, refused := map[int64]*release.Offer{}, map[int64]string{}
 	byNode := map[int64]map[string]release.Offer{}
-	cancelling := map[int64]bool{}
+	rowsAt := map[int64]ReleaseOfferRows{}
 	for _, o := range list {
 		if o.Status != protocol.StatusStaged || o.ProcessNodeID == nil {
 			continue
@@ -398,16 +451,44 @@ func (s *StationService) OrderReleaseOffers(list []orders.Order) (map[int64]*rel
 				log.Printf("orders board: release offers at node %d: %v", at, err)
 			}
 			_, byNode[at] = ReleaseOffers(rows, releasePurposes(rows.Legs))
-			cancelling[at] = rows.Cancelling
+			rowsAt[at] = rows
 		}
-		if cancelling[at] {
-			refused[o.ID] = release.ErrChangeoverCancelling.Error()
+		rows := rowsAt[at]
+		if why := rows.refusedNow(&o); why != nil {
+			refused[o.ID] = why.Error()
 		}
 		if offer, ok := byNode[at][strconv.FormatInt(o.ID, 10)]; ok {
 			offers[o.ID] = &offer
 		}
 	}
 	return offers, refused
+}
+
+// positionRefusal is why nothing at the node is offered RELEASE, "" when the
+// refusal is one leg's own: a cancel sent, which its row says itself.
+func (rows *ReleaseOfferRows) positionRefusal() string {
+	if rows.Cancelling {
+		return release.ErrChangeoverCancelling.Error()
+	}
+	for i := range rows.Legs {
+		if o := &rows.Legs[i]; rows.Old[o.ID] != "" && o.ProcessNodeID != nil && *o.ProcessNodeID == rows.NodeID {
+			return release.OldOrderAt(rows.Old[o.ID]).Error()
+		}
+	}
+	return ""
+}
+
+// refusedNow is release G10's refusal of a press on o, nil for none.
+func (rows *ReleaseOfferRows) refusedNow(o *orders.Order) error {
+	switch {
+	case rows.Cancelling:
+		return release.ErrChangeoverCancelling
+	case rows.Old[o.ID] != "":
+		return release.OldOrderAt(rows.Old[o.ID])
+	case o.CancelSent:
+		return release.ErrCancelSent
+	}
+	return nil
 }
 
 // releaseHeld is the panel's Release line: the hold or rejection sentence of every live leg at

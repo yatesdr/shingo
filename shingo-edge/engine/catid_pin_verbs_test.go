@@ -157,6 +157,36 @@ func TestPostCutover_ASwitchOntoTheFlaggedStyleClearsTheFlag(t *testing.T) {
 	}
 }
 
+// TestPostCutover_ARefusedStartLeavesTheFlagItsStart: the flag's one-tap
+// corrective changeover, refused by Core. The mismatch still stands, so the
+// flag still offers the same start; once Core takes one, the flag goes.
+func TestPostCutover_ARefusedStartLeavesTheFlagItsStart(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	pid, _, from, to, _, _ := seedChangeoverScenario(t, db)
+	eng := testEngineWithOrderBridge(t, db)
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(to, "1002"), "the entering style's part")
+	last, err := db.InsertCompletedChangeover(pid, &to, from, "test", triggeredManual, "")
+	testutil.MustNoErr(t, err, "the last changeover")
+	testutil.MustNoErr(t, db.SetChangeoverVerifyMismatch(last, "1002"), "flagged: the PLC still runs the other part")
+	core := coreFor(t, eng)
+	core.refuseAct = "Core is busy"
+	if _, err := eng.StartProcessChangeover(pid, to, "test", ""); err == nil {
+		t.Fatal("fixture: START was accepted")
+	}
+	if f, ok := eng.PostCutoverFlag(pid); !ok || f.ChangeoverID != last || !f.HasMapped || f.MappedStyleID != to {
+		t.Errorf("after Core refused the corrective START the flag reads %+v (%v), want its start of style %d still offered", f, ok, to)
+	}
+	core.mu.Lock()
+	core.refuseAct = ""
+	core.mu.Unlock()
+	_, err = eng.StartProcessChangeover(pid, to, "test", "")
+	testutil.MustNoErr(t, err, "START again")
+	if f, ok := eng.PostCutoverFlag(pid); ok {
+		t.Errorf("the corrective changeover is running and the flag still reads %+v", f)
+	}
+}
+
 // TestCatidPin_TheSaveChecksOnlyValuesNewToThePin: a pin written before one
 // CATID named one style (B's 1001,1002 while A holds 1001) saves unchanged, as
 // a rename re-sends it; a value new to it is still checked. Before, every save

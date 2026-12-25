@@ -510,11 +510,12 @@ export function staleSign(view, link, clock) {
 //   unload            the CLEAR panel (confirmUnloadSwap; BIN OFF at stage 1)
 //   unload-held       a held partial's panel (confirmUnloadHeld; PARTIAL OFF ·
 //                     EMPTY ON at a stage 2)
+//   push              the push panel (confirmPush)
 //   push-empty        the empty-cart panel (confirmPushEmpty; Send on when bare,
 //                     EMPTY ON or PARTIAL ON when bare at a stage 2)
 //   clear-home        the home's clear (confirmClearLoaderHome)
 //   modal             the node modal
-//   request-empty, request-full, pull-from-market    the board bar's three
+//   request-empty, request-full    the board bar's two
 
 // isBoard reports whether a station's tiles draw as the board: every tile
 // carries tile.loader. A shared unloader's windows are a board too; a station
@@ -877,24 +878,69 @@ function unloadAct(tile, lit) {
     };
 }
 
-// windowAct is what a tap on a cart at an unloader window opened before:
-// where every window was a shared unloader's (the old node grid), a full the
-// CLEAR and an empty the empty-cart panel; on a payload or home board the
-// card's act (cardModel), the CLEAR for either.
-function windowAct(tile, kind, lit) {
+// pushEmptyAct is the empty-cart panel for the cart on a window. A bare cart at
+// a stage-2 window (takesBare) carries its card (stageTwo, stageTwoOn); anywhere
+// else stageTwo is null.
+function pushEmptyAct(tile, lit) {
     const bin = tile.bin_state || {};
-    if (kind === 'grid') {
-        // THE BIN HOLD: a holding cart's tap is the push panel - the
-        // release rides the same tap-panel flow as the load did.
-        if (bin.payload_code && bin.locked_at) {
-            return { kind: 'push', node: tile.node.id, bin: bin.bin_id, payload: bin.payload_code, cart: bin.bin_type_code };
-        }
-        if (bin.payload_code) return unloadAct(tile, lit);
-        // A bare cart at a stage-2 window (takesBare) carries its card
-        // (stageTwo, stageTwoOn); anywhere else stageTwo is null.
-        return { kind: 'push-empty', node: tile.node.id, carriers: carriersOf(tile), bare: !!bin.bare, lit: lit,
-            cart: bin.bin_type_code, stageTwo: bin.bare && takesBare(tile) ? stageTwoOn(tile) : null };
-    }
+    return { kind: 'push-empty', node: tile.node.id, bin: bin.bin_id, carriers: carriersOf(tile), bare: !!bin.bare, lit: lit,
+        cart: bin.bin_type_code, stageTwo: bin.bare && takesBare(tile) ? stageTwoOn(tile) : null };
+}
+
+// pushOf is PUSH at a loader's window: the act for a bin its hold keeps until a
+// person sends it (bin.locked_at), or one that owes a trip out and has none
+// (loader.trip_owed, the server's reading), else null. A held partial waits for
+// its line. The board's cards and the node modal's button both read it.
+// PIN: TestJSUnits/operator-push.test.js
+export function pushOf(tile, lit) {
+    const bin = tile.bin_state || {};
+    const loader = loaderOf(tile) || {};
+    const owed = !!loader.trip_owed && !bin.held_since;
+    if (!bin.payload_code) return owed ? pushEmptyAct(tile, lit) : null;
+    if (!bin.locked_at && !owed) return null;
+    return { kind: 'push', node: tile.node.id, bin: bin.bin_id, payload: bin.payload_code, cart: bin.bin_type_code };
+}
+
+// NO_TRIP is what a card says of a bin that owes a trip out and has none.
+const NO_TRIP = 'Nothing is taking this bin away · PUSH sends it';
+
+// tripsOut is the live moves taking the bin off a window: not a delivered one,
+// which waits only for its confirm.
+function tripsOut(tile) {
+    const home = (tile.node && tile.node.core_node_name) || '';
+    return liveOrders(tile).filter(function (o) {
+        return o.order_type === 'move' && o.status !== 'delivered' && shortNode(o.source_node) === shortNode(home);
+    });
+}
+
+// sendsOn reports whether a window's loader sends its bins on: it names an
+// outbound that is not the window. A home's bins stay.
+function sendsOn(tile) {
+    const to = (loaderOf(tile) || {}).outbound_dest || '';
+    return !!to && shortNode(to) !== shortNode((tile.node && tile.node.core_node_name) || '');
+}
+
+function robotOn(orders) {
+    return orders.some(function (o) { return ROBOT_ON_IT.indexOf(o.status) !== -1; });
+}
+
+// tripCause is why trips wait, in Core's words (queue_reason): '' once a robot
+// is on one, or where Core has not said.
+function tripCause(trips) {
+    const waits = !robotOn(trips) && trips.find(function (o) { return !!o.queue_reason; });
+    return waits ? waits.queue_reason : '';
+}
+
+// windowAct is what a tap on a cart at an unloader window opens: PUSH where
+// that is what the bin waits for (pushOf); else, where every window is a shared
+// unloader's (the node grid too), a full the CLEAR and an empty the empty-cart
+// panel, and on a payload or home board the card's act (cardModel), the CLEAR
+// for either.
+export function windowAct(tile, kind, lit) {
+    const bin = tile.bin_state || {};
+    const push = pushOf(tile, lit);
+    if (push) return push;
+    if (kind === 'grid') return bin.payload_code ? unloadAct(tile, lit) : pushEmptyAct(tile, lit);
     const codes = bin.payload_code ? [bin.payload_code] : partCodes(tile);
     if (codes.some(function (c) { return partAct(tile, c) === 'unload'; })) return unloadAct(tile, lit);
     return { kind: 'modal', node: tile.node.id };
@@ -985,8 +1031,9 @@ export function replacePartialPart(tile) {
 // home and part, or per shared window listing the parts called for, the first
 // by coverage lit), No parts available (a standing refusal, red while a cell
 // runs the part; its tap opens the load modal, where Undo and LOAD are), Clear
-// partials (tile.buffer_partial) and Check bin (a bin with a part and a count
-// of 0 or below).
+// partials (tile.buffer_partial), Not sent yet (a loaded bin that waits for
+// PUSH, pushOf, or whose trip out waits and Core says why) and Check bin (a bin
+// with a part and a count of 0 or below).
 function loaderCards(t, ctx) {
     const view = ctx.view;
     const spot = spotWords(t);
@@ -1029,6 +1076,17 @@ function loaderCards(t, ctx) {
     }
     const bin = t.bin_state || {};
     if (!ctx.known) return;
+    const push = bin.payload_code ? pushOf(t, null) : null;
+    const trips = sendsOn(t) && bin.payload_code ? tripsOut(t) : [];
+    const cause = tripCause(trips);
+    if (push || cause) {
+        const holding = !!bin.locked_at;
+        ctx.other('Not sent yet', ctx.card(t, 'send', [0], {
+            tone: push && !holding ? 'amber' : 'plain', spotWords: spot.words, headline: bin.payload_code,
+            reason: push ? (holding ? 'Held here · PUSH sends it' : NO_TRIP) : cause,
+            act: push || { kind: 'modal', node: t.node.id },
+        }));
+    }
     const bring = bringHomeOf(t);
     if (bring) {
         // What is on the home, Core's row flag: a full bin or a partial.
@@ -1089,18 +1147,25 @@ function windowCards(consumers, ctx) {
         const at = heightOf(bin);
         const atLayers = at && at.extra === 0 ? at.layers : null;
         const changes = !!back && !!own && (back !== own || (typeof lit.layers === 'number' && lit.layers !== atLayers));
-        // A cart cleared and on its way out: its move off this window is live
-        // (the stage-1 cart to stage 2, an emptied cart's U2). It stands here
-        // until a robot lifts it, and says so rather than read as if nobody
-        // had dealt with it.
-        const home = (t.node && t.node.core_node_name) || '';
-        const outbound = !full ? liveOrders(t).filter(function (o) {
-            return o.order_type === 'move' && shortNode(o.source_node) === shortNode(home);
-        }) : [];
+        // A cart on its way out: its move off this window is live (the stage-1
+        // cart to stage 2, an emptied cart's U2, a stage 2's partial). It
+        // stands here until a robot lifts it, and says so rather than read as
+        // if nobody had dealt with it.
+        const outbound = !full || takesBare(t) ? tripsOut(t) : [];
         const leaving = outbound.length > 0;
         // ON ITS WAY MEANS A ROBOT HAS IT. A parked push is a live move with no robot, and
         // telling the window it is coming sends a person away from a cart that is staying.
-        const robot = outbound.some(function (o) { return ROBOT_ON_IT.indexOf(o.status) !== -1; });
+        const robot = robotOn(outbound);
+        // THE BIN HOLD: a hold-enabled loader's loaded cart holds until the
+        // operator pushes it (or the dwell expires). The headline says holding
+        // with the countdown, and the act is the push panel; no note asks for
+        // the PUSH again. The deadline is bin.locked_at (RFC 3339) + the
+        // loader's dwell minutes; past it the tile is the normal loaded view.
+        const dwellMs = (loader.dwell_minutes || 5) * 60000;
+        const deadline = Date.parse(bin.locked_at) + dwellMs;
+        const holding = full && !!bin.locked_at && deadline > Date.now();
+        // The bin owes a trip out and has none: PUSH is what it waits for.
+        const owed = !!loader.trip_owed && !bin.held_since && !holding;
         const noneShort = !!(t.assignment && t.assignment.none_short);
         // The group the choice is for, when Core names one (a source a whole kanban
         // repays): words only, the push still names the unloader's one outbound.
@@ -1109,8 +1174,10 @@ function windowCards(consumers, ctx) {
         if (full && bin.held_since) {
             const since = ctx.when(bin.held_since);
             note = 'Partial · held for ' + (bin.held_for || 'its line') + (since ? ' · since ' + since : '');
-        // A cart cleared and leaving says so in its state; it is owed nothing.
-        } else if (leaving && !noneShort) note = '';
+        } else if (holding) note = '';
+        else if (owed) note = NO_TRIP;
+        // A cart leaving says so in its state, and why it waits where it does.
+        else if (leaving && !noneShort) note = tripCause(outbound);
         // A bare cart is not finished, so it does not wait for the line (a bug
         // fixed: it said so); at a stage-2 window its tap says what to put on
         // (EMPTY ON or PARTIAL ON) and the card names nothing to send back.
@@ -1123,19 +1190,11 @@ function windowCards(consumers, ctx) {
         // pulsing until it is (flash), so shipping sees a bin arrive and at
         // which spot. A held partial is no full to unload and
         // stays plain: its card's act is the held panel (unloadAct).
-        // THE BIN HOLD: a hold-enabled loader's loaded cart holds until the
-        // operator pushes it (or the dwell expires) - the tile says holding,
-        // carries the countdown, and its act is the push panel. The deadline is
-        // the lock's timestamp (bin.locked_at, RFC 3339) against the loader's dwell:
-        // the deadline is locked_at + dwell minutes. Once it passes the hold is over - the bin is sourceable
-        // again and the tile drops back to the normal loaded view.
-        const dwellMs = (loader.dwell_minutes || 5) * 60000;
-        const deadline = Date.parse(bin.locked_at) + dwellMs;
-        const holding = full && !!bin.locked_at && deadline > Date.now();
-        const arrived = full && !bin.held_since && !holding;
+        const arrived = full && !bin.held_since && !holding && !leaving && !owed;
         let state = arrived ? 'ARRIVED' : '';
         if (holding) state = 'HOLDING';
-        if (leaving && !noneShort) state = robot ? 'CLEARED · ROBOT COMING' : 'CLEARED · WAITING TO MOVE';
+        if (leaving && !noneShort && !holding) state = (full ? 'LOADED' : 'CLEARED') + (robot ? ' · ROBOT COMING' : ' · WAITING TO MOVE');
+        if (owed) state = 'NOT SENT';
         const count = typeof bin.display_uop === 'number' ? bin.display_uop
             : (bin.held_since && typeof bin.held_uop === 'number' ? bin.held_uop : null);
         let headline = 'no bin';
@@ -1164,7 +1223,7 @@ function windowCards(consumers, ctx) {
         }
         ctx.windows.push(ctx.card(t, 'cart', [arrived ? 1 : 2], {
             window: true, headline: headline,
-            tone: arrived ? 'green' : 'plain', word: state, flash: arrived,
+            tone: arrived ? 'green' : (owed ? 'amber' : 'plain'), word: state, flash: arrived,
             reason: note, change: changes && note.indexOf('Change to ') === 0,
             back: back, own: own, full: full,
             act: windowAct(t, ctx.kind, lit),
@@ -1399,11 +1458,9 @@ export function boardModel(view, ui) {
 // loader, REQUEST FULL with the first part the board lists on an unloader,
 // offered while a window of the loader's role holds no bin and nothing is
 // coming to it, posting for the first window (the server stages at the free
-// one); PULL FROM MARKET on a loader with an outbound destination. Its request
-// is not offered while the bins are not known (whether a window holds a bin is
-// what it asks), nor at a stage-2 window (takesBare), which nothing is asked
-// into. PULL FROM MARKET reads the market's bins on the copy, so it waits on
-// Core while the copy is not actable (binsActable).
+// one). The request is not offered while the bins are not known (whether a
+// window holds a bin is what it asks), nor at a stage-2 window (takesBare),
+// which nothing is asked into.
 // PIN: TestJSUnits/operator-board-model.test.js
 function boardBar(tiles, kind, view) {
     if (kind !== 'payload') return null;
@@ -1420,18 +1477,11 @@ function boardBar(tiles, kind, view) {
     const label = isProduce ? 'Request empty' : 'Request full';
     let why = windows.every(holdsBin) ? 'bin at node' : 'bin already inbound';
     if (!known) why = 'could not look';
-    const buttons = [{
+    return { buttons: [{
         key: 'request', enabled: canRequest,
         label: canRequest ? label : label + ' — ' + why,
         act: isProduce ? { kind: 'request-empty', node: entry.node.id } : { kind: 'request-full', node: entry.node.id, payload: payload },
-    }];
-    if (isProduce && loaderOf(entry).outbound_dest) {
-        const actable = binsActable(view);
-        buttons.push({ key: 'market', enabled: actable,
-            label: actable ? 'Pull from market' : 'Pull from market — ' + CORE_NOT_ANSWERED,
-            act: { kind: 'pull-from-market', node: entry.node.id } });
-    }
-    return { buttons: buttons };
+    }] };
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

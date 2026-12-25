@@ -31,6 +31,7 @@ func TestEnrichViewContainmentTargets(t *testing.T) {
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-S", UOPCapacity: 20,
 		PairedCoreNode: "PLN-STAMP-B", OutboundDestination: "ULN-1",
 		ContainmentDestination: "CONT-1",
+		InboundSource:          "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert claim: %v", err)
 	}
@@ -73,6 +74,7 @@ func TestEnrichViewContainmentTargets(t *testing.T) {
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-B", UOPCapacity: 5,
 		PairedCoreNode: "PLN-STAMP-B3", OutboundDestination: "ULN-2",
 		ContainmentDestination: "CONT-1",
+		InboundSource:          "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert second producer's claim: %v", err)
 	}
@@ -117,6 +119,7 @@ func TestEnrichViewContainmentTargets_ConflictingOutboundsStampNothing(t *testin
 			SwapMode: "two_robot_press_index", PayloadCode: "PART-CONFLICT", UOPCapacity: 10 + i,
 			PairedCoreNode:      "PLN-CONFLICT-B-" + out,
 			OutboundDestination: out, ContainmentDestination: "CONT-CONFLICT",
+			InboundSource: "SRC-GROUP",
 		}); err != nil {
 			t.Fatalf("upsert claim %s: %v", out, err)
 		}

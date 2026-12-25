@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"log"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 	"time"
 
@@ -62,17 +62,23 @@ type pendingAsk struct {
 	// and only over what it saw.
 	seat *seatAsk
 	// acting is the nodes a changeover act names (protocol.ChangeoverAsk.Nodes),
-	// nil for every other ask: Core is ending orders there until it answers
-	// (actOutAt).
+	// nil for every other ask: what stands on its keep-staged spots is asked for
+	// at its answer (keepSpotsAt).
 	acting []string
 	// cancels is the changeover a CANCEL's act is for (its ask's OnlyOrigin),
 	// 0 for every other ask: its refusal puts the changeover back to active
 	// (cancelRefused).
 	cancels int64
-	// starts is the changeover any other act is for (START's, a forced
-	// cutover's), 0 for every other ask: its refusal is told to the person
-	// (startActRefused).
+	// starts is the changeover any other act is for (START's, one asked again,
+	// a forced cutover's), 0 for every other ask.
 	starts int64
+	// own marks START's own act, the one written with the changeover's row:
+	// nothing is ordered while it is out (startUnanswered), and its answer alone
+	// plans the changeover or takes it back (startAnswered). It is the act that
+	// names no origin: START writes it before the changeover's episode is open,
+	// and every later one names the episode.
+	// PIN: TestChangeoverStart_ARefusalThatTakesNothingBack
+	own bool
 }
 
 // changeover is the changeover the ask is an act for, 0 for any other ask.
@@ -298,8 +304,8 @@ func (e *Engine) openAsk(kind string, body any, late func(*protocol.EdgeAnswer),
 }
 
 // pendingFor is the ask book's entry for an ask of kind with body, its
-// envelope expiring at exp: a changeover act's nodes, and the changeover a
-// START's or a CANCEL's is for, whose refusal hooks read them.
+// envelope expiring at exp: a changeover act's nodes, the changeover it is
+// for, and whether it is START's own, which its answer's hooks read.
 func pendingFor(kind string, body any, exp time.Time) *pendingAsk {
 	p := &pendingAsk{kind: kind, expires: exp.Add(askForgetSlack)}
 	if a, ok := body.(protocol.ChangeoverAsk); ok && kind == protocol.AskChangeoverAct {
@@ -307,7 +313,7 @@ func pendingFor(kind string, body any, exp time.Time) *pendingAsk {
 		if a.OnlyOrigin {
 			p.cancels = a.Changeover
 		} else {
-			p.starts = a.Changeover
+			p.starts, p.own = a.Changeover, a.Origin == ""
 		}
 	}
 	return p
@@ -436,10 +442,10 @@ func (e *Engine) HandleEdgeAnswer(env *protocol.Envelope, answer *protocol.EdgeA
 		e.actAskedAgain(p.changeover())
 	case p.cancels != 0 && !answer.OK():
 		e.cancelRefused(p.cancels)
-	case p.starts != 0 && !answer.OK():
-		e.startActRefused(p.starts, answer.Sentence)
-	case p.starts != 0:
-		e.startActTaken(p.starts)
+	case p.own:
+		e.startAnswered(p.starts, answer)
+	case !answer.OK():
+		log.Printf("changeover %d: Core refused its act asked again (%s); nothing is changed by that", p.starts, answer.Sentence)
 	}
 	if p != nil && len(p.acting) > 0 {
 		e.keepSpotsAt(p.acting...)
@@ -452,14 +458,12 @@ func (e *Engine) HandleEdgeAnswer(env *protocol.Envelope, answer *protocol.EdgeA
 	}
 }
 
-// actOutAt reports whether a changeover act naming one of nodes is out and not
-// past its expiry: Core is ending the orders there, and its answer comes
-// after the ends it sent (dispatch's changeoverAct, then the door's answer).
-// PIN: TestChangeoverStart_NoReleaseWhileCoreActs
-func (e *Engine) actOutAt(nodes ...string) bool {
-	return e.actOut(func(p *pendingAsk) bool {
-		return slices.ContainsFunc(nodes, func(n string) bool { return n != "" && slices.Contains(p.acting, n) })
-	})
+// startUnanswered reports whether START's own act for changeover coID is out
+// and not past its expiry: until Core answers it, or it lapses, the changeover
+// orders nothing and ends nothing, so Core's refusal has nothing to undo.
+// PIN: TestChangeoverStart_OrdersNothingUntilItsActIsAnswered
+func (e *Engine) startUnanswered(coID int64) bool {
+	return e.actOut(func(p *pendingAsk) bool { return p.own && p.starts == coID })
 }
 
 // actOut reports whether a changeover act that match takes is out and not

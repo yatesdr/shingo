@@ -74,18 +74,18 @@ const plain = v => JSON.parse(JSON.stringify(v));
 // ── the lit choice is always offered: a whole kanban's lit type is a source's, and may be
 // none of this loader's parts (the panels share clearChoices) ──
 view = {};
-let p = panel(function () { ctx.confirmPushEmpty(1, ['TOTE-S'], false, { bin_type: 'TOTE-L' }); });
+let p = panel(function () { ctx.confirmPushEmpty(1, 900, ['TOTE-S'], false, { bin_type: 'TOTE-L' }); });
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'PUSH AS TOTE-L', 'CANCEL'], 'PUSH AS: the lit type is appended');
 eq(p.lit, ['PUSH AS TOTE-L'], 'PUSH AS: and lit');
 p = panel(function () { ctx.confirmUnloadSwap(1, ['TOTE-S', 'RACK-C'], 0, false, { bin_type: 'TOTE-L' }); });
 eq(p.buttons, ['TOTE-S', 'RACK-C', 'TOTE-L', 'CANCEL'], 'CLEAR: the lit type is appended');
 eq(p.lit, ['TOTE-L'], 'CLEAR: and lit');
-p = panel(function () { ctx.confirmPushEmpty(1, ['TOTE-S'], false, { bin_type: 'TOTE-S', layers: 3 }); });
+p = panel(function () { ctx.confirmPushEmpty(1, 900, ['TOTE-S'], false, { bin_type: 'TOTE-S', layers: 3 }); });
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'PUSH AS TOTE-S · 3 high', 'CANCEL'], 'a lit height is appended with its height');
 eq(p.lit, ['PUSH AS TOTE-S · 3 high'], 'and it alone is lit');
-p = panel(function () { ctx.confirmPushEmpty(1, [], false, { bin_type: 'TOTE-L' }); });
+p = panel(function () { ctx.confirmPushEmpty(1, 900, [], false, { bin_type: 'TOTE-L' }); });
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-L', 'CANCEL'], 'no carriers: the lit type is still offered');
-p = panel(function () { ctx.confirmPushEmpty(1, ['TOTE-S'], false, null); });
+p = panel(function () { ctx.confirmPushEmpty(1, 900, ['TOTE-S'], false, null); });
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'CANCEL'], 'nothing lit: nothing appended, PUSH EMPTY stays');
 
 // ── clearChoices: the cart's family bounds the carriers, as it bounds Core's walk ──
@@ -108,10 +108,10 @@ eq(plain(ctx.clearChoices(tall, three, 'TOTE-S')), [{ bin_type: 'TOTE-S' }, { bi
 
 // ── the panels pass the cart's type through ──
 view = families;
-p = panel(function () { ctx.confirmPushEmpty(1, three, false, { bin_type: 'KD-S' }, null, 'TOTE-S'); });
+p = panel(function () { ctx.confirmPushEmpty(1, 900, three, false, { bin_type: 'KD-S' }, null, 'TOTE-S'); });
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'PUSH AS KD-S', 'CANCEL'], 'PUSH AS: the cart\'s floor only');
 eq(p.lit, ['PUSH AS KD-S'], 'PUSH AS: the lit one lit');
-p = panel(function () { ctx.confirmPushEmpty(1, three, false, null, null, 'TOTE-L'); });
+p = panel(function () { ctx.confirmPushEmpty(1, 900, three, false, null, null, 'TOTE-L'); });
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-L', 'CANCEL'], 'PUSH AS on a 30x32 cart');
 p = panel(function () { ctx.confirmUnloadSwap(1, three, 0, false, null, 'TOTE-S'); });
 eq(p.buttons, ['TOTE-S', 'KD-S', 'CANCEL'], 'CLEAR: the cart\'s floor only');

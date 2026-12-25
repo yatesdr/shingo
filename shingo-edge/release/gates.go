@@ -10,7 +10,10 @@
 // PIN: TestReleaseIsPure
 package release
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // Gate ids.
 const (
@@ -23,7 +26,7 @@ const (
 	G7  = "G7"  // the lift dependency
 	G8  = "G8"  // one robot per bin
 	G9  = "G9"  // a pull the release does not offer (g9Name)
-	G10 = "G10" // a changeover being cancelled
+	G10 = "G10" // an order that is being ended
 )
 
 // g9Name is G9's row name, and the opening of its refusal.
@@ -45,9 +48,36 @@ var ErrPullsNoParts = errors.New(g9Name + ": release without PULL PARTS")
 // PIN: TestChangeoverCancel_NoReleaseAtAPositionItChanges, TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow
 var ErrChangeoverCancelling = errors.New("the changeover is being cancelled, so nothing is released where it changes the line")
 
-// cancellingHold is G10's hold of a re-evaluated intent, a press made before
-// the cancel: the node's next wake once the cancel ends plans it again.
-const cancellingHold = "waiting for the changeover's cancel to end"
+// ErrCancelSent is G10's refusal of a press on a leg whose own cancel has been
+// sent and not answered: Core may be ending it.
+// PIN: TestRelease_NotOnceTheOrdersCancelIsSent
+var ErrCancelSent = errors.New("RELEASE is not offered: its cancel has been sent and Core has not answered, nothing was done")
+
+// OldOrderAt is G10's refusal of a press on an order an open changeover is
+// still clearing from node (ActFacts.OldAt), and the tile's sentence there: the
+// order is the leaving style's, and its RELEASE would read the entering one.
+// PIN: TestChangeoverStart_NoReleaseWhileCoreActs, TestChangeoverStart_TheOldRobotsReleaseIsNeverTheEnteringStyles
+func OldOrderAt(node string) error {
+	return fmt.Errorf("RELEASE is not offered at %s: the changeover waits on Core to clear the robots already in process "+
+		"there, nothing was done", node)
+}
+
+// NotOrderedAt is the refusal of a changeover's own RELEASE (doors 5 and 6) at
+// a position it has not ordered for yet (Task.Waiting).
+// PIN: TestChangeoverStart_NoReleaseWhileCoreActs
+func NotOrderedAt(node string) error {
+	return fmt.Errorf("RELEASE is not offered at %s: the changeover has not ordered its robots there yet, nothing was done", node)
+}
+
+// G10's holds of a re-evaluated intent, a press made before: the node's next
+// wake plans it again, once the cancel has ended, the robots are gone or the
+// START was taken back, or Core has answered the leg's cancel.
+// PIN: TestChangeoverStart_ARememberedReleaseWaitsForItsAct
+const (
+	cancellingHold = "waiting for the changeover's cancel to end"
+	oldOrderHold   = "waiting for Core to clear the robots already in process for the changeover"
+	cancelSentHold = "waiting for Core's answer to its cancel"
+)
 
 // Gate is one row of the table.
 type Gate struct {
@@ -100,8 +130,9 @@ var Gates = []Gate{
 		"a pull on a release whose offer (OfferFor) makes none: every release of a leg an active changeover's task names (any situation but unchanged), under either pointer, on every swap type and at every door, and a produce release, which offers no pull (no page sends one); a press that sends a leg no disposition of its own (the pair's supply, the changeover act's legs that carry no count) is asked with the press's pull",
 		"a press that books parts to the bench refuses, whatever the release lifts: a bench pile drains only until the cutover, which strands what is left of it then, counted by nothing after; offer facts that cannot be read refuse the press (G4)",
 		[]string{"refuse:pulls-no-parts"}},
-	{G10, "a changeover being cancelled",
-		"every leg of an act at a position an open changeover being cancelled changes (its task in any situation but unchanged), at every door; the changeover's own release (doors 5 and 6) whole",
-		"a press refuses, recording nothing (ErrChangeoverCancelling); a re-evaluated intent holds until the cancel ends; a changeover row that cannot be read refuses the press (G4)",
-		[]string{"refuse:cancelling", "hold:cancelling"}},
+	{G10, "an order that is being ended",
+		"every leg of an act, at every door, when a leg is at a position a changeover being cancelled changes (its task in any situation but unchanged), is an order a changeover still clears from a position it changes (engine oldOrdersOf), or has a cancel of its own sent and not answered; the changeover's own release (doors 5 and 6) whole while it is being cancelled, and at a position it has not ordered for",
+		"a press refuses, recording nothing (ErrChangeoverCancelling, OldOrderAt, ErrCancelSent, NotOrderedAt); a sweep leaves out the press with the cancelled leg instead; a re-evaluated intent holds until the cancel ends or is answered, or the changeover has cleared or taken back; a changeover row that cannot be read refuses the press (G4)",
+		[]string{"refuse:cancelling", "hold:cancelling", "refuse:old-robots", "hold:old-robots", "refuse:cancel-sent", "hold:cancel-sent",
+			"out:cancel-sent", "refuse:not-ordered"}},
 }

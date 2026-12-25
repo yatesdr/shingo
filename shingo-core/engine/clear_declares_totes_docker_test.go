@@ -7,6 +7,7 @@ import (
 
 	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
+	"shingocore/service"
 	"shingocore/store/bins"
 )
 
@@ -29,7 +30,7 @@ func TestClearDeclare_InTheCMSClearsTransaction(t *testing.T) {
 	testutil.MustNoErr(t, err, "type the cart")
 
 	two := 2
-	_, err = eng.ClearForReuseStampAndBookDeparture(bin.ID, nodeID, nil, bins.StampNone, &two, nil)
+	_, err = eng.ClearForReuseStampAndBookDeparture(bin.ID, nodeID, nil, bins.StampNone, &two, service.Beside{})
 	testutil.MustNoErr(t, err, "clear and declare at a boundary")
 
 	var totes, declared int

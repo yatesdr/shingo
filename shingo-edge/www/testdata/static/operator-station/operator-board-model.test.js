@@ -758,10 +758,10 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
 {
     const bar = nodes => B({ station: {}, nodes: nodes, serves: [] }).bar;
     eq(bar([bt(1, 'SMN_A1', { bin: NOBIN, outbound: 'FG' })]).buttons.map(x => [x.label, x.enabled, x.act]),
-        [['Request empty', true, { kind: 'request-empty', node: 1 }], ['Pull from market', true, { kind: 'pull-from-market', node: 1 }]],
-        'board bar: Request empty and Pull from market, sentence case');
+        [['Request empty', true, { kind: 'request-empty', node: 1 }]],
+        'board bar: Request empty alone, sentence case, whatever outbound the loader has');
     eq(bar([bt(1, 'SMN_A1', { bin: EMPTYBIN('') })]).buttons.map(x => [x.label, x.enabled]), [['Request empty — bin at node', false]],
-        'board bar: greyed with a bin parked; no Pull from market without an outbound');
+        'board bar: greyed with a bin parked');
     eq(bar([bt(1, 'SMN_A1', { dedicated: true })]), null, 'board bar: not on a home board');
     eq(bar([bt(1, 'ULN_1', { role: 'consume' }), bt(2, 'ULN_2', { role: 'consume' })]), null, 'board bar: not on a shared unloader');
     eq(bar([bt(1, 'ULN_M1', { role: 'consume', parts: ['PART-B', 'PART-A'], bin: NOBIN, operator: true }),

@@ -175,23 +175,24 @@ let lostNext = 0;
 // pendingNext: the next answers are 202 pending (an ask Core has not answered
 // within the tap's wait).
 let pendingNext = 0;
-// getRefusal: while set, a GET is refused with it (409).
-let getRefusal = null;
 // refusals: the bodies the next refused answers carry, in order (else
 // {"error":"refused"}).
 let refusals = [];
+// done: the bodies the next answers that are not refused carry, in order (else
+// {}).
+let done = [];
 let waiting = [];
 function pendingAnswer() {
     const body = { status: 'pending', pending: true, notice: 'Request sent' };
     const res = { ok: true, status: 202, json: async () => body, text: async () => JSON.stringify(body), clone() { return res; } };
     return res;
 }
-function answer(ok, refusal) {
-    const no = refusal || { error: 'refused' };
+function answer(ok, said) {
+    const no = said || { error: 'refused' };
     const res = {
         ok: ok, status: ok ? 200 : 409,
-        json: async () => (ok ? {} : no),
-        text: async () => (ok ? '{}' : JSON.stringify(no)),
+        json: async () => (ok ? said || {} : no),
+        text: async () => JSON.stringify(ok ? said || {} : no),
         clone() { return res; },
     };
     return res;
@@ -201,14 +202,14 @@ function fetchStub(url, opts) {
     const method = opts.method || 'GET';
     requests.push({ method: method, url: url, body: opts.body === undefined ? undefined : JSON.parse(opts.body) });
     census.sent(method, url);
-    if (method === 'GET') return Promise.resolve(getRefusal ? answer(false, getRefusal) : answer(true));
+    if (method === 'GET') return Promise.resolve(answer(true));
     if (lostNext > 0) { lostNext--; return Promise.reject(new TypeError('Failed to fetch')); }
     if (pendingNext > 0) { pendingNext--; return Promise.resolve(pendingAnswer()); }
     const ok = failNext > 0 ? (failNext--, false) : true;
-    const refusal = ok ? undefined : refusals.shift();
-    if (!held) return Promise.resolve(answer(ok, refusal));
+    const said = ok ? done.shift() : refusals.shift();
+    if (!held) return Promise.resolve(answer(ok, said));
     return new Promise(function (resolve, reject) {
-        waiting.push(function () { resolve(answer(ok, refusal)); });
+        waiting.push(function () { resolve(answer(ok, said)); });
         if (opts.signal) {
             opts.signal.addEventListener('abort', function () {
                 const e = new Error('aborted'); e.name = 'AbortError'; reject(e);
@@ -393,6 +394,7 @@ function resetDOM() {
     failNext = 0;
     lostNext = 0;
     refusals = [];
+    done = [];
     waiting = [];
     ctx.closeModal();
     content.innerHTML = '';
@@ -486,6 +488,73 @@ async function tap(node) { await node.click(); await flush(); }
     await submit;
     eq([modal.classList.contains('active'), ctx.getSelectedNodeID()], [true, 2],
         'the prompt\'s release answered after another modal opened: that modal stays');
+}
+
+// ── PULL PARTS asks first where the offer says so ────────────────────────────
+{
+    const SUBMIT = 'release-submit-parts', YES = 'release-parts-confirmed';
+    const says = (html, words) => html.replace(/<[^>]*>/g, '').indexOf(words) >= 0;
+    // open opens the prompt on a line whose bin counts 300, with the offer's
+    // pull_asks as given and the tile's own facts over the plain tile's.
+    const open = async (asks, over) => {
+        resetDOM();
+        const tile = Object.assign(pressTile(1, 'consume', { uop: 300, orders: [staged(501, 'PLN_1')] }), over || {});
+        tile.release_offers['501'].pull_asks = asks;
+        setView([tile]);
+        ctx.openModal(1);
+        await tapModal('release-prompt:');
+    };
+    // pullOf types the chip to n on the station's keypad.
+    const pullOf = async (n) => {
+        await tapPrompt('release-pick:PART-A');
+        await tapPrompt('release-qty-edit:PART-A');
+        for (const key of String(n)) await keys.click({ dataset: { key: key } });
+        await tap(document.getElementById('keypad-ok'));
+        await tapPrompt('release-back');
+    };
+
+    await open(false);
+    await tapPrompt(SUBMIT);
+    eq(posts().map(p => [p.body.disposition, p.body.qty_by_part]), [['capture_lineside', { 'PART-A': 300 }]],
+        'an offer that does not ask: PULL PARTS posts at one tap');
+
+    await open(true);
+    eq(!!action(SUBMIT).dataset.sends, false, 'an offer that asks: PULL PARTS opens a screen, so the page does not grey it');
+    await tapPrompt(SUBMIT);
+    eq([posts().length, ctx.isReleasePromptOpen(), actions().map(a => a.textContent)], [0, true, ['BACK', 'PULL PARTS LINESIDE, RELEASE']],
+        'an offer that asks: PULL PARTS sends nothing and shows BACK and its own words');
+    eq(says(content.innerHTML, 'System shows 300 UoP remaining.'), true, 'with the count the station has of the bin');
+    eq([says(content.innerHTML, 'This will record 300 units at lineside and the bin as empty.'), says(content.innerHTML, 'missing')],
+        [true, false], 'the whole bin pulled: it says the bin is booked empty, and nothing of missing inventory');
+    await tapPrompt('release-back');
+    eq([posts().length, action('release-pick:PART-A').textContent], [0, 'PART-A (300)'], 'BACK returns to the parts and sends nothing');
+
+    // Typed down, it asks all the same, and says what that does to the bin.
+    await pullOf(20);
+    await tapPrompt(SUBMIT);
+    eq([posts().length, says(content.innerHTML, 'System shows 300 UoP remaining.'),
+        says(content.innerHTML, 'This will record 20 units at lineside. The rest stays in the bin.')], [0, true, true],
+        'the chip typed down on a full bin: it asks, on the station\'s count');
+    failNext = 1;
+    await tapPrompt(YES);
+    eq([posts().length, action(YES).disabled], [1, false], 'refused: the same screen stays, live');
+    await tapPrompt(YES);
+    eq(posts().map(p => [p.body.qty_by_part, p.body.qty_by_part_suggested]).pop(), [{ 'PART-A': 20 }, { 'PART-A': 300 }],
+        'the yes posts what the chips say');
+
+    // Nothing left on the chips is RELEASE EMPTY's body: the bin is booked empty.
+    await open(true);
+    await pullOf(0);
+    await tapPrompt(SUBMIT);
+    eq(says(content.innerHTML, 'This will record nothing at lineside and the bin as empty.'), true, 'the chip typed to 0: it says so');
+
+    // The bin's part is not the claim's: its count reads at its own ratio.
+    const other = { bin_ratio: 2, active_claim: { payload_code: 'PART-B', pieces_per_cycle: 8, role: 'consume', swap_mode: 'single_robot' } };
+    await open(true, other);
+    eq(action('release-pick:PART-A').textContent, 'PART-A (150 UoP \u00b7 300 parts)', 'the chip of a bin of another part than the claim\'s');
+    await tapPrompt(SUBMIT);
+    eq([says(content.innerHTML, 'System shows 150 UoP (300 parts) remaining.'), says(content.innerHTML, 'This will record 300 parts at lineside')],
+        [true, true], 'and its warning, in UoP and parts');
 }
 
 // ── One request per tap ────────────────────────────────────────────────────
@@ -894,11 +963,10 @@ async function tap(node) { await node.click(); await flush(); }
     // The board's bar, and the keypad: OK sends only where the number is the act.
     resetDOM();
     const bar = loaderTile(1, 'SMN_B1', { bin: { occupied: false } });
-    bar.loader.outbound_dest = 'MARKET';
     setView([bar]);
     ctx.renderGrid();
     eq(split(document.getElementById('os-grid').descendants().find(n => n.classList.contains('os-pc-bar')).children),
-        { sends: ['Request empty'], opens: ['Pull from market'] }, 'the board\'s bar');
+        { sends: ['Request empty'], opens: [] }, 'the board\'s bar');
     const ok = document.getElementById('keypad-ok');
     resetDOM();
     mods['operator-render.js'].confirmUnloadHeld(1, 'PRESS', 4, false, 20, 'PART-A');
@@ -940,21 +1008,8 @@ async function tap(node) { await node.click(); await flush(); }
     eq(await ctx.postAction('/api/process-nodes/2/record-count', { actual_uop: 3 }, loadView), true, 'another node is not held');
 }
 
-// ── The market picker says a refusal in its own words ─────────────────────────
+// ── The homes' picker, with the bins not known ───────────────────────────────
 {
-    // The Edge with no answer from Core refuses the market's bins with the type's
-    // sentence (www writeRefusal); the picker says it, not "Could not load".
-    resetDOM();
-    const said = 'Core has not answered for SMN-1, nothing was done';
-    getRefusal = { error: said, notice: true };
-    mods['operator-render.js'].showPullFromMarketPicker(4);
-    await flush();
-    getRefusal = null;
-    const o = overlays()[overlays().length - 1];
-    eq(o && o.descendants().some(n => n.textContent === said), true, 'the picker says the refusal\'s sentence');
-    eq(o && o.descendants().some(n => /No bins/.test(n.textContent)), false, 'and does not say the market has no bins');
-    o.remove();
-
     // The homes' picker reads the view's bins: not known, it does not say that
     // no home has a partial ready.
     const homes = async (bins) => {
@@ -1107,11 +1162,11 @@ async function tap(node) { await node.click(); await flush(); }
     // CANCEL, which may ask Core's confirm) goes to it in place of the plain
     // post; the request is re-sent only once the taker says it is done.
     const took = [];
-    let done = false;
-    ctx.takeExitAs('cancel_changeover', async (url) => { took.push(url); return done; });
+    let stopped = false;
+    ctx.takeExitAs('cancel_changeover', async (url) => { took.push(url); return stopped; });
     for (const [answer, resent] of [[false, []], [true, [REQ + ' {"quantity":1}']]]) {
         resetDOM();
-        done = answer;
+        stopped = answer;
         failNext = 1;
         refusals = [refusedWithExit()];
         await ctx.postAction(REQ, { quantity: 1 }, loadView);
@@ -1121,6 +1176,17 @@ async function tap(node) { await node.click(); await flush(); }
             'for the exit itself, the request re-sent only when done');
     }
     ctx.takeExitAs('cancel_changeover', undefined);
+}
+
+// ── A tap that stood, and what else the person needs to know (www writeTap) ──
+{
+    resetDOM();
+    const CLEAR = '/api/process-nodes/1/clear-bin';
+    const up = () => toastsUp().map(t => [toastWords(t), t.classList.contains('notice-toast--warning')]);
+    done = [{ message: 'bin cleared, but nothing takes it away', warn: true }, { message: 'the line takes the bin straight off WIN-1' }, { status: 'ok' }];
+    for (let i = 0; i < 3; i++) eq(await ctx.postAction(CLEAR, {}, loadView), true, 'the tap stood: true');
+    eq(up(), [['bin cleared, but nothing takes it away', true], ['the line takes the bin straight off WIN-1', false]],
+        'an answer\'s message is said, a warning as one; an answer with none says nothing');
 }
 
 eq(census.unmarked(), [], 'every button whose tap sent a request is marked data-sends');

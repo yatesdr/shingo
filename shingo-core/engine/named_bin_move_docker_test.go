@@ -12,6 +12,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/messaging"
@@ -277,6 +278,153 @@ func TestNamedBinMove_HoldOfABinNotAtTheSourceIsRefused(t *testing.T) {
 	}
 	if held, by := holdOfBin(t, db, bin.ID); held || by != "" {
 		t.Errorf("a refused hold marked the bin: {%v %q}", held, by)
+	}
+}
+
+// A STATION'S RELEASE IS ONE ACT TOO: the move that takes a verified bin out of
+// containment ends its hold in its birth (protocol.OrderRequest.QualityRelease).
+// The hold makes the move wait for nothing, and a move that is refused leaves it
+// on.
+// cost: 3 leaves, each its own database: a move born, and the two refusals.
+func TestQualityHold_AReleaseRidesItsMove(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		away   bool // the bin does not stand where the station read it
+		locked bool // a person locked the bin on Core's bins page
+		detail string
+	}{
+		{name: "the bin leaves with its hold off"},
+		{name: "not at the source", away: true, detail: "bin QR-BIN is not at that source (QR-HOLD)"},
+		{name: "a person locked it", locked: true, detail: "bin QR-BIN is locked"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			testdb.SetupTestData(t, db)
+			ids := map[string]int64{}
+			for _, name := range []string{"QR-HOLD", "QR-FG", "QR-AWAY"} {
+				n := &nodes.Node{Name: name, Enabled: true}
+				testutil.MustNoErr(t, db.CreateNode(n), "node "+name)
+				ids[name] = n.ID
+			}
+			at := ids["QR-HOLD"]
+			if c.away {
+				at = ids["QR-AWAY"]
+			}
+			bin := createTestBinAtNode(t, db, "", at, "QR-BIN")
+			testutil.MustNoErr(t, db.SetBinQualityHold(bin.ID, true, "edge.qh"), "the bin is held")
+			_, err := db.Exec(`UPDATE bins SET locked = $2 WHERE id = $1`, bin.ID, c.locked)
+			testutil.MustNoErr(t, err, "the lock")
+			eng := newTestEngine(t, db, simulator.New())
+			var pushed atomic.Int32
+			eng.SetContainmentChangedFunc(func() { pushed.Add(1) })
+			env := testEnvelope()
+			env.ID = "env-qr"
+
+			refused := eng.Dispatcher().RefusalsFor(env, func() {
+				eng.Dispatcher().HandleOrderRequest(env, &protocol.OrderRequest{
+					OrderUUID: "qr-move", OrderType: protocol.OrderTypeMove, Quantity: 1,
+					SourceNode: "QR-HOLD", DeliveryNode: "QR-FG", BinID: bin.ID, QualityRelease: true,
+				})
+			})
+			held, by := holdOfBin(t, db, bin.ID)
+			if c.detail != "" {
+				if len(refused) != 1 || !strings.Contains(refused[0].Detail, c.detail) {
+					t.Errorf("refusals = %+v, want one saying %q", refused, c.detail)
+				}
+				if o, err := db.GetOrderByUUID("qr-move"); err == nil && o != nil {
+					t.Errorf("a refused release was born: order %d", o.ID)
+				}
+				if !held || by != "edge.qh" {
+					t.Errorf("a refused release left the bin's hold {%v %q}, want held by edge.qh", held, by)
+				}
+				return
+			}
+			if len(refused) != 0 {
+				t.Fatalf("the release was refused: %+v", refused)
+			}
+			if held || by != "" {
+				t.Errorf("the bin's hold = {%v %q}, want none", held, by)
+			}
+			if o := testdb.RequireOrder(t, db, "qr-move"); o.Status != protocol.StatusDispatched {
+				t.Errorf("the release is %s (%s), want dispatched: a quality hold is not a lock", o.Status, o.QueueCause)
+			}
+			if pushed.Load() == 0 {
+				t.Error("the release pushed no containment snapshot")
+			}
+		})
+	}
+}
+
+// A HOLD BEHIND A LIGHT CURTAIN IS THE SAME ONE ACT: its order waits before it
+// lifts, so it is a multi-step one, and its hold goes on the bin its pickup
+// names (protocol.ComplexOrderRequest.QualityHoldBy). A person's lock makes the
+// order wait, and the bin is held meanwhile. An order that names no bin to hold
+// is refused, and nothing is born.
+// cost: 3 leaves, each its own database: a born hold, a locked bin's, a refusal.
+func TestQualityHold_ACurtainedLinesHoldRidesItsOrder(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name            string
+		locked, unnamed bool
+		cause           dispatch.QueueCause
+	}{
+		{name: "the bin on the line"},
+		{name: "a person locked it", locked: true, cause: dispatch.CauseReserveHolding},
+		{name: "no pickup names a bin", unnamed: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			testdb.SetupTestData(t, db)
+			line, hold := &nodes.Node{Name: "QC-LINE", Enabled: true}, &nodes.Node{Name: "QC-HOLD", Enabled: true}
+			for _, n := range []*nodes.Node{line, hold} {
+				testutil.MustNoErr(t, db.CreateNode(n), "node "+n.Name)
+			}
+			bin := createTestBinAtNode(t, db, "", line.ID, "QC-BIN")
+			_, err := db.Exec(`UPDATE bins SET locked = $2 WHERE id = $1`, bin.ID, c.locked)
+			testutil.MustNoErr(t, err, "the lock")
+			eng := newTestEngine(t, db, simulator.New())
+			var pushed atomic.Int32
+			eng.SetContainmentChangedFunc(func() { pushed.Add(1) })
+			env := testEnvelope()
+			env.ID = "env-qc"
+			named := bin.ID
+			if c.unnamed {
+				named = 0
+			}
+
+			refused := eng.Dispatcher().RefusalsFor(env, func() {
+				eng.Dispatcher().HandleComplexOrderRequest(env, &protocol.ComplexOrderRequest{
+					OrderUUID: "qc-order", Quantity: 1, ProcessNode: line.Name, QualityHoldBy: "edge.qh",
+					Steps: []protocol.ComplexOrderStep{
+						{Action: protocol.ActionWait, Node: line.Name, WaitKind: protocol.WaitKindStation},
+						{Action: protocol.ActionPickup, Node: line.Name, BinID: named, Takes: protocol.TakesOld},
+						{Action: protocol.ActionDropoff, Node: hold.Name},
+					},
+				})
+			})
+			held, by := holdOfBin(t, db, bin.ID)
+			if c.unnamed {
+				if o, err := db.GetOrderByUUID("qc-order"); len(refused) != 1 || (err == nil && o != nil) || held {
+					t.Errorf("a hold on no bin: refusals %+v, order %+v, held %t, want one refusal and nothing written", refused, o, held)
+				}
+				return
+			}
+			if len(refused) != 0 {
+				t.Fatalf("the hold was refused: %+v", refused)
+			}
+			if o := testdb.RequireOrder(t, db, "qc-order"); o.QueueCause != string(c.cause) {
+				t.Errorf("the order is %s for %q, want %q", o.Status, o.QueueCause, c.cause)
+			}
+			if !held || by != "edge.qh" {
+				t.Errorf("the bin's hold = {%v %q}, want held by edge.qh", held, by)
+			}
+			if pushed.Load() == 0 {
+				t.Error("the hold pushed no containment snapshot")
+			}
+		})
 	}
 }
 

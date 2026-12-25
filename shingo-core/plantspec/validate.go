@@ -404,8 +404,6 @@ func (p *Plant) Validate() error {
 				add("%s: single_robot requires inbound_staging and outbound_staging (distinct nodes), or neither (No staging)", where)
 			case c.InboundStaging == "" && c.KeepStagedNode != "":
 				add("%s: single_robot with no staging fetches from keep_staged_node %q and needs a staging node; set inbound_staging and outbound_staging", where, c.KeepStagedNode)
-			case c.InboundStaging == "" && c.InboundSource == "":
-				add("%s: single_robot with no staging fetches the new bin from its inbound_source, and none is set", where)
 			}
 			if c.InboundStaging != "" && c.InboundStaging == c.OutboundStaging {
 				add("%s: single_robot inbound_staging and outbound_staging must be DISTINCT nodes (got %q for both — new + old bins collide)", where, c.InboundStaging)
@@ -413,8 +411,6 @@ func (p *Plant) Validate() error {
 		case protocol.SwapModeTwoRobot:
 			if c.InboundStaging == "" {
 				switch src := c.InboundSource; {
-				case src == "":
-					add("%s: two_robot with no inbound_staging waits at its inbound_source, and none is set", where)
 				case c.KeepStagedNode != "":
 					add("%s: two_robot with no inbound_staging fetches from keep_staged_node %q and has nowhere to wait; set inbound_staging", where, c.KeepStagedNode)
 				case nodes[src] == "lane":

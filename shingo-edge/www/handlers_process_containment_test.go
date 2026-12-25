@@ -27,6 +27,7 @@ func TestApiProcessContainmentSetting(t *testing.T) {
 		StyleID: styleID, CoreNodeName: "PLN-1", Role: "produce",
 		SwapMode: "two_robot", PayloadCode: "PART-H",
 		InboundStaging: "STG-1", OutboundDestination: "FG-9",
+		InboundSource: "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "seed produce claim")
 

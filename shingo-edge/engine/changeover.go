@@ -29,11 +29,12 @@ type ChangeoverNodeDiff struct {
 	Situation    ChangeoverSituation
 	FromClaim    *processes.NodeClaim // nil for "add" situations
 	ToClaim      *processes.NodeClaim // nil for "drop" situations
-	// AlreadyDone marks a node the claims say changes but which already holds
-	// the incoming style's part (applyAlreadyDone): planned Unchanged, so it
-	// moves nothing, yet still a CHANGING node to the start's gates, so an
-	// order the outgoing style left at it is cancelled or blocks the start
-	// rather than delivering the old part onto a node the new style runs.
+	// AlreadyDone marks a node the claims say changes where what the entering
+	// style wants already stands (applyAlreadyDone, ApplySequentialReuseShortcut):
+	// the plan moves nothing there. It changes in every other way: START's act
+	// names it, so an order the leaving style left at it does not deliver the old
+	// part, and its task waits with the rest and is finished when the orders are
+	// made (Engine.planClearPositions), from the line as it stands then.
 	AlreadyDone bool
 }
 
@@ -209,47 +210,38 @@ func ridesBinAt(catalog []protocol.PayloadBinTypeInfo, state func(string) NodeSt
 	return ridesStanding(catalog, from.PayloadCode, to.PayloadCode, standing)
 }
 
-// ApplySequentialReuseShortcut turns a produce sequential press's parked-side
-// Swap into Unchanged when the entering part may ride the empty standing there
-// (ridesBinAt): the parked side holds an empty the running style rode, and when
-// it is one the entering style may ride, swapping it is a trip that moves
-// nothing. A parked side Core's record reads empty is swapped, so it is brought
-// one. Produce on both sides only: a consume parked side holds the leaving
-// style's material, and an entering consume style wants a full. It keys on the
-// carrier, never on payload, since empties have no style. Its caller runs it
-// only once Core's catalog has arrived (payloadBinTypesKnown).
-// PIN: TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide, TestSequentialReuseSkip_NeverSkipsConsume, TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide
+// ApplySequentialReuseShortcut marks AlreadyDone each side of a produce
+// Sequential A/B line that holds an empty the entering part may ride: swapping
+// it would trade an empty for an empty. It reads what stands there and never which
+// side the line pulls from, since a RELEASE moves the line off a side still
+// holding parts. Produce on both styles only: an entering consume style wants a
+// full, and a consume side holds the leaving style's material. Its caller runs
+// it only once Core's catalog has arrived (payloadBinTypesKnown).
+// PIN: TestSequentialReuseSkip_OnlyASideHoldingAnEmptyIsLeftOut, TestSequentialReuseSkip_NeverSkipsConsume, TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide
 func ApplySequentialReuseShortcut(diffs []ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo,
-	state func(string) NodeState, activePull map[string]bool) []ChangeoverNodeDiff {
-	out := make([]ChangeoverNodeDiff, 0, len(diffs))
-	for _, d := range diffs {
-		if !sequentialParkedSideReuses(d, catalog, state, activePull) {
-			out = append(out, d)
-			continue
+	state func(string) NodeState) []ChangeoverNodeDiff {
+	out := slices.Clone(diffs)
+	for i := range out {
+		if sideHoldsAnEmpty(out[i], catalog, state) {
+			out[i].AlreadyDone = true
 		}
-		d.Situation = SituationUnchanged
-		out = append(out, d)
 	}
 	return out
 }
 
-// sequentialParkedSideReuses is the predicate above, as one readable question.
-func sequentialParkedSideReuses(d ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo,
-	state func(string) NodeState, activePull map[string]bool) bool {
-	if d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil {
+// sideHoldsAnEmpty is the predicate above: a bin bound at the seat, no parts in
+// it by the station's count, and the same bin in Core's record, of a type the
+// entering part may ride. A copy that cannot answer, a count with no counter
+// behind it, or two records that name different bins is no evidence of an empty,
+// and the side is swapped.
+func sideHoldsAnEmpty(d ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo, state func(string) NodeState) bool {
+	if state == nil || d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil ||
+		d.FromClaim.ABPartner() == "" ||
+		d.FromClaim.Role != protocol.ClaimRoleProduce || d.ToClaim.Role != protocol.ClaimRoleProduce {
 		return false
 	}
-	if d.FromClaim.ABPartner() == "" {
-		return false
-	}
-	if d.FromClaim.Role != protocol.ClaimRoleProduce || d.ToClaim.Role != protocol.ClaimRoleProduce {
-		// Consume always changes over; and the empty standing there is the one
-		// the entering style wants only when it too produces there
-		// (TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide).
-		return false
-	}
-	inactive, _ := resolveSequentialActivePull(d.FromClaim, activePull)
-	return inactive != "" && d.CoreNodeName == inactive && !(state != nil && state(inactive).Empty) && ridesBinAt(catalog, state, d.FromClaim, d.ToClaim, d.CoreNodeName)
+	st := state(d.CoreNodeName)
+	return st.Shown && st.Drain == Drained && ridesBinAt(catalog, state, d.FromClaim, d.ToClaim, d.CoreNodeName)
 }
 
 // shouldFanOutPressIndex reports whether the diff is a press-index
@@ -446,31 +438,37 @@ const (
 // NodeState is what the changeover planner reads about a node before it
 // plans it: the seat (a bin bound, none, or unknown), the part the carrier on
 // it is (the lineside identity, written only through recordLinesideCarrier),
-// and the counter's word on whether that carrier is drained. One reader
-// (Engine.nodeStateAt) serves every rule below and the start gate's seat read.
+// the counter's word on whether that carrier is drained, and whether the line
+// pulls from it. One reader (Engine.nodeStateAt) serves every rule below and
+// the start gate's seat read.
 type NodeState struct {
 	Seat      Seat
 	Part      string
 	PartKnown bool
 	Drain     DrainState
+	// Pulls is the node's pull bit: which side of an A/B line runs.
+	Pulls bool
 	// Empty is Core's record, as the bins copy holds it, reading no bin there.
 	// False when the copy cannot answer, and so in the zero NodeState. It only
-	// ever stops the plan leaving work out (applyAlreadyDone,
-	// ApplySequentialReuseShortcut, rule 12): what a lift at an empty place needs
-	// is Core's to say as it sends the robots.
+	// ever stops the plan leaving work out (applyAlreadyDone, rule 12): what a
+	// lift at an empty place needs is Core's to say as it sends the robots.
 	Empty bool
+	// Shown is Core's record, as the bins copy holds it, showing at the node the
+	// very bin the seat binds: the two records agree on what stands there. False
+	// with no bin bound, and when the copy cannot answer.
+	Shown bool
 	// BinType is the bin type code Core's record names for the bin there, read
 	// where the copy holds a bin; blank when it names none or cannot answer.
 	// The carrier rule reads it (ridesBinAt).
 	BinType string
 }
 
-// applyAlreadyDone plans Unchanged, and marks AlreadyDone, each one-position
-// consume node that holds the entering style's known, undrained part
-// (holdsTheIncomingPart), so a changeover planned again after a cancel does not
-// swap a finished node. Every other node is sent its whole swap whatever stands
-// there (docs/changeover-rules.md, "Reading the line"); a nil state changes
-// nothing.
+// applyAlreadyDone marks AlreadyDone each one-position consume node that holds
+// the entering style's known, undrained part (holdsTheIncomingPart), so a
+// changeover planned again after a cancel does not swap a finished node. Every
+// other node but an A/B side holding an empty (ApplySequentialReuseShortcut) is
+// sent its whole swap whatever stands there (docs/changeover-rules.md, "Reading
+// the line"); a nil state changes nothing.
 // PIN: TestApplyAlreadyDone
 func applyAlreadyDone(diffs []ChangeoverNodeDiff, state func(coreNodeName string) NodeState) []ChangeoverNodeDiff {
 	if state == nil {
@@ -482,7 +480,7 @@ func applyAlreadyDone(diffs []ChangeoverNodeDiff, state func(coreNodeName string
 			continue
 		}
 		if holdsTheIncomingPart(*d, state(d.CoreNodeName)) {
-			d.Situation, d.AlreadyDone = SituationUnchanged, true
+			d.AlreadyDone = true
 		}
 	}
 	return diffs

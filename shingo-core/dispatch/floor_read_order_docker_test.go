@@ -45,7 +45,7 @@ func TestFloorReads_ABinLandingBetweenTheTwoReadsIsSeen(t *testing.T) {
 		}},
 		{"the kept spot a tool change's leg clears", "SPOT", 3, func(d *Dispatcher, asker *orders.Order) (bool, error) {
 			sent := prResolved(prPick("SPOT"), prDrop("IN"))
-			sent[0].IfThere = true
+			sent[0].Takes = protocol.TakesClear
 			f := plan.Floor{Spares: map[string]plan.Spare{}, InTheWay: map[string]plan.InTheWay{}}
 			err := d.inTheWay(asker, sent, 0, &f)
 			return len(f.Spares)+len(f.InTheWay) > 0, err
@@ -88,7 +88,7 @@ func TestFloorReads_ABinLandingBetweenTheTwoReadsIsSeen(t *testing.T) {
 				testutil.MustNoErr(t, lockWaiters(r.db, 1), "the second read waits")
 				hold = next
 			}
-			r.land(hold, "")
+			r.land(hold, "refill")
 			testutil.MustNoErr(t, hold.Commit(), "the bin lands")
 			testutil.MustNoErr(t, <-read, "read the floor")
 			if !saw {

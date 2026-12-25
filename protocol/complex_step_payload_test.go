@@ -112,18 +112,18 @@ func TestComplexOrderStep_ElseFrom_MixedVersion(t *testing.T) {
 	}
 }
 
-// TestComplexOrderStep_IfThere_MixedVersion: a lift that clears a node reads, at
-// a Core that never heard of the field, as a plain lift there; any other lift
-// sends nothing.
-func TestComplexOrderStep_IfThere_MixedVersion(t *testing.T) {
+// TestComplexOrderStep_Takes_MixedVersion: a lift that says which bin it is for
+// reads, at a Core that never heard of the field, as a plain lift there; an older
+// station's lift says nothing.
+func TestComplexOrderStep_Takes_MixedVersion(t *testing.T) {
 	step := ComplexOrderStep{Action: ActionPickup, Node: "SPOT"}
 	plain, err := json.Marshal(step)
 	testutil.MustNoErr(t, err, "marshal")
-	if strings.Contains(string(plain), "if_there") {
-		t.Errorf("a lift that clears nothing says so: %s", plain)
+	if strings.Contains(string(plain), "takes") {
+		t.Errorf("a lift that does not say which bin it is for sends a word: %s", plain)
 	}
 	clears := step
-	clears.IfThere = true
+	clears.Takes = TakesClear
 	buf, err := json.Marshal(clears)
 	testutil.MustNoErr(t, err, "marshal")
 	var got ComplexOrderStep

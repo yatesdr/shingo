@@ -2,13 +2,12 @@ package engine
 
 // release_doors.go: every release door, as an adapter. A door builds its act
 // (its origin, purpose and leg set) and runs it: the act's plan asks the loader
-// for what it needs and decides every leg (release.PlanAct: scope, the trunk's
-// gates, G1, G3, G6, G7), and the commit carries it out. No door here reads,
-// writes or refuses anything itself, and the gate table's plans are called
-// from this file alone (the census: releaseTrunkCallers, releasePlanCallers in
-// release_census_test.go). A held leg waits on its intent, not a door: the
-// intent worker re-plans it on each wake (wakeIntents) and on a floor while a
-// machine-owned hold stands (intentFloor).
+// for what it needs and decides every leg (release.PlanAct), and the commit
+// carries it out. No door here reads, writes or refuses anything itself, and the
+// gate table's plans are called from this file alone (the census:
+// releaseTrunkCallers, releasePlanCallers in release_census_test.go). A held leg
+// waits on its intent, not a door: the intent worker re-plans it on each wake
+// (wakeIntents) and on a floor while a machine-owned hold stands (intentFloor).
 // PIN: TestReleaseDoorsDecideNothing, TestReleasePlanCallersAreCensused, TestReleaseTrunkCallersAreCensused
 //
 //	1  operator pair click          ReleaseStagedOrders
@@ -88,17 +87,6 @@ func actLegsOf(lls []*legLoad) []release.ActLeg {
 	return out
 }
 
-// refuseWhileCoreActs refuses a RELEASE tapped at a waiting position of an
-// open changeover while a changeover act naming it is out (loadWaitsOnCore,
-// release.WaitsOnCore): a tap that still arrives (a stale screen, a tap in
-// flight) is refused before anything is written.
-func (e *Engine) refuseWhileCoreActs(nodeID int64) error {
-	if node := e.loadWaitsOnCore(nodeID); node != "" {
-		return release.WaitsOnCore(node)
-	}
-	return nil
-}
-
 // ── Door 2 ────────────────────────────────────────────────────────────────
 
 // ReleaseOrderWithLineside performs the operator's release click on one
@@ -108,9 +96,6 @@ func (e *Engine) refuseWhileCoreActs(nodeID int64) error {
 // holds with an intent (the curtain, a lift, Core unreachable), and an order
 // Core will not release is refused with Core's own account of why.
 func (e *Engine) ReleaseOrderWithLineside(orderID int64, disp ReleaseDisposition) error {
-	if node := e.loadOrderWaitsOnCore(orderID); node != "" {
-		return release.WaitsOnCore(node)
-	}
 	act := e.newAct(release.OriginStationOrder, 0, disp.CalledBy)
 	act.declareFull = disp.DeclareFull
 	unlock := e.lockOrderNode(orderID)
@@ -132,9 +117,6 @@ func (e *Engine) ReleaseOrderWithLineside(orderID int64, disp ReleaseDisposition
 // (release.PlanPair's Route, releaseChangeoverNode).
 // PIN: TestReleaseS5Pins, TestScenario_TwoRobotSupplyDiggingAtThePress_GoesOnThatPress (integration)
 func (e *Engine) ReleaseStagedOrders(nodeID int64, disp ReleaseDisposition) error {
-	if err := e.refuseWhileCoreActs(nodeID); err != nil {
-		return err
-	}
 	act := e.newAct(release.OriginStationPair, nodeID, disp.CalledBy)
 	act.declareFull = disp.DeclareFull
 	unlock := e.lockNode(nodeID)
@@ -225,11 +207,6 @@ func (e *Engine) ReleaseChangeoverWaitFor(processID, processNodeID int64, purpos
 }
 
 func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp ReleaseDisposition, purpose release.Purpose) (ReleaseChangeoverWaitResult, error) {
-	if onlyNodeID != 0 {
-		if err := e.refuseWhileCoreActs(onlyNodeID); err != nil {
-			return ReleaseChangeoverWaitResult{}, err
-		}
-	}
 	origin, scope := release.OriginChangeoverSweep, "all-nodes"
 	if onlyNodeID != 0 {
 		origin, scope = release.OriginChangeoverNode, fmt.Sprintf("node=%d", onlyNodeID)

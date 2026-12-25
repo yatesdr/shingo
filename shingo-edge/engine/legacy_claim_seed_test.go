@@ -27,9 +27,9 @@ import (
 //	             first non-empty sync; the tests below that seed one pin
 //	             that arm.
 //
-// For a retired mode it upserts with a configurable placeholder (to pass the
-// allowlist), then rewrites swap_mode directly, the legacy row shape the read
-// path tolerates; every other mode passes through to UpsertStyleNodeClaim. A
+// For a retired mode it upserts with a configurable placeholder and the two
+// ends that one requires, then rewrites the three columns to what the seed
+// asked for, the legacy row shape the read path tolerates; every other mode passes through to UpsertStyleNodeClaim. A
 // seed here is not a claim that a plant has one. It is also where a seed's
 // capacity lands (seedClaimCapacity).
 func upsertClaimRetiredMode(db *store.DB, in processes.NodeClaimInput) (int64, error) {
@@ -40,13 +40,15 @@ func upsertClaimRetiredMode(db *store.DB, in processes.NodeClaimInput) (int64, e
 	if !retired {
 		return db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 	}
-	want := in.SwapMode
-	in.SwapMode = protocol.SwapModeSequential // placeholder to pass the allowlist
+	want := in
+	in.SwapMode = protocol.SwapModeSequential // placeholders to pass the allowlist
+	in.InboundSource, in.OutboundDestination = "SEED-SRC", "SEED-DST"
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 	if err != nil {
 		return id, err
 	}
-	if _, err := db.DB.Exec(`UPDATE style_node_claims SET swap_mode=? WHERE id=?`, string(want), id); err != nil {
+	if _, err := db.DB.Exec(`UPDATE style_node_claims SET swap_mode=?, inbound_source=?, outbound_destination=? WHERE id=?`,
+		string(want.SwapMode), want.InboundSource, want.OutboundDestination, id); err != nil {
 		return id, err
 	}
 	return id, nil

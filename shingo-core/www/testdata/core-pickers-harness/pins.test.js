@@ -1214,10 +1214,9 @@ function testOrdersPage() {
     doc.getElementById('page-data').dataset = { authenticated: 'true', nodes: JSON.stringify(fx.nodes), payloads: JSON.stringify(fx.payloads) };
     // The selects start on their first option, as the browser starts them.
     seedSelects(doc, 'templates/test-orders.html');
-    ['k-source-node', 'k-delivery-node', 'kc-location', 'kc-paired', 'kc-staging1', 'kc-staging2', 'kc-outgoing',
-        'cx-location', 'cx-paired', 'cx-staging1', 'cx-staging2', 'cx-outgoing',
+    ['k-source-node', 'k-delivery-node', 'kc-location', 'kc-paired', 'kc-full-source', 'kc-staging1', 'kc-staging2', 'kc-outgoing',
+        'cx-location', 'cx-paired', 'cx-full-source', 'cx-staging1', 'cx-staging2', 'cx-outgoing',
         'd-from-node', 'd-to-node'].forEach((id) => { doc.getElementById(id).dataset = { placeholder: '-- select --' }; });
-    ['kc-full-source', 'cx-full-source'].forEach((id) => { doc.getElementById(id).dataset = { placeholder: 'Core Decides' }; });
     doc.getElementById('k-payload').dataset = { placeholder: '-- select payload --' };
     ['kc-payload', 'cx-payload'].forEach((id) => { doc.getElementById(id).dataset = { placeholder: '-- optional --' }; });
     // The page's stream handlers, by event, as the bus would hold them.
@@ -1274,7 +1273,7 @@ async function testOrdersPins() {
     };
     const complex = (prefix) => {
         val(prefix + '-cycle-mode', modes[1]); val(prefix + '-location', 'GRP-A-L1-S1'); val(prefix + '-payload', 'PART-A');
-        val(prefix + '-full-source', ''); val(prefix + '-staging1', 'SPOT-9'); val(prefix + '-staging2', '');
+        val(prefix + '-full-source', 'GRP-B-N1'); val(prefix + '-staging1', 'SPOT-9'); val(prefix + '-staging2', '');
         val(prefix + '-outgoing', 'GRP-B'); val(prefix + '-priority', '0'); val(prefix + '-leg', ''); val(prefix + '-paired', '');
     };
     // The Index Swap as the template offers it, or a line saying it does not.
@@ -1282,13 +1281,13 @@ async function testOrdersPins() {
     const cases = [
         ['Kafka order: move GRP-A -> LINE-1, PART-A', () => { kafka(); t.p.run('submitKafkaOrder()'); }],
         ['Kafka order, no payload', () => { kafka(); val('k-payload', ''); t.p.run('submitKafkaOrder()'); }],
-        ['Kafka complex, ' + modes[1] + ' at GRP-A-L1-S1, staging SPOT-9, out GRP-B, source "Core Decides"',
+        ['Kafka complex, ' + modes[1] + ' at GRP-A-L1-S1, staging SPOT-9, out GRP-B, source GRP-B-N1',
             () => { complex('kc'); t.p.run('submitKafkaComplexOrder()'); }],
         ['Direct order: from GRP-B-N1 (id 6) to LINE-1 (id 8)', () => { val('d-from-node', '6'); val('d-to-node', '8'); val('d-priority', '0'); t.p.run('submitDirectOrder()'); }],
         ['Direct order, no "to"', () => { val('d-from-node', '6'); val('d-to-node', ''); t.p.run('submitDirectOrder()'); }],
         ['Direct complex, the same five as the Kafka one', () => { complex('cx'); t.p.run('submitComplexOrder()'); }],
         ['Kafka complex, ' + modes[0] + ' Order B at GRP-A-L1-S1, from GRP-B-N1',
-            () => { complex('kc'); val('kc-cycle-mode', modes[0]); val('kc-leg', 'backfill'); val('kc-full-source', 'GRP-B-N1'); t.p.run('submitKafkaComplexOrder()'); }],
+            () => { complex('kc'); val('kc-cycle-mode', modes[0]); val('kc-leg', 'backfill'); t.p.run('submitKafkaComplexOrder()'); }],
         ['Direct complex, ' + index + ' at GRP-A-L1-S1, back position GRP-A-L1-S2',
             () => { complex('cx'); val('cx-cycle-mode', index); val('cx-paired', 'GRP-A-L1-S2'); t.p.run('submitComplexOrder()'); }],
     ];

@@ -256,6 +256,36 @@ leg, a pair's hand takes its second leg's row with that leg's own CAS before
 that leg's statements test it, and every other writer tests only the order it
 writes for.
 
+A tap at a loader's window (`dispatch.TapWindow`: a LOAD, a CLEAR or a PUSH)
+ends the cart's trip out and writes the one the cart now owes in its own
+transaction, and takes its locks in this order: the stations its count anchors
+at, `FOR SHARE`; the rows of every live order that is the cart's trip or softly
+holds the cart, by id, in one statement (`orders.LockTripsOutTx`); the new trip's
+slot; its hold on the cart; the cart's row. Slots before carts, as the hand takes
+them, so a tap and a hand that want one cart meet at the trip's order row and one
+waits for the other there (`TestWindowTrip_ATapAndTheHandNeitherErrs`). What it
+decides on, it reads after the wait: who holds the cart in a statement after the
+lock, and once it has the cart's row whether another trip was written meanwhile
+and whether the cart is still of the generation the tap read (`delta_epoch`, which
+every load and clear moves on). Either one undoes the tap, which runs once more on
+what stands (`TestWindowTrip_ATapThatLookedTooEarlyGoesOnceMore`). Which of two
+taps has the row first is not theirs to say: one that has written its trip shares
+the cart's key and skips the row's queue.
+
+A bin a person set down with a robot, having lifted it off a window
+(`service.BinService.SetDownByHand`), ends that trip the same way and writes none:
+the stations of both nodes, `FOR SHARE`; the trips' rows
+(`dispatch.EndWaitingTripsTx`); the cart's row (`helpers.Moves.HoldTx`). A trip
+written or given a robot meanwhile undoes it, and it runs once more
+(`TestHandMove_ASetDownMeetsAPushOrTheHand`).
+
+The cart's row is locked `FOR NO KEY UPDATE`, the lock an `UPDATE` takes, by the
+tap and by what the tap runs after it, and by that set-down. An order's INSERT names its cart, which
+shares the cart's key (`order_bins.bin_id` is a foreign key), so two taps at once
+both have the key shared while the second waits for the first's hold: a
+`FOR UPDATE` in the first would wait for the second and close a cycle
+(`TestSendOut_TwoTapsMakeOneOrder`, `TestWindowTrip_TwoTapsAtOnce`).
+
 The share lock is on the owner's own order row, taken after any lane advisory
 lock the caller holds; every transaction that takes both takes the lane's lock
 first. It can wait on a transaction updating that order row (a terminalize, a

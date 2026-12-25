@@ -295,7 +295,7 @@ const (
 // crossed only with the swap types whose rule reads it, so the golden grows by
 // rows and not by a factor:
 //   - role-change: the entering style has the other role. Read by a
-//     Sequential A/B pair's parked side (sequentialParkedSideReuses) and an
+//     Sequential A/B pair's side holding an empty (sideHoldsAnEmpty) and an
 //     Index press's reuse and shift (rules 2 and 9): those two leaving types
 //     into every entering type, on the same positions, both staged.
 //   - source: the entering style's source is one spot by Core's node list
@@ -540,8 +540,9 @@ func (r rulesRow) rowSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeC
 }
 
 // rulesLineRecord is Core's bins record of the line as rulesTableSeed seats it:
-// each position either style names once, in name order, holding a bin when it
-// is a leaving style's position and the row seats the line (seated), else none.
+// each position either style names once, in name order, holding the bin the
+// seed binds there when it is a leaving style's position and the row seats the
+// line (seated), else none.
 func rulesLineRecord(leave, enter []domain.NodeClaim, seated bool) []protocol.NodeBinsRow {
 	bound := map[string]bool{}
 	for _, c := range leave {
@@ -561,8 +562,12 @@ func rulesLineRecord(leave, enter []domain.NodeClaim, seated bool) []protocol.No
 	}
 	sort.Strings(names)
 	rows := make([]protocol.NodeBinsRow, 0, len(names))
-	for _, p := range names {
-		rows = append(rows, protocol.NodeBinsRow{Node: p, Occupied: bound[p]})
+	for i, p := range names {
+		row := protocol.NodeBinsRow{Node: p, Occupied: bound[p]}
+		if row.Occupied {
+			row.BinID = int64(900001 + i) // the seed's node ids, in name order from 1
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -655,7 +660,7 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 			}
 		}
 	}
-	end := rulesEnd(plan, err, leave, enter, places, rulesActivePull(t, eng))
+	end := rulesEnd(plan, err, leave, enter, places, rulesActivePull(eng, leave))
 	if held := rulesHeldAtOnce(plan, err, leave, enter, places); held != "" {
 		if end == "ok" {
 			end = held
@@ -670,7 +675,9 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 
 // rulesTableSeed makes the Edge hold one process (1) with the leaving style
 // (1) running and the entering style (2), the claims given, a node row for
-// every position either names, and each leaving position seated with a bin.
+// every position either names, and each leaving position seated with a bin: with
+// parts in it by a wired counter, but on the lower name of a produce Sequential
+// pair, the parked one with neither pulling, which holds an empty.
 // Whatever the previous row seeded is deleted first: one Edge serves every
 // row, as the preview writes nothing. The seed is one transaction, so a row
 // pays one commit, not one per statement.
@@ -688,7 +695,8 @@ func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, 
 	for _, tb := range []string{"process_node_runtime_states", "style_node_claims", "process_nodes", "styles", "processes"} {
 		mustExec(`DELETE FROM ` + tb)
 	}
-	mustExec(`INSERT INTO processes (id, name, active_style_id) VALUES (1, 'TABLE', 1)`)
+	mustExec(`INSERT INTO processes (id, name, active_style_id, counter_plc_name, counter_tag_name, counter_enabled)
+		VALUES (1, 'TABLE', 1, 'PLC', 'CNT', 1)`)
 	mustExec(`INSERT INTO styles (id, process_id, name) VALUES (1, 1, 'LEAVE'), (2, 1, 'ENTER')`)
 	nodes := map[string]bool{}
 	for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
@@ -712,8 +720,12 @@ func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, 
 	}
 	for _, c := range leave {
 		for _, p := range c.Positions() {
-			mustExec(`UPDATE process_node_runtime_states SET active_bin_id=900000+process_node_id, lineside_source=''
-				WHERE process_node_id IN (SELECT id FROM process_nodes WHERE core_node_name=?)`, p)
+			parts := 10
+			if partner := c.ABPartner(); partner != "" && c.Role == protocol.ClaimRoleProduce && p == min(c.CoreNodeName, partner) {
+				parts = 0
+			}
+			mustExec(`UPDATE process_node_runtime_states SET active_bin_id=900000+process_node_id, lineside_source='',
+				remaining_uop_cached=? WHERE process_node_id IN (SELECT id FROM process_nodes WHERE core_node_name=?)`, parts, p)
 		}
 	}
 	testutil.MustNoErr(t, tx.Commit(), "commit the seed")
@@ -1289,7 +1301,7 @@ func rulesStartBins(leave []domain.NodeClaim, places changeoverPlaces, activePul
 //     resolves the claim target style first, orders.Manager.resolveClaimForNode):
 //     the entering claim's at the action's position, else the leaving claim's.
 //     A lift at a node the same order set a bin down on earlier is that bin (a
-//     park, a relay through staging). A bin in the way (IfThere) is none of
+//     park, a relay through staging). A bin in the way (TakesClear) is none of
 //     these: Core takes it home, wherever its set-down says. A lift at a line
 //     position is the bin
 //     that stood there at START (start), whatever the step's flags: a flag
@@ -1344,8 +1356,8 @@ func rulesEndBins(plan changeover.Plan, start map[string]rulesBin, line map[stri
 				clears := false                   // the bin in hand is one Core takes home
 				for _, st := range spec.Complex.Steps {
 					switch here := parked[st.Node]; {
-					case st.IfThere || (clears && st.Action == protocol.ActionDropoff):
-						clears = st.IfThere
+					case st.Takes == protocol.TakesClear || (clears && st.Action == protocol.ActionDropoff):
+						clears = st.Takes == protocol.TakesClear
 					case st.Action == protocol.ActionDropoff:
 						parked[st.Node] = append(here, held)
 						held = rulesBin{}
@@ -1394,15 +1406,12 @@ func rulesEndBins(plan changeover.Plan, start map[string]rulesBin, line map[stri
 	return out
 }
 
-// rulesActivePull is the active-pull snapshot the preview reads
-// (activePullSnapshot over the process's nodes). The table seeds none, so no
-// side reads as pulling and resolveSequentialActivePull takes its tie-break,
-// the lower name parked.
-func rulesActivePull(t *testing.T, eng *Engine) map[string]bool {
-	t.Helper()
-	nodes, err := eng.db.ListProcessNodesByProcess(1)
-	testutil.MustNoErr(t, err, "the process's nodes")
-	return eng.activePullSnapshot(nodes)
+// rulesActivePull is the running side of each A/B line the preview reads
+// (pullsOf over the leaving claims). The table's rows pull on both sides, a new
+// row's default, so resolveSequentialActivePull takes its tie-break, the lower
+// name parked.
+func rulesActivePull(eng *Engine, leave []processes.NodeClaim) map[string]bool {
+	return pullsOf(leave, eng.nodeStateAt(1))
 }
 
 // ── The rules, one pin each (docs/changeover-rules.md) ─────────────────────

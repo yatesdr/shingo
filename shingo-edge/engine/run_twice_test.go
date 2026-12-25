@@ -201,16 +201,21 @@ func worldOver(t *testing.T, eng *Engine) *twiceWorld {
 	return w
 }
 
-// wire records what the engine sends direct (Engine.SetSendFunc) and hands an
+// wire records what the engine sends direct (wireSends) and hands an
 // order.error's rows to the bins copy as the composition root does.
 func (w *twiceWorld) wire() {
+	w.wireSends()
+	w.handler.ApplyRows = w.eng.ApplyNodeBinsRows
+}
+
+// wireSends records what the engine sends direct (Engine.SetSendFunc).
+func (w *twiceWorld) wireSends() {
 	w.eng.SetSendFunc(func(env *protocol.Envelope) error {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.sent = append(w.sent, twiceSentLine(env))
 		return nil
 	})
-	w.handler.ApplyRows = w.eng.ApplyNodeBinsRows
 }
 
 func (w *twiceWorld) sends() []string {

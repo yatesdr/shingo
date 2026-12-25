@@ -2,6 +2,8 @@ package dispatch
 
 import (
 	"cmp"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -10,6 +12,8 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingocore/dispatch/plan"
+	"shingocore/domain"
+	binsstore "shingocore/store/bins"
 	"shingocore/store/orders"
 )
 
@@ -98,7 +102,7 @@ func (d *Dispatcher) floorOf(order *orders.Order, sent []resolvedStep, pc *pairP
 				return f, nil, err
 			}
 		}
-		if s.IfThere {
+		if s.Takes == protocol.TakesClear {
 			if err = d.inTheWay(order, sent, i, &f); err != nil {
 				return f, nil, err
 			}
@@ -115,12 +119,14 @@ func (d *Dispatcher) floorOf(order *orders.Order, sent []resolvedStep, pc *pairP
 	return f, partner, nil
 }
 
-// lineBare reports that no bin stands on the order's line and none is on its
-// way there, its partner's own aside. What is coming is read before what stands,
-// so a bin landing between the two reads is seen as one or the other: read bare,
-// a solo leg that takes the old bin away is skipped for good. It is read once for
-// a pair's two legs, so both are fitted to one floor.
+// lineBare reports that no old bin stands on the order's line and none is on its
+// way there: the one its partner brings is aside, set down there or not. What is
+// coming is read before what stands, so a bin landing between the two reads is seen
+// as one or the other: read bare, a solo leg that takes the old bin away is
+// skipped for good. It is read once for a pair's two legs, so both are fitted to
+// one floor.
 // PIN: TestFloorReads_ABinLandingBetweenTheTwoReadsIsSeen
+// PIN: TestFitToFloor_ThePartnersNewBinIsNotTheOldOne
 func (d *Dispatcher) lineBare(order *orders.Order, pc *pairPass) (bool, error) {
 	line := order.ProcessNode
 	if pc != nil && pc.line == line {
@@ -138,22 +144,59 @@ func (d *Dispatcher) lineBare(order *orders.Order, pc *pairPass) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("list bins at %s: %w", line, err)
 	}
-	bare := len(bins) == 0 && !coming
+	bare := !coming
+	if bare && len(bins) > 0 {
+		brings, err := d.partnerBrings(order, line)
+		if err != nil {
+			return false, err
+		}
+		bare = !slices.ContainsFunc(bins, func(b *binsstore.Bin) bool { return !slices.Contains(brings, b.ID) })
+	}
 	if pc != nil {
 		pc.line, pc.lineBare = line, bare
 	}
 	return bare, nil
 }
 
-// binComing reports whether an order that holds a bin will still set it down at
-// node, on the way or at its end, the asker and its partner aside, by either
-// link: one may never have been written. An order with no bin yet is not coming:
-// waiting for one could be waiting for this order.
-// PIN: TestFitToFloor_ALegDoesNotWaitForItsPartnersBin
+// partnerBrings is the bins the order's partner lifts elsewhere and sets down at
+// line, the lift done or not.
+func (d *Dispatcher) partnerBrings(order *orders.Order, line string) ([]int64, error) {
+	if order.SiblingOrderUUID == "" {
+		return nil, nil
+	}
+	partner, err := d.db.GetOrderByUUID(order.SiblingOrderUUID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read partner %s of order %d: %w", order.SiblingOrderUUID, order.ID, err)
+	}
+	var out []int64
+	for _, c := range partner.CartsSettingDownAt(line) {
+		if c.PickStep != nil && domain.StepNode(partner, *c.PickStep) != line {
+			out = append(out, c.BinID)
+		}
+	}
+	return out, nil
+}
+
+// binComing reports whether a bin is about to be set down at node (comingTo).
 func (d *Dispatcher) binComing(order *orders.Order, node string) (bool, error) {
+	coming, err := d.comingTo(order, node)
+	return len(coming) > 0, err
+}
+
+// comingTo is the orders that hold a bin and will still set it down at node, on
+// the way or at their end, the asker and its partner aside, by either link: one
+// may never have been written. An order with no bin yet is not coming: waiting for
+// one could be waiting for this order. Nor is one whose robot only stands there
+// with a bin: that bin never lands.
+// PIN: TestFitToFloor_ALegDoesNotWaitForItsPartnersBin
+// PIN: TestHold_AnotherOrdersFetchThatNamesTheSpotGoesToTheMarket
+func (d *Dispatcher) comingTo(order *orders.Order, node string) (out []orders.DropoffInbound, err error) {
 	coming, err := d.db.ListSettingDownAt(node)
 	if err != nil {
-		return false, fmt.Errorf("orders setting down at %s: %w", node, err)
+		return nil, fmt.Errorf("orders setting down at %s: %w", node, err)
 	}
 	for _, in := range coming {
 		if in.OrderID == order.ID || (order.SiblingOrderUUID != "" && in.EdgeUUID == order.SiblingOrderUUID) {
@@ -161,13 +204,13 @@ func (d *Dispatcher) binComing(order *orders.Order, node string) (bool, error) {
 		}
 		partner, err := d.db.OrderSiblingUUID(in.OrderID)
 		if err != nil {
-			return false, fmt.Errorf("the partner of order %d, setting down at %s: %w", in.OrderID, node, err)
+			return nil, fmt.Errorf("the partner of order %d, setting down at %s: %w", in.OrderID, node, err)
 		}
 		if partner == "" || partner != order.EdgeUUID {
-			return true, nil
+			out = append(out, in)
 		}
 	}
-	return false, nil
+	return out, nil
 }
 
 // spareAt is what the kept spot offers the order's fetch. It asks the reserve's
@@ -190,11 +233,11 @@ func (d *Dispatcher) spareAt(order *orders.Order, sent []resolvedStep, spot stri
 		return plan.SpareNone, err
 	}
 	for _, s := range sent {
-		if hb := matchHeldToNeed(held, s, pickupPartSupply); s.IfThere && s.BinID != 0 && hb != nil {
+		if hb := matchHeldToNeed(held, s, pickupPartSupply); s.Takes == protocol.TakesClear && s.BinID != 0 && hb != nil {
 			hb.used = true // held to be carried off the spot: never the bin to fetch there
 		}
 	}
-	for _, pk := range complexPickups(taken, order.ProcessNode) {
+	for _, pk := range complexPickups(taken) {
 		if pk.step.SpareNode != spot || pk.step.Node != spot {
 			continue
 		}
@@ -223,7 +266,7 @@ func (d *Dispatcher) spareAt(order *orders.Order, sent []resolvedStep, spot stri
 // there. It is what a kept spot needs where no bin is to be brought to it
 // (plan.KeepSpot, TakeHome), the order and its partner left out: a bin the
 // order's own fetch would take there is the right one, and in nobody's way.
-// PIN: TestIfThere_WhatStandsOnTheSpotIsSeenTo
+// PIN: TestClearingLift_WhatStandsOnTheSpotIsSeenTo
 func (d *Dispatcher) inTheWay(order *orders.Order, sent []resolvedStep, i int, f *plan.Floor) error {
 	node := sent[i].Node
 	spot, err := d.db.GetNodeByDotName(node)
@@ -261,7 +304,7 @@ func (d *Dispatcher) inTheWay(order *orders.Order, sent []resolvedStep, i int, f
 	// order may hold it, and the chooser would read its own hold as no room. Not
 	// when that pass gave the slot to another of the plan's set-downs too: then
 	// that is the hold, and the chooser should pass it over.
-	// PIN: TestIfThere_TwoSetDownsInOneMarketTakeTwoSlots
+	// PIN: TestClearingLift_TwoSetDownsInOneMarketTakeTwoSlots
 	chosen, _, err := d.loadPlan(order, false)
 	if err != nil {
 		return err

@@ -20,7 +20,6 @@ import {
 } from './operator-state.js';
 import {
     renderHeader, renderGrid, renderFooter, setRenderRefs, openComposerPicker, stationSign, cancelChangeoverAt,
-    syncWaitingDoors,
 } from './operator-render.js';
 import { isBoard, RESTARTING } from './operator-board-model.js';
 import {
@@ -255,10 +254,9 @@ function renderAll() {
     // The robot panel shows, goes, or takes the new view
     // (operator-robot-panel.js).
     syncRobotPanel(getView());
-    // An open load form's CONFIRM LOAD, and an open panel's PUSH EMPTY, wait
-    // on Core or light with this view (syncLoadDoor, syncWaitingDoors).
+    // An open load form's CONFIRM LOAD waits on Core or lights with this view
+    // (syncLoadDoor).
     syncLoadDoor();
-    syncWaitingDoors();
     checkPostCutoverFlag();
     const sid = getSelectedNodeID();
     if (sid !== null) {
@@ -450,9 +448,11 @@ function handleCatidAutoCutover(data) {
 // it was set to, the Edge flags the changeover. The banner offers Changeover
 // (the picker, on the style the part maps to when exactly one does), Update
 // CATID (the part joins the style the changeover set, when no other style runs
-// it, as the Edge would refuse it) and Dismiss; each clears the flag on the
-// Edge, which takes it down on every station (changeover-verify-cleared), as
-// does the press reporting a part of its style. The flag is an HTTP fetch, made
+// it, as the Edge would refuse it) and Dismiss. The last two clear the flag on
+// the Edge, which takes it down on every station (changeover-verify-cleared),
+// as does the press reporting a part of its style; a changeover started takes
+// it down while it stands, and one Core refused puts it back, its state being
+// part of the key. The flag is an HTTP fetch, made
 // when the changeover state moved (postCutoverKey) or its event names this
 // process, and the key is recorded once a fetch answered, so a failed one is
 // tried again on the next view fetch. PIN: TestJSUnits/operator-refresh.test.js
@@ -523,7 +523,7 @@ function clearFlagButton(pid, label, route) {
 function renderPostCutoverFlag(pid, flag) {
     const buttons = [];
     // Changeover: the picker, not a one-tap start (a start sends robots).
-    // The banner stays until the start clears the flag.
+    // The banner stays until a changeover is started.
     buttons.push({ label: 'Changeover', onClick: function () {
         openComposerPicker(flag.has_mapped ? flag.mapped_style_id : 0);
     } });

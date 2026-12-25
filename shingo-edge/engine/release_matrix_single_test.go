@@ -7,6 +7,7 @@ package engine
 // the per-order click (door 2). Same runner and outcome as the matrix.
 
 import (
+	"fmt"
 	"testing"
 
 	"shingo/protocol"
@@ -58,5 +59,24 @@ func TestReleaseMatrixSingleRobot(t *testing.T) {
 				h.binAtPress(fxCount)
 			},
 			act: orderClick("swap", dispPull(5)), probe: probes(pUOP, pEnv)},
+		// The bin was another part than the line's row allows: its pile is that
+		// part's, and the line's strokes, drawing their own part, leave it.
+		{name: "d2/single_robot consume/swap leg, PULL PARTS of a part the claim does not allow",
+			want: "ok | swap=in_transit | rel=swap | ingest=0 capred=-5 | piles PART-X=0 PART-Y=5",
+			build: func(h *relHarness) {
+				h.singleRobot(protocol.ClaimRoleConsume)
+				statuses(h, "swap", S)
+				seatPart(h, fxPartNext, true)
+				h.binAtPress(fxCount)
+			},
+			act: func(h *relHarness) error {
+				err := orderClick("swap", ReleaseDisposition{Mode: DispositionCaptureLineside,
+					LinesideCapture: map[string]int{fxPartNext: 5}, CalledBy: "operator"})(h)
+				tickConsume(h.eng, h.processID, activeStyleOf(h.t, h.eng, h.processID), 2)
+				return err
+			},
+			probe: func(h *relHarness) []string {
+				return []string{fmt.Sprintf("piles %s=%d %s=%d", fxPart, h.pile(fxPart), fxPartNext, h.pile(fxPartNext))}
+			}},
 	})
 }

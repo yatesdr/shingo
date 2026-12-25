@@ -26,6 +26,7 @@ import (
 	"shingoedge/orders"
 	"shingoedge/release"
 	storeorders "shingoedge/store/orders"
+	"shingoedge/store/processes"
 	"shingoedge/uop"
 )
 
@@ -251,6 +252,47 @@ func TestReleaseOffers_TheViewOffersWhatTheDoorDecides(t *testing.T) {
 			switchedOff(consumeSwap)(h)
 			testutil.MustNoErr(h.t, h.db.SetProcessNodeRuntime(h.nodeID, nil, fxCount), "no pointer either")
 		}, legs: []string{"swap"}, door: func(o release.Offer) bool { return o.Count && len(o.Parts) == 0 }},
+		// PULL PARTS names the part on the cart: the seat's record, else the bins
+		// copy's row for that cart, else what the claim allows.
+		cell{name: "steady swap, the seat's cart is another part", build: func(h *relHarness) {
+			consumeSwap(h)
+			seatPart(h, fxPartNext, true)
+		}, legs: []string{"swap"}, door: pullsParts(fxPartNext)},
+		cell{name: "steady swap, only the bins copy knows the cart's part", build: func(h *relHarness) {
+			consumeSwap(h)
+			seatPart(h, "", false)
+			holdActableBins(h.t, h.eng, protocol.NodeBinsRow{Node: fxPress, BinID: fxBin, PayloadCode: fxPartNext, Occupied: true})
+		}, legs: []string{"swap"}, door: pullsParts(fxPartNext)},
+		cell{name: "steady swap, the bins copy shows another cart", build: func(h *relHarness) {
+			consumeSwap(h)
+			seatPart(h, "", false)
+			holdActableBins(h.t, h.eng, protocol.NodeBinsRow{Node: fxPress, BinID: fxBin + 1, PayloadCode: fxPartNext, Occupied: true})
+		}, legs: []string{"swap"}, door: pullsParts(fxPart)},
+		// It asks first over a tenth of a full cart of that part (the seat counts
+		// fxCount), and never where a full cart is not known.
+		cell{name: "steady swap, the count at a tenth of a full cart", build: func(h *relHarness) {
+			consumeSwap(h)
+			fullCart(h, fxPart, fxCount*10)
+		}, legs: []string{"swap"}, door: pullAsks(false)},
+		cell{name: "steady swap, the count over a tenth of a full cart", build: func(h *relHarness) {
+			consumeSwap(h)
+			fullCart(h, fxPart, fxCount*10-1)
+		}, legs: []string{"swap"}, door: pullAsks(true)},
+		cell{name: "steady swap, a full cart is the cart's part's, not the claim's", build: func(h *relHarness) {
+			consumeSwap(h)
+			fullCart(h, fxPart, fxCount*10)
+			fullCart(h, fxPartNext, fxCount)
+			seatPart(h, fxPartNext, true)
+		}, legs: []string{"swap"}, door: pullAsks(true)},
+		cell{name: "steady swap, the cart may hold one of several", build: func(h *relHarness) {
+			consumeSwap(h)
+			fullCart(h, fxPart, fxCount)
+			fullCart(h, fxPartNext, fxCount)
+			seatPart(h, "", false)
+			_, err := h.db.Exec(`UPDATE style_node_claims SET allowed_payload_codes = ? WHERE core_node_name = ? AND retired_at IS NULL`,
+				`["`+fxPart+`","`+fxPartNext+`"]`, fxPress)
+			testutil.MustNoErr(h.t, err, "the claim allows two parts")
+		}, legs: []string{"swap"}, door: func(o release.Offer) bool { return !o.PullAsks && pullsParts(fxPart, fxPartNext)(o) }},
 		cell{name: "steady swap, produce, count 20, RELEASE SHORT",
 			build: strictPackAt(100, true, atCount(20, func(h *relHarness) { h.singleRobot(protocol.ClaimRoleProduce); statuses(h, "swap", S) })),
 			legs:  []string{"swap"}, door: func(o release.Offer) bool { return o.Asks && !o.Count }},
@@ -292,15 +334,14 @@ func TestReleaseOffers_TheViewOffersWhatTheDoorDecides(t *testing.T) {
 				ll := doorLoad(t, h, h.leg(leg))
 				door := release.OfferFor(ll.snap.Offer)
 				var role protocol.ClaimRole
-				var payloads []string
 				if ll.toClaim != nil {
-					role, payloads = ll.toClaim.Role, ll.toClaim.AllowedPayloads()
+					role = ll.toClaim.Role
 				}
 				// A drop resets against no claim (release.ArmDrop), so only its offer
 				// is compared.
-				if !ll.snap.Drop && (role != ll.snap.Offer.Role || !slices.Equal(payloads, ll.snap.Offer.Payloads)) {
-					t.Errorf("%s: the release resets against a %q claim of %v, its offer is decided against a %q claim of %v",
-						leg, role, payloads, ll.snap.Offer.Role, ll.snap.Offer.Payloads)
+				if !ll.snap.Drop && role != ll.snap.Offer.Role {
+					t.Errorf("%s: the release resets against a %q claim, its offer is decided against a %q claim",
+						leg, role, ll.snap.Offer.Role)
 				}
 				if c.door != nil && !c.door(door) {
 					t.Errorf("%s: the door decides %+v, not the offer this cell builds", leg, door)
@@ -482,6 +523,29 @@ func doorLoad(t *testing.T, h *relHarness, orderID int64) *legLoad {
 		t.Fatalf("the door's load of order %d: %v", orderID, err)
 	}
 	return ll
+}
+
+// seatPart records what the front node's bound cart holds, or that it is not
+// known.
+func seatPart(h *relHarness, part string, known bool) {
+	h.t.Helper()
+	testutil.MustNoErr(h.t, h.db.SetProcessNodeRuntimeLinesidePayload(h.nodeID, part, known, "test"), "the seat's part")
+}
+
+// pullsParts is an offer whose PULL PARTS chips are exactly parts.
+func pullsParts(parts ...string) func(o release.Offer) bool {
+	return func(o release.Offer) bool { return o.Pull && slices.Equal(o.Parts, parts) }
+}
+
+// fullCart is a full cart's count of part in this Edge's catalog.
+func fullCart(h *relHarness, part string, count int) {
+	h.t.Helper()
+	testutil.MustNoErr(h.t, seedClaimCapacity(h.db, processes.NodeClaimInput{PayloadCode: part, UOPCapacity: count}), "a full cart")
+}
+
+// pullAsks is an offer whose PULL PARTS asks first, or does not.
+func pullAsks(want bool) func(o release.Offer) bool {
+	return func(o release.Offer) bool { return o.Pull && o.PullAsks == want }
 }
 
 func releasePinCells() []relCell {

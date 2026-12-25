@@ -228,7 +228,7 @@ func bindNode(t *testing.T, eng *Engine, pid, style int64, core string, role pro
 		return nodeID
 	}
 	in := processes.NodeClaimInput{StyleID: style, CoreNodeName: core, Role: role, SwapMode: mode, PayloadCode: "PART-B",
-		UOPCapacity: 50, InboundSource: "SRC", PairedCoreNode: partner}
+		UOPCapacity: 50, InboundSource: "SRC", PairedCoreNode: partner, OutboundDestination: "DST-GROUP"}
 	if mode == protocol.SwapModeManualSwap {
 		in.AutoConfirm = true
 		in.OutboundDestination = "DEST"

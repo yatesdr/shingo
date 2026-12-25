@@ -59,7 +59,7 @@ func (h *Handlers) apiTelemetryHeldPartials(w http.ResponseWriter, r *http.Reque
 // bin.load ask answers through too.
 func (h *Handlers) apiBinLoad(w http.ResponseWriter, r *http.Request) {
 	serveDoor(w, r, errText, func(req protocol.BinLoadRequest) asks.Result {
-		return h.doors().binLoad("", req)
+		return h.doors().binLoad("", req, false)
 	})
 }
 
@@ -95,7 +95,7 @@ func (h *Handlers) apiBinCount(w http.ResponseWriter, r *http.Request) {
 // cleared_bin_type_code is the cart's type as an operator knows it, never a marker.
 func (h *Handlers) apiBinClear(w http.ResponseWriter, r *http.Request) {
 	serveDoor(w, r, errText, func(req protocol.BinClearRequest) asks.Result {
-		return h.doors().binClear("", req)
+		return h.doors().binClear("", req, false)
 	})
 }
 

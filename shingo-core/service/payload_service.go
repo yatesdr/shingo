@@ -299,9 +299,10 @@ func (s *PayloadService) ListContainment() ([]domain.PayloadContainmentRow, erro
 	return s.db.ListPayloadContainment()
 }
 
-// SetBinHold sets or clears a bin's quality-hold marker. Called by the Edge's
-// station action (Send to Quality Hold) and by the containment screen's
-// release (which clears the hold as it sends the bin to FG).
+// SetBinHold sets or clears a bin's quality-hold marker on its own: the
+// containment screen's unhold of a stray. A station's Send to Quality Hold and
+// its Verify Good carry theirs in the order that moves the bin
+// (store.MarkHoldTx); an older Edge asks for both here.
 func (s *PayloadService) SetBinHold(binID int64, hold bool, by string) error {
 	if err := s.db.SetBinQualityHold(binID, hold, by); err != nil {
 		return err

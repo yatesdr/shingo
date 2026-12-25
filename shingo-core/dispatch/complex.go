@@ -374,6 +374,17 @@ func queueParamsForCapacity(d *capacityDetail, payloadCode, deliveryNode string)
 	return p
 }
 
+// partShort is the part a payload shortage is of: the waiting step's own, since a
+// tool change carries the old part and waits for the new one, and the order's
+// for a step that names none.
+// PIN: TestComplexWait_NamesTheWaitingStepsOwnPart
+func (d *capacityDetail) partShort(steps []resolvedStep, orderPart string) string {
+	if d == nil || !d.HasStep || d.Step >= len(steps) {
+		return orderPart
+	}
+	return resolvedStepPayload(steps[d.Step], orderPart)
+}
+
 // capacityDetailFrom narrows the ResolutionCapacity payload. Older call sites
 // type-asserted a bare capacityKind; the payload is now a *capacityDetail.
 func capacityDetailFrom(payload any) *capacityDetail {

@@ -37,8 +37,8 @@ type unloaderAskKey struct {
 // released capture_lineside): a changeover evac at count 0
 // (evacDispositionForTask), the sim operator, or an API client. A station's
 // produce RELEASE posts releaseBody (operator-release.js), which carries no
-// disposition, so it does not reach here. The U2 empty-out goes from CLEAR
-// (createUnloaderEmptyOut), not from this U1.
+// disposition, so it does not reach here. The U2 empty-out goes with the CLEAR
+// (tookTrip), not with this U1.
 // PIN: TestPinFold_ProduceRelease
 func (e *Engine) MaybeCreateUnloaderFullIn(payloadCode string) {
 	loader, err := e.loaderStore.LoaderForPayload(domain.PayloadCode(payloadCode), domain.RoleConsume)

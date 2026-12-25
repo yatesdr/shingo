@@ -11,7 +11,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -20,7 +21,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -45,7 +47,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -55,7 +58,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -98,7 +102,8 @@
     "steps": [
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -122,7 +127,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -140,7 +146,8 @@
     "steps": [
       {
         "action": "pickup",
-        "node": "IN"
+        "node": "IN",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -159,7 +166,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -183,7 +191,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -193,7 +202,8 @@
         "action": "pickup",
         "node": "IN",
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -213,7 +223,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "empty": true
+        "empty": true,
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -233,7 +244,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -257,7 +269,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -268,7 +281,8 @@
         "node": "IN",
         "empty": true,
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -289,7 +303,8 @@
         "action": "pickup",
         "node": "IN",
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -304,7 +319,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -313,7 +329,8 @@
       },
       {
         "action": "pickup",
-        "node": "SPOT"
+        "node": "SPOT",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -321,7 +338,8 @@
       },
       {
         "action": "pickup",
-        "node": "OUT-STG"
+        "node": "OUT-STG",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -343,7 +361,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -358,7 +377,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -367,7 +387,8 @@
       },
       {
         "action": "pickup",
-        "node": "SPOT"
+        "node": "SPOT",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -375,7 +396,8 @@
       },
       {
         "action": "pickup",
-        "node": "OUT-STG"
+        "node": "OUT-STG",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -402,7 +424,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -411,7 +434,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -436,7 +460,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -444,7 +469,8 @@
       },
       {
         "action": "pickup",
-        "node": "IN"
+        "node": "IN",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -466,7 +492,8 @@
         "node": "IN",
         "empty": true,
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -481,7 +508,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -490,7 +518,8 @@
       },
       {
         "action": "pickup",
-        "node": "SPOT"
+        "node": "SPOT",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -498,7 +527,8 @@
       },
       {
         "action": "pickup",
-        "node": "OUT-STG"
+        "node": "OUT-STG",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -521,7 +551,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -536,7 +567,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -545,7 +577,8 @@
       },
       {
         "action": "pickup",
-        "node": "SPOT"
+        "node": "SPOT",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -553,7 +586,8 @@
       },
       {
         "action": "pickup",
-        "node": "OUT-STG"
+        "node": "OUT-STG",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -580,7 +614,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -590,7 +625,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -615,7 +651,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -624,7 +661,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "empty": true
+        "empty": true,
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -643,7 +681,8 @@
     "steps": [
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -659,7 +698,8 @@
         "action": "pickup",
         "node": "OUT-STG",
         "payload_code": "PART",
-        "else_from": "IN"
+        "else_from": "IN",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -683,7 +723,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -699,7 +740,8 @@
         "action": "pickup",
         "node": "OUT-STG",
         "payload_code": "PART",
-        "else_from": "IN"
+        "else_from": "IN",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -723,7 +765,8 @@
       },
       {
         "action": "pickup",
-        "node": "IN"
+        "node": "IN",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -741,7 +784,8 @@
     "steps": [
       {
         "action": "pickup",
-        "node": "IN"
+        "node": "IN",
+        "takes": "new"
       },
       {
         "action": "wait",
@@ -767,7 +811,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "wait",
@@ -792,7 +837,8 @@
     "steps": [
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -801,7 +847,7 @@
       {
         "action": "pickup",
         "node": "IN-STG",
-        "if_there": true
+        "takes": "clear"
       },
       {
         "action": "dropoff",
@@ -810,7 +856,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "wait",
@@ -836,7 +883,8 @@
     "steps": [
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -851,7 +899,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -870,7 +919,8 @@
     "steps": [
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -879,7 +929,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "wait",
@@ -912,7 +963,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "empty": true
+        "empty": true,
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -931,7 +983,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "empty": true
+        "empty": true,
+        "takes": "new"
       },
       {
         "action": "wait",
@@ -958,7 +1011,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "wait",
@@ -983,7 +1037,8 @@
     "steps": [
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -999,7 +1054,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1018,7 +1074,8 @@
     "steps": [
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -1028,7 +1085,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "wait",
@@ -1055,7 +1113,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1070,7 +1129,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -1085,7 +1145,8 @@
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "IN-STG",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -1093,7 +1154,8 @@
       },
       {
         "action": "pickup",
-        "node": "OUT-STG"
+        "node": "OUT-STG",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -1115,7 +1177,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1130,7 +1193,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -1139,7 +1203,8 @@
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "IN-STG",
+        "takes": "own"
       },
       {
         "action": "wait",
@@ -1153,7 +1218,8 @@
       },
       {
         "action": "pickup",
-        "node": "OUT-STG"
+        "node": "OUT-STG",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -1175,7 +1241,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1196,7 +1263,8 @@
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "IN-STG",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -1216,7 +1284,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1231,7 +1300,8 @@
       },
       {
         "action": "pickup",
-        "node": "IN-STG"
+        "node": "IN-STG",
+        "takes": "own"
       },
       {
         "action": "wait",
@@ -1258,7 +1328,8 @@
         "action": "pickup",
         "node": "IN",
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1273,7 +1344,8 @@
       },
       {
         "action": "pickup",
-        "node": "SPOT"
+        "node": "SPOT",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -1293,7 +1365,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1308,7 +1381,8 @@
       },
       {
         "action": "pickup",
-        "node": "SPOT"
+        "node": "SPOT",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -1334,7 +1408,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1358,7 +1433,8 @@
       },
       {
         "action": "pickup",
-        "node": "IN"
+        "node": "IN",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1379,7 +1455,8 @@
         "node": "IN",
         "empty": true,
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1394,7 +1471,8 @@
       },
       {
         "action": "pickup",
-        "node": "SPOT"
+        "node": "SPOT",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -1415,7 +1493,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1430,7 +1509,8 @@
       },
       {
         "action": "pickup",
-        "node": "SPOT"
+        "node": "SPOT",
+        "takes": "own"
       },
       {
         "action": "dropoff",
@@ -1457,7 +1537,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "payload_code": "NEXT"
+        "payload_code": "NEXT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1482,7 +1563,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "empty": true
+        "empty": true,
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1508,7 +1590,8 @@
         "action": "pickup",
         "node": "B",
         "payload_code": "NEXT",
-        "else_from": "IN"
+        "else_from": "IN",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1518,7 +1601,8 @@
         "action": "pickup",
         "node": "IN",
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1544,7 +1628,8 @@
       {
         "action": "pickup",
         "node": "B",
-        "else_from": "IN"
+        "else_from": "IN",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1553,7 +1638,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1578,7 +1664,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -1588,7 +1675,8 @@
         "action": "pickup",
         "node": "IN",
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1614,7 +1702,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -1623,7 +1712,8 @@
       {
         "action": "pickup",
         "node": "IN",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1652,7 +1742,8 @@
         "node": "B",
         "empty": true,
         "payload_code": "NEXT",
-        "else_from": "IN"
+        "else_from": "IN",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1663,7 +1754,8 @@
         "node": "IN",
         "empty": true,
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1690,7 +1782,8 @@
         "action": "pickup",
         "node": "B",
         "empty": true,
-        "else_from": "IN"
+        "else_from": "IN",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1700,7 +1793,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1725,7 +1819,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -1736,7 +1831,8 @@
         "node": "IN",
         "empty": true,
         "payload_code": "NEXT",
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",
@@ -1762,7 +1858,8 @@
       },
       {
         "action": "pickup",
-        "node": "LINE"
+        "node": "LINE",
+        "takes": "old"
       },
       {
         "action": "dropoff",
@@ -1772,7 +1869,8 @@
         "action": "pickup",
         "node": "IN",
         "empty": true,
-        "spare_node": "SPOT"
+        "spare_node": "SPOT",
+        "takes": "new"
       },
       {
         "action": "dropoff",

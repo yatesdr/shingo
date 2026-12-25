@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -1773,6 +1774,36 @@ func TestOperatorStations_AlreadySentIsANoticeFromEveryButton(t *testing.T) {
 		resp.Body.Close()
 		if !body.Notice || body.Error != sent.Error() {
 			t.Errorf("%s answered notice %v %q, want a notice and %q", path, body.Notice, body.Error, sent.Error())
+		}
+	}
+}
+
+// TestWriteTap: a LOAD, a CLEAR or a PUSH Core did answers 200, and one whose bin
+// has no trip out carries the sentence, a warning where a person has something
+// to do about it. A refusal is a refusal.
+func TestWriteTap(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+		want map[string]any
+	}{
+		{"done, and Core sends it", nil, http.StatusOK, map[string]any{"status": "ok"}},
+		{"done, and it stays there", &engine.TripError{Done: "bin cleared", Why: "it stays at W-1"}, http.StatusOK,
+			map[string]any{"status": "ok", "message": "bin cleared, but it stays at W-1", "warn": false}},
+		{"done, and a person must move it", fmt.Errorf("clear bin: %w", &engine.TripError{Done: "bin cleared", Why: "Core is older", Warn: true}),
+			http.StatusOK, map[string]any{"status": "ok", "message": "bin cleared, but Core is older", "warn": true}},
+		{"refused", errors.New("a robot is coming for it"), http.StatusBadRequest, map[string]any{"error": "a robot is coming for it"}},
+	} {
+		h, router := newOperatorStationsRouter(t)
+		h.orchestration.(*stubEngine).pushBinErr = tc.err
+		resp := doRequest(t, router, "POST", "/api/process-nodes/1/push-bin", map[string]any{"bin_id": 42}, nil)
+		var got map[string]any
+		testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&got), "decode")
+		resp.Body.Close()
+		if resp.StatusCode != tc.code || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %d %v, want %d %v", tc.name, resp.StatusCode, got, tc.code, tc.want)
 		}
 	}
 }

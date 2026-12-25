@@ -260,6 +260,17 @@ The rules every door, finder and reader of an order is held to, each with the te
 10. **A brief may STOP a mechanism, never fence a builder out of the shared door.** "If the rule must go beside the
     shared read, STOP" means stop and redesign, not build beside it. (The orchestrator's rule, for the orchestrator.)
 
+11. **One press sends one message for each order it makes, and what the press does to a bin goes in the message with
+    the order that bin is owed.** Whoever writes the one writes the other, in the same transaction. An order that
+    cannot go yet is written and waits, and says why; it is not left for the station to ask again. When a job moves
+    to Core, the station's old way of doing it goes in the same change. Nothing is read from a blank: a field a
+    person or a program left out is refused, not guessed at. A blank from an older station or an older row is the
+    one exception, and the comment that allows it says when it ends (`EXPIRY:`). Why: sent as two, the second can be
+    lost, and the bin stands changed with nothing coming for it.
+    Tests: `TestPress_IsOneMessage` and `TestPress_EveryDoorHasARow` (every door of the station's pages; a door that
+    sends a bin's change and an order apart says why in its row), `TestCensus_NoPressOfTheStationTakesABinOffAWindow`,
+    `TestCensus_TripsForAnEndedOrdersBin`, `TestNodeTaskReadersAreCensused`.
+
 ## Go idiom
 
 - Extract only where a second caller exists.

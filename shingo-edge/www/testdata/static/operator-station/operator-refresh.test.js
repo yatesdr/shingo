@@ -1101,24 +1101,17 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     holding.bins = { known: true, waiting: true, as_of: '2026-10-17T11:58:00Z' };
     await refetch();
     eq(sign(), ['Core has not answered · bins as of 2026-10-17T11:58:00Z', 'stale'], 'waiting, and as of a time');
-    // A load form, and a PUSH EMPTY panel, open while the doors wait: CONFIRM
-    // LOAD and PUSH EMPTY wait with them, and the next view after Core answers
-    // lights both, still open (renderAll: syncLoadDoor, syncWaitingDoors).
+    // A load form open while the doors wait: CONFIRM LOAD waits with them, and
+    // the next view after Core answers lights it, still open (renderAll:
+    // syncLoadDoor).
     ctx.openLoadBin(1, ['PART-A'], 0);
     const confirmLoad = document.getElementById('load-bin-submit');
     const waited = [confirmLoad.textContent, confirmLoad.disabled];
-    FNS['operator-render.js'].confirmPushEmpty(2, ['TOTE-1'], false, '', null, 'TOTE-1');
-    const pushEmpty = body.descendants().find(n => n.tagName === 'BUTTON' && /^PUSH EMPTY/.test(n.textContent));
-    const pushWaited = pushEmpty ? [pushEmpty.textContent, pushEmpty.disabled] : null;
     served = pressView();
     await refetch();
     eq([waited, [confirmLoad.textContent, confirmLoad.disabled]], [['CORE HAS NOT ANSWERED', true], ['CONFIRM LOAD', false]],
         'an open load form: CONFIRM LOAD waits on Core, and the next view lights it');
-    eq([pushWaited, pushEmpty ? [pushEmpty.textContent, pushEmpty.disabled] : null],
-        [['PUSH EMPTY — CORE HAS NOT ANSWERED', true], ['PUSH EMPTY', false]],
-        'an open PUSH EMPTY panel: it waits on Core, and the next view lights it');
     document.getElementById('load-bin-cancel').click();
-    body.descendants().filter(n => n.classList.contains('os-co-picker-overlay')).forEach(n => n.remove());
 
     // The payload catalog (each part's manifest lines, read by the load
     // modal): as of a time, or not known.

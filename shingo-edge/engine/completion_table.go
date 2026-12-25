@@ -23,9 +23,9 @@ func matchAlways(*orderCompletionCtx) bool { return true }
 // and Order A (the new carrier) come first, then an L1 confirmed at a produce
 // loader window (its pointers cleared, no L2), a move at a manual_swap node,
 // and normal replenishment as the fallback. Neither side cycle's second leg is
-// a row: CLEAR files the U2 (createUnloaderEmptyOut) and LOAD the L2
-// (fileLoadedOutbound), the act that knows what the carrier holds, since Core
-// confirms a Core-born empty whether or not anyone has loaded it.
+// a row: Core makes the bin's trip out in the commit of the CLEAR or the LOAD
+// (tookTrip), the act that knows what the carrier holds, since Core confirms a
+// Core-born empty whether or not anyone has loaded it.
 var completionChain = []completionCase{
 	{Name: "order_b_complex", Match: matchOrderBComplex, Apply: applyOrderBComplex},
 	{Name: "order_b_simple", Match: matchOrderBSimple, Apply: applyOrderBSimple},

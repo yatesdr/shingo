@@ -53,6 +53,7 @@ func edgeMigrations() []migrate.Migration {
 		{Version: 77, Name: "orders_delivery_node_comment", Fn: v77Up, Verify: v77Verify, Down: v77Down},
 		{Version: 78, Name: "drop_changeover_station_tasks", Fn: v78Up, Verify: v78Verify, Down: v78Down},
 		{Version: 79, Name: "no_awaiting_material", Fn: v79Up, Verify: v79Verify, Down: v79Down},
+		{Version: 80, Name: "drop_pending_intent", Fn: v80Up, Verify: v80Verify, Down: v80Down},
 	}
 }
 

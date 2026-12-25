@@ -73,6 +73,8 @@ type Leg struct {
 	Status      protocol.Status
 	QueueReason string
 	QueueCode   string
+	// CancelSent: the leg is live and its own cancel is out, unanswered (G10).
+	CancelSent bool
 	// HasProcessNode: the order names a process node. ProcessNodeID is it.
 	HasProcessNode bool
 	ProcessNodeID  int64
@@ -184,6 +186,9 @@ type Task struct {
 	CoreName  string // what the board names a declined node by
 	Situation string
 	InScope   bool
+	// Waiting: the changeover has ordered nothing for it yet, so it is out of
+	// scope, and a press at it alone is refused (NotOrderedAt).
+	Waiting bool
 	// Pulling / PullErr: whether the line pulls from the node (asked by a
 	// sweep only).
 	Pulling  bool

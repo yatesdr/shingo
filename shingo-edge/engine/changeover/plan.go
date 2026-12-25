@@ -249,15 +249,15 @@ func ToPreviewSpec(spec *OrderSpec) *PreviewSpec {
 }
 
 // withoutClearing is steps without each lift that clears a node for the robot to
-// hold at (IfThere) and its set-down: the bin it takes, if one stands there, is
+// hold at (TakesClear) and its set-down: the bin it takes, if one stands there, is
 // neither the one the leg brings nor the one it takes away.
 // PIN: TestToolChange_ThePreviewSaysWhereTheNewBinComesFrom
 func withoutClearing(steps []protocol.ComplexOrderStep) []protocol.ComplexOrderStep {
 	var out []protocol.ComplexOrderStep
 	clears := false
 	for _, st := range steps {
-		if st.IfThere || (clears && st.Action == protocol.ActionDropoff) {
-			clears = st.IfThere
+		if st.Takes == protocol.TakesClear || (clears && st.Action == protocol.ActionDropoff) {
+			clears = st.Takes == protocol.TakesClear
 			continue
 		}
 		out = append(out, st)
@@ -287,9 +287,8 @@ func stepEnds(steps []protocol.ComplexOrderStep) (from, to string) {
 // holdOf is a complex order's Tooling done hold, nil when it has none: the
 // node of its first Tooling done wait, and the bin it holds there, the one the
 // order sets down last. That bin was lifted at the last pickup before that
-// set-down, or, where the order set it down at that pickup's node itself, at the
-// pickup that brought it there. The position's own bin set down there is another
-// one, unless that pickup brings it back (ElseFrom).
+// set-down, or, where that one lifts what the order set down itself (TakesOwn),
+// at the pickup that brought it there.
 // Every builder that holds for Tooling done writes one of these shapes
 // (toolChangeTrip.bringAndHold in engine/material_orders.go; holdInbound,
 // holdComplexInbound and setCarryoverRoundTrip in engine/changeover_tooling.go),
@@ -309,19 +308,12 @@ func holdOf(steps []protocol.ComplexOrderStep) *PreviewHold {
 		return nil
 	}
 	lift := pickupBefore(steps, last)
-	for lift > 0 {
-		prev := lift - 1
-		for prev >= 0 && steps[prev].Action == protocol.ActionWait {
-			prev--
+	for lift >= 0 && steps[lift].Takes == protocol.TakesOwn {
+		set := lift - 1
+		for set >= 0 && (steps[set].Action != protocol.ActionDropoff || steps[set].Node != steps[lift].Node) {
+			set--
 		}
-		if prev < 0 || steps[prev].Action != protocol.ActionDropoff || steps[prev].Node != steps[lift].Node {
-			break
-		}
-		brought := pickupBefore(steps, prev)
-		if brought >= 0 && steps[brought].Node == steps[last].Node && steps[lift].ElseFrom == "" {
-			break // the old bin went where the new one is fetched
-		}
-		lift = brought
+		lift = pickupBefore(steps, set)
 	}
 	if lift < 0 {
 		return nil

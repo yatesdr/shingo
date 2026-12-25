@@ -207,9 +207,9 @@ func TestPinAutoPushGate_PushEmptyFillsASiblingNothingElseTriggered(t *testing.T
 	f.core.set(f.nCore, true, "")
 
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.PushEmptyOut(f.n), "PushEmptyOut at N")
+	testutil.MustNoErr(t, f.eng.PushBin(f.n, 77), "PUSH EMPTY at N")
 	if reads := f.core.nodeBinReads() - before; reads != 0 {
-		t.Errorf("PUSH EMPTY at N: node-bins reads = %d, want 0 (the gate and the tap read the table)", reads)
+		t.Errorf("PUSH EMPTY at N: node-bins reads = %d, want 0 (the gate reads the table)", reads)
 	}
 	if got := f.fulls(t, f.n2Core); got != 1 {
 		t.Errorf("PUSH EMPTY at N: U1s to N2 = %d, want 1", got)

@@ -182,7 +182,7 @@ func (d *Dispatcher) spotFacts(spot *nodes.Node, req protocol.SpareKeepRequest, 
 		if asker != nil && (o.ID == asker.ID || (asker.SiblingOrderUUID != "" && o.EdgeUUID == asker.SiblingOrderUUID)) {
 			continue
 		}
-		so, there, err := d.orderAtSpot(o, live, bin, req)
+		so, there, err := d.orderAtSpot(o, bin, req)
 		if err != nil {
 			return f, nil, err
 		}
@@ -245,82 +245,26 @@ func (d *Dispatcher) failedTakeHome(b *bins.Bin) (bool, error) {
 	return false, nil
 }
 
-// orderAtSpot is what live order o still has to do at the spot, ok=false for
-// nothing. live is every order naming the spot, its partner among them; bin is
-// the bin standing there.
-func (d *Dispatcher) orderAtSpot(o *orders.Order, live []*orders.Order, bin *bins.Bin,
-	req protocol.SpareKeepRequest) (so plan.SpotOrder, ok bool, err error) {
-	lifts, drops := touches(o, req.Spot)
-	// An order clearing a lane for its bin has sent no robot of its own: the
-	// dig's legs have, and a leg bound for the spot is in live itself.
-	sent := !o.AwaitingFleet() && o.Status != protocol.StatusReshuffling
-	holds, stands := holdsAt(o, req.Spot)
-	so = plan.SpotOrder{Sent: sent, SetsDown: drops, NeedsBin: lifts, Stands: stands}
-	if !lifts && !drops && !holds {
+// orderAtSpot is what live order o still has to do at the spot (domain.SpotUseOf),
+// ok=false for nothing. bin is the bin standing there.
+// PIN: TestSpareKeep_ARobotThatIsToHoldAtTheSpotKeepsTheRefillOff
+func (d *Dispatcher) orderAtSpot(o *orders.Order, bin *bins.Bin, req protocol.SpareKeepRequest) (so plan.SpotOrder, ok bool, err error) {
+	use := domain.SpotUseOf(o, req.Spot)
+	if !use.Lifts && !use.Takes() {
 		return so, false, nil
 	}
-	plain := !IsCoordinated(o)
-	so.Brings = plain && drops && o.PayloadCode == req.PayloadCode && SourcesEmpty(o.SourceIntent) == req.Empty
-	so.Away = plain && o.DeliveryNode != req.Line
-	for _, p := range live {
-		if p.EdgeUUID != "" && p.EdgeUUID == o.SiblingOrderUUID || o.EdgeUUID != "" && o.EdgeUUID == p.SiblingOrderUUID {
-			first, _ := touches(p, req.Spot)
-			so.NeedsBin = so.NeedsBin || first
-		}
-	}
-	if bin == nil || !lifts {
+	// An order clearing a lane for its bin has sent no robot of its own: the
+	// dig's legs have, and a leg bound for the spot is a live order itself.
+	sent, plain := !o.AwaitingFleet() && o.Status != protocol.StatusReshuffling, !IsCoordinated(o)
+	so = plan.SpotOrder{Sent: sent, SetsDown: use.SetsDown, Holds: use.Holds, Away: plain && o.DeliveryNode != req.Line,
+		Brings: plain && use.SetsDown && o.PayloadCode == req.PayloadCode && SourcesEmpty(o.SourceIntent) == req.Empty}
+	if bin == nil || !use.Lifts {
 		return so, true, nil
 	}
 	if so.Takes = binHolder(bin) == o.ID; !so.Takes && !so.Sent {
 		so.Takes, err = d.wouldLift(o, bin)
 	}
 	return so, true, err
-}
-
-// touches is what order o still does at node: lifts, that it lifts a bin there
-// before it sets one down, and drops, that it sets one down. The set-down that
-// ends the order is still to come until the order is delivered, whatever
-// steps_done says: that is when its bin is recorded there (the engine's
-// recordSetDown), and settingDownSQL counts it as long.
-func touches(o *orders.Order, node string) (lifts, drops bool) {
-	if o.Status == protocol.StatusDelivered {
-		return false, false
-	}
-	steps := domain.OrderPlan(o)
-	for _, s := range steps[min(max(o.StepsDone, 0), max(len(steps)-1, 0)):] {
-		if s.Node != node {
-			continue
-		}
-		switch s.Action {
-		case protocol.ActionPickup:
-			lifts = lifts || !drops
-		case protocol.ActionDropoff:
-			drops = true
-		}
-	}
-	return lifts, drops
-}
-
-// holdsAt reports whether o's robot has a wait still to come at node (holds), and
-// whether it stands there now, with a bin (stands). No bin stands on the node
-// then, and the robot does or will.
-// PIN: TestSpareKeep_ARobotThatIsToHoldAtTheSpotKeepsTheRefillOff
-func holdsAt(o *orders.Order, node string) (holds, stands bool) {
-	steps, ok := decodeSteps(o.StepsJSON)
-	if !ok {
-		return false, false
-	}
-	for i := o.WaitIndex; ; i++ {
-		at := waitPosition(steps, i)
-		if at < 0 {
-			return holds, stands
-		}
-		if steps[at].Node == node {
-			holds = true
-			stands = stands || (i == o.WaitIndex && at > 0 && o.StepsDone >= at &&
-				(steps[at-1].Node == node || o.Status == StatusStaged))
-		}
-	}
 }
 
 // wouldLift reports whether waiting order o's lift at the bin's node would take it.
@@ -330,12 +274,12 @@ func (d *Dispatcher) wouldLift(o *orders.Order, bin *bins.Bin) (bool, error) {
 		steps = []resolvedStep{{Action: protocol.ActionPickup, Node: o.SourceNode, Empty: SourcesEmpty(o.SourceIntent)},
 			{Action: protocol.ActionDropoff, Node: o.DeliveryNode}}
 	}
-	needs := complexPickups(steps, o.ProcessNode)
+	needs := complexPickups(steps)
 	i := slices.IndexFunc(needs, func(pk pickupNeed) bool { return pk.step.Node == bin.NodeName })
 	if i < 0 {
 		return false, nil
 	}
-	if needs[i].step.IfThere {
+	if needs[i].step.Takes == protocol.TakesClear {
 		return true, nil // it takes whatever stands in its way
 	}
 	if o.SourceIntent == SourceIntentLocal {

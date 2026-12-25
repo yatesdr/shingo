@@ -796,11 +796,10 @@ body {
 }
 /* A button whose own words are the news: how the line stands (the grey one,
    operator-modal.js cellCardAction: REQUEST SENT), or that it waits
-   on Core (CONFIRM LOAD, operator-load-bin.js drawSubmit; PUSH EMPTY,
-   operator-render.js waitingDoor). An outline with readable text, not dimmed. */
+   on Core (CONFIRM LOAD, operator-load-bin.js drawSubmit). An outline with
+   readable text, not dimmed. */
 .os-action-btn.close:disabled,
-.os-action-btn.os-action-btn--waits:disabled,
-.os-co-picker-btn.os-co-picker-btn--waits:disabled {
+.os-action-btn.os-action-btn--waits:disabled {
     background: none; color: #aab; box-shadow: inset 0 0 0 1px #3a3f4e; opacity: 1; cursor: default;
 }
 /* Why the button above cannot be tapped (actionBtn): a touch panel has no

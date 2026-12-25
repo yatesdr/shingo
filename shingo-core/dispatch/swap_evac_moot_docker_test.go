@@ -61,9 +61,9 @@ func TestReserve_EvacHoldingItsReplacementIsMootWhenTheLineBinIsGone(t *testing.
 	})
 	steps := []resolvedStep{
 		{Action: protocol.ActionWait, Node: front.Name},
-		{Action: protocol.ActionPickup, Node: front.Name}, // the line bin — GONE
+		{Action: protocol.ActionPickup, Takes: protocol.TakesOld, Node: front.Name}, // the line bin — GONE
 		{Action: protocol.ActionDropoff, Node: store.Name},
-		{Action: protocol.ActionPickup, Node: spare.Name}, // its own replacement
+		{Action: protocol.ActionPickup, Takes: protocol.TakesNew, Node: spare.Name}, // its own replacement
 		{Action: protocol.ActionDropoff, Node: back.Name},
 	}
 

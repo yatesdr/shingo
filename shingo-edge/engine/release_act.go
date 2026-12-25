@@ -148,7 +148,7 @@ func (e *Engine) writeIntent(act *releaseAct, d release.Decision, ll *legLoad) {
 		in.SentAt, in.Env, in.Unsettled, in.Resent = old.SentAt, old.Env, old.Unsettled, old.Resent
 		in.TaskID, in.TaskWas = old.TaskID, old.TaskWas
 	}
-	if t := ll.marks(); in.TaskID == 0 && t != nil && t.State != domain.NodeTaskReleased {
+	if t := ll.nodeTask; in.TaskID == 0 && t != nil && t.State != domain.NodeTaskReleased {
 		in.TaskID, in.TaskWas = t.ID, string(t.State)
 	}
 	raw, err := in.Encode()
@@ -193,7 +193,7 @@ func (e *Engine) commitPairDoor(p release.PairPlan) error {
 func (e *Engine) loadAct(act *releaseAct, lls []*legLoad, need release.Need) {
 	switch need {
 	case release.NeedChangeover:
-		e.loadCancelling(act, lls)
+		e.loadEnding(act, lls)
 	case release.NeedPoint:
 		e.loadPoints(act, lls)
 	}

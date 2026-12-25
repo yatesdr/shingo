@@ -244,7 +244,7 @@ func TestKanbanSurplus_ReTypeEndToEnd(t *testing.T) {
 		t.Fatalf("the arm's cart is lit %q in %+v, want SP-TOTES", lit, lines[0].Assignments)
 	}
 
-	// CLEAR re-types it, and the send-out names it, as the Edge's sendCartOut does.
+	// CLEAR re-types it, and the send-out names it, as an older station's does.
 	totes := r.totes
 	_, err = r.eng.ClearForReuseAndBookDeparture(oldest, r.windows[2].ID, &totes)
 	testutil.MustNoErr(t, err, "CLEAR as totes")

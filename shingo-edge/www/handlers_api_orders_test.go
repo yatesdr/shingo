@@ -306,6 +306,7 @@ func TestApiOrders_CreateComplexOrder_NamesItsNodesPress(t *testing.T) {
 		StyleID: sid, CoreNodeName: "API-PRESS", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSingleRobot, InboundStaging: "API-IN", OutboundStaging: "API-OUT",
 		OutboundDestination: "API-DEST", PayloadCode: "API-PART",
+		InboundSource: "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("claim: %v", err)
 	}

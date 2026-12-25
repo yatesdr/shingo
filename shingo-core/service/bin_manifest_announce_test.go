@@ -183,7 +183,7 @@ func TestLoadAtLine_AnnouncesAsLifecycle(t *testing.T) {
 	bin := createTestBin(t, db, seat.ID, "BIN-ANN-LOAD", "", 0)
 
 	uop := int64(12)
-	if _, _, err := svc.LoadAtLine(bin.ID, `{"items":[{"part_number":"P1"}]}`, sd.Payload.Code, &uop, nil); err != nil {
+	if _, _, err := svc.LoadAtLine(bin.ID, `{"items":[{"part_number":"P1"}]}`, sd.Payload.Code, &uop, Beside{}); err != nil {
 		t.Fatalf("LoadAtLine: %v", err)
 	}
 	msgs := outboxAdjustments(t, db, bin.ID)

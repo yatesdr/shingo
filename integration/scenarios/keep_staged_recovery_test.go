@@ -1005,7 +1005,7 @@ func (c *ksrCell) quiet() {
 }
 
 // ownUnconfirmed reports an order Core made for the spot (KeepSpare), or for a
-// LOAD or a CLEAR at a window (SendOutWith), that has set its bin down and is
+// tap at a loader's window (TapWindow), that has set its bin down and is
 // not confirmed.
 func (c *ksrCell) ownUnconfirmed() bool {
 	c.t.Helper()

@@ -54,11 +54,13 @@ func (e *Engine) applyPlannedAction(co *processes.Changeover, action changeover.
 // failNodeTask puts a node task START could not order in error, with the
 // reason on it: the task's skip_note, which the node's row on the Changeover
 // page shows beside Retry and Skip (node-actions.html). Its callers are an
-// order START could not create, and a planned action in error, which START's
-// own check refuses before anything is ordered (refuseUnplannable, rule 13;
-// TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder), so that arm
-// should be reached only when the plan built after START's cancels differs
-// from the one it checked.
+// order START could not create, and a planned action in error: one whose
+// entering style names no inbound source, which waits here
+// (cannotPlanError.Waits), or one START's own check refuses before anything is
+// ordered (refuseUnplannable, rule 13;
+// TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder), reached only
+// when the plan built once the position is clear (planClearPositions), or a
+// Retry's, differs from the one START checked.
 func (e *Engine) failNodeTask(nodeTask *processes.NodeTask, action changeover.NodeAction, reason string) {
 	log.Printf("changeover: auto-create orders for %s (%s): %s — Retry or Skip it on the Changeover page",
 		action.NodeName, action.Situation, reason)
@@ -70,8 +72,17 @@ func (e *Engine) failNodeTask(nodeTask *processes.NodeTask, action changeover.No
 	}
 }
 
+// applyNodeAction makes action's orders and names them on nodeTask. Why the
+// position was not ordered before goes first (SkipNote): a leg that fails here
+// says why itself (failNodeTask).
+// PIN: TestSequentialChangeover_AHeldLegThatCannotBePlannedSaysWhy
 func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover.NodeAction) {
 	nodeID := action.NodeID
+	if nodeTask.SkipNote != "" {
+		if err := e.db.SetChangeoverNodeTaskSkipNote(nodeTask.ID, ""); err != nil {
+			log.Printf("changeover: clear the reason on node task %d: %v", nodeTask.ID, err)
+		}
+	}
 
 	// A tooling evacuate stops the press, so nothing is pulling: clear
 	// active_pull on both positions, or the release guard (which refuses to

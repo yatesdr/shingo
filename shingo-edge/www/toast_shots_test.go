@@ -1645,9 +1645,12 @@ func TestChangeoverConfirmShots(t *testing.T) {
 		coPos{"SYN-L3-02", "SYN-PA2", "SYN-PB2", 0, "AMR-32"})
 	l4 := seedLine("SYN-L4", 1, coPos{"SYN-L4-01", "SYN-PA1", "SYN-PB1", 0, ""},
 		coPos{"SYN-L4-02", "SYN-PA2", "SYN-PB2", 0, ""}, coPos{"SYN-L4-03", "SYN-PA3", "SYN-PA3", 0, ""})
+	l5 := seedLine("SYN-L5", 1, coPos{"SYN-L5-01", "SYN-PA1", "SYN-PB1", 0, ""})
 	l6 := seedLine("SYN-L6", 1, coPos{"SYN-L6-01", "SYN-PA1", "SYN-PB1", 0, "AMR-61"})
+	l7 := seedLine("SYN-L7", 1, coPos{"SYN-L7-01", "SYN-PA1", "SYN-PB1", 0, ""}, coPos{"SYN-L7-02", "SYN-PA2", "SYN-PB2", 0, ""})
 	const refusal = "the robot system did not take the cancel"
 	const waitWhy = "SYN-L6-01: style SYN-L6-B has no Outbound destination"
+	const noSource = "the entering style's Inbound source"
 	// Core's reason for a set-down bin's hold, as Core words it (holdSetDownBin).
 	heldWhy := "set down at SYN-L4-02-STG; its robot AMR-42 did not read idle within the " +
 		protocol.FormatDuration(2*time.Hour) + " window"
@@ -1784,7 +1787,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			want: []string{"Changeover started", "Robot AMR-21 at SYN-L2-01: awaiting fleet",
 				"Robot AMR-22 at SYN-L2-02: awaiting fleet (faulted: get the team lead)"}},
 		{file: "co-page-waiting-1440.png", line: l2, desk: true, shot: "board",
-			want: []string{"Ordered once the robots already in process here are clear", "Skip",
+			want: []string{"Ordered once Core has answered and the robots already in process here are clear", "Skip",
 				"SYN-L2 Station 1 0 of 1 position done", "SYN-L2 Station 2 1 of 2 positions done",
 				"SYN-L2 Station 3 1 of 1 position done"},
 			never: []string{"in_progress", "switched", "Retry"}},
@@ -1843,6 +1846,18 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			},
 			want: []string{"Changeover History", "forced past:"}},
 
+		// A START Core refused is taken back, and the position says so.
+		{file: "co-station-start-refused-1280.png", line: l5, shot: "card", node: "SYN-L5-01",
+			before: func() {
+				play(l5.name, func(p *coPlay) { p.act = refusal })
+				if _, err := eng.StartProcessChangeover(l5.proc, l5.to, "shots", ""); err == nil {
+					t.Fatal("SYN-L5's START was accepted, want Core's refusal")
+				}
+			},
+			want: []string{"Changeover not started",
+				"Cannot start changeover — Core refused it (" + refusal + "); nothing was changed"},
+			never: []string{"CUTOVER"}},
+
 		// A waiting position whose plan failed carries the planner's reason
 		// (Engine.noteWaiting, through this writer): the reason, never a skip.
 		{file: "co-station-waiting-reason-1280.png", line: l6, shot: "card", node: "SYN-L6-01",
@@ -1858,7 +1873,36 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			},
 			never: []string{"Auto-skipped"}},
 		{file: "co-page-waiting-reason-1440.png", line: l6, desk: true, shot: "board",
-			want: []string{waitWhy, "Ordered once the robots already in process here are clear"}},
+			want: []string{waitWhy, "Ordered once Core has answered and the robots already in process here are clear"}},
+		// Taken by the changeover and never ordered: its reason, Retry and Skip.
+		{file: "co-page-not-ordered-1440.png", line: l6, desk: true, shot: "board",
+			before: func() {
+				co, err := db.GetActiveProcessChangeover(l6.proc)
+				testutil.MustNoErr(t, err, "SYN-L6's changeover")
+				task, err := db.GetChangeoverNodeTaskByNode(co.ID, l6.nodes["SYN-L6-01"])
+				testutil.MustNoErr(t, err, "SYN-L6-01's task")
+				ok, err := db.ClaimWaitingNodeTask(task.ID, domain.NodeTaskSwapRequired)
+				testutil.MustNoErr(t, err, "take SYN-L6-01")
+				if !ok {
+					t.Fatalf("SYN-L6-01 is %s, want it waiting to be taken", task.State)
+				}
+				testutil.MustNoErr(t, db.SetChangeoverNodeTaskSkipNote(task.ID, waitWhy), "SYN-L6-01's reason")
+			},
+			want: []string{waitWhy, "Not ordered yet", "Retry", "Skip"}},
+		// The entering style's row was stored with no source: START goes on and
+		// orders for the other position alone.
+		{file: "co-page-no-source-1440.png", line: l7, desk: true, shot: "board",
+			before: func() {
+				sqlExec("SYN-L7-01's source blanked", `UPDATE style_node_claims SET inbound_source = ''
+					WHERE style_id = ? AND core_node_name = 'SYN-L7-01'`, l7.to)
+				play(l7.name, func(p *coPlay) { p.act = "ok" })
+				if task := startedTasks(l7)["SYN-L7-01"]; task.State != domain.NodeTaskError {
+					t.Fatalf("SYN-L7-01 is %s with no source to fetch from, want error", task.State)
+				}
+			},
+			want: []string{noSource, "Retry", "Skip", "Robots ordered: in progress"}},
+		{file: "co-station-no-source-1280.png", line: l7, shot: "card", node: "SYN-L7-01",
+			want: []string{"Changeover: swap - error"}, never: []string{"Step skipped"}},
 	}
 	for _, s := range shots {
 		if s.before != nil {

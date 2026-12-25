@@ -141,14 +141,18 @@ func (e *Engine) produceOrigin(node *processes.Node, runtime *processes.RuntimeS
 // carrierToPosition is the one maker of a carrier to a position of the claim's
 // cell other than its line: the bin Robot 3 brings an index line's back. It is a
 // plain retrieve from the claim's inbound source of what the cell carries
-// (carriesEmpty), quantity a full's count (an empty is one), made on nodeID, the
-// line's row. It names the line it serves (the claim's node), so a strict kanban
-// admits it, and it works no cell (comingToAnotherPosition). It is confirmed by
-// its placement whatever the claim says about receipts: nobody receives at that
-// position, and an unconfirmed delivery there reads as still coming.
-func (e *Engine) carrierToPosition(nodeID int64, claim *processes.NodeClaim, pos string, quantity int64, origin ordermgr.Origin) (*orders.Order, error) {
+// (carriesEmpty), quantity a full's count (an empty is one), made on node, the
+// line's row. A claim with no source makes none (requireInboundSource). It names
+// the line it serves (the claim's node), so a strict kanban admits it, and it
+// works no cell (comingToAnotherPosition). It is confirmed by its placement
+// whatever the claim says about receipts: nobody receives at that position, and
+// an unconfirmed delivery there reads as still coming.
+func (e *Engine) carrierToPosition(node *processes.Node, claim *processes.NodeClaim, pos string, quantity int64, origin ordermgr.Origin) (*orders.Order, error) {
+	if err := requireInboundSource(node, claim); err != nil {
+		return nil, err
+	}
 	spec := carrierSpec(claim, pos, quantity)
-	spec.Process, spec.Origin = &nodeID, origin
+	spec.Process, spec.Origin = &node.ID, origin
 	return e.orderMgr.CreateRetrieveOrder(spec)
 }
 

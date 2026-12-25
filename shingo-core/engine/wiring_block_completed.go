@@ -49,7 +49,7 @@ func (e *Engine) handleBlockCompleted(ev BlockCompletedEvent) {
 		e.countStepDone(ev, order, action)
 	}
 	if action == protocol.ActionPickup {
-		e.handlePickupBlockCompletedFor(ev, order)
+		e.handlePickupBlockCompletedFor(ev, order, fresh)
 	}
 }
 
@@ -213,20 +213,24 @@ func (e *Engine) handlePickupBlockCompleted(ev BlockCompletedEvent) {
 	if err != nil {
 		order = nil
 	}
-	e.handlePickupBlockCompletedFor(ev, order)
+	e.handlePickupBlockCompletedFor(ev, order, true)
 }
 
 // handlePickupBlockCompletedFor is handlePickupBlockCompleted with the order
 // already read (handleBlockCompleted reads it once for the leg, the count and
 // this). An order that could not be read lifts nothing: its carts are not
-// known, and a wrong cart on _TRANSIT is worse than a late one.
-func (e *Engine) handlePickupBlockCompletedFor(ev BlockCompletedEvent, order *orders.Order) {
+// known, and a wrong cart on _TRANSIT is worse than a late one. fresh: the block
+// is no replay, so it can find a cart a person's set-down left lost.
+func (e *Engine) handlePickupBlockCompletedFor(ev BlockCompletedEvent, order *orders.Order, fresh bool) {
 	if order == nil {
 		e.logFn("transit: order %d block %s @ %s — the order could not be read; nothing lifted",
 			ev.OrderID, ev.BlockID, ev.Location)
 		return
 	}
 	bin, stepIndex, fromNodeID, ok := e.resolvePickupBinRow(order, ev.Location)
+	if !ok && fresh {
+		bin, stepIndex, ok = e.foundByItsLift(order, ev.Location)
+	}
 	if !ok {
 		e.logFn("transit: order %d block %s @ %s — no cart of this order stands here to lift; it moves to its drop at delivery",
 			ev.OrderID, ev.BlockID, ev.Location)

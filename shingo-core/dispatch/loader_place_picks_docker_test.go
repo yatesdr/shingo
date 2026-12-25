@@ -1868,8 +1868,8 @@ var parkBuilderPins = map[string]string{
 	// is no trade (ClearAtStep's set-back-down rule): it takes a free buffer.
 	"group-home-staging/any/changeover/drop-release pn=LINE":                     "sent drops=BUF",
 	"group-home-staging/any/changeover/drop-release pn=none":                     "sent drops=BUF",
-	"group-home-staging/any/changeover/tooling pn=LINE":                          "sent drops=BUF,LINE",
-	"group-home-staging/any/changeover/tooling pn=none":                          "sent drops=BUF,LINE",
+	"group-home-staging/any/changeover/tooling pn=LINE":                          "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"group-home-staging/any/changeover/tooling pn=none":                          "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
 	"group-home-staging/sequential/changeover/A pn=LINE":                         "sent drops=BUF,LINE",
 	"group-home-staging/sequential/changeover/A pn=none":                         "sent drops=BUF,LINE",
 	"group-home-staging/sequential/steady/A pn=LINE":                             "sent drops=BUF",
@@ -1898,8 +1898,8 @@ var parkBuilderPins = map[string]string{
 	"group-home-staging/two_robot_press_index/steady/B pn=none":                  "sent drops=LINE",
 	"produce-group-home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"produce-group-home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"produce-group-home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
-	"produce-group-home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
+	"produce-group-home-staging/any/changeover/tooling pn=LINE":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"produce-group-home-staging/any/changeover/tooling pn=none":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
 	"produce-group-home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
 	"produce-group-home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",
 	"produce-group-home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",
@@ -1990,10 +1990,10 @@ var parkBuilderPins = map[string]string{
 
 	"home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
-	"home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
-	"home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
-	"home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"home-staging/any/changeover/tooling pn=LINE":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"home-staging/any/changeover/tooling pn=none":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",                    // the drop on the occupied HOME goes to a free buffer
+	"home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",                    // the drop on the occupied HOME goes to a free buffer
 	"home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",
 	"home-staging/sequential/steady/A pn=none":                     "sent drops=BUF",
 	"home-staging/sequential/steady/backfill pn=LINE":              "sent drops=LINE",             // a leg that fills its line is left to go there
@@ -2117,8 +2117,8 @@ var parkBuilderPins = map[string]string{
 
 	"produce-home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"produce-home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"produce-home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
-	"produce-home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
+	"produce-home-staging/any/changeover/tooling pn=LINE":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"produce-home-staging/any/changeover/tooling pn=none":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
 	"produce-home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
 	"produce-home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",
 	"produce-home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",

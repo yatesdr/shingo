@@ -20,10 +20,10 @@ import (
 // when a robot would be sent home with a bin, waits on the operator's CONFIRM
 // (ChangeoverConfirm). At CONFIRM the changeover's row and the act
 // (protocol.AskChangeoverAct) are written in one transaction, its changing
-// positions waiting (domain.NodeTaskWaiting); Core acts on what is true when
-// the act arrives. Its answer plans nothing: a waiting position is planned
-// once nothing old works its cell (changeoverPoint). The Edge cancels none of
-// those orders itself.
+// positions waiting; Core acts on what is true when the act arrives. Until it
+// answers START orders nothing, and its refusal takes the START back
+// (startAnswered). After its yes a waiting position is planned once nothing old
+// works it (changeoverPoint). The Edge cancels none of those orders itself.
 
 // ChangeoverConfirm is a START that waits on the operator: Core's look found a
 // robot it would send home with a bin. Nothing was written. The operator's
@@ -142,6 +142,9 @@ func (e *Engine) askChangeoverActIn(tx *sql.Tx, ask protocol.ChangeoverAsk, coID
 // orders alone (CANCEL asks for those alone: OnlyOrigin).
 func (e *Engine) changeoverAskOfOpen(co *processes.Changeover) (protocol.ChangeoverAsk, error) {
 	in, err := e.replanInputsOf(co)
+	if err == nil {
+		err = e.readLine(co.ProcessID, in)
+	}
 	if err != nil {
 		return protocol.ChangeoverAsk{}, err
 	}
@@ -188,12 +191,10 @@ func (e *Engine) changedPositionsOf(coID int64) ([]string, error) {
 // applyChangeoverAct is the act's answer, applied on arrival whether or not a
 // tap waits, for the changeover it names: each order Core acted on logged,
 // and one it sent home marked so (MarkOrderSentHome: the held confirm page
-// and RELEASE's sent-home arm read it). It plans and cancels nothing: a
-// waiting position is planned, and a cancelling changeover cancelled, once
-// nothing works the cell (changeoverPoint), whatever Core answers and
-// whenever. A refusal is HandleEdgeAnswer's, by the ask it answers
-// (startActRefused, cancelRefused).
-// PIN: TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear, TestChangeoverStart_CoresAnswerToTheActPlansNothing
+// and RELEASE's sent-home arm read it). It plans and cancels nothing: what the
+// answer does to the changeover is HandleEdgeAnswer's, by the ask it answers
+// (startAnswered, cancelRefused).
+// PIN: TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear, TestChangeoverStart_AYesPlansNoPositionAnOldOrderWorks
 func applyChangeoverAct(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk) {
 	got, err := askInto[protocol.ChangeoverOrders](a)
 	if err != nil {
@@ -235,31 +236,53 @@ func (e *Engine) cancelRefused(coID int64) {
 	e.changeoverPoint(co.ProcessID)
 }
 
-// startActRefused is a START's act refused by Core: Core did nothing with the
-// orders coming to the changeover's nodes, and the changeover stays open, each
-// waiting position planned once nothing old works it (changeoverPoint). The
-// person is told: each waiting position's note on the Changeover page
-// (noteWaiting), and the stations by the changeover event.
-// PIN: TestChangeoverStart_ARefusedActIsShownOnTheWaitingPositions
-func (e *Engine) startActRefused(coID int64, sentence string) {
+// startAnswered is Core's answer to START's own act (pendingAsk.own), here
+// alone, whether or not the tap still waits: a yes decides the changeover's
+// positions (changeoverPoint), and a refusal takes the START back
+// (takeStartBack). A refusal that finds nothing to take back, a changeover
+// ended since or a position moved on, changes nothing: it is logged, and an
+// open changeover is decided as at a yes, its act asked again from the rows.
+// PIN: TestChangeoverStart_ARefusedActTakesTheStartBack, TestChangeoverStart_ARefusalThatTakesNothingBack
+func (e *Engine) startAnswered(coID int64, a *protocol.EdgeAnswer) {
 	co, err := e.db.GetProcessChangeoverByID(coID)
-	if err != nil || co == nil || co.State.IsTerminal() {
+	if err != nil || co == nil {
+		log.Printf("changeover %d: read it at Core's answer to its START: %v", coID, err)
 		return
 	}
-	log.Printf("changeover %d: Core refused its act (%s); its waiting positions are ordered once nothing old "+
-		"works them", coID, sentence)
-	e.noteWaiting(e.waitingTasks(coID), actRefusedNote(sentence))
-	e.Events.Emit(Event{Type: EventChangeoverChanged, Payload: ChangeoverChangedEvent{ProcessID: co.ProcessID,
-		Action: "act-refused"}})
+	if !a.OK() {
+		took, err := e.takeStartBack(co, a.Sentence)
+		if took {
+			return
+		}
+		log.Printf("changeover %d (%s): Core refused its START (%s); it is past taking back, nothing is changed (%v)", coID,
+			co.State, a.Sentence, err)
+	}
+	e.changeoverPoint(co.ProcessID)
 }
 
-// actRefusedSaid opens a waiting position's note after Core refused START's
-// act (actRefusedNote); startActTaken takes such a note off.
-const actRefusedSaid = "Core refused to act on the robots coming here"
-
-// actRefusedNote is a waiting position's note after Core refused START's act.
-func actRefusedNote(sentence string) string {
-	return actRefusedSaid + " (" + sentence + "): the position is ordered once they finish"
+// takeStartBack ends the changeover co as if START had not been pressed, on
+// Core's refusal, sentence, of its act: marked under the door's mutex and the
+// cells START decides under (MarkStartRefused: only while every position still
+// waits, so after START has opened its episode and before anything is ordered),
+// then ended by CANCEL's own writes (finishCancelIfClear), which boot finishes
+// if the Edge stops in between. It reports whether the START was taken back.
+func (e *Engine) takeStartBack(co *processes.Changeover, sentence string) (bool, error) {
+	in, err := e.replanInputsOf(co)
+	if err != nil {
+		return false, err
+	}
+	marked, err := func() (bool, error) {
+		e.cutoverMu.Lock()
+		defer e.cutoverMu.Unlock()
+		defer e.lockCells(in.lockedLines())()
+		return e.db.MarkStartRefused(co.ID, domain.StartRefusedSentence(sentence))
+	}()
+	if err != nil || !marked {
+		return false, err
+	}
+	log.Printf("changeover %d: Core refused its START (%s); the START is taken back", co.ID, sentence)
+	e.changeoverPoint(co.ProcessID)
+	return true, nil
 }
 
 // changingTask is the one answer to "is this position changing in an open
@@ -269,9 +292,8 @@ func actRefusedNote(sentence string) string {
 // a position after START reads it and makes nothing old-style: Sequential
 // Order B (ensureSequentialBackfill), Robot 3's follow-on
 // (followOnOnPickup, none while the changeover is cancelling) and the
-// keep-staged keeper (changeoverHoldsSpot); the RELEASE doors read it too, to
-// refuse a tap at a waiting position while an act naming it is out
-// (loadWaitsOnCore).
+// keep-staged keeper (changeoverHoldsSpot). The RELEASE doors ask of the order
+// instead: whether it is one the changeover still clears (oldOrdersOf).
 // PIN: TestChangingTask_AnOpenTaskStillToChange
 func (e *Engine) changingTask(node *processes.Node) (*processes.NodeTask, *processes.Changeover) {
 	co, err := e.db.GetActiveProcessChangeover(node.ProcessID)

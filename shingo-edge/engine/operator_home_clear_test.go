@@ -10,7 +10,8 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
-	"shingoedge/internal/testdb"
+	"shingoedge/store"
+	"shingoedge/store/processes"
 )
 
 // homeClearCore is a Core that answers the home clear with status and body,
@@ -37,6 +38,18 @@ func homeClearCore(t *testing.T, status int, body protocol.ClearHomeResponse) (*
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &clears, &others, got
+}
+
+// seedHome is a process with one position, the home.
+func seedHome(t *testing.T, db *store.DB, proc, coreNode string) int64 {
+	t.Helper()
+	procID, err := db.CreateProcess(proc, "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	nodeID, err := db.CreateProcessNode(processes.NodeInput{
+		ProcessID: procID, CoreNodeName: coreNode, Code: coreNode, Name: coreNode, Sequence: 1, Enabled: true,
+	})
+	testutil.MustNoErr(t, err, "create process node")
+	return nodeID
 }
 
 // TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing: the Edge
@@ -74,15 +87,14 @@ func TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing(t *testing.T)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			db := openIntentDB(t, testdb.Path(t))
-			defer db.Close()
-			nodeID := seedIntentNode(t, db, "CLH-PROC", "CLH-HOME")
+			db := testEngineDB(t)
+			nodeID := seedHome(t, db, "CLH-PROC", "CLH-HOME")
 			binID := int64(41)
 			_, err := db.EnsureProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, err, "runtime")
 			testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &binID, 3, 12), "the home's full carrier")
 			srv, clears, others, req := homeClearCore(t, c.status, c.body)
-			eng := newIntentEngine(t, db)
+			eng := testEngine(t, db)
 			bridgeCore(t, eng, srv.URL)
 
 			said, err := eng.ClearLoaderHome(nodeID)
@@ -108,9 +120,10 @@ func TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing(t *testing.T)
 			}
 			rt, err := db.GetProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, err, "read runtime")
-			if c.zeroed && (rt.RemainingUOPCached != 0 || rt.ActiveBinEpoch != 7 || !rt.LinesidePayloadKnown || rt.LinesidePayloadCode != "") {
-				t.Errorf("the zero was not recorded: uop=%d epoch=%d known=%v code=%q", rt.RemainingUOPCached, rt.ActiveBinEpoch,
-					rt.LinesidePayloadKnown, rt.LinesidePayloadCode)
+			if c.zeroed && (rt.RemainingUOPCached != 0 || rt.ActiveBinEpoch != 7 || !rt.LinesidePayloadKnown ||
+				rt.LinesidePayloadCode != "" || rt.LinesideSource != "operator") {
+				t.Errorf("the zero was not recorded: uop=%d epoch=%d known=%v code=%q said by %q", rt.RemainingUOPCached, rt.ActiveBinEpoch,
+					rt.LinesidePayloadKnown, rt.LinesidePayloadCode, rt.LinesideSource)
 			}
 			if !c.zeroed && (rt.RemainingUOPCached != 12 || rt.ActiveBinEpoch != 3) {
 				t.Errorf("a refusal before the zero changed the home: uop=%d epoch=%d", rt.RemainingUOPCached, rt.ActiveBinEpoch)
@@ -132,13 +145,12 @@ func TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing(t *testing.T)
 // refusal's sentence returns.
 func TestClearLoaderHome_ARefusalRedrawsTheHomeFromCoresRow(t *testing.T) {
 	t.Parallel()
-	db := openIntentDB(t, testdb.Path(t))
-	defer db.Close()
-	nodeID := seedIntentNode(t, db, "CLR-PROC", "CLR-HOME")
+	db := testEngineDB(t)
+	nodeID := seedHome(t, db, "CLR-PROC", "CLR-HOME")
 	cores := protocol.NodeBinsRow{Node: "CLR-HOME", State: protocol.BinsStateOccupied, Occupied: true, BinID: 52, Epoch: 4}
 	srv, _, _, _ := homeClearCore(t, http.StatusConflict, protocol.ClearHomeResponse{Status: "error",
 		Error: "CLR-HOME is already being cleared", Rows: []protocol.NodeBinsRow{cores}})
-	eng := newIntentEngine(t, db)
+	eng := testEngine(t, db)
 	bridgeCore(t, eng, srv.URL)
 	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(protocol.NodeBinsSnapshot{Digest: "d-home",
 		Rows: []protocol.NodeBinsRow{{Node: "CLR-HOME", State: protocol.BinsStateOccupied, Occupied: true, BinID: 41, Epoch: 3}}}), "hold the copy")

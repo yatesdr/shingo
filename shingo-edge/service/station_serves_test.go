@@ -63,6 +63,7 @@ func cellClaimOn(t *testing.T, db *store.DB, styleID int64, coreNode string, rol
 		StyleID: styleID, CoreNodeName: coreNode, Role: role,
 		SwapMode: protocol.SwapModeSequential, OutboundDestination: "MARKET",
 		PayloadCode: payloads[0], AllowedPayloadCodes: payloads, UOPCapacity: 100,
+		InboundSource: "SRC-GROUP",
 	})
 	if err != nil {
 		t.Fatalf("create %s claim on %s: %v", role, coreNode, err)

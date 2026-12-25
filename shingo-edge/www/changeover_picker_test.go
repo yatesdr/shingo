@@ -98,3 +98,35 @@ func TestChangeoverPicker_NoActiveStyleOffersEverything(t *testing.T) {
 		t.Errorf("nothing is running, so no option should be marked running:\n%s", got)
 	}
 }
+
+// TestChangeoverRow_WhatAPositionWithNoOrderOffers: a position the changeover
+// took and never ordered ("Not ordered yet": the Edge stopped in between, or its
+// leg could not be planned) offers Retry and Skip, and its reason when it has
+// one. One that waits for the old robots offers Skip alone: it is ordered once
+// they are clear, and Retry's door refuses it.
+func TestChangeoverRow_WhatAPositionWithNoOrderOffers(t *testing.T) {
+	t.Parallel()
+	tmpl := template.Must(template.New("").Funcs(templateFuncs()).
+		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
+	const retry, skip = `hx-post="/api/processes/3/changeover/replan-node/7"`, `hx-post="/api/processes/3/changeover/switch-node/7"`
+	for _, c := range []struct {
+		state, why, says string
+		retry            bool
+	}{
+		{"swap_required", "", "Not ordered yet", true},
+		{"swap_required", "SYN-01: style SYN-B has no Outbound destination", "Not ordered yet", true},
+		{"waiting", "Core not heard from yet", "Ordered once Core has answered and the robots already in process here are clear", false},
+	} {
+		var out strings.Builder
+		testutil.MustNoErr(t, tmpl.ExecuteTemplate(&out, "nodeActions", map[string]any{"State": c.state,
+			"Situation": "swap", "ProcessID": int64(3), "ProcessNodeID": int64(7), "SkipNote": c.why}), "render the row")
+		for _, want := range []string{c.says, c.why, skip} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%s, reason %q: the row does not carry %s:\n%s", c.state, c.why, want, out.String())
+			}
+		}
+		if got := strings.Contains(out.String(), retry); got != c.retry {
+			t.Errorf("%s, reason %q: the row offers Retry: %v, want %v:\n%s", c.state, c.why, got, c.retry, out.String())
+		}
+	}
+}
