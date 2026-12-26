@@ -27,12 +27,12 @@ func storedClockOffsetMS(t *testing.T, db *store.DB, uid string) sql.NullInt64 {
 	return ms
 }
 
-// TestHeartbeat_RecordsTheEdgesClockOffset: Core keeps each Edge's clock
-// offset as its heartbeat implies it, the envelope's ts (the Edge's clock when
-// it built the heartbeat) minus Core's clock on receipt, in the UPDATE that
-// already marks the station alive. The broker's delay is in it and reads as
-// the Edge being behind by that much. A heartbeat with no ts leaves the last
-// reading alone.
+// TestHeartbeat_RecordsTheEdgesClockOffset: Core keeps each Edge's clock offset
+// as the Edge measured it, whatever the heartbeat waited on its way; a heartbeat
+// with no reading leaves the last one, and its ts is none. A ts further ahead
+// than the reading is the exception: no wait makes one, so the clock was set
+// forward since, and an Edge that far ahead drops Core's answers as expired and
+// measures nothing.
 func TestHeartbeat_RecordsTheEdgesClockOffset(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -40,25 +40,28 @@ func TestHeartbeat_RecordsTheEdgesClockOffset(t *testing.T) {
 	_, err := db.IntroduceEdge(uid, "host-clock", "v-test")
 	testutil.MustNoErr(t, err, "introduce edge")
 	svc := NewCoreDataService(db, &captureResponder{}, service.EpochAnnounce{})
-
-	env := ticksEnv(uid)
-	env.Timestamp = clock.Now().Add(12 * time.Second)
-	svc.HandleEdgeHeartbeat(env, &protocol.EdgeHeartbeat{})
-	ms := storedClockOffsetMS(t, db, uid)
-	if !ms.Valid || ms.Int64 < 11000 || ms.Int64 > 12000 {
-		t.Fatalf("stored offset = %v ms, want about +12000 (the Edge's ts 12 s ahead of Core's receipt)", ms)
-	}
-
-	svc.HandleEdgeHeartbeat(ticksEnv(uid), &protocol.EdgeHeartbeat{})
-	if again := storedClockOffsetMS(t, db, uid); again != ms {
-		t.Errorf("a heartbeat with no ts moved the offset %v -> %v", ms, again)
-	}
-
-	env = ticksEnv(uid)
-	env.Timestamp = clock.Now()
-	svc.HandleEdgeHeartbeat(env, &protocol.EdgeHeartbeat{})
-	if ms := storedClockOffsetMS(t, db, uid); !ms.Valid || ms.Int64 < -1000 || ms.Int64 > 0 {
-		t.Errorf("stored offset for an Edge on Core's time = %v ms, want about 0", ms)
+	ms := func(n int64) *int64 { return &n }
+	for _, c := range []struct {
+		say      string
+		ts       time.Duration // the envelope's, from Core's clock as it lands
+		reading  *int64
+		from, to int64 // the offset kept; both -1 for none
+	}{
+		{"no reading, its ts 12 s ahead", 12 * time.Second, nil, -1, -1},
+		{"no reading, 31 s on its way", -31 * time.Second, nil, -1, -1},
+		{"a reading, 31 s on its way", -31 * time.Second, ms(300), 300, 300},
+		{"no reading, 31 s on its way, after one", -31 * time.Second, nil, 300, 300},
+		{"an Edge 12 s behind, 31 s on its way", -43 * time.Second, ms(-12000), -12000, -12000},
+		{"a clock set 6 minutes forward since the reading", 6 * time.Minute, ms(300), 359000, 360000},
+		{"the next reading", 0, ms(300), 300, 300},
+	} {
+		env := ticksEnv(uid)
+		env.Timestamp = clock.Now().Add(c.ts)
+		svc.HandleEdgeHeartbeat(env, &protocol.EdgeHeartbeat{ClockOffsetMS: c.reading})
+		got := storedClockOffsetMS(t, db, uid)
+		if none := c.from == -1; none == got.Valid || got.Int64 < c.from && !none || got.Int64 > c.to && !none {
+			t.Errorf("%s: Core keeps %v ms, want %d to %d (-1 for none)", c.say, got, c.from, c.to)
+		}
 	}
 }
 

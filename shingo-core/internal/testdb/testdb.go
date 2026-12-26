@@ -91,9 +91,10 @@ func dockerDownSentinel(err error) string {
 }
 
 // noteDockerDown prints the sentinel the gate greps for, once per process
-// (dockerDownReported). A skip prints nothing in non-verbose `go test` output,
-// so the one line that says what happened comes from here, on stderr, which
-// `go test` passes through.
+// (dockerDownReported). `go test` over packages shows a passing package's output
+// only with -v, which the gate runs with. By hand without it, a package whose
+// every docker test skipped prints "ok" and no more; set envRequireDocker and the
+// first one fails instead.
 func noteDockerDown(t testing.TB, err error) {
 	if dockerDownReported.CompareAndSwap(false, true) {
 		fmt.Fprintln(os.Stderr, dockerDownSentinel(err))

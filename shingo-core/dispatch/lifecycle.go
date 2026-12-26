@@ -245,6 +245,7 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 	tell := s.tellOf(ev)
 	var err error
 	var told orders.Told
+	var ended store.Ended
 	if protocol.IsTerminal(to) {
 		detail := ev.ErrorDetail
 		if detail == "" {
@@ -255,8 +256,7 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 		// status write and the history row belong to the winner — so a refusal
 		// here never strands a hold.
 		var won bool
-		var job string
-		told, job, won, err = s.db.TerminalizeOrderWithReason(ord.ID, to, detail, s.historyReason(ord, to, ev), tell)
+		told, ended, won, err = s.db.TerminalizeOrderWithReason(ord.ID, to, detail, s.historyReason(ord, to, ev), tell)
 		if err == nil && !won {
 			return ConcurrentTransition{OrderID: ord.ID, Expected: from, To: to}
 		}
@@ -267,6 +267,7 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 		// PIN: TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob
 		// PIN: TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob
 		if err == nil && to == StatusCancelled {
+			job := ended.Job
 			if job == "" {
 				job = ord.VendorOrderID
 			}
@@ -291,7 +292,7 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 	if err != nil {
 		return fmt.Errorf("persist %s→%s: %w", from, to, err)
 	}
-	s.afterTransition(ord, from, to, told, ev)
+	s.afterTransition(ord, from, to, told, ended, ev)
 	return nil
 }
 
@@ -323,10 +324,11 @@ func (s *LifecycleService) transitionTx(tx *sql.Tx, ord *orders.Order, to protoc
 	// The station's tell rides tx with the status: it is sent if and only if
 	// the caller commits.
 	var told orders.Told
+	var ended store.Ended
 	var moved bool
 	var err error
 	if to == StatusSkipped {
-		told, _, moved, err = s.db.TerminalizeOrderTx(tx, ord.ID, to, detail, s.historyReason(ord, to, ev), s.tellOf(ev))
+		told, ended, moved, err = s.db.TerminalizeOrderTx(tx, ord.ID, to, detail, s.historyReason(ord, to, ev), s.tellOf(ev))
 	} else {
 		told, moved, err = s.db.UpdateOrderStatusFromWithReasonTx(tx, ord.ID, string(from), string(to), detail, s.historyReason(ord, to, ev), s.tellOf(ev))
 	}
@@ -336,14 +338,15 @@ func (s *LifecycleService) transitionTx(tx *sql.Tx, ord *orders.Order, to protoc
 	if !moved {
 		return nil, ConcurrentTransition{OrderID: ord.ID, Expected: from, To: to}
 	}
-	return func() { s.afterTransition(ord, from, to, told, ev) }, nil
+	return func() { s.afterTransition(ord, from, to, told, ended, ev) }, nil
 }
 
 // afterTransition is what a transition does once its write has committed: the
 // in-memory order catches up with the row the write read back (its status, its
-// robot, the version its station was told), the futility detector sees the step,
-// and the transition's actions run.
-func (s *LifecycleService) afterTransition(ord *orders.Order, from, to protocol.Status, told orders.Told, ev Event) {
+// robot, the version its station was told), a quality hold the end put back is
+// pushed to the stations, the futility detector sees the step, and the
+// transition's actions run.
+func (s *LifecycleService) afterTransition(ord *orders.Order, from, to protocol.Status, told orders.Told, ended store.Ended, ev Event) {
 	ord.Status = to
 	ord.Version = told.Version
 	if told.RobotID != "" {
@@ -356,6 +359,9 @@ func (s *LifecycleService) afterTransition(ord *orders.Order, from, to protocol.
 	// dispatched→queued is exactly that — leaving a waiting order blank.
 	if !protocol.CanHoldWait(protocol.Status(to)) {
 		ord.QueueReason, ord.QueueCode, ord.QueueCause = "", "", ""
+	}
+	if ended.HeldAgain != 0 {
+		s.emitter.EmitBinHeld(ended.HeldAgain)
 	}
 
 	// Futility accounting, for every write through transition(). Not every
@@ -595,12 +601,12 @@ func (s *LifecycleService) Park(ord *orders.Order, actor string) error {
 // fleet has created the job Core asked it for (vendorOrderID, the order's ask).
 // One statement guarded on the status the order rests in and on that ask moves
 // it to `dispatched` naming the job, with robotID (the robot the create
-// assigned, or none: a robot from an earlier attempt is not this job's), and
-// clears the ask and the wait; its history row and the station's tell commit
-// with it (store.DB.FleetYes). ConcurrentTransition means the row no longer
-// holds the ask: nothing moves a row with an ask open but an ending, so the
-// order ended while the fleet was creating its job, and the caller cancels that
-// job.
+// assigned, or none: one from an earlier attempt is not this job's) and the node
+// a plain order's robot lifts at, and clears the ask and the wait; its history
+// row and the station's tell commit with it (store.DB.FleetYes).
+// ConcurrentTransition means the row no longer holds the ask: only an ending moves
+// a row with an ask open, so the order ended during the create, and the caller
+// cancels its job.
 func (s *LifecycleService) Dispatch(ord *orders.Order, vendorOrderID, robotID, actor string, actions map[string]string) error {
 	from := ord.Status
 	if !protocol.IsValidTransition(from, StatusDispatched) {
@@ -608,7 +614,11 @@ func (s *LifecycleService) Dispatch(ord *orders.Order, vendorOrderID, robotID, a
 	}
 	ev := Event{Actor: actor, Reason: fmt.Sprintf("vendor order %s created", vendorOrderID),
 		RobotID: robotID, PreviousStatus: from}
-	told, moved, err := s.db.FleetYes(ord.ID, from, vendorOrderID, robotID, actions, ev.Reason,
+	source := ord.SourceNode
+	if ord.Coordinated {
+		source = "" // its row follows its plan (storePlan)
+	}
+	told, moved, err := s.db.FleetYes(ord.ID, from, vendorOrderID, robotID, source, actions, ev.Reason,
 		s.historyReason(ord, StatusDispatched, ev), s.tellOf(ev))
 	if err != nil {
 		return fmt.Errorf("persist %s→%s: %w", from, StatusDispatched, err)
@@ -619,7 +629,7 @@ func (s *LifecycleService) Dispatch(ord *orders.Order, vendorOrderID, robotID, a
 	ord.VendorOrderID, ord.VendorState, ord.AskedVendorOrderID = vendorOrderID, "CREATED", ""
 	ord.RobotID = told.RobotID
 	ord.BlockActions = actions
-	s.afterTransition(ord, from, StatusDispatched, told, ev)
+	s.afterTransition(ord, from, StatusDispatched, told, store.Ended{}, ev)
 	return nil
 }
 

@@ -98,9 +98,6 @@ func countedAt(t *testing.T, db *store.DB, svc *uop.InventoryDeltaService, cart,
 // seat 11 or a capture, and returns the changes the page counted.
 func (a *effectsArm) stroke(s effectStroke) []stationlog.Counted {
 	a.t.Helper()
-	var next int64
-	testutil.MustNoErr(a.t, a.db.QueryRow(`SELECT applied_id + 1 FROM station_log_applied
-		WHERE station_uid = $1 AND era = 1`, testStation).Scan(&next), "the station's next row")
 	kind := "draw"
 	var body map[string]any
 	switch s.reason {
@@ -117,6 +114,16 @@ func (a *effectsArm) stroke(s effectStroke) []stationlog.Counted {
 		body = map[string]any{"seat": 11, "node": a.seat, "rule": protocol.CountRuleVersion, "in": in,
 			"out": protocol.Stroke(in), "cart": a.cart, "told": a.stamp}
 	}
+	return a.row(kind, body)
+}
+
+// row counts one row of kind with body from a page of its own at the station's
+// next row, and returns the changes the page counted.
+func (a *effectsArm) row(kind string, body map[string]any) []stationlog.Counted {
+	a.t.Helper()
+	var next int64
+	testutil.MustNoErr(a.t, a.db.QueryRow(`SELECT applied_id + 1 FROM station_log_applied
+		WHERE station_uid = $1 AND era = 1`, testStation).Scan(&next), "the station's next row")
 	b, err := json.Marshal(body)
 	testutil.MustNoErr(a.t, err, "a row body")
 	row, err := json.Marshal(protocol.LogRow{ID: next, Kind: kind, Body: b})
@@ -238,6 +245,62 @@ func TestCountFromLog_EachEffectWritesTheApplierRows(t *testing.T) {
 		}
 		if cleared != c.cleared {
 			t.Errorf("%s: a change marked Cleared: %t, want %t", c.name, cleared, c.cleared)
+		}
+	}
+}
+
+// TestCountFromLog_ACaptureTakesItsPartsOffTheBinItNames: a RELEASE's capture
+// row names the bin it worked out (its cart), and the parts come off that bin
+// where the seat held none, or another. A row that names none, as an older
+// station's, takes them off the seat's bin after it, and off no bin where the
+// seat held none. The bin's count and its fold agree on every row: the bin was
+// counted at no station before it was set down here, and a seat that has not
+// heard it land, told less than that count's stamp or nothing, still has its
+// capture after the count.
+func TestCountFromLog_ACaptureTakesItsPartsOffTheBinItNames(t *testing.T) {
+	t.Parallel()
+	// The seat's told stamp, off the bin's landing: at it, below the count
+	// before it, or none.
+	const heard, unheard, untold = 0, -20, 1
+	for _, c := range []struct {
+		name         string
+		names, holds bool // the row names the bin; the seat holds it
+		another      bool // the seat holds another
+		told         int64
+		left         int
+	}{
+		{"named, the seat holds it", true, true, false, heard, 35},
+		{"named, the seat holds none", true, false, false, unheard, 35},
+		{"named, the seat holds none and was told nothing", true, false, false, untold, 35},
+		{"named, the seat holds another", true, false, true, unheard, 35},
+		{"named, the seat holds another and was told nothing", true, false, true, untold, 35},
+		{"named, the seat told of the landing holds none", true, false, false, heard, 35},
+		{"not named, the seat holds it", false, true, false, heard, 35},
+		{"not named, the seat holds none", false, false, false, unheard, 40},
+	} {
+		a := newEffectsArm(t, "PART-A", 40)
+		_, err := a.db.Exec(`INSERT INTO bin_declarations (bin_id, count, op, stamp) VALUES ($1, 40, 'cycle_count', $2)`, a.cart, a.stamp-10)
+		testutil.MustNoErr(t, err, "the bin counted before it was set down here")
+		after := map[string]any{"count": 0}
+		if c.told != untold {
+			after["told"] = a.stamp + c.told
+		}
+		if c.holds {
+			after["cart"] = a.cart
+		} else if c.another {
+			after["cart"] = a.cart + 1
+		}
+		body := map[string]any{"seat": 11, "node": a.seat, "part": "PART-A", "parts": 5, "after": after}
+		if c.names {
+			body["cart"] = a.cart
+		}
+		a.row("capture", body)
+		var left int
+		testutil.MustNoErr(t, a.db.QueryRow(`SELECT uop_remaining FROM bins WHERE id = $1`, a.cart).Scan(&left), "the bin's count")
+		folded, err := stationlog.Fold(a.db, a.cart)
+		testutil.MustNoErr(t, err, "the bin's fold")
+		if left != c.left || folded.Count != c.left {
+			t.Errorf("%s: a capture of 5 leaves the bin of 40 at %d, its fold at %d; want both %d", c.name, left, folded.Count, c.left)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -242,7 +243,7 @@ func (r fitRig) goesAsFitted(prefix string, c fitvectors.Case) {
 	for i, o := range legs {
 		part := c.Sent[i].Payload
 		floor.Part = part
-		fitted, waitsAt := plan.Fit(sent[i], sent[1-i], floor)
+		fitted, waitsAt := plan.Fit(sent[i], &plan.Partner{Steps: sent[1-i]}, floor)
 		got, asSent := planWords(storedPlan(t, o), prefix, part), planWords(sent[i], "", part)
 		partnerWaits := len(legs) == 2 && parked(legs[1-i])
 		switch {
@@ -371,6 +372,47 @@ func TestFitToFloor_ThePartnersNewBinIsNotTheOldOne(t *testing.T) {
 			}
 			if got := planWords(withoutInsertedWaits(storedPlan(t, other)), "", other.PayloadCode); other.VendorOrderID == "" || got != c.want {
 				t.Errorf("the other leg is %s (%s) on\n got  %s\n want %s", other.Status, other.QueueReason, got, c.want)
+			}
+		})
+	}
+}
+
+// TestFitToFloor_ALegGoesByWhatItsPartnerStillHasToDo: the fleet takes an index
+// press's Robot 2, which lifts the back and fills a bare line, and refuses Robot 1,
+// which then fills the back. Robot 1 stops for a release only while Robot 2 has yet
+// to lift the back: not once it has, nor once its order is over.
+func TestFitToFloor_ALegGoesByWhatItsPartnerStillHasToDo(t *testing.T) {
+	t.Parallel()
+	const goes, stops = "pickup IN PART, dropoff B", "wait LINE, pickup IN PART, dropoff B"
+	for _, c := range []struct {
+		name, want string
+		partner    func(r fitRig, o *orders.Order)
+	}{
+		{"it has yet to lift the back", stops, func(fitRig, *orders.Order) {}},
+		{"it has lifted the back", goes, func(r fitRig, o *orders.Order) {
+			testutil.MustNoErr(r.t, r.db.AdvanceOrderStepsDone(o.ID, 2), "its lift is done")
+		}},
+		{"its order is over", goes, func(r fitRig, o *orders.Order) { r.land(r.db, o.EdgeUUID) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newFitRig(t)
+			table := fitCase(t, "index/robot 1 refills, consume, steady, line empty, spot none, back right")
+			slices.Reverse(table.Sent)
+			r.lay("", table)
+			r.backend.SetOnCreate(func() { r.backend.SetFail(true) })
+			legs := r.send("", table, testEnvelope())
+			brings, other := legs[0], legs[1]
+			if brings.VendorOrderID == "" || brings.DeliveryNode != "LINE" || other.VendorOrderID != "" {
+				t.Fatalf("the fleet took %q to %s and %q, want Robot 2 alone, to LINE", brings.VendorOrderID, brings.DeliveryNode, other.VendorOrderID)
+			}
+			c.partner(r, brings)
+			r.backend.SetOnCreate(nil)
+			r.backend.SetFail(false)
+			prScanPass(t, r.d, r.db, other.EdgeUUID)
+			other = prReload(t, r.db, other.ID)
+			if got := planWords(withoutInsertedWaits(storedPlan(t, other)), "", other.PayloadCode); other.VendorOrderID == "" || got != c.want {
+				t.Errorf("Robot 1 is %s (%s) on\n got  %s\n want %s", other.Status, other.QueueReason, got, c.want)
 			}
 		})
 	}

@@ -36,9 +36,9 @@ func TestCensus_AskKinds(t *testing.T) {
 		// orders a trip: a repeat gets its first answer, which names that order.
 		{protocol.AskBinLoad, `r.Post("/telemetry/bin-load"`, d.AskBinLoad, true},
 		{protocol.AskBinPush, "", d.AskBinPush, true},
-		{protocol.AskBinCount, `r.Post("/telemetry/bin-count"`, d.AskBinCount, false},
+		{protocol.AskBinCount, `r.Post("/telemetry/bin-count"`, d.AskBinCount, true},
 		{protocol.AskBinClear, `r.Post("/telemetry/bin-clear"`, d.AskBinClear, true},
-		{protocol.AskQualityHold, `r.Post("/telemetry/bin-quality-hold"`, d.AskQualityHold, false},
+		{protocol.AskQualityHold, `r.Post("/telemetry/bin-quality-hold"`, d.AskQualityHold, true},
 		// Authors orders and refuses a second clear of a live one: a repeat
 		// gets its first answer.
 		{protocol.AskClearHome, `r.Post("/telemetry/clear-home"`, d.AskClearHome, true},

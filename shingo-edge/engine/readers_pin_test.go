@@ -540,6 +540,9 @@ func (r *pinRig) serveCount() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		// When it was pressed is the wall clock's, and decides nothing here:
+		// nobody counts at Core.
+		asked.PressedAt = nil
 		r.countMu.Lock()
 		reply := r.reply
 		if asked.LogEra == 0 && asked.LogID == 0 {

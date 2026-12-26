@@ -670,7 +670,8 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 			}
 		case engine.EventChangeoverChanged:
 			// The engine changed a changeover with no door to say so (a cancel
-			// finished, or refused by Core): the door's own update, by one path.
+			// finished, or refused by Core, or a side a refused cutover put back
+			// to waiting): the door's own update, by one path.
 			if p, ok := evt.Payload.(engine.ChangeoverChangedEvent); ok {
 				sseEvt = SSEEvent{Type: "changeover-update", Data: changeoverAction(p.Action, p.ProcessID)}
 			}

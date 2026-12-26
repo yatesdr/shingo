@@ -7,6 +7,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingoedge/domain"
 )
 
 // containment_feed.go — the Edge's copy of Core's containment feed.
@@ -33,6 +34,7 @@ func (e *Engine) ApplyContainmentSnapshot(snap protocol.ContainmentSnapshot) err
 	}
 	changed := e.heldDigest(protocol.FeedContainment) != snap.Digest || e.containment.Load() == nil
 	e.containment.Store(&snap)
+	e.dropEndedHoldRefusals()
 	e.holdFeed(protocol.FeedContainment, snap.Digest, string(body))
 	if changed {
 		e.Events.Emit(Event{
@@ -79,13 +81,50 @@ func (e *Engine) LocalContainment() (*ContainmentState, bool) {
 		return nil, false
 	}
 	received, confirmed := e.FeedTimes(protocol.FeedContainment)
+	presses, said := map[int64]*domain.TilePress{}, e.tilePresses()
+	for _, r := range snap.HeldBins {
+		if p := said[binPlace(r.BinID)]; p != nil {
+			presses[r.BinID] = p
+		}
+	}
 	return &ContainmentState{
+		Presses:      presses,
+		Refused:      e.refusedButtons(),
 		Containment:  snap.Flags,
 		HeldBins:     snap.HeldBins,
 		Destinations: snap.Destinations,
 		ReceivedAt:   received,
 		ConfirmedAt:  confirmed,
 	}, true
+}
+
+// heldBin is binID's row on the held list as this Edge holds it, whatever its
+// age, held false when the list does not have it. known is false with no list.
+func (e *Engine) heldBin(binID int64) (row protocol.HeldBinRow, held, known bool) {
+	snap := e.containment.Load()
+	if snap == nil {
+		return row, false, false
+	}
+	for _, r := range snap.HeldBins {
+		if r.BinID == binID {
+			return r, true, true
+		}
+	}
+	return row, false, true
+}
+
+// dropEndedHoldRefusals forgets Core's refusal of an UNHOLD once the bin is off
+// the held list, so a later hold of the bin does not show it.
+func (e *Engine) dropEndedHoldRefusals() {
+	e.asks.mu.Lock()
+	defer e.asks.mu.Unlock()
+	for place, held := range e.asks.presses {
+		if p := held.press; p.kind == protocol.AskQualityHold && p.answered {
+			if _, still, _ := e.heldBin(p.BinID); !still {
+				delete(e.asks.presses, place)
+			}
+		}
+	}
 }
 
 // containmentForDecision is the containment copy for a decision about node:

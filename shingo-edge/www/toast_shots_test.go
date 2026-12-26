@@ -1648,6 +1648,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 	l5 := seedLine("SYN-L5", 1, coPos{"SYN-L5-01", "SYN-PA1", "SYN-PB1", 0, ""})
 	l6 := seedLine("SYN-L6", 1, coPos{"SYN-L6-01", "SYN-PA1", "SYN-PB1", 0, "AMR-61"})
 	l7 := seedLine("SYN-L7", 1, coPos{"SYN-L7-01", "SYN-PA1", "SYN-PB1", 0, ""}, coPos{"SYN-L7-02", "SYN-PA2", "SYN-PB2", 0, ""})
+	l8 := seedLine("SYN-L8", 1, coPos{"SYN-L8-01", "SYN-PA1", "SYN-PB1", 0, ""}, coPos{"SYN-L8-02", "SYN-PA1", "SYN-PB1", 0, ""})
 	const refusal = "the robot system did not take the cancel"
 	const waitWhy = "SYN-L6-01: style SYN-L6-B has no Outbound destination"
 	const noSource = "the entering style's Inbound source"
@@ -1902,7 +1903,37 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			},
 			want: []string{noSource, "Retry", "Skip", "Robots ordered: in progress"}},
 		{file: "co-station-no-source-1280.png", line: l7, shot: "card", node: "SYN-L7-01",
-			want: []string{"Changeover: swap - error"}, never: []string{"Step skipped"}},
+			want:  []string{"Changeover: swap - error", "Changeover stopped here", noSource, "Retry or Skip it on the Changeover page."},
+			never: []string{"Step skipped"}},
+		// The side of a Sequential pair the line runs on: no order until the
+		// partner has its new bin, and no Retry, which would be refused.
+		{file: "co-page-held-side-1440.png", line: l8, desk: true, shot: "board",
+			before: func() {
+				for own, partner := range map[string]string{"SYN-L8-01": "SYN-L8-02", "SYN-L8-02": "SYN-L8-01"} {
+					sqlExec(own+"'s claims made Sequential", `UPDATE style_node_claims SET swap_mode = 'sequential',
+						inbound_staging = '', paired_core_node = ? WHERE core_node_name = ?`, partner, own)
+					_, err := db.EnsureProcessNodeRuntime(l8.nodes[own])
+					testutil.MustNoErr(t, err, own+"'s runtime")
+					testutil.MustNoErr(t, db.SetActivePull(l8.nodes[own], own == "SYN-L8-01"), own+"'s pull")
+				}
+				play(l8.name, func(p *coPlay) { p.act = "ok" })
+				if task := startedTasks(l8)["SYN-L8-01"]; task.State != domain.NodeTaskSwapRequired {
+					t.Fatalf("SYN-L8-01 is %s, want it held for SYN-L8-02", task.State)
+				}
+			},
+			want:  []string{"Ordered once SYN-L8-02 has its new bin", "Skip"},
+			never: []string{"Not ordered yet", "Retry"}},
+		{file: "co-page-held-side-error-1440.png", line: l8, desk: true, shot: "board",
+			before: func() {
+				co, err := db.GetActiveProcessChangeover(l8.proc)
+				testutil.MustNoErr(t, err, "SYN-L8's changeover")
+				task, err := db.GetChangeoverNodeTaskByNode(co.ID, l8.nodes["SYN-L8-01"])
+				testutil.MustNoErr(t, err, "SYN-L8-01's task")
+				testutil.MustNoErr(t, db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskError), "SYN-L8-01 in error")
+				testutil.MustNoErr(t, db.SetChangeoverNodeTaskSkipNote(task.ID, noSource), "SYN-L8-01's reason")
+			},
+			want:  []string{noSource, "Retry once SYN-L8-02 has its new bin", "Skip"},
+			never: []string{"Ordered once"}},
 	}
 	for _, s := range shots {
 		if s.before != nil {

@@ -251,12 +251,13 @@ func row(need Need, p plan.Plan) *orders.Order {
 
 // issue writes the order a door's need and the planner's plan describe, on the
 // caller's transaction, holding what the need declares: the row (orders.Create,
-// with its creation history), the quality hold a station asked for or ended
-// (Hold), its window, then the order's soft hold on its cart
-// (reservations.Acquire). A person takes a stranger's pending hold out loud,
-// Core's errand takes nothing, nobody takes a confirmed hold; a hold that
-// cannot be taken refuses the issue and rolls the transaction back. The wire
-// door's plan may have found nothing: the row is issued either way.
+// with its creation history), its window, the order's soft hold on its cart
+// (holdCart), then the quality hold a station asked for or ended (Hold): last,
+// so the order rows of the cart's other holders are locked before its bin row,
+// as an order's end locks the two (store.TerminalizeOrderTx). A hold that cannot
+// be taken refuses the issue and rolls the transaction back. The wire door's
+// plan may have found nothing: the row is issued either way.
+// PIN: TestLockOrderPin_ASecondReleaseAndTheFirstsEndDoNotDeadlock
 func issue(tx *sql.Tx, need Need, p plan.Plan) (*orders.Order, Taken, error) {
 	if p.Refused != nil {
 		return nil, Taken{}, errors.New("issue: the plan is not satisfiable")
@@ -279,11 +280,6 @@ func issue(tx *sql.Tx, need Need, p plan.Plan) (*orders.Order, Taken, error) {
 	if err := orders.Create(tx, o); err != nil {
 		return nil, Taken{}, err
 	}
-	if need.Hold != nil {
-		if err := store.MarkHoldTx(tx, *need.Hold); err != nil {
-			return nil, Taken{}, fmt.Errorf("the quality hold of bin %d: %w", need.Hold.Bin, err)
-		}
-	}
 	// The window, before the cart: a window lost to another order since the
 	// door read it free is no issue, and the door asks at its next window.
 	var taken Taken
@@ -298,41 +294,51 @@ func issue(tx *sql.Tx, need Need, p plan.Plan) (*orders.Order, Taken, error) {
 			return nil, Taken{}, err
 		}
 	}
-	if need.Cart == 0 {
-		return o, taken, nil
+	if need.Cart != 0 {
+		var err error
+		if taken.Named, taken.Unpointed, err = holdCart(tx, o.ID, need); err != nil {
+			return nil, Taken{}, err
+		}
 	}
-	// The cart's hold, asked first: an issue that meets no stranger reads
-	// nothing more. A root order owns its own lane rows; a leg's are its parent's.
-	owner := o.ID
+	if need.Hold != nil {
+		if err := store.MarkHoldTx(tx, *need.Hold); err != nil {
+			return nil, Taken{}, fmt.Errorf("the quality hold of bin %d: %w", need.Hold.Bin, err)
+		}
+	}
+	return o, taken, nil
+}
+
+// holdCart takes the issuing order's soft hold on its cart, in the issue's
+// transaction, and returns whom it took the cart from (Taken.Named, Unpointed).
+// A person takes a stranger's pending hold out loud, Core's errand takes
+// nothing, nobody takes a confirmed hold.
+func holdCart(tx *sql.Tx, orderID int64, need Need) (named []int64, unpointed int, err error) {
+	// Asked first: an issue that meets no stranger reads nothing more. A root
+	// order owns its own lane rows; a leg's are its parent's.
+	owner := orderID
 	if need.Leg != nil {
 		owner = need.Leg.Parent
 	}
-	err := reservations.Acquire(tx, o.ID, owner, need.Cart, "reserveForDispatch")
+	err = reservations.Acquire(tx, orderID, owner, need.Cart, "reserveForDispatch")
 	if !errors.Is(err, reservations.ErrReservationConflict) || need.By.person == "" {
 		// Held, or refused: another order holds the cart and Core's own errand
 		// takes nothing.
-		if err != nil {
-			return nil, Taken{}, err
-		}
-		return o, taken, nil
+		return nil, 0, err
 	}
 	// A PERSON ASKED, so a stranger's pending hold is taken out loud: the
 	// holder is un-pointed and told, and one that is itself an order for this
 	// cart is handed back to be ended by name (store.TakeSoftHolds). A
 	// confirmed hold is a robot's and refuses the issue.
 	note := store.HolderNote{
-		Reason: FormatQueueSentence(protocol.QueueWaitingForMaterial, QueueParams{TakenByOrderID: o.ID}),
+		Reason: FormatQueueSentence(protocol.QueueWaitingForMaterial, QueueParams{TakenByOrderID: orderID}),
 		Code:   protocol.QueueWaitingForMaterial,
 		Cause:  string(CauseBinTaken),
 		Actor:  need.By.person,
 	}
-	if taken.Named, taken.Unpointed, err = store.TakeSoftHolds(tx, need.Cart, o.ID, note); err != nil {
-		return nil, Taken{}, err
+	if named, unpointed, err = store.TakeSoftHolds(tx, need.Cart, orderID, note); err != nil {
+		return nil, 0, err
 	}
-	if err := reservations.Acquire(tx, o.ID, owner, need.Cart, "reserveForDispatch"); err != nil {
-		return nil, Taken{}, err
-	}
-	return o, taken, nil
+	return named, unpointed, reservations.Acquire(tx, orderID, owner, need.Cart, "reserveForDispatch")
 }
 
 // holdWindow takes the issuing order's pending slot row on its declared window,
@@ -424,6 +430,13 @@ func (e *NotAtSourceError) Error() string {
 	}
 	return fmt.Sprintf("bin %s is not at that source (%s)", bin, e.Source)
 }
+
+// BinChangedError is a person's order refused at its birth because the bin it
+// names is no longer what they saw when they pressed. Its text is the sentence
+// the station shows.
+type BinChangedError struct{ says string }
+
+func (e *BinChangedError) Error() string { return e.says }
 
 // CartHeldError is a person's order refused at its issue because a robot's
 // order holds the bin it is for: a confirmed hold, which nobody takes. Error is

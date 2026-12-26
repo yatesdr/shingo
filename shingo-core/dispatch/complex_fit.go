@@ -83,10 +83,11 @@ func hasPickup(steps []resolvedStep) bool {
 	return slices.ContainsFunc(steps, func(s resolvedStep) bool { return s.Action == protocol.ActionPickup })
 }
 
-// floorOf reads what the fit of sent asks of the floor, and the partner leg's
-// plan as sent where the line is bare. A plan that names no kept spot and swaps
-// nothing at the line reads nothing.
-func (d *Dispatcher) floorOf(order *orders.Order, sent []resolvedStep, pc *pairPass) (f plan.Floor, partner []resolvedStep, err error) {
+// floorOf reads what the fit of sent asks of the floor, and the partner leg where
+// the line is bare: the plan its robot runs, and how far it has got. A plan that
+// names no kept spot and swaps nothing at the line reads nothing.
+// PIN: TestFitToFloor_ALegGoesByWhatItsPartnerStillHasToDo
+func (d *Dispatcher) floorOf(order *orders.Order, sent []resolvedStep, pc *pairPass) (f plan.Floor, partner *plan.Partner, err error) {
 	f = plan.Floor{Line: order.ProcessNode, Part: order.PayloadCode, Spares: map[string]plan.Spare{}, InTheWay: map[string]plan.InTheWay{}}
 	if plan.AsksOfLine(sent, f.Line) {
 		if f.LineBare, err = d.lineBare(order, pc); err != nil {
@@ -111,12 +112,16 @@ func (d *Dispatcher) floorOf(order *orders.Order, sent []resolvedStep, pc *pairP
 	if !f.LineBare {
 		return f, nil, nil
 	}
-	if _, steps, ok := d.siblingLeg(order, pc).get(); ok {
-		partner = plan.AsSent(withoutInsertedWaits(steps))
-	} else if order.SiblingOrderUUID != "" {
+	leg, steps, ok := d.siblingLeg(order, pc).get()
+	switch {
+	case !ok && order.SiblingOrderUUID != "":
 		return f, nil, fmt.Errorf("read partner %s of order %d", order.SiblingOrderUUID, order.ID)
+	case !ok:
+		return f, nil, nil
+	case leg.Status == StatusDelivered || protocol.IsTerminal(leg.Status):
+		return f, &plan.Partner{Steps: steps, Done: len(steps)}, nil
 	}
-	return f, partner, nil
+	return f, &plan.Partner{Steps: steps, Done: leg.StepsDone}, nil
 }
 
 // lineBare reports that no old bin stands on the order's line and none is on its

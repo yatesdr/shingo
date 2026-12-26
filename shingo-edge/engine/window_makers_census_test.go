@@ -93,6 +93,7 @@ func aLoadersWindow(t *testing.T, w windowKind, part string) (*Engine, int64) {
 // TestCensus_NoPressOfTheStationTakesABinOffAWindow: whatever is pressed at a
 // loader's window, on a full or an empty, the station sends no order that lifts
 // the bin there.
+// cost: 10 leaves, each a station and database for every press there is: a press can send an order from any handler behind it.
 func TestCensus_NoPressOfTheStationTakesABinOffAWindow(t *testing.T) {
 	t.Parallel()
 	places, pressedAt := map[string]int{}, map[string]string{}

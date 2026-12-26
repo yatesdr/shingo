@@ -322,6 +322,9 @@ func setupKafkaSubscribers(stopping context.Context, eng *engine.Engine, msgClie
 	// The highest placement stamp a seat was told, from memory: a Core
 	// restored from a backup moves its placement sequence up to it.
 	hb.PlacedSeqHighFn = eng.PlacedSeqHigh
+	// This Edge's clock less Core's, as it measured it: Core places by it the
+	// counts made there while this Edge did not hear it.
+	hb.ClockOffsetFn = eng.ClockOffsetMS
 	// The station log's era, head and start rows, once its shipper has read
 	// them: Core answers on the ack with the row it applied (logship).
 	hb.LogFn = eng.StationLogBeat

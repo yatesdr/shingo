@@ -14,11 +14,11 @@ import (
 // to the seat at node: n plus what the seat's own rows after at moved cart's
 // count by, signed as Core's fold places them (stationlog.SeatPartsAfter),
 // under countMu, which every draw holds across its row, so the seat and Core
-// count the same strokes on top of it (D34). A row after at that set the
-// cart's count (a count, the other copy of this one's included; a RELEASE; a
-// bind by count or load; a count correction as of a later row) supersedes it:
-// nothing is written. write is the door's count write, given the sum. A
-// person's count clears the seat's hold (writeCountClearingHold).
+// count the same strokes on top of it (D34). A later count of the cart among
+// those rows supersedes it (stationlog.countSupersedes: the other copy of this
+// one too, not a count of Core's as of an earlier row): nothing is written.
+// write is the door's count write, given the sum. A person's count clears the
+// seat's hold (writeCountClearingHold).
 // PIN: TestLineCount_TheCountIsRebasedByTheDrawsAfterItsRow
 // PIN: TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt
 func (e *Engine) countAtRow(node *processes.Node, cart int64, n int, actor string, at stationlog.Ref,
@@ -28,7 +28,7 @@ func (e *Engine) countAtRow(node *processes.Node, cart int64, n int, actor strin
 	e.countMu.Lock()
 	applied, err = e.writeCountClearingHold(node, !protocol.IsLifecycleActor(actor), func(ex processes.DBTX) (bool, error) {
 		var err error
-		if parts, superseded, err = stationlog.SeatPartsAfter(ex, node.ID, cart, at); err != nil || superseded {
+		if parts, superseded, err = stationlog.SeatPartsAfter(ex, node.ID, cart, at, &n); err != nil || superseded {
 			return false, err
 		}
 		remaining = n + parts

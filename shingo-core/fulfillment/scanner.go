@@ -676,6 +676,18 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 	if held, err := order.OnlyBin(); err != nil || held != nil {
 		return s.dispatchHeldBin(order)
 	}
+	// A plan stored by an earlier try is for the bin this order has lost.
+	// PIN: TestWaitingPick_WithNothingElseToPickItReadsFromTheGroup
+	if order.StepsJSON != "" && order.NamedBinID == nil {
+		if err := s.dispatcher.DropStoredPlan(order); err != nil {
+			if dispatch.MovedUnderThePass(err) {
+				s.yieldLostHand(order, err)
+			} else {
+				s.statusWriteFailed(order, err)
+			}
+			return false
+		}
+	}
 
 	payloadCode := order.PayloadCode
 	// An empty source and a node-local (move) source need no payload key: an empty
@@ -842,18 +854,12 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		return false
 	}
 
-	// A failed source_node write is logged and the acquire goes on: what follows
-	// reads the struct, set below.
-	if err := s.db.UpdateOrderSourceNode(order.ID, sourceNode.Name); err != nil {
-		s.logFn("fulfillment: update source_node for order %d: %v", order.ID, err)
-	}
-	// And on the order this pass hands on: the hand and the gated create read the
-	// struct, and a gated retrieve's classifier resolves its pickup from
-	// order.SourceNode, whose birth value (blank, or a group) is not this bin's slot.
+	// The order this pass hands on reads as its next read will: from where its bin
+	// stands (orders.SourceNodeSQL), its birth value (blank, or a group) staying on
+	// the row until the robot is sent; and its cart as the hold wrote it, the
+	// implied plan's lift. The hand and the gated create read these.
 	// Scar: core-fulfillment-gated-pickup-read-birth-source
 	order.SourceNode = sourceNode.Name
-	// And its cart, as the hold wrote it (the implied plan's lift: pick 0, drop
-	// 1): the gated create writes its rows against the plan it builds from these.
 	order.Carts = domain.Lifts(domain.OrderPlan(order), map[int]int64{0: bin.ID})
 
 	// Lane admission, with no row written. Every lane is marked, so the
@@ -999,6 +1005,17 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 			dispatch.QueueParams{Payload: order.PayloadCode})
 		return false
 	}
+	// A bin the order cannot lift where it lifts from is let go, and the finder
+	// picks again from the source the order asked for.
+	// PIN: TestWaitingPick_ALostBinIsPickedAgainFromTheGroup
+	// PIN: TestWaitingPick_AMoveIsOfTheNodeItWasAskedOf
+	if order.NamedBinID == nil && s.heldBinGone(order, cart, sourceNode) {
+		if err := s.db.ReleaseReservation(order.ID, cart); err != nil {
+			s.logFn("fulfillment: order %d: let go of bin %d, which it cannot lift: %v", order.ID, cart, err)
+		}
+		s.forgetHeldBin(order, cart, "no robot can lift it at "+sourceNode.Name)
+		return false
+	}
 	// Node value discarded — the settle below returns the authoritative one. The
 	// read stays for the disposition it owns (see the fresh-bin arm).
 	if _, err := s.db.GetNodeByDotName(order.DeliveryNode); err != nil {
@@ -1049,15 +1066,7 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 				s.reholdNamedCart(order, cart, sourceNode.Name)
 				return false
 			}
-			s.logFn("fulfillment: held-bin order %d no longer holds a reservation on bin %d — its soft "+
-				"hold was reaped and only the pointer survived, so the claim seatbelt can never open. "+
-				"Forgetting the bin so the finder picks again.", order.ID, cart)
-			if cerr := s.db.ForgetHeldCart(order.ID); cerr != nil {
-				// Keep the old disposition: it retries, which is where it already was.
-				s.logFn("fulfillment: order %d could not forget its stale bin pointer: %v", order.ID, cerr)
-			}
-			s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseHeldBinMissing,
-				dispatch.QueueParams{Payload: order.PayloadCode})
+			s.forgetHeldBin(order, cart, "its hold on it is gone")
 			return false
 		}
 		s.logFn("fulfillment: held-bin order %d hand refused, re-queuing (hold kept): %v", order.ID, err)
@@ -1080,6 +1089,32 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 		order.ID, cart, sourceNode.Name, destNode.Name, vendorOrderID)
 	s.notifyEdgeDispatched(order, sourceNode, vendorOrderID)
 	return true
+}
+
+// heldBinGone reports whether the bin a plain order picked is not to be lifted at
+// source, where the order lifts from (orders.SourceNodeSQL). A refill follows its
+// bin, so its bin is gone when that is no spot: another bin landed on its spot, or
+// a person set it down where Core cannot book it. A move of what stands on a node
+// does not, so its bin is gone when it stands anywhere else. An unread bin is
+// taken as there: the hand asks the row again.
+func (s *Scanner) heldBinGone(order *orders.Order, cart int64, source *nodes.Node) bool {
+	if source.IsSynthetic || order.SourceIntent != dispatch.SourceIntentLocal {
+		return source.IsSynthetic
+	}
+	bin, err := s.db.GetBin(cart)
+	return err == nil && (bin.NodeID == nil || *bin.NodeID != source.ID)
+}
+
+// forgetHeldBin drops a plain order's pointer to a held bin it cannot fetch, for
+// the reason why, so the finder picks again on the next pass. A failed write is
+// logged and the next pass comes back here.
+func (s *Scanner) forgetHeldBin(order *orders.Order, cart int64, why string) {
+	s.logFn("fulfillment: order %d forgets bin %d so the finder picks again: %s", order.ID, cart, why)
+	if err := s.db.ForgetHeldCart(order.ID); err != nil {
+		s.logFn("fulfillment: order %d could not forget its stale bin pointer: %v", order.ID, err)
+	}
+	s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseHeldBinMissing,
+		dispatch.QueueParams{Payload: order.PayloadCode})
 }
 
 // statusWriteFailed answers an order not sent because a write before the

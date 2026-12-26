@@ -288,9 +288,6 @@ func dispatchSimpleViaScanner(t *testing.T, d *Dispatcher, db *store.DB, orderUU
 		t.Fatalf("scanner-mirror claim %s: %v", orderUUID, err)
 	}
 	testdb.HoldCart(t, db, o.ID, bin.ID)
-	if err := db.UpdateOrderSourceNode(o.ID, sourceNode.Name); err != nil {
-		t.Fatalf("scanner-mirror update source_node %s: %v", orderUUID, err)
-	}
 	o, err = db.GetOrderByUUID(orderUUID)
 	if err != nil {
 		t.Fatalf("scanner-mirror re-get %s: %v", orderUUID, err)
@@ -505,9 +502,9 @@ func TestHandleOrderRequest_UsesRegisteredPlanner(t *testing.T) {
 	storageNode, lineNode, _ := testdb.SetupTestData(t, db)
 
 	d, emitter := newTestDispatcher(t, db, testdb.NewFailingBackend())
+	planned := 0
 	d.RegisterPlanner("custom_transfer", func(order *orders.Order, env *protocol.Envelope, payloadCode string) (*PlanningResult, *planningError) {
-		testutil.MustNoErr(t, db.UpdateOrderSourceNode(order.ID, storageNode.Name), "update source node")
-		order.SourceNode = storageNode.Name
+		planned++
 		return &PlanningResult{
 			SourceNode: storageNode,
 			DestNode:   lineNode,
@@ -525,15 +522,13 @@ func TestHandleOrderRequest_UsesRegisteredPlanner(t *testing.T) {
 	if len(emitter.received) != 1 {
 		t.Fatalf("received events = %d, want 1", len(emitter.received))
 	}
-	// The registered custom planner ran: its side effect (source_node to
-	// storage) proves HandleOrderRequest routed to it. With no acquirer wired
-	// the door leaves the found order `pending`, so there is no fleet dispatch
-	// and no fleet_failed here.
+	if planned != 1 {
+		t.Errorf("the registered planner ran %d times, want once", planned)
+	}
+	// With no acquirer wired the door leaves the found order `pending`, so there
+	// is no fleet dispatch and no fleet_failed here.
 	order, err := db.GetOrderByUUID("uuid-custom")
 	testutil.MustNoErr(t, err, "get order")
-	if order.SourceNode != storageNode.Name {
-		t.Fatalf("custom planner did not run: source_node = %q, want %q", order.SourceNode, storageNode.Name)
-	}
 	if order.Status != StatusPending {
 		t.Fatalf("status = %q, want %q (intake leaves it for the scanner; scanner dispatches)", order.Status, StatusPending)
 	}

@@ -35,6 +35,13 @@ func (e *Engine) canCompleteChangeover(changeoverID int64) (bool, []domain.Block
 	if err != nil {
 		return false, nil, err
 	}
+	blockers, err := e.cutoverBlockers(changeoverID, tasks)
+	return err == nil && len(blockers) == 0, blockers, err
+}
+
+// cutoverBlockers is canCompleteChangeover's answer over the changeover's tasks
+// as read: nil when nothing blocks.
+func (e *Engine) cutoverBlockers(changeoverID int64, tasks []processes.NodeTask) ([]domain.Blocker, error) {
 	var blockers []domain.Blocker
 	for _, task := range tasks {
 		if !domain.IsNodeTaskStateTerminal(task.State, task.Situation) {
@@ -52,7 +59,7 @@ func (e *Engine) canCompleteChangeover(changeoverID int64) (bool, []domain.Block
 	// steps cannot be read gates (fail closed); delivery_node is never read.
 	participants, err := e.db.ListChangeoverParticipants(changeoverID)
 	if err != nil {
-		return false, nil, err
+		return nil, err
 	}
 	participantNames := make([]string, 0, len(participants))
 	for _, p := range participants {
@@ -68,7 +75,7 @@ func (e *Engine) canCompleteChangeover(changeoverID int64) (bool, []domain.Block
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
-			return false, nil, err
+			return nil, err
 		}
 		if protocol.IsTerminal(order.Status) {
 			continue
@@ -82,10 +89,92 @@ func (e *Engine) canCompleteChangeover(changeoverID int64) (bool, []domain.Block
 			Hard:    true,
 		})
 	}
-	if len(blockers) > 0 {
-		return false, blockers, nil
+	return blockers, nil
+}
+
+// filledSide is a side of a Sequential pair the changeover left out on its
+// empty whose bin the line has put the leaving style's parts in since.
+type filledSide struct {
+	task    *processes.NodeTask
+	blocker domain.Blocker
+}
+
+// sidesFilledSince looks again at each side of a Sequential pair the changeover
+// co left out (sideHoldsAnEmpty; only a pair's side is left out holding an
+// empty): one whose bound bin holds parts by the station's count is in the
+// answer, its blocker naming the bin. The line runs the leaving style until the
+// flip, so the parts are that style's; past the flip (an Edge that stopped
+// before the row was finished) they are the entering one's, and none is
+// answered. A count nothing can vouch for says nothing. With no side left out
+// it reads nothing.
+// PIN: TestCutover_ASideLeftOutThatHoldsPartsIsSwappedFirst, TestCutover_AFlipLeftUnfinishedIsNotHeldByPartsMadeSince
+func (e *Engine) sidesFilledSince(co *processes.Changeover, tasks []processes.NodeTask) ([]filledSide, error) {
+	var out []filledSide
+	var process *processes.Process
+	for i := range tasks {
+		t := &tasks[i]
+		if t.State != domain.NodeTaskUnchanged || t.Situation == string(SituationUnchanged) || t.FromClaimID == nil {
+			continue
+		}
+		from, err := e.db.GetStyleNodeClaim(*t.FromClaimID)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && from.ABPartner() == "") {
+			continue
+		}
+		if err == nil && process == nil {
+			process, err = e.db.GetProcess(co.ProcessID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if process.ActiveStyleID != nil && *process.ActiveStyleID == co.ToStyleID {
+			return nil, nil
+		}
+		rt, err := e.db.GetProcessNodeRuntime(t.ProcessNodeID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if drainOf(rt, counterWired(process)) != NotDrained {
+			continue
+		}
+		out = append(out, filledSide{task: t, blocker: domain.Blocker{
+			Reason:   fmt.Sprintf("%s at %s holds parts of the style leaving", e.boundBinName(from.CoreNodeName, *rt.ActiveBinID), t.NodeName),
+			NodeName: t.NodeName,
+			Hard:     true,
+		}})
 	}
-	return true, nil, nil
+	return out, nil
+}
+
+// boundBinName is bin, bound at coreNode's seat, by the label the bins copy
+// gives it; "the bin" when the copy cannot answer or shows another there.
+func (e *Engine) boundBinName(coreNode string, bin int64) string {
+	if rows, err := e.binsForDecision(coreNode); err == nil && rows[coreNode].BinID == bin && rows[coreNode].BinLabel != "" {
+		return "bin " + rows[coreNode].BinLabel
+	}
+	return "the bin"
+}
+
+// swapFilledSides puts each side back to waiting, with why, tells the stations,
+// and decides the changeover at its one point, which orders their swaps the
+// usual way (planClearPositions). The caller holds cutoverMu and read co active
+// under it, so the point plans, and does not finish a cancel, which takes that
+// mutex.
+func (e *Engine) swapFilledSides(co *processes.Changeover, sides []filledSide) {
+	for _, s := range sides {
+		if err := e.db.UpdateChangeoverNodeTaskState(s.task.ID, domain.NodeTaskWaiting); err != nil {
+			log.Printf("cutover: changeover %d: put %s back to waiting: %v", co.ID, s.task.NodeName, err)
+			continue
+		}
+		if err := e.db.SetChangeoverNodeTaskSkipNote(s.task.ID, s.blocker.Reason); err != nil {
+			log.Printf("changeover: the reason on node task %d: %v", s.task.ID, err)
+		}
+	}
+	e.changeoverPointFor(co)
+	e.Events.Emit(Event{Type: EventChangeoverChanged, Payload: ChangeoverChangedEvent{ProcessID: co.ProcessID,
+		Action: "side-waits"}})
 }
 
 // orderGatesCutover reports whether an order places a bin at any node the
@@ -111,11 +200,11 @@ func (e *Engine) orderGatesCutover(orderID int64, participantNames []string) boo
 
 // ChangeoverGateStatus is the read-only projection of the cutover gate for
 // the active changeover on a process: can it complete, and if not, what is it
-// waiting on. Pure read — it resolves the changeover, evaluates the same gate
-// completeCutover runs, and mutates nothing, so the HMI can poll it.
-//
-// Returns (true, nil, nil) when no changeover is active: there is nothing to
-// gate, which the panel renders as "no changeover" rather than as an error.
+// waiting on. It mutates nothing, so the HMI can poll it. The cutover also looks
+// at each side the changeover left out and orders the swap of one it finds
+// filled (sidesFilledSince); nothing orders it before, so the poll does not list
+// it as waited on. (true, nil, nil) when no changeover is active, which the
+// panel renders as "no changeover" rather than as an error.
 func (e *Engine) ChangeoverGateStatus(processID int64) (bool, []domain.Blocker, error) {
 	changeover, err := e.db.GetActiveProcessChangeover(processID)
 	if err != nil {
@@ -283,16 +372,28 @@ func (e *Engine) completeCutoverLocked(processID, changeoverID int64, by string,
 	// the row as they were. BlockersToReasons keeps the refusal byte-identical
 	// to what it produced before blockers became structured — the 400 toast is
 	// a contract the floor reads.
-	ok, blockers, err := e.canCompleteChangeover(changeover.ID)
+	tasks, err := e.db.ListChangeoverNodeTasks(changeover.ID)
 	if err != nil {
 		return nil, err
 	}
+	blockers, err := e.cutoverBlockers(changeover.ID, tasks)
+	if err != nil {
+		return nil, err
+	}
+	filled, err := e.sidesFilledSince(changeover, tasks)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range filled {
+		blockers = append(blockers, s.blocker)
+	}
 	triggeredBy, notes := by, ""
-	if ok {
-		blockers = nil
-	} else {
+	if len(blockers) > 0 {
 		reasons := strings.Join(domain.BlockersToReasons(blockers), "; ")
 		if mode == CutoverGated {
+			if len(filled) > 0 {
+				e.swapFilledSides(changeover, filled)
+			}
 			return nil, fmt.Errorf("cannot cutover: %s", reasons)
 		}
 		triggeredBy = by + triggeredForced

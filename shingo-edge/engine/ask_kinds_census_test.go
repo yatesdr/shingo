@@ -19,7 +19,7 @@ import (
 // kinds' census (protocol/ask.go: "pinned by each side's census test"):
 //   - every kind in protocol.AskKinds has a sender in the Edge's non-test
 //     source: a call whose function is an ask (Ask, AskLate, askOrRefuse,
-//     askLateOrRefuse, ...) naming the kind's constant;
+//     askPress, ...) naming the kind's constant;
 //   - every kind has a declared entry in askAppliersByKind, an applier or nil;
 //   - the test bridges' table (internal/askbridge) names kinds Core answers.
 //

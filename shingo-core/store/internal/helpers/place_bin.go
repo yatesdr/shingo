@@ -152,6 +152,22 @@ type Left struct {
 // owns its transaction (the retire). Nil means nobody is told.
 type OnLeft func(tx *sql.Tx, l Left) error
 
+// foundSQL is true, in PlaceBinTx's UPDATE, of a bin that comes off a synthetic
+// node (_TRANSIT, a robot's deck) onto a physical one, $1. Its note, and a stamp
+// put on it since its lift, said nobody could locate it. A stamp from before the
+// lift says its count is in doubt, and stays, as any stamp does on a move from
+// one physical node to another.
+// PIN: TestLanding_ABinBroughtBackIsNoLongerLost
+const foundSQL = `(SELECT o.is_synthetic AND NOT t.is_synthetic FROM nodes o, nodes t WHERE o.id=bins.node_id AND t.id=$1)`
+
+// ReleasedHoldEndsSQL is, in an UPDATE of bins, a robot's lift of a bin a release
+// took off quality hold (store.MarkHoldTx): who held it and since when leave the
+// row, so no order's end puts the hold back. A held bin keeps both. A landing
+// says it too, for a lift Core read nothing of.
+// PIN: TestQualityHold_AReleaseThatEndsBeforeItsLiftIsHeldAgain
+const ReleasedHoldEndsSQL = `hold_by=CASE WHEN quality_hold THEN hold_by ELSE '' END,
+	hold_at=CASE WHEN quality_hold THEN hold_at END`
+
 // PlaceBinTx puts one bin down, inside the caller's transaction, and returns
 // the placement: what the landing announces, and the ids of any stale ghosts it
 // evicted at the destination, for callers to surface as operator alerts. The
@@ -185,11 +201,16 @@ func PlaceBinTx(tx *sql.Tx, p BinPlacement) (Placed, error) {
 
 	// 2. The fact, with what the landing announces (ArrivalReturningSQL), off
 	//    the node the pin found (re-checked: a settle's earlier eviction may
-	//    have taken it to _TRANSIT, Moves.PinTx), and its placement row.
+	//    have taken it to _TRANSIT, Moves.PinTx), and its placement row. A bin
+	//    that was lost is found (foundSQL).
 	placed := Placed{BinID: p.BinID, Evicted: evicted}
 	from, err := m.Rechecked(tx, p.BinID, func(from FromNode) error {
-		return ScanPlaced(tx.QueryRow(`UPDATE bins SET node_id=$1, updated_at=NOW() WHERE id=$2 AND `+NodeIsSQL("$3")+` `+
-			ArrivalReturningSQL, p.ToNodeID, p.BinID, NullNode(from.ID)), &placed)
+		return ScanPlaced(tx.QueryRow(`UPDATE bins SET node_id=$1, updated_at=NOW(), `+ReleasedHoldEndsSQL+`,
+			anomaly_note=CASE WHEN `+foundSQL+` THEN '' ELSE anomaly_note END,
+			anomaly_at=CASE WHEN `+foundSQL+` AND (last_lift_at IS NULL OR anomaly_at >= last_lift_at)
+				THEN NULL ELSE anomaly_at END
+			WHERE id=$2 AND `+NodeIsSQL("$3")+` `+ArrivalReturningSQL,
+			p.ToNodeID, p.BinID, NullNode(from.ID)), &placed)
 	})
 	if err != nil {
 		return Placed{}, fmt.Errorf("move bin %d: %w", p.BinID, err)

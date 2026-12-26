@@ -40,6 +40,10 @@ const (
 	// minute outage expired with nothing to repair it. Four minutes sits
 	// inside the data TTL and well under the stale threshold.
 	feedAckGap = 4 * time.Minute
+	// clockTripWithin is how soon after its heartbeat an ack must come for this
+	// Edge to read its clock against Core's by it (readClockLocked). Half of it
+	// is the most the reading should be out by.
+	clockTripWithin = 2 * time.Second
 )
 
 // feedHold is what this Edge holds of one Core feed.
@@ -71,6 +75,9 @@ type feedBook struct {
 	// reaches OnCoreAck, so it is this process's.
 	lastAck      time.Time
 	lastServerTS time.Time
+	// clockOffset is this Edge's clock less Core's in milliseconds, as measured
+	// last (readClockLocked); nil until this run has measured it.
+	clockOffset *int64
 	// ours is the heartbeats and registers this process sent Core, which
 	// TakeCoreAnswer matches Core's answers against (answer_gate.go).
 	ours coreAsks
@@ -543,6 +550,31 @@ func (e *Engine) CoreSpeaksFeeds() bool {
 	return e.feeds.coreSpeaksFeeds
 }
 
+// readClockLocked measures this Edge's clock against Core's by the answer taken
+// at now, stamped server on Core's clock: Core stamped it between the
+// heartbeat's making and now, so the middle of the two is out by half that trip
+// at most. A trip longer than clockTripWithin (a heartbeat the sender tried
+// again, a queue at Core) measures nothing, and the last reading stands.
+// PIN: TestOnCoreAck_ItReadsItsClockOffAPromptAnswer
+func (b *feedBook) readClockLocked(now, server time.Time) {
+	a, ok := b.ours.answered(protocol.SubjectEdgeHeartbeat)
+	trip := now.Sub(a.at)
+	if !ok || trip > clockTripWithin {
+		return
+	}
+	ms := now.Add(-trip / 2).Sub(server).Milliseconds()
+	b.clockOffset = &ms
+}
+
+// ClockOffsetMS is this Edge's clock less Core's as this run last measured it
+// (readClockLocked), nil where it has not: the heartbeat's
+// (protocol.EdgeHeartbeat.ClockOffsetMS).
+func (e *Engine) ClockOffsetMS() *int64 {
+	e.feeds.mu.Lock()
+	defer e.feeds.mu.Unlock()
+	return e.feeds.clockOffset
+}
+
 // OnCoreAck takes Core's answer to a heartbeat: whether Core speaks feeds and
 // the ask kinds it answers, before anyone is woken; for each feed whose digest
 // equals the one held, the confirmation (the bins copy's counted on each seat
@@ -567,6 +599,7 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	reconcile := e.feeds.reconcile
 	e.feeds.coreSpeaksFeeds = ack.Feeds != nil
 	e.feeds.lastAck, e.feeds.lastServerTS = now, ack.ServerTS
+	e.feeds.readClockLocked(now, ack.ServerTS)
 	binsConfirmed, binsMovedOn := false, false
 	for key, d := range ack.Feeds {
 		h := e.feeds.held[key]
@@ -587,6 +620,7 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	// Before anything below wakes a waiter: whoever is woken may ask Core.
 	// PIN: TestOnCoreAck_TheAskKindsAreSetBeforeAnyoneIsWoken
 	e.setAskKinds(ack.Asks)
+	e.pressesOnAck(ack.KeepPresses)
 	e.logLink(link)
 	e.announceCrossings(board, containment)
 	for _, row := range persist {

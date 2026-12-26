@@ -1202,23 +1202,18 @@ func SetRuntimeWithBinAndEpoch(db DBTX, processNodeID int64, activeClaimID, acti
 }
 
 // writeRuntimeForLoad writes a LOAD's claim, carrier, stamp (epochAssignOnBind)
-// and Core's count in one statement. A LOAD naming its carrier binds it
-// whatever the seat holds: Core loaded the carrier the tap read in its bins
-// table and refuses the LOAD when that changed. One naming none (activeBinID
-// nil, from a Core whose reply predates the bin) is a clear, so it lands only
-// while the seat holds the cart the tap read (read, by the bin, including
-// none); landed is false otherwise and nothing is written. It leaves
+// and Core's count in one statement, whatever the seat holds: the caller has
+// asked whether the seat may take the answer (engine takesAnswer). It leaves
 // hold_stopped alone: the hand load lifts the stop in its own transaction
 // (LiftSeatStop), which db, a DBTX, shares.
-// PIN: TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead
-func writeRuntimeForLoad(db DBTX, read Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
-	args := []any{activeClaimID, activeBinID}
-	args = append(args, epochArgs(activeBinID, deltaEpoch)...)
-	args = append(args, remainingUOPCached, read.nodeID, activeBinID, read.binID)
+func writeRuntimeForLoad(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
+	args := []any{activeClaimID, binID}
+	args = append(args, epochArgs(binID, deltaEpoch)...)
+	args = append(args, remainingUOPCached, processNodeID)
 	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET
 		active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, remaining_uop_cached=?,
 		updated_at=datetime('now')
-		WHERE process_node_id=? AND (? IS NOT NULL OR active_bin_id IS ?)`, args...))
+		WHERE process_node_id=?`, args...))
 }
 
 // writeBindEmptySlotUnlessDeparted is SetRuntimeWithBinAndEpoch for a bind into a
@@ -1271,7 +1266,7 @@ type LandingBind struct {
 	// put the cart there, nil where Core had none (placed_seq then stays as it
 	// is); it lands onto a placed_seq equal to it as well as a lower one, so a
 	// move Core stamped after that placement still outranks it.
-	// PIN: TestRepairLanding_NeverOutranksAMove, TestRepairLanding_BindsOnlyOverWhatTheAskSaw, TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart
+	// PIN: TestRepairLanding_NeverOutranksAMove, TestRepairLanding_BindsOnlyOverWhatTheAskSaw, TestRepairLanding_AnEmptySeatIsReboundAtItsOwnStamp
 	Repair *protocol.SeatSaw
 	// Told is the seat's told stamp as the landing's word read it before
 	// telling its own (Engine.landCarrier's read under the count lock), nil
@@ -1958,39 +1953,33 @@ func EnsureRuntimeRow(ex DBTX, processNodeID int64, activePull bool) (made bool,
 		seatRow(stationlog.KindSeatCreated, processNodeID, stationlog.Change{Seat: processNodeID}))
 }
 
-// cartOf is a cart pointer's id, 0 for none.
-func cartOf(binID *int64) int64 {
-	if binID == nil {
-		return 0
-	}
-	return *binID
-}
-
 // SetRuntimeClaimCountAndEpoch is a count Core made for the seat's cart
 // (writeRuntimeClaimCountAndEpoch) with its count row naming by (the door that
-// asked Core), one transaction.
-func SetRuntimeClaimCountAndEpoch(db DBTX, read Carrier, activeClaimID *int64, remainingUOPCached int, binID, deltaEpoch int64, by string) (landed bool, err error) {
+// asked Core) and the row it was declared at (at; zero for none), one
+// transaction.
+func SetRuntimeClaimCountAndEpoch(db DBTX, read Carrier, activeClaimID *int64, remainingUOPCached int, binID, deltaEpoch int64, by string, at stationlog.Ref) (landed bool, err error) {
 	return logged(db, func(ex DBTX) (bool, error) {
 		return writeRuntimeClaimCountAndEpoch(ex, read, activeClaimID, remainingUOPCached, binID, deltaEpoch)
 	}, seatRow(stationlog.KindCount, read.nodeID, stationlog.Change{Seat: read.nodeID, Cart: binID, Gen: deltaEpoch,
-		Count: &remainingUOPCached, Reason: "core_count", By: by}))
+		Count: &remainingUOPCached, Reason: "core_count", By: by, AsOf: at.OrNil()}))
 }
 
 // SetCountFromCore is Core's count for the bound cart (writeCountFromCore)
-// with its count row naming by (the adjustment's actor), one transaction.
-func SetCountFromCore(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int, by string) (landed bool, err error) {
+// with its count row naming by (the adjustment's actor) and the row it was
+// declared at (at; zero for none), one transaction.
+func SetCountFromCore(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int, by string, at stationlog.Ref) (landed bool, err error) {
 	return logged(db, func(ex DBTX) (bool, error) {
 		return writeCountFromCore(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOPCached)
 	}, seatRow(stationlog.KindCount, processNodeID, stationlog.Change{Seat: processNodeID, Cart: binID, Gen: deltaEpoch,
-		Count: &remainingUOPCached, Reason: "core", By: by}))
+		Count: &remainingUOPCached, Reason: "core", By: by, AsOf: at.OrNil()}))
 }
 
 // SetRuntimeForLoad is a hand load (writeRuntimeForLoad) with its bind row,
 // one transaction. Its one door is the station's LOAD (by edge:manual-load).
-func SetRuntimeForLoad(db DBTX, read Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
+func SetRuntimeForLoad(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
 	return logged(db, func(ex DBTX) (bool, error) {
-		return writeRuntimeForLoad(ex, read, activeClaimID, activeBinID, deltaEpoch, remainingUOPCached)
-	}, seatRow(stationlog.KindBind, read.nodeID, stationlog.Change{Seat: read.nodeID, Cart: cartOf(activeBinID), Gen: deltaEpoch,
+		return writeRuntimeForLoad(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOPCached)
+	}, seatRow(stationlog.KindBind, processNodeID, stationlog.Change{Seat: processNodeID, Cart: binID, Gen: deltaEpoch,
 		Count: &remainingUOPCached, Reason: "load", By: "edge:manual-load"}))
 }
 

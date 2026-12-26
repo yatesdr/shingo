@@ -1159,15 +1159,16 @@ func (db *DB) TakeOrderAskTx(tx *sql.Tx, id int64, from protocol.Status, askedVe
 
 // FleetYes is the fleet's yes (orders.FleetYesTx) on a transaction of its own,
 // with the station's tell queued on it: `dispatched`, the job, the robot the
-// create pinned and the version in one statement, its history row and its tell
-// commit together or not at all. False means the order ended during the create.
-func (db *DB) FleetYes(id int64, from protocol.Status, askedVendorOrderID, robotID string, actions map[string]string, detail string, reason HistoryReason, tell protocol.OrderUpdate) (orders.Told, bool, error) {
+// create named, the spot it was sent to lift at and the version in one
+// statement, its history row and its tell commit together or not at all. False
+// means the order ended during the create.
+func (db *DB) FleetYes(id int64, from protocol.Status, askedVendorOrderID, robotID, source string, actions map[string]string, detail string, reason HistoryReason, tell protocol.OrderUpdate) (orders.Told, bool, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return orders.Told{}, false, err
 	}
 	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
-	told, moved, err := orders.FleetYesTx(tx, id, from, askedVendorOrderID, robotID, actions, detail, reason.Code, reason.Actor, reason.refJSON())
+	told, moved, err := orders.FleetYesTx(tx, id, from, askedVendorOrderID, robotID, source, actions, detail, reason.Code, reason.Actor, reason.refJSON())
 	if err != nil || !moved {
 		return orders.Told{}, moved, err
 	}
@@ -1334,10 +1335,6 @@ func (db *DB) ChangePlan(c orders.PlanChange) error {
 // order among uuids the fleet holds on a robot, for the live robot feed.
 func (db *DB) OrderRobotsByUUID(uuids []string) ([]orders.OrderRobot, error) {
 	return orders.RobotsByUUID(db.DB, uuids)
-}
-
-func (db *DB) UpdateOrderSourceNode(id int64, sourceNode string) error {
-	return orders.UpdateSourceNode(db.DB, id, sourceNode)
 }
 
 func (db *DB) UpdateOrderDeliveryNode(id int64, deliveryNode string) error {
@@ -1545,7 +1542,7 @@ func (db *DB) ListTrackedVendorOrderIDs() ([]string, error) {
 }
 
 // ListActiveOrdersBySourceRef returns orders in pre-dispatch states (pending,
-// queued) whose source_node matches any of the provided names.
+// queued) that lift from one of the names, or asked for it as their source.
 func (db *DB) ListActiveOrdersBySourceRef(names []string) ([]*orders.Order, error) {
 	return orders.ListActiveBySourceRef(db.DB, names)
 }
@@ -1615,36 +1612,46 @@ func (db *DB) TerminalizeOrder(orderID int64, status protocol.Status, detail str
 	return won, err
 }
 
+// Ended is what the write that ended an order found on its rows.
+type Ended struct {
+	// Job is the fleet job the order's row named, "" for none.
+	Job string
+	// HeldAgain is the bin whose quality hold came back with the end
+	// (holdAgainTx), 0 for none. LifecycleService pushes the containment
+	// snapshot for it.
+	HeldAgain int64
+}
+
 // TerminalizeOrderWithReason is TerminalizeOrder plus the typed reason for the
 // history row. The winner's write tells the order's station in the same
 // transaction (queueTellTx), whoever called. It returns the winner's row as
-// written (orders.Told) and the fleet job that row names, read back by the same
-// statement; a loser gets the zero Told and no job, and tells nothing. The job
+// written (orders.Told) and what the end found (Ended), its job read back by the
+// same statement; a loser gets zero values and tells nothing. The job
 // is the row's, not the caller's copy's, so a fleet yes that landed after the
 // caller read the order is still stopped by the cancel.
 // PIN: TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob
-func (db *DB) TerminalizeOrderWithReason(orderID int64, status protocol.Status, detail string, reason HistoryReason, tell protocol.OrderUpdate) (orders.Told, string, bool, error) {
+func (db *DB) TerminalizeOrderWithReason(orderID int64, status protocol.Status, detail string, reason HistoryReason, tell protocol.OrderUpdate) (orders.Told, Ended, bool, error) {
 	tx, err := db.Begin()
 	if err != nil {
-		return orders.Told{}, "", false, err
+		return orders.Told{}, Ended{}, false, err
 	}
 	defer tx.Rollback()
-	told, job, won, err := db.TerminalizeOrderTx(tx, orderID, status, detail, reason, tell)
+	told, ended, won, err := db.TerminalizeOrderTx(tx, orderID, status, detail, reason, tell)
 	if err != nil {
-		return orders.Told{}, "", false, err
+		return orders.Told{}, Ended{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return orders.Told{}, "", false, err
+		return orders.Told{}, Ended{}, false, err
 	}
-	return told, job, won, nil
+	return told, ended, won, nil
 }
 
 // TerminalizeOrderTx is TerminalizeOrderWithReason on the caller's transaction,
 // for an ending that commits with the act that made the order needless (a tap
 // at a loader's window ends the trip its cart no longer owes). An ending may
-// lock the cart's row, by the claim it releases; an order with no claim, one
-// that waits, locks none.
-func (db *DB) TerminalizeOrderTx(tx *sql.Tx, orderID int64, status protocol.Status, detail string, reason HistoryReason, tell protocol.OrderUpdate) (orders.Told, string, bool, error) {
+// lock the cart's row, by the claim it releases or the quality hold it puts back
+// (holdAgainTx); an order with neither locks none.
+func (db *DB) TerminalizeOrderTx(tx *sql.Tx, orderID int64, status protocol.Status, detail string, reason HistoryReason, tell protocol.OrderUpdate) (orders.Told, Ended, bool, error) {
 	// error_detail is suppressed only for the clean success 'confirmed' (which
 	// would otherwise surface receipt text as an "error").
 	errDetail := detail
@@ -1660,18 +1667,21 @@ func (db *DB) TerminalizeOrderTx(tx *sql.Tx, orderID int64, status protocol.Stat
 	for i, t := range terminals {
 		terminalNames[i] = string(t)
 	}
-	// updated_at comes from the app clock: the terminal-volume histogram buckets
-	// on COALESCE(completed_at, updated_at). The wait goes with the order: the
-	// queue columns are cleared (the history row keeps the reason), as
-	// SetQueueDetail refuses to write onto a terminal row.
+	// updated_at comes from the app clock (the terminal-volume histogram reads
+	// it). The queue columns are cleared: the wait goes with the order, and the
+	// history row keeps the reason. The spot a waiting order had picked goes on
+	// its row before its bin's row is released: the lane is asked again
+	// (dispatch's GateKeysForOrder).
 	// PIN: TestTerminalizeOrder_TheWaitGoesWithTheOrder
-	var job string
+	// PIN: TestWaitingPick_ReadersSeeWhereItsBinStands
+	var ended Ended
+	var released int64
 	told, err := orders.ScanTold(tx.QueryRow(`UPDATE orders SET status=$1, error_detail=$2, updated_at=$5, version=version+1,
-		queue_reason='', queue_code=NULL, queue_cause=NULL
-		WHERE id=$3 AND status <> ALL($4)`+orders.ToldReturning+`, vendor_order_id`,
-		string(status), errDetail, orderID, terminalNames, clock.Now().UTC()), &job)
+		queue_reason='', queue_code=NULL, queue_cause=NULL, source_node=`+orders.SourceNodeSQL("orders")+`
+		WHERE id=$3 AND status <> ALL($4)`+orders.ToldReturning+`, vendor_order_id, `+releasedBinSQL,
+		string(status), errDetail, orderID, terminalNames, clock.Now().UTC()), &ended.Job, &released)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return orders.Told{}, "", false, err
+		return orders.Told{}, Ended{}, false, err
 	}
 	won := err == nil
 	// History only for the winner — a losing terminalize must not add a second
@@ -1682,30 +1692,41 @@ func (db *DB) TerminalizeOrderTx(tx *sql.Tx, orderID int64, status protocol.Stat
 			 VALUES ($1, $2, $3, NULLIF($4,''), NULLIF($5,''), $6, $7)`,
 			orderID, string(status), detail,
 			reason.Code, reason.Actor, reason.refJSON(), clock.Now().UTC()); err != nil {
-			return orders.Told{}, "", false, err
+			return orders.Told{}, Ended{}, false, err
 		}
 		if err := db.queueTellTx(tx, told, tell, detail); err != nil {
-			return orders.Told{}, "", false, err
+			return orders.Told{}, Ended{}, false, err
+		}
+		// The winner's alone: by a repeat, a later release may have the bin.
+		if released != 0 {
+			held, err := holdAgainTx(tx, released, orderID)
+			if err != nil {
+				return orders.Told{}, Ended{}, false, err
+			}
+			if held {
+				ended.HeldAgain = released
+			}
 		}
 	}
 	// Everything below runs for the loser too: each release is keyed on the
 	// order id and idempotent, and skipping it would strand a claim. The anomaly
 	// mark runs first, as its WHERE reads the claim the release clears; COALESCE
-	// keeps an earlier stamp. Zero rows on the happy path.
+	// keeps an earlier stamp. Its time is the lift's clock, which a landing sets
+	// it against (helpers.PlaceBinTx). Zero rows on the happy path.
 	// PIN: TestTerminalizeOrder_ConcurrentTerminalizers
 	if _, err := tx.Exec(`
-		UPDATE bins SET anomaly_at=COALESCE(anomaly_at, NOW()), updated_at=NOW()
+		UPDATE bins SET anomaly_at=COALESCE(anomaly_at, $2), updated_at=NOW()
 		WHERE claimed_by=$1
-		  AND node_id IN (SELECT id FROM nodes WHERE name='_TRANSIT')`, orderID); err != nil {
-		return orders.Told{}, "", false, err
+		  AND node_id IN (SELECT id FROM nodes WHERE name='_TRANSIT')`, orderID, clock.Now().UTC()); err != nil {
+		return orders.Told{}, Ended{}, false, err
 	}
 	if err := releaseOrderHoldingsTx(tx, orderID); err != nil {
-		return orders.Told{}, "", false, err
+		return orders.Told{}, Ended{}, false, err
 	}
 	if !won {
-		return orders.Told{}, "", false, nil
+		return orders.Told{}, Ended{}, false, nil
 	}
-	return told, job, true, nil
+	return told, ended, true, nil
 }
 
 // releaseOrderHoldingsTx gives an order's acquisitions back: its hard bin
@@ -1890,6 +1911,12 @@ func (db *DB) CountLiveCarrierRequestsByDeliveryNode(deliveryNode, intent string
 // orders.ReadPartAtLoader.
 func (db *DB) ReadPartAtLoader(windows, targets []string, payloadCode, intent string) (orders.PartAtLoader, error) {
 	return orders.ReadPartAtLoader(db.DB, windows, targets, payloadCode, intent)
+}
+
+// CarriersOrderedSince is the window of each carrier ordered to a loader since
+// its station saw it as seen. See orders.CarriersOrderedSince.
+func (db *DB) CarriersOrderedSince(windows []string, pull protocol.OrderType, payloadCode, station string, seen protocol.LoaderSeen) ([]string, error) {
+	return orders.CarriersOrderedSince(db.DB, windows, pull, payloadCode, station, seen)
 }
 
 // UpdateOrderRobotID rewrites the order's robot. A change to a named robot is

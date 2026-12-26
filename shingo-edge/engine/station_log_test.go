@@ -495,12 +495,20 @@ func TestCountedPoll_ASeedEndsTheStopsToldStamps(t *testing.T) {
 
 // TestCountedPoll_EveryCountedReadDropsItsStopsToldStamps: a counted read
 // with no catch-up drops any told stamps the engine kept for its tag, so no
-// later stop reuses them (noteCountStop keeps a stop's first).
+// later stop reuses them (noteCountStop keeps a stop's first). The stamps go
+// after the count's commit and before its strokes go on the bus (countRead), so
+// the test waits for the strokes: the seat's count shows the commit alone.
 func TestCountedPoll_EveryCountedReadDropsItsStopsToldStamps(t *testing.T) {
 	t.Parallel()
 	r := newPollRig(t)
 	r.eng.stopTold.Store(countStopKey("plc", "COUNTER"), processes.SeatStamps{})
-	r.pass("three strokes", 103, func() bool { return r.count(t) == 3 })
+	var counted atomic.Int64
+	r.eng.Events.SubscribeTypes(func(ev Event) {
+		if d, ok := ev.Payload.(CounterDeltaEvent); ok && d.Counted {
+			counted.Add(d.Delta)
+		}
+	}, EventCounterDelta)
+	r.pass("three strokes", 103, func() bool { return counted.Load() == 3 })
 	var rd stationlog.Reading
 	lastOf(t, r.db, stationlog.KindReading, &rd)
 	if rd.CatchUp != "" {

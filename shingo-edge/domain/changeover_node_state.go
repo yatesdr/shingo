@@ -51,22 +51,23 @@ const (
 
 	// NodeTaskWaiting marks a position a changeover changes that waits while
 	// an order of the style leaving still works its cell: inserted at CONFIRM,
-	// and planned by the planner Retry runs once none does
-	// (Engine.planClearPositions, from the changeover's one point). NOT
-	// terminal, so the cutover waits for it.
+	// or put back here by a cutover that finds parts in a side the changeover
+	// left out (Engine.swapFilledSides), and planned by the planner Retry runs
+	// once none does (Engine.planClearPositions, from the changeover's one
+	// point). NOT terminal, so the cutover waits for it.
 	NodeTaskWaiting NodeTaskState = "waiting"
 )
 
 // nodeTaskMoves is the transition table: from each state, the states a write
 // may move a task to; writing a task's own state again is always allowed.
 // Nothing leaves cancelled (a late completion must not revive a CANCEL's task).
-// No write moves a task into waiting: it is inserted. The one caller that plans
-// a waiting task claims it (processes.ClaimWaitingNodeTask), to swap_required
-// or, where the plan moves nothing, to unchanged, finished. Else it leaves as a
-// planned one would, but not to released: it has no leg yet to release. A
-// finished task leaves only for Switch or CANCEL; a released one also for its
-// other leg's end (error, abandoned) and, by that door only, for the RELEASE
-// put-back. The guarded write is processes.UpdateChangeoverNodeTaskState.
+// A task is inserted waiting; only unchanged goes back there, a side left out on
+// an empty the line has filled since. The one caller that plans a waiting task
+// claims it (processes.ClaimWaitingNodeTask), to swap_required or, where the
+// plan moves nothing, to unchanged; else it leaves as a planned one would, but
+// not to released, with no leg to release. A finished task else leaves only for
+// Switch or CANCEL; a released one also for its other leg's end and, by that
+// door only, for the RELEASE put-back (UpdateChangeoverNodeTaskState).
 // PIN: TestNodeTaskMoves_TheTable, TestUpdateChangeoverNodeTaskState_RefusesAMoveTheTableDoesNotHold
 var nodeTaskMoves = func() map[NodeTaskState][]NodeTaskState {
 	working := []NodeTaskState{NodeTaskStagingRequested, NodeTaskEmptyRequested, NodeTaskLineCleared,
@@ -84,7 +85,7 @@ var nodeTaskMoves = func() map[NodeTaskState][]NodeTaskState {
 		NodeTaskReleased:         {NodeTaskSwitched, NodeTaskError, NodeTaskAbandoned, NodeTaskCancelled},
 		NodeTaskSwitched:         {NodeTaskCancelled},
 		NodeTaskAbandoned:        {NodeTaskSwitched, NodeTaskCancelled},
-		NodeTaskUnchanged:        {NodeTaskSwitched, NodeTaskCancelled},
+		NodeTaskUnchanged:        {NodeTaskWaiting, NodeTaskSwitched, NodeTaskCancelled},
 		NodeTaskCancelled:        nil,
 	}
 }()

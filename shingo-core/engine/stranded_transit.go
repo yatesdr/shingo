@@ -418,23 +418,8 @@ func (e *Engine) parkOnCarrier(binID int64, robotID string, robot fleet.RobotSta
 		e.strandedAnomaly(binID, robotID, robot, true, "bin on a deck, but the order names no robot")
 		return
 	}
-	node, err := e.carrierNode(robotID)
-	if err != nil {
-		e.logFn("engine: stranded transit: carrier node for %s: %v", robotID, err)
-		e.strandedAnomaly(binID, robotID, robot, true, "bin still on the robot's deck")
-		return
-	}
-	// Through BinService.Move, not the store (forbidigo guards the store's
-	// moves): the service owns the occupancy fail-close and the orphaned-order
-	// guard. A synthetic destination skips the occupancy check (a carrier node
-	// has no slot to contend for); the orphan guard passes, the order is ended.
-	bin, err := e.BinService().GetBin(binID)
-	if err != nil || bin == nil {
-		e.logFn("engine: stranded transit: read bin %d: %v", binID, err)
-		return
-	}
-	if _, err := e.BinService().Move(bin, node.ID); err != nil {
-		e.logFn("engine: stranded transit: park bin %d on %s: %v", binID, node.Name, err)
+	if err := e.rideCarrier(binID, robotID); err != nil {
+		e.logFn("engine: stranded transit: park bin %d on %s: %v", binID, carrierNodeName(robotID), err)
 		e.strandedAnomaly(binID, robotID, robot, true, "bin still on the robot's deck")
 		return
 	}
@@ -456,7 +441,31 @@ func (e *Engine) parkOnCarrier(binID int64, robotID string, robot fleet.RobotSta
 	e.logFn("engine: stranded transit: bin %d rides %s (deck loaded)", binID, robotID)
 }
 
-// carrierNode returns the robot's carrier node, creating it on first use.
+// rideCarrier puts the bin on its robot's carrier node, made on first use. The
+// node is empty until the move commits, and an empty carrier node is retired, so
+// carrierNodesMu is read over both steps (retireEmptyCarrierNodes).
+// PIN: TestSweepCarriedBins_LeavesTheNodeABinIsMovingOnto
+func (e *Engine) rideCarrier(binID int64, robotID string) error {
+	e.carrierNodesMu.RLock()
+	defer e.carrierNodesMu.RUnlock()
+	node, err := e.carrierNode(robotID)
+	if err != nil {
+		return err
+	}
+	// Through BinService.Move, not the store (forbidigo guards the store's
+	// moves): the service owns the occupancy fail-close and the orphaned-order
+	// guard. A synthetic destination skips the occupancy check (a carrier node
+	// has no slot to contend for); the orphan guard passes, the order is ended.
+	bin, err := e.BinService().GetBin(binID)
+	if err != nil {
+		return err
+	}
+	_, err = e.BinService().Move(bin, node.ID)
+	return err
+}
+
+// carrierNode returns the robot's carrier node, creating it on first use. Its
+// caller holds carrierNodesMu until a bin is on it (rideCarrier).
 func (e *Engine) carrierNode(robotID string) (*nodes.Node, error) {
 	name := carrierNodeName(robotID)
 	if node, err := e.db.GetNodeByName(name); err == nil && node != nil {
@@ -464,16 +473,13 @@ func (e *Engine) carrierNode(robotID string) (*nodes.Node, error) {
 	}
 	// No node_type_id, matching _TRANSIT's shape (name, is_synthetic,
 	// enabled): every predicate that matters keys on is_synthetic. The row is
-	// temporary: DeleteCarrierNodeIfEmpty retires it once the deck is clear.
+	// temporary: retireEmptyCarrierNodes takes it once the deck is clear.
 	node := &nodes.Node{Name: name, IsSynthetic: true, Enabled: true}
-	// The tick sweeps carrier nodes only while one may exist: from here on,
-	// one does. Set before the insert and again after it, so a sweep that
-	// counted none an instant before the insert cannot leave the flag clear
-	// past it (the reconciliation sweep re-decides it regardless).
+	// The tick sweeps carrier nodes only while one may exist: from here on, one
+	// does. The sweep that clears the flag holds the lock this caller reads.
 	e.carriersClear.Store(false)
-	defer e.carriersClear.Store(false)
 	if err := e.db.CreateNode(node); err != nil {
-		// A concurrent sweep may have created it between the read and the
+		// Another bin's park may have created it between the read and the
 		// write; re-read rather than failing the placement.
 		if existing, rerr := e.db.GetNodeByName(name); rerr == nil && existing != nil {
 			return existing, nil
@@ -581,16 +587,20 @@ func (e *Engine) watchOrderDeck(binID int64, robotID string) {
 	}
 }
 
-// retireEmptyCarrierNodes removes the carrier nodes no bin rides, before the
-// walk, by shape rather than by name: a recovery order's unload ends in the
-// ordinary arrival handling, which knows nothing of carrier nodes. The bulk
-// delete is one statement, so one carrier node a foreign key pins
-// (cms_transactions.node_id has no ON DELETE) fails all of it; the per-node
-// fallback retires the rest and logs the error. The same statement counts
-// the carrier nodes still ridden and so decides carriersClear; a failed
-// bulk delete leaves the flag false.
+// retireEmptyCarrierNodes removes the carrier nodes no bin rides, by shape, not by
+// name: a recovery order's unload ends in the ordinary arrival handling, which
+// knows nothing of carrier nodes. While a bin is being parked on one it retires
+// none (rideCarrier) and leaves carriersClear false, so the next sweep does. One
+// carrier node a foreign key pins (cms_transactions.node_id has no ON DELETE)
+// fails the bulk delete; the per-node fallback retires the rest and logs it. The
+// statement counts the nodes still ridden and so decides carriersClear.
+// PIN: TestSweepCarriedBins_LeavesTheNodeABinIsMovingOnto
 // Scar: engine-carrier-retire-fk-fallback
 func (e *Engine) retireEmptyCarrierNodes() {
+	if !e.carrierNodesMu.TryLock() {
+		return
+	}
+	defer e.carrierNodesMu.Unlock()
 	n, left, err := e.db.RetireEmptyCarrierNodes(bins.CarrierNodePrefix)
 	if err == nil {
 		if n > 0 {
@@ -721,14 +731,8 @@ func (e *Engine) placeCarriedBinIfSettled(bin *bins.Bin, robotID string, robot f
 	// The bin has left the deck; if it was the last one, the carrier node has
 	// served its purpose. Removed here rather than left to accumulate — a
 	// lazily-created node per vehicle would otherwise be permanent furniture on
-	// a table operators read. The query declines while any bin is still on it,
-	// so a robot carrying two is unaffected.
-	if err := e.db.DeleteCarrierNodeIfEmpty(bin.NodeName); err != nil {
-		e.dbg("engine: carried bins: retire %s: %v", bin.NodeName, err)
-		return
-	}
-	// The plant-wide node list carried it, if it went.
-	e.feedDoors.FeedsChangedPlantWide()
+	// a table operators read. A robot carrying two keeps its node.
+	e.retireEmptyCarrierNodes()
 }
 
 // sweepStrandedBins is the reconciliation half: it asks the world, not an

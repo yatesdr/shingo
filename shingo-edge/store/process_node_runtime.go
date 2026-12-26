@@ -1,6 +1,9 @@
 package store
 
-import "shingoedge/store/processes"
+import (
+	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
+)
 
 // EnsureProcessNodeRuntime returns the runtime row for a process_node,
 // inserting a fresh row when none exists yet (processes.EnsureRuntime).
@@ -51,14 +54,15 @@ func (db *DB) SetProcessNodeActiveClaim(processNodeID int64, activeClaimID *int6
 // SetClaimCountAndEpoch calls it for a clear, where Core starts the carrier's
 // next life and the carrier stays put.
 func (db *DB) SetProcessNodeRuntimeClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, remainingUOP int, binID, deltaEpoch int64, by string) (bool, error) {
-	return processes.SetRuntimeClaimCountAndEpoch(db.DB, read, activeClaimID, remainingUOP, binID, deltaEpoch, by)
+	return processes.SetRuntimeClaimCountAndEpoch(db.DB, read, activeClaimID, remainingUOP, binID, deltaEpoch, by,
+		stationlog.Ref{})
 }
 
 // SetProcessNodeCountFromCoreIn writes Core's count for binID while it is the
-// carrier bound, on ex (processes.SetCountFromCore). The uop Mutator's
-// CountFromCore calls it.
-func (db *DB) SetProcessNodeCountFromCoreIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error) {
-	return processes.SetCountFromCore(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP, by)
+// carrier bound, on ex, naming the row it was declared at
+// (processes.SetCountFromCore). The uop Mutator's CountFromCore calls it.
+func (db *DB) SetProcessNodeCountFromCoreIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string, at stationlog.Ref) (bool, error) {
+	return processes.SetCountFromCore(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP, by, at)
 }
 
 // RefreshProcessNodeEpoch moves binID's stamp forward while it is the carrier
@@ -105,11 +109,10 @@ func (db *DB) SetProcessNodeRuntimeWithBinAndEpoch(processNodeID int64, activeCl
 }
 
 // SetProcessNodeRuntimeForLoadIn is a LOAD's seat write on ex, a transaction
-// when the load ends a hold and *sql.DB otherwise; one naming no bin lands
-// only over the cart the tap read (processes.SetRuntimeForLoad). The uop
-// Mutator's ManualLoad uses it.
-func (db *DB) SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, read processes.Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOP int) (bool, error) {
-	return processes.SetRuntimeForLoad(ex, read, activeClaimID, activeBinID, deltaEpoch, remainingUOP)
+// when the load ends a hold and *sql.DB otherwise (processes.SetRuntimeForLoad).
+// The uop Mutator's ManualLoad uses it.
+func (db *DB) SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int) (bool, error) {
+	return processes.SetRuntimeForLoad(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP)
 }
 
 // BindEmptySlotUnlessDeparted binds binID at deltaEpoch into a slot read as

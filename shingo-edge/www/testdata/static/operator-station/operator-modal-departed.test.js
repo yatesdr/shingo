@@ -196,7 +196,8 @@ eq(btn.label, 'RELEASE SHORT', 'a staged leg on a short release reads RELEASE SH
 eq(btn.action, 'release-prompt:/api/orders/301/release|301', 'and it is the same leg release');
 btn = card([departedR1, stagedLeg], { releaseShort: false });
 eq(btn.label, 'RELEASE', 'within the tolerance, or not strict, it reads RELEASE');
-// A changeover tile keeps its decision's word: a changeover never declares.
+// A tile the changeover changes keeps its decision's word: its orders ship their
+// count, declared by no one.
 btn = cellCardAction({ node: NODE, orders: [stagedLeg], release_short: true,
     changeover_task: { situation: 'swap' },
     release_purposes: [{ purpose: 'ready', ready: true, offer: { header: '', buttons: ['release'], asks: false } }] }, PRODUCE, 40);

@@ -88,7 +88,7 @@ func (e *Engine) sendBackFacts(c sendBackCell, runtime *processes.RuntimeState) 
 		slots = []*int64{runtime.ActiveOrderID, runtime.StagedOrderID}
 	}
 	f.OrderFacts(press, outside, slots...)
-	rows, err := e.binsForDecision(c.claim.PairedCoreNode, c.claim.CoreNodeName)
+	rows, err := e.pressedRows(c.claim.PairedCoreNode, c.claim.CoreNodeName)
 	if err != nil {
 		return f, err
 	}
@@ -147,10 +147,11 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 	// press it serves itself.
 	origin := ordermgr.NoDemand()
 	move, err := e.orderMgr.CreateMoveOrderForBinServing(claim.CoreNodeName, &c.outside.ID, f.Paired,
-		claim.OutboundDestination, f.Outside.PayloadCode, f.Outside.BinID, origin)
+		claim.OutboundDestination, f.Outside.PayloadCode, seenBin(*f.Outside), origin)
 	if err != nil {
 		return nil, fmt.Errorf("send back %s: %w", f.Paired, err)
 	}
+	e.buttonSent(claim.CoreNodeName)
 	// The pull: an empty of the press's part from its inbound source, wanted
 	// at exactly tops & bottoms, auto-confirmed (the outside has no tile and
 	// no operator receives it).
@@ -231,15 +232,17 @@ func refuseMovingSendBack(plan *changeoverPlan, live []domain.Order) error {
 // the orders' spot (domain.CancelByDecided: their completion leaves the
 // keep-staged keeper's pass to the changeover). One failure is logged and the
 // rest proceed; one whose cancel is already out is not asked for again.
+// A refused SEND BACK's pull is called off by it too (cancelRefusedPull). why is
+// the reason each cancel gives.
 // PIN: TestChangeoverStart_ARefusedStartLeavesSendBack
-func (e *Engine) cancelSendBack(legs []sendBackLeg) {
+func (e *Engine) cancelSendBack(legs []sendBackLeg, why string) {
 	for _, l := range legs {
 		if l.order.CancelSent || protocol.ChangeoverStartActionFor(l.order.Status) != protocol.ChangeoverStartCancel {
 			continue
 		}
 		if err := e.orderMgr.AskCancel(l.order.ID, ordermgr.CancelAsk{
-			Reason: "cancelled at changeover start — the line is changing over (SEND BACK)", By: domain.CancelByDecided}); err != nil {
-			e.logFn("changeover: cancel %s order %d at %s: %v", l.order.Status, l.order.ID, l.outside, err)
+			Reason: why, By: domain.CancelByDecided}); err != nil {
+			e.logFn("send back: cancel %s order %d at %s: %v", l.order.Status, l.order.ID, l.outside, err)
 		}
 	}
 }
@@ -250,6 +253,9 @@ func (e *Engine) sendBackRefusal(node *processes.Node, c sendBackCell, f domain.
 	case f.Produce && domain.FedShape(f.Paired, f.PairedClaimed) && c.outside == nil:
 		return fmt.Errorf("%s has no process node on %s", f.Paired, e.processName(node.ProcessID))
 	case line.State == domain.SendBackWaiting:
+		if out := buttonWaits(domain.ButtonSendBack, f.Outbound, f.Own); out != nil {
+			return out
+		}
 		return errors.New("SEND BACK is already in progress on " + f.Paired)
 	case line.State == domain.SendBackDisabled && f.SwapLive:
 		return fmt.Errorf("%s: a swap is queued or in flight", node.Name)

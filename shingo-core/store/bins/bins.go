@@ -1616,7 +1616,7 @@ type Lift struct {
 // LiftToTransitTx is the lift, on the caller's transaction, as its first bins
 // write: it locks the stations of the node the bin leaves (helpers.LockMovesTx),
 // moves the bin off that node (re-checked) to transit and drops its anomaly
-// note. It ends no generation: delta_epoch is the cart's load (a clear, a set,
+// note and what a release left of its quality hold. It ends no generation: delta_epoch is the cart's load (a clear, a set,
 // a load or a claim changes it), and a stroke is charged by the station's log,
 // not by a window a generation fences. Each lift stamps last_lift_at
 // (LeftSince), draws a stamp (Lift.PlacedSeq), writes its placement and reads
@@ -1639,7 +1639,7 @@ func LiftToTransitTx(tx *sql.Tx, binID, transitNodeID int64, now time.Time) (Lif
 			return errNotMoved
 		}
 		return tx.QueryRow(`UPDATE bins SET node_id=$1, anomaly_note='', updated_at=$3::timestamptz,
-			last_lift_at = $3::timestamptz
+			last_lift_at = $3::timestamptz, `+helpers.ReleasedHoldEndsSQL+`
 		WHERE id=$2 AND `+helpers.NodeIsSQL("$4")+`
 		RETURNING delta_epoch, uop_remaining, payload_code, nextval('bin_placement_seq'), `+LifecycleAddressAtSQL(left),
 			transitNodeID, binID, now, helpers.NullNode(from.ID)).Scan(append([]any{&l.Epoch,

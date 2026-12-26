@@ -1102,10 +1102,8 @@ func (p *rulePin) namedTestRows() {
 		{"a hand load", func(c *pinCell, s *pinSeat) {
 			node, err := p.g.db.GetProcessNode(s.nodeID)
 			testutil.MustNoErr(p.g.t, err, "read node")
-			rt, err := p.g.db.GetProcessNodeRuntime(s.nodeID)
-			testutil.MustNoErr(p.g.t, err, "read seat")
 			claim, bin := s.claim, p.newCart(c)
-			p.g.eng.seatManuallyLoadedBin(node, rt, &claim, &bin, 1, 0, "SYN-P")
+			p.g.eng.seatManuallyLoadedBin(node, &claim, bin, 1, 0, "SYN-P")
 		}},
 		{"a person's unfenced count of 50", func(_ *pinCell, s *pinSeat) {
 			p.g.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: p.boundCart(s), CoreNodeName: s.core,

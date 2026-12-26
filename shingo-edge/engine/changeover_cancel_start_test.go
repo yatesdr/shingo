@@ -1006,6 +1006,7 @@ func TestChangeoverStart_ARefusedActOffersTheStagedRobotsReleaseAgain(t *testing
 // Scar: from CONFIRM until the old robots left, RELEASE read the entering
 // style: 20 parts of the wrong part were booked, a full bin shipped short, and
 // a Sequential line moved to its other side.
+// cost: 14 leaves, each a station driven through START: the pile, the pack and the line moved are rows a RELEASE leaves.
 func TestChangeoverStart_TheOldRobotsReleaseIsNeverTheEnteringStyles(t *testing.T) {
 	t.Parallel()
 	pull := ReleaseDisposition{Mode: DispositionCaptureLineside, LinesideCapture: map[string]int{fxPart: 12}, CalledBy: "test"}

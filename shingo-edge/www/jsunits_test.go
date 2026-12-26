@@ -53,6 +53,7 @@ func TestJSUnits(t *testing.T) {
 		"testdata/static/operator-station/operator-modal-swap-pair.test.js",
 		"testdata/static/operator-station/operator-modal-waiting.test.js",
 		"testdata/static/operator-station/operator-pulled-directly.test.js",
+		"testdata/static/operator-station/operator-push.test.js",
 		"testdata/static/operator-station/operator-queue-cause.test.js",
 		"testdata/static/operator-station/operator-refresh.test.js",
 		"testdata/static/operator-station/operator-release-offer.test.js",

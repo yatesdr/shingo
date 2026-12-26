@@ -18,7 +18,10 @@ import (
 	"net/http"
 	"strings"
 
+	"shingo/protocol"
+
 	"shingocore/asks"
+	"shingocore/service"
 )
 
 func (h *Handlers) apiSetPayloadContainment(w http.ResponseWriter, r *http.Request) {
@@ -76,29 +79,38 @@ func (h *Handlers) handlePayloadContainment(w http.ResponseWriter, r *http.Reque
 	http.Redirect(w, r, "/payloads", http.StatusSeeOther)
 }
 
-// qualityHoldRequest is the hold door's body: the bin, set or clear, and who.
-type qualityHoldRequest struct {
-	BinID int64  `json:"bin_id"`
-	Hold  bool   `json:"hold"`
-	By    string `json:"by"`
-}
-
-// binQualityHold is the hold's body: the marker set or cleared, {"ok": true}.
+// binQualityHold is the hold's body: the marker set or cleared, {"ok": true}. A
+// clear that names the hold and the load the person saw is refused when either
+// has changed since, with what the bin is now.
 // No bin_id is a bad request. An id no bin has is refused with its sentence:
 // nothing was held or cleared, and an ok over a write that matched nothing is
 // an answer that is not one. The request names no node, so the refusal carries
 // no rows. A write the database refuses is a fault, 500, with its error.
-func (d *Doors) binQualityHold(req qualityHoldRequest) asks.Result {
+func (d *Doors) binQualityHold(req protocol.QualityHoldRequest) asks.Result {
 	if req.BinID == 0 {
 		return badRequest("bin_id is required")
 	}
 	if req.By == "" {
 		req.By = "unknown"
 	}
-	err := d.engine.PayloadService().SetBinHold(req.BinID, req.Hold, req.By)
+	var err error
+	if !req.Hold && req.Epoch != 0 && req.HoldAt != nil {
+		err = d.engine.PayloadService().ClearSeenHold(req.BinID, req.Epoch, *req.HoldAt)
+	} else {
+		err = d.engine.PayloadService().SetBinHold(req.BinID, req.Hold, req.By)
+	}
 	switch {
 	case err == nil:
 		return accepted(map[string]bool{"ok": true})
+	case errors.Is(err, service.ErrHoldChanged):
+		bin, err := d.engine.BinService().GetBin(req.BinID)
+		switch {
+		case err != nil:
+			return refused(http.StatusInternalServerError, err.Error())
+		case bin.LoadEnded(req.Epoch):
+			return refused(http.StatusConflict, bin.ChangedSentence())
+		}
+		return refused(http.StatusConflict, bin.HeldAgainSentence())
 	case errors.Is(err, sql.ErrNoRows):
 		return refused(http.StatusNotFound, fmt.Sprintf("bin %d is not known to Core — nothing was done", req.BinID))
 	default:

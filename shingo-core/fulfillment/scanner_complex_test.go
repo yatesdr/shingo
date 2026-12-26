@@ -40,6 +40,8 @@ func (s *stubDispatcher) ReserveStorageDropoff(o *orders.Order) dispatch.Storage
 func (s *stubDispatcher) DispatchHand(*orders.Order, int64, *nodes.Node, *nodes.Node) (string, error) {
 	panic("scanner complex-order branch should not call DispatchHand")
 }
+func (s *stubDispatcher) DropStoredPlan(*orders.Order) error { return nil }
+
 func (s *stubDispatcher) AdmitLanesForOrder(*orders.Order, *nodes.Node, *nodes.Node, dispatch.EntryKind) (bool, dispatch.QueueCause, string, error) {
 	return true, "", "", nil // gate off — the complex branch does not gate lanes here
 }

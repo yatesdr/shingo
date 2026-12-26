@@ -49,6 +49,13 @@ type InTheWay struct {
 	Say  string
 }
 
+// Partner is the other leg of a pair: its plan as it stands, and how many of its
+// steps its robot has behind it, all of them once its order is over.
+type Partner struct {
+	Steps []Step
+	Done  int
+}
+
 // AsSent is the plan steps was fitted from, with what was chosen for each step
 // since (a group's slot, a stamp) on the step it came from; steps itself when
 // it was not fitted. It is what an order that waits is stored as.
@@ -79,38 +86,35 @@ func SentAt(steps []Step, i int) int {
 }
 
 // Fit leaves out of a plan each step the floor has already done, by the word on
-// each lift (Step.Takes):
+// each lift (Step.Takes), and each wait it leaves nothing to wait for:
 //
 //   - clear, and its set-down, where nothing stands in the way; where a bin
 //     does, they take that bin home;
-//   - old, where the line holds none, with every later step that carries it, and
-//     then the swap's waits, unless the two legs still meet at a node (legsMeet)
-//     or the wait is marked to stay (Step.KeepWait);
+//   - old, where the line holds none, with every later step that carries it;
+//   - wait, a swap's where the line holds no old bin and either leg was to lift one
+//     (liftsOldBin), unless the two have yet to meet at a node (legsMeet) or it is
+//     marked to stay (Step.KeepWait);
 //   - new, where its bin stands on the kept spot it names: the plan's own lift
 //     there takes that bin, or the fetch itself moves to the spot;
 //   - own, with the set-down it follows at once.
 //
-// partner is the other leg of a pair as sent, nil for none. waitsAt names a node
-// the plan waits for: a bin is on its way there, or one there cannot be moved yet.
+// partner is the other leg of a pair, nil for none. waitsAt names a node the plan
+// waits for: a bin is on its way there, or one there cannot be moved yet.
 // steps is not changed, and comes back, each lift with its word, where nothing of
 // it is done; a plan Fit changed carries it (Step.Sent), with the bin and the home
 // chosen. It asks neither the swap type nor, but in WithTakes, the plan's shape.
 //
 // PIN: TestFit_IsTheEdgesPlanOrADifferenceWrittenDown
-func Fit(steps, partner []Step, f Floor) (fitted []Step, waitsAt string) {
-	steps, partner = WithTakes(steps, f.Line), WithTakes(partner, f.Line)
+// PIN: TestFit_ALegGoesByWhatItsPartnerStillHasToDo
+func Fit(steps []Step, partner *Partner, f Floor) (fitted []Step, waitsAt string) {
+	steps = WithTakes(steps, f.Line)
 	steps, waitsAt = namesInTheWay(steps, f)
 	if waitsAt != "" {
 		return steps, waitsAt
 	}
-	out := slices.Clone(steps)
-	for i := range out {
-		out[i].From = i + 1
-	}
-	out = withoutClearing(out, f)
-	left := false
+	out := withoutClearing(numbered(steps), f)
 	if f.LineBare {
-		out, left = withoutOldBin(out, f.Line)
+		out = withoutOldBin(out, f.Line)
 	}
 	for _, s := range out {
 		if namesSpare(s) && f.Spares[s.SpareNode] == SpareComes {
@@ -119,8 +123,8 @@ func Fit(steps, partner []Step, f Floor) (fitted []Step, waitsAt string) {
 	}
 	out = takeSpares(out, f)
 	if f.LineBare {
-		other, otherLeft := withoutOldBin(partner, f.Line)
-		if (left || otherLeft) && !legsMeet(out, other) {
+		swap := liftsOldBin(steps, f.Line) || partner != nil && liftsOldBin(partner.Steps, f.Line)
+		if swap && !legsMeet(out, partner.toRun(f.Line)) {
 			out = slices.DeleteFunc(out, func(s Step) bool {
 				return s.Action == protocol.ActionWait && s.Purpose == purposeSwap && !s.KeepWait
 			})
@@ -134,6 +138,33 @@ func Fit(steps, partner []Step, f Floor) (fitted []Step, waitsAt string) {
 		out[0].Sent = steps
 	}
 	return out, ""
+}
+
+// toRun is the steps the leg has yet to run where line is bare, none for no
+// partner: not the set-down of an old bin it has lifted, which no leg waits for.
+func (p *Partner) toRun(line string) []Step {
+	if p == nil {
+		return nil
+	}
+	left := withoutOldBin(numbered(WithTakes(p.Steps, line)), line)
+	return slices.DeleteFunc(left, func(s Step) bool { return s.From > 0 && s.From <= p.Done })
+}
+
+// liftsOldBin reports whether the plan steps was fitted from lifts line's old bin,
+// done or not. A swap's wait in a pair of plans that lift none waits for something
+// else, which a bare line does not answer.
+// PIN: TestFit_ASwapsWaitStaysWhereNoLegLiftsAnOldBin
+func liftsOldBin(steps []Step, line string) bool {
+	return nextLift(WithTakes(AsSent(steps), line), 0, protocol.TakesOld, line) >= 0
+}
+
+// numbered is steps with each one's own place in From, counted from 1.
+func numbered(steps []Step) []Step {
+	out := slices.Clone(steps)
+	for i := range out {
+		out[i].From = i + 1
+	}
+	return out
 }
 
 // WithTakes is steps with the word (Step.Takes) on each lift that lacks one, as
@@ -218,9 +249,7 @@ func namesSpare(s Step) bool {
 func MoveLift(steps []Step, i int, node string) []Step {
 	out := slices.Clone(steps)
 	if !slices.ContainsFunc(steps, func(s Step) bool { return s.Sent != nil }) {
-		for j := range out {
-			out[j].From = j + 1
-		}
+		out = numbered(steps)
 		out[0].Sent = steps
 	}
 	out[i].Node, out[i].Group, out[i].From = node, "", 0
@@ -275,13 +304,13 @@ func moveFetch(steps []Step, i int, to Step) {
 // withoutOldBin leaves out the lift of the bin line does not hold and every
 // later step that carries it: its set-down, and the plan's own lift of it there
 // with the set-down after. Where that last one is on the line, the bin was to come
-// back: its lift fetches a new one, from where it names (Step.ElseFrom). left
-// reports that there was one. steps is not changed.
+// back: its lift fetches a new one, from where it names (Step.ElseFrom). steps is
+// not changed.
 // PIN: TestFit_AnOldBinGoesWhereTheNewOneComesFrom, TestFit_ACarriedOverBinComesBack
-func withoutOldBin(steps []Step, line string) (out []Step, left bool) {
+func withoutOldBin(steps []Step, line string) []Step {
 	lift := nextLift(steps, 0, protocol.TakesOld, line)
 	if line == "" || lift < 0 {
-		return steps, false
+		return steps
 	}
 	var gone []int
 	for lift >= 0 {
@@ -303,7 +332,7 @@ func withoutOldBin(steps []Step, line string) (out []Step, left bool) {
 			break
 		}
 	}
-	return without(steps, gone...), true
+	return without(steps, gone...)
 }
 
 // legsMeet reports whether one leg sets a bin down where the other lifts one,

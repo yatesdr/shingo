@@ -56,11 +56,10 @@ type censusNode struct {
 var bumpPushCensus = map[string]censusNode{
 	// Clear for reuse.
 	"service:BinManifestService.ClearForReuseAtTx": {callers: []string{
-		"service:BinManifestService.ClearForReuseTx", "uop:InventoryDeltaService.clearCaptured"}},
-	"service:BinManifestService.ClearForReuseTx": {callers: []string{
-		"engine:Engine.issueClear", "service:BinManifestService.ClearForReuseResolved",
-		"service:BinManifestService.ReplaceAtLine"}},
-	"uop:InventoryDeltaService.clearCaptured": {callers: []string{"uop:InventoryDeltaService.CountedTx"}},
+		"service:BinManifestService.ClearForReuseTx", "service:BinManifestService.ClearForReuseResolved",
+		"engine:Engine.issueClear", "uop:InventoryDeltaService.clearCaptured"}},
+	"service:BinManifestService.ClearForReuseTx": {callers: []string{"service:BinManifestService.ReplaceAtLine"}},
+	"uop:InventoryDeltaService.clearCaptured":    {callers: []string{"uop:InventoryDeltaService.CountedTx"}},
 	// The count from a station's log clears a capture's cart in the page's
 	// transaction (the page's Effects, a carry's or a draw's); its push is the
 	// page caller's, after the commit, for each change marked

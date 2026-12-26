@@ -260,6 +260,17 @@ func TestHeartbeatAck_CarriesTheConfiguredPlantTimezone(t *testing.T) {
 	}
 }
 
+// TestHeartbeatAck_SaysPressesMayBeKept: every ack says so (KeepPresses), which
+// is what lets a station keep a LOAD, CLEAR, count or PUSH for this Core.
+func TestHeartbeatAck_SaysPressesMayBeKept(t *testing.T) {
+	t.Parallel()
+	resp := &feedsPinResponder{}
+	svc := NewCoreDataService(testdb.Open(t), resp, service.EpochAnnounce{})
+	if ack := heartbeatAck(t, svc, resp, nil); !ack.KeepPresses {
+		t.Errorf("the ack = %+v, want keep_presses", ack)
+	}
+}
+
 // TestHeartbeatAck_CarriesTheStationsDisplayName: every ack names the station
 // as Core's registry holds it now, so a rename on Core reaches the Edge on its
 // next heartbeat; a name cleared on Core is sent as "" (Core owns the name, so

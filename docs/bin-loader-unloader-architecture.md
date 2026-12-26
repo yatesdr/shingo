@@ -312,7 +312,7 @@ reads Core's own loader row, not this copy.
   `node.list_response` carries `Loaders []LoaderInfo` alongside the topology, and the Edge swaps it into its cache
   and its `aggregateLoaderStore` snapshot atomically with the node list.
 - **The asks** are `loader.retrieve` (carriers for a loader or unloader), `bin.load` (LOAD) and `bin.clear`
-  (CLEAR), in `protocol/ask.go`.
+  (CLEAR), in `protocol/ask.go`. A person's are [presses](terminology.md#press-of-a-button), kept until Core answers.
 - **Orders** are ordinary `OrderRequest`s; `RetrieveEmpty` says whether a retrieve wants an empty carrier.
 
 ---
@@ -329,6 +329,11 @@ unloader's carriers to catch demand that arrived while the Edge was offline.
 
 **Concurrent asks:** Core's per-loader lock in `ReplenishLoader` serializes the read and the insert, so concurrent
 asks for one loader order once. Core's `UNIQUE(edge_uuid)` catches any remaining duplicate.
+
+**A request that lands late:** a person's request names what the station saw (`LoaderSeen`), and Core takes off it every
+carrier ordered to the loader for that station since, still on its way or landed. With none left to order, it orders
+nothing and says "an empty was ordered to W-1 after this was pressed; press again for another"
+(`TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate`).
 
 **No bins ever available:** the order stays queued. The operator sees it waiting and can cancel.
 

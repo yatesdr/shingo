@@ -108,7 +108,7 @@ func (e *Engine) LoadBin(nodeID int64, payloadCode string, uopCount *int64, mani
 	if uopCount != nil && *uopCount < 1 {
 		return errLoadOfZero
 	}
-	node, read, claim, err := e.loadActiveNode(nodeID)
+	node, _, claim, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return err
 	}
@@ -129,11 +129,11 @@ func (e *Engine) LoadBin(nodeID int64, payloadCode string, uopCount *int64, mani
 	}
 
 	// A bin must stand here and carry no part: loading over a payload would
-	// overwrite the manifest, and a stale card can still be tapped. The bins
-	// table answers under the decision rule (BinsNotCurrent when it cannot), and
-	// the request names the carrier checked, its generation and that it is bare
-	// (protocol.LoadExpectBare), so Core refuses if any of that has changed.
-	row, err := e.binsRowAt(node.CoreNodeName)
+	// overwrite the manifest, and a stale card can still be tapped. Read off the
+	// bins table (pressedRow), and the request names the carrier checked, its
+	// generation and that it is bare (protocol.LoadExpectBare), so Core refuses
+	// if any of that has changed.
+	row, err := e.pressedRow(node.CoreNodeName)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (e *Engine) LoadBin(nodeID int64, payloadCode string, uopCount *int64, mani
 		return fmt.Errorf("no bin at node %s — request an empty bin first", node.Name)
 	}
 	if row.PayloadCode != "" {
-		return e.loadOntoLabelledCarrier(node, read, claim, row, payloadCode, uopCount, manifest)
+		return e.loadOntoLabelledCarrier(node, claim, row, payloadCode, uopCount, manifest)
 	}
 
 	// Validate payload code against the loader-wide loadable set (see
@@ -161,13 +161,13 @@ func (e *Engine) LoadBin(nodeID int64, payloadCode string, uopCount *int64, mani
 	if err != nil {
 		return err
 	}
-	return e.askLoad(node, read, claim, req)
+	return e.askLoad(node, req)
 }
 
 // loadRequest is a LOAD's request (the bin.load ask's body): the carrier the
 // tap read (row: its id and generation) and what it is in the door's terms
-// (expect), the part, the count declared and the manifest (loadManifest). Core
-// sends the bin on (CoreSends).
+// (expect), the part, the count declared, the manifest (loadManifest) and the
+// row it is pressed at. Core sends the bin on (CoreSends).
 // The bare LOAD and the replace (loadOntoLabelledCarrier) both build it here.
 // An undeclared count travels as absence: the standard pack is Core's to
 // resolve, from the template it owns.
@@ -180,6 +180,10 @@ func (e *Engine) loadRequest(node *processes.Node, row protocol.NodeBinsRow, exp
 	for i, m := range manifest {
 		items[i] = BinLoadItem(m)
 	}
+	pressed, err := e.pressRow(nil)
+	if err != nil {
+		return nil, err
+	}
 	return &BinLoadRequest{
 		NodeName:    node.CoreNodeName,
 		BinID:       row.BinID,
@@ -189,36 +193,35 @@ func (e *Engine) loadRequest(node *processes.Node, row protocol.NodeBinsRow, exp
 		UOPCount:    uopCount,
 		Manifest:    items,
 		CoreSends:   true,
+		PressRow:    pressed,
 	}, nil
 }
 
-// askLoad sends a LOAD to Core and runs its follow-up (afterLoad) on Core's
-// answer. The LOAD is an ask (bin.load). An answer that comes after the tap's
-// wait runs the same follow-up then, in this process. read is the seat as the
-// tap read it. The tap is the receipt of the delivered empty (L1), queued ahead
-// of the ask, so a LOAD Core refuses, or one whose answer is never heard, has
-// received the empty that stands there.
+// askLoad sends a LOAD to Core. The tap is the receipt of the delivered empty
+// (L1), queued ahead of the press, so a LOAD Core refuses, or one whose answer
+// is never heard, has received the empty that stands there.
 // PIN: TestLoadBin_TheEmptysReceiptGoesAheadOfTheAsk
-func (e *Engine) askLoad(node *processes.Node, read *processes.RuntimeState, claim *processes.NodeClaim, req *BinLoadRequest) error {
+func (e *Engine) askLoad(node *processes.Node, req *BinLoadRequest) error {
 	e.confirmDeliveredAt(node.CoreNodeName, true)
-	loadResp, err := askLateOrRefuse(e, protocol.AskBinLoad, req,
-		func(late *BinLoadResponse, lerr error) {
-			if lerr != nil {
-				log.Printf("bin_ops: LOAD at node %s, answered late: %v", node.CoreNodeName, e.refused(lerr))
-				return
-			}
-			if serr := e.afterLoad(node, read, claim, req.PayloadCode, late); serr != nil {
-				log.Printf("bin_ops: LOAD at node %s, answered late: %v", node.CoreNodeName, serr)
-			}
-		})
-	if errors.Is(err, ErrAskPending) {
-		return fmt.Errorf("load bin: %w", err)
+	a, p, err := e.askPress(node.ID, protocol.AskBinLoad, req)
+	return tapSays("load bin", a, p, err)
+}
+
+// tapSays is what a LOAD, a CLEAR or a PUSH returns to the tap: one still
+// waiting for Core in its own sentence (PressOut), another error or Core's
+// refusal under what the tap was doing, else what its follow-up said
+// (press.said).
+func tapSays(doing string, a *protocol.EdgeAnswer, p *press, err error) error {
+	var out *PressOut
+	switch {
+	case errors.As(err, &out):
+		return out
+	case err != nil:
+		return fmt.Errorf("%s: %w", doing, err)
+	case !a.OK():
+		return fmt.Errorf("%s: %w", doing, refusalOf(a))
 	}
-	if err != nil {
-		// A refusal redraws the window from Core's rows before its sentence.
-		return fmt.Errorf("load bin: %w", e.refused(err))
-	}
-	return e.afterLoad(node, read, claim, req.PayloadCode, loadResp)
+	return p.said
 }
 
 // loadManifest is the manifest a LOAD writes: the one the request carried,
@@ -254,20 +257,18 @@ func (e *Engine) loadManifest(payloadCode string, uopCount *int64, sent []protoc
 }
 
 // afterLoad is a LOAD's follow-up once Core has loaded the carrier: the seat
-// bound to Core's count and stamp, the carrier's identity, the refusal it ends,
-// and the bin's trip out as Core wrote it (tookTrip, whose error it returns).
-// Run when the answer comes, whether inside the tap's wait or after it. read is
-// the seat as the tap read it. The count is Core's, the one it wrote to the
-// ledger (the declared count, or the standard pack).
-func (e *Engine) afterLoad(node *processes.Node, read *processes.RuntimeState, claim *processes.NodeClaim, payloadCode string, loadResp *BinLoadResponse) error {
-	var activeBinID *int64
-	var deltaEpoch int64
-	if loadResp.BinID > 0 {
-		activeBinID, deltaEpoch = &loadResp.BinID, loadResp.DeltaEpoch
+// bound to Core's count and stamp and the carrier's identity, while the seat may
+// take them (takesAnswer), the supply refusal it ends, and the bin's trip out as
+// Core wrote it (tookTrip, whose error it returns). The count is Core's, the one
+// it wrote to the ledger (the declared count, or the standard pack).
+func (e *Engine) afterLoad(at pressedAt, p *press, loaded *BinLoadResponse) error {
+	if e.takesAnswer(at, loaded.BinID, loaded.DeltaEpoch) {
+		e.seatManuallyLoadedBin(at.node, persistedClaimID(at.claim), loaded.BinID, loaded.DeltaEpoch, loaded.UOPRemaining, p.PayloadCode)
+	} else {
+		e.logRefusedCartWrite("LOAD's count", at.node.ID, at.node.CoreNodeName, fmt.Sprintf("bin %d", loaded.BinID), "")
 	}
-	e.seatManuallyLoadedBin(node, read, persistedClaimID(claim), activeBinID, deltaEpoch, loadResp.UOPRemaining, payloadCode)
-	e.clearRefusalOnLoad(node.CoreNodeName, payloadCode)
-	return e.tookTrip(node, "bin loaded", loadResp.SentOrder, loadResp.NoTrip)
+	e.clearRefusalOnLoad(at.node.CoreNodeName, p.PayloadCode)
+	return e.tookTrip(at.node, "bin loaded", loaded.SentOrder, loaded.NoTrip)
 }
 
 // clearRefusalOnLoad ends a supply refusal at LOAD, its normal end: the parts
@@ -324,21 +325,16 @@ func (e *Engine) confirmDeliveredAt(coreNodeName string, retrieveEmpty bool) (in
 // manual load has no delivery envelope behind it). A hand load is no cart this
 // Edge's order delivered: the seat's standing hold is dropped in the load's own
 // transaction, with one hold_dropped (no_carrier) row by edge:manual-load, and a
-// stopped seat's stop is lifted (bindEndingHold). Under the count lock. A load
-// naming no bin writes only over the cart the tap read (read; uop ManualLoad),
-// and a refused one writes nothing, the identity included.
-func (e *Engine) seatManuallyLoadedBin(node *processes.Node, read *processes.RuntimeState, claimIDPtr, activeBinID *int64, deltaEpoch int64, uopCount int, payloadCode string) {
+// stopped seat's stop is lifted (bindEndingHold). Under the count lock.
+func (e *Engine) seatManuallyLoadedBin(node *processes.Node, claimIDPtr *int64, binID, deltaEpoch int64, uopCount int, payloadCode string) {
 	if sink := e.deltaSink(); sink != nil {
 		e.countMu.Lock()
-		landed, err := e.bindEndingHold(node, nil, activeBinID, holdDropByManualLoad, holdDropByManualLoad, true, func(ex processes.DBTX) (bool, error) {
-			return sink.ManualLoad(ex, processes.CarrierOf(read), claimIDPtr, activeBinID, deltaEpoch, uopCount)
+		_, err := e.bindEndingHold(node, nil, &binID, holdDropByManualLoad, holdDropByManualLoad, true, func(ex processes.DBTX) (bool, error) {
+			return sink.ManualLoad(ex, node.ID, claimIDPtr, binID, deltaEpoch, uopCount)
 		})
 		e.countMu.Unlock()
 		if err != nil {
 			log.Printf("bin_ops: set runtime for node %d: %v", node.ID, err)
-		} else if !landed {
-			e.logRefusedCartWrite("LOAD with no bin", node.ID, node.CoreNodeName, processes.CarrierOf(read).String(), "")
-			return
 		}
 	}
 	e.recordLinesideCarrier(node.ID, node.CoreNodeName,
@@ -355,7 +351,7 @@ func (e *Engine) seatManuallyLoadedBin(node *processes.Node, read *processes.Run
 // stood while the carrier cannot leave returns a TripError saying so.
 // PIN: TestPinFold_ClearAgainstTodaysCoreResponse, TestClearBin_BinTypeCodeAtACoreOwnedUnloader, TestClearBin_DeclaredLayersReachCore, TestClearBin_NoOutboundTellsTheOperator
 func (e *Engine) ClearBin(nodeID int64, binTypeCode string, unload bool, layers *int) error {
-	node, read, claim, err := e.loadActiveNode(nodeID)
+	node, _, claim, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return err
 	}
@@ -367,39 +363,27 @@ func (e *Engine) ClearBin(nodeID int64, binTypeCode string, unload bool, layers 
 		// worked the same.
 		e.confirmDeliveredAt(node.CoreNodeName, false)
 	}
-	// The CLEAR names the carrier the operator saw on the tile (boardBinID):
-	// Core refuses it when another stands there, rather than clearing that one.
-	req := protocol.BinClearRequest{NodeName: node.CoreNodeName,
-		BinID: e.boardBinID(node.CoreNodeName), BinTypeCode: binTypeCode, Unload: unload, Layers: layers, CoreSends: true}
-	// The CLEAR is an ask (bin.clear). An answer that comes after the tap's
-	// wait runs the same follow-up then (afterClear), in this process.
-	cleared, err := askLateOrRefuse(e, protocol.AskBinClear, req,
-		func(late *BinClearResponse, lerr error) {
-			if lerr != nil {
-				log.Printf("bin_ops: CLEAR at node %s, answered late: %v", node.CoreNodeName, e.refused(lerr))
-				return
-			}
-			if ferr := e.afterClear(node, read, claim, late); ferr != nil {
-				log.Printf("bin_ops: CLEAR at node %s, answered late: %v", node.CoreNodeName, ferr)
-			}
-		})
-	if errors.Is(err, ErrAskPending) {
+	// The CLEAR names the carrier the operator saw on the tile and its load
+	// (boardBinID, boardEpoch): Core refuses it when another stands there, or
+	// when that one has been loaded or emptied since, rather than clear it.
+	binID := e.boardBinID(node.CoreNodeName)
+	count := e.countWaiting(node.CoreNodeName)
+	row, err := e.pressRow(count)
+	if err != nil {
 		return fmt.Errorf("clear bin: %w", err)
 	}
-	if err != nil {
-		// A refusal redraws the window from Core's rows before its sentence.
-		return fmt.Errorf("clear bin: %w", e.refused(err))
-	}
-	return e.afterClear(node, read, claim, cleared)
+	a, p, err := e.askPress(node.ID, protocol.AskBinClear, protocol.BinClearRequest{NodeName: node.CoreNodeName,
+		BinID: binID, Epoch: e.boardEpoch(node.CoreNodeName, binID), BinTypeCode: binTypeCode, Unload: unload, Layers: layers, CoreSends: true,
+		PressRow: row, Count: count})
+	return tapSays("clear bin", a, p, err)
 }
 
 // afterClear is a CLEAR's follow-up once Core has cleared the carrier: its trip
 // out as Core wrote it (tookTrip, whose error it returns), the seat's zero under
-// Core's new stamp, the carrier's identity, the push-driven re-offers. Run when
-// the answer comes, whether inside the tap's wait or after it. read is the seat
-// as the tap read it, which the zero is guarded by (setSeatCountLocked).
-func (e *Engine) afterClear(node *processes.Node, read *processes.RuntimeState, claim *processes.NodeClaim, cleared *BinClearResponse) error {
-	nodeID := node.ID
+// Core's new stamp and the carrier's identity, while the seat may take them
+// (takesAnswer), and the push-driven re-offers.
+func (e *Engine) afterClear(at pressedAt, _ *press, cleared *BinClearResponse) error {
+	node, claim, nodeID := at.node, at.claim, at.node.ID
 	// What the carrier held, for the log line only (the U2 names no part);
 	// blank from a Core that predates the field.
 	clearedPayload := cleared.ClearedPayloadCode
@@ -409,7 +393,11 @@ func (e *Engine) afterClear(node *processes.Node, read *processes.RuntimeState, 
 	// then the identity: a known empty, or binAtNode's claim fallback puts the
 	// claim's part back on it. A seat that no longer holds the carrier Core
 	// cleared takes neither.
-	switch landed, err := e.setSeatCountLocked(processes.CarrierOf(read), claimIDPtr, 0, cleared.BinID, cleared.DeltaEpoch, byClear); {
+	landed, err := false, error(nil)
+	if e.takesAnswer(at, cleared.BinID, cleared.DeltaEpoch) {
+		landed, err = e.setSeatCountLocked(processes.CarrierOf(at.seat), claimIDPtr, 0, cleared.BinID, cleared.DeltaEpoch, byClear)
+	}
+	switch {
 	case err != nil:
 		log.Printf("bin_ops: set runtime for node %d: %v", nodeID, err)
 		e.recordLinesideCarrier(nodeID, node.CoreNodeName, domain.KnownCarrier(""), domain.CarrierFromOperator)
@@ -429,12 +417,12 @@ func (e *Engine) afterClear(node *processes.Node, read *processes.RuntimeState, 
 	// window (it leaves at the U2's pickup), so it is counted held and the ask
 	// goes to Core only when the order table shows a pull Core could make —
 	// see rePushOwnUnloaderIfUncovered.
-	if claim.Role == protocol.ClaimRoleConsume && claim.AutoPush {
+	if claim != nil && claim.Role == protocol.ClaimRoleConsume && claim.AutoPush {
 		e.rePushOwnUnloaderIfUncovered(node, node.CoreNodeName)
 	}
 	// Push-driven loader (operator-staged): stage the next empty at the loader
 	// this window belongs to only (rePushOwnLoader).
-	if claim.Role == protocol.ClaimRoleProduce {
+	if claim != nil && claim.Role == protocol.ClaimRoleProduce {
 		e.rePushOwnLoader(node)
 	}
 	return notSent
@@ -480,8 +468,8 @@ func (e *Engine) tookTrip(node *processes.Node, done, order string, none protoco
 // loader window nodeID: PUSH and PUSH EMPTY. Core takes the window's hold off
 // it and answers with the bin's trip out, which it makes if there is none, so a
 // second tap answers the first's; one that owes none comes back as a TripError.
-// Core refuses a bin that has left the window; a refused push redraws the window
-// from Core's rows before its sentence shows.
+// Core refuses a bin that has left the window, or been loaded or emptied since
+// the tile drew it.
 // PIN: TestPush_AfterARestartMakesTheTrip
 func (e *Engine) PushBin(nodeID, binID int64) error {
 	node, _, claim, err := e.loadActiveNode(nodeID)
@@ -491,31 +479,24 @@ func (e *Engine) PushBin(nodeID, binID int64) error {
 	if err := requireLoaderClaim(node, claim); err != nil {
 		return err
 	}
-	pushed, err := askLateOrRefuse(e, protocol.AskBinPush, protocol.BinPushRequest{BinID: binID, NodeName: node.CoreNodeName},
-		func(late *protocol.BinPushResponse, lerr error) {
-			if lerr == nil {
-				lerr = e.afterPush(node, claim, late)
-			}
-			if lerr != nil {
-				log.Printf("bin_ops: PUSH bin %d at node %s, answered late: %v", binID, node.CoreNodeName, lerr)
-			}
-		})
-	if errors.Is(err, ErrAskPending) {
-		return fmt.Errorf("push bin: %w", err)
+	count := e.countWaiting(node.CoreNodeName)
+	if count != nil {
+		if _, err := e.pressRow(count); err != nil {
+			return fmt.Errorf("push bin: %w", err)
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("push bin: %w", e.refused(err))
-	}
-	return e.afterPush(node, claim, pushed)
+	a, p, err := e.askPress(node.ID, protocol.AskBinPush, protocol.BinPushRequest{BinID: binID, NodeName: node.CoreNodeName,
+		Epoch: e.boardEpoch(node.CoreNodeName, binID), Count: count})
+	return tapSays("push bin", a, p, err)
 }
 
 // afterPush is a PUSH's follow-up once Core has answered: the trip (tookTrip),
 // and the next pull asked for as a CLEAR asks, with the window counted held
 // until the bin is lifted.
-func (e *Engine) afterPush(node *processes.Node, claim *processes.NodeClaim, pushed *protocol.BinPushResponse) error {
-	noTrip := e.tookTrip(node, "", pushed.SentOrder, pushed.NoTrip)
-	if noTrip == nil && claim.Role == protocol.ClaimRoleConsume && claim.AutoPush {
-		e.rePushOwnUnloaderIfUncovered(node, node.CoreNodeName)
+func (e *Engine) afterPush(at pressedAt, _ *press, pushed *protocol.BinPushResponse) error {
+	noTrip := e.tookTrip(at.node, "", pushed.SentOrder, pushed.NoTrip)
+	if noTrip == nil && at.claim != nil && at.claim.Role == protocol.ClaimRoleConsume && at.claim.AutoPush {
+		e.rePushOwnUnloaderIfUncovered(at.node, at.node.CoreNodeName)
 	}
 	return noTrip
 }
@@ -566,7 +547,7 @@ func (e *Engine) RequestEmptyBin(nodeID int64, payloadCode string) (*orders.Orde
 		// (or is joined) before anything is created and the order can name its cause.
 		reqOrigin := e.requestOrigin(node, claim, protocol.EpisodeTriggerOperator, runtime.RemainingUOPCached, 1,
 			aboveReorderPoint(claim, runtime.RemainingUOPCached))
-		return e.requestEmptyAtManualSwapLoader(nodeID, node, claim, payloadCode, reqOrigin)
+		return e.requestEmptyAtManualSwapLoader(node, claim, payloadCode, reqOrigin)
 	}
 	// A mode outside the configurable set (the retired "simple", or blank)
 	// takes no request.
@@ -582,7 +563,6 @@ func (e *Engine) RequestEmptyBin(nodeID int64, payloadCode string) (*orders.Orde
 // here; the node's runtime points at it once the projection is in. The
 // operator confirms it after loading.
 func (e *Engine) requestEmptyAtManualSwapLoader(
-	nodeID int64,
 	node *processes.Node,
 	claim *processes.NodeClaim,
 	payloadCode string,
@@ -598,16 +578,24 @@ func (e *Engine) requestEmptyAtManualSwapLoader(
 	}
 	// member = the operator's node. A dedicated loader routes the empty to that
 	// position; a shared loader orders to a free window.
-	res, err := askOrRefuse[protocol.LoaderRetrieveResponse](e, protocol.AskLoaderRetrieve,
-		loaderEmptiesAsk(dl, domain.PayloadCode(payloadCode), domain.NodeID(node.CoreNodeName), reqOrigin))
-	if err != nil {
-		return nil, fmt.Errorf("node %s: request empty: %w", node.Name, err)
+	return e.requestOne(node, "empty", dl, loaderEmptiesAsk(dl, domain.PayloadCode(payloadCode), domain.NodeID(node.CoreNodeName), reqOrigin))
+}
+
+// requestOne sends node's request for one carrier at dl (requestAt), whose
+// order the node's tile tracks.
+func (e *Engine) requestOne(node *processes.Node, carrier string, dl *domain.Loader, req protocol.LoaderRetrieveRequest) (*orders.Order, error) {
+	made, err := e.requestAt(node.ID, dl, req, func(uuid string) *orders.Order {
+		return e.trackAskedOrder(node.ID, node, uuid, req.Direction == protocol.LoaderRetrieveEmpty)
+	})
+	var out *PressOut
+	var none *LoaderRetrieveRefused
+	switch {
+	case errors.As(err, &out), errors.As(err, &none):
+		return nil, err
+	case err != nil:
+		return nil, fmt.Errorf("node %s: request %s: %w", node.Name, carrier, err)
 	}
-	if len(res.Created) == 0 {
-		return nil, fmt.Errorf("%s", noEmptiesSentence(node.Name, res))
-	}
-	// The asker's tile tracks it.
-	return e.trackAskedOrder(nodeID, node, res.Created[0], true), nil
+	return made[0], nil
 }
 
 // RequestFullBin asks Core for a full bin of the given payload at a manual_swap
@@ -662,7 +650,7 @@ func (e *Engine) RequestFullBin(nodeID int64, payloadCode string) (*orders.Order
 	if dl == nil {
 		return nil, fmt.Errorf("node %s: not a configured unloader", node.Name)
 	}
-	res, err := askOrRefuse[protocol.LoaderRetrieveResponse](e, protocol.AskLoaderRetrieve, protocol.LoaderRetrieveRequest{
+	return e.requestOne(node, "full", dl, protocol.LoaderRetrieveRequest{
 		LoaderKey: string(dl.ID()), Direction: protocol.LoaderRetrieveFull, Origin: protocol.LoaderAskOperator,
 		PayloadCode: payloadCode, MemberNode: node.CoreNodeName, Count: 1,
 		OriginID: reqOrigin.ID, OriginClass: reqOrigin.Class,
@@ -671,13 +659,6 @@ func (e *Engine) RequestFullBin(nodeID int64, payloadCode string) (*orders.Order
 		// confirm it on arrival.
 		SkipAutoConfirm: true,
 	})
-	if err != nil {
-		return nil, fmt.Errorf("node %s: request full: %w", node.Name, err)
-	}
-	if len(res.Created) == 0 {
-		return nil, fmt.Errorf("%s", noneOrderedSentence(node.Name, "full", res))
-	}
-	return e.trackAskedOrder(nodeID, node, res.Created[0], false), nil
 }
 
 // errStageTwoAsksNothing is the refusal of every door that would ask a carrier
@@ -689,17 +670,10 @@ func errStageTwoAsksNothing(node string) error {
 
 // loadOntoLabelledCarrier answers a LOAD at a window whose carrier already
 // carries a label: a replace when it is a partial of the part (Core's answer
-// is the LOAD's), nil when the load is in fact done, else the refusal that
-// names what frees the window or says what stands there.
-func (e *Engine) loadOntoLabelledCarrier(node *processes.Node, read *processes.RuntimeState, claim *processes.NodeClaim, b protocol.NodeBinsRow,
+// is the LOAD's), else the refusal that names what frees the window or says
+// what stands there.
+func (e *Engine) loadOntoLabelledCarrier(node *processes.Node, claim *processes.NodeClaim, b protocol.NodeBinsRow,
 	payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error {
-	// A LABELLED CARRIER AT 0 has no outbound move coming: Core will not send a
-	// carrier with no units, and LOAD will not fill one with a label. The
-	// operator clears it, then loads. (Not stocked: at or below 0, as a ledger
-	// can go negative.) With units it is stock, and waits.
-	if !b.Stocked {
-		return fmt.Errorf("bin at node %s is labelled %s but holds 0 — confirm it is empty, CLEAR it, then load", node.Name, b.PayloadCode)
-	}
 	loadable := slices.Contains(e.loadablePayloads(node, claim), b.PayloadCode)
 	// A partial of its part is replaced (REPLACE PARTIAL): Core clears the
 	// carrier and loads the new count in one transaction
@@ -710,7 +684,20 @@ func (e *Engine) loadOntoLabelledCarrier(node *processes.Node, read *processes.R
 		if err != nil {
 			return err
 		}
-		return e.askLoad(node, read, claim, req)
+		return e.askLoad(node, req)
+	}
+	// Emptied here, and Core has not said so: what the row still says of the
+	// bin would send the person to CLEAR it again, or to PUSH it out as loaded.
+	// PIN: TestLoadBin_BehindAClearThatWaits
+	if waits := e.clearWaits(node.CoreNodeName); waits != "" {
+		return &PressOut{Says: waits + ": LOAD once Core has it"}
+	}
+	// A LABELLED CARRIER AT 0 has no outbound move coming: Core will not send a
+	// carrier with no units, and LOAD will not fill one with a label. The
+	// operator clears it, then loads. (Not stocked: at or below 0, as a ledger
+	// can go negative.) With units it is stock, and waits.
+	if !b.Stocked {
+		return fmt.Errorf("bin at node %s is labelled %s but holds 0 — confirm it is empty, CLEAR it, then load", node.Name, b.PayloadCode)
 	}
 	// A home has no trip out to wait for: say what stands there.
 	// PIN: TestPin_AHomeSaysWhatStandsThere

@@ -587,6 +587,7 @@ func (e *Engine) Start() {
 	// Reconcile any in-progress changeover against order statuses
 	e.restoreChangeoverState()
 	e.recallLeftSpots()
+	e.adoptPresses()
 
 	// Core's loaders as this Edge holds them, and the take run once without a
 	// send: the positions they hold marked as loader windows (the rows from

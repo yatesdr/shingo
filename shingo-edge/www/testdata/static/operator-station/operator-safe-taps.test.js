@@ -175,6 +175,9 @@ let lostNext = 0;
 // pendingNext: the next answers are 202 pending (an ask Core has not answered
 // within the tap's wait).
 let pendingNext = 0;
+// keptNext: the next answers are 202 pending for a press the Edge keeps until
+// Core answers.
+let keptNext = 0;
 // refusals: the bodies the next refused answers carry, in order (else
 // {"error":"refused"}).
 let refusals = [];
@@ -182,8 +185,9 @@ let refusals = [];
 // {}).
 let done = [];
 let waiting = [];
-function pendingAnswer() {
-    const body = { status: 'pending', pending: true, notice: 'Request sent' };
+function pendingAnswer(kept) {
+    const body = kept ? { status: 'pending', pending: true, kept: true, notice: 'COUNT sent, waiting for Core since 10:42' }
+        : { status: 'pending', pending: true, notice: 'Request sent' };
     const res = { ok: true, status: 202, json: async () => body, text: async () => JSON.stringify(body), clone() { return res; } };
     return res;
 }
@@ -205,6 +209,7 @@ function fetchStub(url, opts) {
     if (method === 'GET') return Promise.resolve(answer(true));
     if (lostNext > 0) { lostNext--; return Promise.reject(new TypeError('Failed to fetch')); }
     if (pendingNext > 0) { pendingNext--; return Promise.resolve(pendingAnswer()); }
+    if (keptNext > 0) { keptNext--; return Promise.resolve(pendingAnswer(true)); }
     const ok = failNext > 0 ? (failNext--, false) : true;
     const said = ok ? done.shift() : refusals.shift();
     if (!held) return Promise.resolve(answer(ok, said));
@@ -1001,11 +1006,22 @@ async function tap(node) { await node.click(); await flush(); }
     resetDOM();
     pendingNext = 1;
     const before = posts().length;
-    eq(await ctx.postAction('/api/process-nodes/1/record-count', { actual_uop: 3 }, loadView), true, 'a pending answer: true');
+    eq(await ctx.postAction('/api/process-nodes/1/record-count', { actual_uop: 3 }, loadView), 'pending', 'a pending answer: pending');
     eq(await ctx.postAction('/api/process-nodes/1/record-count', { actual_uop: 3 }, loadView), false, 'the same action again: held');
     eq(posts().length - before, 1, 'the held tap sent nothing');
     eq(toastsUp().map(toastWords), ['Request sent', 'Request sent'], 'both say it was sent');
     eq(await ctx.postAction('/api/process-nodes/2/record-count', { actual_uop: 3 }, loadView), true, 'another node is not held');
+
+    // A press the Edge keeps until Core answers is not held by the page: the
+    // Edge says whether the window takes the next one.
+    resetDOM();
+    keptNext = 1;
+    const sent = posts().length;
+    eq([await ctx.postAction('/api/process-nodes/3/record-count', { actual_uop: 3 }, loadView),
+        await ctx.postAction('/api/process-nodes/3/record-count', { actual_uop: 4 }, loadView)], ['pending', true],
+        'a kept press: pending, and the next press at the window goes to the Edge');
+    eq(posts().length - sent, 2, 'both were sent');
+    eq(toastsUp().map(toastWords), ['COUNT sent, waiting for Core since 10:42'], 'and the first said what it waits for');
 }
 
 // ── The homes' picker, with the bins not known ───────────────────────────────
@@ -1030,11 +1046,12 @@ async function tap(node) { await node.click(); await flush(); }
 
 // ── A panel door the Edge would refuse until Core answers ─────────────────────
 {
-    // While the bins are not known, or the doors wait on Core (view.bins), the
-    // Edge refuses SEND TO QUALITY HOLD, VERIFY GOOD and SEND BACK (engine
-    // SendBinToQualityHold, ReleaseFromContainment, SendBack: BinsNotCurrent).
-    // The panel draws each disabled with "Core has not answered" under it; its next
-    // draw once Core answers lights it. Changed: each was pressable and refused.
+    // While the bins are not known (view.bins) the Edge refuses SEND TO QUALITY
+    // HOLD, VERIFY GOOD and SEND BACK (engine pressedRow, containedBin:
+    // BinsNotCurrent), and the panel draws each disabled with "Core has not
+    // answered" under it; its next draw once they are known lights it. While Core
+    // only does not answer, each is pressable on the bin last seen: the order
+    // names its load, and Core decides.
     const holding = () => {
         const t = pressTile(1, 'produce');
         t.active_claim.containment_destination = 'QH_1';
@@ -1054,19 +1071,20 @@ async function tap(node) { await node.click(); await flush(); }
         return [a.textContent, a.disabled, content.innerHTML.indexOf('os-action-why">Core has not answered<') >= 0];
     };
     const QH = 'SEND TO QUALITY HOLD', VG = 'VERIFY GOOD — RELEASE TO FG';
-    for (const [said, bins] of [['bins not known', { known: false }], ['Core not answering', { known: true, waiting: true }]]) {
+    for (const [said, bins, waits] of [['bins not known', { known: false }, true], ['Core not answering', { known: true, waiting: true }, false]]) {
+        const drawn = waits ? 'not pressable, "Core has not answered" under it' : 'pressable';
         resetDOM();
         setView([holding()], { bins: bins });
         ctx.openModal(1);
-        eq(door(QH), [QH, true, true], 'quality hold, ' + said + ': not pressable, "Core has not answered" under it');
+        eq(door(QH), [QH, waits, waits], 'quality hold, ' + said + ': ' + drawn);
         resetDOM();
         setView([contained()], { bins: bins });
         ctx.openModal(3);
-        eq(door('release-containment:'), [VG, true, true], 'Verify Good, ' + said + ': not pressable, "Core has not answered" under it');
+        eq(door('release-containment:'), [VG, waits, waits], 'Verify Good, ' + said + ': ' + drawn);
         resetDOM();
         setView([sendsBack()], { bins: bins });
         ctx.openModal(2);
-        eq(door(SB), ['SEND BACK', true, true], 'SEND BACK, ' + said + ': not pressable, "Core has not answered" under it');
+        eq(door(SB), ['SEND BACK', waits, waits], 'SEND BACK, ' + said + ': ' + drawn);
     }
     resetDOM();
     setView([sendsBack()], { bins: { known: true } });
@@ -1079,11 +1097,11 @@ async function tap(node) { await node.click(); await flush(); }
     await tapModal(QH);
     eq(posts().map(p => p.url), ['/api/process-nodes/1/quality-hold'], 'quality hold, bins known: posts');
     resetDOM();
-    setView([contained()], { bins: { known: true, waiting: true } });
+    setView([contained()], { bins: { known: false } });
     ctx.openModal(3);
     setView([contained()], { bins: { known: true } });
     ctx.renderModal(ctx.findNodeByID(3));
-    eq(door('release-containment:'), [VG, false, false], 'Verify Good: Core answers and the panel\'s next draw lights it');
+    eq(door('release-containment:'), [VG, false, false], 'Verify Good: the bins known and the panel\'s next draw lights it');
     await tapModal('release-containment:');
     eq(posts().map(p => p.url), ['/api/containment/release'], 'Verify Good, bins known: posts');
 }

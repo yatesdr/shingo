@@ -102,24 +102,28 @@ func TestChangeoverPicker_NoActiveStyleOffersEverything(t *testing.T) {
 // TestChangeoverRow_WhatAPositionWithNoOrderOffers: a position the changeover
 // took and never ordered ("Not ordered yet": the Edge stopped in between, or its
 // leg could not be planned) offers Retry and Skip, and its reason when it has
-// one. One that waits for the old robots offers Skip alone: it is ordered once
-// they are clear, and Retry's door refuses it.
+// one. One that waits for the old robots, or for its Sequential partner's new
+// bin, offers Skip alone and says what orders it, or in error when to Retry:
+// Retry's door refuses it until then.
 func TestChangeoverRow_WhatAPositionWithNoOrderOffers(t *testing.T) {
 	t.Parallel()
 	tmpl := template.Must(template.New("").Funcs(templateFuncs()).
 		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
 	const retry, skip = `hx-post="/api/processes/3/changeover/replan-node/7"`, `hx-post="/api/processes/3/changeover/switch-node/7"`
 	for _, c := range []struct {
-		state, why, says string
-		retry            bool
+		state, why, partner, says string
+		retry                     bool
 	}{
-		{"swap_required", "", "Not ordered yet", true},
-		{"swap_required", "SYN-01: style SYN-B has no Outbound destination", "Not ordered yet", true},
-		{"waiting", "Core not heard from yet", "Ordered once Core has answered and the robots already in process here are clear", false},
+		{"swap_required", "", "", "Not ordered yet", true},
+		{"swap_required", "SYN-01: style SYN-B has no Outbound destination", "", "Not ordered yet", true},
+		{"swap_required", "", "SYN-02", "Ordered once SYN-02 has its new bin", false},
+		{"error", "no Inbound source", "", "Retry</button>", true},
+		{"error", "no Inbound source", "SYN-02", "Retry once SYN-02 has its new bin", false},
+		{"waiting", "Core not heard from yet", "", "Ordered once Core has answered and the robots already in process here are clear", false},
 	} {
 		var out strings.Builder
 		testutil.MustNoErr(t, tmpl.ExecuteTemplate(&out, "nodeActions", map[string]any{"State": c.state,
-			"Situation": "swap", "ProcessID": int64(3), "ProcessNodeID": int64(7), "SkipNote": c.why}), "render the row")
+			"Situation": "swap", "ProcessID": int64(3), "ProcessNodeID": int64(7), "SkipNote": c.why, "HeldFor": c.partner}), "render the row")
 		for _, want := range []string{c.says, c.why, skip} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("%s, reason %q: the row does not carry %s:\n%s", c.state, c.why, want, out.String())

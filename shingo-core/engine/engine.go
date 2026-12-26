@@ -187,6 +187,10 @@ type Engine struct {
 	// messaging's bins feed) start work Stop does not know of.
 	// PIN: TestEngineStop_WaitsForItsGoroutines
 	loops goGroup[lockorder.EngineLoops]
+	// carrierNodesMu says a carrier node may be about to be ridden: a park reads
+	// it from before the node is made until its bin is on it (rideCarrier), and
+	// the retire of empty carrier nodes writes it, or waits for the next sweep.
+	carrierNodesMu lockcheck.RWMutex[lockorder.CarrierNodes]
 	// carriersClear is true when the last carrier-node sweep left no
 	// `_ROBOT:` node at all, so the 2 s robot tick has nothing to retire or
 	// walk. False at start (a restart cannot know what the table holds), set

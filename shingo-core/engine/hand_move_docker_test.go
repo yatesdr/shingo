@@ -549,6 +549,7 @@ func TestHandMove_ItsOrdersLiftFindsALostBin(t *testing.T) {
 // still to lift the bin; carries is the order's own robot, driven by a person
 // with the bin on it, which is no lift by hand. Each row says where the bin is
 // booked at the end; the wrong ones say so.
+// cost: 12 leaves, each its own cloned database, driven block by block: where a bin and its order end is read off their rows.
 func TestHandMove_ItsOrderIsLeftAlone(t *testing.T) {
 	t.Parallel()
 	const fetch, carries = true, false
@@ -880,6 +881,7 @@ func TestHandMove_EndsTheWaitingWindowTrip(t *testing.T) {
 // is left of its trip is the robot's or nothing. The bin's row is held by the
 // test until both wait, so they do meet.
 // MUTATION: lock the bin FOR UPDATE in Moves.HoldTx.
+// cost: 6 leaves, each its own database and five meetings of two transactions: only Postgres picks a deadlock's loser.
 func TestHandMove_ASetDownMeetsAPushOrTheHand(t *testing.T) {
 	t.Parallel()
 	const rounds = 5

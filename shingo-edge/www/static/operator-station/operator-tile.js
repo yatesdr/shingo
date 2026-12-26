@@ -16,6 +16,10 @@
 //   6 blue   a line run out that nothing will bring a bin to by itself
 //   7 amber  auto-reorder and keep-staged held: the one pair said together
 //   8        what is only good to know
+//
+// The last LOAD, CLEAR, PUSH or count here is said with that (entry.press): that
+// it waits for Core, in place of the status, or under it on a red tile and on a
+// line's blue one; or Core's refusal of it, in amber under the status.
 // PIN: TestJSUnits/operator-tile.test.js
 
 'use strict';
@@ -42,7 +46,7 @@ export function tileView(entry, card) {
     const loader = loaderOf(entry);
     const runtime = entry.runtime || {};
     const left = runtime.remaining_uop_cached != null ? runtime.remaining_uop_cached : 0;
-    const status = loader ? windowStatus(entry) : lineStatus(entry, card);
+    const status = withRequest(withPress(loader ? windowStatus(entry) : lineStatus(entry, card), entry.press, !loader), entry.request_press);
     const tile = { name: entry.node.name, kind: status.kind, says: status.says, of: '', parts: '', level: null };
     if (loader) {
         tile.count = windowWord(entry, left);
@@ -65,6 +69,23 @@ export function tileView(entry, card) {
     }
     tile.parts = shown.parts;
     return tile;
+}
+
+// withPress is a tile's status with what it says of the last press there. A
+// window's blue is the move that was just made; a line's is another (a RELEASE,
+// a request), and stands while a count waits.
+function withPress(status, press, onLine) {
+    if (!press) return status;
+    const line = { text: press.text, warn: !!press.refused };
+    if (press.refused || status.kind === 'stop' || (onLine && status.kind === 'act')) return { kind: status.kind, says: status.says.concat([line]) };
+    return { kind: '', says: [line] };
+}
+
+// withRequest adds what the tile says of the last request made at it: the bin
+// here can still be loaded or sent, so its own status stands.
+function withRequest(status, request) {
+    if (!request) return status;
+    return { kind: status.kind, says: status.says.concat([{ text: request.text, warn: !!request.refused }]) };
 }
 
 // windowWord is what stands at a loader window: a home whose clear runs with its

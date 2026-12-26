@@ -6,6 +6,7 @@ import (
 	"shingo/protocol/types"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // DebugLogFunc is a nil-safe debug logging function (types.DebugLogFunc).
@@ -89,9 +90,10 @@ func (m *Mutator) MarkAttributionBoundary(nodeID int64) error {
 // uop adjustment (Engine.writeCoreCount); the stamp only moves forward. It
 // writes no identity: the caller records it through the doorway
 // (recordLinesideCarrier). ex is the store, or the transaction of a person's
-// count that clears the hold with it. Reports whether it landed.
-func (m *Mutator) CountFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error) {
-	return m.rw.SetProcessNodeCountFromCoreIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop, by)
+// count that clears the hold with it; at is the row the count was declared at,
+// zero for none. Reports whether it landed.
+func (m *Mutator) CountFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string, at stationlog.Ref) (bool, error) {
+	return m.rw.SetProcessNodeCountFromCoreIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop, by, at)
 }
 
 // BindStagedUnlessDeparted binds a staged carrier into a slot read as empty,
@@ -159,12 +161,9 @@ func (m *Mutator) Land(ex processes.DBTX, nodeID int64, l processes.LandingBind)
 // ManualLoad writes claim, active_bin_id, epoch and count in one statement
 // when an operator loads a bin at the seat by hand (Engine.seatManuallyLoadedBin).
 // The count and deltaEpoch are Core's, off the LoadBin answer: the number Core
-// wrote to its ledger. A nil binID (the answer named no bin) nulls
-// active_bin_id rather than leave a stale pointer, and only while the seat
-// holds the cart the tap read (read); it reports whether it landed
-// (processes.SetRuntimeForLoad). ex is the store, or the transaction of a
-// hand load that drops the seat's standing hold with it (a cart no order of
-// this Edge's delivered).
-func (m *Mutator) ManualLoad(ex processes.DBTX, read processes.Carrier, activeClaimID *int64, binID *int64, deltaEpoch int64, uop int) (bool, error) {
-	return m.rw.SetProcessNodeRuntimeForLoadIn(ex, read, activeClaimID, binID, deltaEpoch, uop)
+// wrote to its ledger. ex is the store, or the transaction of a hand load that
+// drops the seat's standing hold with it (a cart no order of this Edge's
+// delivered).
+func (m *Mutator) ManualLoad(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int) (bool, error) {
+	return m.rw.SetProcessNodeRuntimeForLoadIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop)
 }

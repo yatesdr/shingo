@@ -566,10 +566,10 @@ func GetStepsJSON(db *sql.DB, id int64) (string, error) {
 	return s.String, nil
 }
 
-// UpdateBinID writes the bin's Core-side ID, at a create that names its bin
-// and from the order.delivered envelope. PLC tick attribution at
-// consume/produce time looks up the active order's BinID for delta envelope
-// routing. nil clears the column.
+// UpdateBinID writes the bin's Core-side ID: at a create that names its bin, at
+// a move's lift, and from the order.delivered envelope. The tile tells one bin's
+// trip from another's by it (domain Loader.TripOwed), and a release and a
+// changeover's completion name their bin from it. nil clears the column.
 func UpdateBinID(db Execer, id int64, binID *int64) error {
 	if binID == nil {
 		_, err := db.Exec(`UPDATE orders SET bin_id=NULL, updated_at=datetime('now') WHERE id=?`, id)

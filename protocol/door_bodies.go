@@ -11,6 +11,8 @@
 
 package protocol
 
+import "time"
+
 // NodeBinInfo describes the bin state at a single core node: the row of the
 // node-bins answer, whose door is gone. Nothing on the wire carries it and no
 // non-test code reads it; the Edge's test fixtures still speak it, and the
@@ -78,6 +80,16 @@ type BinLoadItem struct {
 	Description string `json:"description"`
 }
 
+// PressRow is the head of the station's log as a press was made, read under its
+// count lock: the strokes up to that row were on the load the press ends or
+// replaces, and Core counts none of them after it, whichever comes first.
+// Absent from an older station, whose press Core takes as made when it comes.
+// Additive: an older Core ignores it.
+type PressRow struct {
+	LogEra int64 `json:"log_era,omitempty"`
+	LogID  int64 `json:"log_id,omitempty"`
+}
+
 // BinLoadRequest is a LOAD's body (the bin.load ask).
 type BinLoadRequest struct {
 	NodeName string `json:"node_name"`
@@ -110,6 +122,7 @@ type BinLoadRequest struct {
 	// is none (NoTrip). A tap that does not say it, an older station's, files
 	// its own move: Core ends none and writes none.
 	CoreSends bool `json:"core_sends,omitempty"`
+	PressRow
 }
 
 // The values of BinLoadRequest.Expect.
@@ -176,6 +189,29 @@ type BinCountRequest struct {
 	LogEra int64 `json:"log_era,omitempty"`
 	LogID  int64 `json:"log_id,omitempty"`
 	Gen    int64 `json:"gen,omitempty"`
+	// PressedAt is when the count was pressed, on the Edge's clock. Core
+	// refuses one pressed before a person counted the bin at Core
+	// (service.CountedSinceError); absent, which is every older Edge's, it
+	// takes the count as the last. Additive: an older Core ignores it.
+	PressedAt *time.Time `json:"pressed_at,omitempty"`
+	// Again says Core may have this count: it was asked before, and a CLEAR or a
+	// PUSH took its place. Core does not write one it has a second time while
+	// that is the bin's latest. Additive: an older Core ignores it.
+	Again bool `json:"again,omitempty"`
+}
+
+// CarriedCount is a count Core had not answered when a CLEAR or a PUSH of the
+// same bin was pressed at its window, which takes its place and brings it: the
+// count as it was asked. Core writes it first in that press's transaction,
+// where it would have taken the count by itself, so the bin is cleared, or sent
+// on, at what it held.
+type CarriedCount struct {
+	BinCountRequest
+	// Since is what the station's own log after the count's row (LogEra, LogID)
+	// had moved the bin's count by as the CLEAR or PUSH was pressed (a CLEAR's
+	// PressRow): below 0 for parts used, absent at 0. The rows may reach Core
+	// after the press does.
+	Since int `json:"since,omitempty"`
 }
 
 // BinCountResponse is Core's reply to a count declared from the line.
@@ -210,6 +246,10 @@ type BinClearRequest struct {
 	// BinID disambiguates when a node holds more than one bin; 0 means "the
 	// one bin", and the key is absent.
 	BinID int64 `json:"bin_id,omitempty"`
+	// Epoch is the bin's generation as the tile read it, as
+	// BinLoadRequest.Epoch: Core refuses a CLEAR of a load that has ended. 0
+	// asserts nothing, which is every older station's CLEAR.
+	Epoch int64 `json:"epoch,omitempty"`
 	// BinTypeCode re-stamps the carrier's bin_type_id atomically with the
 	// clear (dunnage floating); absent when empty.
 	BinTypeCode string `json:"bin_type_code,omitempty"`
@@ -226,6 +266,10 @@ type BinClearRequest struct {
 	Layers *int `json:"layers,omitempty"`
 	// CoreSends leaves the empty's trip out to Core, as BinLoadRequest.CoreSends.
 	CoreSends bool `json:"core_sends,omitempty"`
+	PressRow
+	// Count is the count this CLEAR took the place of; absent for none.
+	// Additive: an older Core ignores it and clears the bin at its own number.
+	Count *CarriedCount `json:"count,omitempty"`
 }
 
 // BinClearResponse is Core's reply to a bin clear. DeltaEpoch is the
@@ -261,6 +305,21 @@ type BinClearResponse struct {
 	Status    string `json:"status"`
 }
 
+// QualityHoldRequest sets or takes off a bin's hold marker with no move (the
+// bin.quality_hold ask). A station takes one off (UNHOLD) and names what the
+// person saw held; only an older Edge sets one here.
+type QualityHoldRequest struct {
+	BinID int64  `json:"bin_id"`
+	By    string `json:"by"`
+	Hold  bool   `json:"hold"`
+	// Epoch and HoldAt are the held bin as its row showed it (HeldBinRow): the
+	// load it held and when the hold was put on. Core takes the hold off only
+	// while it is that one on that load. Absent from an older Edge, which acts on
+	// the bin as it stands.
+	Epoch  int64      `json:"epoch,omitempty"`
+	HoldAt *time.Time `json:"hold_at,omitempty"`
+}
+
 // ClearHomeRequest asks Core to clear a dedicated loader's home: declare the
 // carrier standing on it empty and bring a buffer partial of the home's part
 // to it. Core decides how (ClearHomeResponse.Arm) and authors the orders; the
@@ -272,6 +331,13 @@ type ClearHomeRequest struct {
 	// the first buffer spot, in the loader's order, holding a partial of the
 	// home's part — the spot the station's board names.
 	PartialNode string `json:"partial_node,omitempty"`
+	// BinID and Epoch are the bin the person took the full off, and its load, as
+	// the home's tile showed it: Core refuses the clear when another stands there
+	// or it has been loaded since. Absent from an older Edge, whose clear is of
+	// whatever stands there.
+	BinID int64 `json:"bin_id,omitempty"`
+	Epoch int64 `json:"epoch,omitempty"`
+	PressRow
 }
 
 // ClearHomeResponse is Core's answer to a home clear. Status "ok" carries the
@@ -406,6 +472,11 @@ type PartCreateResponse struct {
 type BinPushRequest struct {
 	BinID    int64  `json:"bin_id"`
 	NodeName string `json:"node_name,omitempty"`
+	// Epoch is BinClearRequest.Epoch: Core refuses a PUSH of a load that has
+	// ended.
+	Epoch int64 `json:"epoch,omitempty"`
+	// Count is the count this PUSH took the place of, as BinClearRequest.Count.
+	Count *CarriedCount `json:"count,omitempty"`
 }
 
 // BinPushResponse is the push's answer: the bin's trip out, or why it has none,

@@ -20,9 +20,8 @@ import (
 // that called it (inWord), else its own. A seat read empty records none,
 // which would re-arm betweenBins. A seat holding another cart takes neither,
 // and the refusal is logged by writer after the commit. Every production
-// clear of active_bin_id is this verb's or closeSeatIn's but a LOAD naming no
-// bin (processes.SetRuntimeForLoad); it sits beside the doorway because uop
-// cannot import engine. A nil sink writes nothing. Caller holds countMu.
+// clear of active_bin_id is this verb's or closeSeatIn's; it sits beside the
+// doorway because uop cannot import engine. A nil sink writes nothing. Caller holds countMu.
 // PIN: TestArch_CarrierLeavesThroughOneVerb, TestCarrierLeft_AnEmptySeatRecordsNoDeparture
 func (e *Engine) leaveSeat(nodeID int64, nodeName, writer string, l processes.Leave) (bool, error) {
 	sink := e.deltaSink()

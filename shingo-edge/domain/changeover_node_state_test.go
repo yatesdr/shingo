@@ -20,8 +20,8 @@ func TestNodeTaskState_AbandonedIsAlwaysTerminal(t *testing.T) {
 }
 
 // TestNodeTaskMoves_TheTable pins the transition table's invariants: nothing
-// leaves cancelled; nothing moves into waiting, and only waiting into unchanged
-// or back into swap_required; every state
+// leaves cancelled; only unchanged moves into waiting, and only waiting into
+// unchanged or back into swap_required; every state
 // can be cancelled (a changeover's CANCEL ends every task); and
 // NodeTaskStatesBefore answers exactly the states CanMoveTo admits.
 func TestNodeTaskMoves_TheTable(t *testing.T) {
@@ -40,8 +40,8 @@ func TestNodeTaskMoves_TheTable(t *testing.T) {
 			}
 			switch to {
 			case NodeTaskWaiting:
-				if from.CanMoveTo(to) {
-					t.Errorf("%s may move to %s, which only an insert writes", from, to)
+				if from.CanMoveTo(to) != (from == NodeTaskUnchanged) {
+					t.Errorf("%s may move to %s: %v; past the insert, only a side left out goes back there", from, to, from.CanMoveTo(to))
 				}
 			case NodeTaskSwapRequired, NodeTaskUnchanged:
 				if from.CanMoveTo(to) != (from == NodeTaskWaiting) {

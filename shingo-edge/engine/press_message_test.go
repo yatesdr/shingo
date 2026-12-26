@@ -449,6 +449,7 @@ func pressed(t *testing.T, eng *Engine, press func() error) (labels []string, bo
 // A row may hold more than one message only with a reason (why), and a message
 // that changes a bin beside one about an order only with a reason of its own
 // (apart): the bin's change and the order it owes belong in one.
+// cost: 46 leaves, one a door, each its own station and database: what a press sends is read off its outbox.
 func TestPress_IsOneMessage(t *testing.T) {
 	t.Parallel()
 	for _, r := range pressRows() {
@@ -490,7 +491,7 @@ var pressesNoOne = map[string]string{
 	"ChangeoverGateStatus": "reads", "CatidHealth": "reads", "CatidHealthSummary": "reads", "PostCutoverFlag": "reads",
 	"CheckStyleCATIDPin": "reads", "FlowFingerprint": "reads", "PreviewChangeoverPlan": "reads", "PreviewFlow": "reads",
 	"ListStationCounters": "reads", "CountingSlots": "reads", "StationCountables": "reads", "HeldPartials": "asks Core for a list",
-	"ReadTag": "reads", "PressOf": "reads", "AwaitCancel": "waits for Core's answer to a cancel", "Summary": "reads", "ListAnomalies": "reads", "ListDeadLetterOutbox": "reads", "GetOutboxMessage": "reads",
+	"ReadTag": "reads", "PressOf": "reads", "HeldForPartner": "reads", "AwaitCancel": "waits for Core's answer to a cancel", "Summary": "reads", "ListAnomalies": "reads", "ListDeadLetterOutbox": "reads", "GetOutboxMessage": "reads",
 	// the station's own settings, which the door walk presses
 	"FlipAutoReorder": "a setting",
 	"SaveFlow":        "a setting; one that leaves a kept spot asks Core to clear it (TestKeepStagedSave_LeavingTheSpotAsksCoreToClearIt)",

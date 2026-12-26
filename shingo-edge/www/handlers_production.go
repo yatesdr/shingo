@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"html/template"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -124,7 +125,8 @@ func curtainPointReleased(cache curtainTagCache, p domain.CurtainPoint) bool {
 // enrichViewContainmentTargets stamps each node a producing claim names as a
 // containment destination with that claim's outbound (the release target a
 // verified bin walks to), and each tile whose bin's payload Core holds
-// contained with the CONTAINED chip. Claims disagreeing about the outbound
+// contained with the CONTAINED chip, and each with an order of its own quality
+// button or SEND BACK that waits for Core (ButtonWaits). Claims disagreeing about the outbound
 // stamp nothing; the release verb refuses the same shape on its own. Core's
 // half (group children, active flags) is read from the Edge's copy of the
 // containment feed, never from Core; with no copy held it reads nothing and,
@@ -141,17 +143,7 @@ func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStat
 	// on the group's children (Core mints their names group-prefixed, so the
 	// suffix matches too).
 	kids, flagged, known := containmentFromCore(eng, coverage)
-	match := func(dest, nodeName string) bool {
-		if dest == nodeName {
-			return true
-		}
-		for _, k := range kids[dest] {
-			if k == nodeName || strings.HasSuffix(k, "."+nodeName) {
-				return true
-			}
-		}
-		return false
-	}
+	match := destinationHas(kids)
 	for i := range views {
 		for j := range views[i].Nodes {
 			name := views[i].Nodes[j].Node.CoreNodeName
@@ -177,9 +169,25 @@ func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStat
 			if binPayload != "" && flagged[binPayload] {
 				views[i].Nodes[j].ContainmentFlagged = true
 			}
+			if p := views[i].Nodes[j].Press; p == nil || p.Refused {
+				if waits := views[i].Nodes[j].ButtonWaits(claims, match); waits != nil {
+					views[i].Nodes[j].Press = waits
+				}
+			}
 		}
 	}
 	return known || len(coverage) == 0
+}
+
+// destinationHas reports whether a containment destination is a node, or a group
+// with it among kids, its children: Core names those by the group and the child,
+// and a node may carry the child's own name.
+func destinationHas(kids map[string][]string) func(dest, node string) bool {
+	return func(dest, node string) bool {
+		return dest == node || slices.ContainsFunc(kids[dest], func(k string) bool {
+			return k == node || strings.HasSuffix(k, "."+node)
+		})
+	}
 }
 
 // containmentFromCore is Core's half of the containment stamp: the children of
@@ -433,6 +441,7 @@ func (h *Handlers) handleProduction(w http.ResponseWriter, r *http.Request) {
 		"ProcessNodes":     processNodes,
 		"NodesJSON":        nodesJSON,
 		"CoreNodesJSON":    coreNodesJSON,
+		"ManualRequests":   h.engine.LocalNodeBins().ManualRequests,
 	}
 	h.renderTemplate(w, r, "production.html", data)
 }

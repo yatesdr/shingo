@@ -690,9 +690,7 @@ func TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves(t *testing.T) {
 		{"a LOAD", fmt.Sprintf("open %d, closed none", next), func(t *testing.T, h *relHarness, _ int64) {
 			node, err := h.db.GetProcessNode(h.nodeID)
 			testutil.MustNoErr(t, err, "read the node")
-			rt := runtimeOf(t, h.eng, h.nodeID)
-			bin := next
-			h.eng.seatManuallyLoadedBin(node, rt, rt.ActiveClaimID, &bin, 1, 10, fxPart)
+			h.eng.seatManuallyLoadedBin(node, runtimeOf(t, h.eng, h.nodeID).ActiveClaimID, next, 1, 10, fxPart)
 		}},
 		{"Core's lifecycle count and generation refresh", closedCart, func(_ *testing.T, h *relHarness, _ int64) {
 			h.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: fxBin, CoreNodeName: fxPress, NewRemaining: 0,

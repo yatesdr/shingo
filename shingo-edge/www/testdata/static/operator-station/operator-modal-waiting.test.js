@@ -81,5 +81,15 @@ eq(ctx.skipNoteOf({ state: 'switched' }), '', 'no note, no line');
 eq(ctx.skipNoteOf(null), '', 'no task, no line');
 eq(rows([], { changeover_task: { state: 'switched', skip_note: why } }), JSON.stringify([['Step skipped', why, false]]), 'and the panel says it');
 
+// ── A position in error: its reason, and where Retry and Skip are ────────
+// The station has neither button: the card said "swap - error" and no more.
+const inError = { state: 'error', skip_note: why };
+eq(rows([], { changeover_task: inError }), JSON.stringify([['Changeover stopped here', why, true]]), 'one red line, with the reason');
+eq(ctx.panelRows(line([], { changeover_task: inError })).map(r => r.then).join(), 'Retry or Skip it on the Changeover page.',
+    'and where a person puts it right');
+for (const state of ['waiting', 'swap_required', 'capacity_blocked', 'released', 'unchanged']) {
+    eq(rows([], { changeover_task: { state: state } }), '[]', state + ' is not in error');
+}
+
 console.log('operator-modal ordersSaid, panelRows and skipNoteOf: ' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed === 0 ? 0 : 1);

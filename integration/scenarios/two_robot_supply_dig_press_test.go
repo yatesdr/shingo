@@ -117,7 +117,7 @@ func pressWhileTheSupplyDigs(t *testing.T) (c *ksrCell, supply, evac domain.Orde
 	c.settle()
 
 	// ── 1. A store bound for the mouth, let into the lane at its create. ──
-	st, err := c.edge.Engine.OrderManager().CreateMoveOrderForBinServing("", nil, park.Name, mouth.Name, ksrPartC, x.ID,
+	st, err := c.edge.Engine.OrderManager().CreateMoveOrderForBinServing("", nil, park.Name, mouth.Name, ksrPartC, edgeorders.SeenBin{ID: x.ID},
 		edgeorders.NoDemand())
 	mustNil(t, err, "the store into A's lane")
 	c.eventually("the store with the fleet", func() bool {

@@ -64,6 +64,24 @@ A bin's lifecycle state: `available`, `staged`, `flagged`, `maintenance` or `ret
 Activate on the bin's Actions panel set the status where the bin stands and move nothing; Retire takes the bin out of
 operations for good and clears its node, and the record is kept.
 
+### Needs a count
+
+The Bins page's chip on a bin that stands on a node and whose count may be wrong (`bins.anomaly_at`). Two things put a
+count in doubt: a line makes a part into a bin that still holds parts of another, and a station's move to the station
+log leaves parts it had counted that Core could not add to the bin. A count at the bin clears it. It stops nothing:
+the bin is sourced and moved as any other. The same stamp on a bin that is lost or on a robot says that the bin went
+missing, which its row's location says ([bin-transit-state.md](bin-transit-state.md#anomaly)); it goes when the bin
+stands on a node again.
+
+### Quality hold
+
+The mark on a bin that nothing may take for a line or ship (`bins.quality_hold`), with who put it on and when.
+SEND TO QUALITY HOLD puts it on with the order that takes the bin to its hold spot, and VERIFY GOOD takes it off with
+the order that takes the bin out. A robot has to lift the bin for that to stand: an order out of quality hold that ends
+before its lift puts the hold back, by whom and since when as it was, so the bin is on the Containment page again. A
+second order for the same bin carries the first one's release on, and its own end decides. UNHOLD, on that page, takes
+the hold off where the bin stands.
+
 ### Payload
 
 A template defining what a bin should contain: its parts, each with its [pieces per cycle](#pieces-per-cycle), and
@@ -172,6 +190,32 @@ ending. Each question has one spelling that reads the ask beside the status (`do
 An ask open at boot was left by a Core that died inside the create. Boot names it: on a live order it is the
 anomaly `ask_open_at_boot`, naming the asked id, while the order keeps its holds and is not asked again; on an
 ended order the job goes to the terminate chase, so no ended order carries an ask (`engine/reconciliation_boot_asks.go`).
+
+### Press (of a button)
+
+What a person's button at a station does to a bin, or orders to a loader: a LOAD, a CLEAR, a PUSH, a COUNT, a home's
+clear (BIN IS OFF), an UNHOLD on the containment page, a REQUEST EMPTY, a REQUEST FULL, or a manual order to a loader's
+window. The station keeps it until Core takes it or refuses it, across a restart and however long Core is silent. Where
+it was pressed the screen says "LOAD sent, waiting for Core since 10:42", then Core's refusal ("LOAD refused: ...")
+until the next press there.
+One place takes one press at a time: a window for its bin, a held bin's row, and a window for each thing requested
+there. So a REQUEST FULL of one part pressed again is the same press, and one of another part, or at another window, is
+another. Pressed again before the first has left the station, the last one wins; once it has left, the new one is not
+taken, and the screen says what it waits on. A COUNT that waits is not lost to the next press and does not stop it: Core
+counts the bin before it does what was pressed next. Each names what the person saw: the bin and its load, the hold, or,
+for a request, the orders on their way and the bin at each window. Core refuses one that lands after the bin or the hold
+has changed, and orders nothing for a request that a carrier ordered since already answers. A station that has started
+and not yet heard from Core takes an UNHOLD, whose bin and hold its stored list still names, and refuses the others,
+saying so. What a screen or a person only asks is a question, and so is what the station asks by itself: it is given up after
+`AskTTL` (`protocol.AskIsPress`, `shingo-edge/engine/press.go`;
+[what stays a question](wire-protocol.md#edgeask)).
+
+Four buttons send an order for the bin instead, and read alike: SEND TO QUALITY HOLD, VERIFY GOOD, SEND BACK, and each
+bin of a recall. The order names the bin's load, and a VERIFY GOOD its hold, and Core refuses it if either has changed.
+It waits as any order does, and cancelling the order calls it off. A station that has started and not yet heard from
+Core takes a VERIFY GOOD, whose bin's load only such a Core sends, and refuses the others. A recall is one press for
+many bins, each its own order: the part's row on the Containment page has a line for each that waits or was refused,
+and the rest go (`shingo-edge/engine/order_buttons.go`).
 
 ### Sourcing
 

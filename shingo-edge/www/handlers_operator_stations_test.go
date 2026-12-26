@@ -352,6 +352,43 @@ func TestOperatorStations_GetOperatorStationView_Success(t *testing.T) {
 	}
 }
 
+// TestOperatorStations_TheViewSaysTheLastPressAtEachTile: each tile carries
+// what the station says of the last press at its node, and beside it of the last
+// request made there; a tile with neither out nor refused carries nothing.
+func TestOperatorStations_TheViewSaysTheLastPressAtEachTile(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	pid := seedProcess(t, db, "PressLine")
+	sid := seedOperatorStation(t, db, pid, "OS-PRESS-1", "PressStation")
+	for i, n := range []string{"PRESS-W1", "PRESS-W2", "PRESS-W3"} {
+		_, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, OperatorStationID: &sid, CoreNodeName: n,
+			Code: n, Name: n, Sequence: i + 1, Enabled: true})
+		testutil.MustNoErr(t, err, "seed the window")
+	}
+	waits := &domain.TilePress{Text: "LOAD sent, waiting for Core since 10:42"}
+	refused := &domain.TilePress{Text: "CLEAR refused: the bin changed", Refused: true}
+	h.engine.(*stubEngine).nodeBins.Presses = map[string]*domain.TilePress{"PRESS-W1": waits, "PRESS-W2": refused, "requests at PRESS-W2": waits}
+
+	resp := doRequest(t, router, "GET", "/api/operator-stations/"+itoa(sid)+"/view", nil, nil)
+	assertStatus(t, resp, http.StatusOK)
+	var view store.OperatorStationView
+	decodeJSON(t, resp, &view)
+
+	want := map[string]*domain.TilePress{"PRESS-W1": waits, "PRESS-W2": refused, "PRESS-W3": nil}
+	if len(view.Nodes) != len(want) {
+		t.Fatalf("the view has %d tiles, want %d", len(view.Nodes), len(want))
+	}
+	for _, n := range view.Nodes {
+		if got := n.Press; !reflect.DeepEqual(got, want[n.Node.CoreNodeName]) {
+			t.Errorf("%s says %+v, want %+v", n.Node.CoreNodeName, got, want[n.Node.CoreNodeName])
+		}
+		if got := n.RequestPress; (n.Node.CoreNodeName == "PRESS-W2") != reflect.DeepEqual(got, waits) {
+			t.Errorf("%s says of a request %+v, want it at PRESS-W2 alone", n.Node.CoreNodeName, got)
+		}
+	}
+}
+
 func TestOperatorStations_GetOperatorStationView_InvalidID(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
@@ -1716,20 +1753,23 @@ func TestOperatorStations_PreviewChangeover_ActionsCarryCoreNodeName(t *testing.
 }
 
 // TestClearBin_PassesTheDeclaredLayers: the clear-bin door hands the engine
-// the height the panel's button posted, and none when the body carries none.
+// the height the panel's button posted, and none when the body carries none, and
+// whether it is a held partial's UNLOAD.
 func TestClearBin_PassesTheDeclaredLayers(t *testing.T) {
 	t.Parallel()
 	h, router := newTestHandlers(t)
 	router.Post("/api/process-nodes/{id}/clear-bin", h.apiClearBin)
 	stub := h.orchestration.(*stubEngine)
 	for _, tc := range []struct {
-		body any
-		want string
+		body   any
+		want   string
+		unload bool
 	}{
-		{map[string]any{"bin_type_code": "TOTE-1", "layers": 3}, "3"},
-		{map[string]any{"bin_type_code": "TOTE-1", "layers": 0}, "0"},
-		{map[string]any{"bin_type_code": "TOTE-1"}, "none"},
-		{nil, "none"},
+		{map[string]any{"bin_type_code": "TOTE-1", "layers": 3}, "3", false},
+		{map[string]any{"bin_type_code": "TOTE-1", "layers": 0}, "0", false},
+		{map[string]any{"bin_type_code": "TOTE-1"}, "none", false},
+		{map[string]any{"unload": true}, "none", true},
+		{nil, "none", false},
 	} {
 		stub.lastClearBinLayers = nil
 		resp := doRequest(t, router, "POST", "/api/process-nodes/1/clear-bin", tc.body, nil)
@@ -1740,6 +1780,9 @@ func TestClearBin_PassesTheDeclaredLayers(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("body %v: the engine got layers %s, want %s", tc.body, got, tc.want)
+		}
+		if stub.lastClearBinUnload != tc.unload {
+			t.Errorf("body %v: the engine got unload %t, want %t", tc.body, stub.lastClearBinUnload, tc.unload)
 		}
 	}
 }
@@ -1760,6 +1803,7 @@ func TestOperatorStations_AlreadySentIsANoticeFromEveryButton(t *testing.T) {
 		"/api/process-nodes/1/request":        func(s *stubEngine) { s.requestNodeMaterialErr = sent },
 		"/api/process-nodes/1/finalize":       func(s *stubEngine) { s.requestProduceSwapErr = sent },
 		"/api/process-nodes/1/request-empty":  func(s *stubEngine) { s.requestEmptyBinErr = sent },
+		"/api/process-nodes/1/request-full":   func(s *stubEngine) { s.requestFullBinErr = sent },
 		"/api/process-nodes/1/request/cancel": func(s *stubEngine) { s.cancelRequestErr = sent },
 	} {
 		h, router := newOperatorStationsRouter(t)
@@ -1795,6 +1839,13 @@ func TestWriteTap(t *testing.T) {
 		{"done, and a person must move it", fmt.Errorf("clear bin: %w", &engine.TripError{Done: "bin cleared", Why: "Core is older", Warn: true}),
 			http.StatusOK, map[string]any{"status": "ok", "message": "bin cleared, but Core is older", "warn": true}},
 		{"refused", errors.New("a robot is coming for it"), http.StatusBadRequest, map[string]any{"error": "a robot is coming for it"}},
+		{"sent, and Core has not answered an ask", fmt.Errorf("push bin: %w", engine.ErrAskPending), http.StatusAccepted,
+			map[string]any{"status": "pending", "pending": true, "notice": askPendingNotice}},
+		{"sent, and kept until Core answers", &engine.PressOut{Says: "PUSH sent, waiting for Core since 10:42", Sent: true},
+			http.StatusAccepted, map[string]any{"status": "pending", "pending": true, "kept": true,
+				"notice": "PUSH sent, waiting for Core since 10:42"}},
+		{"not sent: the one before it is with Core", &engine.PressOut{Says: "LOAD sent, waiting for Core since 10:42"},
+			http.StatusBadRequest, map[string]any{"error": "LOAD sent, waiting for Core since 10:42", "notice": true, "kept": true}},
 	} {
 		h, router := newOperatorStationsRouter(t)
 		h.orchestration.(*stubEngine).pushBinErr = tc.err

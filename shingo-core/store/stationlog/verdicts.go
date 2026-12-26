@@ -63,10 +63,11 @@ type drawBody struct {
 }
 
 // changeBody is the part of a seat row's body (a capture, a hold carried) the
-// judging reads.
+// judging reads. Cart is the bin a capture names (decodeCartRow).
 type changeBody struct {
 	Seat  int64      `json:"seat"`
 	Node  string     `json:"node"`
+	Cart  int64      `json:"cart"`
 	Part  string     `json:"part"`
 	Parts int64      `json:"parts"`
 	Count *int       `json:"count"`
@@ -106,6 +107,7 @@ type rowVerdict struct {
 //   - per cart re-placed (recountCarts: once for the page's rows, once for the
 //     waits settled flagged): 1, and 3 more where the cart is still at its
 //     node (its fold, its count correction);
+//   - a capture naming a bin its seat did not hold: 1 (placedAt);
 //   - a page that keeps a correction: 1 for its nodes' hold-or-list states
 //     (pageStates), and 1 more where a waiting draw's node is outside them.
 //
@@ -167,7 +169,11 @@ func (s *pageStates) of(node string) (string, error) {
 
 // decodeCartRow is a row the judging stores a verdict for: a draw, a hold
 // carried onto a cart (judged as a draw that charged it), or a capture (the
-// parts it takes off its cart, unjudged).
+// parts it takes off its cart, unjudged: the bin the row names, as the RELEASE
+// worked it out, else the seat's after it, for a RELEASE that knew no bin and
+// for a station that writes none). unheard is a capture whose named bin that
+// seat did not hold, so the row's told stamp is not of that bin's stay.
+// PIN: TestCountFromLog_ACaptureTakesItsPartsOffTheBinItNames
 func decodeCartRow(era int64, r Row) (pendingDraw, bool) {
 	switch r.Kind {
 	case KindDraw:
@@ -189,11 +195,18 @@ func decodeCartRow(era int64, r Row) (pendingDraw, bool) {
 			role: protocol.ClaimRoleProduce, charge: *b.Count}, true
 	case KindCapture:
 		var b changeBody
-		if json.Unmarshal(r.Body, &b) != nil || b.After == nil || b.After.Cart == 0 || b.Parts == 0 {
+		if json.Unmarshal(r.Body, &b) != nil || b.Parts == 0 {
 			return pendingDraw{}, false
 		}
-		return pendingDraw{id: r.ID, kind: r.Kind, seat: b.Seat, node: b.Node, capture: -b.Parts,
-			facts: DrawFacts{Era: era, ID: r.ID, Told: b.After.Told, Cart: b.After.Cart}}, true
+		f := DrawFacts{Era: era, ID: r.ID, Cart: b.Cart}
+		if b.After != nil {
+			f.Told = b.After.Told
+			if f.Cart == 0 {
+				f.Cart = b.After.Cart
+			}
+		}
+		return pendingDraw{id: r.ID, kind: r.Kind, seat: b.Seat, node: b.Node, capture: -b.Parts, facts: f,
+			unheard: b.Cart != 0 && (b.After == nil || b.After.Cart != b.Cart)}, f.Cart != 0
 	}
 	return pendingDraw{}, false
 }
@@ -210,6 +223,7 @@ type pendingDraw struct {
 	out         protocol.StrokeOutcome
 	charge      int
 	capture     int64
+	unheard     bool
 	cartBefore  int64
 	countBefore *int
 }
@@ -234,7 +248,9 @@ func drawFacts(era, id int64, b drawBody) DrawFacts {
 // an arriving cart (rows 2 and 5) is charged what the count rule charges with
 // that cart on the seat at its folded count (arrivalCharge), so a strict pack
 // caps it, its lump split first (judgeOne). A draw in marked is flagged at
-// RowFirstSinceClose, unjudged by the table.
+// RowFirstSinceClose, unjudged by the table. A capture is not judged; one
+// naming a bin its seat did not hold keeps that bin's stay (placedAt), which
+// the fold places it by.
 // PIN: TestCatchUp_AStretchWithOneArrivalChargesItAndAnyOtherIsFlagged (two swaps)
 // PIN: TestCatchUp_TheNewBinIsChargedTheLumpLessWhatTheOldBinLost
 func judgeDraws(tx *sql.Tx, station string, era, last int64, draws []pendingDraw, marked map[int64]bool,
@@ -275,6 +291,10 @@ func judgeDraws(tx *sql.Tx, station string, era, last int64, draws []pendingDraw
 		switch {
 		case d.kind == KindDraw && marked[d.id]:
 			j = place(d, Verdict{Row: RowFirstSinceClose, Flagged: true, CatchUp: true})
+		case d.unheard:
+			if j.v.StaySeq, err = placedAt(tx, d.node, d.facts.Cart); err != nil {
+				return err
+			}
 		case d.kind != KindCapture:
 			var err error
 			if j, err = judgeOne(tx, station, era, d, floor, at[d.node], recount, record); err != nil {
@@ -288,7 +308,7 @@ func judgeDraws(tx *sql.Tx, station string, era, last int64, draws []pendingDraw
 			return err
 		}
 	}
-	return recountCarts(tx, station, era, last, recount, states)
+	return recountCarts(tx, station, era, last, recount, states, causeReplaced)
 }
 
 // judgeOne is the verdict on draw or hold d against its node's placements ps
@@ -388,15 +408,20 @@ func seatCorrection(tx *sql.Tx, station string, era int64, d pendingDraw, j rowV
 	return nil
 }
 
-// recountCarts keeps a count correction, as of the page's last row, for each
-// cart in recount still at its node (Core's latest placement there is its):
-// its folded count. A cart gone from the node is told nothing, and so is one
+// causeReplaced is the cause recountCarts writes for a row the judging placed
+// on another cart than the Edge's.
+const causeReplaced = "a row re-placed from the Edge's cart"
+
+// recountCarts keeps a count correction, as of the page's last row and for
+// cause, for each cart in recount still at its node (Core's latest placement
+// there is its): its folded count. A cart gone from the node is told nothing, and so is one
 // with no count declared, logged: its fold starts from no count Core knows,
 // so the seat keeps its own count until a person counts the cart. Every bin
 // should be declared from its creation (store.DB.CreateBinsAt), or by v213.
 // PIN: TestCorrection_ACountIsAddressedOnlyToTheCartAtTheSeat
 // PIN: TestCorrection_ACartWithNoDeclarationGetsNoCount
-func recountCarts(tx *sql.Tx, station string, era, last int64, recount map[int64]string, states *pageStates) error {
+func recountCarts(tx *sql.Tx, station string, era, last int64, recount map[int64]string, states *pageStates,
+	cause string) error {
 	for cart, node := range recount {
 		var at int64
 		err := tx.QueryRow(`SELECT CASE WHEN p.to_node_id = n.id THEN p.bin_id ELSE 0 END
@@ -424,7 +449,7 @@ func recountCarts(tx *sql.Tx, station string, era, last int64, recount map[int64
 		n := f.Count
 		if err := helpers.WriteCorrectionTx(tx, helpers.Correction{Station: station, Node: node,
 			Kind: helpers.CorrectionCount, Cart: cart, Count: &n, AsOfEra: era, AsOf: last,
-			Cause: "a row re-placed from the Edge's cart", State: state}); err != nil {
+			Cause: cause, State: state}); err != nil {
 			return err
 		}
 	}
@@ -568,6 +593,18 @@ func placementsAt(tx *sql.Tx, station, node string, t int64) ([]NodePlacement, e
 	return out, rows.Err()
 }
 
+// placedAt is the stamp of cart's latest placement onto node, 0 for none. One
+// statement.
+// PIN: TestCountFromLog_ACaptureTakesItsPartsOffTheBinItNames
+func placedAt(tx *sql.Tx, node string, cart int64) (int64, error) {
+	var seq int64
+	if err := tx.QueryRow(`SELECT COALESCE(max(p.seq), 0) FROM bin_placements p JOIN nodes n ON n.id = p.to_node_id
+		WHERE p.bin_id = $1 AND n.name = $2`, cart, node).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("read cart %d's placement at %s: %w", cart, node, err)
+	}
+	return seq, nil
+}
+
 // stationAcks is the heartbeat acks Core has answered the station (its
 // applied row, locked by the apply).
 func stationAcks(tx *sql.Tx, station string) (int64, error) {
@@ -657,7 +694,7 @@ func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates
 			recount[w.cart] = w.node
 		}
 	}
-	if err := recountCarts(tx, station, era, last, recount, states); err != nil {
+	if err := recountCarts(tx, station, era, last, recount, states, causeReplaced); err != nil {
 		return nil, err
 	}
 	return stood, nil

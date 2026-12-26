@@ -593,6 +593,31 @@ func TestClearHome_SecondTapRefused(t *testing.T) {
 	}
 }
 
+// TestClearHome_StandsAtTheRowItWasPressedAt: the station pressed the clear at row
+// 7 of its log and Core has none of its rows yet: the home's zero stands at row 7,
+// a count made at Core, so the strokes up to there move nothing when they come.
+func TestClearHome_StandsAtTheRowItWasPressedAt(t *testing.T) {
+	t.Parallel()
+	r := newClearRig(t, "CHR", true)
+	_, err := r.db.ReplacePlantClaimsFromStation("CHR-PROC", clearStation,
+		[]plantclaims.StyleRow{{ProcessID: "CHR-PROC", StyleID: "STY", ConfigGen: 1, IsActive: true}},
+		[]plantclaims.ClaimRow{{ProcessID: "CHR-PROC", StyleID: "STY", CoreNodeName: r.home.Name, Role: protocol.ClaimRoleConsume,
+			SwapMode: protocol.SwapModeSimple, PayloadCode: r.part}}, nil, 0)
+	testutil.MustNoErr(t, err, "a line of the station's at the home")
+
+	ans := r.eng.ClearLoaderHome(clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name,
+		PressRow: protocol.PressRow{LogEra: 1, LogID: 7}})
+	if ans.Status != http.StatusOK {
+		t.Fatalf("the clear: %d %+v", ans.Status, ans.Body)
+	}
+	var stands string
+	testutil.MustNoErr(t, r.db.DB.QueryRow(`SELECT format('%s %s at %s %s/%s, edge %s', op, count, station_uid, era, anchor, edge)
+		FROM bin_declarations WHERE bin_id = $1 ORDER BY id DESC LIMIT 1`, r.e.ID).Scan(&stands), "the zero's row")
+	if want := "clear_for_reuse 0 at " + clearStation + " 1/7, edge f"; stands != want {
+		t.Errorf("the home's zero is %q, want %q", stands, want)
+	}
+}
+
 // TestClearHome_PullCancelledBeforeLift_RerunsToSpot: the pull that took the
 // carrier is cancelled before it lifts; the clear's re-run (on the order's
 // end) finds the carrier on the home held by nobody and the partial's move

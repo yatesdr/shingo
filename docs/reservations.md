@@ -141,9 +141,15 @@ order, occupancy as the corridor mutex — is [lanes.md](lanes.md).
    order holds from its issue (`Need.Window`) passes straight through.
 3. It soft-acquires the bin (`ReserveForDispatchAndPoint`: the pending
    reservation and the order's cart row in `order_bins`, in one statement).
+   The order's row keeps the source it asked for. Until a robot is sent, where
+   it lifts from is where its bin stands (`SourceNodeSQL`, which every order
+   read goes through), so a waiting refill follows its bin; if it loses the bin
+   it picks again from the source it asked for. A move of what stands on one
+   node does not follow: once its bin has left that node, it picks again there.
 4. At dispatch, the hand (`DispatchHand`) hard-claims the slot (a storage
    dropoff only: a window's row stays pending to the order's end) and the
-   bin, in one transaction, then the fleet order is created.
+   bin, in one transaction, then the fleet order is created. The fleet's yes
+   writes the spot the robot was sent to on the order's row, with `dispatched`.
 
 If any step before confirm fails — the slot is contended, the bin loses a race,
 the destination can't be resolved — the order parks `pending → queued` under
@@ -396,8 +402,11 @@ One exception: if the soft hold was reaped while the cart row survived, the
 confirm seatbelt can never open and the retry has no releaser — so the held-bin
 arm asks whether the order still holds the bin (`stillHoldsBin`) and, if not,
 forgets the cart (`ForgetHeldCart` deletes its row) and lets the next tick
-re-find. Safe precisely because with no hold there is nothing to double-source
-over. A named order keeps the row for the cart it names — re-finding could only
+re-find. It does the same, letting the hold go first, for a held bin that
+stands on no spot a robot can lift it from (another bin landed on its spot, or a
+person set it down where Core cannot book it), and for a move's bin that has left
+the node the move was asked of. Safe precisely because with no
+hold there is nothing to double-source over. A named order keeps the row for the cart it names — re-finding could only
 fetch that cart — and takes its hold again instead (`reholdNamedCart`).
 
 ## Reaping — owner-liveness, not age

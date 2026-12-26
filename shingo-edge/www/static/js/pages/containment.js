@@ -1,4 +1,3 @@
-import { api } from '/static/js/shingoedge.js';
 import { onSSE } from '/static/shared/bus.js';
 import { delegateActions } from '/static/shared/dom.js';
 import { confirm, layerDepth } from '/static/shared/layer.js';
@@ -8,7 +7,9 @@ import { postAct } from '/static/js/ask-act.js';
 // Quality Containment page: Verify Good releases one verified bin from its
 // containment node to the claim's outbound; Recall walks a contained
 // payload's landed bins into containment. Both are confirm-gated because
-// they create robot work.
+// they create robot work. Core decides on each move: until it has, and when it
+// refuses one, the row the button stands on says so (the server's words), so a
+// toast says sent and never done.
 
 async function verifyContainmentBin(el) {
     var node = el.dataset.node;
@@ -16,11 +17,17 @@ async function verifyContainmentBin(el) {
     if (!node || !binID) return;
     if (!await confirmHolding('Release bin #' + binID + ' from ' + node + ' to the FG drop zone? Only confirm a bin you have verified good.')) return;
     try {
-        await api.post('/api/containment/release', { node_name: node, bin_id: binID, actor: 'containment-screen' });
-        toast('Bin #' + binID + ' released — robot dispatched', 'success');
+        var answer = await postAct('/api/containment/release', { node_name: node, bin_id: binID, actor: 'containment-screen' });
+        // One is out for the bin already: the answer says what it waits on.
+        if (answer && answer.pending) {
+            toast(answer.notice, 'info');
+            applyHeldReload();
+            return;
+        }
+        toast('VERIFY GOOD sent for bin #' + binID, 'success');
         window.location.reload();
     } catch (e) {
-        toast('Error: ' + e.message, 'error');
+        toast('Error: ' + (e.message || e), 'error');
         applyHeldReload();
     }
 }
@@ -30,17 +37,25 @@ async function recallContained(el) {
     if (!payload) return;
     if (!await confirmHolding('Walk every bin of ' + payload + ' still sitting at its FG drop nodes into containment?')) return;
     try {
-        var resp = await api.post('/api/containment/recall', { payload_code: payload, actor: 'containment-screen' });
+        var resp = await postAct('/api/containment/recall', { payload_code: payload, actor: 'containment-screen' });
         var created = (resp && resp.created) || 0;
         var refusals = (resp && resp.refusals) || [];
+        // What was not sent stands nowhere on the page, so it stays up, with the
+        // reload that shows what was.
         if (refusals.length > 0) {
-            toast('Recalled ' + created + ' bin(s); refused: ' + refusals[0], 'warning');
-        } else {
-            toast('Recalled ' + created + ' bin(s)', created > 0 ? 'success' : 'warning');
+            toast('Recall sent for ' + created + ' bin(s). Not sent: ' + refusals.join('; '), 'warning',
+                { sticky: true, action: { label: 'Refresh', onClick: function () { window.location.reload(); } } });
+            return;
         }
+        if (created === 0) {
+            toast('No bin of ' + payload + ' stands at its FG drop nodes', 'info');
+            applyHeldReload();
+            return;
+        }
+        toast('Recall sent for ' + created + ' bin(s)', 'success');
         window.location.reload();
     } catch (e) {
-        toast('Error: ' + e.message, 'error');
+        toast('Error: ' + (e.message || e), 'error');
         applyHeldReload();
     }
 }
@@ -51,9 +66,9 @@ async function unholdHeldBin(el) {
     if (!await confirmHolding('Clear the hold on bin #' + binID + '? It returns to the ordinary flow — use only when the hold is stale or was a mistake.')) return;
     try {
         var answer = await postAct('/api/containment/unhold', { bin_id: binID });
-        // A 202 pending answer: sent to Core, not known to be done (ask-act.js).
-        // No reload over the notice: the containment feed's push reloads the
-        // page when Core's answer lands.
+        // A pending answer: sent to Core, not known to be done (ask-act.js). The
+        // containment event reloads the page, whose row says so until Core
+        // answers.
         if (answer && answer.pending) {
             toast(answer.notice, 'info');
             applyHeldReload();
@@ -114,3 +129,6 @@ async function confirmHolding(message) {
 }
 
 onSSE('containment', reloadOnContainment);
+// While a line says it waits for Core (data-waits), the order's own change is what
+// ends the wait, and that is no containment event.
+if (document.querySelector('[data-waits]')) onSSE('order-update', reloadOnContainment);

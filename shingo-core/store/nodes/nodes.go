@@ -513,11 +513,10 @@ func (a askedThenNode) Scan(dest ...any) error {
 // up (engine's carrierNode), so without this they would accumulate, one per
 // vehicle that ever carried a stranded bin, on a table operators read.
 //
-// One statement, and its NOT EXISTS is the interlock: a park that has created
-// the node but not yet moved its bin onto it either lands first, and the delete
-// declines, or finds the node gone and its move fails. A node with a bin on it
-// is not deleted. The is_synthetic guard spares a hand-made physical node that
-// happens to be named `_ROBOT:something`.
+// A node with a bin on it is not deleted. One whose bin is still on its way is
+// empty too, and this statement cannot tell: its caller keeps it off while a bin
+// is being parked (engine's rideCarrier). The is_synthetic guard spares a
+// hand-made physical node that happens to be named `_ROBOT:something`.
 func DeleteCarrierNodeIfEmpty(db *sql.DB, name string) error {
 	_, err := db.Exec(`DELETE FROM nodes n WHERE n.name=$1 AND n.is_synthetic
 		AND NOT EXISTS (SELECT 1 FROM bins b WHERE b.node_id = n.id)`, name)

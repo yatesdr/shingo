@@ -43,6 +43,7 @@ func TestCensus_RepointIsTheOneStepNodeWriter(t *testing.T) {
 		"dispatch/allocator.go:reserveComplexSlots":          "before the splice: a group drop put back to its group (a fungible revert)",
 		"dispatch/lane_gate_dispatch.go:buildUnsealedCreate": "the splice itself: the spliced plan, persisted before the create",
 		"dispatch/lane_gate_release.go:rebindWaitLane":       "the lane the wait the robot stands at names, never a step's node",
+		"dispatch/order_carts.go:DropStoredPlan":             "a plain order's spliced plan, off its row: its robot was not sent and its bin has left the spot the plan lifts at",
 		"dispatch/vacate_hold.go:storeHeldSteps":             "a held release's stamps, the turn's mark and the settle mark, never a node",
 		"dispatch/vacated_slot.go:persistStepStamp":          "a vacated-slot stamp and its anchor, on a step repoint already moved",
 		"dispatch/dig_dwell.go:bindDwellTail":                "a dwelling dig leg's tail, appended after its last wait, with its delivery node and open lift's drop: no step moves",

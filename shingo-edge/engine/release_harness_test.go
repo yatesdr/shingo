@@ -429,7 +429,7 @@ func (h *relHarness) paperworkSinceMark() (ingest int, capRed int) {
 	}
 	testutil.MustNoErr(h.t, h.db.QueryRow(`SELECT COALESCE(-SUM(json_extract(body, '$.parts')), 0) FROM station_log
 		WHERE kind = ? AND era > 0 AND (era > ? OR (era = ? AND id > ?))
-		  AND COALESCE(json_extract(body, '$.after.cart'), 0) <> 0`,
+		  AND COALESCE(json_extract(body, '$.cart'), json_extract(body, '$.after.cart'), 0) <> 0`,
 		string(stationlog.KindCapture), h.logMark.Era, h.logMark.Era, h.logMark.ID).Scan(&capRed), "the act's capture rows")
 	return ingest, capRed
 }

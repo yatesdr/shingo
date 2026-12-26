@@ -75,7 +75,7 @@ type ReleaseOfferRows struct {
 	NodeID   int64
 	CoreNode string
 	// Seat is what the node's seat says of every release at it
-	// (StationService.SeatOfferFacts), against OfferClaim's claim.
+	// (StationService.SeatOfferFacts).
 	Seat release.OfferFacts
 	Legs []orders.Order // the node's live orders; another node's are skipped
 	// Changeover holds the orders an active changeover's task names, under
@@ -137,7 +137,7 @@ func storedBeforeSteps(db *sql.DB, legs []orders.Order) map[int64]string {
 }
 
 // OfferClaimFacts are the claims a node's release offer can be decided
-// against (OfferClaim), each nil where the node has none.
+// against (OfferClaim, CountClaim), each nil where the node has none.
 type OfferClaimFacts struct {
 	// To is the to-style's claim on the node while its process changes over.
 	To *processes.NodeClaim
@@ -160,11 +160,22 @@ type OfferClaimFacts struct {
 // what it resets: the to-style's during a changeover, else a Core loader's,
 // else the active style's, else a fanned-out press position's, else the one
 // the runtime points at. The door (Engine.loadLeg) and NodeReleaseOffers
-// decide through it from OfferClaimAt's reads, the board's tile from its
+// decide through it from OfferClaimsAt's reads, the board's tile from its
 // prefetch (buildNodeTile).
 // PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
 func OfferClaim(f OfferClaimFacts) *processes.NodeClaim {
 	return cmp.Or(f.To, f.Loader, f.Active, f.Position, f.Pointer)
+}
+
+// CountClaim is the claim the bin at a node is counted under: the active
+// style's, else the to-style's at a node only the new style claims. A tick caps
+// the bin by it and a RELEASE declares by it (store.ActiveStyleFirst), so
+// RELEASE SHORT and RELEASE FULL are its pack rule's, not OfferClaim's: a
+// changeover's two styles may pack a position it leaves alone by different
+// rules.
+// PIN: TestReleaseFull_TheButtonAndTheCountReadOneClaim
+func CountClaim(f OfferClaimFacts) *processes.NodeClaim {
+	return cmp.Or(f.Active, f.To)
 }
 
 // pointerClaim reads OfferClaim's last fallback into f when nothing before
@@ -175,18 +186,18 @@ func (s *StationService) pointerClaim(f *OfferClaimFacts, runtime *processes.Run
 	}
 }
 
-// OfferClaimAt reads OfferClaim's facts for one node and its runtime, for a
-// reader with no board, and decides. A changeover, task or process row it cannot read is an
-// error; a claim it cannot read is none, as on the board. A row that is not
+// OfferClaimsAt reads the claims a release at one node is decided against, for
+// a reader with no board. A changeover, task or process row it cannot read is
+// an error; a claim it cannot read is none, as on the board. A row that is not
 // there is none: no changeover, no task, and a node whose process row is gone
 // (the Edge does not enforce foreign keys) has no active style, as the door's
 // own load reads it (requestedClaimAtNode), so its release still decides.
 // PIN: TestPinSimOperator_CoreHeldWaitIsNotReleased (its node has no process row)
-func (s *StationService) OfferClaimAt(node *processes.Node, runtime *processes.RuntimeState) (*processes.NodeClaim, error) {
+func (s *StationService) OfferClaimsAt(node *processes.Node, runtime *processes.RuntimeState) (OfferClaimFacts, error) {
 	var f OfferClaimFacts
 	co, err := s.db.GetActiveProcessChangeover(node.ProcessID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("node %d: read its process's changeover: %w", node.ID, err)
+		return f, fmt.Errorf("node %d: read its process's changeover: %w", node.ID, err)
 	}
 	if co != nil {
 		f.To, _ = s.db.GetStyleNodeClaimByNode(co.ToStyleID, node.CoreNodeName)
@@ -196,19 +207,19 @@ func (s *StationService) OfferClaimAt(node *processes.Node, runtime *processes.R
 				return parent
 			})
 		} else if !errors.Is(terr, sql.ErrNoRows) {
-			return nil, fmt.Errorf("node %d: read its changeover task: %w", node.ID, terr)
+			return f, fmt.Errorf("node %d: read its changeover task: %w", node.ID, terr)
 		}
 	}
 	f.Loader = s.loaderClaim(node.CoreNodeName)
 	process, err := s.db.GetProcess(node.ProcessID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("node %d: read its process: %w", node.ID, err)
+		return f, fmt.Errorf("node %d: read its process: %w", node.ID, err)
 	}
 	if process != nil && process.ActiveStyleID != nil {
 		f.Active, _ = s.db.GetStyleNodeClaimByNode(*process.ActiveStyleID, node.CoreNodeName)
 	}
 	s.pointerClaim(&f, runtime)
-	return OfferClaim(f), nil
+	return f, nil
 }
 
 // loaderClaim is the claim synthesized from the Core loader that names the
@@ -225,17 +236,18 @@ func (s *StationService) loaderClaim(coreNode string) *processes.NodeClaim {
 }
 
 // SeatOfferFacts are the facts of a node's release that come from its seat:
-// the count, the parts PULL PARTS can name and a full cart's count, and the
-// claim's role and release_short. The parts are the part on the cart (cartPart)
+// the count, the parts PULL PARTS can name and a full cart's count, the role of
+// OfferClaim's claim, and whether the bin is short by CountClaim's. The parts
+// are the part on the cart (cartPart)
 // or, not known, what the claim allows. The capacity is this Edge's catalog's
 // for that one part; a cart that may hold one of several has none, and a seat
 // with no cart bound counts no cart. The door's offerFacts reads them through
 // this too. No statement but the catalog's, on the first call after it is
 // written (heldLoadTemplates).
 // PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
-func (s *StationService) SeatOfferFacts(coreNode string, claim *processes.NodeClaim, runtime *processes.RuntimeState) release.OfferFacts {
+func (s *StationService) SeatOfferFacts(coreNode string, claims OfferClaimFacts, runtime *processes.RuntimeState) release.OfferFacts {
 	var f release.OfferFacts
-	if claim != nil {
+	if claim := OfferClaim(claims); claim != nil {
 		f.Role, f.Parts = claim.Role, claim.AllowedPayloads()
 	}
 	if part := s.cartPart(coreNode, runtime); part != "" {
@@ -246,7 +258,7 @@ func (s *StationService) SeatOfferFacts(coreNode string, claim *processes.NodeCl
 	}
 	n := runtime.RemainingUOPCached
 	f.Count = &n
-	f.Short = claim != nil && claim.ReleaseShort(n)
+	f.Short = CountClaim(claims).ReleaseShort(n)
 	if runtime.ActiveBinID != nil && len(f.Parts) == 1 {
 		f.Capacity = s.heldLoadTemplates()[f.Parts[0]].UOPCapacity
 	}
@@ -373,7 +385,7 @@ func changeoverLegs(tasks map[int64]processes.NodeTask) map[int64]bool {
 
 // NodeReleaseOffers is ReleaseOffers for one node, for a reader that has no
 // board (the sim operator, the Orders page). It reads the rows the view build
-// holds for a tile, and the claim through OfferClaimAt, as the door does. A
+// holds for a tile, and the claims through OfferClaimsAt, as the door does. A
 // row it cannot read is an error.
 func (s *StationService) NodeReleaseOffers(nodeID int64) ([]domain.ReleasePurpose, map[string]release.Offer, error) {
 	rows, err := s.nodeOfferRows(nodeID)
@@ -421,11 +433,11 @@ func (s *StationService) nodeOfferRows(nodeID int64) (ReleaseOfferRows, error) {
 		rows.TaskChanges = ok && t.Situation != string(domain.SituationUnchanged)
 		rows.Cancelling = ok && co.CancellingAt(&t)
 	}
-	claim, err := s.OfferClaimAt(node, runtime)
+	claims, err := s.OfferClaimsAt(node, runtime)
 	if err != nil {
 		return ReleaseOfferRows{}, err
 	}
-	rows.Seat = s.SeatOfferFacts(node.CoreNodeName, claim, runtime)
+	rows.Seat = s.SeatOfferFacts(node.CoreNodeName, claims, runtime)
 	return rows, nil
 }
 

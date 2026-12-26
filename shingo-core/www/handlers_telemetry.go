@@ -1,6 +1,7 @@
 package www
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,7 +99,8 @@ func (d *Doors) binLoad(station string, req protocol.BinLoadRequest, again bool)
 	// A REPLACE is the same LOAD onto a carrier whose old tote left. What
 	// commits with either is engine.LoadAtWindow's.
 	newEpoch, written, trip, err := d.orchestration.LoadAtWindow(
-		engine.WindowTap{Station: station, NodeID: node.ID, Bin: bin, CoreSends: req.CoreSends},
+		engine.WindowTap{Station: station, NodeID: node.ID, Bin: bin, CoreSends: req.CoreSends,
+			Pressed: service.PressAnchor(station, req.PressRow)},
 		string(manifestJSON), req.PayloadCode, req.UOPCount, req.Expect == protocol.LoadExpectReplace)
 	if err != nil {
 		var carrier *service.CarrierRefusedError
@@ -167,7 +169,7 @@ func (d *Doors) refuseTap(node string, err error) asks.Result {
 // nothing asserted passes.
 // PIN: TestBinLoadDoor_Arms
 func loadAssertionRefusal(req protocol.BinLoadRequest, b *domain.Bin) (int, string) {
-	changed := req.Epoch != 0 && b.DeltaEpoch != req.Epoch
+	changed := b.LoadEnded(req.Epoch)
 	switch req.Expect {
 	case "":
 	case protocol.LoadExpectBare:
@@ -186,16 +188,7 @@ func loadAssertionRefusal(req protocol.BinLoadRequest, b *domain.Bin) (int, stri
 	if !changed {
 		return 0, ""
 	}
-	return http.StatusConflict, "the carrier changed since you looked — it now holds " + carrierSummary(b)
-}
-
-// carrierSummary is a carrier as its bins row shows it: the label, and the
-// part it carries or that it is bare. No count: the row carries none.
-func carrierSummary(b *domain.Bin) string {
-	if b.PayloadCode == "" {
-		return b.Label + " (bare)"
-	}
-	return b.Label + " (" + b.PayloadCode + ")"
+	return http.StatusConflict, b.ChangedSentence()
 }
 
 // loaderCarrierRefusal is the sentence an operator reads when the carrier rule
@@ -212,8 +205,9 @@ func loaderCarrierRefusal(r *service.CarrierRefusedError) string {
 
 // binCount is the count's body, for the asking station: a count that names a
 // row of the station's log stands at that row (BinService.RecordCountAtLogRow),
-// one that names none is made at Core. Its reply carries the fence of that
-// station's own stream (CountResult.FenceFor), the one the count's
+// one that names none is made at Core, and one pressed before a person counted
+// the bin at Core is refused with that count. Its reply carries the fence of
+// that station's own stream (CountResult.FenceFor), the one the count's
 // announcement to it carries: none for a count at its log row.
 func (d *Doors) binCount(station string, req protocol.BinCountRequest) asks.Result {
 	if req.NodeName == "" {
@@ -251,7 +245,7 @@ func (d *Doors) binCount(station string, req protocol.BinCountRequest) asks.Resu
 	// is the carrier's current stamp, the body a bin epoch refresh carries, for
 	// the sender to adopt and count again under. The whole refusal is the
 	// body, the refresh beside the sentence and the rows.
-	if req.Epoch != 0 && req.Epoch != bin.DeltaEpoch {
+	if bin.LoadEnded(req.Epoch) {
 		res := asks.Result{Status: http.StatusConflict,
 			Sentence: fmt.Sprintf("bin %s changed since that count was taken — nothing was recorded", bin.Label),
 			Rows:     d.engine.NodeService().BinsRows(req.NodeName)}
@@ -263,25 +257,18 @@ func (d *Doors) binCount(station string, req protocol.BinCountRequest) asks.Resu
 		return res
 	}
 
-	actor := req.Actor
-	if actor == "" {
-		actor = "edge-operator"
+	actor := cmp.Or(req.Actor, unnamedOperator)
+	res, err := d.engine.BinService().RecordCountAtLogRow(bin, req.ActualUOP, actor, service.CountAnchor(station, req))
+	var since *service.CountedSinceError
+	if errors.As(err, &since) {
+		return d.refuseAt(req.NodeName, http.StatusConflict, fmt.Sprintf(
+			"bin %s was counted at %d at Core at %s, after your %d — nothing was recorded", since.Label, since.Count,
+			since.At.In(plantLocation).Format("15:04"), req.ActualUOP))
 	}
-	var anchor *service.LogAnchor
-	if req.LogEra != 0 || req.LogID != 0 {
-		anchor = &service.LogAnchor{Station: station, Era: req.LogEra, ID: req.LogID}
-	}
-	res, err := d.engine.BinService().RecordCountAtLogRow(bin, req.ActualUOP, actor, anchor)
 	if err != nil {
 		return d.refuseAt(req.NodeName, http.StatusBadRequest, err.Error())
 	}
-	d.engine.AuditService().Append("bin", bin.ID, "counted",
-		strconv.Itoa(res.Expected), strconv.Itoa(res.Actual), actor)
-	log.Printf("telemetry: bin-count bin=%d at node=%s expected=%d actual=%d actor=%s",
-		bin.ID, req.NodeName, res.Expected, res.Actual, actor)
-	d.hub.Broadcast("bin-update", sseJSON(map[string]any{
-		"node_id": node.ID, "action": "counted", "bin_id": bin.ID,
-	}))
+	d.counted(node.ID, req.NodeName, bin.ID, res, actor)
 	asOfNet, asOfSeq, asOfStation := res.FenceFor(station)
 	return accepted(protocol.BinCountResponse{
 		Status:       "ok",
@@ -296,6 +283,51 @@ func (d *Doors) binCount(station string, req protocol.BinCountRequest) asks.Resu
 		AsOfSeq:      asOfSeq,
 		AsOfStation:  asOfStation,
 	})
+}
+
+// unnamedOperator is who a station's count is by where it does not say.
+const unnamedOperator = "edge-operator"
+
+// counted says a count was written: the bin's audit row, the log and Core's open
+// pages; nothing for a second copy.
+func (d *Doors) counted(nodeID int64, node string, binID int64, res *service.CountResult, actor string) {
+	if res == nil || res.Again {
+		return
+	}
+	d.engine.AuditService().Append("bin", binID, "counted",
+		strconv.Itoa(res.Expected), strconv.Itoa(res.Actual), actor)
+	log.Printf("telemetry: bin-count bin=%d at node=%s expected=%d actual=%d actor=%s",
+		binID, node, res.Expected, res.Actual, actor)
+	d.hub.Broadcast("bin-update", sseJSON(map[string]any{
+		"node_id": nodeID, "action": "counted", "bin_id": binID,
+	}))
+}
+
+// countBrought is the count station's CLEAR or PUSH of bin brings
+// (BinService.Carried), nil for none. One Core would refuse by itself is said in
+// the log, and the press goes on at Core's own number.
+func (d *Doors) countBrought(station string, bin *domain.Bin, c *protocol.CarriedCount) (*service.CarriedCount, error) {
+	if c == nil {
+		return nil, nil
+	}
+	c.Actor = cmp.Or(c.Actor, unnamedOperator)
+	count, why, err := d.engine.BinService().Carried(bin, station, c)
+	if why != "" {
+		log.Printf("telemetry: bin-count bin=%d at node=%s: the count of %d brought with the next press is not taken: %s",
+			bin.ID, c.NodeName, c.ActualUOP, why)
+	}
+	return count, err
+}
+
+// countStands is a CLEAR's or a PUSH's result; where Core refused the press, the
+// count it brought is taken by itself, and the refusal's rows are read after it.
+// PIN: TestWindowPressDoors_ARefusedPressLeavesItsCount
+func (d *Doors) countStands(station string, c *protocol.CarriedCount, res asks.Result) asks.Result {
+	if c == nil || res.Sentence == "" {
+		return res
+	}
+	d.binCount(station, c.BinCountRequest)
+	return d.refuseAt(c.NodeName, res.Status, res.Sentence)
 }
 
 // doorRefusal is a write door's refusal body: the sentence, Core's current
@@ -329,6 +361,9 @@ func (d *Doors) binClear(station string, req protocol.BinClearRequest, again boo
 	bin, refusal := d.binToClear(req, bins)
 	if refusal != nil {
 		return *refusal
+	}
+	if bin.LoadEnded(req.Epoch) {
+		return d.refuseAt(req.NodeName, http.StatusConflict, bin.ChangedSentence())
 	}
 
 	// A HELD PARTIAL IS NOT CLEARED ON ONE TAP. An unfinished carrier standing in
@@ -370,18 +405,29 @@ func (d *Doors) binClear(station string, req protocol.BinClearRequest, again boo
 		binTypeID = &id
 	}
 
+	count, err := d.countBrought(station, bin, req.Count)
+	if err != nil {
+		return d.refuseTap(req.NodeName, err)
+	}
+
 	// The engine's clear, not the service's, so CMS hears it: at a CMS
-	// boundary the bin's contents are booked as a departure in the clear's
-	// transaction, with the bin's trip out (engine.ClearAtWindow). If the
-	// departure rows cannot be written the clear is refused with them and the
-	// unloader presses again, rather than destroying an unrecorded count.
+	// boundary the bin's contents, at the count the CLEAR brings, are booked as
+	// a departure in the clear's transaction (engine.ClearAtWindow). If those
+	// rows cannot be written the clear is refused with them and the unloader
+	// presses again, rather than destroying an unrecorded count.
 	newEpoch, trip, err := d.orchestration.ClearAtWindow(
-		engine.WindowTap{Station: station, NodeID: node.ID, Bin: bin, CoreSends: req.CoreSends}, binTypeID, stamp, req.Layers)
+		engine.WindowTap{Station: station, NodeID: node.ID, Bin: bin, CoreSends: req.CoreSends, Count: count,
+			Pressed: service.PressAnchor(station, req.PressRow)}, binTypeID, stamp, req.Layers)
 	if errors.Is(err, dispatch.ErrCartChanged) && !again {
 		return d.binClear(station, req, true)
 	}
 	if err != nil {
 		return d.refuseTap(req.NodeName, err)
+	}
+	discarded := bin.UOPRemaining
+	if count != nil {
+		discarded = count.Held
+		d.counted(node.ID, req.NodeName, bin.ID, count.Wrote, req.Count.Actor)
 	}
 	// Read after the commit: the stamp is decided inside the transaction. A
 	// failed read costs the board its line, never the clear.
@@ -402,7 +448,7 @@ func (d *Doors) binClear(station string, req protocol.BinClearRequest, again boo
 		BinLabel:           bin.Label,
 		DeltaEpoch:         newEpoch,
 		ClearedPayloadCode: bin.PayloadCode,
-		ClearedUOP:         bin.UOPRemaining,
+		ClearedUOP:         discarded,
 		// The cart's type as an operator knows it — the carrier, never a
 		// marker — for the board's CLEAR line.
 		ClearedBinTypeCode: clearedType,
@@ -440,12 +486,22 @@ func (d *Doors) binPush(station string, req protocol.BinPushRequest, again bool)
 	if bin.NodeID == nil || *bin.NodeID != node.ID {
 		return d.refuseTap(req.NodeName, &dispatch.NotAtSourceError{BinID: bin.ID, Label: bin.Label, Source: req.NodeName})
 	}
-	trip, err := d.orchestration.PushAtWindow(engine.WindowTap{Station: station, NodeID: node.ID, Bin: bin, CoreSends: true})
+	if bin.LoadEnded(req.Epoch) {
+		return d.refuseAt(req.NodeName, http.StatusConflict, bin.ChangedSentence())
+	}
+	count, err := d.countBrought(station, bin, req.Count)
+	if err != nil {
+		return d.refuseTap(req.NodeName, err)
+	}
+	trip, err := d.orchestration.PushAtWindow(engine.WindowTap{Station: station, NodeID: node.ID, Bin: bin, CoreSends: true, Count: count})
 	if errors.Is(err, dispatch.ErrCartChanged) && !again {
 		return d.binPush(station, req, true)
 	}
 	if err != nil {
 		return d.refuseTap(req.NodeName, err)
+	}
+	if count != nil {
+		d.counted(node.ID, req.NodeName, bin.ID, count.Wrote, req.Count.Actor)
 	}
 	log.Printf("telemetry: bin-push bin=%d at node=%s trip=%s%s", bin.ID, req.NodeName, trip.Order, trip.None)
 	return accepted(protocol.BinPushResponse{NoTrip: trip.None, SentOrder: trip.Order, Status: "ok"})

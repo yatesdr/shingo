@@ -10,7 +10,7 @@ import (
 // its soft hold on the bin are one transaction. CreateBinMove issues the move
 // for its bin (dispatch.Need.Cart), and dispatch's issue writes the row (whose
 // INSERT writes the creation history row), the take and the move's own
-// reservation, INSERT before hold, and commits them together, so a move that
+// reservation (holdCart), INSERT before hold, and commits them together, so a move that
 // loses the bin writes nothing. A source read, because the fact is structural.
 //
 // Scar: the two doors once stamped creation and reserved the bin at opposite
@@ -23,9 +23,12 @@ func TestBinMove_IssuesTheRowAndTheHoldTogether(t *testing.T) {
 		t.Fatal("CreateBinMove no longer issues the move for its bin: the row and the bin's hold are no longer one transaction")
 	}
 	issue := sourceFunc(t, "../dispatch/builder.go", "func issue(")
-	insert, hold := strings.Index(issue, "orders.Create("), strings.Index(issue, "reservations.Acquire(")
+	insert, hold := strings.Index(issue, "orders.Create(tx"), strings.Index(issue, "holdCart(tx")
 	if insert < 0 || hold < 0 {
-		t.Fatalf("the issue no longer calls orders.Create (%d) and reservations.Acquire (%d)", insert, hold)
+		t.Fatalf("the issue no longer calls orders.Create (%d) and holdCart (%d) on its transaction", insert, hold)
+	}
+	if !strings.Contains(sourceFunc(t, "../dispatch/builder.go", "func holdCart("), "reservations.Acquire(tx") {
+		t.Fatal("holdCart no longer takes the bin's reservation on the issue's transaction")
 	}
 	if insert > hold {
 		t.Error("the issue takes the bin before it writes the order: the reservation names an order id the INSERT has not made yet")

@@ -184,11 +184,12 @@ func listForNodes(db *sql.DB, nodeIDs []int64, state string) (map[int64][]Bucket
 // payload, creating it when there is none, and returns the pile's new qty. It
 // never reads or writes a stranded row: a part stranded at an earlier cutover
 // stays stranded, and this pull is a new active pile beside it. qty <= 0 is a
-// no-op returning 0. Its log row names the seat and the seat's Core node, read
-// in the same statement as the pile.
+// no-op returning 0. Its log row names the seat, the seat's Core node, read
+// in the same statement as the pile, and cart, the bin the parts came off (0
+// for the seat's), which Core takes them off.
 // PIN: TestCapture_NeverTouchesAStrandedPile
 // PIN: TestCapture_TheRowNamesTheSeatAndItsNode
-func Capture(db Execer, nodeID int64, payloadCode string, qty int) (int, error) {
+func Capture(db Execer, nodeID, cart int64, payloadCode string, qty int) (int, error) {
 	if qty <= 0 {
 		return 0, nil
 	}
@@ -205,7 +206,7 @@ func Capture(db Execer, nodeID int64, payloadCode string, qty int) (int, error) 
 			return fmt.Errorf("lineside: capture: %w", err)
 		}
 		_, err := stationlog.AppendSeat(ex, stationlog.KindCapture, nodeID,
-			stationlog.Change{Seat: nodeID, Node: node, Part: payloadCode, Parts: int64(qty)})
+			stationlog.Change{Seat: nodeID, Node: node, Cart: cart, Part: payloadCode, Parts: int64(qty)})
 		return err
 	})
 	if err != nil {

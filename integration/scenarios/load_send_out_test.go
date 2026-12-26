@@ -9,7 +9,9 @@ package scenarios
 // station hears Core's answer, which is the wire between them.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -44,6 +46,8 @@ type lsoDoor struct {
 	in   string // the loader's inbound source
 	out  string // its outbound
 	left int    // what the bin holds once the tap is applied
+	// counted has Core count the station from its log.
+	counted bool
 	// bring asks for the bin the tap is made on, as the operator does.
 	bring func(e *edgeengine.Engine, window int64) (*edgeorders.Order, error)
 	tap   func(e *edgeengine.Engine, window int64) error
@@ -70,7 +74,7 @@ var (
 		},
 		tap: func(e *edgeengine.Engine, window int64) error { return e.ClearBin(window, "", false, nil) },
 		older: func(r *lsoRig) error {
-			_, err := r.edge.Engine.OrderManager().CreateMoveOrderForBinServing("", &r.window, lsoWindow, ksrDest, "", r.bin.ID, edgeorder.NoDemand())
+			_, err := r.edge.Engine.OrderManager().CreateMoveOrderForBinServing("", &r.window, lsoWindow, ksrDest, "", edgeorder.SeenBin{ID: r.bin.ID}, edgeorder.NoDemand())
 			return err
 		}}
 )
@@ -92,7 +96,7 @@ type lsoRig struct {
 func newLsoRig(t *testing.T, door lsoDoor, edit func(*service.LoaderCreate)) *lsoRig {
 	t.Helper()
 	r := &lsoRig{door: door, ksrCell: newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume,
-		mode: protocol.SwapModeSequential, plain: true, bareSpot: true, nodeList: true, mirror: true})}
+		mode: protocol.SwapModeSequential, plain: true, bareSpot: true, nodeList: true, mirror: true, counted: door.counted})}
 	coreDB := r.core.eng.DB()
 
 	w := &corenodes.Node{Name: lsoWindow, Enabled: true}
@@ -179,27 +183,33 @@ func (r *lsoRig) tapUnanswered() {
 	r.applied()
 }
 
-// giveUpOnce taps, calls answered until it says Core has answered, and then
-// ends the station's wait, which must not have heard it.
+// giveUpOnce is the door's tap given up on (giveUp) once answered says Core has
+// answered it.
 func (r *lsoRig) giveUpOnce(how string, answered func() bool) {
 	r.t.Helper()
+	r.giveUp("the "+r.door.name+" with its answer "+how, func() error { return r.door.tap(r.edge.Engine, r.window) }, answered)
+}
+
+// giveUp presses, calls carried until it says the messages have gone as far as
+// the case has them go (nil: nowhere), and then ends the station's wait, which
+// must not have heard Core.
+func (c *ksrCell) giveUp(what string, press func() error, carried func() bool) {
+	c.t.Helper()
 	done := make(chan error, 1)
-	go func() {
-		done <- harness.Tap(func() error { return r.door.tap(r.edge.Engine, r.window) })
-	}()
-	for start := time.Now(); !answered(); time.Sleep(10 * time.Millisecond) {
+	go func() { done <- harness.Tap(press) }()
+	for start := time.Now(); carried != nil && !carried(); time.Sleep(10 * time.Millisecond) {
 		if time.Since(start) > 30*time.Second {
-			r.t.Fatalf("fixture: Core has not answered the %s", r.door.name)
+			c.t.Fatalf("fixture: %s: Core has not answered", what)
 		}
 	}
 	// Core may answer before the tap has begun to wait: end the wait until the
 	// tap returns.
 	for {
-		r.taps.runOut()
+		c.taps.runOut()
 		select {
 		case err := <-done:
 			if !errors.Is(err, edgeengine.ErrAskPending) {
-				r.t.Fatalf("fixture: the %s with its answer %s returned %v, want %v", r.door.name, how, err, edgeengine.ErrAskPending)
+				c.t.Fatalf("%s returned %v, want %v", what, err, edgeengine.ErrAskPending)
 			}
 			return
 		case <-time.After(10 * time.Millisecond):
@@ -801,6 +811,109 @@ func TestScenario_LoaderWindow_TheAnswerIsLost(t *testing.T) {
 				t.Errorf("Core answered %q, want one answer twice, with %s", answers, names)
 			}
 		})
+	}
+}
+
+// lsoSeen is what a request says its station saw.
+var lsoSeen = regexp.MustCompile(`,"seen":\{(?:"orders":\[[^\]]*\])?,?(?:"bins":\{[^}]*\})?,?(?:"ahead":\d+)?\}`)
+
+// secondWindow gives the loader another window and returns it on the station.
+func (r *lsoRig) secondWindow() int64 {
+	r.t.Helper()
+	w, loaders := &corenodes.Node{Name: lsoWindow + "B", Enabled: true}, r.core.eng.LoaderService()
+	mustNil(r.t, r.core.eng.DB().CreateNode(w), "the second window")
+	all, err := loaders.List()
+	mustNil(r.t, err, "the loader")
+	mustNil(r.t, loaders.SetHome(all[0].ID, w.ID, "", "home", 0), "its second window")
+	r.askNodeList()
+	r.settle()
+	node, err := r.edge.DB.GetProcessNodeByCoreNodeName(w.Name)
+	mustNil(r.t, err, "the second window on the station")
+	r.bus.PushBins()
+	r.settle()
+	return node.ID
+}
+
+// ordered counts the orders ever made for the loader's windows.
+func (r *lsoRig) ordered() (n int) {
+	r.t.Helper()
+	mustNil(r.t, r.core.eng.DB().QueryRow(`SELECT count(*) FROM orders WHERE delivery_node LIKE $1`,
+		lsoWindow+"%").Scan(&n), "the orders for the windows")
+	return n
+}
+
+// TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw: the orders and the
+// bins a REQUEST EMPTY names are the ones Core holds. With the empty of an
+// earlier request standing at one window, a request at the other brings one. A
+// request that lands after another empty came brings none, though a window is
+// free for it, and the station says why.
+// cost: the station and Core both real: that they name one order and one bin alike shows only between them.
+func TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw(t *testing.T) {
+	t.Parallel()
+	r := newLsoRig(t, lsoLoad, nil)
+	r.window = r.secondWindow()
+	r.standAt(ksrDest + "-2")
+	r.standAt(ksrDest + "-3")
+	r.coreReceives() // an order not yet received counts against the next request
+	r.door.tap = func(e *edgeengine.Engine, window int64) error {
+		_, err := e.RequestEmptyBin(window, ksrPartA)
+		return err
+	}
+
+	mustNil(t, r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) }), "a request beside a bin the station knows of")
+	r.driveUntil("its empty at the second window", func() bool {
+		r.fleetStep()
+		return len(r.binsAt(lsoWindow+"B")) == 1
+	})
+	r.settle()
+	r.coreReceives()
+	for slot, b := range map[string]*corebins.Bin{"-5": r.bin, "-6": r.binsAt(lsoWindow + "B")[0]} {
+		elsewhere, err := r.core.eng.DB().GetNodeByName(ksrDest + slot)
+		mustNil(t, err, "a slot elsewhere")
+		r.moveByHand(b, elsewhere.ID, "a window's empty")
+	}
+	r.quiet()
+	r.bus.PushBins()
+	r.settle()
+	if n := r.ordered(); n != 2 {
+		t.Fatalf("fixture: %d orders made for the windows, want 2", n)
+	}
+
+	var ask []byte
+	r.bus.RewriteEdgeToCore(func(raw []byte) []byte {
+		if !lsoSeen.Match(raw) {
+			return raw
+		}
+		ask = raw
+		return []byte("held on the way")
+	})
+	r.giveUpOnce("not out", func() bool {
+		r.bus.PumpEdgeOutbox()
+		return ask != nil
+	})
+	var env protocol.Envelope
+	mustNil(t, json.Unmarshal(ask, &env), "the request")
+	r.side.Ingestor.HandleRaw(lsoSeen.ReplaceAll(bytes.ReplaceAll(ask, []byte(env.ID), []byte("an-older-stations")), nil))
+	at := func(node string) int { return len(r.binsAt(node)) }
+	r.driveUntil("the empty an older station's request brings", func() bool {
+		r.fleetStep()
+		return at(lsoWindow)+at(lsoWindow+"B") == 1
+	})
+	r.settle()
+	r.coreReceives()
+
+	r.side.Ingestor.HandleRaw(ask)
+
+	r.settle()
+	if n := r.ordered(); n != 3 {
+		t.Errorf("the request that landed late left %d orders made for the windows, want the 3 there were", n)
+	}
+	said := ""
+	for _, p := range r.edge.Engine.LocalNodeBins().Presses {
+		said += p.Text
+	}
+	if !strings.Contains(said, "REQUEST EMPTY") || !strings.Contains(said, "after this was pressed") {
+		t.Errorf("the station says %q, want the request refused for the order made since", said)
 	}
 }
 

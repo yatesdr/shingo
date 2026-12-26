@@ -340,7 +340,7 @@ function loaderTile(id, core, o) {
     if (role === 'consume') t.loader.carriers = carriersFor(parts);
     if (o.buffer) t.loader.buffer = o.buffer;
     if (o.bin !== undefined) t.bin_state = o.bin;
-    ['buffer_partial', 'supply_refusals'].forEach(k => { if (o[k] !== undefined) t[k] = o[k]; });
+    ['buffer_partial', 'supply_refusals', 'press', 'request_press'].forEach(k => { if (o[k] !== undefined) t[k] = o[k]; });
     return t;
 }
 
@@ -666,6 +666,18 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         'CLEAR refused: the confirm stays and shows the refusal in place of its buttons');
     requests = [];
     overlay().remove();
+    // Core is silent: the station keeps the press, and one more while it waits is
+    // not taken. Either way the confirm closes on what the tile says.
+    const WAITS = 'BIN OFF HOME sent, waiting for Core since 10:42';
+    for (const [name, answer] of [['kept', { status: 202, body: { status: 'pending', pending: true, kept: true, notice: WAITS } }],
+        ['not taken', { status: 400, body: { error: WAITS, notice: true, kept: true } }]]) {
+        await tap(h1);
+        confirmBox = overlay();
+        scripted.push(answer);
+        await tapOverlay('BIN IS OFF · CONFIRM');
+        eq([posts().length, confirmBox.removed, toasts().slice(-1)], [1, true, [WAITS]], 'CLEAR ' + name + ': the confirm closes on what it waits for');
+        requests = [];
+    }
     await tap(zoneButton('Bring partials home', 'Hide'));
 
     // LOAD from an empty home.
@@ -785,7 +797,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(overlayTexts()[0], 'Full pulled, empty filled?', 'cart full: the CLEAR panel');
     eq(overlayButtons(), ['TOTE-1', 'TOTE-2', 'CANCEL'], 'cart full: a type per part');
     // PART-A runs 2 a cycle here: the count reads its UoP, its parts in brackets.
-    eq(overlayTexts().indexOf('This slot still counts 3 UoP (7 parts). Confirming writes it to zero.') >= 0, true, 'cart full: the discard count');
+    eq(overlayTexts().indexOf('This bin still counts 3 UoP (7 parts). Confirming writes it to zero.') >= 0, true, 'cart full: the discard count');
     await tapOverlay('TOTE-2');
     eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: { bin_type_code: 'TOTE-2' } }],
         'cart full: a type\'s tap posts clear-bin with it');
@@ -1379,12 +1391,12 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         'load modal, from the read: LOAD posts the part and the read\'s capacity, no manifest');
     ctx.openLoadBin(1, ['PART-NONE'], 0);
     await flush();
-    eq(rowsText(), 'No manifest template for this payload',
+    eq(rowsText(), 'No manifest template for this part',
         'load modal: no row in the copy reads as no template');
     manifestBroken.add('PART-A');
     ctx.openLoadBin(1, ['PART-A'], 0);
     await flush();
-    eq(rowsText(), 'Failed to load manifest — tap the payload again to retry',
+    eq(rowsText(), 'Failed to load manifest — tap the part again to retry',
         'load modal: a failed read says so, with the retry, not "no template"');
     manifestBroken.delete('PART-A');
     ctx.openKeypad = realKeypad;
@@ -1407,8 +1419,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const tiles = () => grid.descendants().filter(n => n.classList.contains('os-pc-tile'));
     const barText = () => cellbar().descendants().filter(n => n.classList.contains('os-pc-cellbar-name')
         || n.classList.contains('os-pc-cellbar-words') || n.classList.contains('os-pc-cellbar-toggle')).map(n => n.textContent);
-    eq([barText(), tiles().length], [['CELL-L', 'waiting', 'CELL-M', '300 left', 'Show'], 0],
-        'cells: one line, folded, each cell with its words; no tile drawn');
+    eq([part(cellbar(), 'os-pc-cellbar-label'), barText(), tiles().length], ['Lines', ['CELL-L', 'waiting', 'CELL-M', '300 left', 'Show'], 0],
+        'cells: one line under the word Lines, folded, each cell with its words; no tile drawn');
     await tap(cellbar());
     eq([barText().slice(-1), tiles().length, grid.classList.contains('os-pc-cellsopen')], [['Hide'], 2, true],
         'cells: a tap opens the tiles under the line, and the board may scroll');
@@ -1684,8 +1696,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     setView([loaderTile(1, 'SMN_A1', { parts: [], bin: NONE })]);
     resetDOM();
     ctx.openModal(1);
-    eq([reqActs(), modalHTML().includes('No payloads configured')], [[], true],
-        'loader tile, no parts: no request card, "No payloads configured"');
+    eq([reqActs(), modalHTML().includes('No parts configured')], [[], true],
+        'loader tile, no parts: no request card, "No parts configured"');
     render();
     eq(barButtons().map(b => b.textContent), ['Request empty'], 'loader tile, no parts: the bar still offers Request empty');
     await tap(barButtons()[0]);
@@ -1774,7 +1786,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 // ── 20. The load modal's part buttons ──────────────────────────────────────
 {
     // One part: one button, selected on open (its template drawn). Several: a
-    // button per part in the order given, none selected, "Select a payload
+    // button per part in the order given, none selected, "Select a part
     // above" until one is tapped.
     const buttons = () => document.getElementById('load-bin-payload').children.map(b => b.textContent);
     const rowsText = () => document.getElementById('load-bin-rows').innerHTML.replace(/<[^>]*>/g, '');
@@ -1782,17 +1794,17 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     resetDOM();
     ctx.openLoadBin(1, ['PART-A'], 0);
     await flush();
-    eq([buttons(), rowsText().includes('Select a payload above')], [['PART-A'], false],
+    eq([buttons(), rowsText().includes('Select a part above')], [['PART-A'], false],
         'load modal, one part: one button, selected on open');
     resetDOM();
     ctx.openLoadBin(1, ['PART-B', 'PART-A'], 0);
     await flush();
-    eq([buttons(), rowsText()], [['PART-B', 'PART-A'], 'Select a payload above'],
+    eq([buttons(), rowsText()], [['PART-B', 'PART-A'], 'Select a part above'],
         'load modal, two parts: a button each in the order given, none selected');
     resetDOM();
     ctx.openLoadBin(1, [], 0);
     await flush();
-    eq([buttons(), rowsText()], [[], 'Select a payload above'], 'load modal, no parts: no button');
+    eq([buttons(), rowsText()], [[], 'Select a part above'], 'load modal, no parts: no button');
 }
 
 // ── 21. A line's tile, its panel and the line's switch ────────────────────
@@ -1871,6 +1883,15 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(panel(26), [['STOP', 'Move bin BIN-9 off SPOT-1', 'It is locked.', 'Then record the move in Core.']],
         'its panel: which bin, which spot, why, and what to do after');
     eq(modalHTML().includes('os-action-why'), false, 'and the reason once, not under the button too');
+
+    // The last press there, waiting for Core or refused: one line, in the
+    // station's words, and no empty one under it.
+    const LOAD = 'LOAD sent, waiting for Core since 10:42';
+    setView([loaderTile(27, 'SMN_L7', { parts: ['PART-A'], bin: EMPTY, press: { text: LOAD } })]);
+    eq([panel(27), modalHTML().includes('<div class="os-panel-why"></div>')], [[[LOAD]], false], 'a press waiting for Core: its panel');
+    const ASKED = 'REQUEST EMPTY refused: every window is spoken for';
+    setView([loaderTile(27, 'SMN_L7', { parts: ['PART-A'], bin: EMPTY, press: { text: LOAD }, request_press: { text: ASKED, refused: true } })]);
+    eq(panel(27), [[LOAD], [ASKED]], 'and a request made there, on a line of its own');
 
     // Every other reason a line's tile can have, each its own line.
     const busy = lineTile(24, 'WLN_24', {
@@ -1998,13 +2019,15 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 
 // ── 25. A door the Edge would refuse until Core answers is drawn waiting ────
 {
-    // While the bins are not known, or the doors wait on Core (view.bins), the
-    // Edge refuses a LOAD with "Core has not answered…" (engine
-    // BinsNotCurrent), so the load form every LOAD card opens (here the No
-    // parts available card and the node modal's demand card) draws CONFIRM
-    // LOAD as CORE HAS NOT ANSWERED. The next view once Core answers lights it,
-    // the form still open (syncLoadDoor, from operator.js renderAll). The bar's
-    // Request empty asks Core and is not gated on it while the bins are known.
+    // While the bins are not known, or the doors wait on Core (view.bins) and
+    // the station has seen no bin at the window, the Edge refuses a LOAD with
+    // "Core has not answered…" (engine BinsNotCurrent), so the load form every
+    // LOAD card opens (here the No parts available card and the node modal's
+    // demand card) draws CONFIRM LOAD as CORE HAS NOT ANSWERED. The next view
+    // once Core answers lights it, the form still open (syncLoadDoor, from
+    // operator.js renderAll). On a bin the station has seen the LOAD goes, for
+    // Core to decide on. The bar's Request empty asks Core and is not gated on
+    // it while the bins are known.
     const submit = () => document.getElementById('load-bin-submit');
     const door = () => [submit().textContent, submit().disabled];
     const closeForm = () => document.getElementById('load-bin-cancel').click();
@@ -2032,7 +2055,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         if (!c) continue;
         await tap(c);
         eq(loadOpens.slice(-1), [{ node: 2, codes: ['PART-A'], cap: 0 }], 'No parts available, ' + said + ': the card opens the load form');
-        eq(door(), ['CORE HAS NOT ANSWERED', true], 'No parts available, ' + said + ': CONFIRM LOAD is not pressable, and why');
+        eq(door(), bins.known ? ['CONFIRM LOAD', false] : ['CORE HAS NOT ANSWERED', true],
+            'No parts available, ' + said + ': CONFIRM LOAD is pressable on the bin last seen there, and says why where none is known');
         closeForm();
     }
     // The node modal's demand card, on a delivered empty.
@@ -2056,8 +2080,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody }],
         'demand card, bins known: CONFIRM LOAD posts load-bin');
 
-    // The No parts available card's form, opened while waiting: Core answers.
-    setView(refused(), { serves: cells, bins: { known: true, waiting: true } });
+    // The No parts available card's form, opened before the bins are known:
+    // Core answers.
+    setView(refused(), { serves: cells, bins: { known: false } });
     render();
     await tap(pcCard('PART-A'));
     const before = door();
@@ -2068,6 +2093,19 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await confirmLoad();
     eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/load-bin', body: loadBody }],
         'No parts available, bins known: CONFIRM LOAD posts load-bin');
+
+    // Pressed while Core is silent: the form closes on what the LOAD waits for,
+    // and never says the bin was loaded.
+    const WAITS = 'LOAD sent, waiting for Core since 10:42';
+    setView(refused(), { serves: cells, bins: { known: true, waiting: true } });
+    render();
+    await tap(pcCard('PART-A'));
+    resetDOM();
+    const seen = toastsUp();
+    scripted = [{ status: 202, body: { status: 'pending', pending: true, kept: true, notice: WAITS } }];
+    await confirmLoad();
+    eq([posts().length, toastsUp().filter(n => seen.indexOf(n) < 0).map(toastWords), document.getElementById('load-bin-modal').classList.contains('active')],
+        [1, [WAITS], false], 'CONFIRM LOAD while Core is silent: sent, and it says what it waits for');
 }
 
 // ── 26. PUSH EMPTY asks Core, so it does not wait on the bins copy ─────────

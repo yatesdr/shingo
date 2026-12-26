@@ -34,7 +34,7 @@ func TestChangeoverStart_CancelsWhatWorksThePositionBehindTheFront(t *testing.T)
 			nodeID := fx.nodeIDs["L1"]
 			deck := "KSCO-PAIR-L1"
 
-			off, err := fx.eng.orderMgr.CreateMoveOrderForBinServing("", &nodeID, deck, "KSCO-DEST", "OTHER", 77, orders.Origin{})
+			off, err := fx.eng.orderMgr.CreateMoveOrderForBinServing("", &nodeID, deck, "KSCO-DEST", "OTHER", orders.SeenBin{ID: 77}, orders.Origin{})
 			testutil.MustNoErr(t, err, "a move off the position")
 			to, err := fx.eng.orderMgr.CreateMoveOrder(&nodeID, 1, "SRC-OLD", deck, false, orders.Origin{})
 			testutil.MustNoErr(t, err, "a move to the position")

@@ -34,12 +34,12 @@ core test-orders.html: opens a stream; topics order-update,system-status; bus fr
 core wiki.html: opens a stream; topics system-status; bus frames build-changed,connected,disconnected
 edge changeover.html: opens a stream; topics changeover-update,order-failed,order-update; js/changeover-start.js: onSSE(type, …); bus frames build-changed,connected,disconnected
 edge config.html: no stream; bus frames build-changed,connected,disconnected
-edge containment.html: opens a stream; topics containment; bus frames build-changed,connected,disconnected
+edge containment.html: opens a stream; topics containment,order-update; bus frames build-changed,connected,disconnected
 edge diagnostics.html: opens a stream; topics debug-log; bus frames build-changed,connected,disconnected
 edge login.html: no stream; bus frames build-changed,connected,disconnected
 edge manual-message.html: no stream; bus frames build-changed,connected,disconnected
-edge manual-order.html: opens a stream; topics core-nodes; bus frames build-changed,connected,disconnected
+edge manual-order.html: opens a stream; topics core-nodes,material-refresh; bus frames build-changed,connected,disconnected
 edge operator-display.html: opens a stream; operator-station/operator.js: onSSE(type, …); bus frames connected,disconnected,heartbeat,stream-gap
 edge orders.html: opens a stream; topics order-completed,order-failed,order-update; bus frames build-changed,connected,disconnected
 edge processes.html: opens a stream; js/changeover-start.js: onSSE(type, …); bus frames build-changed,connected,disconnected
-edge production.html: opens a stream; topics core-nodes,counter-update,order-failed,order-update; bus frames build-changed,connected,disconnected
+edge production.html: opens a stream; topics core-nodes,counter-update,material-refresh,order-failed,order-update; bus frames build-changed,connected,disconnected

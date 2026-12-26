@@ -108,6 +108,7 @@ func WireEdge(t *testing.T, eng *engine.Engine, db *store.DB, stationID string) 
 		return map[string]string{protocol.FeedBins: eng.FeedDigests()[protocol.FeedBins]}
 	}
 	hb.OwnedFn = eng.OwnedDigests
+	hb.ClockOffsetFn = eng.ClockOffsetMS
 	hb.CoreSpeaksFeedsFn = eng.CoreSpeaksFeeds
 	hb.LogFn = eng.StationLogBeat
 	eng.SetHeartbeatBodyFunc(hb.HeartbeatBody)

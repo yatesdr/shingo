@@ -74,7 +74,7 @@ type seatWatch struct {
 // (oweExpiredMadeSeatLocked).
 // PIN: TestSeatRepair_ANoneLeavesOnlyWhatTheAskSaw, TestSeatRepair_NotYoursIsNotAskedAgain
 // PIN: TestToldStamp_ARepairMovesItByItsStamp, TestSeatRepair_AMadeSeatsExpiredAskIsOwedToTheNextAck
-func applySeatRepair(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk) {
+func applySeatRepair(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk, _ *press) {
 	if seat != nil && a.Status != protocol.AnswerExpired && a.Status != protocol.AnswerFailed {
 		e.seatAnswered(seat)
 	}

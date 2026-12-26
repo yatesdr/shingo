@@ -296,7 +296,7 @@ func (e *Engine) reconcileActiveBinAfterCancel(processNodeID int64) {
 // answer, so a landed answer changes nothing; a refusal, or an answer for an
 // ask this Edge does not hold (seat nil), leaves every seat as it is.
 // PIN: TestReseatAnswer_ALateNoneClearsOnlyWhatTheAskSaw
-func applyReseat(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk) {
+func applyReseat(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk, _ *press) {
 	r, err := askInto[protocol.ReseatAnswer](a)
 	if err != nil {
 		log.Printf("changeover cancel: reseat refused: %v — the seat is left as it is", err)

@@ -153,13 +153,23 @@ const Hold Verdict = 11
 
 // HeldError is an operator act that released nothing and held at least one
 // leg: not a refusal (the press is remembered, the robot goes by itself), so
-// it is advisory, and its text is the hold's sentence for the toast.
+// it is advisory, and its text is the hold's sentence for the toast. Sentences
+// has one for each leg held; the text says a reason two legs share once.
+// PIN: TestHeldRelease_SaysOnceWhatHoldsBothRobots
 type HeldError struct {
 	Gate      string
 	Sentences []string
 }
 
-func (h *HeldError) Error() string { return strings.Join(h.Sentences, "; ") }
+func (h *HeldError) Error() string {
+	var said []string
+	for _, s := range h.Sentences {
+		if !slices.Contains(said, s) {
+			said = append(said, s)
+		}
+	}
+	return strings.Join(said, "; ")
+}
 
 // Advisory marks a hold as the system working rather than a fault.
 func (h *HeldError) Advisory() bool { return true }

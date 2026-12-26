@@ -11,6 +11,7 @@ import (
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
+	"shingoedge/internal/askbridge"
 	"shingoedge/service"
 )
 
@@ -20,7 +21,7 @@ func askSent(t *testing.T, e *Engine) (*protocol.Envelope, *protocol.EdgeAsk) {
 	msgs, err := e.db.ListPendingOutbox(100)
 	testutil.MustNoErr(t, err, "list outbox")
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].MsgType != protocol.SubjectEdgeAsk {
+		if !askbridge.IsAsk(msgs[i].MsgType) {
 			continue
 		}
 		var env protocol.Envelope
@@ -151,7 +152,7 @@ func TestAsk_AnswerAfterTheWaitIsStillApplied(t *testing.T) {
 	e, _ := binsEngine(t, testEngineDB(t))
 	holdGroupRow(t, e, "GRP", "GRP.S1")
 	applied := 0
-	e.askAppliers = map[string]askApplier{protocol.AskBinClear: func(*Engine, *protocol.EdgeAnswer, *seatAsk) { applied++ }}
+	e.askAppliers = map[string]askApplier{protocol.AskBinClear: func(*Engine, *protocol.EdgeAnswer, *seatAsk, *press) { applied++ }}
 
 	if _, err := e.Ask(protocol.AskBinClear, protocol.BinClearRequest{NodeName: "GRP.S1"}, 10*time.Millisecond); !errors.Is(err, ErrAskPending) {
 		t.Fatalf("Ask past its wait = %v, want ErrAskPending", err)
@@ -238,47 +239,13 @@ func TestAskOrRefuse_ACoreWithoutTheKindIsRefused(t *testing.T) {
 	if got != nil || !errors.Is(err, ErrCoreDoesNotAnswer) || !strings.Contains(err.Error(), protocol.AskBinCount) {
 		t.Errorf("a kind Core does not answer: %+v, %v, want ErrCoreDoesNotAnswer naming %s", got, err, protocol.AskBinCount)
 	}
-	if _, err := askLateOrRefuse(e, protocol.AskBinClear, protocol.BinClearRequest{}, func(*BinClearResponse, error) {
-		t.Error("the follow-up ran for an ask never sent")
-	}); !errors.Is(err, ErrCoreDoesNotAnswer) {
-		t.Errorf("late form: %v, want ErrCoreDoesNotAnswer", err)
+	if _, _, err := e.askPress(1, protocol.AskBinClear, protocol.BinClearRequest{}); !errors.Is(err, ErrCoreDoesNotAnswer) {
+		t.Errorf("a press: %v, want ErrCoreDoesNotAnswer", err)
 	}
 	msgs, lerr := e.db.ListPendingOutbox(10)
 	testutil.MustNoErr(t, lerr, "list outbox")
 	if len(msgs) != 0 {
 		t.Errorf("an ask went out to a Core that does not answer it: %d rows", len(msgs))
-	}
-}
-
-// TestAskLateOrRefuse_TheFollowUpRunsOnALateAnswer: past the wait the tap
-// hears ErrAskPending and its follow-up does not run; the answer, when it
-// comes, runs it with the kind's shapes (the CLEAR's afterClear is such a
-// follow-up).
-func TestAskLateOrRefuse_TheFollowUpRunsOnALateAnswer(t *testing.T) {
-	e, _ := binsEngine(t, testEngineDB(t))
-	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: []string{protocol.AskBinClear}})
-	var got *BinClearResponse
-	var gotErr error
-	runs := 0
-	followUp := func(c *BinClearResponse, err error) { runs++; got, gotErr = c, err }
-	// The wait runs out before Core answers: the tap pends.
-	setAskClock(e, waitRunOut{clock.Real()})
-	done := make(chan error, 1)
-	go func() {
-		_, err := askLateOrRefuse(e, protocol.AskBinClear, protocol.BinClearRequest{NodeName: "N1"}, followUp)
-		done <- err
-	}()
-	if err := <-done; !errors.Is(err, ErrAskPending) {
-		t.Fatalf("unanswered within the wait: %v, want ErrAskPending", err)
-	}
-	if runs != 0 {
-		t.Fatalf("the follow-up ran before any answer")
-	}
-	env, _ := askSent(t, e)
-	e.HandleEdgeAnswer(answerTo(env), &protocol.EdgeAnswer{Kind: protocol.AskBinClear, Status: protocol.AnswerOK,
-		Body: json.RawMessage(`{"bin_id":3,"delta_epoch":8,"status":"ok"}`)})
-	if runs != 1 || gotErr != nil || got == nil || got.BinID != 3 || got.DeltaEpoch != 8 {
-		t.Errorf("late follow-up: runs %d got %+v err %v", runs, got, gotErr)
 	}
 }
 

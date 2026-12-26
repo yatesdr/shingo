@@ -22,8 +22,9 @@ type Emitter interface {
 	EmitOrderFaulted(orderID int64, edgeUUID, stationID, reason string)
 	EmitOrderFaultedRecovered(orderID int64, edgeUUID, stationID, robotID string)
 	// EmitBinHeld: an order's birth set or cleared a bin's quality-hold marker
-	// (a station's order into containment or out of it), so the containment
-	// snapshot is pushed, as the hold door's write pushes it.
+	// (a station's order into containment or out of it), or its end put one back
+	// (store.Ended.HeldAgain), so the containment snapshot is pushed, as the hold
+	// door's write pushes it.
 	EmitBinHeld(binID int64)
 
 	// ProjectOrder pushes a whole order row down to the station that owns it, so

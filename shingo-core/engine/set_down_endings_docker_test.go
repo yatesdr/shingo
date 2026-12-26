@@ -121,6 +121,7 @@ func (r *endingRig) tripHome() *orders.Order {
 // down, Core books where, whatever ended the order and whoever drove; a
 // finished order's bin is booked at its drop. sent is where a robot is sent
 // with it afterwards, "" for none.
+// cost: 14 leaves, an ending each, each its own database: where a bin is booked is what the engine and the store write between them.
 func TestSetDown_EveryEndingBooksWhereTheRobotPutTheBin(t *testing.T) {
 	t.Parallel()
 	const onDeck = "_ROBOT:" + endingRobot

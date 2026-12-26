@@ -10101,3 +10101,48 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### FOLD — `TestAskLateOrRefuse_TheFollowUpRunsOnALateAnswer`
+- test: `TestAskLateOrRefuse_TheFollowUpRunsOnALateAnswer` · pkg `shingoedge/engine` · run `-run '^TestAskLateOrRefuse_TheFollowUpRunsOnALateAnswer$'` · `shingo-edge/engine/ask_test.go:257` @ `9dbf4de9` · tags `none`
+- code: FOLD
+- assertion map: a late answer runs a tap's follow-up from its kind's applier, and there is no closure left to run → TestTap_ItsAnswerDoesTheSameWheneverItComes; a Core without the kind is refused → TestAskOrRefuse_ACoreWithoutTheKindIsRefused, which now tries a press too
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead`
+- test: `TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead` · pkg `shingoedge/engine` · run `-run '^TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead$'` · `shingo-edge/engine/operator_bin_ops_epoch_test.go:418` @ `9dbf4de9` · tags `none`
+- code: DEAD
+- assertion map: Core has answered a LOAD with its bin since v0.19.0, the oldest an Edge speaks to, so the seat write that named none is gone; which seat takes an answer → TestLoadBin_ItsAnswerLeavesALaterBinsSeatAlone
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestLoadBin_ARefusedLoadRecordsNoIdentity`
+- test: `TestLoadBin_ARefusedLoadRecordsNoIdentity` · pkg `shingoedge/engine` · run `-run '^TestLoadBin_ARefusedLoadRecordsNoIdentity$'` · `shingo-edge/engine/operator_bin_ops_epoch_test.go:505` @ `9dbf4de9` · tags `none`
+- code: STRENGTHEN
+- assertion map: the identity a refused write leaves alone, kept, and the seat's bin, load and count beside it → TestLoadBin_ItsAnswerLeavesALaterBinsSeatAlone
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart`
+- test: `TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart` · pkg `shingoedge/engine` · run `-run '^TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart$'` · `shingo-edge/engine/seat_repair_test.go:115` @ `9dbf4de9` · tags `none`
+- code: FOLD
+- assertion map: a repair landing with the seat's own stamp binds an empty seat, kept, the seat emptied by its row in place of a LOAD that named no bin → TestRepairLanding_AnEmptySeatIsReboundAtItsOwnStamp
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock`
+- test: `TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock` · pkg `shingocore/engine` · run `-run '^TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock$'` · `shingo-core/engine/scan_reader_docker_test.go:53` @ `0469ca939` · tags `docker`
+- code: STRENGTHEN
+- assertion map: two passes at most ahead of the heartbeat, kept; the wait, read off the stored clock offset, now read off the heartbeat's ts where it is handled, the same bound; the offset kept is the Edge's own, with none of the wait in it, added → TestHeartbeat_WaitsAtMostTwoPassesOfTheScanLock
+- mutation: Core taking the offset from the heartbeat's ts again
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `shingo-core/messaging/core_data_service.go` HandleEdgeHeartbeat
+- verified at: the commit that adds this row

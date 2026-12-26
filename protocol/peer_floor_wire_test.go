@@ -21,7 +21,7 @@ func peerFloorWireCases() []peerWireCase {
 			func() any { return &EdgeRegistered{} }, func() any { return &peerEdgeRegistered{} }, nil},
 		{"v0.19.0/EdgeHeartbeatAck", core, []string{"station_id", "claims", "bin_watch"},
 			func() any { return &EdgeHeartbeatAck{} }, func() any { return &floorEdgeHeartbeatAck{} },
-			map[string]string{"log": `{"capability":"station-log/1","era":2,"applied":0,"eras":[{"era":1,"applied":30}]}`}},
+			map[string]string{"keep_presses": `true`, "log": `{"capability":"station-log/1","era":2,"applied":0,"eras":[{"era":1,"applied":30}]}`}},
 		{"v0.19.0/OrderDelivered", core, []string{"staged_expire_at", "uop_remaining", "delta_epoch", "bin_payload_code",
 			"landing_sent"},
 			func() any { return &OrderDelivered{} }, func() any { return &floorOrderDelivered{} }, nil},

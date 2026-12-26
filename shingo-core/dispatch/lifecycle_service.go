@@ -101,6 +101,10 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 		if cart.Locked && !cart.OnHold() {
 			return nil, "", lifecycleErr(string(protocol.TermNoSourceBin), fmt.Sprintf("bin %s is locked", cart.Label), nil)
 		}
+		// Loaded or cleared since the person pressed (protocol.OrderRequest.Epoch).
+		if cart.LoadEnded(p.Epoch) {
+			return nil, "", cartLifecycleErr(&BinChangedError{cart.ChangedSentence()}, p.SourceNode)
+		}
 	}
 	return s.createInbound(stationID, p, cart, decide, func(order *orders.Order, need Need, pl plan.Plan) (Taken, error) {
 		return s.issue(order, need, pl)
@@ -194,7 +198,8 @@ func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequ
 	// Without a cart there is nothing to hold.
 	var hold *store.HoldMark
 	if named && (p.QualityHoldBy != "" || p.QualityRelease) {
-		hold = &store.HoldMark{Bin: cart.ID, At: order.SourceNode, By: p.QualityHoldBy, Release: p.QualityHoldBy == ""}
+		hold = &store.HoldMark{Bin: cart.ID, At: order.SourceNode, By: p.QualityHoldBy, Release: p.QualityHoldBy == "",
+			Epoch: p.Epoch, HoldAt: p.HoldAt}
 	}
 	// Issued once admission has checked. The need is what the station stated,
 	// with the delivery as admission resolved it; the plan is the pick, when the
@@ -244,6 +249,11 @@ func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequ
 		}
 		var err error
 		taken, err = write(order, need, pl)
+		if errors.Is(err, store.ErrLoadChanged) { // since the door read it: say what it holds now
+			if now, rerr := s.db.GetBin(cart.ID); rerr == nil && now != nil {
+				cart = now
+			}
+		}
 		return cartRefusal(err, cart, order.SourceNode)
 	}); lerr != nil {
 		return nil, "", lerr
@@ -304,19 +314,8 @@ func (s *LifecycleService) admit(order *orders.Order, cart *bins.Bin, write func
 		return lerr
 	}
 	if err := write(); err != nil {
-		// A move for a cart that is not on its source, or that a robot's order
-		// holds, is refused here with nothing written (cartRefusal), with the
-		// sentence the station shows and the source's row beside it.
-		var away *NotAtSourceError
-		if errors.As(err, &away) {
-			lerr := lifecycleErr(string(protocol.TermNoSourceBin), away.Error(), nil)
-			lerr.Touched = []string{away.Source}
-			return lerr
-		}
-		var held *CartHeldError
-		if errors.As(err, &held) {
-			lerr := lifecycleErr(string(protocol.TermClaimFailed), held.Error(), nil)
-			lerr.Touched = []string{order.SourceNode}
+		// A move its cart refuses is refused here with nothing written.
+		if lerr := cartLifecycleErr(err, order.SourceNode); lerr != nil {
 			return lerr
 		}
 		// A window the issue would hold (Need.Window) that another order holds:
@@ -357,15 +356,43 @@ func (s *LifecycleService) issue(order *orders.Order, need Need, p plan.Plan) (T
 	return taken, nil
 }
 
+// cartLifecycleErr is the refusal a station reads for an order its cart refused
+// (cartRefusal): the sentence it shows, with the source's row beside it. nil for
+// any other error.
+func cartLifecycleErr(err error, source string) *lifecycleError {
+	var away *NotAtSourceError
+	var held *CartHeldError
+	var changed *BinChangedError
+	code, detail := protocol.TermNoSourceBin, ""
+	switch {
+	case errors.As(err, &away):
+		detail = away.Error()
+	case errors.As(err, &changed):
+		detail = changed.Error()
+	case errors.As(err, &held):
+		code, detail = protocol.TermClaimFailed, held.Error()
+	default:
+		return nil
+	}
+	lerr := lifecycleErr(string(code), detail, nil)
+	lerr.Touched = []string{source}
+	return lerr
+}
+
 // cartRefusal is the station's sentence for an issue its cart refused: the bin
 // has left the source the station read (reservations.ErrNotTheNamedBin, the
-// hold statement's at-source test), or a robot's order holds it (a confirmed
-// hold, reservations.ErrReservationConflict). Any other error, and an order
-// for no cart, passes through.
+// hold statement's at-source test), it is not what the person saw
+// (store.MarkHoldTx), or a robot's order holds it (a confirmed hold,
+// reservations.ErrReservationConflict). Any other error, and an order for no
+// cart, passes through.
 func cartRefusal(err error, cart *bins.Bin, source string) error {
 	switch {
 	case cart == nil || err == nil:
 		return err
+	case errors.Is(err, store.ErrLoadChanged):
+		return &BinChangedError{cart.ChangedSentence()}
+	case errors.Is(err, store.ErrHoldChanged):
+		return &BinChangedError{cart.HeldAgainSentence()}
 	case errors.Is(err, reservations.ErrNotTheNamedBin):
 		return &NotAtSourceError{BinID: cart.ID, Label: cart.Label, Source: source}
 	case errors.Is(err, reservations.ErrReservationConflict):

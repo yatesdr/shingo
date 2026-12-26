@@ -110,7 +110,7 @@ Engine and other callers route every UOP state mutation through a named verb on 
 |---|---|---|
 | **Ticker** | the PLC tick path's pile marks (`tick.go`), called from `wiring_counter_delta.go`; a stroke reaches Core as its draw row in the station log | `Consumed` (marks the active piles' drains), `Produced` (marks nothing: a produce node has no pile), `Fallthrough` (the pile drains, when no active-pull consume node is visible) |
 | **SlotWriter** | `process_node_runtime_states` writes, one store statement each | `Land` (bind the carrier Core placed, refusing an older placement: `processes.BindLanding`), `CountFromCore` (Core's count and generation for the carrier it names, only while it is bound; binds nothing), `BindStagedUnlessDeparted` (into a seat still empty), `LeaveSeat` (pointer and count together, only while the seat holds the cart the act read; claim and `active_order_id` left alone; the pickup's also stamps the lift), `SetClaim` (the claim only, never the count), `SetClaimCountAndEpoch` (the clear shape), `ManualLoad` (a LOAD, with Core's count) |
-| **Capturer** | the release's capture (`capture.go`) | `CaptureToLineside`: add each part's qty to its active pile (never a stranded one) and mark its level; the bin's reduction reaches Core as the release's capture row in the station log |
+| **Capturer** | the release's capture (`capture.go`) | `CaptureToLineside`: add each part's qty to its active pile (never a stranded one) and mark its level; the bin's reduction reaches Core as the release's capture row in the station log, which names the bin the release worked out, whatever the seat binds |
 | **Piles** | pile writes made outside the capture and the tick (`piles.go`) | `PilesChanged` (the caller wrote the rows — the cutover's strand, the admin Clear, a node retire and so a process delete), `ResendLevels` (boot: every row's level, unconditionally) |
 | **Pickup** | the robot's lift | `OnBinPickedUp` (flush the pile levels before the seat lets the carrier go) |
 | **Boundary** | non-UOP orchestration boundaries | `MarkAttributionBoundary` (flush before the A/B active-pull flip, `commitFlip`; engine owns the flip, UOP owns the flush) |
@@ -158,7 +158,9 @@ late draws by the log's verdicts at the seat.
 (`LinesideBucketLevel`) claims its seq there. The bin scopes are the cursors the deleted delta applier left: a count
 correction writes `bins.uop_remaining` directly and reaches each station it is addressed to as a `UOPAdjustment`.
 The copy to the station whose log the count was declared at names that row (`LogEra`/`LogID`), and the Edge applies
-it there, rebased by its seat's rows since (`countAtRow`). Any other copy is fenced at the net that station's stream
+it there, rebased by its seat's rows since (`countAtRow`). A line's count that comes behind a correction of the bin as
+of a later row names the last row Core has, and the bin's count as of it (`stationlog.CountToldPast`), since the seat
+takes none as of an earlier one. Any other copy is fenced at the net that station's stream
 was at (`AsOfNet`/`AsOfSeq`; net 0, seq 0 for a station with no messages applied in the generation, as after a reset,
 which bumps `delta_epoch`); an Edge below the floor rebases on it, and a current Edge writes it as stated.
 
@@ -420,6 +422,44 @@ the legitimate exception to "deltas are the only mutation path": operator declar
 the audit trail, and announces it to the counting station as a `UOPAdjustment` naming the row of the station's log
 it was declared at (`BinService.RecordCount`), which the seat applies there. No dedup sequence is touched.
 
+**The last count wins, by when it was made.** A count made at Core stands at the row of the station's log Core had
+applied, or at the row of a count of the station's Core has taken ahead of its rows, and is the later of the two.
+While the station does not hear Core that row is behind the line, so when the station's rows arrive
+(`stationlog.placeCounts`) the count moves up to the last stroke made before it: the strokes before it are inside it
+and only the ones after come off it. A count pressed at the station before a person counted the bin at Core
+(`BinCountRequest.PressedAt`) is refused, and the refusal names Core's count and its time (`standsLast`). The
+seat holds each count of Core's at the row it was made as of and keeps the latest (`stationlog.countSupersedes`).
+Core reads the station's clock by the offset the station measured on the last heartbeat Core answered within two seconds
+(`EdgeHeartbeat.ClockOffsetMS`), so it is out by a second at most, and strokes made within that of the count can fall on
+the wrong side of it. A heartbeat that waited moves nothing. A station's clock set during the cut does: the offset is
+from before it. With the link up no clock is read for a count made at Core. A cut too short for the station to log
+(150 s, `FeedAsOfAfter`) leaves the count at Core's row.
+Pinned by `TestScenario_LastCount_WinsByWhenItWasMade`, `TestScenario_LastCount_CoresCountIsLaterThanTheLinesItHolds`,
+`TestScenario_LastCount_AHeartbeatTriedAcrossTheReconnect`, `TestUnheard_WithTheLinkUpNoClockMovesACount` and
+`TestUnheard_AClockOffByMoreThanTheStrokesApartMisplacesThem`.
+
+**A CLEAR or a PUSH takes a waiting count with it.** Pressed at a window where a count of the same load waits for
+Core, sent or not, it takes the count's place and brings it (`protocol.CarriedCount`): the count as typed, the row it
+named, and what the station's rows since have moved the bin by. Core writes the count first, in that press's
+transaction, where it would have taken it by itself (`BinService.Carried`, by the same `standsLast`), and clears the
+bin, or sends it on, at the count and what was used since: the CMS departure, the ledger's `clear_for_reuse` row and
+the answer all say that number. A count Core has already is not written twice, and one it refuses is dropped for Core's
+own number. Where Core refuses the CLEAR or the PUSH, the count stands by itself. A LOAD that replaces a bin and a
+home's clear bring none: the count stays ahead of them on the station's outbox, and Core takes it first by itself. Where
+one of them takes the place of a CLEAR or a PUSH that was to bring the count, the count goes back on the outbox, ahead
+of it, as it was asked. Pinned by `TestScenario_CarriedCount_ThePressAfterItTakesItsNumber`,
+`TestPress_ACountAPressDoesNotBringGoesFirst` and `TestPress_ACountGoesByItselfWhenThePressBringingItIsTakenBack`.
+
+**A press that ends a load says the row it was pressed at.** A line may draw from the bin on a loader's window, and
+its strokes may reach Core after the press does. A LOAD, a CLEAR and a home's clear name the head of the station's log
+as they were pressed (`protocol.PressRow`). Core counts the new load from that row or from the last row it has,
+whichever is later (`audit.LogAnchor.Floor`), so the strokes before the press stay inside the load it ended and the
+cleared bin reads 0. A count made at Core after the press follows it (`appendDeclaration`). A PUSH ends no load: the bin
+takes its strokes along. What the press books out is Core's number when it comes, or the count it brings: a CLEAR or a
+LOAD that brings none, ahead of the strokes before it, books them as parts that left. Pinned by
+`TestScenario_CarriedCount_StrokesBeforeAPressMoveNothingAfterIt`, `TestDeclaration_APressStandsNoEarlierThanItsRow` and
+`TestPress_TheRowItWasPressedAtGoesWithIt`.
+
 **Operator-trusted measurements.** A release's declared count is ground truth — it overrides the runtime cache.
 Produce-ingest count uses the operator-measured runtime value at finalize time, not the template's `UOPCapacity`.
 
@@ -477,9 +517,11 @@ draws another part's bin (`TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClai
 The operator's release and its count, capture and finalize are one commit, `engine/release_commit.go`: the
 operator station offers one release (or RELEASE SHORT where a strict claim ships short, which asks: RELEASE PARTIAL
 ships the count, RELEASE FULL (`declare_full`, `NodeClaim.ReleaseFullAt`) declares the claim's pack, which Core stamps
-as `release_declared_full` with the counted number on the row; a changeover's release never declares), and the
+as `release_declared_full` with the counted number on the row; an order the changeover changes the position with ships
+its count, declared by no one, `TestStrictPack_TheStampIsAStationsAlone`), and the
 release carries the declared count to Core (`OrderRelease.RemainingUOP`, applied by `BinManifestService.SyncOrClearForReleased`)
-or, for a capture, the paired `capture_reduction` delta from `CaptureToLineside`.
+or, for a capture, the capture row `CaptureToLineside` writes on the station log: Core takes its parts off the bin the
+row names (the seat's, on a row that names none).
 
 A changeover release pulls no parts (release gate G9, `release.PlanLeg`): a release that books parts to the bench is
 refused on every leg an active changeover's task names (any situation but unchanged), under either pointer, on every

@@ -24,6 +24,8 @@ func (h *Handlers) handleManualOrder(w http.ResponseWriter, r *http.Request) {
 		"CoreNodes":     coreNodeNames,
 		"NodesJSON":     nodesJSON,
 		"CoreNodesJSON": coreNodesJSON,
+
+		"ManualRequests": h.engine.LocalNodeBins().ManualRequests,
 	}
 
 	h.renderTemplate(w, r, "manual-order.html", data)

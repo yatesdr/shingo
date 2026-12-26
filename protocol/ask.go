@@ -10,11 +10,11 @@ import (
 // order topics (Edge outbox to shingo.orders, Core outbox to shingo.dispatch):
 // a write a person waits on, or a read computed at the moment of a decision.
 // SubjectEdgeAsk carries an EdgeAsk; SubjectEdgeAnswer carries an EdgeAnswer,
-// a reply (NewDataReply) whose CorID is the ask's envelope ID. An ask expires
-// AskTTL after its birth, and Core answers a late one with AnswerExpired,
-// doing nothing; an answer never expires, and the Edge applies it by its kind
-// whether or not a tap still waits. An Edge asks a kind while Core's last
-// heartbeat ack names it (EdgeHeartbeatAck.Asks), so Core deploys first.
+// a reply (NewDataReply) whose CorID is the ask's envelope ID. A question
+// expires AskTTL after its birth, and Core answers a late one with
+// AnswerExpired, doing nothing; a press (AskIsPress) is kept until Core answers.
+// An answer never expires. An Edge asks a kind while Core's last heartbeat ack
+// names it (EdgeHeartbeatAck.Asks), so Core deploys first.
 // docs/wire-protocol.md (EdgeAsk, EdgeAnswer) holds the contract.
 // PIN: TestAskSubjects_TTLs
 
@@ -25,9 +25,10 @@ const (
 	SubjectEdgeAnswer = "edge.answer"
 )
 
-// AskTTL is how long an ask stays answerable: long enough to cross a broker
+// AskTTL is how long a question stays answerable: long enough to cross a broker
 // hiccup, short enough that a tile waiting on it ends while the person who
-// tapped is still there.
+// tapped is still there. A press takes it only at a Core that would act on a
+// late one (EdgeHeartbeatAck.KeepPresses).
 const AskTTL = 25 * time.Second
 
 // The ask kinds Core answers, each with its request body and its answer body
@@ -38,7 +39,7 @@ const (
 	AskBinPush       = "bin.push"         // the bin hold's release: BinPushRequest → BinPushResponse
 	AskBinCount      = "bin.count"        // BinCountRequest → BinCountResponse
 	AskBinClear      = "bin.clear"        // BinClearRequest → BinClearResponse
-	AskQualityHold   = "bin.quality_hold" // a {bin_id, hold, by} body → {"ok": true}
+	AskQualityHold   = "bin.quality_hold" // QualityHoldRequest → {"ok": true}
 	AskClearHome     = "clear_home"       // ClearHomeRequest → ClearHomeResponse
 	AskPreflight     = "preflight"        // PreflightRequest → PreflightResponse
 	AskReleasePoints = "release_points"   // ReleasePointsRequest → ReleasePointsResponse
@@ -97,7 +98,44 @@ func AskKinds() []string {
 		AskChangeoverLook, AskChangeoverAct, AskSpareKeep}
 }
 
-// EdgeAsk is one question. Body is the kind's request, encoded.
+// askIsPress says of every ask kind whether it is a press or a question. A
+// press is what a person's button does to a bin: the station keeps it until
+// Core takes it or refuses it, so it never expires and never dead-letters
+// (OutboxPress). A question is what a screen, a decision or a person asks now.
+// A kind belongs among the presses only when its door is safe against a copy
+// that lands an hour late, which must_arrive.go asks of every row.
+// PIN: TestAskKinds_EveryKindIsAPressOrAQuestion
+// PIN: TestWindowPressDoors_ACopyThatLandsAnHourLate, TestQualityHoldDoor_ACopyThatLandsAnHourLate
+// PIN: TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate, TestClearHomeDoor_ACopyThatLandsAnHourLate
+var askIsPress = map[string]bool{
+	AskBinLoad:        true,
+	AskBinPush:        true,
+	AskBinCount:       true,
+	AskBinClear:       true,
+	AskQualityHold:    true,
+	AskClearHome:      true,
+	AskPreflight:      false,
+	AskReleasePoints:  false,
+	AskHeldPartials:   false,
+	AskReseat:         false,
+	AskSeatRepair:     false,
+	AskLoaderRetrieve: true, // a person's; the push's and the release's go as questions
+	AskPartCreate:     false,
+	AskChangeoverLook: false,
+	AskChangeoverAct:  false,
+	AskSpareKeep:      false,
+}
+
+// AskIsPress reports whether kind is a press (askIsPress).
+func AskIsPress(kind string) bool { return askIsPress[kind] }
+
+// OutboxPress is the Edge's outbox key of a press it keeps: a row of its own in
+// the must-arrive table, so its lack of an expiry (DataTTLFor) and of a dead
+// letter (NeverDeadLetterKeys) are read there. On the wire a press is an ask
+// like any other, on SubjectEdgeAsk.
+const OutboxPress = "edge.ask.press"
+
+// EdgeAsk is one question or one press. Body is the kind's request, encoded.
 type EdgeAsk struct {
 	Kind string          `json:"kind"`
 	Body json.RawMessage `json:"body"`
@@ -245,6 +283,22 @@ type LoaderRetrieveRequest struct {
 	SourceNode      string   `json:"source_node,omitempty"`
 	AnySource       bool     `json:"any_source,omitempty"`
 	SkipAutoConfirm bool     `json:"skip_auto_confirm,omitempty"`
+	// Seen is what the station saw as a person pressed, and makes the ask safe an
+	// hour late: the carriers ordered to the loader for the station since are
+	// subtracted from Count. Nil from an older Edge, and on an ask no person
+	// pressed: judged on what is coming when it arrives. Additive.
+	Seen *LoaderSeen `json:"seen,omitempty"`
+}
+
+// LoaderSeen is a loader as its station saw it when a person asked for a
+// carrier there: the orders it knew were coming to the windows, by UUID
+// (Orders); the bin at each window it had a row for, 0 for none (Bins); and how
+// many carriers its earlier requests of the same kind still ask of Core (Ahead),
+// whose orders are not the answer to this one.
+type LoaderSeen struct {
+	Orders []string         `json:"orders,omitempty"`
+	Bins   map[string]int64 `json:"bins,omitempty"`
+	Ahead  int              `json:"ahead,omitempty"`
 }
 
 // LoaderRetrieveResponse is what Core did with the ask: how many it was asked

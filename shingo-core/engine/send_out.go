@@ -25,6 +25,12 @@ type WindowTap struct {
 	// field files that move itself: for its LOAD and CLEAR Core ends no trip
 	// and writes none.
 	CoreSends bool
+	// Count is the count a CLEAR or a PUSH brings, written in its transaction
+	// before it; nil for none.
+	Count *service.CarriedCount
+	// Pressed is the row of the station's log a CLEAR or a LOAD was pressed at
+	// (service.Beside.Pressed); nil for none.
+	Pressed *service.LogAnchor
 }
 
 // LoadAtWindow is the bin.load ask's write: the LOAD (BinManifestService
@@ -42,7 +48,7 @@ func (e *Engine) LoadAtWindow(tap WindowTap, manifestJSON, payloadCode string, d
 	}
 	holds := window != nil && window.Holds
 	act := func(first func(*sql.Tx) (int64, error)) (err error) {
-		beside := service.Beside{First: first, Then: func(tx *sql.Tx) error {
+		beside := service.Beside{First: first, Pressed: tap.Pressed, Then: func(tx *sql.Tx) error {
 			if !holds {
 				return nil
 			}
@@ -72,7 +78,8 @@ func (e *Engine) LoadAtWindow(tap WindowTap, manifestJSON, payloadCode string, d
 // and the trip.
 func (e *Engine) ClearAtWindow(tap WindowTap, binTypeID *int64, stamp bins.BareStamp, layers *int) (epoch int64, trip dispatch.Trip, err error) {
 	act := func(first func(*sql.Tx) (int64, error)) (err error) {
-		epoch, err = e.ClearForReuseStampAndBookDeparture(tap.Bin.ID, tap.NodeID, binTypeID, stamp, layers, service.Beside{First: first})
+		epoch, err = e.ClearForReuseStampAndBookDeparture(tap.Bin.ID, tap.NodeID, binTypeID, stamp, layers, service.Beside{First: first, Count: tap.Count,
+			Pressed: tap.Pressed})
 		return err
 	}
 	if !tap.CoreSends {
@@ -92,9 +99,9 @@ func (e *Engine) ClearAtWindow(tap WindowTap, binTypeID *int64, stamp bins.BareS
 }
 
 // PushAtWindow is the bin.push ask's write: the window's hold comes off the bin
-// and its trip out goes, made now if it had none. Nothing on the bin changes,
-// and a trip that waits keeps its place. A person's lock stays, and the trip
-// waits for it.
+// and its trip out goes, made now if it had none. Nothing else on the bin
+// changes but its count, where the PUSH brings one, and a trip that waits keeps
+// its place. A person's lock stays, and the trip waits for it.
 func (e *Engine) PushAtWindow(tap WindowTap) (dispatch.Trip, error) {
 	window, err := e.db.LoaderWindowRules(tap.NodeID)
 	if err != nil {
@@ -104,6 +111,9 @@ func (e *Engine) PushAtWindow(tap WindowTap) (dispatch.Trip, error) {
 	if left.OnHold() {
 		left.Locked, left.LockedBy = false, ""
 	}
+	if held := tap.Count.HeldNow(); held != nil {
+		left.UOPRemaining = *held
+	}
 	var released *bins.HoldRelease
 	trip, err := e.tapWindow(dispatch.TapPush, tap, window, &left, func(first func(*sql.Tx) (int64, error)) error {
 		tx, err := e.db.Begin()
@@ -112,6 +122,9 @@ func (e *Engine) PushAtWindow(tap WindowTap) (dispatch.Trip, error) {
 		}
 		defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
 		if _, err := first(tx); err != nil {
+			return err
+		}
+		if err := tap.Count.WriteTx(tx); err != nil {
 			return err
 		}
 		if released, err = bins.UnlockHold(tx, tap.Bin.ID); err != nil {
@@ -128,7 +141,8 @@ func (e *Engine) PushAtWindow(tap WindowTap) (dispatch.Trip, error) {
 // tapWindow runs act with the trip that cart, the bin as act will leave it, owes
 // out of window (protocol.LoaderWindow.TripOut) in its transaction, and wakes
 // the scanner that dispatches it. window is nil where no live loader has the
-// node: the tap stands and the bin has no trip.
+// node: the tap stands and the bin has no trip. A person who counted the bin at
+// Core since the count the tap brings was read is ErrCartChanged too.
 func (e *Engine) tapWindow(kind dispatch.Tap, tap WindowTap, window *loaders.WindowRules, cart *bins.Bin,
 	act func(first func(*sql.Tx) (int64, error)) error) (dispatch.Trip, error) {
 	t := dispatch.WindowTap{Tap: kind, Station: tap.Station, NodeID: tap.NodeID, Cart: cart, None: protocol.NoTripNoLoader}
@@ -136,6 +150,10 @@ func (e *Engine) tapWindow(kind dispatch.Tap, tap WindowTap, window *loaders.Win
 		t.To, t.None = window.Trip.TripOut(protocol.WindowCart{Loaded: cart.PayloadCode != "", Bare: cart.BinTypeBare})
 	}
 	trip, err := e.dispatcher.TapWindow(t, act)
+	var since *service.CountedSinceError
+	if errors.As(err, &since) {
+		err = dispatch.ErrCartChanged
+	}
 	if trip.Order != "" && e.fulfillment != nil {
 		e.fulfillment.Trigger()
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"shingo/protocol"
 	"shingocore/domain"
@@ -305,6 +306,19 @@ func (s *PayloadService) ListContainment() ([]domain.PayloadContainmentRow, erro
 // (store.MarkHoldTx); an older Edge asks for both here.
 func (s *PayloadService) SetBinHold(binID int64, hold bool, by string) error {
 	if err := s.db.SetBinQualityHold(binID, hold, by); err != nil {
+		return err
+	}
+	s.notifyContainmentChanged()
+	return nil
+}
+
+// ErrHoldChanged is store.ErrHoldChanged, for the door.
+var ErrHoldChanged = store.ErrHoldChanged
+
+// ClearSeenHold takes off a bin's hold while it is the one a person saw, on the
+// load they saw it on: the containment page's UNHOLD (store.ClearSeenHold).
+func (s *PayloadService) ClearSeenHold(binID, epoch int64, holdAt time.Time) error {
+	if err := s.db.ClearSeenHold(binID, epoch, holdAt); err != nil {
 		return err
 	}
 	s.notifyContainmentChanged()

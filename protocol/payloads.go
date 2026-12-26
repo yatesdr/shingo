@@ -116,6 +116,14 @@ type EdgeHeartbeat struct {
 	// and from one told no stamp.
 	// PIN: TestHeartbeat_AStampPastTheSequenceMovesItUp
 	PlacedSeqHigh int64 `json:"placed_seq_high,omitempty"`
+	// ClockOffsetMS is this Edge's clock minus Core's, as the Edge last measured
+	// it on a heartbeat Core answered within two seconds: out by one at most.
+	// This envelope's own ts cannot say it, as what the heartbeat waited on its
+	// way reads as the Edge being behind. Absent from an Edge whose run has had no
+	// such answer, and from an older one: Core keeps the reading it has.
+	// PIN: TestOnCoreAck_ItReadsItsClockOffAPromptAnswer
+	// PIN: TestHeartbeat_RecordsTheEdgesClockOffset
+	ClockOffsetMS *int64 `json:"clock_offset_ms,omitempty"`
 	// Log is this Edge's log as it stands (LogHead): its era, its head and
 	// its start rows. Core answers it on the ack (EdgeHeartbeatAck.Log). nil
 	// (absent) is an Edge on the old stream, an older Edge or one that writes
@@ -137,8 +145,8 @@ type EdgeRegistered struct {
 // EdgeHeartbeatAck acknowledges a heartbeat.
 type EdgeHeartbeatAck struct {
 	// ServerTS is Core's clock when it answered. The edge compares it with its
-	// own and shows the offset on /status; the offset includes Core's outbox
-	// delay.
+	// own and shows the offset on /status, Core's outbox delay in it, and
+	// measures the one it reports by it (EdgeHeartbeat.ClockOffsetMS).
 	ServerTS time.Time `json:"server_ts"`
 	// Timezone is the plant's IANA zone as explicitly configured on Core, empty
 	// when Core has not been told. It is not Core's resolved zone: that folds
@@ -177,6 +185,15 @@ type EdgeHeartbeatAck struct {
 	// ack named it, and refuses the act otherwise: nil (absent) is a Core
 	// without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused
 	Asks []string `json:"asks,omitempty"`
+	// KeepPresses says every press (AskIsPress), and every order that names the
+	// load it was pressed on (OrderRequest.Epoch), is safe at this Core however
+	// late it comes, so a station may keep it until Core answers: Core does not
+	// act on one when what it names has changed, and answers a second copy with
+	// the first answer. Absent from an older Core, which acts on a late one.
+	// Additive: an older Edge ignores it.
+	// PIN: TestHeartbeatAck_SaysPressesMayBeKept
+	// PIN: TestWindowPressDoors_ACopyThatLandsAnHourLate
+	KeepPresses bool `json:"keep_presses,omitempty"`
 	// EphemeralTopic is the ephemeral topic (ephemeral.go) this Core created
 	// and whose retention it read back and verified; absent when it has none.
 	// An Edge touches the topic only while the last ack or registration named
@@ -304,11 +321,23 @@ type OrderRequest struct {
 	QualityHoldBy string `json:"quality_hold_by,omitempty"`
 	// QualityRelease asks Core to take the named bin (BinID) off quality hold: a
 	// station sending a verified bin out of containment. In the move's birth, as
-	// QualityHoldBy is, so a move that is refused leaves the hold on. Ignored
+	// QualityHoldBy is, so a move that is refused leaves the hold on; one that
+	// ends before a robot lifts the bin puts it back as it was. Ignored
 	// without BinID and on any type but a move. Additive: an older Core ignores
 	// it and leaves the hold on (the containment screen's unhold takes it off);
 	// an older Edge sends none and asks for the clear by itself.
 	QualityRelease bool `json:"quality_release,omitempty"`
+	// Epoch is the load the named bin (BinID) held when the person pressed
+	// (bins.delta_epoch): SEND TO QUALITY HOLD, VERIFY GOOD, SEND BACK and a
+	// recall send it, and the order may reach Core long after. Core refuses the
+	// order once the bin has been loaded or cleared since. 0 names no load, and
+	// Core acts on what stands there. Additive: an older Core ignores it.
+	// PIN: TestLateButtons_CoreRefusesWhatChangedSinceThePress
+	Epoch int64 `json:"epoch,omitempty"`
+	// HoldAt is, on a QualityRelease that names its load, when the hold the
+	// person saw was put on, nil when they saw none: Core refuses to take off a
+	// later one. Additive, as Epoch is.
+	HoldAt *time.Time `json:"hold_at,omitempty"`
 }
 
 // Order origin classes (OrderRequest.OriginClass): how an order related to a
@@ -770,8 +799,8 @@ type ComplexOrderStep struct {
 	// BinID names the one bin a pickup takes: the operator's pick of a held
 	// partial to finish, from the list a finish-later claim's REQUEST shows, or
 	// the bin a QUALITY HOLD at a curtained line was pressed for. Core lifts
-	// that bin where it stands, or the leg waits. 0 for every other pickup,
-	// which Core sources as before.
+	// that bin where it stood when Core read the order, or the leg waits. 0 for
+	// every other pickup, which Core sources as before.
 	BinID int64 `json:"bin_id,omitempty"`
 	// SpareNode names the kept spot the bin a pickup fetches may already stand
 	// on. Core takes it there when a right one stands on it as the robots are
@@ -873,10 +902,12 @@ type ComplexOrderRequest struct {
 	OriginClass string `json:"origin_class,omitempty"`
 	// QualityHoldBy is OrderRequest.QualityHoldBy for the bin a pickup names
 	// (ComplexOrderStep.BinID): a station sending a bin to containment off a line
-	// with a light curtain, whose order waits before it lifts. The hold goes on
-	// the bin where it stands, as the pickup goes to it there. Core refuses the
-	// order when no pickup names a bin. Additive, as there.
+	// with a light curtain, whose order waits before it lifts. Core refuses the
+	// order when that bin no longer stands where the pickup names, as it refuses a
+	// move's, and when no pickup names a bin. Additive, as there.
 	QualityHoldBy string `json:"quality_hold_by,omitempty"`
+	// Epoch is OrderRequest.Epoch for the bin QualityHoldBy holds.
+	Epoch int64 `json:"epoch,omitempty"`
 }
 
 // UOPDispositionKind names the operator's release-time intent, one per
@@ -1693,12 +1724,13 @@ type UOPAdjustment struct {
 	AsOfStation string `json:"as_of_station,omitempty"`
 	// LogEra and LogID name the row of the addressee's station log the count
 	// was declared at: the declaration's own anchor (Core's appendDeclaration,
-	// the Edge's row a count names, else the row Core had applied), set only
-	// in the copy to the anchor's station; zero for none (no anchor, a
-	// placement, an older Core). The station applies the count at that row,
-	// rebased by the parts its seat's own rows after it moved the cart by,
-	// unless a later row set the cart's count (the Edge's countAtRow), as it
-	// applies the line count's reply. Additive: an older Edge ignores them.
+	// the Edge's row a count names, else the row Core had applied; behind a
+	// correction as of a later row, the row Core has applied, NewRemaining the
+	// bin's count as of it), set only in the copy to the anchor's station; zero
+	// for none. The station applies the count at that row, rebased by the parts
+	// its seat's own rows after it moved the cart by, unless a later row set the
+	// cart's count (the Edge's countAtRow), as it applies the line count's
+	// reply. Additive: an older Edge ignores them.
 	// PIN: TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt
 	// PIN: TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt
 	LogEra int64 `json:"log_era,omitempty"`
@@ -2144,6 +2176,9 @@ type HeldBinRow struct {
 	NodeName    string     `json:"node_name"`
 	HoldBy      string     `json:"hold_by"`
 	HoldAt      *time.Time `json:"hold_at"`
+	// Epoch is the load the bin holds (bins.delta_epoch), which an UNHOLD names
+	// (QualityHoldRequest). Absent from an older Core.
+	Epoch int64 `json:"epoch,omitempty"`
 }
 
 // ContainmentDestination is one node a containment claim sends contained bins
@@ -2163,6 +2198,11 @@ type ContainmentBin struct {
 	Label       string `json:"label"`
 	PayloadCode string `json:"payload_code"`
 	UOP         int    `json:"uop"`
+	// Epoch is the load the bin holds (bins.delta_epoch), and HoldAt when its
+	// quality hold was put on, nil while it is not held: what a VERIFY GOOD names
+	// (OrderRequest.Epoch, HoldAt). Epoch is absent from an older Core.
+	Epoch  int64      `json:"epoch,omitempty"`
+	HoldAt *time.Time `json:"hold_at,omitempty"`
 }
 
 // ContainmentSnapshot is Core's whole containment state, sent on

@@ -358,20 +358,20 @@ func (u *uopCell) hop(name string, node, bin int64, code string, want, wantUOP, 
 
 // cms is what Core booked for CMS for bin since m, in the order written:
 // "<part><signed delta>@<storeroom>" per row, "-" for none.
-func (u *uopCell) cms(m ppMark, bin int64) string {
-	u.t.Helper()
-	rows, err := u.core.eng.DB().DB.Query(`SELECT cat_id, delta, storeroom FROM cms_transactions
+func (c *ksrCell) cms(m ppMark, bin int64) string {
+	c.t.Helper()
+	rows, err := c.core.eng.DB().DB.Query(`SELECT cat_id, delta, storeroom FROM cms_transactions
 		WHERE bin_id = $1 AND id > $2 ORDER BY id`, bin, m.cms)
-	mustNil(u.t, err, "cms rows")
+	mustNil(c.t, err, "cms rows")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var part, room string
 		var delta int64
-		mustNil(u.t, rows.Scan(&part, &delta, &room), "cms row")
+		mustNil(c.t, rows.Scan(&part, &delta, &room), "cms row")
 		out = append(out, fmt.Sprintf("%s%+d@%s", part, delta, room))
 	}
-	mustNil(u.t, rows.Err(), "cms rows")
+	mustNil(c.t, rows.Err(), "cms rows")
 	if len(out) == 0 {
 		return "-"
 	}

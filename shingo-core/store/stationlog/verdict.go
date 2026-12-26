@@ -111,7 +111,8 @@ func (d DrawFacts) toldMoved() bool {
 // StaySeq: the stamp of the placement that began the stay of the cart the
 // draw counts against (C's arrival, the arrival ChargeTo names; the told
 // stamp at rows 0 and 1), which the fold reads to place the draw against a
-// declaration made at no log row.
+// declaration made at no log row. A capture, which no row judges, keeps one
+// only for a bin its seat did not hold (placedAt).
 type Verdict struct {
 	Row       int
 	Stands    bool

@@ -284,7 +284,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 // TestRecallContainedPayload_EachMoveNamesItsBinAndHold: the recall walks a
 // contained bin from its FG outbound into containment by a move that names the
 // bin and asks for its hold, as the station's hold does; no separate marker
-// call is made.
+// call is made. A place two lines send their bins to is walked once.
 func TestRecallContainedPayload_EachMoveNamesItsBinAndHold(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
@@ -293,7 +293,17 @@ func TestRecallContainedPayload_EachMoveNamesItsBinAndHold(t *testing.T) {
 	t.Cleanup(srv.Close)
 	bridgeCore(t, eng, srv.URL)
 
-	seedHoldNode(t, eng.db, "PLN-RECALL")
+	lineID := seedHoldNode(t, eng.db, "PLN-RECALL")
+	line, err := eng.db.GetProcessNode(lineID)
+	testutil.MustNoErr(t, err, "the line")
+	proc, err := eng.db.GetProcess(line.ProcessID)
+	testutil.MustNoErr(t, err, "the line's process")
+	_, err = eng.db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+		StyleID: *proc.ActiveStyleID, CoreNodeName: "PLN-RECALL-2", Role: "produce", SwapMode: "two_robot_press_index",
+		PayloadCode: "PART-HOLD", UOPCapacity: 30, PairedCoreNode: "PLN-RECALL-2-B", OutboundDestination: "FG-1",
+		ContainmentDestination: "CONT-1", InboundSource: "SRC-GROUP",
+	})
+	testutil.MustNoErr(t, err, "a second line of the part, to the same outbound")
 	procID, err := eng.db.CreateProcess("FG-PROC", "fg", "", "", false)
 	testutil.MustNoErr(t, err, "fg process")
 	_, err = eng.db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: "FG-1", Code: "FG1",
@@ -410,7 +420,8 @@ func TestQualityHold_EachMoveNamesTheBinOnTheFloorAtThePress(t *testing.T) {
 
 // TestReleaseFromContainment_ASecondTapSendsNoSecondRobot: VERIFY GOOD tapped
 // again while its move is live is refused, as QUALITY HOLD's second tap is, and
-// clears no hold; once the move has ended the button works again.
+// clears no hold; once the move has ended the button works again. While Core has
+// not taken the move the answer says so: TestOrderButton_WhileCoreIsSilent.
 func TestReleaseFromContainment_ASecondTapSendsNoSecondRobot(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
@@ -430,6 +441,7 @@ func TestReleaseFromContainment_ASecondTapSendsNoSecondRobot(t *testing.T) {
 
 	first, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
 	testutil.MustNoErr(t, err, "VERIFY GOOD")
+	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(first.ID, string(protocol.StatusAcknowledged)), "Core takes the move")
 	if _, err := eng.ReleaseFromContainment("CONT-1", 42, "quality"); err == nil || !strings.Contains(err.Error(), "already in flight") {
 		t.Errorf("the second tap: err = %v, want the already-in-flight refusal", err)
 	}

@@ -23,6 +23,9 @@ type changeoverNodeView struct {
 	// for, where each bin it left went: a line per bin, joined with " · ".
 	// Display only.
 	BinReturn string `json:"bin_return,omitempty"`
+	// HeldFor is the Sequential partner whose new bin this position waits for,
+	// which the row says in place of Retry (Engine.HeldForPartner).
+	HeldFor string `json:"held_for,omitempty"`
 }
 
 // styleSourcingView is the changeover picker's per-style sourceability
@@ -196,6 +199,7 @@ func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) change
 				NodeTask:  task,
 				ProcessID: activeProcess.ID,
 				Situation: task.Situation,
+				HeldFor:   h.orchestration.HeldForPartner(d.ActiveChangeover, &task),
 			}
 			if task.FromClaimID != nil {
 				if claim, err := h.engine.StyleService().GetClaim(*task.FromClaimID); err == nil {

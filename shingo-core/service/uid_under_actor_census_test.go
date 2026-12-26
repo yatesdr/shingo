@@ -145,31 +145,32 @@ var uidUnderActorWriters = map[string]uaWriter{
 		ops: []string{"operator_override_pull_parts"}, actor: uaOperator,
 		reading: "the release's called_by (\"system\" when blank), from Dispatcher.syncManifestForRelease",
 		callers: []string{"dispatch:Dispatcher.syncManifestForRelease"}},
-	"service:BinService.recordCount AppendBinUOPDeclared(audit.OpCycleCount, actor)": {n: 1, table: uaLedger,
+	"service:BinService.countTx AppendBinUOPDeclared(audit.OpCycleCount, actor)": {n: 1, table: uaLedger,
 		ops: []string{"cycle_count"}, actor: uaOperator,
 		reading: "the counter: Core's signed-in user (Handlers.binRecordCount, through RecordCount and " +
 			"RecordCountAt) or the Edge's stated actor, \"edge-operator\" when blank (Doors.binCount, through " +
-			"RecordCountAtLogRow)",
-		callers: []string{"service:BinService.RecordCountAt", "service:BinService.RecordCountAtLogRow"}},
+			"RecordCountAtLogRow, and Doors.countBrought)",
+		callers: []string{"service:BinService.recordCount", "service:CarriedCount.WriteTx"}},
 	"service:DeclarePersonsCountTx AppendBinUOP(audit.OpCycleCount, c.By)": {n: 1, table: uaLedger,
 		ops: []string{"cycle_count"}, actor: uaOperator,
 		reading: "the person who typed the count, as the station's log row names them (stationlog.PersonsCount.By, " +
 			"never a lifecycle actor), read by the page apply (declarePersons), which CoreDataService.HandleLogPage " +
 			"hands it as Page.Persons"},
-	"service:BinService.recordCount AppendBinUOPOverride(audit.OpCycleCountOverCapacity, actor)": {n: 1, table: uaLedger,
+	"service:BinService.countTx AppendBinUOPOverride(audit.OpCycleCountOverCapacity, actor)": {n: 1, table: uaLedger,
 		ops: []string{"cycle_count_over_capacity"}, actor: uaOperator,
 		reading: "the counter, as cycle_count's",
-		callers: []string{"service:BinService.RecordCountAt", "service:BinService.RecordCountAtLogRow"}},
+		callers: []string{"service:BinService.recordCount", "service:CarriedCount.WriteTx"}},
 	"service:stampDeclaredFullTx AppendBinUOP(audit.OpReleaseDeclaredFull, full.CalledBy)": {n: 1, table: uaLedger,
 		ops: []string{"release_declared_full"}, actor: uaOperator,
 		reading: "who declared the bin full (the Edge's declaration's called_by), from BinManifestService.recordProduced",
 		callers: []string{"service:BinManifestService.recordProduced"}},
 	"service:BinManifestService.ClearForReuseAtTx AppendBinUOPDeclared(op, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"clear_for_reuse", "released_capture_empty", "released_overpack"}, actor: uaNone, boundary: true,
-		reading: "op is the caller's (clear_for_reuse through ClearForReuseTx, or released_capture_empty from " +
+		reading: "op is the caller's (clear_for_reuse from every other, or released_capture_empty from " +
 			"clearCaptured), rewritten in the function to released_overpack, flagged a boundary, for a capture-empty " +
 			"below zero",
-		callers: []string{"service:BinManifestService.ClearForReuseTx", "uop:InventoryDeltaService.clearCaptured"}},
+		callers: []string{"engine:Engine.issueClear", "service:BinManifestService.ClearForReuseResolved",
+			"service:BinManifestService.ClearForReuseTx", "uop:InventoryDeltaService.clearCaptured"}},
 	"store:DB.UpdateBin AppendBinUOP(op, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"bin_retyped", "totes_edited"}, actor: uaNone,
 		reading: "op is chosen in the function from what the edit changed"},

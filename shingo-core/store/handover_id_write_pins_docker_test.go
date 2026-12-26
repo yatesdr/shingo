@@ -39,7 +39,7 @@ func TestHandoverIDWrite_TheYesRefusesAnEndedRow(t *testing.T) {
 	}
 
 	// The fleet said yes.
-	_, moved, err := db.FleetYes(o.ID, protocol.StatusPending, "sg-hiw-1", "", nil, "vendor order sg-hiw-1 created",
+	_, moved, err := db.FleetYes(o.ID, protocol.StatusPending, "sg-hiw-1", "", "", nil, "vendor order sg-hiw-1 created",
 		store.HistoryReason{}, protocol.OrderUpdate{})
 	testutil.MustNoErr(t, err, "the yes write")
 	after, err := db.GetOrder(o.ID)
@@ -79,7 +79,7 @@ func TestBlockRecord_TheYesReplacesAndTheAppendMerges(t *testing.T) {
 	yes := func(id int64, job string, actions map[string]string, what string) {
 		t.Helper()
 		testdb.SeedAsk(t, db, id, protocol.StatusQueued, job)
-		_, moved, err := db.FleetYes(id, protocol.StatusQueued, job, "", actions, "vendor order "+job+" created",
+		_, moved, err := db.FleetYes(id, protocol.StatusQueued, job, "", "", actions, "vendor order "+job+" created",
 			store.HistoryReason{}, protocol.OrderUpdate{})
 		if err != nil || !moved {
 			t.Fatalf("%s: moved=%v err=%v", what, moved, err)

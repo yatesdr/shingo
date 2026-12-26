@@ -721,26 +721,26 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				b := onStorage(t, f, "LD-A-EPOCH")
 				return loadBody(f, map[string]any{"uop_count": 5, "epoch": b.DeltaEpoch + 1, "expect": "bare"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-A-EPOCH (bare)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-A-EPOCH (bare)")},
 		{name: "a carrier read bare that holds a part is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.StorageNode.ID, "LD-A-NOTBARE")
 				return loadBody(f, map[string]any{"uop_count": 5, "epoch": b.DeltaEpoch, "expect": "bare"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-A-NOTBARE (PART-A)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-A-NOTBARE (PART-A)")},
 		{name: "a carrier read partial that is bare is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-NOTPART")
 				return loadBody(f, map[string]any{"uop_count": 5, "expect": "partial"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-A-NOTPART (bare)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-A-NOTPART (bare)")},
 		{name: "a carrier read partial that holds another part is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				testutil.MustNoErr(t, f.db.CreatePayload(&payloads.Payload{Code: "LD-OTHER", UOPCapacity: 50}), "another part")
 				b := testdb.CreateBinAtNode(t, f.db, "LD-OTHER", f.sd.StorageNode.ID, "LD-A-OTHERPART")
 				return loadBody(f, map[string]any{"uop_count": 5, "expect": "partial"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-A-OTHERPART (LD-OTHER)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-A-OTHERPART (LD-OTHER)")},
 		{name: "an expect the door has no term for is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-EMPTY")
@@ -782,14 +782,14 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				b := onStorage(t, f, "LD-R-BARE")
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-R-BARE (bare)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-R-BARE (bare)")},
 		{name: "a replace of another part is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				testutil.MustNoErr(t, f.db.CreatePayload(&payloads.Payload{Code: "LD-OTHER", UOPCapacity: 50}), "another part")
 				b := testdb.CreateBinAtNode(t, f.db, "LD-OTHER", f.sd.StorageNode.ID, "LD-R-OTHER")
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-R-OTHER (LD-OTHER)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-R-OTHER (LD-OTHER)")},
 		{name: "a replace of a carrier at 0 is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.StorageNode.ID, "LD-R-ZERO")
@@ -797,13 +797,13 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				b = binByLabel(t, f.db, "LD-R-ZERO")
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-R-ZERO (PART-A)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-R-ZERO (PART-A)")},
 		{name: "a replace whose generation moved is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.StorageNode.ID, "LD-R-EPOCH")
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch + 1, "expect": "replace"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-R-EPOCH (PART-A)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-R-EPOCH (PART-A)")},
 		{name: "a replace of a carrier a live order holds is refused, its clear with it",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.StorageNode.ID, "LD-R-HELD")

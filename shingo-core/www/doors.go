@@ -97,23 +97,22 @@ type AskDoor struct {
 }
 
 // AskDoors is every kind Core answers (protocol.AskKinds, in its order), each
-// over its body. Seven kinds replay: a repeat gets their first answer. The LOAD,
-// the CLEAR and the PUSH order the bin's trip, which that answer names. The home clear
-// refuses a second clear of a live one (engine/clear_home.go). The loader
-// retrieve authors orders, and an unattributed ask subtracts nothing
-// (episodeOutstanding), so a repeat would order again. The part create writes a
-// part, and the changeover act cancels and redirects orders. Every other kind's
-// repeat should be harmless (a read, the reseat's re-announce, a kept spot
-// decided again, a mark) or refused by the epoch its request carries
-// (the count).
+// over its body. Nine kinds replay: a repeat gets their first answer. The LOAD,
+// the CLEAR and the PUSH order the bin's trip, which that answer names. The count
+// is a second declaration if it runs again, and the hold may have been put on
+// again since. The home clear refuses a second clear of a live one
+// (engine/clear_home.go). The loader retrieve authors orders, and an unattributed
+// ask subtracts nothing (episodeOutstanding), so a repeat would order again. The
+// part create writes a part, and the changeover act cancels and redirects orders.
+// Every other kind's repeat should be harmless (a read, a kept spot decided again).
 // PIN: TestCensus_AskKinds
 func (d *Doors) AskDoors() []AskDoor {
 	return []AskDoor{
 		{protocol.AskBinLoad, d.AskBinLoad, true},
 		{protocol.AskBinPush, d.AskBinPush, true},
-		{protocol.AskBinCount, d.AskBinCount, false},
+		{protocol.AskBinCount, d.AskBinCount, true},
 		{protocol.AskBinClear, d.AskBinClear, true},
-		{protocol.AskQualityHold, d.AskQualityHold, false},
+		{protocol.AskQualityHold, d.AskQualityHold, true},
 		{protocol.AskClearHome, d.AskClearHome, true},
 		{protocol.AskPreflight, d.AskPreflight, false},
 		{protocol.AskReleasePoints, d.AskReleasePoints, false},
@@ -146,7 +145,7 @@ func (d *Doors) AskBinLoad(station string, raw json.RawMessage) asks.Result {
 // station.
 func (d *Doors) AskBinPush(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinPushRequest) asks.Result {
-		return d.binPush(station, req, false)
+		return d.countStands(station, req.Count, d.binPush(station, req, false))
 	})
 }
 
@@ -162,7 +161,7 @@ func (d *Doors) AskBinCount(station string, raw json.RawMessage) asks.Result {
 // the asking station.
 func (d *Doors) AskBinClear(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinClearRequest) asks.Result {
-		return d.binClear(station, req, false)
+		return d.countStands(station, req.Count, d.binClear(station, req, false))
 	})
 }
 
@@ -381,7 +380,7 @@ func (d *Doors) loaderRetrieve(station string, req protocol.LoaderRetrieveReques
 		Origin: asker, OrderType: pull, SourceNode: req.SourceNode, AnySource: req.AnySource,
 		SkipAutoConfirm: req.SkipAutoConfirm,
 		StationID:       station, LoaderID: id, PayloadCode: req.PayloadCode, Payloads: req.Payloads, MemberNode: req.MemberNode,
-		Want: req.Count, OriginID: req.OriginID, OriginClass: origin,
+		Want: req.Count, OriginID: req.OriginID, OriginClass: origin, Seen: req.Seen,
 	}, cfg)
 	out := protocol.LoaderRetrieveResponse{Want: res.Want, Created: []string{}, Skipped: res.Skipped}
 	for _, o := range res.Created {

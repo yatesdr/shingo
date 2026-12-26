@@ -16,8 +16,8 @@ package www
 //
 // Rendering makes no call to Core, and nothing is blanked for being old: a
 // copy unconfirmed for FeedAsOfAfter shows "as of HH:MM". The page reloads on
-// the SSE `containment` event; the release verb still refuses a bin no longer
-// standing at the node.
+// the SSE `containment` event. Core decides on each Verify Good and Recall, and
+// the row says that one waits for it, or was refused (engine/order_buttons.go).
 
 import (
 	"encoding/json"
@@ -49,6 +49,9 @@ type containmentFlagRow struct {
 	ActivatedAt   string `json:"activated_at"`
 	DeactivatedBy string `json:"deactivated_by"`
 	DeactivatedAt string `json:"deactivated_at"`
+	// Moves is each bin of a recall of the part that Core has not answered for,
+	// or refused.
+	Moves []containmentMove `json:"moves,omitempty"`
 }
 
 type containmentHeldRow struct {
@@ -58,6 +61,9 @@ type containmentHeldRow struct {
 	NodeName    string `json:"node_name"`
 	HoldBy      string `json:"hold_by"`
 	HoldAt      string `json:"hold_at"`
+	// Press is what the row says of the last UNHOLD of the bin that Core has not
+	// answered, or refused; nil for neither.
+	Press *domain.TilePress `json:"press,omitempty"`
 }
 
 // containmentBin is one bin at one containment node as the page renders it —
@@ -68,6 +74,20 @@ type containmentBin struct {
 	Label       string `json:"label"`
 	PayloadCode string `json:"payload_code"`
 	UOP         int    `json:"uop"`
+	// Press is what the row says of a VERIFY GOOD of the bin that Core has not
+	// answered, or refused; nil for neither.
+	Press *domain.TilePress `json:"press,omitempty"`
+}
+
+// containmentMove is a bin whose order a button of this page sent and Core has not
+// taken, or refused, with what the page says of it.
+type containmentMove struct {
+	Button      string            `json:"button"`
+	Node        string            `json:"node"`
+	BinID       int64             `json:"bin_id"`
+	Label       string            `json:"label"`
+	PayloadCode string            `json:"payload_code"`
+	Press       *domain.TilePress `json:"press"`
 }
 
 // containmentSection is one containment node's render block: the node, the
@@ -88,6 +108,9 @@ type containmentView struct {
 	Flags    []containmentFlagRow
 	HeldBins []containmentHeldRow
 	Sections []containmentSection
+	// Moves is those that no row of the page is about any more: the bin has left
+	// its spot, or the part is no longer contained.
+	Moves []containmentMove
 	// AsOf is the plant-time HH:MM the held copy was last current at, set
 	// only when that is longer ago than engine.FeedAsOfAfter.
 	AsOf string
@@ -106,6 +129,7 @@ func (h *Handlers) handleContainmentPage(w http.ResponseWriter, r *http.Request)
 		"Containment": v.Flags,
 		"Sections":    v.Sections,
 		"HeldBins":    v.HeldBins,
+		"Moves":       v.Moves,
 		"AsOf":        v.AsOf,
 		"Notice":      v.Notice,
 	})
@@ -113,7 +137,7 @@ func (h *Handlers) handleContainmentPage(w http.ResponseWriter, r *http.Request)
 
 // apiGetContainmentState is the page's JSON twin, the same picture for a
 // poller; no page in the tree reads it (the page reloads on the SSE
-// containment event). "as_of" and "notice" appear only when set.
+// containment event). "as_of", "notice" and "moves" appear only when set.
 func (h *Handlers) apiGetContainmentState(w http.ResponseWriter, r *http.Request) {
 	v, err := h.containmentPicture()
 	if err != nil {
@@ -121,6 +145,9 @@ func (h *Handlers) apiGetContainmentState(w http.ResponseWriter, r *http.Request
 		return
 	}
 	body := map[string]any{"containment": v.Flags, "sections": v.Sections, "held_bins": v.HeldBins}
+	if len(v.Moves) > 0 {
+		body["moves"] = v.Moves
+	}
 	if v.AsOf != "" {
 		body["as_of"] = v.AsOf
 	}
@@ -142,7 +169,7 @@ func (h *Handlers) containmentPicture() (containmentView, error) {
 	dests := map[string]protocol.ContainmentDestination{}
 	if state, held := h.engine.LocalContainment(); held {
 		v.Flags = containmentFlagRows(state.Containment)
-		v.HeldBins = containmentHeldRows(state.HeldBins)
+		v.HeldBins = containmentHeldRows(state.HeldBins, state.Presses)
 		for _, d := range state.Destinations {
 			dests[d.Node] = d
 		}
@@ -151,7 +178,78 @@ func (h *Handlers) containmentPicture() (containmentView, error) {
 		v.Notice = containmentNoData
 	}
 	v.Sections = containmentSections(claimRows, dests)
+	moves, err := h.containmentMoves(claimRows, dests)
+	if err != nil {
+		return v, err
+	}
+	for _, m := range moves {
+		if !v.placeMove(m) {
+			v.Moves = append(v.Moves, m)
+		}
+	}
 	return v, nil
+}
+
+// placeMove puts m on the row it was pressed on: a VERIFY GOOD's bin's, or a
+// recall's part's while it is contained. False when the page has no such row.
+func (v *containmentView) placeMove(m containmentMove) bool {
+	if m.Button == domain.ButtonRecall {
+		for i := range v.Flags {
+			if f := &v.Flags[i]; f.Active && f.PayloadCode == m.PayloadCode {
+				f.Moves = append(f.Moves, m)
+				return true
+			}
+		}
+		return false
+	}
+	for i := range v.Sections {
+		for j := range v.Sections[i].Bins {
+			if b := &v.Sections[i].Bins[j]; b.BinID == m.BinID {
+				b.Press = m.Press
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// containmentMoves is this page's two buttons' orders that Core has not taken,
+// from the station's own rows, and those it refused, from the engine.
+func (h *Handlers) containmentMoves(claims []domain.NodeClaim, dests map[string]protocol.ContainmentDestination) ([]containmentMove, error) {
+	live, err := h.engine.OrderService().ListActive()
+	if err != nil {
+		return nil, err
+	}
+	kids := make(map[string][]string, len(dests))
+	for name, d := range dests {
+		kids[name] = d.Children
+	}
+	has, bins := destinationHas(kids), h.engine.LocalNodeBins().Rows
+	var out []containmentMove
+	add := func(m containmentMove) {
+		if m.Button != domain.ButtonRecall && m.Button != domain.ButtonVerifyGood {
+			return // a station's
+		}
+		if b := bins[m.Node]; b.BinID == m.BinID {
+			m.Label = b.BinLabel
+		}
+		out = append(out, m)
+	}
+	for i := range live {
+		o := &live[i]
+		if o.BinID == nil || !o.AwaitsCore() {
+			continue
+		}
+		button := domain.QualityButton(o, claims, has)
+		add(containmentMove{Button: button, Node: o.SourceNode, BinID: *o.BinID, PayloadCode: o.PayloadCode,
+			Press: &domain.TilePress{Text: domain.PressWaits(button, o.CreatedAt)}})
+	}
+	if state, held := h.engine.LocalContainment(); held {
+		for _, r := range state.Refused {
+			add(containmentMove{Button: r.Button, Node: r.Node, BinID: r.BinID, PayloadCode: r.PayloadCode, Press: &r.Says})
+		}
+	}
+	return out, nil
 }
 
 // containmentSections groups the claims per destination, in claim order, with
@@ -216,12 +314,12 @@ func containmentFlagRows(rows []protocol.PayloadContainmentRow) []containmentFla
 	return out
 }
 
-func containmentHeldRows(rows []protocol.HeldBinRow) []containmentHeldRow {
+func containmentHeldRows(rows []protocol.HeldBinRow, presses map[int64]*domain.TilePress) []containmentHeldRow {
 	out := make([]containmentHeldRow, len(rows))
 	for i, r := range rows {
 		out[i] = containmentHeldRow{
 			BinID: r.BinID, Label: r.Label, PayloadCode: r.PayloadCode,
-			NodeName: r.NodeName, HoldBy: r.HoldBy, HoldAt: wireTimeText(r.HoldAt),
+			NodeName: r.NodeName, HoldBy: r.HoldBy, HoldAt: wireTimeText(r.HoldAt), Press: presses[r.BinID],
 		}
 	}
 	return out
@@ -305,8 +403,9 @@ func (h *Handlers) apiContainmentRelease(w http.ResponseWriter, r *http.Request)
 // bin held while in transit, or whose containment move died unobserved,
 // otherwise stays on the held list: no release path reaches it, and the
 // hold's purpose (keeping it out of the ordinary flow) is served by the
-// marker, not by anything that would clear it. The clear is an ask to Core
-// (engine.ClearBinQualityHold), attributed to the containment screen.
+// marker, not by anything that would clear it. The clear is a press on the bin
+// (engine.ClearBinQualityHold), attributed to the containment screen, and the
+// bin's row says that it waits for Core, or Core's refusal of it.
 func (h *Handlers) apiContainmentUnhold(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		BinID int64 `json:"bin_id"`
@@ -325,10 +424,9 @@ func (h *Handlers) apiContainmentUnhold(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := marker.ClearBinQualityHold(req.BinID, "containment-screen"); err != nil {
-		if writeAskPending(w, r, err) {
-			return
+		if !writeAskPending(w, r, err) {
+			writeRefusal(w, http.StatusBadRequest, err)
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")

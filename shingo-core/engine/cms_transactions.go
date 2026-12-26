@@ -97,18 +97,18 @@ func (e *Engine) ClearForReuseAndBookDeparture(binID, nodeID int64, binTypeID *i
 // ClearForReuseStampAndBookDeparture is ClearForReuseAndBookDeparture with the
 // two-stage stamp: under StampMarker or StampCarrier the type written is
 // resolved inside the clear's own transaction (bins.ResolveBareStampTx) and
-// binTypeID is ignored; under StampNone it is the explicit binTypeID, exactly
-// as before.
+// binTypeID is ignored; under StampNone it is the explicit binTypeID.
 //
 // layers is the height a person declared with the CLEAR (BinClearRequest
 // .Layers), nil when none was: written after the clear and the stamp, as layers
 // × the cart's own totes per layer (BinManifestService.DeclareTotesTx). beside
-// is what the caller commits with the clear.
+// is what the caller commits with the clear; the departure is of the count it
+// brings (Beside.Count), else of Core's.
 func (e *Engine) ClearForReuseStampAndBookDeparture(binID, nodeID int64, binTypeID *int64, stamp bins.BareStamp, layers *int, beside service.Beside) (int64, error) {
 	// No rows when nothing is owed to CMS: the node resolves to no boundary (an
 	// untagged clear is invisible to CMS), the bin is drained or bare, or the
 	// build failed, which buildClearDeparture has already counted and named.
-	txns := e.buildClearDeparture(binID, nodeID)
+	txns := e.buildClearDeparture(binID, nodeID, beside.Count.HeldNow())
 	epoch, err := e.binManifest.ClearForReuseResolved(binID, func(tx *sql.Tx) (*int64, error) {
 		if err := bookDepartureTx(tx, binID, txns, "clear"); err != nil {
 			return nil, err
@@ -158,7 +158,7 @@ func (e *Engine) departureBooked(txns []*cms.Transaction) {
 // after the commit. beside is ReplaceAtLine's. Returns the final epoch and the
 // count written.
 func (e *Engine) ReplaceAndBookDeparture(binID, nodeID int64, manifestJSON, payloadCode string, declared *int64, beside service.Beside) (int64, int, error) {
-	txns := e.buildClearDeparture(binID, nodeID)
+	txns := e.buildClearDeparture(binID, nodeID, nil)
 	epoch, uop, err := e.binManifest.ReplaceAtLine(binID, manifestJSON, payloadCode, declared, func(tx *sql.Tx) error {
 		return bookDepartureTx(tx, binID, txns, "replace")
 	}, beside)
@@ -177,10 +177,12 @@ func (e *Engine) ReplaceAndBookDeparture(binID, nodeID int64, manifestJSON, payl
 // inventory feed must not brake the plant. The loss is counted into
 // cmsBuildFailures, which ranks first on the health verdict, and the log line
 // names the payload and uop_remaining while the clear is about to destroy them.
-func (e *Engine) buildClearDeparture(binID, nodeID int64) []*cms.Transaction {
+// held is material.ClearEvent.Held.
+func (e *Engine) buildClearDeparture(binID, nodeID int64, held *int) []*cms.Transaction {
 	txns, uncounted, err := material.BuildClearTransactions(e.db, material.ClearEvent{
 		BinID:  binID,
 		NodeID: nodeID,
+		Held:   held,
 	})
 	if err != nil {
 		e.cmsBuildFailures.Add(1)

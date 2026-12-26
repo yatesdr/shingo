@@ -231,7 +231,7 @@ func consumeWordSeat(seated bool, pile int) func(t *testing.T, eng *Engine) int6
 	return func(t *testing.T, eng *Engine) int64 {
 		_, nodeID, _, _ := emptySeat(t, eng, "WTX", "PART-WTX", 100)
 		if pile > 0 {
-			_, err := lineside.Capture(eng.db.DB, nodeID, "PART-WTX", pile)
+			_, err := lineside.Capture(eng.db.DB, nodeID, 0, "PART-WTX", pile)
 			testutil.MustNoErr(t, err, "the pile")
 		}
 		if seated {
@@ -301,7 +301,7 @@ var cartWords = []struct {
 			body, err := json.Marshal(protocol.SeatRepairAnswer{Node: wordNode, Saw: saw, PlacedSeq: 11})
 			testutil.MustNoErr(t, err, "encode the answer")
 			applySeatRepair(r.eng, &protocol.EdgeAnswer{Kind: protocol.AskSeatRepair, Status: protocol.AnswerOK, Body: body},
-				&seatAsk{nodeID: r.nodeID, node: wordNode, saw: saw})
+				&seatAsk{nodeID: r.nodeID, node: wordNode, saw: saw}, nil)
 		}},
 }
 

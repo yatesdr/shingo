@@ -365,12 +365,10 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 		}},
 		{"the LOAD's seat", func(eng *Engine, nodeID, binID int64) {
 			node, err := eng.db.GetProcessNode(nodeID)
-			rt, rerr := eng.db.GetProcessNodeRuntime(nodeID)
-			if err != nil || rerr != nil {
+			if err != nil {
 				return
 			}
-			other := binID + 1
-			eng.seatManuallyLoadedBin(node, rt, nil, &other, 9, 7, "PART-LOADED")
+			eng.seatManuallyLoadedBin(node, nil, binID+1, 9, 7, "PART-LOADED")
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

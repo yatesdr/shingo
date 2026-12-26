@@ -640,25 +640,18 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 	// An operator-cancelled order lands the task abandoned, not cancelled: the
 	// changeover stays active and a cancelled task is not terminal, so cutover
 	// would block with no way out. A failed order lands NodeTaskError (it waits
-	// on a retry). The note is the order's own cancel reason from Core.
-	// PIN: TestChangeover_OrphanCancelStampsTask
+	// on a retry). The note is the order's own reason from Core, either way.
+	// PIN: TestChangeover_OrphanCancelStampsTask, TestChangeover_OrphanFailStampsTask
 	newState := domain.NodeTaskAbandoned
-	note := "order cancelled"
-	if why := e.orderEndReason(order.ID, orders.StatusCancelled); why != "" {
-		note += ": " + why
-	}
 	if order.Status == orders.StatusFailed {
 		newState = domain.NodeTaskError
-		note = ""
 	}
 	if err := e.db.UpdateChangeoverNodeTaskState(task.ID, newState); err != nil {
 		log.Printf("orphan: update task %d to %s: %v", task.ID, newState, err)
 		return
 	}
-	if note != "" {
-		if err := e.db.SetChangeoverNodeTaskSkipNote(task.ID, note); err != nil {
-			log.Printf("orphan: set skip note on task %d: %v", task.ID, err)
-		}
+	if err := e.db.SetChangeoverNodeTaskSkipNote(task.ID, e.orderEndNote(order.ID, order.Status)); err != nil {
+		log.Printf("orphan: set skip note on task %d: %v", task.ID, err)
 	}
 	log.Printf("orphan: task %d stamped %s for order %d (%s)", task.ID, newState, order.ID, order.Status)
 	node, err := e.db.GetProcessNode(task.ProcessNodeID)
@@ -666,6 +659,16 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 		return
 	}
 	e.pokeCutover(node.ProcessID)
+}
+
+// orderEndNote is the note a node task keeps of a leg of its that failed or was
+// cancelled: which, and why where Core said (orderEndReason).
+func (e *Engine) orderEndNote(orderID int64, status protocol.Status) string {
+	note := "order " + string(status)
+	if why := e.orderEndReason(orderID, status); why != "" {
+		note += ": " + why
+	}
+	return note
 }
 
 // orderEndReasonMax bounds the reason a chip line carries.
@@ -707,6 +710,10 @@ func (e *Engine) handleNodeOrderFailed(failed OrderFailedEvent) {
 	node, err := e.db.GetProcessNode(*order.ProcessNodeID)
 	if err != nil {
 		return
+	}
+
+	if order.CoreVersion == 0 { // Core has said nothing of it but this: refused at its birth
+		e.buttonRefused(node, order, failed.Reason)
 	}
 
 	// The failed order stays in runtime tracking: it gates nothing

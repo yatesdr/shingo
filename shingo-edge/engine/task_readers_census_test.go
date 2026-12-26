@@ -21,6 +21,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/service"
 	"shingoedge/store/processes"
 )
 
@@ -90,11 +91,12 @@ var nodeTaskReaders = map[string]string{
 	"engine/operator_cancel_request.go:CancelRequest":                        "calls off a request made before START",
 	"engine/operator_changeover_cutover.go:autoConfirmDeliveredLinkedOrders": "confirms nothing",
 	"engine/operator_changeover_cutover.go:canCompleteChangeover":            "holds the cutover, naming the position",
+	"engine/operator_changeover_cutover.go:completeCutoverLocked":            "gives it to cutoverBlockers, which holds the cutover as canCompleteChangeover does",
 	"engine/operator_guards.go:changesNothingAt":                             "a change, by its situation",
 	"engine/operator_guards.go:taskAt":                                       "gives it to changesNothingAt and CancelRequest",
 	"engine/operator_node_changeover.go:ReplanChangeoverNode":                "Retry is refused",
 	"engine/operator_node_changeover.go:loadChangeoverNode":                  "gives it to ReplanChangeoverNode",
-	"service/release_render.go:OfferClaimAt":                                 "the entering style's claim",
+	"service/release_render.go:OfferClaimsAt":                                "the entering style's claim",
 	"service/station_robot_watch.go:RobotWatchOrders":                        "the old robots are watched",
 
 	// the sim's operator
@@ -104,6 +106,7 @@ var nodeTaskReaders = map[string]string{
 	// a person ends the wait: Skip, Complete Station, CANCEL
 	// PIN: TestAWaitingPosition_APersonEndsTheWait, TestForcedCutover_TheOldRobotsLeftThereAreNotReleased
 	"engine/operator_node_changeover.go:SwitchNodeToTarget":       "ends it switched, or line_cleared at a drop",
+	"engine/operator_node_changeover.go:openTaskAt":               "gives it to SwitchNodeToTarget",
 	"engine/operator_changeover_cancel.go:cancelChangeoverWrites": "ends it cancelled",
 
 	// the Changeover page, and a refused START
@@ -251,6 +254,7 @@ func (h *relHarness) stillWaits(co *processes.Changeover, when string) {
 // the task still waits: it is the changeover's, and that robot was never its.
 // So at a position the new style swaps and at one it drops, whose task a removal
 // of its own finishes at the lift, and one that found no bin finishes at once.
+// cost: 10 leaves, each its own station and database driven to a waiting position: the readers under test are the engine's own handlers.
 func TestAWaitingPosition_WhateverItsOldRobotsDoItWaits(t *testing.T) {
 	t.Parallel()
 	for name, does := range map[string]func(h *relHarness){
@@ -301,9 +305,9 @@ func TestAWaitingPosition_WhatItsReadersAnswer(t *testing.T) {
 			return fmt.Sprint(len(watched), watched[h.order("evac").UUID] == h.leg("evac"), err)
 		}(), "2 true <nil>"},
 		{"the claim its tile runs on", func() string {
-			claim, err := h.eng.stationService.OfferClaimAt(node, rt)
-			testutil.MustNoErr(t, err, "the tile's claim")
-			return claim.PayloadCode
+			claims, err := h.eng.stationService.OfferClaimsAt(node, rt)
+			testutil.MustNoErr(t, err, "the tile's claims")
+			return service.OfferClaim(claims).PayloadCode
 		}(), fxPartNext},
 	} {
 		if c.got != c.want {

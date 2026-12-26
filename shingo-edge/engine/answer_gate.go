@@ -75,6 +75,14 @@ func (r *coreAsks) find(subject, id string) (coreAsk, bool) {
 	return coreAsk{}, false
 }
 
+// answered is the kept ask of subject whose answer was taken last; ok false for
+// none.
+func (r *coreAsks) answered(subject string) (coreAsk, bool) {
+	seq := r.taken[subject]
+	a := r.kept[seq%coreAsksKept]
+	return a, seq != 0 && a.seq == seq
+}
+
 // SentToCore records a heartbeat or a register (subject) this process is
 // about to send Core, by its envelope id, so TakeCoreAnswer can take Core's
 // answer to it. Called before the publish, so the answer cannot arrive first.

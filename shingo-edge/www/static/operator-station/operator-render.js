@@ -4,7 +4,7 @@ import { toast } from '/static/shared/notice.js';
 import { countBracketed, typedNote } from '/static/shared/count-words.js';
 import { getView, claimedNodes, getLink } from './operator-state.js';
 import { tileView } from './operator-tile.js';
-import { loaderOf, isDedicated, isUnloaderWindow, windowAct, boardLayout, isBoard, staleSign } from './operator-board-model.js';
+import { loaderOf, isDedicated, isUnloaderWindow, outboundOf, pressWaits, windowAct, boardLayout, isBoard, staleSign } from './operator-board-model.js';
 import { clearChoices, choiceLabel, heightWords, isLit, clearHighlight } from './operator-board-model.js';
 import { ratioFor } from './operator-board-model.js';
 import { binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
@@ -430,7 +430,7 @@ function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
         const ratio = ratioFor((getView() || {}).load_templates, null, part);
         openKeypad(nodeID, count || 0, {
             // Above a ratio of 1 the box takes parts.
-            title: ratio > 1 ? 'Count on this carrier (parts)' : 'Count on this carrier',
+            title: ratio > 1 ? 'Count on this bin (parts)' : 'Count on this bin',
             sends: true,
             note: function(qty) { return typedNote(qty, ratio, pack); },
             onOk: function(_n, qty) {
@@ -460,16 +460,28 @@ function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
     document.body.appendChild(overlay);
 }
 
-// discardWords is the clear's discard line: the slot's count at its bin's
+// discardWords is the clear's discard line: the window's count at its bin's
 // part's ratio (the view's load templates; count-words.js countBracketed),
-// "This slot still counts 50 UoP (404 parts)." above a ratio of 1, the count
+// "This bin still counts 50 UoP (404 parts)." above a ratio of 1, the count
 // alone at 1.
 function discardWords(nodeID, discarding) {
     const view = getView() || {};
-    const tile = (view.nodes || []).find(n => n.node && n.node.id === nodeID);
+    const tile = tileAt(nodeID);
     const part = tile && tile.bin_state ? tile.bin_state.payload_code || '' : '';
     const said = countBracketed(discarding, ratioFor(view.load_templates, null, part), String(discarding), '');
-    return 'This slot still counts ' + said + '. Confirming writes it to zero.';
+    return 'This bin still counts ' + said + '. Confirming writes it to zero.';
+}
+
+function tileAt(nodeID) {
+    return ((getView() || {}).nodes || []).find(n => n.node && n.node.id === nodeID);
+}
+
+// goesTo is where a window's bin goes from here, by its loader's outbound
+// (outboundOf), '' where it goes nowhere: a line pulls it, or no outbound is set.
+function goesTo(nodeID) {
+    const tile = tileAt(nodeID);
+    const loader = tile && loaderOf(tile);
+    return loader && !loader.pulled_directly ? outboundOf(tile) : '';
 }
 
 // confirmUnloadSwap confirms the unloader swap (clear-bin) before it fires: it
@@ -504,8 +516,10 @@ export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit,
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
     panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Full pulled, empty filled?' }));
+    const to = goesTo(nodeID);
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Confirms the bin is unloaded. The empty returns to the supermarket and the next full is requested.' }));
+        textContent: to ? 'Confirms the bin is unloaded. The empty goes to ' + to + ' and the next full is requested.'
+            : 'Confirms the bin is unloaded. The next full is requested.' }));
     if (discarding > 0) {
         panel.appendChild(el('div', { className: 'os-co-picker-subtitle os-co-picker-warn',
             textContent: discardWords(nodeID, discarding) }));
@@ -518,7 +532,7 @@ export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit,
     if (choices.length > 0 && !autoCode) {
         // Two or more choices: show the picker so the operator selects one.
         panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-            textContent: 'Select dunnage type for this carrier:' }));
+            textContent: 'Select the type of this bin:' }));
         choices.forEach(function(choice) {
             const btn = el('button', { className: 'os-co-picker-btn' + (isLit(choice, lit) ? ' os-co-picker-btn--lit' : ''),
                 textContent: choiceLabel(choice), dataset: SENDS });
@@ -628,9 +642,10 @@ function confirmFullOff(nodeID, discarding) {
 // already answers, so it is one tap — or, where the group wants heights of the
 // window's type, one tap per height beside it (the type stays Core's).
 function confirmSendOn(nodeID, carriers, lit) {
+    const to = goesTo(nodeID);
     oneTapPanel(nodeID, 'Cart, no bin',
         [el('div', { className: 'os-co-picker-subtitle', textContent: 'Put an empty bin on it, then send it on.' })],
-        'Send on', 'Goes to the empties supermarket. No type to pick — it\'s the cart it came in as.', sendOnHeights(carriers), lit);
+        'Send on', (to ? 'Goes to ' + to + '. ' : '') + 'No type to pick — it\'s the cart it came in as.', sendOnHeights(carriers), lit);
 }
 
 // sendOnHeights is the wanted heights a bare cart's one tap is offered beside:
@@ -665,7 +680,7 @@ function confirmStageTwoOn(nodeID, carriers, lit, on) {
 
 // confirmPushEmpty shows a confirmation panel for an empty carrier sitting in an
 // unloader window. PUSH EMPTY has Core send the carrier binID, the one the tile
-// showed, to the supermarket, and the node can request a fresh full bin.
+// showed, to the loader's outbound, and the node can request a fresh full bin.
 //
 // bare is the carrier's bin_state.bare: a stage-2 cart with no bin on it gets
 // the one-tap Send on panel instead (confirmSendOn), or, at a takes_bare
@@ -681,9 +696,10 @@ function confirmPushEmpty(nodeID, binID, carriers, bare, lit, stageTwo, cartType
     }
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
-    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Empty bin in slot' }));
+    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Empty bin at the window' }));
+    const to = goesTo(nodeID);
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Send the empty carrier to the supermarket so a full bin can be requested.' }));
+        textContent: 'Send the empty bin ' + (to ? 'to ' + to : 'on') + ' so a full one can be requested.' }));
 
     // PUSH EMPTY declares nothing: the cart keeps its tote number.
     const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH EMPTY', dataset: SENDS });
@@ -701,7 +717,7 @@ function confirmPushEmpty(nodeID, binID, carriers, bare, lit, stageTwo, cartType
     const choices = clearChoices(getView(), carriers, cartType, lit);
     if (choices.length > 0) {
         panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-            textContent: 'Or push it out and correct the carrier type:' }));
+            textContent: 'Or push it out and correct the bin type:' }));
         choices.forEach(function(choice) {
             const btn = el('button', { className: 'os-co-picker-btn' + (isLit(choice, lit) ? ' os-co-picker-btn--lit' : ''),
                 textContent: 'PUSH AS ' + choiceLabel(choice), dataset: SENDS });
@@ -726,13 +742,15 @@ function confirmPushEmpty(nodeID, binID, carriers, bare, lit, stageTwo, cartType
 // sends it, or one nothing is taking away (pushOf). The type rides the button
 // the way EMPTY ON carried it, because that is the operator's whole vocabulary:
 // tap, panel, button. Core takes the hold off and makes the bin's trip out if
-// it has none.
+// it has none. While a press there waits for Core, the panel says that in place
+// of what it does: after a CLEAR the bin is not a loaded one.
 function confirmPush(nodeID, binID, payload, cartType) {
+    const tile = tileAt(nodeID);
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
     panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Send the bin' }));
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'The loaded bin goes on its way.' }));
+        textContent: tile && pressWaits(tile) ? tile.press.text : 'The loaded bin goes on its way.' }));
     const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH · ' + (cartType || payload || ''), dataset: SENDS });
     push.addEventListener('click', function() {
         overlay.remove();

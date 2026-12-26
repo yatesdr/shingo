@@ -266,6 +266,16 @@ and anything unsure sends the swap:
   carrier moved off by hand), known and not drained (an unknown carrier plans the swap, and a drained consume carrier
   is a starved line).
 
+**The cutover looks again at a side left out on an empty.** The line runs the leaving style until the cutover, so it can
+put that style's parts into the empty. A cutover asked for while such a side's bin holds parts, by the station's count,
+is refused and names the bin; the side goes back to waiting, and its swap is ordered as any waiting position's is, after
+its partner's bin where the line pulls from it. A forced cutover goes past it, and the changeover's row says so. The list
+of what the cutover waits on does not show such a side beforehand: until a cutover is asked for, nothing orders its swap.
+Tests: `TestCutover_ASideLeftOutThatHoldsPartsIsSwappedFirst`,
+`TestCutover_ForcedPastASideLeftOutThatHoldsPartsSaysSo`,
+`TestCutover_ASideLeftOutThatThePairStillRunsOnWaitsForItsPartner`,
+`TestCutover_AFlipLeftUnfinishedIsNotHeldByPartsMadeSince`.
+
 Tests: `TestSequentialChangeover_ASideIsLeftOutOnlyHoldingAnEmpty`,
 `TestSequentialReuseSkip_OnlyASideHoldingAnEmptyIsLeftOut`,
 `TestSequentialReuseSkip_ASideStaysWhenTheEnteringPartRidesItsEmpty`, `TestSequentialReuseSkip_NoCatalogNoSkip`,

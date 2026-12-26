@@ -290,6 +290,50 @@ func intentWorkerRunning(eng *Engine) bool {
 	return eng.intents.running
 }
 
+// TestHeldRelease_SaysOnceWhatHoldsBothRobots: one RELEASE holds both robots of
+// a pair for one reason, and the person reads that reason once: at a line's
+// pair, and at the same pair inside a changeover, whose door is another.
+func TestHeldRelease_SaysOnceWhatHoldsBothRobots(t *testing.T) {
+	t.Parallel()
+	const S = protocol.StatusStaged
+	coreAway := func(h *relHarness) {
+		h.core.mu.Lock()
+		h.core.pointsDown = true
+		h.core.mu.Unlock()
+	}
+	pair := pairAt(pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleProduce}, "evac", S, "supply", S)
+	for _, c := range []struct {
+		name  string
+		build func(h *relHarness)
+		says  string
+	}{
+		{"Core away", func(h *relHarness) { pair(h); coreAway(h) }, "waiting for Core"},
+		{"the light curtain", withCurtain(curtainLive, pair),
+			"Release the light curtain at SYN-PRESS: the robot goes when it clears."},
+		{"Core away in a changeover", func(h *relHarness) {
+			coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S)(h)
+			coreAway(h)
+		}, "waiting for Core"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			c.build(h)
+			err := h.eng.ReleaseStagedOrders(h.nodeID, ReleaseDisposition{CalledBy: "operator"})
+			var held *release.HeldError
+			if !errors.As(err, &held) || len(held.Sentences) != 2 {
+				t.Fatalf("fixture: RELEASE = %v, want both robots held", err)
+			}
+			if err.Error() != c.says {
+				t.Errorf("RELEASE says %q, want %q", err, c.says)
+			}
+		})
+	}
+	if got := release.NewHeldError(release.G3, []string{"one", "another", "one"}).Error(); got != "one; another" {
+		t.Errorf("two reasons read %q, want each once, in order", got)
+	}
+}
+
 // TestIntentWorker_AStoppedEngineReleasesNothing: Stop ends the release-intent
 // worker and its 15 s floor, and a wake on a stopped engine does nothing.
 // Engine A is started and stopped; engine B is started on the same database

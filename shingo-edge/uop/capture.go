@@ -2,7 +2,6 @@ package uop
 
 import (
 	"database/sql"
-	"fmt"
 	"log"
 
 	"shingo/protocol"
@@ -21,8 +20,9 @@ type CaptureEvent struct {
 	// DispositionCaptureLineside captures.
 	Disposition ReleaseDisposition
 
-	// BinID and PayloadCode are the released bin the parts came off, and the
-	// order's recorded payload; BinID 0 is logged loud.
+	// BinID and PayloadCode are the released bin the parts came off, which the
+	// capture's log row names, and the order's recorded payload; BinID 0 is
+	// logged loud.
 	BinID       int64
 	PayloadCode string
 
@@ -33,7 +33,7 @@ type CaptureEvent struct {
 	// InTx, when set, runs in the same transaction as the pile writes: the
 	// caller's record of what it captured (the release ledger), so the gains
 	// and their record commit together or not at all. The in-memory level
-	// marks and the bin's reduction follow the commit.
+	// marks follow the commit.
 	InTx func(tx *sql.Tx) error
 
 	// SuppressBinDelta is true for the supply leg (Order A) of a
@@ -51,10 +51,9 @@ type CaptureEvent struct {
 //     the node's active pile of the part (never a stranded one), and the
 //     pile's level marked.
 //  3. The bin's reduction is no delta here: it reaches Core as the release's
-//     capture row in the station log.
+//     capture row in the station log, which names the bin.
 //
-// It returns capturedTotal. A failed pile write returns: with InTx nothing was
-// written; without, the piles written before it keep their gain and marks.
+// It returns capturedTotal. A failed pile write returns with nothing written.
 // No level reaches Core before the release's flush.
 func (m *Mutator) CaptureToLineside(ev CaptureEvent) (capturedTotal int, err error) {
 	if ev.SuppressBinDelta || ev.Disposition.Mode != DispositionCaptureLineside {
@@ -67,22 +66,10 @@ func (m *Mutator) CaptureToLineside(ev CaptureEvent) (capturedTotal int, err err
 		}
 		parts[part] = qty
 	}
-	if ev.InTx != nil {
-		if err := m.buckets.CaptureLinesideBuckets(ev.NodeID, parts, ev.InTx); err != nil {
+	if len(parts) > 0 || ev.InTx != nil {
+		if err := m.buckets.CaptureLinesideBuckets(ev.NodeID, ev.BinID, parts, ev.InTx); err != nil {
 			return 0, err
 		}
-	} else {
-		for part, qty := range parts {
-			if _, err := m.buckets.CaptureLinesideBucket(ev.NodeID, part, qty); err != nil {
-				return capturedTotal, fmt.Errorf("capture lineside pile (node=%d part=%s): %w",
-					ev.NodeID, part, err)
-			}
-			// A pile written before a later one failed keeps its mark, as
-			// the per-part writes always did.
-			m.acc.markBucket(ev.NodeID, ev.CoreNodeName, part, protocol.LinesideBucketActive, 0)
-			capturedTotal += qty
-		}
-		parts = nil
 	}
 	for part, qty := range parts {
 		// The CHIP's payload, not the bin's. They are the same on a

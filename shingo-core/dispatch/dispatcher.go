@@ -255,6 +255,17 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 	}
 }
 
+// rowsAt is Core's bins rows for the nodes a refusal is about, none for no nodes.
+// They go with the sentence, so the Edge redraws the source from Core's row before
+// it shows the refusal.
+// PIN: TestNamedBinMove_ABinNotAtTheSourceIsRefusedAtBirth (engine)
+func (d *Dispatcher) rowsAt(nodes []string) []protocol.NodeBinsRow {
+	if d.binsRows == nil || len(nodes) == 0 {
+		return nil
+	}
+	return d.binsRows(nodes...)
+}
+
 // takeOrder issues the plain order p asks for on behalf of env's station and
 // asks for its hand once, inside the door. A refusal wrote no row; an order the
 // planner cannot serve is issued and failed.
@@ -276,14 +287,8 @@ func (d *Dispatcher) takeOrder(env *protocol.Envelope, p *protocol.OrderRequest)
 		if lifecycleErr.Err != nil {
 			d.dbg("create inbound order %s: %v", p.OrderUUID, lifecycleErr.Err)
 		}
-		// The rows go with the sentence, so the Edge redraws the source from
-		// Core's row before it shows the refusal.
-		var rows []protocol.NodeBinsRow
-		if d.binsRows != nil && len(lifecycleErr.Touched) > 0 {
-			rows = d.binsRows(lifecycleErr.Touched...)
-		}
 		return nil, &protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: lifecycleErr.Code,
-			Detail: lifecycleErr.Detail, Rows: rows}
+			Detail: lifecycleErr.Detail, Rows: d.rowsAt(lifecycleErr.Touched)}
 	}
 	if d.postBirthHook != nil {
 		d.postBirthHook(order.ID)
@@ -714,6 +719,14 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 	// the table reads the node's angle (table_turn_hold.go).
 	if turned {
 		return d.dispatchUnsealed(order, spliced, sourceNode, loadSeq, hand, "turned")
+	}
+
+	// A plan an earlier try stored for the spot its bin has since left is not this
+	// create's: its wait would read as Core's to release.
+	if liftsElsewhere(order, sourceNode.Name) {
+		if err := d.DropStoredPlan(order); err != nil {
+			return "", err
+		}
 	}
 
 	vendorOrderID := mintVendorOrderID(order.ID)

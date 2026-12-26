@@ -250,7 +250,7 @@ pair: Core unreachable (G3)
   purpose="swap"
   order 11: hold G3: waiting for Core
   order 12: hold G3: waiting for Core
-  held: waiting for Core; waiting for Core
+  held: waiting for Core
 pair: a curtained node on the point (G6)
   purpose="swap"
   order 11: hold G6: Release the light curtain at SYN-PRESS: the robot goes when it clears.

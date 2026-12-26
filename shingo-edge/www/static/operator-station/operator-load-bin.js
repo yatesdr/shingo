@@ -5,7 +5,7 @@ import { toast } from '/static/shared/notice.js';
 import { postAction, SENDS, STATION_TOASTS, fetchWithTimeout } from './operator-util.js';
 import { openKeypad } from './operator-keypad.js';
 import { findNodeByID, getView } from './operator-state.js';
-import { binsActable, CORE_NOT_ANSWERED } from './operator-board-model.js';
+import { binsActable, binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
 import {
     confirmRefuseSupply, confirmUndoSupplyRefusal, standingRefusalFor,
     REFUSE_LABEL, UNDO_LABEL,
@@ -44,7 +44,7 @@ export function openLoadBin(nodeID, allowedCodes, defaultCapacity, opts) {
     const payloadEl = document.getElementById('load-bin-payload');
     payloadEl.innerHTML = '';
     const rows = document.getElementById('load-bin-rows');
-    rows.innerHTML = '<div style="color:#999;text-align:center;padding:12px">Select a payload above</div>';
+    rows.innerHTML = '<div style="color:#999;text-align:center;padding:12px">Select a part above</div>';
     (allowedCodes || []).forEach(function(code) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -139,7 +139,7 @@ function applyTemplate(data) {
     // No lines: the Edge's catalog copy has no row for the payload
     // (apiPayloadManifest; the view then carries no template for it).
     if (items.length === 0) {
-        rows.innerHTML = '<div style="color:#f66;padding:8px">No manifest template for this payload</div>';
+        rows.innerHTML = '<div style="color:#f66;padding:8px">No manifest template for this part</div>';
         return;
     }
     renderRows();
@@ -177,7 +177,7 @@ async function selectLoadPayload(code) {
         // The Edge answers from its catalog copy; a failed read is not "no
         // template". PIN: TestJSUnits/operator-loader-station.test.js (section 14)
         if (!data) {
-            rows.innerHTML = '<div style="color:#f66;padding:8px">Failed to load manifest — tap the payload again to retry</div>';
+            rows.innerHTML = '<div style="color:#f66;padding:8px">Failed to load manifest — tap the part again to retry</div>';
             return;
         }
         applyTemplate(data);
@@ -185,8 +185,8 @@ async function selectLoadPayload(code) {
         console.error('selectLoadPayload manifest fetch', err);
         if (!loadBinState || loadBinState.payloadCode !== code) return;
         const msg = err && err.name === 'AbortError'
-            ? 'Manifest timed out — tap the payload again to retry'
-            : 'Failed to load manifest — tap the payload again to retry';
+            ? 'Manifest timed out — tap the part again to retry'
+            : 'Failed to load manifest — tap the part again to retry';
         rows.innerHTML = '<div style="color:#f66;padding:8px">' + msg + '</div>';
     }
 }
@@ -269,9 +269,11 @@ function setSubmittingUI(submitting) {
     if (display) display.disabled = submitting;
 }
 
-// drawSubmit draws CONFIRM LOAD: LOADING... while it posts; while the doors
-// wait on Core (binsActable), CORE HAS NOT ANSWERED and not pressable, since the
-// Edge refuses a LOAD then (engine LoadBin, BinsNotCurrent). Every LOAD door
+// drawSubmit draws CONFIRM LOAD: LOADING... while it posts. While Core has not
+// answered (binsActable) it is pressable on a bin the station last saw at the
+// window, which the Edge sends for Core to decide on; with none, it says CORE
+// HAS NOT ANSWERED, since the Edge cannot say what the LOAD would be of and
+// refuses it (engine pressedRow, BinsNotCurrent). Every LOAD door
 // opens this form: a board card, the No parts available card, the demand
 // card, REPLACE PARTIAL, FULL ON and PARTIAL ON. The rest of the form stays
 // live. PIN: TestJSUnits/operator-loader-station.test.js (section 25)
@@ -279,7 +281,10 @@ function drawSubmit() {
     const submit = document.getElementById('load-bin-submit');
     if (!submit) return;
     const submitting = !!(loadBinState && loadBinState.submitting);
-    const waits = !submitting && !binsActable(getView());
+    const view = getView();
+    const entry = loadBinState && findNodeByID(loadBinState.nodeID);
+    const seen = binsKnown(view) && !!(entry && entry.bin_state && entry.bin_state.occupied);
+    const waits = !submitting && !seen && !binsActable(view);
     submit.disabled = submitting || waits;
     submit.textContent = submitting ? 'LOADING...' : (waits ? CORE_NOT_ANSWERED.toUpperCase() : 'CONFIRM LOAD');
     submit.style.opacity = submitting ? '0.6' : '';
@@ -296,7 +301,7 @@ async function submitLoadBin() {
     const state = loadBinState;
     if (!state || state.submitting) return;
     if (!state.payloadCode) {
-        toast('Select a payload first', 'warning', STATION_TOASTS);
+        toast('Select a part first', 'warning', STATION_TOASTS);
         return;
     }
     // No template shown (the fallback read failed or is still out): the
@@ -327,7 +332,8 @@ async function submitLoadBin() {
     setSubmittingUI(true);
     const ok = await postAction('/api/process-nodes/' + nodeID + '/load-bin', body, loadViewRef);
     if (ok) {
-        toast(state.replace ? 'Partial replaced' : 'Bin loaded', 'success', STATION_TOASTS);
+        // Not said of a LOAD Core has not answered: the tile says that it waits.
+        if (ok !== 'pending') toast(state.replace ? 'Partial replaced' : 'Bin loaded', 'success', STATION_TOASTS);
         closeLoadBin();
     } else {
         // postAction already toasted the server error — re-enable so the

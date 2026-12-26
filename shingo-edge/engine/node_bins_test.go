@@ -752,15 +752,17 @@ func ackHeld(eng *Engine) {
 		feeds[key] = h.digest
 	}
 	eng.feeds.mu.Unlock()
-	// The same Core: the kinds it answered, it still answers.
+	// The same Core: the kinds it answered, it still answers, and it keeps
+	// presses if it did.
 	asks := []string{}
 	eng.asks.mu.Lock()
 	for k := range eng.asks.kinds {
 		asks = append(asks, k)
 	}
+	keeps := eng.asks.keeps
 	eng.asks.mu.Unlock()
 	_, own, _ := eng.binWatchList()
-	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: feeds, Owned: ownedBinWatch(own), Asks: asks})
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: feeds, Owned: ownedBinWatch(own), Asks: asks, KeepPresses: keeps})
 }
 
 // binsRowsOf is what Core's bins table says for rows written as node-bins

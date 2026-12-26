@@ -29,7 +29,7 @@ func seedSendBackAtStart(t *testing.T, toPart string) (*coFixture, int64, int64)
 	outside, err := fx.db.CreateProcessNode(processes.NodeInput{ProcessID: proc.ID, CoreNodeName: "KSCO-PAIR-L1",
 		Code: "KSCOP", Name: "KSCO-PAIR-L1", Sequence: 9, Enabled: true})
 	testutil.MustNoErr(t, err, "the outside's process node")
-	move, err := fx.eng.orderMgr.CreateMoveOrderForBinServing("", &outside, "KSCO-PAIR-L1", "KSCO-DEST", "", 77, ordermgr.NoDemand())
+	move, err := fx.eng.orderMgr.CreateMoveOrderForBinServing("", &outside, "KSCO-PAIR-L1", "KSCO-DEST", "", ordermgr.SeenBin{ID: 77}, ordermgr.NoDemand())
 	testutil.MustNoErr(t, err, "SEND BACK's move")
 	pull, err := fx.eng.orderMgr.CreateRetrieveOrder(ordermgr.RetrieveSpec{Process: &outside, Delivery: "KSCO-PAIR-L1",
 		Source: "SRC-OLD", Payload: "PART-OLD", Quantity: 1, Empty: true, Want: protocol.TopsAndBottomsOnly,

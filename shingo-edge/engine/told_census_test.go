@@ -70,8 +70,7 @@ func TestToldCensus_AHandLoadAtAnEmptySeatBindsItsCartUntold(t *testing.T) {
 	node, err := eng.db.GetProcessNode(nodeID)
 	testutil.MustNoErr(t, err, "read the seat's node")
 	rt := runtimeOf(t, eng, nodeID)
-	bin := x
-	eng.seatManuallyLoadedBin(node, rt, rt.ActiveClaimID, &bin, 2, 40, "PART-TCL")
+	eng.seatManuallyLoadedBin(node, rt.ActiveClaimID, x, 2, 40, "PART-TCL")
 	if cart, told := cartOf(runtimeOf(t, eng, nodeID).ActiveBinID), toldOf(t, eng, nodeID); cart != x || told != -1 {
 		t.Fatalf("after a hand LOAD of %d at the empty seat it holds %d told %d, want %d told none (-1)",
 			x, cart, told, x)

@@ -142,8 +142,8 @@ func TestPin_AHomeSaysWhatStandsThere(t *testing.T) {
 		{name: "another part", part: "PART-OTHER", uop: 30, want: "SC-HS-W holds PART-SC, not PART-OTHER"},
 		{name: "a full bin of its part", uop: 100, want: "SC-HS-W already holds a full bin of PART-SC"},
 		{name: "Core refuses the replace", uop: 30, loads: 1,
-			refuse: "the carrier changed since you looked — it now holds CARRIER-1 (PART-SC)",
-			want:   "the carrier changed since you looked — it now holds CARRIER-1 (PART-SC)"},
+			refuse: "the bin changed since you looked — it now holds CARRIER-1 (PART-SC)",
+			want:   "the bin changed since you looked — it now holds CARRIER-1 (PART-SC)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

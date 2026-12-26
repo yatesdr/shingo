@@ -144,6 +144,42 @@ func TestBootWiring_ABootThatMetNoBrokerOwesItsReconcile(t *testing.T) {
 	}
 }
 
+// TestBootWiring_EveryHeartbeatFieldHasItsSource: setupKafkaSubscribers sets
+// each source the heartbeater reads (messaging.Heartbeater's ...Fn fields)
+// before hb.Start. One left unset leaves its field off the wire with no word
+// said, and Core reads an older Edge. It reads main's source: main itself cannot
+// be run here.
+func TestBootWiring_EveryHeartbeatFieldHasItsSource(t *testing.T) {
+	t.Parallel()
+	set := map[string]bool{}
+	for _, st := range mainFunc(t, "setupKafkaSubscribers").List {
+		if as, ok := st.(*ast.AssignStmt); ok {
+			for _, l := range as.Lhs {
+				set[types.ExprString(l)] = true
+			}
+		}
+		if x, ok := st.(*ast.ExprStmt); ok {
+			if call, ok := x.X.(*ast.CallExpr); ok && types.ExprString(call.Fun) == "hb.Start" {
+				break
+			}
+		}
+	}
+	hb, sources := reflect.TypeFor[messaging.Heartbeater](), 0
+	for i := range hb.NumField() {
+		f := hb.Field(i)
+		if !f.IsExported() || !strings.HasSuffix(f.Name, "Fn") {
+			continue
+		}
+		sources++
+		if !set["hb."+f.Name] {
+			t.Errorf("setupKafkaSubscribers does not set hb.%s before hb.Start: hand it the engine's", f.Name)
+		}
+	}
+	if sources == 0 {
+		t.Fatal("messaging.Heartbeater has no ...Fn field: this pin lost its input")
+	}
+}
+
 // TestBootWiring_TheWarningPrintsOnlyWhenConnectFails: main's boot WARNING
 // that the Edge runs deaf sits in the kafka-connect-retry goroutine's
 // `if err := msgClient.Connect(); err != nil` branch and nowhere else, and the

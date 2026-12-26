@@ -55,6 +55,38 @@ func TestPurgeKeepsAnUndeliveredCountRow(t *testing.T) {
 	}
 }
 
+// TestPurge_APressWithNoAnswerOutlastsADeliveredRow: a press Core has not
+// answered outlasts the delivered retention, so a station restarted after it
+// still says it waits, and goes once it is as old as a dead letter; one the
+// broker has not taken stays at any age.
+func TestPurge_APressWithNoAnswerOutlastsADeliveredRow(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	row := func(msgType, sentAt string) int64 {
+		id, err := db.EnqueueOutbox([]byte(`{"n":1}`), msgType)
+		testutil.MustNoErr(t, err, "enqueue "+msgType)
+		_, err = db.Exec(`UPDATE outbox SET created_at = datetime('now', '-9 days'), sent_at = datetime('now', ?) WHERE id = ?`, sentAt, id)
+		testutil.MustNoErr(t, err, "age it")
+		return id
+	}
+	for _, c := range []struct {
+		name string
+		id   int64
+		kept bool
+	}{
+		{"a press sent two days ago", row(protocol.OutboxPress, "-2 days"), true},
+		{"a question sent two days ago", row(protocol.SubjectEdgeAsk, "-2 days"), false},
+		{"a press sent eight days ago", row(protocol.OutboxPress, "-8 days"), false},
+		{"a press never sent", row(protocol.OutboxPress, ""), true},
+	} {
+		_, err := db.PurgeOldOutbox(outbox.MessageRetentionPeriod, outbox.DeadLetterRetentionPeriod)
+		testutil.MustNoErr(t, err, "purge")
+		if got := outboxRowExists(t, db, c.id); got != c.kept {
+			t.Errorf("%s: kept = %v, want %v", c.name, got, c.kept)
+		}
+	}
+}
+
 // TestPurgeOld_OtherRowsKeepTheirRetention is the control arm: a dead letter of
 // any other subject and a delivered count row are deleted past their retention,
 // and a young exhausted row is kept.

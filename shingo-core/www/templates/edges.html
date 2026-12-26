@@ -29,7 +29,7 @@
       <th title="The applied edge schema version this station last reported on register — its SQLite migration state, shown beside Core's own. A station behind on a migration is a station whose dispatch surface may not match what Core sends.">Schema</th>
       <th>Status</th>
       <th title="The plant display zone this edge reports being on. Blank means its shingoedge.yaml has no timezone: set one (Edge → System Config → Plant Timezone) and restart it.">Zone</th>
-      <th title="The station's clock minus Core's, from its last heartbeat (the broker's delay is in it, reading as the station behind). Flagged above {{.FlushWindow}}: the station stamps its readings on its own clock, and Core's cycle times read those stamps.">Clock</th>
+      <th title="The station's clock minus Core's, as the station last measured it on an answer of Core's within two seconds. Flagged above {{.FlushWindow}}: the station stamps its readings on its own clock, and Core's cycle times read those stamps.">Clock</th>
       <th title="The era of the station's log at Core, as of its last heartbeat. A station on the old stream, whose log Core has never held, sends no log: it ships its counts as before. One whose last heartbeat named no log, as an Edge's does while it starts, says so.">Log era</th>
       <th title="The highest row of the station's log Core has applied in that era, as of its last heartbeat: the row the station sends again from.">Applied</th>
       <th title="Rows the station had written in its era that Core had not applied, at its last heartbeat. An older era Core still holds open is named beneath: the heartbeat names no head there, so its rows are not in the count.">Behind</th>

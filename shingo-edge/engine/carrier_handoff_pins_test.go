@@ -12,6 +12,7 @@ import (
 	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // carrier_handoff_pins_test.go: the Edge's carrier-handoff pins: a landing binds
@@ -57,7 +58,8 @@ func seatBind(db *store.DB, nodeID int64, claimID, bin *int64, n int) error {
 		return err
 	}
 	if bin != nil && rt.ActiveBinID != nil && *rt.ActiveBinID == *bin {
-		return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, nodeID, claimID, *bin, rt.ActiveBinEpoch, n, ""))
+		return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, nodeID, claimID, *bin, rt.ActiveBinEpoch, n, "",
+			stationlog.Ref{}))
 	}
 	if rt.ActiveBinID != nil {
 		if err := landedBy("the leave")(db.LeaveProcessNodeSeat(db.DB, nodeID, processes.Leave{BinID: rt.ActiveBinID})); err != nil {
@@ -137,7 +139,8 @@ func seatHold(db *store.DB, nodeID int64, delta int, part string) error {
 // seatClaimCountDoors is seatClaimCount on the seat as rt read it.
 func seatClaimCountDoors(db *store.DB, rt *processes.RuntimeState, claimID *int64, n int) error {
 	if rt.ActiveBinID != nil {
-		return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, rt.ProcessNodeID, claimID, *rt.ActiveBinID, rt.ActiveBinEpoch, n, ""))
+		return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, rt.ProcessNodeID, claimID, *rt.ActiveBinID, rt.ActiveBinEpoch, n, "",
+			stationlog.Ref{}))
 	}
 	return landedBy("Core's count at an empty seat")(db.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(rt), claimID, n, 0, rt.ActiveBinEpoch, ""))
 }

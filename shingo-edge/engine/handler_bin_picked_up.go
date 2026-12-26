@@ -55,6 +55,7 @@ func (e *Engine) HandleBinPickedUpMessage(bp protocol.BinPickedUp) {
 	}
 	// A lift anywhere is a held placer's wake (G7), before every filter below.
 	e.onPickupForIntents(order)
+	e.nameLiftedBin(order, bp)
 
 	// The order's own work, which reads the order and the claim. The
 	// departure stamp is not seat work: single_robot departs at
@@ -73,6 +74,20 @@ func (e *Engine) HandleBinPickedUpMessage(bp protocol.BinPickedUp) {
 
 	// === The seat's work: the carrier leaves the seat it was lifted from ===
 	e.leaveSeatsAtLift(order, bp)
+}
+
+// nameLiftedBin writes the bin a move lifted at its source on the move's row,
+// when the row names none: a trip Core made says which bin it carries only at
+// its delivery, and until then a tile takes it for the next bin's trip too
+// (domain Loader.TripOwed). A move that names its bin costs no statement here.
+// PIN: TestTile_TheLastBinsTripIsNotTheNextOnes
+func (e *Engine) nameLiftedBin(order *domain.Order, bp protocol.BinPickedUp) {
+	if order.OrderType != protocol.OrderTypeMove || order.BinID != nil || bp.BinID == 0 || !pickupLocationIs(bp.Location, order.SourceNode) {
+		return
+	}
+	if err := e.db.UpdateOrderBinID(order.ID, &bp.BinID); err != nil {
+		e.logFn("bin_picked_up: order=%s — bin %d not written on it: %v", order.UUID, bp.BinID, err)
+	}
 }
 
 // pickupLocationIs reports whether a pickup's location names the node

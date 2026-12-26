@@ -177,6 +177,9 @@ type EngineOrchestration interface {
 	// robot home with a bin; engine.ErrCancelAwaitsCore when the changeover is
 	// cancelling, its own robots still in process.
 	CancelChangeover(processID int64, confirmed bool) error
+	// HeldForPartner is the Sequential partner whose new bin a changeover's
+	// task waits for, "" for none: Retry's door refuses it until then.
+	HeldForPartner(co *domain.Changeover, t *domain.NodeTask) string
 	// ChangeoverGateStatus is a pure read of the cutover gate — safe to poll.
 	ChangeoverGateStatus(processID int64) (bool, []domain.Blocker, error)
 	// CatidHealth and CatidHealthSummary are the part-identity health strip,

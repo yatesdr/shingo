@@ -69,3 +69,50 @@ func TestReleaseLedgerPins(t *testing.T) {
 			act: crashThenRetry("evac", dispEmpty), probe: probes(pUOP)},
 	})
 }
+
+// TestCapture_TheRowNamesTheBinTheReleaseWorkedOut: a PULL PARTS that knows its
+// bin sends Core no count, for the capture row takes the parts off that bin. So
+// the row names it: Core's bin at the position where the seat binds none (its
+// landing not here yet, or refused) or another. The parts used to stay on the
+// bin and stand at lineside too. With no bin known the row names none and the
+// release carries the count, 0. The row's seat after it stays the seat's own,
+// which is all an older Core reads: it does with the row what it did.
+func TestCapture_TheRowNamesTheBinTheReleaseWorkedOut(t *testing.T) {
+	t.Parallel()
+	seatBinds := func(cart *int64, b func(h *relHarness)) func(h *relHarness) {
+		return func(h *relHarness) {
+			b(h)
+			testutil.MustNoErr(h.t, seatCart(h.db, h.nodeID, cart), "the seat's cart")
+		}
+	}
+	coreHolds := func(h *relHarness) { consumeSwap(h); h.binAtPress(fxCount) }
+	bin, other := int64(fxBin), int64(fxBin+1)
+	// charges is each capture row: its parts, the bin it names, the seat's cart
+	// after it.
+	charges := func(h *relHarness) []string {
+		var rows string
+		testutil.MustNoErr(h.t, h.db.QueryRow(`SELECT COALESCE(group_concat(json_extract(body, '$.parts') || ' off ' ||
+			COALESCE(json_extract(body, '$.cart'), 'no bin') || ', the seat ' || COALESCE(json_extract(body, '$.after.cart'), 'none')), '-')
+			FROM station_log WHERE kind = 'capture' AND era > 0`).Scan(&rows), "the capture rows")
+		return []string{rows}
+	}
+	off := func(from, seat string) string { return "5 off " + from + ", the seat " + seat }
+	mine, others := fmt.Sprint(fxBin), fmt.Sprint(fxBin+1)
+	var cells []relCell
+	for _, c := range []struct {
+		name, count, row string
+		capred           int
+		build            func(h *relHarness)
+	}{
+		{"the seat binds it", "nil", off(mine, mine), -5, seatBinds(&bin, coreHolds)},
+		{"the seat binds none", "nil", off(mine, "none"), -5, seatBinds(nil, coreHolds)},
+		{"the seat binds another", "nil", off(mine, others), -5, seatBinds(&other, coreHolds)},
+		{"no bin known", "0", off("no bin", "none"), 0, seatBinds(nil, consumeSwap)},
+	} {
+		cells = append(cells, relCell{name: "capture/" + c.name,
+			want: fmt.Sprintf("ok | swap=in_transit | rel=swap | ingest=0 capred=%d | pile=5 | %s | env:swap uop=%s kind=pull_parts",
+				c.capred, c.row, c.count),
+			build: c.build, act: orderClick("swap", dispPull(5)), probe: probes(pPile, charges, pEnv)})
+	}
+	runRelCells(t, cells)
+}

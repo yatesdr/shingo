@@ -5,9 +5,9 @@ import (
 	"errors"
 	"log"
 
-	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/orders"
+	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
@@ -86,7 +86,7 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 
 	// The new cart's order at staging_requested, the state START leaves a node
 	// in with its legs out (planSwapAction, planAddAction, planClearingAction),
-	// ends as START means it (startLegEnded): confirmed, the claim advances and
+	// ends as START means it (endStartLeg): confirmed, the claim advances and
 	// the node is released, as applyChangeoverRelease does live.
 	// PIN: TestRestore_AnEndedStartLegReadsAsStartMeansIt
 	if task.NextMaterialOrderID != nil && task.State == domain.NodeTaskStagingRequested {
@@ -94,10 +94,7 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 			if order.Status == orders.StatusConfirmed {
 				e.restoreClaimAdvance(task, toStyleID, coreNodeName)
 			}
-			next := startLegEnded(order.Status, domain.NodeTaskReleased)
-			if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
-				log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
-			}
+			e.endStartLeg(task, order, domain.NodeTaskReleased)
 			advanced = true
 		}
 	}
@@ -108,10 +105,7 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 	if task.OldMaterialReleaseOrderID != nil {
 		if order, err := e.db.GetOrder(*task.OldMaterialReleaseOrderID); err == nil {
 			if orders.IsTerminal(order.Status) && task.State == domain.NodeTaskEmptyRequested {
-				next := startLegEnded(order.Status, domain.NodeTaskLineCleared)
-				if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
-					log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
-				}
+				e.endStartLeg(task, order, domain.NodeTaskLineCleared)
 				advanced = true
 			}
 		}
@@ -120,15 +114,25 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 	return advanced
 }
 
-// startLegEnded is the state a node task takes when a leg START made ended
+// endStartLeg writes the state a node task takes when a leg START made ended
 // while the Edge was down: done when the leg ran (confirmed) or Core found it
-// unneeded (skipped, as HandleSkipped reads it); error, for Retry or Skip, when
-// it failed or was cancelled.
-func startLegEnded(status protocol.Status, done domain.NodeTaskState) domain.NodeTaskState {
-	if status == orders.StatusFailed || status == orders.StatusCancelled {
-		return domain.NodeTaskError
+// unneeded (skipped, as HandleSkipped reads it); error, with why, for Retry or
+// Skip, when it failed or was cancelled.
+func (e *Engine) endStartLeg(task *processes.NodeTask, leg *storeorders.Order, done domain.NodeTaskState) {
+	ended := leg.Status == orders.StatusFailed || leg.Status == orders.StatusCancelled
+	next := done
+	if ended {
+		next = domain.NodeTaskError
 	}
-	return done
+	if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
+		log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
+	}
+	if !ended {
+		return
+	}
+	if err := e.db.SetChangeoverNodeTaskSkipNote(task.ID, e.orderEndNote(leg.ID, leg.Status)); err != nil {
+		log.Printf("changeover: the reason on node task %d: %v", task.ID, err)
+	}
 }
 
 // restoreClaimAdvance points the node at the incoming style's claim, as a

@@ -890,7 +890,7 @@ func gatedVsUngated(db *store.DB, u *unrun) map[bool]flowStats {
 			       EXTRACT(EPOCH FROM (o.completed_at - o.created_at)) AS cycle_s,
 			       (NULLIF(gp.value, '') IS NOT NULL) AS marked
 			FROM orders o
-			JOIN nodes s  ON s.name = COALESCE(NULLIF(o.source_node, ''), o.delivery_node)
+			JOIN nodes s  ON s.name = COALESCE(NULLIF(`+store.SourceNodeSQL("o")+`, ''), o.delivery_node)
 			JOIN nodes l  ON l.id = s.parent_id
 			LEFT JOIN node_properties gp ON gp.node_id = l.parent_id AND gp.key = $2
 			WHERE l.node_type_id = (SELECT id FROM node_types WHERE code = 'LANE')

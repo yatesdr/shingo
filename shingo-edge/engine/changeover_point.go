@@ -125,7 +125,7 @@ func (e *Engine) planClearPositions(co *processes.Changeover) {
 		log.Printf("changeover %d: plan the waiting positions: %v", co.ID, err)
 		return
 	}
-	e.cancelSendBack(e.planClearPositionsLocked(co, in))
+	e.cancelSendBack(e.planClearPositionsLocked(co, in), "cancelled at changeover start — the line is changing over (SEND BACK)")
 }
 
 // planClearPositionsLocked is planClearPositions under the cells of in; it

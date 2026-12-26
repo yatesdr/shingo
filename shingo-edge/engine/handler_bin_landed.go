@@ -71,7 +71,7 @@ func (e *Engine) HandleBinLanded(l protocol.BinLanded) {
 // (strangerBy), whose bind over another carrier drops it (bindEndingHold). A
 // repair for an ask this Edge does not hold binds nothing.
 // PIN: TestRepairLanding_NeverOutranksAMove, TestRepairLanding_BindsOnlyOverWhatTheAskSaw
-// PIN: TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart
+// PIN: TestRepairLanding_AnEmptySeatIsReboundAtItsOwnStamp
 // PIN: TestRepairLanding_TheCartOurOrderDeliveredKeepsThePile
 // PIN: TestRepairLanding_AnAskNamingNoOrderCarriesOnlyTheSeatsLatestDelivery
 func (e *Engine) landRepair(l protocol.BinLanded) {

@@ -3,11 +3,13 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingo/shared/tripvectors"
 	"shingoedge/domain"
@@ -255,6 +257,40 @@ func TestTile_ACartWithNoTripIsReadFromTheRows(t *testing.T) {
 	}
 }
 
+// TestTile_TheLastBinsTripIsNotTheNextOnes: a trip Core made names no bin when
+// the station hears of it. Once a robot has lifted the bin off the window, the
+// next bin there is told from it: the tile says that one has no trip, and
+// offers PUSH, while the first is still on its way. A lift elsewhere, and a
+// move that names its own bin, are left as they are.
+func TestTile_TheLastBinsTripIsNotTheNextOnes(t *testing.T) {
+	t.Parallel()
+	const window = tripvectors.Window
+	eng := testEngine(t, testEngineDB(t))
+	seedCoreLoader(t, eng, vectorLoader(protocol.LoaderWindow{Name: window, Role: protocol.ClaimRoleProduce, Outbound: tripvectors.Market}))
+	_, err := orders.UpsertProjection(eng.db.DB, orders.ProjectionRow{UUID: "TRIP-9", OrderType: protocol.OrderTypeMove,
+		Status: string(protocol.StatusInTransit), SourceNode: window, DeliveryNode: tripvectors.Market, Quantity: 1})
+	testutil.MustNoErr(t, err, "the trip Core made for bin 9")
+	next := protocol.NodeBinsRow{Node: window, State: protocol.BinsStateOccupied, Occupied: true, BinID: 77, PayloadCode: "PART-V"}
+	offers := func() bool {
+		live, err := eng.db.ListOrders()
+		testutil.MustNoErr(t, err, "the window's orders")
+		return stampedTile(eng, window, next, live).TripOwed
+	}
+
+	eng.HandleBinPickedUp("TRIP-9", 9, "SOMEWHERE")
+	if offers() {
+		t.Errorf("no bin was lifted off %s, and its tile offers PUSH beside a live trip", window)
+	}
+	eng.HandleBinPickedUp("TRIP-9", 9, window)
+	if !offers() {
+		t.Errorf("bin 9 is lifted and bin 77 stands at %s with no trip: the tile offers no PUSH", window)
+	}
+	eng.HandleBinPickedUp("TRIP-9", 77, window)
+	if !offers() {
+		t.Errorf("the trip names bin 9 from its lift: a second word moved it to bin 77")
+	}
+}
+
 // TestPush_SaysWhyThereIsNothingToSend: a PUSH of a bin that owes no trip is not
 // refused and makes none: the person reads why. The board warns only where the
 // setup is what stops the bin.
@@ -285,4 +321,109 @@ func TestPush_SaysWhyThereIsNothingToSend(t *testing.T) {
 			t.Errorf("%s: PUSH made %d trips, want none", r.Name, len(trips))
 		}
 	}
+}
+
+// TestTap_ItsAnswerDoesTheSameWheneverItComes: what the station does with Core's
+// yes to a LOAD, a CLEAR or a PUSH (the seat, the bin's identity, the refusal a
+// LOAD ends, the window's trip, the next pull) is the same when it comes inside
+// the tap's wait, after it, and to a station started since, which reads the
+// press back off its outbox. A Core that does not check a late press gets one
+// that expires, and its answer does the same after the wait.
+func TestTap_ItsAnswerDoesTheSameWheneverItComes(t *testing.T) {
+	t.Parallel()
+	stageTwo := func(t *testing.T, window, part string) (*Engine, *scCore, int64) {
+		eng, core, id := tapWindow(t, window)
+		core.set(window, true, part)
+		return eng, core, id
+	}
+	pulling := func(t *testing.T, window, part string) (*Engine, *scCore, int64) {
+		f := newUGFixture(t, window)
+		f.asks.hold.Store(true) // its pulls stay on the outbox, to be counted
+		f.core.set(f.nCore, true, part)
+		return f.eng, f.core, f.n
+	}
+	for i, d := range []struct {
+		name, part string
+		world      func(t *testing.T, window, part string) (*Engine, *scCore, int64)
+		tap        func(e *Engine, id int64) error
+		want       string
+	}{
+		{"LOAD", "", stageTwo, tapDoors[4].tap,
+			"bin 77 epoch 3 count 40, holds PART-W known, refused false, trip true, pulls 0"},
+		{"CLEAR", "PART-W", stageTwo, tapDoors[0].tap,
+			"bin 77 epoch 4 count 0, holds \"\" known, refused true, trip true, pulls 0"},
+		{"PUSH EMPTY", "", stageTwo, tapDoors[3].tap,
+			"bin 77 epoch 2 count 12, holds PART-OLD known, refused true, trip true, pulls 0"},
+		{"CLEAR where Core brings the next", "PART-UG", pulling, tapDoors[0].tap,
+			"bin 77 epoch 4 count 0, holds \"\" known, refused true, trip true, pulls 1"},
+		{"PUSH EMPTY where Core brings the next", "", pulling, tapDoors[3].tap,
+			"bin 77 epoch 2 count 12, holds PART-OLD known, refused true, trip true, pulls 1"},
+	} {
+		for when, late := range map[string]bool{"inside the wait": false, "after it": true, "after a restart": true,
+			"after it, from an older Core": true} {
+			t.Run(d.name+", "+when, func(t *testing.T) {
+				t.Parallel()
+				eng, core, nodeID := d.world(t, fmt.Sprintf("TAP-WHEN-%d", i), d.part)
+				node, err := eng.db.GetProcessNode(nodeID)
+				testutil.MustNoErr(t, err, "the window's node")
+				bin := int64(77)
+				testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &bin, 2, 12), "the seat's bin")
+				eng.recordLinesideCarrier(nodeID, node.CoreNodeName, domain.KnownCarrier("PART-OLD"), domain.CarrierFromLanding)
+				testutil.MustNoErr(t, eng.db.OpenSupplyRefusal(node.CoreNodeName, "PART-W", "op"), "the part refused")
+				eng.pressesOnAck(when != "after it, from an older Core")
+
+				if late {
+					// The wait runs out with no answer in.
+					eng.asks.mu.Lock()
+					eng.asks.waitClock = waitRunOut{clock.Real()}
+					eng.asks.mu.Unlock()
+				}
+				err = d.tap(eng, nodeID)
+				if late != errors.Is(err, ErrAskPending) || (!late && err != nil) {
+					t.Fatalf("the tap = %v, pending wanted %v", err, late)
+				}
+				if when == "after a restart" {
+					eng = testEngine(t, eng.db)
+					bridgeCore(t, eng, core.srv.URL)
+					eng.asks.kinds[protocol.AskLoaderRetrieve] = true
+					core.bind(t, eng)
+					eng.adoptPresses()
+				}
+				if late {
+					bridgeAsks(t, eng, core.srv.Client(), core.srv.URL)
+				}
+				if got := windowSays(t, eng, nodeID, node.CoreNodeName); got != d.want {
+					t.Errorf("the station holds\n %s\nwant\n %s", got, d.want)
+				}
+			})
+		}
+	}
+}
+
+// windowSays is what a tap's answer leaves at the station for the window: its
+// seat, the bin's identity, whether a part is refused, whether its order is Core's
+// trip out, and the pulls asked for.
+func windowSays(t *testing.T, eng *Engine, nodeID int64, window string) string {
+	t.Helper()
+	rt, err := eng.db.GetProcessNodeRuntime(nodeID)
+	testutil.MustNoErr(t, err, "read the seat")
+	refusals, err := eng.db.ListOpenSupplyRefusals()
+	testutil.MustNoErr(t, err, "read the refusals")
+	bin, trip := int64(0), false
+	if rt.ActiveBinID != nil {
+		bin = *rt.ActiveBinID
+	}
+	for _, o := range scMovesFrom(t, eng.db, window) {
+		trip = trip || (rt.ActiveOrderID != nil && *rt.ActiveOrderID == o.ID)
+	}
+	holds, known := rt.LinesidePayloadCode, "assumed"
+	if rt.LinesidePayloadKnown {
+		known = "known"
+	}
+	if holds == "" {
+		holds = `""`
+	}
+	return fmt.Sprintf("bin %d epoch %d count %d, holds %s %s, refused %v, trip %v, pulls %d", bin, rt.ActiveBinEpoch,
+		rt.RemainingUOPCached, holds, known, len(refusals) > 0, trip,
+		len(asksOnOutbox[protocol.LoaderRetrieveRequest](t, eng, protocol.AskLoaderRetrieve)))
 }

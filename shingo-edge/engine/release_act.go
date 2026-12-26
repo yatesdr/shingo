@@ -57,7 +57,7 @@ func (e *Engine) commitAct(act *releaseAct, p release.ActPlan, lls []*legLoad) e
 			ll.flipped = true
 		}
 		if d.Trunk.Finalize && ll.order != nil {
-			if err := e.finalizeDepartingProduce(ll.node, ll.order, byLeg(act, ll)); err != nil {
+			if err := e.finalizeDepartingProduce(ll.node, ll.order, byAct(act)); err != nil {
 				return err
 			}
 			ll.finalized = true

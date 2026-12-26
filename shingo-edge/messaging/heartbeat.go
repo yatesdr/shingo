@@ -69,6 +69,10 @@ type Heartbeater struct {
 	// (engine PlacedSeqHigh), from memory, stamped onto every heartbeat. Nil
 	// or 0 leaves the field off.
 	PlacedSeqHighFn func() int64
+	// ClockOffsetFn, when set, supplies the Edge's clock less Core's as last
+	// measured (engine ClockOffsetMS), stamped onto every heartbeat. Nil, or a
+	// nil answer, leaves the field off.
+	ClockOffsetFn func() *int64
 	// LogFn, when set, calls use with the station log as the heartbeat names
 	// it: its era, head and start rows, which Core answers on the ack with the
 	// row it applied. It holds the log's pages until use returns
@@ -318,6 +322,9 @@ func (h *Heartbeater) withBody(use func(*protocol.EdgeHeartbeat) error) error {
 	}
 	if h.PlacedSeqHighFn != nil {
 		b.PlacedSeqHigh = h.PlacedSeqHighFn()
+	}
+	if h.ClockOffsetFn != nil {
+		b.ClockOffsetMS = h.ClockOffsetFn()
 	}
 	if h.LogFn == nil {
 		return use(b)

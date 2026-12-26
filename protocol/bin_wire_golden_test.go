@@ -100,6 +100,19 @@ func TestBinClearRequest_Golden(t *testing.T) {
 			req:  BinClearRequest{NodeName: "SMN_A1", BinID: 27, CoreSends: true},
 			want: `{"node_name":"SMN_A1","bin_id":27,"core_sends":true}`,
 		},
+		{
+			name: "of the load the tile showed",
+			req:  BinClearRequest{NodeName: "SMN_A1", BinID: 27, Epoch: 4, CoreSends: true},
+			want: `{"node_name":"SMN_A1","bin_id":27,"epoch":4,"core_sends":true}`,
+		},
+		{
+			name: "with the count it took the place of",
+			req: BinClearRequest{NodeName: "SMN_A1", BinID: 27, Epoch: 4, CoreSends: true, PressRow: PressRow{LogEra: 1, LogID: 97},
+				Count: &CarriedCount{BinCountRequest: BinCountRequest{NodeName: "SMN_A1", BinID: 27, Epoch: 4, ActualUOP: 25,
+					LogEra: 1, LogID: 90, Again: true}, Since: -3}},
+			want: `{"node_name":"SMN_A1","bin_id":27,"epoch":4,"core_sends":true,"log_era":1,"log_id":97,"count":{"node_name":"SMN_A1",` +
+				`"bin_id":27,"epoch":4,"actual_uop":25,"actor":"","log_era":1,"log_id":90,"again":true,"since":-3}}`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -123,7 +136,7 @@ var countMessages = []any{
 	ReleaseFence{}, OrderIngestRequest{}, IngestManifestItem{}, CatalogPayloadInfo{},
 	LinesideBucketLevel{}, UOPAdjustment{}, PlantClaim{}, ContainmentBin{}, NodeBinsRow{}, NodeBinInfo{},
 	BinLoadItem{}, BinLoadRequest{}, BinLoadResponse{}, BinCountRequest{}, BinCountResponse{},
-	BinClearResponse{}, HeldPartial{}, PartCreateRequest{}, HoldDropped{}, LinesideLevelEntry{},
+	BinClearRequest{}, BinPushRequest{}, BinClearResponse{}, HeldPartial{}, PartCreateRequest{}, HoldDropped{}, LinesideLevelEntry{},
 	ManifestItem{},
 }
 

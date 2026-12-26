@@ -150,6 +150,10 @@ func (db *DB) RecordAppendedLift(o *orders.Order, binID int64, pick int) error {
 // store that read an order's rows as nodes.
 func StepNodeSQL(o, i string) string { return helpers.StepNodeSQL(o, i) }
 
+// SourceNodeSQL is where order o lifts from, in SQL (helpers.SourceNodeSQL), for
+// the same readers.
+func SourceNodeSQL(o string) string { return helpers.SourceNodeSQL(o) }
+
 // OrderTrips is where each order's bin is on its trip (domain.Trip): the one
 // question a door asks before it ends a live order. A row answers it when it
 // reads delivered or later or carries no cart (Order.TripFromRow); the rest are

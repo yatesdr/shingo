@@ -48,13 +48,19 @@ func WithTrip(kind string, raw []byte) []byte {
 	return out
 }
 
+// IsAsk reports whether an outbox row's msg_type is an ask's: a question's or
+// a kept press's.
+func IsAsk(msgType string) bool {
+	return msgType == protocol.SubjectEdgeAsk || msgType == protocol.OutboxPress
+}
+
 // Label is an outbox row as a test's list of a press's messages names it: the
 // row's msg_type, and for an ask its kind.
 func Label(msgType string, payload []byte) string {
 	var env protocol.Envelope
 	var data protocol.Data
 	var ask protocol.EdgeAsk
-	if msgType != protocol.SubjectEdgeAsk || json.Unmarshal(payload, &env) != nil ||
+	if !IsAsk(msgType) || json.Unmarshal(payload, &env) != nil ||
 		json.Unmarshal(env.Payload, &data) != nil || json.Unmarshal(data.Body, &ask) != nil {
 		return msgType
 	}

@@ -3,7 +3,7 @@ import { onSSE } from '/static/shared/bus.js';
 import { delegateActions } from '/static/shared/dom.js';
 import { nodePicker, nodeSource, nodeWhy } from '/static/shared/node-picker.js';
 import { toast } from '/static/shared/notice.js';
-import { postAct } from '/static/js/ask-act.js';
+import { postAct, readManualRequests } from '/static/js/ask-act.js';
 
 // THE PAGE'S ONE NODE LIST (shared/node-picker.js): Core's nodes as the page
 // was rendered with them, read again from /api/core-nodes on an SSE
@@ -138,7 +138,7 @@ async function createOrder() {
         if (answer && answer.pending) { toast(answer.notice, 'info'); resetForm(); return; }
         toast('Order created', 'success');
         resetForm();
-    } catch (e) { toast('Error: ' + e, 'error'); }
+    } catch (e) { toast('Error: ' + e, 'error'); } finally { if (t === 'retrieve') readManualRequests(); }
 }
 
 function resetForm() {
@@ -160,6 +160,8 @@ async function syncNodes() {
     setTimeout(function() { btn.disabled = false; btn.textContent = 'Sync Nodes'; }, 2000);
 }
 
+// A request made from the form may wait for Core (ask-act.js).
+onSSE('material-refresh', function() { readManualRequests(true); });
 // The page's one stream (shared/bus.js): Core's node list changed, so it is
 // read again. A picked node that is no longer on it is unpicked, as a select
 // left on no option sends none.

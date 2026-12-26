@@ -81,7 +81,7 @@ func TestProductionRefreshTriggers_FeedsPin(t *testing.T) {
 		// The page's own handlers; the order-update / order-failed /
 		// counter-update refreshes are refreshOnEvents', subscribed first
 		// (TestProductionRefresh_OneStream, shingoedge.refresh.test.js).
-		{"production.js bus handlers", strings.Join(handlers, ","), "counter-update,core-nodes"},
+		{"production.js bus handlers", strings.Join(handlers, ","), "counter-update,material-refresh,core-nodes"},
 		// The hub's verb, not production.js, calls htmx.trigger.
 		{"shingoedge.js refreshOnEvents calls htmx.trigger", strings.Contains(hub, "window.htmx.trigger(target, 'sse:' + type, data)"), true},
 		// Diagnostics asks the bus for debug-log rather than opening a stream.

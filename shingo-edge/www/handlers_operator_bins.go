@@ -37,7 +37,7 @@ func (h *Handlers) apiLoadBin(w http.ResponseWriter, r *http.Request) {
 	writeTap(w, r, h.orchestration.LoadBin(id, req.PayloadCode, req.UOPCount, req.Manifest))
 }
 
-// writeTap answers a LOAD, a CLEAR or a PUSH: still out with Core
+// writeTap answers a LOAD, a CLEAR, a PUSH or a count: still out with Core
 // (writeAskPending), refused (writeRefusal), or done. A tap Core did while the
 // bin has no trip out (engine.TripError) is done, and its answer carries the
 // sentence, which the station shows beside the tap's own (operator-util.js
@@ -82,7 +82,7 @@ func (h *Handlers) apiRequestEmptyBin(w http.ResponseWriter, r *http.Request) {
 		// A second press while the first waits for Core is a notice, as from the
 		// other request buttons (writeMaterialRequestError).
 		if advisory(err) {
-			writeAdvisoryRefusal(w, err.Error())
+			writeAdvisoryRefusal(w, err)
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -107,8 +107,12 @@ func (h *Handlers) apiRequestFullBin(w http.ResponseWriter, r *http.Request) {
 	_, err = h.orchestration.RequestFullBin(id, req.PayloadCode)
 	if err != nil {
 		// The full is Core's to order (loader.retrieve), as the empty is: an
-		// answer still coming is "sent", not a refusal.
+		// answer still coming is "sent", and a second press meanwhile a notice.
 		if writeAskPending(w, r, err) {
+			return
+		}
+		if advisory(err) {
+			writeAdvisoryRefusal(w, err)
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -122,9 +126,10 @@ func (h *Handlers) apiRequestFullBin(w http.ResponseWriter, r *http.Request) {
 // which makes the checks, records the zero and authors whatever moves the
 // partial home. Recorded, the answer is 200 with the board's one sentence for
 // what Core did (engine.HomeClearTrade when two robots trade the bins), the
-// board's success toast. Core's one-live-clear refusal is 409 with its sentence, shown
-// in place of the confirm's buttons; a node Core cannot clear is 400; any
-// other failure reaching Core is 502. It reads no body.
+// board's success toast. Core's 409 (engine.HomeClearRefused) is shown in place
+// of the confirm's buttons; a node Core cannot clear is 400; any other failure
+// reaching Core is 502. One pressed while an earlier press there waits for Core
+// is a notice. It reads no body.
 func (h *Handlers) apiClearLoaderHome(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -134,6 +139,10 @@ func (h *Handlers) apiClearLoaderHome(w http.ResponseWriter, r *http.Request) {
 	sentence, err := h.orchestration.ClearLoaderHome(id)
 	if err != nil {
 		if writeAskPending(w, r, err) {
+			return
+		}
+		if advisory(err) {
+			writeAdvisoryRefusal(w, err)
 			return
 		}
 		var refused *engine.HomeClearRefused
@@ -197,14 +206,7 @@ func (h *Handlers) apiRecordCount(w http.ResponseWriter, r *http.Request) {
 	if actor == "" {
 		actor = "operator"
 	}
-	if err := h.orchestration.RecordBinCount(id, body.ActualUOP, actor); err != nil {
-		if writeAskPending(w, r, err) {
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
+	writeTap(w, r, h.orchestration.RecordBinCount(id, body.ActualUOP, actor))
 }
 
 // apiPayloadManifest answers the Production and Orders pages' manifest reads,

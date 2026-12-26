@@ -37,15 +37,18 @@ func (db *DB) InTx(fn func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// CaptureLinesideBuckets adds each part's qty to the node's active pile of
-// it, then runs inTx, in one transaction: the capture's pile gains and the
-// ledger row that records them commit together or not at all.
-func (db *DB) CaptureLinesideBuckets(nodeID int64, parts map[string]int, inTx func(tx *sql.Tx) error) error {
+// CaptureLinesideBuckets adds each part's qty, off cart, to the node's active
+// pile of it, then runs inTx (nil for none), in one transaction: the capture's
+// pile gains and the ledger row that records them commit together or not at all.
+func (db *DB) CaptureLinesideBuckets(nodeID, cart int64, parts map[string]int, inTx func(tx *sql.Tx) error) error {
 	return db.InTx(func(tx *sql.Tx) error {
 		for part, qty := range parts {
-			if _, err := lineside.Capture(tx, nodeID, part, qty); err != nil {
+			if _, err := lineside.Capture(tx, nodeID, cart, part, qty); err != nil {
 				return fmt.Errorf("capture lineside pile (node=%d part=%s): %w", nodeID, part, err)
 			}
+		}
+		if inTx == nil {
+			return nil
 		}
 		return inTx(tx)
 	})

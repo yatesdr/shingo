@@ -62,6 +62,10 @@ type Dispatcher interface {
 	// *dispatch.HandRefusal means nothing is held: park under its cause.
 	DispatchHand(order *orders.Order, binID int64, sourceNode, destNode *nodes.Node) (string, error)
 
+	// DropStoredPlan takes the plan an earlier try stored off a plain order that
+	// has lost the bin it was for.
+	DropStoredPlan(order *orders.Order) error
+
 	// AdmitLanesForOrder is the lane admission verdict with no row written; the
 	// mouth rows are part of the hand (DispatchHand).
 	AdmitLanesForOrder(order *orders.Order, sourceNode, destNode *nodes.Node, kind dispatch.EntryKind) (admitted bool, cause dispatch.QueueCause, laneName string, err error)

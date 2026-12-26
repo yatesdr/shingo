@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol"
 	"shingocore/dispatch"
+	"shingocore/service"
 	"shingocore/store/audit"
 	"shingocore/store/bins"
 	"shingocore/store/cms"
@@ -20,7 +21,7 @@ import (
 // node is a pinned home of a dedicated loader, its carrier holds stock, and a
 // buffer spot holds an unheld partial of the home's part; then, in one round
 // trip and one hold of the scanner's lock (the Door): the fence (a live clear
-// of the home refuses a second, the only 409, keyed on the parent row); both
+// of the home refuses a second with a 409, keyed on the parent row); both
 // arms' candidates, read once, and with no open spot whether the trade can be
 // born (dispatch.ClearTradeRefusal, else a 400 before any write); one
 // transaction (dispatch.IssueClearTx); the choice (dispatch.ChooseClearLocked:
@@ -138,10 +139,11 @@ func (e *Engine) clearLoaderHomeLocked(station string, req protocol.ClearHomeReq
 
 // resolveClearJob makes the checks the Edge used to make, against Core's own
 // records: a pinned home of a dedicated loader whose Clear partials is on
-// (loaders.Loader.NoClearPartials), one carrier on it holding
-// stock that nobody has claimed, and the partial — the named spot's, else the
-// first buffer spot's in the loader's order — of the home's part, held by no
-// order (clearPartialOn).
+// (loaders.Loader.NoClearPartials), one carrier on it holding stock that nobody
+// has claimed, the one under the load the person saw when the request says which
+// (TestClearHomeDoor_ACopyThatLandsAnHourLate), and the partial — the named
+// spot's, else the first buffer spot's in the loader's order — of the home's
+// part, held by no order (clearPartialOn).
 func (e *Engine) resolveClearJob(home *nodes.Node, station string, req protocol.ClearHomeRequest) (dispatch.ClearJob, *ClearHomeAnswer) {
 	refuse := func(status int, format string, a ...any) (dispatch.ClearJob, *ClearHomeAnswer) {
 		r := clearRefused(status, format, a...)
@@ -177,6 +179,9 @@ func (e *Engine) resolveClearJob(home *nodes.Node, station string, req protocol.
 		return refuse(http.StatusBadRequest, "%s has no bin with parts to clear", home.Name)
 	}
 	empty := onHome[0]
+	if empty.LoadEnded(req.Epoch) || (req.BinID != 0 && empty.ID != req.BinID) {
+		return refuse(http.StatusConflict, "%s", empty.ChangedSentence())
+	}
 	if empty.ClaimedBy != nil {
 		return refuse(http.StatusBadRequest, "%s is already being moved", empty.Label)
 	}
@@ -210,7 +215,8 @@ func (e *Engine) resolveClearJob(home *nodes.Node, station string, req protocol.
 		named = true
 		if p := clearPartialOn(e, spot, h.PayloadCode); p != nil {
 			return dispatch.ClearJob{Station: station, Home: home, LoaderID: h.LoaderID,
-				Payload: h.PayloadCode, Empty: empty, Partial: p, PartialAt: spot}, nil
+				Payload: h.PayloadCode, Empty: empty, Partial: p, PartialAt: spot,
+				Pressed: service.PressAnchor(station, req.PressRow)}, nil
 		}
 	}
 	if req.PartialNode != "" && !named {
@@ -253,7 +259,7 @@ func clearPartialOn(e *Engine, spot *nodes.Node, payload string) *bins.Bin {
 // house order (audit.LockAnchorsTx).
 // PIN: TestDeclaration_EveryClearWaitsForTheStationBeforeItHoldsTheCart
 func (e *Engine) issueClear(job dispatch.ClearJob) (*dispatch.ClearIssue, int64, error) {
-	txns := e.buildClearDeparture(job.Empty.ID, job.Home.ID)
+	txns := e.buildClearDeparture(job.Empty.ID, job.Home.ID, nil)
 	tx, err := e.db.Begin()
 	if err != nil {
 		return nil, 0, err
@@ -271,8 +277,8 @@ func (e *Engine) issueClear(job dispatch.ClearJob) (*dispatch.ClearIssue, int64,
 	if err != nil {
 		return nil, 0, err
 	}
-	epoch, err := e.binManifest.ClearForReuseTx(tx, job.Empty.ID, nil, audit.OpClearForReuse,
-		"engine/clear_home.go:ClearLoaderHome", protocol.DeclaredByLifecycle)
+	epoch, err := e.binManifest.ClearForReuseAtTx(tx, job.Empty.ID, nil, audit.OpClearForReuse,
+		"engine/clear_home.go:ClearLoaderHome", protocol.DeclaredByLifecycle, job.Pressed, nil)
 	if err != nil {
 		return nil, 0, err
 	}

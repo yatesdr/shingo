@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 
 	"shingoedge/domain"
 	"shingoedge/engine/changeover"
@@ -62,8 +63,7 @@ func (e *Engine) loadChangeoverNode(processID, nodeID int64) (*changeoverNodeCtx
 //     (NodeTaskState.IsTerminal), so Retry admits that one finished state
 //     itself;
 //   - on the pulling side of a Sequential A/B pair whose partner's leg has not
-//     delivered, naming the partner: that side's leg is made when it does
-//     (heldLegAfterDelivery).
+//     delivered, naming the partner (HeldForPartner, which its row asks too).
 //
 // A plan that fails leaves the node in error with the reason on its row, and
 // the reason is returned.
@@ -96,13 +96,13 @@ func (e *Engine) ReplanChangeoverNode(processID, nodeID int64) error {
 		s != domain.NodeTaskCapacityBlocked {
 		return fmt.Errorf("node %s is %s: Retry is for a node whose orders failed or were never made", ctx.node.Name, s)
 	}
+	if partner := e.HeldForPartner(ctx.changeover, ctx.nodeTask); partner != "" {
+		return fmt.Errorf("node %s waits for its partner: nothing is ordered here until %s has its new bin",
+			ctx.node.Name, partner)
+	}
 	action, err := e.replanAction(ctx.changeover, in, ctx.node)
 	if err != nil {
 		return err
-	}
-	if partner, ok := e.sequentialPartnerToHoldFor(action); ok && e.partnerLegUndelivered(ctx.changeover, partner) {
-		return fmt.Errorf("node %s waits for its partner %s: its leg is made when %s's leg delivers",
-			ctx.node.Name, partner.Name, partner.Name)
 	}
 	e.applyPlannedAction(ctx.changeover, action)
 	if action.Err != nil {
@@ -223,21 +223,16 @@ func (e *Engine) replanOf(co *processes.Changeover, in *replanInputs) (changeove
 
 // SwitchNodeToTarget is the operator's Switch on one node: it points the
 // node's runtime at the process's target style's claim and, with a changeover
-// open, marks the node's task switched, rolls up its station and pokes the
-// cutover. A drop's task, which has no target claim, is marked line_cleared
-// instead. A fanned-out press position resolves its claim through the parent
-// its task was planned from (changeoverToClaim). With the changeover being
-// cancelled it is refused, writing nothing (errSwitchWhileCancelling): the
-// position stays on the running style, which the cancel keeps.
-// PIN: TestSwitchNodeToTarget_RefusedWhileTheChangeoverIsBeingCancelled
+// open, marks the node's task switched and pokes the cutover. A drop's task,
+// which has no target claim, is marked line_cleared instead. A fanned-out press
+// position resolves its claim through the parent its task was planned from
+// (changeoverToClaim). With the changeover being cancelled it is refused,
+// writing nothing: the cancel keeps the position on the running style
+// (errSwitchWhileCancelling). It decides under the position's line, as the
+// makers of its orders do (Retry, a held leg's delivery, the changeover's one
+// point), and is refused where one of them made it an order while this waited.
+// PIN: TestSwitchNodeToTarget_RefusedWhileTheChangeoverIsBeingCancelled, TestSkip_AndARetryLeaveNoOrderAtASkippedPosition
 func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
-	process, err := e.db.GetProcess(processID)
-	if err != nil {
-		return err
-	}
-	if process.TargetStyleID == nil {
-		return fmt.Errorf("process has no target style")
-	}
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil {
 		return err
@@ -245,28 +240,39 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	if node.ProcessID != processID {
 		return fmt.Errorf("node does not belong to process")
 	}
+	_, asked, err := e.openTaskAt(processID, nodeID)
+	if err != nil {
+		return err
+	}
+	defer e.lockCells([]string{node.CoreNodeName})()
+	changeover, nodeTask, err := e.openTaskAt(processID, nodeID)
+	if err != nil {
+		return err
+	}
+	if id := legMadeSince(asked, nodeTask); id != 0 {
+		return fmt.Errorf("order %d was made for node %s meanwhile: nothing was skipped", id, node.Name)
+	}
+	process, err := e.db.GetProcess(processID)
+	if err != nil {
+		return err
+	}
+	if process.TargetStyleID == nil {
+		return fmt.Errorf("process has no target style")
+	}
 
 	// A drop has no to-claim (the new style does not use the position), so
 	// it is checked before the claim lookup: its task is stamped line_cleared
 	// (terminal for a drop, IsNodeTaskStateTerminal) without touching the
-	// runtime, and the station rollup runs so an all-drop station completes.
-	changeover, coErr := e.db.GetActiveProcessChangeover(processID)
-	if coErr == nil && changeover.State == domain.ChangeoverCancelling {
+	// runtime.
+	if changeover != nil && changeover.State == domain.ChangeoverCancelling {
 		return errSwitchWhileCancelling
 	}
-	var nodeTask *processes.NodeTask
-	if coErr == nil {
-		task, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-		if err == nil {
-			nodeTask = task
+	if nodeTask != nil && nodeTask.Situation == "drop" {
+		if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskLineCleared); err != nil {
+			log.Printf("switch_node: update drop task state for task %d: %v", nodeTask.ID, err)
 		}
-		if nodeTask != nil && nodeTask.Situation == "drop" {
-			if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskLineCleared); err != nil {
-				log.Printf("switch_node: update drop task state for task %d: %v", nodeTask.ID, err)
-			}
-			e.pokeCutover(processID)
-			return nil
-		}
+		e.pokeCutover(processID)
+		return nil
 	}
 
 	// A fanned-out press position has no claim under its own name and resolves
@@ -300,15 +306,50 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 		}
 	}
 
-	if coErr == nil {
-		if nodeTask != nil {
-			if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskSwitched); err != nil {
-				log.Printf("switch_node: update node task state for task %d: %v", nodeTask.ID, err)
-			}
+	if nodeTask != nil {
+		if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskSwitched); err != nil {
+			log.Printf("switch_node: update node task state for task %d: %v", nodeTask.ID, err)
 		}
+	}
+	if changeover != nil {
 		e.pokeCutover(processID)
 	}
 	return nil
+}
+
+// openTaskAt is processID's open changeover and its task at nodeID: nil for no
+// changeover open, and a nil task for a position it has none at.
+func (e *Engine) openTaskAt(processID, nodeID int64) (*processes.Changeover, *processes.NodeTask, error) {
+	changeover, err := e.db.GetActiveProcessChangeover(processID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	task, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return changeover, nil, nil
+	}
+	return changeover, task, err
+}
+
+// legMadeSince is an order the position's task names now and did not when it
+// read was, 0 for none.
+func legMadeSince(was, now *processes.NodeTask) int64 {
+	if now == nil {
+		return 0
+	}
+	var before []int64
+	if was != nil {
+		before = linkedOrderIDs([]processes.NodeTask{*was})
+	}
+	for _, id := range linkedOrderIDs([]processes.NodeTask{*now}) {
+		if !slices.Contains(before, id) {
+			return id
+		}
+	}
+	return 0
 }
 
 // errSwitchWhileCancelling is Skip's and Complete Station's refusal while the

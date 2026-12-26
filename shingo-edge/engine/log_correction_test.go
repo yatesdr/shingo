@@ -210,7 +210,7 @@ func TestLogCorrection_AnOlderCountThanTheSeatTookSinceSetsNothing(t *testing.T)
 	const node = "COR-OLDER"
 	eng, seat, b := correctedSeat(t, node, 30)
 	r1 := ownDraw(t, eng, seat, node, 1)
-	_, err := processes.SetCountFromCore(eng.db.DB, seat, nil, b, 3, 20, protocol.ActorCoreLifecycle)
+	_, err := processes.SetCountFromCore(eng.db.DB, seat, nil, b, 3, 20, protocol.ActorCoreLifecycle, stationlog.Ref{})
 	testutil.MustNoErr(t, err, "Core's count after row 1")
 	eng.HandleLogCorrection(wire, countAsOf(1, node, b, 15, r1))
 	if got := runtimeCount(t, eng, seat); got != 20 {

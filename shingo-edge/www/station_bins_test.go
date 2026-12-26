@@ -277,7 +277,8 @@ func jsonOf(t *testing.T, v any) string {
 func asksSent(t *testing.T, eng *engine.Engine) int {
 	t.Helper()
 	var n int
-	testutil.MustNoErr(t, eng.DB().QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type = ?`, protocol.SubjectEdgeAsk).Scan(&n), "count asks")
+	testutil.MustNoErr(t, eng.DB().QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type IN (?, ?)`,
+		protocol.SubjectEdgeAsk, protocol.OutboxPress).Scan(&n), "count asks")
 	return n
 }
 
@@ -475,6 +476,36 @@ func TestContainmentStamp_ReadsTheHeldCopyOnly(t *testing.T) {
 	}
 	if asked := asksSent(t, rig.eng) - before; asked != 0 {
 		t.Errorf("Production stamp asked Core %d times", asked)
+	}
+}
+
+// TestContainmentStamp_ATileSaysItsButtonWaits: a tile whose VERIFY GOOD Core has
+// not taken says since when it waits, in the presses' words, until Core has it.
+// serial: containmentRig writes binsRigRows, which every bins rig's Core stub reads
+func TestContainmentStamp_ATileSaysItsButtonWaits(t *testing.T) {
+	rig := containmentRig(t)
+	testutil.MustNoErr(t, rig.eng.ApplyContainmentSnapshot(protocol.ContainmentSnapshot{Digest: "c1",
+		Flags: []protocol.PayloadContainmentRow{}, HeldBins: []protocol.HeldBinRow{},
+		Destinations: []protocol.ContainmentDestination{{Node: "HOLD-GRP", Children: []string{"HOLD-GRP.H1"},
+			Bins: []protocol.ContainmentBin{}}}}), "apply containment")
+	node, err := rig.db.GetProcessNodeByCoreNodeName("H1")
+	testutil.MustNoErr(t, err, "the tile's node")
+	id, err := rig.db.CreateOrder("vg", protocol.OrderTypeMove, &node.ID, false, 1, "ULN-X", "", "H1", protocol.Height{}, false, "PART-S", "", "")
+	testutil.MustNoErr(t, err, "the order")
+	o, err := rig.db.GetOrder(id)
+	testutil.MustNoErr(t, err, "read back")
+	says := func() string {
+		press, _ := tileByNode(t, rig.view(t, "QA"), "H1")["press"].(map[string]any)
+		text, _ := press["text"].(string)
+		return text
+	}
+	if got, want := says(), domain.PressWaits("VERIFY GOOD", o.CreatedAt); got != want {
+		t.Errorf("the tile says %q, want %q", got, want)
+	}
+	_, err = rig.db.DB.Exec(`UPDATE orders SET core_version = 1 WHERE id = ?`, id)
+	testutil.MustNoErr(t, err, "Core has it")
+	if got := says(); got != "" {
+		t.Errorf("Core has it, and the tile still says %q", got)
 	}
 }
 

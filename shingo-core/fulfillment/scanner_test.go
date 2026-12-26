@@ -204,6 +204,8 @@ func (d *recordingDispatcher) DispatchHand(o *orders.Order, binID int64, src, ds
 	return d.DispatchDirect(o, src, dst)
 }
 
+func (d *recordingDispatcher) DropStoredPlan(*orders.Order) error { return nil }
+
 // AdmitLanesForOrder / ReleaseLanesForOrder: lane admission admits every lane at
 // dispatch (the gate owns the entry), so the fake admits. A mouth conflict is the
 // hand's (above).

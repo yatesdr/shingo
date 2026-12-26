@@ -38,10 +38,10 @@ type ManifestClearer interface {
 	// ClearForReuseAtTx clears the bin's manifest and starts its next
 	// generation, returning it; its declaration is anchored at at, a row of a
 	// station's log, or as a count made at Core for nil. clearCaptured passes
-	// a nil binTypeID and discards the generation, which the clear announces
-	// itself.
+	// a nil binTypeID and a nil held (the bin's own count is the ledger's) and
+	// discards the generation, which the clear announces itself.
 	ClearForReuseAtTx(tx *sql.Tx, binID int64, binTypeID *int64, op, source string, by protocol.Declarer,
-		at *audit.LogAnchor) (int64, error)
+		at *audit.LogAnchor, held *int) (int64, error)
 }
 
 // InventoryDeltaService applies the Edge's LinesideBucketLevel envelopes to
@@ -140,7 +140,7 @@ func crossZero(tx *sql.Tx, binID int64, station, payload string, before, after i
 // PIN: TestCountFromLog_EachEffectWritesTheApplierRows
 func (s *InventoryDeltaService) clearCaptured(tx *sql.Tx, binID int64, at *audit.LogAnchor) error {
 	if _, err := s.binManifest.ClearForReuseAtTx(tx, binID, nil, audit.OpReleasedCaptureEmpty,
-		"service/inventory_delta_service.go:ApplyBinUOPDelta", protocol.DeclaredByLifecycle, at); err != nil {
+		"service/inventory_delta_service.go:ApplyBinUOPDelta", protocol.DeclaredByLifecycle, at, nil); err != nil {
 		return fmt.Errorf("clear manifest on capture_reduction zero bin=%d: %w", binID, err)
 	}
 	return nil

@@ -105,6 +105,8 @@ func boardFixture() domain.OperatorStationView {
 			// The board's alarm sentences: a card's note.
 			ContainmentFlagged: true,
 			AskPending:         "Request sent: PART-A",
+			Press:              &domain.TilePress{Text: "LOAD sent, waiting for Core since 10:42"},
+			RequestPress:       &domain.TilePress{Text: "REQUEST EMPTY refused: no window is free", Refused: true},
 			// A line's request Core has not taken (coreWaitAction).
 			CoreWait: &domain.CoreWait{CanCancel: true, Why: "w"},
 		}},

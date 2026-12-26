@@ -15,7 +15,7 @@ import { openReleasePrompt, closeReleasePrompt, releasePostsAtPress } from './op
 import { isActive, isPreDispatch } from './order-status.js';
 import { emptyCarrierHeld, isOwnEmptyOut, clearRunning, CLEAR_RUNNING } from './operator-window-state.js';
 import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, clearHighlight, replacePartialPart, bringHomeOf, pushOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
-import { binsActable, CORE_NOT_ANSWERED } from './operator-board-model.js';
+import { CORE_NOT_ANSWERED } from './operator-board-model.js';
 import { robotWords } from './operator-tile.js';
 import { boardActs, confirmUnloadSwap, confirmClearLoaderHome } from './operator-render.js';
 
@@ -415,7 +415,7 @@ export function renderModal(entry) {
             });
 
             if (allowed.length === 0) {
-                html += '<div style="color:#666;font-style:italic;padding:12px">No payloads configured</div>';
+                html += '<div style="color:#666;font-style:italic;padding:12px">No parts configured</div>';
             }
 
             html += '</div>'; // close demand queue
@@ -468,17 +468,18 @@ export function renderModal(entry) {
             // decides the line (send_back, domain.SendBackLine) and this
             // renders it.
             if (entry.send_back) {
-                html += sendBackCard(entry.send_back, entry.node.id, !binsActable(getView()));
+                html += sendBackCard(entry.send_back, entry.node.id, !binsKnown(getView()));
             }
 
             // Quality containment: a produce node whose claim declares a
             // containment route can park the bin standing here into it, one
             // button on the present bin (the engine refuses when none is
             // there), shown beside the card's own action whenever the route is
-            // configured. It waits on Core while the bins copy does (binsActable).
+            // configured. Pressable on a bin the station last saw, as a LOAD is
+            // (operator-load-bin.js drawSubmit): Core decides (engine pressedRow).
             if (claim && claim.role === 'produce' && claim.containment_destination &&
                 entry.bin_state && entry.bin_state.occupied) {
-                html += actionBtn('SEND TO QUALITY HOLD', 'empty-tools', binsActable(getView()),
+                html += actionBtn('SEND TO QUALITY HOLD', 'empty-tools', binsKnown(getView()),
                     '/api/process-nodes/' + entry.node.id + '/quality-hold', CORE_NOT_ANSWERED);
             }
         }
@@ -486,15 +487,14 @@ export function renderModal(entry) {
         // A containment position carries no claim (it stays inert to demand
         // and sourcing); the view stamps it because a producing claim names it
         // as a containment destination. Its one verb, Verify Good, walks a
-        // checked bin to that claim's outbound; the release verb re-checks the
-        // bin still stands here, so a stale screen cannot move a taken bin. It
-        // waits on Core as the bins do (binsActable; the view has no reading
-        // of the containment copy's own rule).
+        // checked bin to that claim's outbound. Pressable on a bin the station
+        // last saw: the order names its load and its hold, and Core refuses it
+        // for another of either, so a stale screen cannot move a taken bin.
         const binState = entry.bin_state;
         if (binState && binState.occupied && binState.bin_id) {
             html += '<div style="font-size:12px;color:#999;margin-bottom:8px">Contained bin — releases to <strong style="color:#ccc">' +
                 esc(entry.containment_release_target) + '</strong></div>';
-            html += actionBtn('VERIFY GOOD — RELEASE TO FG', 'request', binsActable(getView()),
+            html += actionBtn('VERIFY GOOD — RELEASE TO FG', 'request', binsKnown(getView()),
                 'release-containment:' + entry.node.core_node_name + '|' + binState.bin_id, CORE_NOT_ANSWERED);
         } else {
             html += '<div style="padding:12px 16px;border-radius:8px;background:#1a1a1a;border:1px solid #444;color:#aab;font-size:14px;line-height:1.5">' +
@@ -888,8 +888,9 @@ function partCause(queued, parts, code) {
 // whether CANCEL can act, and the pull's own queue reason). It spells no rule:
 // enabled and disabled differ only in the button, and waiting shows the pull's
 // sentence, Core's, when it has one. Amber, under the green REQUEST SWAP.
-// waitsOnCore (binsActable false) disables an enabled SEND BACK, saying
+// waitsOnCore (binsKnown false) disables an enabled SEND BACK, saying
 // CORE_NOT_ANSWERED: the Edge refuses it then (engine SendBack, BinsNotCurrent).
+// On a cart the station last saw it goes, and Core decides (engine pressedRows).
 function sendBackCard(sb, nodeID, waitsOnCore) {
     const base = '/api/process-nodes/' + nodeID + '/send-back';
     let html = '<div class="os-send-back" style="margin:10px 0;padding:10px 14px;border-radius:8px;' +
@@ -920,6 +921,7 @@ function panelRows(entry) {
     const add = function (r) {
         if (r.restart || !rows.some(function (x) { return x.why === r.why && x.then === r.then; })) rows.push(r);
     };
+    [entry.press, entry.request_press].forEach(function (p) { if (p) rows.push({ bold: p.text, why: '' }); });
     const stuck = entry.spot_blocked;
     if (stuck) {
         // Moving it by hand is half of it: Core has the spot empty when the move is
@@ -961,7 +963,13 @@ function panelRows(entry) {
     // A START Core refused, on the positions it would have changed, for some
     // minutes (domain.Changeover.StartRefused): the sentence START answers with.
     if (entry.start_refused) add({ bold: 'Changeover not started', why: entry.start_refused });
-    const skipped = skipNoteOf(entry.changeover_task);
+    // A position the changeover could not finish waits for a person, who has Retry
+    // and Skip on the desktop alone (node-actions.html).
+    const task = entry.changeover_task;
+    if (task && task.state === 'error') {
+        add({ stop: true, bold: 'Changeover stopped here', why: task.skip_note, then: 'Retry or Skip it on the Changeover page.' });
+    }
+    const skipped = skipNoteOf(task);
     if (skipped) add({ bold: 'Step skipped', why: skipped, then: 'Recover by hand if needed.' });
     return rows;
 }
@@ -970,7 +978,7 @@ function panelRow(r, nodeID) {
     const action = 'restart:/api/process-nodes/' + nodeID + '/keepers/' + r.restart + '/restart';
     return '<div class="os-panel-row' + (r.stop ? ' os-panel-row--stop' : '') + '">' +
         '<div class="os-panel-say"><div class="os-panel-bold">' + esc(r.bold) + '</div>' +
-        '<div class="os-panel-why">' + esc(r.why) + '</div>' +
+        (r.why ? '<div class="os-panel-why">' + esc(r.why) + '</div>' : '') +
         (r.then ? '<div class="os-panel-why">' + esc(r.then) + '</div>' : '') + '</div>' +
         (r.restart ? '<button type="button" class="os-panel-restart" data-sends="1"' + (posting.has(action) ? ' disabled' : '') +
             ' data-action="' + esc(action) + '">RESTART</button>' : '') +

@@ -156,7 +156,7 @@ func BuildMovementTransactions(s Store, ev MovementEvent) ([]*cms.Transaction, *
 		return nil, nil, nil
 	}
 
-	c, err := readBinContents(s, ev.BinID)
+	c, err := readBinContents(s, ev.BinID, nil)
 	if err != nil || c == nil {
 		return nil, nil, err
 	}
@@ -194,6 +194,9 @@ func BuildMovementTransactions(s Store, ev MovementEvent) ([]*cms.Transaction, *
 type ClearEvent struct {
 	BinID  int64
 	NodeID int64
+	// Held is what the bin holds where the clear brings a count of it the row
+	// does not have yet; nil is the row's.
+	Held *int
 }
 
 // BuildClearTransactions returns the CMS transaction rows to record when the bin
@@ -219,7 +222,7 @@ func BuildClearTransactions(s Store, ev ClearEvent) ([]*cms.Transaction, *Uncoun
 		return nil, nil, nil
 	}
 
-	c, err := readBinContents(s, ev.BinID)
+	c, err := readBinContents(s, ev.BinID, ev.Held)
 	if err != nil || c == nil {
 		return nil, nil, err
 	}
@@ -258,11 +261,15 @@ type binContents struct {
 // (nil, nil) means there is nothing any boundary could book, for a reason that
 // is not a failure: the bin has no manifest lines, or no template to count them
 // by. Those are different from an error, which means the question could not be
-// answered at all.
-func readBinContents(s Store, binID int64) (*binContents, error) {
+// answered at all. held is ClearEvent.Held.
+func readBinContents(s Store, binID int64, held *int) (*binContents, error) {
 	bin, err := s.GetBin(binID)
 	if err != nil {
 		return nil, err
+	}
+	if held != nil {
+		counted := *bin
+		counted.UOPRemaining, bin = *held, &counted
 	}
 
 	// An unparseable manifest fails the question; it is not an answer of

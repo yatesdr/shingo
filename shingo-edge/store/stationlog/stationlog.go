@@ -81,6 +81,18 @@ type Ref struct {
 	ID  int64 `json:"id"`
 }
 
+// OrNil is the row for a body that may name none: nil for the zero Ref.
+func (r Ref) OrNil() *Ref {
+	if r == (Ref{}) {
+		return nil
+	}
+	return &r
+}
+
+// after reports whether r is a later row than o: a later era, or in o's era a
+// higher id.
+func (r Ref) after(o Ref) bool { return r.Era > o.Era || (r.Era == o.Era && r.ID > o.ID) }
+
 // FirstEra is the era of a log with no live row. The live eras count up from
 // it; the history eras (protocol.LogEraReadingsHistory) are below zero, hold
 // the rows from before the log, and are never the era a row is appended in

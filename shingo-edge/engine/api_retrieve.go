@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 
 	"shingo/protocol"
@@ -27,11 +28,14 @@ type APIRetrieveRequest struct {
 	Count int
 }
 
-// LoaderRetrieveRefused is Core's answer that it made none of a manual
-// retrieve at a loader window: every window is spoken for, or why not. It is
+// LoaderRetrieveRefused is Core's answer that it made none of a person's
+// request at a loader window: every window is spoken for, or why not. It is
 // a conflict with the state of the plant, not a malformed request, and the
-// HTTP layer maps it to 409 with the sentence.
-type LoaderRetrieveRefused struct{ Sentence string }
+// manual order's HTTP layer maps it to 409 with the sentence.
+type LoaderRetrieveRefused struct {
+	Sentence string
+	Why      string // the reason alone, as the tile says it
+}
 
 func (r *LoaderRetrieveRefused) Error() string { return r.Sentence }
 
@@ -56,11 +60,15 @@ func (e *Engine) CreateRetrieveForAPI(req APIRetrieveRequest) ([]*orders.Order, 
 		return e.createRetrieveDirect(req, count)
 	}
 
-	direction, carrier := protocol.LoaderRetrieveFull, "full"
+	direction := protocol.LoaderRetrieveFull
 	if req.RetrieveEmpty {
-		direction, carrier = protocol.LoaderRetrieveEmpty, "empty"
+		direction = protocol.LoaderRetrieveEmpty
 	}
-	res, err := askOrRefuse[protocol.LoaderRetrieveResponse](e, protocol.AskLoaderRetrieve, protocol.LoaderRetrieveRequest{
+	var process int64
+	if req.ProcessNodeID != nil {
+		process = *req.ProcessNodeID
+	}
+	made, err := e.requestAt(process, loader, protocol.LoaderRetrieveRequest{
 		LoaderKey: string(loader.ID()), Direction: direction, Origin: protocol.LoaderAskOperator,
 		PayloadCode: req.PayloadCode, MemberNode: req.DeliveryNode, Count: count,
 		// NoDemand: a direct API command belongs to no cell episode. Not
@@ -68,18 +76,13 @@ func (e *Engine) CreateRetrieveForAPI(req APIRetrieveRequest) ([]*orders.Order, 
 		// episodes, and this order is outside them.
 		OriginClass: ordermgr.NoDemand().Class,
 		SourceNode:  req.SourceNode, AnySource: req.SourceNode == "",
-	})
-	if err != nil {
+	}, func(uuid string) *orders.Order { return e.adoptAPIOrder(uuid, req) })
+	var out *PressOut
+	var none *LoaderRetrieveRefused
+	if err != nil && !errors.As(err, &out) && !errors.As(err, &none) {
 		return nil, fmt.Errorf("order api: retrieve at %s: %w", req.DeliveryNode, err)
 	}
-	if len(res.Created) == 0 {
-		return nil, &LoaderRetrieveRefused{Sentence: noneOrderedSentence(req.DeliveryNode, carrier, res)}
-	}
-	made := make([]*orders.Order, 0, len(res.Created))
-	for _, uuid := range res.Created {
-		made = append(made, e.adoptAPIOrder(uuid, req))
-	}
-	return made, nil
+	return made, err
 }
 
 // adoptAPIOrder is the Edge's own part of an order Core made for the manual

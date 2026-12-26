@@ -609,12 +609,12 @@ func (l *Loader) Window(node NodeID) protocol.LoaderWindow {
 
 // TripOwed reports whether bin, which stands at this loader's window node, owes
 // a trip out and has none: nothing live among orders is to take it from there.
-// An order counts as another bin's once it says so, or once its robot waits at a
-// lane gate, which is past the lift. The previous bin's trip still counts until
-// then, so the answer comes late rather than wrong: Core answers a PUSH of a bin
-// that has a trip with that trip. A delivered one takes nothing off the window,
-// this bin's own last trip included, as Core reads it (orders.LockTripsOutTx).
-// PIN: TestTile_ACartWithNoTripIsReadFromTheRows
+// An order counts as another bin's when it names one: a move the station filed
+// from its birth, a trip Core made from its lift (Engine.nameLiftedBin). Its
+// robot waiting at a lane gate says the same, being past the lift. A delivered
+// one takes nothing off the window, this bin's own last trip included, as Core
+// reads it (orders.LockTripsOutTx).
+// PIN: TestTile_ACartWithNoTripIsReadFromTheRows, TestTile_TheLastBinsTripIsNotTheNextOnes
 func (l *Loader) TripOwed(node NodeID, bin protocol.NodeBinsRow, orders []Order) bool {
 	if !bin.Occupied {
 		return false

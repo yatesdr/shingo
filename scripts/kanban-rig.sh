@@ -182,12 +182,19 @@ node_id() { sql "SELECT id FROM nodes WHERE name = '$1'"; }
 
 # step_node <order alias> <step expr>: the SQL for where a plan step happens, as Core's
 # helpers.StepNodeSQL spells it (an order's carts are its order_bins rows, one per lift, and a
-# row names steps, not nodes): the step's node, else its group; a plain order's 0 and 1 are its
-# source and delivery.
+# row names steps, not nodes): the step's node, else its group; a plain order's 0 and 1 are where
+# it lifts from (source_at) and its delivery.
 step_node() {
   local o="$1" i="$2"
-  printf "(CASE WHEN (%s) IS NULL OR (%s) < 0 THEN '' WHEN left(COALESCE(%s.steps_json,''),1) = '[' AND jsonb_array_length(%s.steps_json::jsonb) > 0 THEN COALESCE(NULLIF(%s.steps_json::jsonb->(%s)->>'node',''), %s.steps_json::jsonb->(%s)->>'group','') WHEN (%s) = 0 THEN COALESCE(%s.source_node,'') WHEN (%s) = 1 THEN COALESCE(%s.delivery_node,'') ELSE '' END)" \
-    "$i" "$i" "$o" "$o" "$o" "$i" "$o" "$i" "$i" "$o" "$i" "$o"
+  printf "(CASE WHEN (%s) IS NULL OR (%s) < 0 THEN '' WHEN left(COALESCE(%s.steps_json,''),1) = '[' AND jsonb_array_length(%s.steps_json::jsonb) > 0 THEN COALESCE(NULLIF(%s.steps_json::jsonb->(%s)->>'node',''), %s.steps_json::jsonb->(%s)->>'group','') WHEN (%s) = 0 THEN COALESCE(%s,'') WHEN (%s) = 1 THEN COALESCE(%s.delivery_node,'') ELSE '' END)" \
+    "$i" "$i" "$o" "$o" "$o" "$i" "$o" "$i" "$i" "$(source_at "$o")" "$i" "$o"
+}
+# source_at <order alias>: the SQL for where an order lifts from, as helpers.SourceNodeSQL spells
+# it: its source_node, or the node its bin stands on while a plain order waits for its robot.
+source_at() {
+  local o="$1"
+  printf "(CASE WHEN %s.status IN ('pending','queued') AND NOT %s.coordinated AND %s.parent_order_id IS NULL AND %s.named_bin_id IS NULL THEN COALESCE((SELECT sn_n.name FROM order_bins sn_ob JOIN bins sn_b ON sn_b.id = sn_ob.bin_id JOIN nodes sn_n ON sn_n.id = sn_b.node_id WHERE sn_ob.order_id = %s.id ORDER BY sn_ob.pick_step LIMIT 1), %s.source_node) ELSE %s.source_node END)" \
+    "$o" "$o" "$o" "$o" "$o" "$o" "$o"
 }
 bin_id() { sql "SELECT id FROM bins WHERE label = '$1'"; }
 
@@ -421,7 +428,7 @@ loop_watcher() {
       | sed -E "s/.*\"family\":\"([^\"]*)\".*\"pool\":([0-9]+),.*\"slot\":([0-9]+),\"line\":([0-9]+),\"window\":([0-9]+),\"flight\":([0-9]+),\"found\":([0-9]+)/$at\t\1\t\2\t\3\t\4\t\5\t\6\t\7/" \
       >>"$OUT/family-watch.tsv"
     sql "SELECT '$at', t.code, f.code, b.label, COALESCE(n.name,''), COALESCE(g.name,''), COALESCE(b.claimed_by::text,''),
-                COALESCE((SELECT string_agg(o.id||':'||o.status||':'||COALESCE(o.source_node,'')||'>'||COALESCE(o.delivery_node,''), ',')
+                COALESCE((SELECT string_agg(o.id||':'||o.status||':'||COALESCE($(source_at o),'')||'>'||COALESCE(o.delivery_node,''), ',')
                             FROM orders o WHERE (o.named_bin_id = b.id
                                  OR EXISTS (SELECT 1 FROM order_bins ob WHERE ob.order_id = o.id AND ob.bin_id = b.id))
                              AND o.status NOT IN ('confirmed','failed','cancelled','skipped')),''),

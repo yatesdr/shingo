@@ -22,9 +22,10 @@ func (db *DB) ListLinesideBuckets(nodeID int64) ([]lineside.Bucket, error) {
 
 // CaptureLinesideBucket adds qty to the node's active pile of the payload
 // (creating it) and returns the pile's new qty; a stranded row is left as it
-// is (lineside.Capture).
+// is (lineside.Capture). No production caller: a RELEASE captures through
+// CaptureLinesideBuckets, naming its bin; test fixtures make a pile with it.
 func (db *DB) CaptureLinesideBucket(nodeID int64, payloadCode string, qty int) (int, error) {
-	return lineside.Capture(db.DB, nodeID, payloadCode, qty)
+	return lineside.Capture(db.DB, nodeID, 0, payloadCode, qty)
 }
 
 // DeleteLinesideBucket removes one pile by id (the admin Clear).

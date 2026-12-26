@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 )
 
 // core_answers.go — the shapes of Core's answers as the Edge reads them: the
@@ -52,6 +53,10 @@ type ContainmentState struct {
 	Containment  []ContainmentRow                  `json:"containment"`
 	HeldBins     []HeldBinRow                      `json:"held_bins"`
 	Destinations []protocol.ContainmentDestination `json:"destinations,omitempty"`
+	// Presses is what a held bin's row says of the last UNHOLD of it, by bin.
+	Presses map[int64]*domain.TilePress `json:"-"`
+	// Refused is the buttons that sent an order for a bin and Core refused.
+	Refused []domain.RefusedButton `json:"-"`
 	// ReceivedAt is when the held copy arrived from Core; ConfirmedAt when a
 	// heartbeat ack last quoted its digest back.
 	ReceivedAt  time.Time `json:"-"`

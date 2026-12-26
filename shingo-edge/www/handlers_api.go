@@ -45,11 +45,17 @@ func writeActionOK(w http.ResponseWriter, r *http.Request, trigger string) {
 // the work it asked for is already under way. Same status and same `error` key
 // as any other refusal, so nothing that reads this endpoint today changes; the
 // additive `notice` flag is what lets a client pick a colour that does not say
-// "something is broken".
-func writeAdvisoryRefusal(w http.ResponseWriter, msg string) {
+// "something is broken". kept says an earlier press waits there for Core and
+// this one was not taken (engine.PressOut).
+func writeAdvisoryRefusal(w http.ResponseWriter, err error) {
+	body := map[string]any{"error": err.Error(), "notice": true}
+	var out *engine.PressOut
+	if errors.As(err, &out) {
+		body["kept"] = true
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusBadRequest)
-	json.NewEncoder(w).Encode(map[string]any{"error": msg, "notice": true})
+	json.NewEncoder(w).Encode(body)
 }
 
 // advisory reports whether err is a refusal that is the system working and not
@@ -68,7 +74,7 @@ func advisory(err error) bool {
 // PIN: TestWriteRefusal_WaitingOnCoreIsANotice, TestOperatorStations_AlreadySentIsANoticeFromEveryButton
 func writeRefusal(w http.ResponseWriter, status int, err error) {
 	if engine.WaitsOnCore(err) || advisory(err) {
-		writeAdvisoryRefusal(w, err.Error())
+		writeAdvisoryRefusal(w, err)
 		return
 	}
 	writeError(w, status, err.Error())
@@ -102,13 +108,17 @@ func parseID(r *http.Request, param string) (int64, error) {
 // and Core had not answered within the tap's wait (engine.AskWait). It should not
 // say "failed": the request is out and the answer, when it comes, redraws the
 // tile. The station holds that action's button while the answer is out. The
-// same two words are the tile's, the panel's and the loader card's.
+// same two words are the tile's, the panel's and the loader card's. A press the
+// station keeps until Core answers says its own sentence instead
+// (engine.PressOut), which its tile says too.
 const askPendingNotice = "Request sent"
 
 // writeAskPending answers an operator action whose ask is still out (err is
 // engine.ErrAskPending): 202 with pending true and the
 // notice, which the station shows as a notice and not an error
-// (operator-util.js postAction). false, writing nothing, for any other error.
+// (operator-util.js postAction); kept says the station keeps the press until
+// Core answers, so the page holds no button for it: the station decides what
+// the window takes meanwhile, and says so. false, writing nothing, for any other error.
 func writeAskPending(w http.ResponseWriter, r *http.Request, err error) bool {
 	if !errors.Is(err, engine.ErrAskPending) {
 		return false
@@ -116,8 +126,13 @@ func writeAskPending(w http.ResponseWriter, r *http.Request, err error) bool {
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Trigger", "refreshMaterial")
 	}
+	body := map[string]any{"status": "pending", "pending": true, "notice": askPendingNotice}
+	var out *engine.PressOut
+	if errors.As(err, &out) {
+		body["notice"], body["kept"] = out.Error(), true
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "pending", "pending": true, "notice": askPendingNotice})
+	_ = json.NewEncoder(w).Encode(body)
 	return true
 }

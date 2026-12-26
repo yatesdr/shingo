@@ -227,6 +227,65 @@ func TestOnCoreAck_StampsTheEdgeClock(t *testing.T) {
 	}
 }
 
+// TestOnCoreAck_ItReadsItsClockOffAPromptAnswer: an ack that comes within two
+// seconds of its heartbeat gives this Edge's clock less Core's, out by half the
+// trip at most, whichever way the clock is out. One that comes later (its
+// heartbeat waited) leaves the last reading, and so does one that answers a
+// heartbeat already overtaken; a run that has had none has no reading.
+func TestOnCoreAck_ItReadsItsClockOffAPromptAnswer(t *testing.T) {
+	t.Parallel()
+	for _, shift := range []time.Duration{0, 40 * time.Second, -40 * time.Second} {
+		core := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
+		e := testEngine(t, testEngineDB(t))
+		e.feeds.now = func() time.Time { return core.Add(shift) }
+		last := "none"
+		for i, s := range []struct {
+			say        string
+			there      time.Duration // on its way to Core
+			back       time.Duration // the ack's
+			overtaken  bool          // a later heartbeat's ack is taken first
+			from, till time.Duration // the reading, less the shift; both 0 for the last one
+		}{
+			{say: "late, and no reading yet", there: 31 * time.Second, back: 100 * time.Millisecond},
+			{say: "at once", from: 0, till: time.Millisecond},
+			{say: "a second there", there: time.Second, from: -500 * time.Millisecond, till: -499 * time.Millisecond},
+			{say: "two seconds back", back: 2 * time.Second, from: time.Second, till: 1001 * time.Millisecond},
+			{say: "just over two seconds", there: time.Second, back: 1001 * time.Millisecond},
+			{say: "31 s there", there: 31 * time.Second, back: 100 * time.Millisecond},
+			{say: "31 s back", there: 100 * time.Millisecond, back: 31 * time.Second},
+			{say: "overtaken", there: time.Second, overtaken: true, from: 0, till: time.Millisecond},
+		} {
+			id := fmt.Sprint(i)
+			e.SentToCore(protocol.SubjectEdgeHeartbeat, id)
+			core = core.Add(s.there)
+			ack := &protocol.EdgeHeartbeatAck{ServerTS: core, Feeds: map[string]string{}}
+			core = core.Add(s.back)
+			if s.overtaken {
+				e.SentToCore(protocol.SubjectEdgeHeartbeat, "later")
+				if e.TakeCoreAnswer(protocol.SubjectEdgeHeartbeatAck, "later") {
+					e.OnCoreAck(&protocol.EdgeHeartbeatAck{ServerTS: core, Feeds: map[string]string{}})
+				}
+			}
+			if e.TakeCoreAnswer(protocol.SubjectEdgeHeartbeatAck, id) {
+				e.OnCoreAck(ack)
+			}
+			got := "none"
+			if ms := e.ClockOffsetMS(); ms != nil {
+				got = (time.Duration(*ms) * time.Millisecond).String()
+				off := time.Duration(*ms)*time.Millisecond - shift
+				if s.from != s.till && (off < s.from || off > s.till) {
+					t.Errorf("a clock %v off, %s: read as %v off, want %v to %v", shift, s.say, off+shift, shift+s.from, shift+s.till)
+				}
+			}
+			if s.from == s.till && got != last {
+				t.Errorf("a clock %v off, %s: the reading went from %s to %s, want it left", shift, s.say, last, got)
+			}
+			last = got
+			core = core.Add(time.Minute)
+		}
+	}
+}
+
 // TestOnCoreAck_TellsTheObserverAfterTheAckMoved: the observer is told once
 // per ack, after LastCoreAck holds the ack it is told about, and with the
 // book's lock free (it reads LastCoreAck itself); removed, it is told nothing.

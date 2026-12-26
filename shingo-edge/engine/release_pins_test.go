@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -361,6 +362,99 @@ func TestReleaseOffers_TheViewOffersWhatTheDoorDecides(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestReleaseFull_TheButtonAndTheCountReadOneClaim: at a position the
+// changeover leaves alone, whose two styles pack by different rules, the tile's
+// word, what its RELEASE offers and the count each answer books are all the
+// rule the bin there is counted under: the leaving style's until the cutover,
+// the entering style's after it. The styles differ in strict_pack, then in
+// pack_tolerance_pct at a count inside one tolerance and outside the other, each
+// both ways round, so neither style's rule can stand for the other's.
+func TestReleaseFull_TheButtonAndTheCountReadOneClaim(t *testing.T) {
+	t.Parallel()
+	type rule struct {
+		strict bool
+		pct    int
+	}
+	// books is what each answer the tile offers books: RELEASE (RELEASE
+	// PARTIAL on RELEASE SHORT's screen) and, where it is offered, RELEASE FULL.
+	type books struct{ release, full string }
+	declared := func(n int) string { return fmt.Sprintf("stamp:q=%d declared=100 by=operator order=nevac", n) }
+	alone := func(n int) string { return fmt.Sprintf("stamp:q=%d", n) }
+	short := func(n int) books { return books{alone(n), declared(n)} }
+	for _, c := range []struct {
+		name              string
+		leaving, entering rule
+		count             int
+		before, after     books
+	}{
+		{"only the leaving style is strict", rule{true, 0}, rule{false, 0}, 42, short(42), books{release: alone(42)}},
+		{"only the entering style is strict", rule{false, 0}, rule{true, 0}, 42, books{release: alone(42)}, short(42)},
+		{"92 of 100, 5% leaving and 10% entering", rule{true, 5}, rule{true, 10}, 92, short(92), books{release: declared(92)}},
+		{"92 of 100, 10% leaving and 5% entering", rule{true, 10}, rule{true, 5}, 92, books{release: declared(92)}, short(92)},
+	} {
+		build := func(t *testing.T, cut bool) *relHarness {
+			h := newRelHarness(t)
+			strictPackAt(100, true, atCount(c.count, atTheUnchanged))(h)
+			_, err := h.db.Exec(`UPDATE process_nodes SET operator_station_id = ? WHERE id = ?`, h.stationID, h.nodeID)
+			testutil.MustNoErr(t, err, "the position is on the station's board")
+			co, err := h.db.GetActiveProcessChangeover(h.processID)
+			testutil.MustNoErr(t, err, "the changeover")
+			for style, r := range map[int64]rule{*co.FromStyleID: c.leaving, co.ToStyleID: c.entering} {
+				_, err := h.db.Exec(`UPDATE style_node_claims SET strict_pack = ?, pack_tolerance_pct = ?
+					WHERE style_id = ? AND core_node_name = 'SYN-NEIGHBOUR' AND retired_at IS NULL`, r.strict, r.pct, style)
+				testutil.MustNoErr(t, err, "the style's pack rule")
+			}
+			if cut {
+				front := *h.order("evac").ProcessNodeID
+				driveTo(t, h.eng, h.leg("evac"), front, protocol.StatusConfirmed)
+				h.binComes(co, front)
+				testutil.MustNoErr(t, h.eng.CompleteProcessProductionCutover(h.processID), "CUTOVER")
+			}
+			return h
+		}
+		for when, want := range map[string]books{"before the cutover": c.before, "after it": c.after} {
+			t.Run(c.name+", "+when, func(t *testing.T) {
+				t.Parallel()
+				cut := when == "after it"
+				h := build(t, cut)
+				view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
+				testutil.MustNoErr(t, err, "BuildView")
+				at := slices.IndexFunc(view.Nodes, func(n domain.StationNodeView) bool { return n.Node.ID == h.nodeID })
+				if at < 0 {
+					t.Fatal("fixture: the position has no tile")
+				}
+				if word, isShort := view.Nodes[at].ReleaseShort, want.full != ""; word != isShort {
+					t.Errorf("the tile reads RELEASE SHORT: %v, want %v", word, isShort)
+				}
+				buttons := release.OfferFor(doorLoad(t, h, h.leg("nevac")).snap.Offer).Buttons
+				_, node, err := h.eng.stationService.NodeReleaseOffers(h.nodeID)
+				testutil.MustNoErr(t, err, "NodeReleaseOffers")
+				leg := fmt.Sprint(h.leg("nevac"))
+				for _, tile := range [][]release.Button{view.Nodes[at].ReleaseOffers[leg].Buttons, node[leg].Buttons} {
+					if !slices.Equal(tile, buttons) {
+						t.Errorf("the tile offers %v, the door %v", tile, buttons)
+					}
+				}
+				if offersFull := slices.Contains(buttons, release.ButtonReleaseFull); offersFull != (want.full != "") {
+					t.Errorf("RELEASE offers %v; want RELEASE FULL among them: %v", buttons, want.full != "")
+				}
+				press := func(name string, d ReleaseDisposition, want string) {
+					h := build(t, cut)
+					h.mark()
+					testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, d), name)
+					if got := strings.Join(pStamp(h), "; "); got != want {
+						t.Errorf("%s books %s, want %s", name, got, want)
+					}
+				}
+				press("RELEASE", dispNone, want.release)
+				if slices.Contains(buttons, release.ButtonReleaseFull) {
+					press("RELEASE FULL", dispFull, want.full)
+				}
+			})
+		}
 	}
 }
 

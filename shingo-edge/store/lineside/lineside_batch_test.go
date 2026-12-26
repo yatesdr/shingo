@@ -23,7 +23,7 @@ func TestListForNodes_MatchesPerNodeCalls(t *testing.T) {
 		part string
 		qty  int
 	}{{100, "P-500", 60}, {100, "P-501", 25}, {101, "P-700", 40}} {
-		if _, err := Capture(db, c.node, c.part, c.qty); err != nil {
+		if _, err := Capture(db, c.node, 0, c.part, c.qty); err != nil {
 			t.Fatalf("capture %d/%s: %v", c.node, c.part, err)
 		}
 	}
@@ -89,7 +89,7 @@ func TestListForNodes_DeduplicatesNodeIDs(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 
-	if _, err := Capture(db, 100, "P-500", 60); err != nil {
+	if _, err := Capture(db, 100, 0, "P-500", 60); err != nil {
 		t.Fatalf("capture: %v", err)
 	}
 

@@ -106,13 +106,12 @@ func stampedCartAt(node string, binID, epoch int64, count int, part string, seq 
 // noCart is Core with no cart at any node, for answerSeatRepairs.
 func noCart(string) *protocol.BinLanded { return nil }
 
-// TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart: a
-// seat bound cart A at stamp 5 is emptied by a LOAD whose answer named no cart
-// (processes.SetRuntimeForLoad), which keeps the seat's placed_seq; Core still
-// has A there, placed at 5, so the seat repair's landing carries 5, the
-// seat's own stamp, and must bind A again: the repair lands on an equal stamp
-// (processes.BindLanding), not only on a newer one.
-func TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart(t *testing.T) {
+// TestRepairLanding_AnEmptySeatIsReboundAtItsOwnStamp: a seat bound cart A at
+// stamp 5 is emptied and keeps its placed_seq; Core still has A there, placed
+// at 5, so the seat repair's landing carries 5, the seat's own stamp, and must
+// bind A again: the repair lands on an equal stamp (processes.BindLanding), not
+// only on a newer one.
+func TestRepairLanding_AnEmptySeatIsReboundAtItsOwnStamp(t *testing.T) {
 	t.Parallel()
 	const a, placedA = int64(9311), int64(5)
 	const node = "SRL-NODE"
@@ -121,12 +120,10 @@ func TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart(t *
 	eng.setAskKinds([]string{protocol.AskSeatRepair})
 	_, nodeID, _, _ := emptySeat(t, eng, "SRL", "PART-SRL", 100)
 	eng.HandleBinLanded(landing(node, a, 1, 30, "PART-SRL", placedA))
-	landed, err := eng.db.SetProcessNodeRuntimeForLoadIn(eng.db.DB, processes.CarrierOf(runtimeOf(t, eng, nodeID)),
-		nil, nil, 1, 30)
-	testutil.MustNoErr(t, err, "a LOAD naming no cart")
-	if rt := runtimeOf(t, eng, nodeID); !landed || rt.ActiveBinID != nil || cartOf(rt.PlacedSeq) != placedA {
-		t.Fatalf("the LOAD naming no cart left cart %d at stamp %d (landed %t), want none at %d",
-			cartOf(rt.ActiveBinID), cartOf(rt.PlacedSeq), landed, placedA)
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, nil, 1, 30), "empty the seat")
+	if rt := runtimeOf(t, eng, nodeID); rt.ActiveBinID != nil || cartOf(rt.PlacedSeq) != placedA {
+		t.Fatalf("the emptied seat holds cart %d at stamp %d, want none at %d",
+			cartOf(rt.ActiveBinID), cartOf(rt.PlacedSeq), placedA)
 	}
 
 	eng.reconcileActiveBinAfterCancel(nodeID)

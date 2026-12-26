@@ -5,6 +5,7 @@ import (
 
 	"shingoedge/store/lineside"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // runtimeWriter is the write surface on process_node_runtime_states the verbs
@@ -19,15 +20,14 @@ type runtimeWriter interface {
 
 	// SetProcessNodeRuntimeForLoadIn writes active_claim_id, active_bin_id,
 	// active_bin_epoch and remaining_uop_cached in one statement, on ex (a
-	// transaction when the bind ends a hold); one naming no bin lands only
-	// over the cart read, and it reports whether it landed. Used by
-	// ManualLoad.
-	SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, read processes.Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOP int) (bool, error)
+	// transaction when the bind ends a hold). Used by ManualLoad.
+	SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int) (bool, error)
 
 	// SetProcessNodeCountFromCoreIn writes Core's count, the claim and Core's
-	// stamp for the carrier it names, only while that carrier is bound, and
-	// reports whether it landed. Used by CountFromCore, on ex.
-	SetProcessNodeCountFromCoreIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error)
+	// stamp for the carrier it names, only while that carrier is bound, naming
+	// the row the count was declared at (at), and reports whether it landed.
+	// Used by CountFromCore, on ex.
+	SetProcessNodeCountFromCoreIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string, at stationlog.Ref) (bool, error)
 
 	// SetProcessNodeActiveClaim writes active_claim_id and nothing else.
 	// Used by SetClaim.
@@ -53,15 +53,11 @@ type runtimeWriter interface {
 
 // bucketStore is the lineside pile surface uop verbs need.
 type bucketStore interface {
-	// CaptureLinesideBucket adds qty to the node's active pile of the
-	// payload (creating it) and returns the pile's new qty. Never touches a
-	// stranded row. Used by CaptureToLineside.
-	CaptureLinesideBucket(nodeID int64, payloadCode string, qty int) (int, error)
-
-	// CaptureLinesideBuckets adds every part's qty to its active pile and
-	// runs inTx, in one transaction. Used by CaptureToLineside when the
-	// caller records the capture (CaptureEvent.InTx).
-	CaptureLinesideBuckets(nodeID int64, parts map[string]int, inTx func(tx *sql.Tx) error) error
+	// CaptureLinesideBuckets adds every part's qty, off cart (0 for the
+	// seat's), to its active pile (creating it; a stranded row is left as it
+	// is) and runs inTx (nil for none), in one transaction. Used by
+	// CaptureToLineside.
+	CaptureLinesideBuckets(nodeID, cart int64, parts map[string]int, inTx func(tx *sql.Tx) error) error
 
 	// ListLinesidePileKeys returns the key of every pile row at a live node.
 	// Used by ResendLevels at boot.

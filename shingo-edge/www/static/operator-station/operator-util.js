@@ -108,14 +108,15 @@ export async function fetchWithTimeout(url, opts, ms) {
 // only one with no answer at all. PIN: TestJSUnits/operator-safe-taps.test.js
 const POST_TIMEOUT_MS = 30000;
 
-// ASK_HOLD_MS is how long a station holds an action whose ask is still out
+// ASK_HOLD_MS is how long a station holds an action whose question is still out
 // (a 202 pending answer): the ask's lifetime at Core (protocol.AskTTL, 25 s)
 // and the Edge's slack past it (engine askForgetSlack, 10 s). Past it Core can
 // no longer act on the ask, so the action may be sent again.
 const ASK_HOLD_MS = 35000;
 
-// pendingAsks holds, by action URL (the node and the act), the actions sent
-// and not yet answered.
+// pendingAsks holds, by action URL (the node and the act), the questions sent
+// and not yet answered. Not a press the Edge keeps until Core answers (the
+// answer's kept): the Edge says what its window takes meanwhile.
 const pendingAsks = new Map();
 
 // exitTakers is each refusal exit a surface takes itself, by its kind, in
@@ -219,7 +220,8 @@ export async function postAnswer(url, body, ms) {
 
 // postAction is the single POST→refresh path: it posts an operator action,
 // says the answer in a toast, and refreshes the view with the caller's
-// loadView, so this module holds no view state. It returns true on a 2xx. A
+// loadView, so this module holds no view state. It returns true on a 2xx, and
+// 'pending' for one Core has not answered: sent, and not known done. A
 // request with no answer (sendTap) is given up (false): the modal that sent it
 // comes back live over a view read again, for the operator told to look.
 //   opts.onResult(parsedBody)  called with the decoded success body, for a
@@ -231,7 +233,7 @@ export async function postAnswer(url, body, ms) {
 //                              error toast, for a caller that shows them
 //                              where the operator tapped.
 export async function postAction(url, body, loadView, opts) {
-    // A tap whose ask is still out with Core is held: the same action on the
+    // A question still out with Core is held: the same action on the
     // same node is not sent again until Core can no longer act on the first
     // (ASK_HOLD_MS). The answer redraws the tile when it lands.
     const held = pendingAsks.get(url);
@@ -296,15 +298,15 @@ export async function postAction(url, body, loadView, opts) {
         }
         // 202 pending: the tap went to Core as an ask and Core had not
         // answered within the tap's wait. Not an error and not a done: a
-        // notice, and the action held for ASK_HOLD_MS.
+        // notice, and a question's action held for ASK_HOLD_MS.
         if (res.status === 202) {
             let parsed = null;
             try { parsed = await res.clone().json(); } catch { parsed = null; }
             if (parsed && parsed.pending) {
-                pendingAsks.set(url, { notice: parsed.notice, until: Date.now() + ASK_HOLD_MS });
+                if (!parsed.kept) pendingAsks.set(url, { notice: parsed.notice, until: Date.now() + ASK_HOLD_MS });
                 toast(parsed.notice, 'info', STATION_TOASTS);
                 if (loadView) await loadView();
-                return true;
+                return 'pending';
             }
         }
         // Read before the refresh so a caller can compare against what it asked

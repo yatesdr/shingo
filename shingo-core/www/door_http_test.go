@@ -106,8 +106,9 @@ func (h *Handlers) apiBinClear(w http.ResponseWriter, r *http.Request) {
 // through it for its envelope's station). 200 carries the arm, the clear's
 // parent uuid and the carrier's id and new delta epoch (arm "none", with the
 // sentence in detail, when the zero is recorded and no job could take the
-// carrier). The only 409 is a second clear of a home whose clear is live; a
-// request naming no clearable home is 400.
+// carrier). 409 is a second clear of a home whose clear is live, a held partial
+// there, or a bin that is no longer the one the person saw; a request naming no
+// clearable home is 400.
 func (h *Handlers) apiClearHome(w http.ResponseWriter, r *http.Request) {
 	type stationed struct {
 		protocol.ClearHomeRequest
@@ -124,7 +125,7 @@ func (h *Handlers) apiClearHome(w http.ResponseWriter, r *http.Request) {
 // same id its containment move order binds. The adapter over
 // Doors.binQualityHold, which the bin.quality_hold ask answers through too.
 func (h *Handlers) apiBinQualityHold(w http.ResponseWriter, r *http.Request) {
-	var req qualityHoldRequest
+	var req protocol.QualityHoldRequest
 	if err := decodeDoor(r.Body, &req); err != nil {
 		writeResult(w, badRequest(errText(err)))
 		return

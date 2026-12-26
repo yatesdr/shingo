@@ -29,7 +29,7 @@ func (e *Engine) applyChangeoverPlan(co *processes.Changeover, plan changeover.P
 		e.applyPlannedAction(co, action)
 	}
 	for _, action := range pulling {
-		if e.pullingSideHeld(co, plan, action) {
+		if e.pullingSideHeld(co, action) {
 			log.Printf("changeover: %s's leg is held until its partner's leg delivers", action.NodeName)
 			continue
 		}
@@ -361,7 +361,7 @@ func (e *Engine) lockClearingCount(nodeID, orderID int64) {
 		log.Printf("changeover: lock the count at START for node %s: read order %d: %v", node.Name, orderID, err)
 		return
 	}
-	if err := e.finalizeDepartingProduce(node, order, finalizeBy{origin: release.OriginChangeoverNode, changeover: true}); err != nil {
+	if err := e.finalizeDepartingProduce(node, order, finalizeBy{origin: release.OriginChangeoverNode}); err != nil {
 		log.Printf("changeover: lock the count at START for node %s: %v", node.Name, err)
 	}
 }

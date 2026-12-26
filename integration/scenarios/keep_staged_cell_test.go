@@ -6,6 +6,8 @@
 package scenarios
 
 import (
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	coreharness "shingocore/testharness"
 
 	"shingoedge/domain"
+	edgeengine "shingoedge/engine"
 	edgemessaging "shingoedge/messaging"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
@@ -312,8 +315,9 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	// ── 3. The cancel: Core's act ends every order whose robot has lifted
 	// nothing, the return's too. The spare stays on the spot, the staying
 	// part's, and neither the cancel nor the keeper orders anything. ──
-	mustNil(t, bus.Asking(func() error { return edge.Engine.CancelProcessChangeover(processID) }), "cancel")
+	mustNil(t, cancelSent(bus.Asking(func() error { return edge.Engine.CancelProcessChangeover(processID) })), "cancel")
 	settle()
+	wantNoChangeover(t, edge, processID)
 	for _, o := range append(co.legs, ret) {
 		if c := coreOf(o); c.Status != protocol.StatusCancelled {
 			t.Errorf("after cancel, %s %d reads %q at Core, want cancelled", o.OrderType, o.ID, c.Status)
@@ -325,5 +329,24 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	if after := step(); len(after.legs) != 0 || len(after.returns) != 0 || len(after.refills) != 0 {
 		t.Fatalf("the cancel made legs=%d refills=%d returns=%d, want nothing: the spare stays on the spot",
 			len(after.legs), len(after.refills), len(after.returns))
+	}
+}
+
+// cancelSent is what a CANCEL answered, nil also for the notice that it is not
+// finished yet: a tap waits two real seconds for Core (engine.AskWait), which a
+// busy machine outlasts, and the changeover is then cancelled by itself when
+// Core's answer is in. The caller lets that come and asks wantNoChangeover.
+func cancelSent(err error) error {
+	if errors.Is(err, edgeengine.ErrCancelAwaitsCore) {
+		return nil
+	}
+	return err
+}
+
+// wantNoChangeover fails unless the process has no changeover open.
+func wantNoChangeover(t *testing.T, edge *edgeharness.Edge, processID int64) {
+	t.Helper()
+	if co, err := edge.DB.GetActiveProcessChangeover(processID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("after CANCEL the process has changeover %+v open (%v), want none", co, err)
 	}
 }

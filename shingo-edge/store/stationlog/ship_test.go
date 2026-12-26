@@ -328,3 +328,87 @@ func TestStationLog_EveryAppendRingsTheBells(t *testing.T) {
 		t.Errorf("after one bell came off: rang %d and %d, want 3 and 4", a.Load(), b.Load())
 	}
 }
+
+// TestSeatPartsAfter_OnlyALaterCountSupersedes: Core's count of 30 as of row
+// 1010, and a count correction as of it, are each held against a count of the
+// bin the seat has taken since, between two strokes of 2. One as of an earlier
+// row came before both, and another number as of the same one before a count a
+// person made there, but not before a correction, which is no new count. Its own
+// copy, one as of a later row and one that names no row are later.
+func TestSeatPartsAfter_OnlyALaterCountSupersedes(t *testing.T) {
+	t.Parallel()
+	const seat, cart = 7, 31
+	made := 30
+	for _, tc := range []struct {
+		name, count             string
+		overMade, overCorrected bool
+	}{
+		{"as of an earlier row", `"count":18,"as_of":{"era":1,"id":1004}`, false, false},
+		{"another number as of the same row", `"count":18,"as_of":{"era":1,"id":1010}`, false, true},
+		{"its own copy", `"count":28,"as_of":{"era":1,"id":1010}`, true, true},
+		{"as of a later row", `"count":18,"as_of":{"era":1,"id":1011}`, true, true},
+		{"naming no row", `"count":18`, true, true},
+	} {
+		db := testdb.Open(t)
+		stroke := `{"seat":7,"cart":31,"in":{"role":"consume"},"out":{"kind":"charged","charge":2}}`
+		put(t, db, stationlog.FirstEra, 1011, string(stationlog.KindDraw), stroke)
+		put(t, db, stationlog.FirstEra, 1012, string(stationlog.KindCount), `{"seat":7,"cart":31,`+tc.count+`}`)
+		put(t, db, stationlog.FirstEra, 1013, string(stationlog.KindDraw), stroke)
+		for _, of := range []struct {
+			what string
+			made *int
+			want bool
+		}{{"a count", &made, tc.overMade}, {"a correction", nil, tc.overCorrected}} {
+			parts, superseded, err := stationlog.SeatPartsAfter(db, seat, cart, stationlog.Ref{Era: stationlog.FirstEra, ID: 1010}, of.made)
+			testutil.MustNoErr(t, err, tc.name)
+			if superseded != of.want || (!superseded && parts != -4) {
+				t.Errorf("%s of Core's, where the seat took one %s: superseded %t with %d parts since, want superseded %t, else -4",
+					of.what, tc.name, superseded, parts, of.want)
+			}
+		}
+	}
+}
+
+// TestSeatPartsAfter_ACaptureIsTheBinItNames: a correction of a bin's count
+// puts back what a capture after its row took off that bin: the bin the row
+// names, whatever its seat held, or the seat's where it names none.
+func TestSeatPartsAfter_ACaptureIsTheBinItNames(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	for i, body := range []string{
+		`{"seat":7,"cart":31,"parts":5,"after":{"cart":null}}`, // named, the seat bare
+		`{"seat":7,"cart":31,"parts":3,"after":{"cart":32}}`,   // named, the seat holding another
+		`{"seat":7,"parts":2,"after":{"cart":32}}`,             // none named: the seat's
+		`{"seat":7,"parts":9,"after":{"cart":null}}`,           // none at all
+	} {
+		put(t, db, stationlog.FirstEra, int64(1000+i), string(stationlog.KindCapture), body)
+	}
+	for cart, want := range map[int64]int{31: -8, 32: -2} {
+		parts, superseded, err := stationlog.SeatPartsAfter(db, 7, cart, stationlog.Ref{Era: stationlog.FirstEra, ID: 999}, nil)
+		testutil.MustNoErr(t, err, "the seat's rows")
+		if superseded || parts != want {
+			t.Errorf("bin %d: %d parts since (superseded %t), want %d", cart, parts, superseded, want)
+		}
+	}
+}
+
+// TestCartPartsAfter_EverySeatsRowsOfTheBin: what the station's rows after a
+// count moved the bin by is every seat's, a consuming line's strokes off it and
+// a producing one's on, and neither the rows before nor another bin's.
+func TestCartPartsAfter_EverySeatsRowsOfTheBin(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	for i, body := range []string{
+		`{"seat":7,"cart":31,"in":{"role":"consume"},"out":{"kind":"charged","charge":9}}`, // the count's own row
+		`{"seat":7,"cart":31,"in":{"role":"consume"},"out":{"kind":"charged","charge":4}}`,
+		`{"seat":8,"cart":31,"in":{"role":"produce"},"out":{"kind":"charged","charge":1}}`,
+		`{"seat":8,"cart":32,"in":{"role":"consume"},"out":{"kind":"charged","charge":5}}`,
+	} {
+		put(t, db, stationlog.FirstEra, int64(1000+i), string(stationlog.KindDraw), body)
+	}
+	parts, err := stationlog.CartPartsAfter(db, 31, stationlog.Ref{Era: stationlog.FirstEra, ID: 1000})
+	testutil.MustNoErr(t, err, "the bin's rows")
+	if parts != -3 {
+		t.Errorf("%d parts since, want -3: 4 used at one seat and 1 made at another", parts)
+	}
+}

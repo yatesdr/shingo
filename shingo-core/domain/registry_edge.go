@@ -69,12 +69,11 @@ type RegistryEdge struct {
 	// from the wire, never by a human.
 	SchemaVersion *int `json:"schema_version"`
 
-	// ClockOffsetMS is this edge's clock minus Core's, as its last heartbeat
-	// implied it: the envelope's ts minus Core's clock on receipt, so the
-	// broker's delay is in it and reads as the edge being behind. Nil until a
-	// heartbeat carried a ts. The Edges page flags one above the flush window
-	// (protocol.InventoryDeltaFlushWindow), the bound the deleted delta
-	// applier's lift time rule read.
+	// ClockOffsetMS is this edge's clock minus Core's, as the edge last measured
+	// it (protocol.EdgeHeartbeat.ClockOffsetMS), or a later heartbeat's ts
+	// showed it further ahead. Nil until a heartbeat carried a reading. The Edges
+	// page flags one above the flush window (protocol.InventoryDeltaFlushWindow),
+	// the bound the deleted delta applier's lift time rule read.
 	ClockOffsetMS *int64 `json:"clock_offset_ms"`
 
 	// LogEra and LogHead are the era and head of the station's log as its last

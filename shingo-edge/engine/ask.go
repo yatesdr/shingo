@@ -21,10 +21,10 @@ import (
 // ErrAskPending, and the answer, whenever it comes, is applied by its kind
 // (HandleEdgeAnswer: its rows into the bins table, then askAppliersByKind's
 // applier), so one landing after a restart still heals what the tap changed.
-// An ask Core never got is forgotten AskTTL plus askForgetSlack after it was
-// sent (forgetExpiredLocked). The heartbeat ack names the kinds Core answers
-// (EdgeHeartbeatAck.Asks); a sender asks CoreAnswers first and sends no kind
-// it does not name. An older Core's ack names none, so Core deploys first.
+// A question Core never got is forgotten AskTTL plus askForgetSlack after it
+// was sent (forgetExpiredLocked); a press is kept (press.go). A sender sends
+// only a kind Core's last heartbeat ack named (CoreAnswers), so Core deploys
+// first.
 
 // ErrAskPending is an ask whose answer did not arrive within the wait. It was
 // sent; the answer will be applied when it comes. A write door shows
@@ -50,8 +50,11 @@ const askForgetSlack = 10 * time.Second
 // pendingAsk is one ask sent and not yet answered.
 type pendingAsk struct {
 	kind    string
-	expires time.Time
+	expires time.Time                 // zero for a press kept until Core answers
 	done    chan *protocol.EdgeAnswer // buffered 1; nil once a waiter gave up
+	// press is the tap at a window or a line this ask carries (askPress), nil
+	// for every other ask: its kind's applier runs from it.
+	press *press
 	// late is what the tap that sent it does with an answer that comes after
 	// its wait (AskLate), in this process only: the tap's own follow-up, for
 	// which the answer alone does not carry the node. Nil for none. An answer
@@ -154,6 +157,13 @@ type askBook struct {
 	// (sweepChangeovers). Memory only: boot and the minute pass read the rows.
 	// PIN: TestChangeoverCancel_AnExpiredActIsAskedAgainWhenCoreAnswers
 	actsOwed map[int64]bool
+	// keeps is whether the last ack said Core checks a press an hour late
+	// (EdgeHeartbeatAck.KeepPresses): a press goes with no expiry only then.
+	keeps bool
+	// presses is the last press kept at each place (press.place): out until
+	// Core answers, then Core's refusal until the next press there. Memory
+	// only; boot reads the ones out off the outbox (adoptPresses).
+	presses map[string]*pendingAsk
 }
 
 // waitsOn is the clock a tap's wait runs on: the wall clock unless a test set
@@ -167,9 +177,9 @@ func (b *askBook) waitsOn() clock.Clock {
 
 // askApplier is what a kind's answer does on this Edge beyond its rows, waiter
 // or none (askAppliersByKind); a kind with none applies its rows alone. seat
-// is the seat the held ask asked for (pendingAsk.seat), nil for an ask this
-// Edge does not hold or one about no seat.
-type askApplier func(e *Engine, answer *protocol.EdgeAnswer, seat *seatAsk)
+// is the seat the held ask asked for (pendingAsk.seat) and p the press it
+// carries, each nil for an ask this Edge does not hold or one that has none.
+type askApplier func(e *Engine, answer *protocol.EdgeAnswer, seat *seatAsk, p *press)
 
 // setAskKinds takes the kinds the last heartbeat ack advertised. nil (an ack
 // without the field) is a Core that answers no asks. Each ack also forgets the
@@ -270,16 +280,9 @@ func (e *Engine) openAsk(kind string, body any, late func(*protocol.EdgeAnswer),
 	if err != nil {
 		return nil, fmt.Errorf("encode %s ask: %w", kind, err)
 	}
-	env, err := protocol.NewDataEnvelope(protocol.SubjectEdgeAsk,
-		protocol.Address{Role: protocol.RoleEdge, Station: e.cfg.StationID()},
-		protocol.Address{Role: protocol.RoleCore},
-		&protocol.EdgeAsk{Kind: kind, Body: raw})
+	env, data, err := e.buildAsk(kind, raw, protocol.SubjectEdgeAsk)
 	if err != nil {
-		return nil, fmt.Errorf("build %s ask: %w", kind, err)
-	}
-	data, err := env.Encode()
-	if err != nil {
-		return nil, fmt.Errorf("encode %s ask envelope: %w", kind, err)
+		return nil, err
 	}
 	p := pendingFor(kind, body, env.ExpiresAt)
 	p.done, p.late, p.seat = make(chan *protocol.EdgeAnswer, 1), late, seat
@@ -303,6 +306,27 @@ func (e *Engine) openAsk(kind string, body any, late func(*protocol.EdgeAnswer),
 	return &outAsk{e: e, kind: kind, id: env.ID, data: data, p: p, waitOn: e.asks.waitsOn()}, nil
 }
 
+// buildAsk is an ask of kind with body raw as it goes on the wire, for an
+// outbox row under key, which says whether it expires (protocol.DataTTLFor):
+// a kept press's (protocol.OutboxPress) does not.
+func (e *Engine) buildAsk(kind string, raw json.RawMessage, key string) (*protocol.Envelope, []byte, error) {
+	env, err := protocol.NewDataEnvelope(protocol.SubjectEdgeAsk,
+		protocol.Address{Role: protocol.RoleEdge, Station: e.cfg.StationID()},
+		protocol.Address{Role: protocol.RoleCore},
+		&protocol.EdgeAsk{Kind: kind, Body: raw})
+	if err != nil {
+		return nil, nil, fmt.Errorf("build %s ask: %w", kind, err)
+	}
+	if protocol.DataTTLFor(key) == protocol.NoExpiry {
+		env.ExpiresAt = time.Time{}
+	}
+	data, err := env.Encode()
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode %s ask envelope: %w", kind, err)
+	}
+	return env, data, nil
+}
+
 // pendingFor is the ask book's entry for an ask of kind with body, its
 // envelope expiring at exp: a changeover act's nodes, the changeover it is
 // for, and whether it is START's own, which its answer's hooks read.
@@ -317,6 +341,18 @@ func pendingFor(kind string, body any, exp time.Time) *pendingAsk {
 		}
 	}
 	return p
+}
+
+// askOnRow reads the ask an outbox row carries.
+func askOnRow(payload []byte) (env protocol.Envelope, ask protocol.EdgeAsk, err error) {
+	var data protocol.Data
+	if err = json.Unmarshal(payload, &env); err != nil {
+		return env, ask, err
+	}
+	if err = json.Unmarshal(env.Payload, &data); err != nil {
+		return env, ask, err
+	}
+	return env, ask, json.Unmarshal(data.Body, &ask)
 }
 
 // adoptAsk holds an ask written to the outbox before a restart in the ask
@@ -376,8 +412,9 @@ func (o *outAsk) await(wait time.Duration) (*protocol.EdgeAnswer, error) {
 }
 
 // forgetExpiredLocked drops the pending entries past their forget time, but
-// never one whose tap still waits (done set): that tap ends its own wait, and
-// an answer that comes before it does must reach it. The wait runs on the wait
+// never a kept press (no forget time), nor one whose tap still waits (done
+// set): that tap ends its own wait, and an answer that comes before it does
+// must reach it. The wait runs on the wait
 // clock and the forget time on the message clock, and they differ (in the sim
 // the forget slack is not scaled with the message clock); a long wait (Add
 // part's partCreateWait) would otherwise lose a late answer it was waiting
@@ -386,9 +423,10 @@ func (o *outAsk) await(wait time.Duration) (*protocol.EdgeAnswer, error) {
 // running it, or to Core's next (oweExpiredMadeSeatLocked, oweActLocked).
 // PIN: TestCreatePart_AWaitingTapKeepsItsAskPastTheForgetTime, TestSeatRepair_AMadeSeatsExpiredAskIsOwedToTheNextAck
 // PIN: TestChangeoverCancel_AnExpiredActIsAskedAgainWhenCoreAnswers
+// PIN: TestPress_IsKeptUntilCoreAnswers
 func (e *Engine) forgetExpiredLocked(now time.Time) {
 	for id, p := range e.asks.pending {
-		if now.After(p.expires) && p.done == nil {
+		if !p.expires.IsZero() && now.After(p.expires) && p.done == nil {
 			delete(e.asks.pending, id)
 			e.oweExpiredMadeSeatLocked(p.kind, p.seat)
 			if co := p.changeover(); co != 0 {
@@ -400,27 +438,40 @@ func (e *Engine) forgetExpiredLocked(now time.Time) {
 
 // HandleEdgeAnswer takes Core's answer to an ask (edge.answer). It is applied
 // by its kind first — its rows into the bins table, then the kind's applier,
-// given the seat the held ask asked for — whether or not a waiter is alive, and
+// given the held ask's seat and press — whether or not a waiter is alive, and
 // then handed to the waiter if one is. An answer for an ask this Edge does not
 // hold (sent before a restart, or a replayed copy of one already taken) is
-// applied all the same with no seat, so a seat's answer for it changes no seat.
+// applied all the same with neither, so it changes no seat. The rows of one to
+// a press made over AskTTL ago are not taken: Core may be repeating an answer
+// it gave before (pressesOnAck).
 // PIN: TestReseatAnswer_ALateNoneClearsOnlyWhatTheAskSaw
+// PIN: TestTap_ItsAnswerDoesTheSameWheneverItComes, TestPress_AnOldAnswersRowsAreNotTaken
 func (e *Engine) HandleEdgeAnswer(env *protocol.Envelope, answer *protocol.EdgeAnswer) {
 	if answer == nil {
 		return
 	}
 	var seat *seatAsk
+	var tap *press
+	var held *pendingAsk
 	if env != nil && env.CorID != "" {
 		e.asks.mu.Lock()
-		if p := e.asks.pending[env.CorID]; p != nil && p.seat != nil {
-			held := *p.seat
-			seat = &held
+		if held = e.asks.pending[env.CorID]; held != nil {
+			tap = held.press
+			if held.seat != nil {
+				copied := *held.seat
+				seat = &copied
+			}
 		}
 		e.asks.mu.Unlock()
 	}
-	e.ApplyNodeBinsRows(answer.Rows)
+	if tap == nil || clock.Now().Sub(tap.at) <= protocol.AskTTL {
+		e.ApplyNodeBinsRows(answer.Rows)
+	}
 	if apply := e.askAppliers[answer.Kind]; apply != nil {
-		apply(e, answer, seat)
+		apply(e, answer, seat, tap)
+	}
+	if tap != nil {
+		e.pressAnswered(held, answer)
 	}
 	if env == nil || env.CorID == "" {
 		return
@@ -547,6 +598,11 @@ func askInto[T any](a *protocol.EdgeAnswer) (*T, error) {
 		}
 		return &out, nil
 	}
+	return nil, refusalOf(a)
+}
+
+// refusalOf is an answer that is not a yes, as a *CoreRefusal.
+func refusalOf(a *protocol.EdgeAnswer) *CoreRefusal {
 	r := &CoreRefusal{Status: a.Status, Sentence: a.Sentence, Rows: a.Rows}
 	if len(a.Body) > 0 {
 		var body struct {
@@ -556,7 +612,7 @@ func askInto[T any](a *protocol.EdgeAnswer) (*T, error) {
 			r.EpochRefresh = body.EpochRefresh
 		}
 	}
-	return nil, r
+	return r
 }
 
 // askOrRefuse sends req as an ask of kind and decodes its answer, when Core
@@ -587,15 +643,19 @@ func askOrRefuseWithin[T any](e *Engine, kind string, req any, wait time.Duratio
 // PIN: TestAskKinds_EveryKindIsSentAndDeclared
 func askAppliersByKind() map[string]askApplier {
 	return map[string]askApplier{
-		protocol.AskBinLoad:        nil,
-		protocol.AskBinPush:        nil,
-		protocol.AskBinClear:       nil,
+		// The taps at a window: Core's yes runs the tap's follow-up from the
+		// press the ask carries, whenever it comes.
+		protocol.AskBinLoad:  applyPress((*Engine).afterLoad),
+		protocol.AskBinPush:  applyPress((*Engine).afterPush),
+		protocol.AskBinClear: applyPress((*Engine).afterClear),
+		// A person's request at a loader: the orders Core made are the tapped
+		// node's. A push's or a release's ask carries no press.
+		protocol.AskLoaderRetrieve: applyRequest,
 		protocol.AskQualityHold:    nil,
-		protocol.AskClearHome:      nil,
+		protocol.AskClearHome:      applyHomeClear,
 		protocol.AskPreflight:      nil,
 		protocol.AskReleasePoints:  nil,
 		protocol.AskHeldPartials:   nil,
-		protocol.AskLoaderRetrieve: nil,
 		protocol.AskSpareKeep:      nil,
 		// A changeover START's look: the tap that waits reads it, and it
 		// changes nothing here.
@@ -617,8 +677,9 @@ func askAppliersByKind() map[string]askApplier {
 		// A count refused for an ended generation carries the carrier's current
 		// stamp: the seat adopts it, as from a bin epoch refresh. A waiting tap
 		// re-sends its count under it (declareCount); a late one leaves the
-		// count to the operator.
-		protocol.AskBinCount: func(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk) {
+		// count to the operator. A yes is written by the tap that waits, or by
+		// Core's announcement of the count.
+		protocol.AskBinCount: func(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk, _ *press) {
 			if _, err := askInto[BinCountResponse](a); err != nil {
 				var r *CoreRefusal
 				if errors.As(err, &r) && r.EpochRefresh != nil {
@@ -627,20 +688,6 @@ func askAppliersByKind() map[string]askApplier {
 			}
 		},
 	}
-}
-
-// askLateOrRefuse is askOrRefuse for a tap with a follow-up: after an answer
-// within the wait the caller runs it at once; for an answer that comes after
-// AskWait, late runs it then, with the answer decoded as askInto does.
-func askLateOrRefuse[T any](e *Engine, kind string, req any, late func(*T, error)) (*T, error) {
-	if !e.CoreAnswers(kind) {
-		return nil, doesNotAnswer(kind)
-	}
-	a, err := e.AskLate(kind, req, AskWait, func(a *protocol.EdgeAnswer) { late(askInto[T](a)) })
-	if err != nil {
-		return nil, err
-	}
-	return askInto[T](a)
 }
 
 // ── The read-asks ───────────────────────────────────────────────────────────

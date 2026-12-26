@@ -124,9 +124,10 @@ type StationNodeView struct {
 	// and single_robot link their legs too, and release them one at a time.
 	ReleasesAsPair bool `json:"releases_as_pair"`
 	// ReleaseShort is true when a station's RELEASE of this node's bin, at the
-	// seat's count now, would ship it short: its claim is strict, the bin is
-	// short of its pack, and outside the claim's pack tolerance
-	// (NodeClaim.ReleaseShort, the helper the release's declaration reads).
+	// seat's count now, would ship it short: the claim the bin is counted under
+	// (service.CountClaim) is strict, the bin is short of its pack, and outside
+	// that claim's pack tolerance (NodeClaim.ReleaseShort, the helper the
+	// release's declaration reads).
 	// The produce RELEASE button reads RELEASE SHORT then, so the operator can
 	// wait for the pack. Omitted when false, which is every other tile.
 	ReleaseShort bool `json:"release_short,omitempty"`
@@ -208,6 +209,12 @@ type StationNodeView struct {
 	// (BlockedSpot): the tile is red on it, and the panel says which bin, which
 	// spot and why. Absent for none.
 	SpotBlocked *SpotBlocked `json:"spot_blocked,omitempty"`
+	// Press is what the tile says of the last LOAD, CLEAR, PUSH or count here
+	// that Core has not answered, or refused. Omitted for neither.
+	Press *TilePress `json:"press,omitempty"`
+	// RequestPress is the same of the last REQUEST EMPTY or REQUEST FULL made at
+	// this window. It is beside Press: the bin here can still be loaded or sent.
+	RequestPress *TilePress `json:"request_press,omitempty"`
 	// AskPending is the sentence for an unloader window whose unloader has a
 	// full (U1) asked of Core and not yet answered: the ask went without
 	// waiting, from a release or the window's own taps, and Core's answer clears
@@ -752,6 +759,19 @@ type stationOrder struct {
 	// tile and the panel say "Request sent" in place of the status.
 	// Absent while false.
 	AwaitsCore bool `json:"awaits_core,omitempty"`
+}
+
+// TilePress is what a tile says of the last press there
+// (StationNodeView.Press): that it waits for Core, or, Refused, Core's refusal
+// of it.
+type TilePress struct {
+	Text    string `json:"text"`
+	Refused bool   `json:"refused,omitempty"`
+}
+
+// PressWaits is the sentence of a press sent at and not answered by Core.
+func PressWaits(press string, at time.Time) string {
+	return press + " sent, waiting for Core since " + clockTime(at)
 }
 
 // CoreWait is what a line's card says while an order of the line's waits for

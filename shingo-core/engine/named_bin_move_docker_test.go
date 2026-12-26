@@ -344,8 +344,8 @@ func TestQualityHold_AReleaseRidesItsMove(t *testing.T) {
 			if len(refused) != 0 {
 				t.Fatalf("the release was refused: %+v", refused)
 			}
-			if held || by != "" {
-				t.Errorf("the bin's hold = {%v %q}, want none", held, by)
+			if held || by != "edge.qh" {
+				t.Errorf("the bin's hold = {%v %q}, want none, with who held it kept until the lift", held, by)
 			}
 			if o := testdb.RequireOrder(t, db, "qr-move"); o.Status != protocol.StatusDispatched {
 				t.Errorf("the release is %s (%s), want dispatched: a quality hold is not a lock", o.Status, o.QueueCause)
@@ -360,18 +360,23 @@ func TestQualityHold_AReleaseRidesItsMove(t *testing.T) {
 // A HOLD BEHIND A LIGHT CURTAIN IS THE SAME ONE ACT: its order waits before it
 // lifts, so it is a multi-step one, and its hold goes on the bin its pickup
 // names (protocol.ComplexOrderRequest.QualityHoldBy). A person's lock makes the
-// order wait, and the bin is held meanwhile. An order that names no bin to hold
-// is refused, and nothing is born.
-// cost: 3 leaves, each its own database: a born hold, a locked bin's, a refusal.
+// order wait, and the bin is held meanwhile. Moved then, it stays on hold where the
+// person put it and the order does not follow it: the order waits while another
+// bin stands on the line, which it leaves alone, and is skipped when the line is
+// bare. An order whose bin a person moved before Core read it is refused in the
+// plain line's words, and one that names no bin to hold is refused: nothing is born.
+// cost: 5 leaves, each its own database: a born hold, a locked bin's two ends, two refusals.
 func TestQualityHold_ACurtainedLinesHoldRidesItsOrder(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name            string
-		locked, unnamed bool
-		cause           dispatch.QueueCause
+		name                           string
+		locked, another, away, unnamed bool
+		cause                          dispatch.QueueCause
 	}{
 		{name: "the bin on the line"},
-		{name: "a person locked it", locked: true, cause: dispatch.CauseReserveHolding},
+		{name: "a person locked it, then swapped it for another", locked: true, another: true, cause: dispatch.CauseReserveHolding},
+		{name: "a person locked it, then moved it off the line", locked: true, cause: dispatch.CauseReserveHolding},
+		{name: "a person moved it first", away: true},
 		{name: "no pickup names a bin", unnamed: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -379,15 +384,21 @@ func TestQualityHold_ACurtainedLinesHoldRidesItsOrder(t *testing.T) {
 			db := testDB(t)
 			testdb.SetupTestData(t, db)
 			line, hold := &nodes.Node{Name: "QC-LINE", Enabled: true}, &nodes.Node{Name: "QC-HOLD", Enabled: true}
-			for _, n := range []*nodes.Node{line, hold} {
+			away := &nodes.Node{Name: "QC-AWAY", Enabled: true}
+			for _, n := range []*nodes.Node{line, hold, away} {
 				testutil.MustNoErr(t, db.CreateNode(n), "node "+n.Name)
 			}
-			bin := createTestBinAtNode(t, db, "", line.ID, "QC-BIN")
+			stands := line
+			if c.away {
+				stands = away
+			}
+			bin := createTestBinAtNode(t, db, "", stands.ID, "QC-BIN")
 			_, err := db.Exec(`UPDATE bins SET locked = $2 WHERE id = $1`, bin.ID, c.locked)
 			testutil.MustNoErr(t, err, "the lock")
 			eng := newTestEngine(t, db, simulator.New())
 			var pushed atomic.Int32
 			eng.SetContainmentChangedFunc(func() { pushed.Add(1) })
+			eng.SetBinsRowsFunc(messaging.NewCoreDataService(db, nil, service.EpochAnnounce{}).NodeBinsRows)
 			env := testEnvelope()
 			env.ID = "env-qc"
 			named := bin.ID
@@ -412,6 +423,18 @@ func TestQualityHold_ACurtainedLinesHoldRidesItsOrder(t *testing.T) {
 				}
 				return
 			}
+			if c.away {
+				want := protocol.OrderError{OrderUUID: "qc-order", ErrorCode: string(protocol.TermNoSourceBin),
+					Detail: "bin QC-BIN is not at that source (QC-LINE)",
+					Rows:   []protocol.NodeBinsRow{{Node: "QC-LINE", State: protocol.BinsStateEmpty}}}
+				if len(refused) != 1 || !reflect.DeepEqual(refused[0], want) {
+					t.Errorf("refusals = %+v, want exactly %+v", refused, want)
+				}
+				if o, err := db.GetOrderByUUID("qc-order"); (err == nil && o != nil) || held || by != "" {
+					t.Errorf("a refused hold wrote order %+v and the hold {%v %q}, want neither", o, held, by)
+				}
+				return
+			}
 			if len(refused) != 0 {
 				t.Fatalf("the hold was refused: %+v", refused)
 			}
@@ -423,6 +446,26 @@ func TestQualityHold_ACurtainedLinesHoldRidesItsOrder(t *testing.T) {
 			}
 			if pushed.Load() == 0 {
 				t.Error("the hold pushed no containment snapshot")
+			}
+			if !c.locked {
+				return
+			}
+			_, err = eng.BinService().SetDownByHand(service.HandSetDown{BinID: bin.ID, From: line.ID, To: away.ID,
+				Moved: "moved", Lost: "lost", Note: "left"})
+			testutil.MustNoErr(t, err, "a person moves it")
+			testutil.MustNoErr(t, db.UnlockBin(bin.ID), "and unlocks it")
+			want := protocol.StatusSkipped
+			if c.another {
+				createTestBinAtNode(t, db, "", line.ID, "QC-OTHER")
+				want = protocol.StatusQueued
+			}
+			for range 3 {
+				eng.RunFulfillmentScan()
+			}
+			o := testdb.RequireOrder(t, db, "qc-order")
+			if held, _ := holdOfBin(t, db, bin.ID); !held || o.Status != want || len(o.Carts) != 0 {
+				t.Errorf("the bin is on hold = %t; the order is %s (%s) for %+v; want on hold, and the order %s for no bin",
+					held, o.Status, o.QueueReason, o.Carts, want)
 			}
 		})
 	}

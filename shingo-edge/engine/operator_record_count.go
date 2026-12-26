@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 )
@@ -31,6 +32,10 @@ func (e *Engine) RecordBinCount(nodeID int64, actualUOP int, actor string) error
 		return err
 	}
 	counted, rt, at, err := e.declareCount(nodeID, node.CoreNodeName, rt, actualUOP, actor)
+	var out *PressOut
+	if errors.As(err, &out) {
+		return out
+	}
 	if err != nil {
 		return fmt.Errorf("record count: %w", err)
 	}
@@ -47,7 +52,8 @@ func (e *Engine) RecordBinCount(nodeID int64, actualUOP int, actor string) error
 		read := processes.CarrierOf(rt)
 		e.countMu.Lock()
 		ok, err := e.writeCountClearingHold(node, true, func(ex processes.DBTX) (bool, error) {
-			return processes.SetRuntimeClaimCountAndEpoch(ex, read, claimIDPtr, counted.UOPRemaining, counted.BinID, counted.DeltaEpoch, actor)
+			return processes.SetRuntimeClaimCountAndEpoch(ex, read, claimIDPtr, counted.UOPRemaining, counted.BinID,
+				counted.DeltaEpoch, actor, stationlog.Ref{})
 		})
 		e.countMu.Unlock()
 		if err != nil || !ok {
@@ -59,7 +65,8 @@ func (e *Engine) RecordBinCount(nodeID int64, actualUOP int, actor string) error
 		read := processes.CarrierOf(rt)
 		ok, n, _ := e.countAtRow(node, counted.BinID, counted.UOPRemaining, actor, at,
 			func(ex processes.DBTX, n int) (bool, error) {
-				return processes.SetRuntimeClaimCountAndEpoch(ex, read, claimIDPtr, n, counted.BinID, counted.DeltaEpoch, actor)
+				return processes.SetRuntimeClaimCountAndEpoch(ex, read, claimIDPtr, n, counted.BinID, counted.DeltaEpoch,
+					actor, at)
 			})
 		if !ok {
 			// Logged by countAtRow: superseded, refused or failed, nothing written.
@@ -94,30 +101,31 @@ func (e *Engine) RecordBinCount(nodeID int64, actualUOP int, actor string) error
 // declareCount sends the count to Core and answers Core's reply, with the seat
 // after the answer and the log's head the count was asked at (at), where Core
 // declares it: its reply and its announcement (naming the row) land at it
-// (countAtRow), the second finding the first's row and writing nothing. The
+// (countAtRow), the second finding the first's row and writing nothing. It says
+// when it was pressed, which Core holds against a count made at Core. The
 // count names the carrier the tile showed (boardBinID), refused by Core when
-// another stands there, and, when the seat holds it, its generation
-// (seatEpoch). A refusal for an ended generation carries the current stamp:
-// the seat adopts it as a bin epoch refresh does (HandleBinEpochRefresh) and
-// asks once more; a second goes to the screen as Core's sentence (a carrier
-// whose generation keeps moving is not one to count blind).
+// another stands there, and its generation: the seat's when the seat holds it
+// (seatEpoch), else the tile's (boardEpoch). A refusal for an ended generation
+// carries the current stamp: the seat adopts it (HandleBinEpochRefresh) and
+// asks once more; a second goes to the screen as Core's sentence.
 func (e *Engine) declareCount(nodeID int64, coreNode string, rt *processes.RuntimeState, actualUOP int, actor string) (*BinCountResponse, *processes.RuntimeState, stationlog.Ref, error) {
 	binID := e.boardBinID(coreNode)
+	pressed := clock.Now().UTC()
 	req := protocol.BinCountRequest{NodeName: coreNode, BinID: binID, Epoch: seatEpoch(rt, binID),
-		ActualUOP: actualUOP, Actor: actor}
-	e.countMu.Lock()
-	head, err := stationlog.Head(e.db.DB)
-	e.countMu.Unlock()
-	if err != nil {
-		log.Printf("record count at %s: the station log's head: %v", coreNode, err)
-		head = stationlog.Ref{}
+		ActualUOP: actualUOP, Actor: actor, PressedAt: &pressed}
+	if req.Epoch == 0 {
+		req.Epoch = e.boardEpoch(coreNode, binID)
 	}
-	req.LogEra, req.LogID = head.Era, head.ID
+	row, err := e.pressRow(nil)
+	if err != nil {
+		log.Printf("record count at %s: %v", coreNode, err)
+	}
+	req.LogEra, req.LogID = row.LogEra, row.LogID
 	if rt != nil {
 		req.Gen = rt.ActiveBinEpoch
 	}
 	// Every refusal redraws the node from Core's rows before anything else.
-	counted, err := e.sendCount(req)
+	counted, err := e.sendCount(nodeID, req)
 	err = e.refused(err)
 	var refused *CoreRefusal
 	if errors.As(err, &refused) && refused.EpochRefresh != nil {
@@ -126,10 +134,48 @@ func (e *Engine) declareCount(nodeID int64, coreNode string, rt *processes.Runti
 			rt = fresh
 		}
 		req.Epoch = refused.EpochRefresh.Epoch
-		counted, err = e.sendCount(req)
+		counted, err = e.sendCount(nodeID, req)
 		err = e.refused(err)
 	}
-	return counted, rt, head, err
+	return counted, rt, stationlog.Ref{Era: row.LogEra, ID: row.LogID}, err
+}
+
+// pressRow is the row a press made now is made at, for what Core declares for it.
+// count is the count the press brings, nil for none: what the station's rows
+// after it have moved its bin by goes on it (Since), read with that row, so the
+// two agree. Two statements, one with no count.
+// PIN: TestPress_TheRowItWasPressedAtGoesWithIt
+func (e *Engine) pressRow(count *protocol.CarriedCount) (row protocol.PressRow, err error) {
+	e.countMu.Lock()
+	defer e.countMu.Unlock()
+	head, err := stationlog.Head(e.db.DB)
+	if err != nil {
+		return row, fmt.Errorf("read the station log's head: %w", err)
+	}
+	if count != nil && count.LogEra != 0 { // one that names no row has none to read from
+		at := stationlog.Ref{Era: count.LogEra, ID: count.LogID}
+		if count.Since, err = stationlog.CartPartsAfter(e.db.DB, count.BinID, at); err != nil {
+			return row, fmt.Errorf("read what was used of the bin since its count: %w", err)
+		}
+	}
+	return protocol.PressRow{LogEra: head.Era, LogID: head.ID}, nil
+}
+
+// countWaiting is the count at coreNode Core has not answered, as it was asked,
+// marked as asked again: the CLEAR or PUSH that takes its place there brings it
+// to Core (pressRow). Whether it is of that press's bin is Core's to say. nil
+// for none.
+// PIN: TestPress_AClearOrAPushBringsTheCountItReplaces
+func (e *Engine) countWaiting(coreNode string) *protocol.CarriedCount {
+	e.asks.mu.Lock()
+	defer e.asks.mu.Unlock()
+	last := e.asks.presses[coreNode]
+	if last == nil || last.press.answered || last.press.count == nil {
+		return nil
+	}
+	count := *last.press.count
+	count.Again = true
+	return &count
 }
 
 // seatEpoch is the generation the seat holds for binID: the seat's own when it
@@ -141,12 +187,14 @@ func seatEpoch(rt *processes.RuntimeState, binID int64) int64 {
 	return rt.ActiveBinEpoch
 }
 
-// sendCount is the count's one send: an ask (protocol.AskBinCount), refused
-// when Core does not answer that kind. ErrAskPending when Core has not
-// answered within AskWait: the count is out, and Core's answer, when it comes,
-// redraws the tile from its rows; the corrected number reaches the seat by
-// Core's own UOPAdjustment broadcast, which the count enqueues in its
-// transaction, so the late answer needs no applier of its own.
-func (e *Engine) sendCount(req protocol.BinCountRequest) (*BinCountResponse, error) {
-	return askOrRefuse[BinCountResponse](e, protocol.AskBinCount, req)
+// sendCount is the count's one send: a press (askPress), refused when Core does
+// not answer that kind. Past AskWait the count is out, and the corrected number
+// reaches the seat by Core's own UOPAdjustment broadcast, which the count
+// enqueues in its transaction, so a late yes needs no applier of its own.
+func (e *Engine) sendCount(nodeID int64, req protocol.BinCountRequest) (*BinCountResponse, error) {
+	a, _, err := e.askPress(nodeID, protocol.AskBinCount, req)
+	if err != nil {
+		return nil, err
+	}
+	return askInto[BinCountResponse](a)
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingocore/domain"
 )
 
@@ -117,13 +118,13 @@ func EvictStaleGhostBinsTx(tx *sql.Tx, destNodeID, keepBinID int64) ([]int64, er
 	// cleared. A bin that keeps its claim is still returned: its position moved.
 	// PIN: TestApplyArrival_GhostEvictionKeepsALiveHolderClaim
 	rows, err := tx.Query(fmt.Sprintf(`UPDATE bins SET
-			node_id=$1, anomaly_at=NOW(), updated_at=NOW(),
+			node_id=$1, anomaly_at=$4, updated_at=NOW(),
 			claimed_by = CASE WHEN EXISTS (
 				SELECT 1 FROM orders o WHERE o.id = bins.claimed_by AND o.status NOT IN (%s)
 			) THEN bins.claimed_by ELSE NULL END
 		WHERE node_id=$2 AND id<>$3 AND status<>'retired'
 		RETURNING id, claimed_by`, protocol.TerminalStatusSQLList()),
-		transitID, destNodeID, keepBinID)
+		transitID, destNodeID, keepBinID, clock.Now().UTC())
 	if err != nil {
 		return nil, fmt.Errorf("evict stale bin(s) from node %d: %w", destNodeID, err)
 	}

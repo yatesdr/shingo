@@ -6,8 +6,11 @@
 // pages: that answer is returned as {pending, notice} for the caller to show,
 // not as done (api.post in shingoedge.js reads every 2xx as done), and the URL
 // is held for ASK_HOLD_MS, a second tap answering the notice and sending
-// nothing. Any other 2xx resolves its JSON body; a refusal throws its sentence
-// as a string (the server's error, its body's text, or "Refused (N)").
+// nothing; a press the Edge keeps until Core answers (kept) holds no URL: the
+// Edge takes no other there meanwhile, and one it did not take is pending too,
+// with what it waits on. Any other 2xx resolves its JSON body; a refusal
+// throws its sentence as a string (the server's error, its body's text, or
+// "Refused (N)").
 // PIN: TestJSUnits/ask-pending.test.js (its postAct and pagesSayPending cases)
 
 // ASK_HOLD_MS is the station's hold, one number for one rule, held equal to
@@ -34,7 +37,7 @@ export async function postAct(url, body) {
         let parsed = null;
         try { parsed = await res.clone().json(); } catch (e) { parsed = null; }
         if (parsed && parsed.pending) {
-            heldActs.set(url, { notice: parsed.notice, until: Date.now() + ASK_HOLD_MS });
+            if (!parsed.kept) heldActs.set(url, { notice: parsed.notice, until: Date.now() + ASK_HOLD_MS });
             return parsed;
         }
     }
@@ -42,10 +45,27 @@ export async function postAct(url, body) {
         const text = await res.text();
         let parsed = null;
         try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+        if (parsed && parsed.kept) return { pending: true, notice: parsed.error };
         // An empty answer (a panic's 500 through Recoverer) still says
         // something: the HTTP door's words (shared/http.js sentence).
         throw (parsed && parsed.error) || text.trim() ||
             (res.status >= 500 ? 'Server error (' + res.status + ')' : 'Refused (' + res.status + ')');
     }
     return res.json();
+}
+
+// readManualRequests draws what became of the requests made at a loader's window
+// from the manual order's form (#mo-requests, the manual-requests partial): that
+// one waits for Core, or Core's refusal of it. The Production page carries the
+// form too, so both read the section off the manual order page, the light one.
+// again: only while the section says anything, as on a frame that redraws the
+// station's screens.
+// PIN: TestJSUnits/ask-pending.test.js (its manualRequests case)
+export async function readManualRequests(again) {
+    const box = document.getElementById('mo-requests');
+    if (!box || (again && box.children.length === 0)) return;
+    const res = await fetch('/manual-order').catch(() => null);
+    if (!res || !res.ok) return;
+    const now = new DOMParser().parseFromString(await res.text(), 'text/html').getElementById('mo-requests');
+    if (now) box.innerHTML = now.innerHTML;
 }

@@ -8,11 +8,11 @@ import (
 	"shingoedge/service"
 )
 
-// stampStationBins stamps a station view's bins (StationService.StampBins)
-// and says whether they are known (view.bins). They come from the Edge's
-// copy of Core's node-bins feed (LocalNodeBins) and nothing else: with
-// nothing held, or before this process's first ack from Core, the bins are
-// not known. While the doors would refuse on the copy (the decision rule,
+// stampStationBins stamps a station view's bins (StationService.StampBins) and
+// each tile's press, and says whether the bins are known (view.bins). They come
+// from the Edge's copy of Core's node-bins feed (LocalNodeBins) and nothing
+// else: with nothing held, or before this process's first ack from Core, the
+// bins are not known. While the doors would refuse on the copy (the decision rule,
 // NodeBinsState.Why) they are waiting, which the sign says, never "Live". A
 // copy unconfirmed past engine.FeedAsOfAfter is drawn all the same, with the
 // time it was last current. The Production page reads the same copy and,
@@ -25,6 +25,10 @@ func stampStationBins(eng ServiceAccess, view *domain.OperatorStationView) {
 		rows = service.BoardBinsFromCopy(held.Rows)
 	}
 	eng.StationService().StampBins(view, rows, held.Held, held.Groups)
+	for i := range view.Nodes {
+		at := view.Nodes[i].Node.CoreNodeName
+		view.Nodes[i].Press, view.Nodes[i].RequestPress = held.Presses[at], held.RequestsAt(at)
+	}
 	view.Bins = binsKnownOf(held, time.Now())
 }
 

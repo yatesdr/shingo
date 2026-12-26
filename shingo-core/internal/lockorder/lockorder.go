@@ -14,6 +14,7 @@
 //	Scan         the scanner: passes, acquires, doors   fulfillment/scanner.go
 //	LaneGate     one node group's lane gate        dispatch/lane_gate_release.go
 //	Summon, GateFail, Futility   taken under a lane gate
+//	CarrierNodes bins parking on robots' nodes     engine/stranded_transit.go
 package lockorder
 
 // The ranks. Everything from rank 100 down is a leaf: it guards a map or a few
@@ -33,6 +34,7 @@ type (
 	Summon       struct{}
 	GateFail     struct{}
 	Futility     struct{}
+	CarrierNodes struct{}
 
 	MessagingClient struct{}
 	MessagingFeeds  struct{}
@@ -101,6 +103,7 @@ func (LaneGate) Rank() int     { return 30 }
 func (Summon) Rank() int       { return 40 }
 func (GateFail) Rank() int     { return 41 }
 func (Futility) Rank() int     { return 42 }
+func (CarrierNodes) Rank() int { return 45 }
 
 func (MessagingClient) Rank() int { return 100 }
 func (MessagingFeeds) Rank() int  { return 101 }
@@ -168,6 +171,7 @@ func (LaneGate) Name() string     { return "dispatch.laneGates[group]" }
 func (Summon) Name() string       { return "dispatch.summonMu" }
 func (GateFail) Name() string     { return "dispatch.gateFailMu" }
 func (Futility) Name() string     { return "dispatch.FutilityDetector.mu" }
+func (CarrierNodes) Name() string { return "engine.carrierNodesMu" }
 
 func (MessagingClient) Name() string { return "messaging.Client.mu" }
 func (MessagingFeeds) Name() string  { return "messaging.feeds.mu" }

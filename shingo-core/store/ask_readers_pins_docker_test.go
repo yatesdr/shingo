@@ -206,7 +206,7 @@ func TestAskClause_OnlyTheAnswerOrAnEndingMovesAnAskedRow(t *testing.T) {
 	}
 
 	yes := func(id int64, from protocol.Status, job string) bool {
-		_, moved, err := db.FleetYes(id, from, job, "", nil, "vendor order "+job+" created", store.HistoryReason{}, protocol.OrderUpdate{})
+		_, moved, err := db.FleetYes(id, from, job, "", "", nil, "vendor order "+job+" created", store.HistoryReason{}, protocol.OrderUpdate{})
 		testutil.MustNoErr(t, err, "the yes write")
 		return moved
 	}

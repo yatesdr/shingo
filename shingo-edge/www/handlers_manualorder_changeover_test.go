@@ -18,8 +18,37 @@ import (
 // buildChangeoverViewData carries nearly all of handleChangeover's and
 // handleChangeoverPartial's reads, so these tests drive it across its states:
 // no process, no active changeover, an active changeover with pending,
-// switched and stationless node tasks. handleManualOrder renders with no
-// branch; its admin gate is TestAdminPages_AdminGate_Redirects's.
+// switched and stationless node tasks. handleManualOrder's admin gate is
+// TestAdminPages_AdminGate_Redirects's.
+
+// TestManualOrder_SaysWhatBecameOfItsRequests: a request made from the form that
+// waits for Core, or that Core refused, is under it wherever it stands; one
+// pressed again while it waits is a notice with what it waits on, not a fault.
+func TestManualOrder_SaysWhatBecameOfItsRequests(t *testing.T) {
+	t.Parallel()
+	h, router := newApiOrdersRouter(t)
+	stub := h.engine.(*stubEngine)
+	h.tmpl = template.Must(template.New("").Funcs(templateFuncs()).
+		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
+	stub.nodeBins.ManualRequests = []domain.TilePress{{Text: "W-1: REQUEST EMPTY sent, waiting for Core since 10:42"},
+		{Text: "W-2: REQUEST FULL refused: no window is free", Refused: true}}
+	const want = `<div id="mo-requests"><p class="text-muted-sm">W-1: REQUEST EMPTY sent, waiting for Core since 10:42</p>` +
+		`<p class="chip-warn">W-2: REQUEST FULL refused: no window is free</p></div>`
+	for path, page := range map[string]http.HandlerFunc{"/manual-order": h.handleManualOrder, "/production": h.handleProduction} {
+		if got := renderEdgePage(t, page, path); !strings.Contains(got, want) {
+			t.Errorf("%s does not say what became of the form's requests: want %s", path, want)
+		}
+	}
+
+	h.orchestration.(*stubEngine).apiRetrieveErr = &engine.PressOut{Says: "REQUEST EMPTY sent, waiting for Core since 10:42"}
+	resp := doRequest(t, router, "POST", "/api/orders/retrieve", map[string]any{"retrieve_empty": true, "quantity": 1, "delivery_node": "W-1"}, nil)
+	assertStatus(t, resp, http.StatusBadRequest)
+	var got map[string]any
+	decodeJSON(t, resp, &got)
+	if got["kept"] != true || got["notice"] != true || got["error"] != "REQUEST EMPTY sent, waiting for Core since 10:42" {
+		t.Errorf("the same request again answered %v, want a kept notice", got)
+	}
+}
 
 func TestBuildChangeoverViewData_NilProcess(t *testing.T) {
 	t.Parallel()

@@ -41,8 +41,9 @@ type ReleaseDisposition struct {
 	CalledBy                 string         // operator identity for audit
 	// DeclareFull is a produce station's RELEASE FULL: the person says the
 	// departing bin is full whatever its count, and the finalize declares its
-	// claim's pack (NodeClaim.ReleaseFullAt). A station's door reads it; a
-	// changeover's evac never declares.
+	// claim's pack (NodeClaim.ReleaseFullAt). A station's door reads it; an
+	// order the changeover changes the position with ships its count
+	// (Engine.declaredFull).
 	DeclareFull bool
 }
 

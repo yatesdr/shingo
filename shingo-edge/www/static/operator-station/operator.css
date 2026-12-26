@@ -1397,7 +1397,9 @@ body.os-pc-active #os-footer { display: none; }
 
 /* The board bar */
 .os-pc-bar { flex: none; display: flex; gap: calc(10px * var(--os-pc-scale)); }
-.os-pc-bar .os-pc-btn { min-height: calc(56px * var(--os-pc-scale)); font-size: calc(17px * var(--os-pc-scale)); }
+.os-pc-bar .os-pc-btn { flex: none; min-height: calc(56px * var(--os-pc-scale)); font-size: calc(17px * var(--os-pc-scale)); }
+.os-pc-bar-says { align-self: center; min-width: 0; max-height: calc(56px * var(--os-pc-scale)); overflow: hidden;
+    font-size: calc(17px * var(--os-pc-scale)); line-height: 1.25; }
 
 /* The status row */
 .os-pc-status { flex: none; display: flex; flex-direction: column; gap: calc(8px * var(--os-pc-scale)); }
@@ -1736,6 +1738,7 @@ body.os-pc-active #os-footer { display: none; }
 .os-pc-card--green .os-pc-chevron { color: var(--success); }
 /* An alarm note is an instruction: it wraps and is never cut. */
 .os-pc-note { font-size: var(--os-pc-note); line-height: 1.2; color: var(--text-muted); white-space: normal; overflow-wrap: anywhere; }
+.os-pc-note--warn { color: var(--status-faulted-ink); font-weight: 600; }
 /* A cart at an unloader window (windowCards, operator-board.js windowCard):
    three lines, none cut. The spot's name with the cart's state beside it, at
    the spot line's size, the state wrapping in the room the name leaves; what

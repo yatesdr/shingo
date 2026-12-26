@@ -91,6 +91,10 @@ console.log('plain bin at a node');
     eq('no Return button off a robot', v.flags.returnHTML, '');
     eq('no process in the answer: an empty Process cell', v.process.text, '');
     check('no has_notes: no notes chip', v.flags.html.indexOf('>notes<') === -1, v.flags.html);
+    check('no stamp: no count asked for', v.flags.html.indexOf('needs a count') === -1, v.flags.html);
+    eq('a stamp on a bin on the floor asks for a count, and says what put it in doubt',
+        m.binRowView({ bin: bin({ manifest_confirmed: true, anomaly_at: '2026-01-02T03:04:05Z' }), recent_orders: [] }, true).flags.html,
+        '<span class="chip chip-err" title="Its count may be wrong: a line made another part into it while it still held parts, or its station counted parts that Core could not add. A count clears this.">needs a count</span>');
 }
 
 console.log('Process and the notes chip come from the answer, as handleBins draws them');
@@ -133,13 +137,14 @@ console.log('in transit, claimed, the claim unreadable: "in transit"');
 console.log('stranded: the last order, and the note');
 {
     const v = m.binRowView({
-        bin: bin({ node_name: '_TRANSIT', payload_code: '', anomaly_note: 'near <dock> 3' }),
+        bin: bin({ node_name: '_TRANSIT', payload_code: '', anomaly_at: '2026-01-02T03:04:05Z', anomaly_note: 'near <dock> 3' }),
         recent_orders: [{ id: 12, status: 'cancelled', source_node: 'ALN_006', delivery_node: 'SMN_0013', payload_code: 'PART-2' }],
     }, true);
     eq('location', v.location.html,
         '<span title="The last order that carried it; the bin is not moving">last order #12 (cancelled): ALN_006 &rarr; SMN_0013</span>' +
         '<div class="text-muted-xs">stranded &mdash; near &lt;dock&gt; 3</div>');
     eq('payload says last order', v.payload.html, '<code>PART-2</code> <span class="text-muted" style="font-size:0.85em">(last order)</span>');
+    check('its stamp is no count\'s', !v.flags.html.includes('needs a count'), v.flags.html);
 }
 
 console.log('left lost by a person, its order still live: the note, not a trip');
@@ -164,7 +169,7 @@ console.log('stranded with no order at all');
 console.log('on a robot deck: the robot, and the Return button');
 {
     const d = {
-        bin: bin({ id: 44, node_name: '_ROBOT:AMR-04', claimed_by: 9, anomaly_note: 'by "B" aisle' }),
+        bin: bin({ id: 44, node_name: '_ROBOT:AMR-04', claimed_by: 9, anomaly_at: '2026-01-02T03:04:05Z', anomaly_note: 'by "B" aisle' }),
         current_order: { id: 9, status: 'in_transit', source_node: 'A', delivery_node: 'B', payload_code: 'PART-1' },
         recent_orders: [],
     };

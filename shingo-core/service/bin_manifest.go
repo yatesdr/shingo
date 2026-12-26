@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -206,15 +207,23 @@ type Beside struct {
 	// it issued for the bin (0 for none), whose hold is no reason to refuse a
 	// LOAD. Its error undoes the write.
 	First func(*sql.Tx) (issued int64, err error)
+	// Count is the count a CLEAR brings, written after First; nil for none.
+	Count *CarriedCount
+	// Pressed is the row a station's CLEAR or LOAD was pressed at (PressAnchor),
+	// at or after which the count it declares stands; nil for none.
+	// PIN: TestScenario_CarriedCount_StrokesBeforeAPressMoveNothingAfterIt (integration/scenarios)
+	Pressed *LogAnchor
 	// Then runs after the last write; its error undoes the write.
 	Then func(*sql.Tx) error
 }
 
-func (b Beside) first(tx *sql.Tx) (int64, error) {
-	if b.First == nil {
-		return 0, nil
+func (b Beside) first(tx *sql.Tx) (issued int64, err error) {
+	if b.First != nil {
+		if issued, err = b.First(tx); err != nil {
+			return 0, err
+		}
 	}
-	return b.First(tx)
+	return issued, b.Count.WriteTx(tx)
 }
 
 func (b Beside) then(tx *sql.Tx) error {
@@ -225,10 +234,10 @@ func (b Beside) then(tx *sql.Tx) error {
 }
 
 // ClearForReuseResolved empties a bin's manifest in a transaction of its own
-// (ClearForReuseTx) and returns the new delta_epoch. The type to stamp is
-// resolve's, asked inside it (nil leaves bin_type_id): the marker a stage-1
-// CLEAR stamps is derived from the cart's type as it stands then
-// (bins.ResolveBareStampTx).
+// (ClearForReuseAtTx), at the count and the row beside brings, and returns the
+// new delta_epoch. The type to stamp is resolve's, asked inside it (nil leaves
+// bin_type_id): the marker a stage-1 CLEAR stamps is derived from the cart's
+// type as it stands then (bins.ResolveBareStampTx).
 //
 // layers is the height a person declared with the CLEAR, nil when none was:
 // written after the clear and the stamp (DeclareTotesTx).
@@ -246,7 +255,7 @@ func (s *BinManifestService) ClearForReuseResolved(binID int64, resolve func(*sq
 	if err != nil {
 		return 0, err
 	}
-	epoch, err := s.ClearForReuseTx(tx, binID, binTypeID, audit.OpClearForReuse, "service/bin_manifest.go:ClearForReuse", by)
+	epoch, err := s.ClearForReuseAtTx(tx, binID, binTypeID, audit.OpClearForReuse, "service/bin_manifest.go:ClearForReuse", by, beside.Pressed, beside.Count.HeldNow())
 	if err != nil {
 		return 0, err
 	}
@@ -265,27 +274,31 @@ func (s *BinManifestService) ClearForReuseResolved(binID int64, resolve func(*sq
 }
 
 // ClearForReuseTx is ClearForReuse's write on the caller's transaction, so the
-// clear commits or rolls back with the caller's other writes (a home's clear,
-// a CMS clear): ClearForReuseAtTx, declared as a count made at Core.
+// clear commits or rolls back with the caller's other writes (a replace's load):
+// ClearForReuseAtTx, declared as a count made at Core.
 func (s *BinManifestService) ClearForReuseTx(tx *sql.Tx, binID int64, binTypeID *int64, op, source string, by protocol.Declarer) (int64, error) {
-	return s.ClearForReuseAtTx(tx, binID, binTypeID, op, source, by, nil)
+	return s.ClearForReuseAtTx(tx, binID, binTypeID, op, source, by, nil, nil)
 }
 
 // ClearForReuseAtTx clears the manifest on the caller's transaction, sets
 // uop_remaining to 0 and bumps the generation, whose announcement tells the
 // station (bumpEpoch); it returns the new delta_epoch. op and source tag the
 // ledger row (released_capture_empty, clear_for_reuse). binTypeID is as
-// ClearForReuse's. The clear declares a count: at a row of a station's log
-// where at names one (a capture the log apply counted), else as a count made
-// at Core, whose caller should lock the stations it anchors at before its
-// first bins row lock (audit.LockAnchorsTx), as beginDeclaring does, or a
-// counted page on the bin can deadlock with it.
+// ClearForReuse's. The clear declares a count, a capture's at the row at names.
+// Any other is made at Core, no earlier than the row of the press at names, and
+// its caller should lock the stations it anchors at before its first bins row
+// lock (audit.LockAnchorsTx), as beginDeclaring does, or a counted page on the
+// bin can deadlock with it. held is what the bin held, for the ledger row, where
+// the clear brings a count of it (CarriedCount.Held); nil reads the bin's.
 // PIN: TestCountFromLog_EachEffectWritesTheApplierRows
 func (s *BinManifestService) ClearForReuseAtTx(tx *sql.Tx, binID int64, binTypeID *int64, op, source string,
-	by protocol.Declarer, at *audit.LogAnchor) (int64, error) {
-	before, err := readBinUOPInTx(tx, binID)
-	if err != nil {
-		return 0, err
+	by protocol.Declarer, at *audit.LogAnchor, held *int) (int64, error) {
+	before := held
+	if held == nil {
+		var err error
+		if before, err = readBinUOPInTx(tx, binID); err != nil {
+			return 0, err
+		}
 	}
 	// Capture the old bin_type_id before the UPDATE so the audit row can
 	// record the from→to transition. Only paid when the caller supplies a
@@ -788,7 +801,7 @@ type production struct {
 	// full is the produce ingest's declared-full stamp; a LOAD writes none.
 	// PIN: TestLoadAtLine_NeverStamps
 	full *DeclaredFull
-	at   *LogAnchor // anchors the three counts it declares; a LOAD's is nil
+	at   *LogAnchor // anchors the three counts it declares; a LOAD's is nil (Beside.Pressed)
 	// beside is what the caller commits with it. before runs between beside's
 	// First and the set; nil runs nothing, and an error undoes all of it.
 	beside Beside
@@ -813,7 +826,9 @@ func (s *BinManifestService) recordProduced(p production) (int64, error) {
 			return 0, err
 		}
 	}
-	epoch, err := s.writeProductionTx(tx, p.binID, p.manifestJSON, p.payloadCode, p.uop, protocol.DeclaredByLifecycle, p.no, p.held, own, p.at)
+	// The counts it declares after this one follow it, a LOAD's row too.
+	epoch, err := s.writeProductionTx(tx, p.binID, p.manifestJSON, p.payloadCode, p.uop, protocol.DeclaredByLifecycle, p.no, p.held, own,
+		cmp.Or(p.at, p.beside.Pressed))
 	if err != nil {
 		return 0, err
 	}

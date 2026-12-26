@@ -48,7 +48,7 @@ var doorAsks = map[string]doorAsk{
 	"/api/telemetry/bin-load":         {protocol.AskBinLoad, func(d *Doors) asks.Door { return d.AskBinLoad }, "", false},
 	"/api/telemetry/bin-count":        {protocol.AskBinCount, func(d *Doors) asks.Door { return d.AskBinCount }, "", false},
 	"/api/telemetry/bin-clear":        {protocol.AskBinClear, func(d *Doors) asks.Door { return d.AskBinClear }, "", false},
-	"/api/telemetry/bin-quality-hold": {protocol.AskQualityHold, func(d *Doors) asks.Door { return d.AskQualityHold }, "", false},
+	"/api/telemetry/bin-quality-hold": {protocol.AskQualityHold, func(d *Doors) asks.Door { return d.AskQualityHold }, "", true},
 	"/api/telemetry/clear-home":       {protocol.AskClearHome, func(d *Doors) asks.Door { return d.AskClearHome }, "station", true},
 	"/api/inventory/preflight":        {protocol.AskPreflight, func(d *Doors) asks.Door { return d.AskPreflight }, "station", false},
 	"/api/release/points":             {protocol.AskReleasePoints, func(d *Doors) asks.Door { return d.AskReleasePoints }, "station_id", false},

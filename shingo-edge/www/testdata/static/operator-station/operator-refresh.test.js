@@ -1101,9 +1101,13 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     holding.bins = { known: true, waiting: true, as_of: '2026-10-17T11:58:00Z' };
     await refetch();
     eq(sign(), ['Core has not answered · bins as of 2026-10-17T11:58:00Z', 'stale'], 'waiting, and as of a time');
-    // A load form open while the doors wait: CONFIRM LOAD waits with them, and
-    // the next view after Core answers lights it, still open (renderAll:
+    // A load form open before the bins are known: CONFIRM LOAD waits, and the
+    // next view after Core answers lights it, still open (renderAll:
     // syncLoadDoor).
+    const unread = pressView();
+    unread.bins = { known: false };
+    served = unread;
+    await refetch();
     ctx.openLoadBin(1, ['PART-A'], 0);
     const confirmLoad = document.getElementById('load-bin-submit');
     const waited = [confirmLoad.textContent, confirmLoad.disabled];

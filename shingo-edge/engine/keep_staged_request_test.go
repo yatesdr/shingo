@@ -177,7 +177,7 @@ func TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot(t *testing.T) {
 			{"another part's bin", protocol.NodeBinInfo{Occupied: true, PayloadCode: "PART-OTHER"}, nil},
 			{"the spare on its way", protocol.NodeBinInfo{}, spareComing},
 			{"the spare leaving", spare, func(t *testing.T, eng *Engine, nodeID int64) {
-				_, err := eng.orderMgr.CreateMoveOrderForBinServing("", &nodeID, ksSpot, ksMarket, spare.PayloadCode, 0, orders.NoDemand())
+				_, err := eng.orderMgr.CreateMoveOrderForBinServing("", &nodeID, ksSpot, ksMarket, spare.PayloadCode, orders.SeenBin{}, orders.NoDemand())
 				testutil.MustNoErr(t, err, "the spare's return")
 			}},
 			{"not known since a restart", spare, func(_ *testing.T, eng *Engine, _ int64) { forgetBins(eng) }},

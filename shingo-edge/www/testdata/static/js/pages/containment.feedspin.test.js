@@ -30,32 +30,27 @@ function check(what, cond, expected, actual) {
 
 const SRC = fs.readFileSync(path.join(SRC_DIR, 'containment.js'), 'utf8');
 
-function makeContext() {
+// waits: a line of the page says a press waits for Core (data-waits).
+function makeContext(waits) {
     const intervals = [];
     const state = {
         modalOpen: false, fetches: 0, reloads: 0, sse: [], actions: null,
-        confirmResolve: null, posts: 0, postFails: false,
+        confirmResolve: null, posts: 0, postFails: false, answer: {}, toasts: [],
     };
     const document = {
         hidden: false,
         body: {},
-        querySelector() { return null; },
+        querySelector(sel) { return waits && sel === '[data-waits]' ? {} : null; },
         getElementById() { return null; },
         addEventListener() {},
     };
     const context = vm.createContext({
         document,
         window: { location: { reload() { state.reloads++; } }, addEventListener() {} },
-        api: {
-            post: () => {
-                state.posts++;
-                return state.postFails ? Promise.reject(new Error('refused')) : Promise.resolve({});
-            },
-        },
-        // The hold clear posts through postAct (ask-act.js), the same act.
+        // Every verb posts through postAct (ask-act.js), which throws a sentence.
         postAct: () => {
             state.posts++;
-            return state.postFails ? Promise.reject(new Error('refused')) : Promise.resolve({});
+            return state.postFails ? Promise.reject('refused') : Promise.resolve(state.answer);
         },
         // A dialog the test opens and closes: modalOpen is true while the
         // promise is pending, as the confirm overlay is in the DOM.
@@ -66,7 +61,7 @@ function makeContext() {
         // The layer's count of open entries (shared/layer.js): the confirm
         // above is one while it is pending.
         layerDepth: () => (state.modalOpen ? 1 : 0),
-        toast: () => {},
+        toast: (text, level, opts) => { state.toasts.push({ text, level, opts }); },
         delegateActions: (_root, actions) => { state.actions = actions; },
         onSSE: (type, fn) => { state.sse.push({ type, fn }); return () => {}; },
         fetch: async () => { state.fetches++; return { ok: true, text: async () => '' }; },
@@ -151,6 +146,40 @@ function makeContext() {
         await pending;
         await t.tick();
         check('a failed verb with nothing held does not reload', t.state.reloads === 0, 0, t.state.reloads);
+    }
+
+    // --- what each verb says, and which leave the page as it is ---------------
+    // Core decides on each move, so none says done. What a recall did not send is
+    // on no row, so it stays up beside a Refresh.
+    const said = async (verb, dataset, answer) => {
+        const t = makeContext();
+        t.state.answer = answer;
+        const pending = t.state.actions[verb]({ dataset });
+        t.state.confirmResolve(true);
+        await pending;
+        const last = t.state.toasts[t.state.toasts.length - 1] || {};
+        return [last.text, last.level, !!(last.opts && last.opts.sticky), t.state.reloads].join(' | ');
+    };
+    const waiting = 'bin 11: VERIFY GOOD sent, waiting for Core since 10:42';
+    for (const [what, verb, dataset, answer, want] of [
+        ['a VERIFY GOOD', 'verifyContainmentBin', { node: 'A', binId: '11' }, { status: 'ok' },
+            'VERIFY GOOD sent for bin #11 | success | false | 1'],
+        ['a second VERIFY GOOD while the first waits', 'verifyContainmentBin', { node: 'A', binId: '11' }, { pending: true, notice: waiting },
+            waiting + ' | info | false | 0'],
+        ['a recall', 'recallContained', { payload: 'P' }, { created: 2, refusals: null }, 'Recall sent for 2 bin(s) | success | false | 1'],
+        ['a recall of nothing', 'recallContained', { payload: 'P' }, { created: 0 }, 'No bin of P stands at its FG drop nodes | info | false | 0'],
+        ['a recall with two not sent', 'recallContained', { payload: 'P' }, { created: 1, refusals: ['bin 4: a', 'bin 5: b'] },
+            'Recall sent for 1 bin(s). Not sent: bin 4: a; bin 5: b | warning | true | 0'],
+    ]) {
+        const got = await said(verb, dataset, answer);
+        check(what, got === want, want, got);
+    }
+
+    // --- a line that waits: the order's change reloads too --------------------
+    {
+        const t = makeContext(true);
+        t.state.sse.filter((s) => s.type === 'order-update').forEach((s) => s.fn({}));
+        check('an order\'s change reloads a page with a line that waits', t.state.reloads === 1, 1, t.state.reloads);
     }
 
     if (failures > 0) {

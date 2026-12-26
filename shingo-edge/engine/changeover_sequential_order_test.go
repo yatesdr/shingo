@@ -11,9 +11,11 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/engine/changeover"
 	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/uop"
 )
 
 // changeover_sequential_order_test.go — on a sequential pair the pulling
@@ -99,11 +101,23 @@ func TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDeliv
 	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
 		t.Fatalf("pulling side has leg %d after its partner's leg failed, want none until a partner leg delivers", *next)
 	}
-	// Retry on the held side is refused, naming its partner.
+	// Retry on the held side is refused, naming its partner, and its row says
+	// so in place of offering it.
 	partner, err := db.GetProcessNode(parkedNodeID)
 	testutil.MustNoErr(t, err, "the partner")
+	heldFor := func(nodeID int64) string {
+		task, err := db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
+		testutil.MustNoErr(t, err, "the side's task")
+		return eng.HeldForPartner(co, task)
+	}
 	if err := eng.ReplanChangeoverNode(processID, activeNodeID); err == nil || !strings.Contains(err.Error(), partner.Name) {
 		t.Errorf("Retry on the held side = %v, want a refusal naming its partner %s", err, partner.Name)
+	}
+	if got := heldFor(activeNodeID); got != partner.Name {
+		t.Errorf("the held side's row waits for %q, want %q, whom Retry's refusal names", got, partner.Name)
+	}
+	if got := heldFor(parkedNodeID); got != "" {
+		t.Errorf("the partner's row waits for %q, want its Retry offered", got)
 	}
 	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
 		t.Fatalf("pulling side has leg %d after a Retry while it is held", *next)
@@ -264,6 +278,119 @@ func TestRetry_AndTheHeldLegsMakerMakeOneLegBetweenThem(t *testing.T) {
 	}
 }
 
+// TestRetry_ASideInErrorWaitsForItsPartner: the pulling side could not be
+// planned at START and its reason is put right while its partner's leg is out.
+// Its row and Retry's refusal both name the partner, and nothing is written;
+// once the partner has its new bin the row offers Retry, which orders it.
+func TestRetry_ASideInErrorWaitsForItsPartner(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng, processID, pullingNodeID, parkedNodeID, co := seedSequentialScenarioRaw(t, db, false)
+	read := func() *processes.NodeTask {
+		t.Helper()
+		task, err := db.GetChangeoverNodeTaskByNode(co.ID, pullingNodeID)
+		testutil.MustNoErr(t, err, "the pulling side's task")
+		return task
+	}
+	eng.failNodeTask(read(), changeover.NodeAction{NodeName: "SEQ-A", Situation: string(SituationSwap)}, "the entering style's Inbound source")
+	partner, err := db.GetProcessNode(parkedNodeID)
+	testutil.MustNoErr(t, err, "the partner")
+
+	if got := eng.HeldForPartner(co, read()); got != partner.Name {
+		t.Errorf("the row in error waits for %q, want %q", got, partner.Name)
+	}
+	if err := eng.ReplanChangeoverNode(processID, pullingNodeID); err == nil || !strings.Contains(err.Error(), "until "+partner.Name+" has its new bin") {
+		t.Errorf("Retry = %v, want a refusal until %s has its new bin", err, partner.Name)
+	}
+	if task := read(); task.State != domain.NodeTaskError || task.NextMaterialOrderID != nil {
+		t.Errorf("after the refused Retry the row reads %s, want it as it was", taskReads(task))
+	}
+
+	leg, _ := seqTaskOf(t, db, co.ID, parkedNodeID)
+	driveTo(t, eng, *leg, parkedNodeID, orders.StatusDelivered)
+	if got := eng.HeldForPartner(co, read()); got != "" {
+		t.Errorf("with the partner's new bin there the row still waits for %q", got)
+	}
+	testutil.MustNoErr(t, eng.ReplanChangeoverNode(processID, pullingNodeID), "Retry once the partner has its new bin")
+	if task := read(); task.NextMaterialOrderID == nil {
+		t.Errorf("Retry left the row %s, want its leg made", taskReads(task))
+	}
+}
+
+// duringSetClaim is a delta sink that runs during inside the first SetClaim,
+// Skip's write of the entering claim, before the task is marked.
+type duringSetClaim struct {
+	InventoryDeltaSink
+	during func()
+}
+
+func (s duringSetClaim) SetClaim(nodeID int64, claimID *int64) error {
+	s.during()
+	return s.InventoryDeltaSink.SetClaim(nodeID, claimID)
+}
+
+// TestSkip_AndARetryLeaveNoOrderAtASkippedPosition: a Skip and a Retry of one
+// position in the same instant. The second waits for the line and reads the
+// position again: a Retry behind a Skip orders nothing, and a Skip behind a
+// Retry skips nothing, naming the order made meanwhile. The second runs from
+// inside the first, between its reads and its write of the task.
+func TestSkip_AndARetryLeaveNoOrderAtASkippedPosition(t *testing.T) {
+	t.Parallel()
+	for _, retryFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "Retry first", false: "Skip first"}[retryFirst], func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			eng, processID, pullingNodeID, parkedNodeID, co := seedSequentialScenarioRaw(t, db, false)
+			partner, _ := seqTaskOf(t, db, co.ID, parkedNodeID)
+			testutil.MustNoErr(t, db.UpdateOrderStatus(*partner, string(orders.StatusDelivered)), "the partner's leg delivered")
+			retry := func() error { return eng.ReplanChangeoverNode(processID, pullingNodeID) }
+			skip := func() error { return eng.SwitchNodeToTarget(processID, pullingNodeID) }
+			first, second := retry, skip
+			if !retryFirst {
+				first, second = skip, retry
+			}
+			var met atomic.Bool
+			done := make(chan error, 1)
+			meanwhile := func() {
+				if !met.CompareAndSwap(false, true) {
+					return
+				}
+				gid := make(chan string, 1)
+				go func() {
+					gid <- goroutineID()
+					done <- second()
+				}()
+				for id := <-gid; len(done) == 0 && !parkedOnCellLock(id, "lockCells"); {
+					runtime.Gosched()
+				}
+			}
+			mut := uop.New(db, "test.station", db, db)
+			if retryFirst {
+				eng.SetInventoryDeltaSink(mut)
+				eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
+				eng.Events.SubscribeTypes(func(Event) { meanwhile() }, EventOrderCreated)
+			} else {
+				eng.SetInventoryDeltaSink(duringSetClaim{InventoryDeltaSink: mut, during: meanwhile})
+			}
+
+			testutil.MustNoErr(t, first(), "the first")
+			if !met.Load() {
+				t.Fatal("fixture: the second was not tapped inside the first")
+			}
+			want := map[bool]string{true: "nothing was skipped", false: "already complete"}[retryFirst]
+			if err := <-done; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the second = %v, want a refusal saying %q", err, want)
+			}
+			task, err := db.GetChangeoverNodeTaskByNode(co.ID, pullingNodeID)
+			testutil.MustNoErr(t, err, "the task")
+			got := ordersDroppingAt(t, db, "SEQ-A")
+			if skipped := task.State == domain.NodeTaskSwitched; skipped == retryFirst || skipped == (len(got) != 0) {
+				t.Errorf("the position reads %s with orders %v bringing it a carrier; a skipped one has none", taskReads(task), got)
+			}
+		})
+	}
+}
+
 // TestRetry_AndTheHeldLegsMakerReadTheTaskAgainUnderTheLine: what a START, a
 // CANCEL or a person did at the position while either waited for the line is
 // what it decides from: no leg is made.
@@ -406,7 +533,7 @@ func (h *relHarness) emptyOnBack() {
 		{PayloadCode: fxPartNext, BinTypeCode: "SYN-BIN"}})
 	holdActableBins(h.t, h.eng,
 		protocol.NodeBinsRow{Node: fxPress, Occupied: true, BinID: fxBin, BinTypeCode: "SYN-BIN", PayloadCode: fxPart, Stocked: true},
-		protocol.NodeBinsRow{Node: fxPressB, Occupied: true, BinID: fxBin + 1, BinTypeCode: "SYN-BIN"})
+		protocol.NodeBinsRow{Node: fxPressB, Occupied: true, BinID: fxBin + 1, BinLabel: "SYN-B2", BinTypeCode: "SYN-BIN"})
 }
 
 // countAt sets the station's count of the bin at node.

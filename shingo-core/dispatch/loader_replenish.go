@@ -100,6 +100,10 @@ type ReplenishRequest struct {
 	// SkipAutoConfirm is written on every order made (Need.SkipAutoConfirm):
 	// the stuck-delivered sweep leaves a carrier a person confirms.
 	SkipAutoConfirm bool
+	// Seen, on the operator origin, is what the person saw as they pressed: the
+	// carriers ordered to the loader since are subtracted (subtracted). Nil
+	// subtracts none of them.
+	Seen *protocol.LoaderSeen
 }
 
 // ReplenishResult is what happened, in enough detail to explain a quiet run.
@@ -215,14 +219,14 @@ func (d *Dispatcher) episodeOutstanding(originID string) (int, error) {
 
 // subtracted is what an ask subtracts from its want, by origin, or why it
 // orders nothing at all. The threshold and operator origins subtract the
-// episode's live orders (episodeOutstanding); an unattributed request has no
-// such bound, since nothing tells its outstanding orders from anyone else's.
-// The side cycle has no episode, so it asks the loader in one statement
-// (ReadPartAtLoader): the part's live orders of this intent across the
-// loader's windows are subtracted, and a bin of the part standing on a target
-// window stops the ask, as the Edge's unloaderPullsCovered does. Every read
-// fails closed: what cannot be read as coming is not created again.
-// PIN: TestConsumeVectors_Core
+// episode's live orders (episodeOutstanding), and a person's request what was
+// ordered since it was pressed, if that is more (orderedSince). The side cycle
+// has no episode, so it asks the loader in one statement (ReadPartAtLoader):
+// the part's live orders of this intent across the loader's windows are
+// subtracted, and a bin of the part standing on a target window stops the ask,
+// as the Edge's unloaderPullsCovered does. Every read fails closed: what cannot
+// be read as coming is not created again.
+// PIN: TestConsumeVectors_Core, TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate
 func (d *Dispatcher) subtracted(req ReplenishRequest, cfg LoaderReplenishConfig, in loaders.DeliveryTargetsInput, intent string) (int, string) {
 	if req.Origin != ReplenishBySideCycle {
 		n, err := d.episodeOutstanding(req.OriginID)
@@ -231,7 +235,11 @@ func (d *Dispatcher) subtracted(req ReplenishRequest, cfg LoaderReplenishConfig,
 				req.LoaderID, req.PayloadCode, req.OriginID, err)
 			return 0, "could not read what this demand already ordered; not adding to it"
 		}
-		return n, ""
+		since, why := d.orderedSince(req, in)
+		if n >= req.Want && why != "" {
+			why = "" // the demand's own sentence says it
+		}
+		return max(n, since), why
 	}
 	windows := make([]string, 0, len(cfg.Homes))
 	for _, h := range cfg.Homes {
@@ -255,6 +263,35 @@ func (d *Dispatcher) subtracted(req ReplenishRequest, cfg LoaderReplenishConfig,
 		}
 	}
 	return part.Live, ""
+}
+
+// orderedSince is how many carriers were ordered for the station to req's
+// windows since a person pressed req, less those its earlier requests asked for,
+// and why req orders none when that is all it wants. A request that says nothing
+// of what was seen is not late, or is an older station's: none.
+func (d *Dispatcher) orderedSince(req ReplenishRequest, in loaders.DeliveryTargetsInput) (int, string) {
+	if req.Origin != ReplenishByOperator || req.Seen == nil {
+		return 0, ""
+	}
+	carrier, part := "an empty", ""
+	if req.OrderType == OrderTypeRetrieve {
+		carrier, part = "a full of "+req.PayloadCode, req.PayloadCode
+	}
+	targets, _ := loaders.DeliveryTargets(in)
+	names := make([]string, len(targets))
+	for i, t := range targets {
+		names[i] = t.NodeName
+	}
+	at, err := d.db.CarriersOrderedSince(names, req.OrderType, part, req.StationID, *req.Seen)
+	if err != nil {
+		d.dbg("loader_replenish loader=%d payload=%s: read what was ordered since the press: %v", req.LoaderID, req.PayloadCode, err)
+		return 0, "could not read what was ordered since this was pressed; not adding to it"
+	}
+	n := max(0, len(at)-req.Seen.Ahead)
+	if n < req.Want {
+		return n, ""
+	}
+	return n, fmt.Sprintf("%s was ordered to %s after this was pressed; press again for another", carrier, strings.Join(at, ", "))
 }
 
 // outstandingOwner names whose live orders an origin subtracted, for the

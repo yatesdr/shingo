@@ -10,6 +10,7 @@ import (
 	"shingocore/dispatch/plan"
 	"shingocore/domain"
 	"shingocore/store"
+	"shingocore/store/bins"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
@@ -86,10 +87,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 
 	need := complexNeed(stationID, p, resolvedSteps, string(stepsJSON))
 	if p.QualityHoldBy != "" {
-		if need.Hold, err = d.pickupHold(p); err != nil {
-			d.refuseComplexIntake(env, p, "internal_error", err.Error())
-			return
-		}
+		need.Hold = pickupHold(p)
 	}
 
 	// Do the things this order names exist (checkOrderRefs)? Before the issue
@@ -105,6 +103,16 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	// slots at plan grain, so its holds are the reserve pass's, every pass
 	// (Allocator.reserveComplexPlan), which is the family's declared shape.
 	order, _, err := d.IssueOrder(need, plan.Plan{})
+	if err != nil && need.Hold != nil { // pickupHold's bin
+		bin, berr := d.db.GetBin(need.Hold.Bin)
+		if berr != nil || bin == nil {
+			bin = &bins.Bin{ID: need.Hold.Bin}
+		}
+		if lerr := cartLifecycleErr(cartRefusal(err, bin, need.Hold.At), need.Hold.At); lerr != nil {
+			d.refuseComplexIntake(env, p, lerr.Code, lerr.Detail, lerr.Touched...)
+			return
+		}
+	}
 	if err != nil {
 		log.Printf("dispatch: issue complex order: %v", err)
 		d.refuseComplexIntake(env, p, "internal_error", err.Error())
@@ -134,23 +142,21 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 }
 
 // pickupHold is the quality hold p asks for (protocol.ComplexOrderRequest's
-// QualityHoldBy), on the bin a pickup names, where it stands now: that pickup
-// sends the robot there (plan.Planner's StepNode), so a bin a person has moved
-// since the press gets both. A request no pickup of which names a bin gets a
-// hold on none, which the issue refuses.
+// QualityHoldBy), on the bin a pickup names, at the node it names, where the
+// station saw the bin: one a person has moved, loaded or cleared since refuses
+// the order at its issue, as a plain line's hold does (store.MarkHoldTx). A bin moved while the
+// born order waits stays on hold, and the order does not follow it: it waits, or
+// is skipped once the line is bare. A request no pickup of which names a bin gets
+// a hold on none, which the issue refuses.
 // PIN: TestQualityHold_ACurtainedLinesHoldRidesItsOrder
-func (d *Dispatcher) pickupHold(p *protocol.ComplexOrderRequest) (*store.HoldMark, error) {
-	i := slices.IndexFunc(p.Steps, func(s protocol.ComplexOrderStep) bool {
+func pickupHold(p *protocol.ComplexOrderRequest) *store.HoldMark {
+	hold := &store.HoldMark{By: p.QualityHoldBy, Epoch: p.Epoch}
+	if i := slices.IndexFunc(p.Steps, func(s protocol.ComplexOrderStep) bool {
 		return s.Action == protocol.ActionPickup && s.BinID != 0
-	})
-	if i < 0 {
-		return &store.HoldMark{By: p.QualityHoldBy}, nil
+	}); i >= 0 {
+		hold.Bin, hold.At = p.Steps[i].BinID, p.Steps[i].Node
 	}
-	bin, err := d.db.GetBin(p.Steps[i].BinID)
-	if err != nil {
-		return nil, fmt.Errorf("the bin to hold (%d): %w", p.Steps[i].BinID, err)
-	}
-	return &store.HoldMark{Bin: bin.ID, At: bin.NodeName, By: p.QualityHoldBy}, nil
+	return hold
 }
 
 // complexNeed is the row complex intake writes, stated as a need: the request's
@@ -195,9 +201,10 @@ func complexNeed(stationID string, p *protocol.ComplexOrderRequest, steps []reso
 // still acquiring, fails on the spot with this refusal as its reason; a later
 // partner finds the record (coordinatedPairLegs). A row under this UUID means
 // it was not refused: a duplicate-uuid create from another station lands here,
-// and neither the record nor the partner is touched.
-func (d *Dispatcher) refuseComplexIntake(env *protocol.Envelope, p *protocol.ComplexOrderRequest, code, detail string) {
-	d.sendError(env, p.OrderUUID, code, detail)
+// and neither the record nor the partner is touched. touched names the nodes the
+// refusal is about (rowsAt).
+func (d *Dispatcher) refuseComplexIntake(env *protocol.Envelope, p *protocol.ComplexOrderRequest, code, detail string, touched ...string) {
+	d.replies.SendRefusal(env, protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: code, Detail: detail, Rows: d.rowsAt(touched)})
 	if p.SiblingOrderUUID == "" {
 		return
 	}

@@ -15,7 +15,9 @@ package store
 //	bins.quality_hold           — the station's "Send to Quality Hold" sets
 //	                              it, and "Verify Good" clears it, in the
 //	                              birth transaction of the order that takes
-//	                              the bin away (HoldMark, MarkHoldTx); the
+//	                              the bin away (HoldMark, MarkHoldTx), and
+//	                              a release that ends before its lift puts
+//	                              it back (holdAgainTx); the
 //	                              containment screen's unhold, and an Edge
 //	                              that predates that, write it through the
 //	                              Core API's hold door. The source finder
@@ -29,6 +31,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -127,46 +130,96 @@ func (db *DB) ListPayloadContainment() ([]PayloadContainmentRow, error) {
 	return out, rows.Err()
 }
 
-// markHoldSQL is the hold marker's write, one spelling for both writers: bin $1
-// held ($2) by $3, or not held, by nobody.
+// markHoldSQL is the hold marker's write on its own: bin $1 held ($2) by $3, or
+// not held, by nobody.
 const markHoldSQL = `UPDATE bins SET quality_hold = $2, hold_by = CASE WHEN $2 THEN $3 ELSE '' END,
 			hold_at = CASE WHEN $2 THEN NOW() END, updated_at = NOW()
 			WHERE id = $1`
 
 // HoldMark is what an order's birth writes on a bin's hold marker: Bin held,
 // attributed to By, or released (Release), while it stands on At (a node, plain
-// or PARENT.CHILD).
+// or PARENT.CHILD) and is what the person saw: Epoch the load it held and, on a
+// release, HoldAt when the hold on it was put on, nil for none. Epoch 0 is an
+// older station's, which says neither.
 type HoldMark struct {
 	Bin     int64
 	At      string
 	By      string
 	Release bool
+	Epoch   int64
+	HoldAt  *time.Time
 }
 
 // MarkHoldTx writes m inside the caller's transaction: the order that takes the
 // bin to containment or out of it is born with its hold or not at all. A hold
-// needs its By, as SetBinQualityHold's does. A bin that does not stand on m.At
-// is reservations.ErrNotTheNamedBin, and nothing is written.
-// PIN: TestQualityHold_TheMarkIsWrittenWhereTheBinStands
+// needs its By, as SetBinQualityHold's does. A release leaves on the row who
+// held the bin and since when, for holdAgainTx, until a robot lifts it
+// (helpers.ReleasedHoldEndsSQL). A bin that does not stand on m.At is
+// reservations.ErrNotTheNamedBin, one that is not what m saw is ErrLoadChanged
+// or ErrHoldChanged, and nothing is written.
+// PIN: TestQualityHold_TheMarkIsWrittenWhereTheBinStands, TestLateButtons_CoreRefusesWhatChangedSinceThePress
 func MarkHoldTx(tx *sql.Tx, m HoldMark) error {
 	if !m.Release && m.By == "" {
 		return fmt.Errorf("quality hold requires an attribution (station)")
 	}
-	res, err := tx.Exec(markHoldSQL+` AND EXISTS (SELECT 1 FROM nodes n WHERE n.id = bins.node_id AND `+
-		helpers.AtDotNameSQL("n", "$4::text")+`)`, m.Bin, !m.Release, m.By, m.At)
+	res, err := tx.Exec(`UPDATE bins SET quality_hold = $2, hold_by = CASE WHEN $2 THEN $3 ELSE hold_by END,
+		hold_at = CASE WHEN $2 THEN NOW() ELSE hold_at END, updated_at = NOW()
+		WHERE id = $1 AND `+binAtSQL("$4::text")+` AND ($5 = 0 OR (delta_epoch = $5
+			AND ($2 OR NOT quality_hold OR hold_at IS NOT DISTINCT FROM $6::timestamptz)))`,
+		m.Bin, !m.Release, m.By, m.At, m.Epoch, m.HoldAt)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
-		err = reservations.ErrNotTheNamedBin
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
 	}
-	return err
+	var at, load bool
+	switch err := tx.QueryRow(`SELECT `+binAtSQL("$3::text")+`, delta_epoch = $2 FROM bins WHERE id = $1`,
+		m.Bin, m.Epoch, m.At).Scan(&at, &load); {
+	case errors.Is(err, sql.ErrNoRows) || (err == nil && !at):
+		return reservations.ErrNotTheNamedBin
+	case err != nil:
+		return err
+	case !load:
+		return ErrLoadChanged
+	}
+	return ErrHoldChanged
+}
+
+// binAtSQL reports, in a statement on bins, whether the bin stands on the node
+// arg names, plain or PARENT.CHILD.
+func binAtSQL(arg string) string {
+	return `EXISTS (SELECT 1 FROM nodes n WHERE n.id = bins.node_id AND ` + helpers.AtDotNameSQL("n", arg) + `)`
+}
+
+// releasedBinSQL is, in a statement on orders, the bin the order names while a
+// release has that bin off quality hold and no robot has lifted it since
+// (MarkHoldTx), 0 for none.
+const releasedBinSQL = `COALESCE((SELECT b.id FROM bins b
+	WHERE b.id = orders.named_bin_id AND NOT b.quality_hold AND b.hold_by <> ''), 0)`
+
+// holdAgainTx puts bin binID, which order orderID named and ended without
+// lifting, back on the quality hold a release took off it, by whom and since
+// when it was held. A live order that names the bin leaves it off: that one
+// carries the release on, and its own end decides. It reports whether the hold
+// came back.
+// PIN: TestQualityHold_AReleaseThatEndsBeforeItsLiftIsHeldAgain
+func holdAgainTx(tx *sql.Tx, binID, orderID int64) (bool, error) {
+	res, err := tx.Exec(`UPDATE bins SET quality_hold = TRUE, updated_at = NOW()
+		WHERE id = $1 AND NOT quality_hold AND hold_by <> ''
+		  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.named_bin_id = $1 AND o.id <> $2
+			AND o.status IN (`+protocol.NonTerminalStatusSQLList()+`))`, binID, orderID)
+	if err != nil {
+		return false, fmt.Errorf("put bin %d back on quality hold: %w", binID, err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // SetBinQualityHold sets or clears a bin's hold marker. `by` is station-level
 // attribution (the same convention every operator action keeps). Clearing
-// wipes the attribution with it — an unheld bin carries no stale hold history.
+// wipes the attribution with it, so no order's end puts the hold back
+// (holdAgainTx).
 //
 // An id no bin has wraps sql.ErrNoRows: the UPDATE matched nothing, so nothing
 // was held or cleared, and a caller must not report that as done. Read off the
@@ -185,6 +238,39 @@ func (db *DB) SetBinQualityHold(binID int64, hold bool, by string) error {
 	}
 	if n == 0 {
 		return fmt.Errorf("bin %d: %w", binID, sql.ErrNoRows)
+	}
+	return nil
+}
+
+// ErrHoldChanged is the answer to a press on a bin that has been put on hold
+// again since the person saw it, or, from ClearSeenHold, that holds another load.
+var ErrHoldChanged = errors.New("the bin's hold is not the one that was seen")
+
+// ErrLoadChanged is MarkHoldTx's answer for a bin that was loaded or cleared
+// since the person saw it.
+var ErrLoadChanged = errors.New("the bin holds another load than the one that was seen")
+
+// ClearSeenHold takes off the hold put on bin binID at holdAt while the bin
+// still holds the load epoch, the hold and the load a person's screen showed.
+// Held again, loaded or cleared since, the bin keeps its hold (ErrHoldChanged).
+// A release's end does not put it back (holdAgainTx).
+// One that is not held any more is left as it is, with no error; an id no bin
+// has wraps sql.ErrNoRows, as from SetBinQualityHold.
+// PIN: TestQualityHoldDoor_ACopyThatLandsAnHourLate
+func (db *DB) ClearSeenHold(binID, epoch int64, holdAt time.Time) error {
+	res, err := db.DB.Exec(markHoldSQL+` AND delta_epoch = $4 AND hold_at = $5`, binID, false, "", epoch, holdAt)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	var held bool
+	if err := db.DB.QueryRow(`SELECT quality_hold FROM bins WHERE id = $1`, binID).Scan(&held); err != nil {
+		return fmt.Errorf("bin %d: %w", binID, err)
+	}
+	if held {
+		return ErrHoldChanged
 	}
 	return nil
 }
@@ -229,7 +315,7 @@ func (db *DB) BinQualityHold(binID int64) (bool, string, error) {
 // wherever the bin is, oldest hold first: the containment screen's held list.
 func (db *DB) ListHeldBins() ([]HeldBinRow, error) {
 	rows, err := db.DB.Query(`SELECT b.id, b.label, b.payload_code,
-		COALESCE(n.name, ''), b.hold_by, b.hold_at
+		COALESCE(n.name, ''), b.hold_by, b.hold_at, b.delta_epoch
 		FROM bins b LEFT JOIN nodes n ON n.id = b.node_id
 		WHERE b.quality_hold = TRUE ORDER BY b.hold_at ASC`)
 	if err != nil {
@@ -240,7 +326,7 @@ func (db *DB) ListHeldBins() ([]HeldBinRow, error) {
 	for rows.Next() {
 		var r HeldBinRow
 		var holdAt sql.NullTime
-		if err := rows.Scan(&r.BinID, &r.Label, &r.PayloadCode, &r.NodeName, &r.HoldBy, &holdAt); err != nil {
+		if err := rows.Scan(&r.BinID, &r.Label, &r.PayloadCode, &r.NodeName, &r.HoldBy, &holdAt, &r.Epoch); err != nil {
 			return nil, err
 		}
 		if holdAt.Valid {
@@ -294,10 +380,11 @@ WITH dests AS (
 	WHERE NOT EXISTS (SELECT 1 FROM children ch WHERE ch.dest = r.dest)
 )
 SELECT m.dest, m.member, m.is_child, b.id, COALESCE(b.label, ''), COALESCE(b.payload_code, ''),
-	COALESCE(b.uop_remaining, 0)
+	COALESCE(b.uop_remaining, 0), COALESCE(b.delta_epoch, 0), b.hold_at
 FROM members m
 LEFT JOIN LATERAL (
-	SELECT id, label, payload_code, uop_remaining FROM bins
+	SELECT id, label, payload_code, uop_remaining, delta_epoch,
+		CASE WHEN quality_hold THEN hold_at END AS hold_at FROM bins
 	WHERE node_id = m.id AND status <> 'retired'
 	ORDER BY id DESC LIMIT 1
 ) b ON TRUE
@@ -320,7 +407,9 @@ func (db *DB) ListContainmentDestinations() ([]protocol.ContainmentDestination, 
 		var isChild bool
 		var binID sql.NullInt64
 		var uop int
-		if err := rows.Scan(&dest, &member, &isChild, &binID, &label, &payload, &uop); err != nil {
+		var epoch int64
+		var holdAt *time.Time
+		if err := rows.Scan(&dest, &member, &isChild, &binID, &label, &payload, &uop, &epoch, &holdAt); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].Node != dest {
@@ -334,7 +423,7 @@ func (db *DB) ListContainmentDestinations() ([]protocol.ContainmentDestination, 
 		}
 		if binID.Valid {
 			d.Bins = append(d.Bins, protocol.ContainmentBin{
-				Node: member, BinID: binID.Int64, Label: label, PayloadCode: payload, UOP: uop,
+				Node: member, BinID: binID.Int64, Label: label, PayloadCode: payload, UOP: uop, Epoch: epoch, HoldAt: holdAt,
 			})
 		}
 	}

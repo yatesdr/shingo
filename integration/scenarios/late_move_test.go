@@ -16,17 +16,16 @@ import (
 // TestScenario_ALateMoveLiftsTheBinItWasPressedForOrNone: the Material page's
 // RELEASE, and QUALITY HOLD at a curtained line, name the bin on the line when
 // they were pressed. Read in time, that bin gets the robot. Read after a person
-// took it away and set another bin of the same part down, no robot comes for
-// the other one: the RELEASE, a move, is refused, and the hold, a complex order,
-// goes for its own bin where that now stands.
+// took it away and set another bin of the same part down, Core refuses both: no
+// robot comes for either bin, and neither is put on hold.
 // cost: 4 leaves, each its own Core, Edge and databases: the Edge names the bin at the press and Core judges
 // it after a move by hand in between.
 func TestScenario_ALateMoveLiftsTheBinItWasPressedForOrNone(t *testing.T) {
 	t.Parallel()
 	for _, press := range []struct {
-		name    string
-		follows bool // the robot comes for the bin where it was moved to, held there
-		do      func(c *ksrCell) error
+		name  string
+		holds bool // the press puts its bin on quality hold
+		do    func(c *ksrCell) error
 	}{
 		{"Material page RELEASE", false, func(c *ksrCell) error {
 			bin, err := c.core.eng.DB().GetBin(c.lineBin())
@@ -89,7 +88,7 @@ func TestScenario_ALateMoveLiftsTheBinItWasPressedForOrNone(t *testing.T) {
 					what string
 					want bool
 				}{
-					{onLine.ID, "the bin the press was for", !swapped || press.follows},
+					{onLine.ID, "the bin the press was for", !swapped},
 					{other.ID, "the other bin of its part", false},
 				} {
 					now, err := db.GetBin(b.id)
@@ -99,7 +98,7 @@ func TestScenario_ALateMoveLiftsTheBinItWasPressedForOrNone(t *testing.T) {
 					}
 					held, by, err := db.BinQualityHold(b.id)
 					mustNil(t, err, b.what+"'s hold")
-					if want := press.follows && b.id == onLine.ID; held != want {
+					if want := press.holds && b.want; held != want {
 						t.Errorf("%s, at %s: on quality hold = %t (by %q), want %t", b.what, c.nodeName(now.NodeID), held, by, want)
 					}
 				}

@@ -404,7 +404,7 @@ func asksOnOutbox[T any](t *testing.T, eng *Engine, kind string) []outboxAsk[T] 
 		var data protocol.Data
 		var ask protocol.EdgeAsk
 		var body T
-		if m.MsgType != protocol.SubjectEdgeAsk || json.Unmarshal(m.Payload, &env) != nil ||
+		if !askbridge.IsAsk(m.MsgType) || json.Unmarshal(m.Payload, &env) != nil ||
 			json.Unmarshal(env.Payload, &data) != nil || json.Unmarshal(data.Body, &ask) != nil ||
 			ask.Kind != kind || json.Unmarshal(ask.Body, &body) != nil {
 			continue
@@ -463,7 +463,7 @@ func bridgeAsks(t *testing.T, eng *Engine, client *http.Client, url string) {
 		return // the test's db is closing
 	}
 	for _, m := range msgs {
-		if m.MsgType != protocol.SubjectEdgeAsk {
+		if !askbridge.IsAsk(m.MsgType) {
 			continue
 		}
 		var env protocol.Envelope

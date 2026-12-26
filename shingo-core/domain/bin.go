@@ -164,6 +164,28 @@ type Manifest struct {
 // PIN: TestBinHold_TheHoldTakesOnlyAFreeCart
 func (b *Bin) OnHold() bool { return b.LockedBy == "hold" }
 
+// LoadEnded reports whether b has been loaded or cleared since the generation
+// epoch a press names, which says the load it was made on; 0 names none.
+// PIN: TestWindowPressDoors_ACopyThatLandsAnHourLate, TestLateButtons_CoreRefusesWhatChangedSinceThePress
+func (b *Bin) LoadEnded(epoch int64) bool { return epoch != 0 && b.DeltaEpoch != epoch }
+
+// ChangedSentence is the refusal of a press on a bin that is no longer what the
+// person saw: what is there now, as its bins row shows it, the label and the
+// part or that it is bare. No count: the row carries none.
+func (b *Bin) ChangedSentence() string {
+	holds := "bare"
+	if b.PayloadCode != "" {
+		holds = b.PayloadCode
+	}
+	return "the bin changed since you looked — it now holds " + b.Label + " (" + holds + ")"
+}
+
+// HeldAgainSentence is the refusal of a press that would take off a quality hold
+// put on since the person looked.
+func (b *Bin) HeldAgainSentence() string {
+	return b.Label + " was put on hold again since you looked — it stays held"
+}
+
 // ParseManifest decodes the bin's manifest JSON into a Manifest. A
 // nil or empty manifest pointer returns an empty, non-nil Manifest so
 // callers can append to m.Items unconditionally.

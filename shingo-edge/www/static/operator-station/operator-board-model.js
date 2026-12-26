@@ -440,8 +440,9 @@ export function binsWaiting(view) {
 // pressed: the bins known and the doors not waiting, the Edge's rule
 // (engine BinsActable). Otherwise the door answers engine BinsNotCurrent, so
 // it is drawn not pressable, saying CORE_NOT_ANSWERED, and lit again with the
-// next view once Core answers (no press asked twice). A door that asks Core
-// (CLEAR, PUSH, a request) is not gated on it: the ask waits for Core itself.
+// next view once Core answers. A door that asks Core (CLEAR, PUSH, a request, and
+// a LOAD, a quality hold, a VERIFY GOOD or a SEND BACK of a bin the station has
+// seen) is not gated on it: Core decides.
 // PIN: TestJSUnits/operator-loader-station.test.js (section 25)
 export function binsActable(view) {
     return binsKnown(view) && !binsWaiting(view);
@@ -612,9 +613,9 @@ function worstRow(cov, part, role) {
 // plain. rank orders the cards: out, waiting, the count the card prints
 // (fewest first), unknown, could not look, a part no cell runs.
 function loadReason(view, cov, part) {
-    if (!Array.isArray(view.serves)) return { tone: 'plain', reason: 'Cells could not look', rank: [4, 0] };
+    if (!Array.isArray(view.serves)) return { tone: 'plain', reason: 'Lines: could not look', rank: [4, 0] };
     const c = worstRow(cov, part, 'consume');
-    if (!c) return { tone: 'plain', reason: 'No cell runs this part', rank: [5, 0] };
+    if (!c) return { tone: 'plain', reason: 'No line runs this part', rank: [5, 0] };
     const cell = c.row.cell;
     if (c.state === 'out') return { tone: 'red', word: 'NOW', reason: cell + ' out', rank: [0, 0], fixes: cell + '|' + part };
     if (c.state === 'waiting') return { tone: 'amber', word: 'SOON', reason: cell + ' waiting', rank: [1, c.left === null ? Infinity : c.left] };
@@ -651,7 +652,7 @@ export const MAX_TILE_ROWS = 4;
 // board fixes it (fixes holds "cell|part"). Rows: out and exposed first, at
 // most four, then "+N". Cells: by the worst drawn row's count, covered rows
 // left out, unknown last; past six, the covered cells fold into "+N more
-// cells". failed when the served read failed.
+// lines". failed when the served read failed.
 export function cellsRow(view, fixes) {
     if (!Array.isArray(view.serves)) return { failed: true, tiles: [], more: 0 };
     fixes = fixes || {};
@@ -913,11 +914,11 @@ function tripsOut(tile) {
     });
 }
 
-// sendsOn reports whether a window's loader sends its bins on: it names an
-// outbound that is not the window. A home's bins stay.
-function sendsOn(tile) {
-    const to = (loaderOf(tile) || {}).outbound_dest || '';
-    return !!to && shortNode(to) !== shortNode((tile.node && tile.node.core_node_name) || '');
+// outboundOf is where a window's loader sends its bins on: its outbound, '' for
+// none and for the window itself. A home's bins stay.
+export function outboundOf(tile) {
+    const to = shortNode((loaderOf(tile) || {}).outbound_dest);
+    return to !== shortNode(tile.node && tile.node.core_node_name) ? to : '';
 }
 
 function robotOn(orders) {
@@ -979,6 +980,34 @@ function alarmOf(tile) {
     return '';
 }
 
+// pressWaits is whether the last press at a tile's node waits for Core: there is
+// nothing to do there until Core answers.
+export function pressWaits(tile) {
+    return !!tile.press && !tile.press.refused;
+}
+
+// sayPress puts the last press at a card's node on it, the server's sentence.
+// One that waits for Core takes the reason's place, as on a tile
+// (operator-tile.js withPress), and the state that asks for a tap goes with it:
+// there is nothing to do here until Core answers.
+// A red card keeps its reason, and so does one about a part (of), with the
+// press in its note. So is Core's refusal, in amber: the move is the person's.
+function sayPress(card, press, of) {
+    if (!press.refused && card.tone !== 'red' && !of) {
+        Object.assign(card, { tone: 'plain', word: card.window && card.tone === 'plain' ? card.word : '', reason: press.text, change: false, flash: false });
+        return;
+    }
+    card.note = press.text + (card.note ? ' · ' + card.note : '');
+    card.warn = !!press.refused;
+}
+
+// sayRequest puts the last request made at a card's window in its note: the bin
+// there can still be loaded or sent, so the card's own state stands.
+function sayRequest(card, request) {
+    card.note = request.text + (card.note ? ' · ' + card.note : '');
+    card.warn = card.warn || !!request.refused;
+}
+
 function headlineOf(tile) {
     const bin = tile.bin_state || {};
     if (tileRole(tile) === 'consume') return bin.bin_type_code || partCodes(tile)[0] || '';
@@ -993,10 +1022,10 @@ function headlineOf(tile) {
 // or a stocked bin covers it. The
 // reason is the cell and when it was said, short enough for a 1024 px card:
 // "CELL out", "CELL waiting", "CELL 212 left", "CELL running" (a count the
-// Edge cannot read); plain "CELL bin ready" (covered) or "No cell runs it".
+// Edge cannot read); plain "CELL bin ready" (covered) or "No line runs it".
 function refusalReason(view, c, when) {
     const at = when ? ' · ' + when : '';
-    if (!c || c.state === 'covered') return { tone: 'plain', reason: (c ? c.row.cell + ' bin ready' : 'No cell runs it') + at };
+    if (!c || c.state === 'covered') return { tone: 'plain', reason: (c ? c.row.cell + ' bin ready' : 'No line runs it') + at };
     const cell = c.row.cell;
     let words = cell + ' running';
     if (c.state === 'out') words = cell + ' out';
@@ -1077,7 +1106,7 @@ function loaderCards(t, ctx) {
     const bin = t.bin_state || {};
     if (!ctx.known) return;
     const push = bin.payload_code ? pushOf(t, null) : null;
-    const trips = sendsOn(t) && bin.payload_code ? tripsOut(t) : [];
+    const trips = outboundOf(t) && bin.payload_code ? tripsOut(t) : [];
     const cause = tripCause(trips);
     if (push || cause) {
         const holding = !!bin.locked_at;
@@ -1158,8 +1187,8 @@ function windowCards(consumers, ctx) {
         const robot = robotOn(outbound);
         // THE BIN HOLD: a hold-enabled loader's loaded cart holds until the
         // operator pushes it (or the dwell expires). The headline says holding
-        // with the countdown, and the act is the push panel; no note asks for
-        // the PUSH again. The deadline is bin.locked_at (RFC 3339) + the
+        // with the countdown, and asks for the PUSH unless a press there waits
+        // for Core; the act is the push panel. The deadline is bin.locked_at (RFC 3339) + the
         // loader's dwell minutes; past it the tile is the normal loaded view.
         const dwellMs = (loader.dwell_minutes || 5) * 60000;
         const deadline = Date.parse(bin.locked_at) + dwellMs;
@@ -1213,13 +1242,9 @@ function windowCards(consumers, ctx) {
             headline = (own || bin.bin_label || 'Unknown bin') + ' · empty' + (height ? ' · ' + height : '');
         }
         if (holding) {
-            if (!isNaN(deadline)) {
-                const secs = Math.max(0, Math.round((deadline - Date.now()) / 1000));
-                const label = secs >= 120 ? Math.ceil(secs / 60) + ' min' : secs + ' sec';
-                headline += ' — holding, push to release (' + label + ')';
-            } else {
-                headline += ' — holding, push to release';
-            }
+            const secs = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+            const label = secs >= 120 ? Math.ceil(secs / 60) + ' min' : secs + ' sec';
+            headline += (pressWaits(t) ? ' — holding (' : ' — holding, push to release (') + label + ')';
         }
         ctx.windows.push(ctx.card(t, 'cart', [arrived ? 1 : 2], {
             window: true, headline: headline,
@@ -1264,7 +1289,7 @@ function lightStoppedPresses(presses, windows) {
 //                  or amber
 //   tileCount      Show all's N
 //   sign           the station's stale sign (staleSign), from ui
-//   bar            the board bar (boardBar), or null
+//   bar            the board bar (boardBar: {buttons, says}), or null
 //   cells          the loader's status row (cellsRow), or null
 //   presses        the unloader's status row and its Empties tile, or null
 //   zones          [{key, title, count, tone, word, reason, cards, empty,
@@ -1321,22 +1346,31 @@ export function boardModel(view, ui) {
         presses = { tiles: fold.tiles, more: fold.more, empties: pr.empties };
     }
 
-    // Alarms: the sentence is its card's note; a tile with no card of its own
-    // gets one in the board's first zone, which opens the node modal.
+    // Alarms and the last press: said on the tile's cards; a tile with no card of
+    // its own gets one in the board's first zone, which opens the node modal.
     const cards = ctx.load.concat(ctx.refused, ctx.partials, ctx.windows);
     otherOrder.forEach(function (l) { cards.push.apply(cards, otherCards[l]); });
+    const bar = boardBar(tiles, ctx.kind, view);
     tiles.forEach(function (t, i) {
         const alarm = alarmOf(t);
-        if (!alarm) return;
+        const request = bar && i === 0 ? null : t.request_press; // the bar says its own
+        if (!alarm && !t.press && !request) return;
         const mine = cards.filter(function (c) { return c.tile === i; });
-        if (mine.length > 0) { mine.forEach(function (c) { c.note = alarm; }); return; }
-        const spot = spotWords(t);
-        const card = ctx.card(t, 'alarm', [9], {
-            spotWords: spot.words, spotCode: spot.code, headline: headlineOf(t), note: alarm,
-            act: { kind: 'modal', node: t.node.id },
+        if (mine.length === 0) {
+            const spot = spotWords(t);
+            const card = ctx.card(t, 'alarm', [9], {
+                spotWords: spot.words, spotCode: spot.code, headline: headlineOf(t),
+                act: { kind: 'modal', node: t.node.id },
+            });
+            (producers.length > 0 ? ctx.load : ctx.windows).push(card);
+            cards.push(card);
+            mine.push(card);
+        }
+        mine.forEach(function (c) {
+            if (alarm) c.note = alarm;
+            if (t.press) sayPress(c, t.press, ctx.refused.indexOf(c) !== -1);
+            if (request) sayRequest(c, request);
         });
-        (producers.length > 0 ? ctx.load : ctx.windows).push(card);
-        cards.push(card);
     });
 
     // The buffer.
@@ -1394,7 +1428,7 @@ export function boardModel(view, ui) {
             if (c.row.role === 'consume' && c.state === 'out' && out.indexOf(c.row.cell) === -1) out.push(c.row.cell);
         });
         out.reverse().forEach(function (cell) { words.unshift(cell + ' out'); });
-        if (cells.failed) words.push('Cells: could not look');
+        if (cells.failed) words.push('Lines: could not look');
     }
 
     const counts = [];
@@ -1414,11 +1448,12 @@ export function boardModel(view, ui) {
     }
 
     // Show all has no Bring partials home section to colour its cards, so each
-    // carries the section's tone itself.
+    // carries the section's tone itself, but for a home whose press waits for
+    // Core: there is nothing to do there (sayPress).
     const bufferTone = partials ? partials.tone : 'plain';
     const byTile = tiles.map(function () { return []; });
     cards.forEach(function (c) {
-        byTile[c.tile].push(c.partialSpot ? Object.assign({}, c, { tone: bufferTone }) : c);
+        byTile[c.tile].push(c.partialSpot && !pressWaits(tiles[c.tile]) ? Object.assign({}, c, { tone: bufferTone }) : c);
     });
     const all = [];
     tiles.forEach(function (t, i) {
@@ -1445,7 +1480,7 @@ export function boardModel(view, ui) {
         words: counts.concat(words),
         tileCount: tiles.length,
         banner: stageTwoBanner(view, tiles),
-        bar: boardBar(tiles, ctx.kind, view),
+        bar: bar,
         sign: ui.sign || null,
         cells: cells,
         presses: presses,
@@ -1460,7 +1495,8 @@ export function boardModel(view, ui) {
 // coming to it, posting for the first window (the server stages at the free
 // one). The request is not offered while the bins are not known (whether a
 // window holds a bin is what it asks), nor at a stage-2 window (takesBare),
-// which nothing is asked into.
+// which nothing is asked into. says is the last request made from the bar, or
+// null: that it waits for Core, or Core's refusal.
 // PIN: TestJSUnits/operator-board-model.test.js
 function boardBar(tiles, kind, view) {
     if (kind !== 'payload') return null;
@@ -1477,7 +1513,7 @@ function boardBar(tiles, kind, view) {
     const label = isProduce ? 'Request empty' : 'Request full';
     let why = windows.every(holdsBin) ? 'bin at node' : 'bin already inbound';
     if (!known) why = 'could not look';
-    return { buttons: [{
+    return { says: entry.request_press || null, buttons: [{
         key: 'request', enabled: canRequest,
         label: canRequest ? label : label + ' — ' + why,
         act: isProduce ? { kind: 'request-empty', node: entry.node.id } : { kind: 'request-full', node: entry.node.id, payload: payload },

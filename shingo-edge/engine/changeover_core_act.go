@@ -195,7 +195,7 @@ func (e *Engine) changedPositionsOf(coID int64) ([]string, error) {
 // answer does to the changeover is HandleEdgeAnswer's, by the ask it answers
 // (startAnswered, cancelRefused).
 // PIN: TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear, TestChangeoverStart_AYesPlansNoPositionAnOldOrderWorks
-func applyChangeoverAct(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk) {
+func applyChangeoverAct(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk, _ *press) {
 	got, err := askInto[protocol.ChangeoverOrders](a)
 	if err != nil {
 		log.Printf("changeover: Core did not act (%v)", err)

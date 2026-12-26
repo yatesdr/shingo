@@ -138,12 +138,9 @@ func (e *Engine) adoptActOnOutbox(co *processes.Changeover) bool {
 		return false
 	}
 	for _, m := range msgs {
-		var env protocol.Envelope
-		var data protocol.Data
-		var ask protocol.EdgeAsk
+		env, ask, err := askOnRow(m.Payload)
 		var body protocol.ChangeoverAsk
-		if json.Unmarshal(m.Payload, &env) != nil || json.Unmarshal(env.Payload, &data) != nil ||
-			json.Unmarshal(data.Body, &ask) != nil || ask.Kind != protocol.AskChangeoverAct ||
+		if err != nil || ask.Kind != protocol.AskChangeoverAct ||
 			json.Unmarshal(ask.Body, &body) != nil || body.Changeover != co.ID ||
 			body.OnlyOrigin != (co.State == domain.ChangeoverCancelling) {
 			continue

@@ -176,14 +176,22 @@ func TestChangeover_OrphanFailStampsTask(t *testing.T) {
 	// taken by a fleet rejection or unrecoverable dispatch error).
 	db.UpdateOrderStatus(orderID, string(orders.StatusSubmitted))
 	db.UpdateOrderStatus(orderID, string(orders.StatusFailed))
+	const why = "the robot system took no order for it"
+	testutil.MustNoErr(t, db.InsertOrderHistory(orderID, string(orders.StatusSubmitted), string(orders.StatusFailed), why), "seed fail history")
 
 	order, _ := db.GetOrder(orderID)
 	emitOrderCompleted(eng, orderID, order.UUID, order.OrderType, &nodeID)
+	// Production's order: the completion, then the failure.
+	emitOrderFailed(eng, orderID, order.UUID, order.OrderType, why)
 
 	updated, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	testutil.MustNoErr(t, err, "get task after orphan fail")
 	if updated.State != domain.NodeTaskError {
 		t.Errorf("expected task state error, got %s", updated.State)
+	}
+	// The station's card and the Changeover page say it beside Retry and Skip.
+	if want := "order failed: " + why; updated.SkipNote != want {
+		t.Errorf("the reason on a position whose order failed = %q, want %q", updated.SkipNote, want)
 	}
 }
 

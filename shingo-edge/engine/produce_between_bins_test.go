@@ -395,8 +395,7 @@ func TestHoldStopped_WhatLiftsTheStop(t *testing.T) {
 		{name: "a hand load at the station", event: func(t *testing.T, eng *Engine, nodeID, claimID int64) {
 			node, err := eng.db.GetProcessNode(nodeID)
 			testutil.MustNoErr(t, err, "read node")
-			bin := int64(7804)
-			eng.seatManuallyLoadedBin(node, runtimeOf(t, eng, nodeID), &claimID, &bin, 1, 0, "WIDGET-A")
+			eng.seatManuallyLoadedBin(node, &claimID, 7804, 1, 0, "WIDGET-A")
 		}},
 		{name: "a person's unfenced count", event: func(_ *testing.T, eng *Engine, _, _ int64) {
 			eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: 7801, CoreNodeName: "PRODUCE-NODE",
@@ -573,7 +572,7 @@ func TestLanding_TheHoldLandsOnlyOnACartAnOrderOfOursDelivered(t *testing.T) {
 			node, err := eng.db.GetProcessNode(nodeID)
 			testutil.MustNoErr(t, err, "read node")
 			bin := int64(7825)
-			eng.seatManuallyLoadedBin(node, runtimeOf(t, eng, nodeID), &claimID, &bin, 1, 0, "WIDGET-A")
+			eng.seatManuallyLoadedBin(node, &claimID, bin, 1, 0, "WIDGET-A")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

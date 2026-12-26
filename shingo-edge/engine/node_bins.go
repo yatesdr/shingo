@@ -10,6 +10,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
 
@@ -210,6 +211,11 @@ type NodeBinsState struct {
 	// reads both (www stampStationBins), so it follows the doors.
 	Why   string
 	Acked bool
+	// Presses is what a tile says of the last press at its node, by node
+	// (RequestsAt for the requests); ManualRequests what the manual order's form
+	// says of the requests made from it.
+	Presses        map[string]*domain.TilePress
+	ManualRequests []domain.TilePress
 }
 
 // Reading is the one reading of the copy that the station's sign and page
@@ -230,6 +236,7 @@ func (e *Engine) LocalNodeBins() NodeBinsState {
 	e.feeds.mu.Lock()
 	st := NodeBinsState{Why: why, Acked: !e.feeds.lastAck.IsZero()}
 	e.feeds.mu.Unlock()
+	st.Presses, st.ManualRequests = e.tilePresses(), e.manualRequests()
 	c := e.nodeBins.Load()
 	if c == nil {
 		return st
@@ -562,12 +569,18 @@ func (e *Engine) binsRowAt(node string) (protocol.NodeBinsRow, error) {
 // the carrier the operator saw. 0 with no copy held, no row for the node, or a
 // row with no bin: the write then names no bin, as it did before it named one.
 func (e *Engine) boardBinID(coreNode string) int64 {
-	c := e.nodeBins.Load()
-	if c == nil {
-		return 0
-	}
-	if r, ok := c.rows[coreNode]; ok && r.Occupied {
+	if r, ok := e.heldBinsRow(coreNode); ok && r.Occupied {
 		return r.BinID
+	}
+	return 0
+}
+
+// boardEpoch is the generation of binID as the tile of coreNode draws it: which
+// load of the bin a press means. 0, which asserts nothing, when the copy does
+// not hold that bin there.
+func (e *Engine) boardEpoch(coreNode string, binID int64) int64 {
+	if r, ok := e.heldBinsRow(coreNode); ok && r.Occupied && r.BinID == binID {
+		return r.Epoch
 	}
 	return 0
 }

@@ -169,6 +169,25 @@ eq(both(win('consume', EMPTY, { pulled: true })), 'EMPTY / Waits for the line', 
 eq(both(win('consume', EMPTY, { entry: { assignment: { none_short: true } } })), 'EMPTY / No group is short', 'an empty no group needs');
 eq(both(win('consume', { occupied: true, bare: true, payload_code: '' })), 'EMPTY / act: Tap to send on', 'a bare bin at stage 1');
 eq(both(win('consume', { occupied: true, bare: true, payload_code: '' }, { takesBare: true })), 'EMPTY / act: Tap to load', 'and at stage 2');
+// ── The last press there, waiting for Core or refused ────────────────────
+{
+    const asked = { request_press: { text: 'REQUEST EMPTY sent, waiting for Core since 10:42' } };
+    const waits = { press: { text: 'LOAD sent, waiting for Core since 10:42' } };
+    const refused = { press: { text: 'LOAD refused: the bin changed', refused: true } };
+    const faulted = { orders: [{ id: 1, status: 'faulted', fault_line: 'Fault', delivery_node: 'LINE-1' }] };
+    eq(both(win('produce', EMPTY, { entry: waits })), 'EMPTY / LOAD sent, waiting for Core since 10:42',
+        'a press out: nothing to do here until Core answers, so not Tap to load');
+    eq(both(win('produce', EMPTY, { entry: refused })), 'EMPTY / act: Tap to load + *LOAD refused: the bin changed',
+        'a refused press: Core\'s words, and the move is the person\'s again');
+    eq(both(win('produce', EMPTY, { entry: asked })), 'EMPTY / act: Tap to load + REQUEST EMPTY sent, waiting for Core since 10:42',
+        'a request out: the bin here can still be loaded');
+    eq(both(win('produce', NONE, Object.assign({ entry: waits }, faulted))), 'NO BIN / stop: Robot fault + LOAD sent, waiting for Core since 10:42',
+        'a faulted robot stays red over a press out');
+    eq(says(line({ entry: refused })), '*LOAD refused: the bin changed', 'and on a line\'s tile');
+    eq(says(line({ entry: waits })), 'LOAD sent, waiting for Core since 10:42', 'a press out at a line');
+    eq(says(line({ entry: Object.assign({ swap_ready: true }, waits) })), 'act: Tap to release + LOAD sent, waiting for Core since 10:42',
+        'a press out at a line whose robots wait for RELEASE: the RELEASE is still the person\'s');
+}
 {
     // A home whose clear runs with its empty still on it, and with it lifted.
     const orders = [{ status: 'reshuffling', order_type: 'move', source_node: 'LINE-1', delivery_node: 'LINE-1', payload_code: 'PART-A' }];

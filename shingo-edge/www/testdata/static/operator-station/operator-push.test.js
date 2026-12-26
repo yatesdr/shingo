@@ -93,6 +93,17 @@ eq(card(UNLOADER, tile('consume', HELD, S2, [move('queued', 'Waiting for PUSH: b
 eq(card(UNLOADER, tile('consume', HELD, Object.assign({ trip_owed: true }, S2))), ['HOLDING', 'plain', '', 'push', 7],
     'stage 2: a held partial with no trip out: held as a loader says it, not amber');
 
+// ── a press there that waits for Core: PUSH is not asked for beside it ──
+const headline = (t) => ctx.boardModel({ station: {}, nodes: [t], serves: [] }).zones.find(x => x.key === UNLOADER).cards[0].headline;
+const pressed = (press) => Object.assign(tile('consume', HELD, S2), { press: press });
+const CLEARED = { text: 'PARTIAL OFF · EMPTY ON sent, waiting for Core since 10:42' };
+const pushes = / — holding, push to release \(\d+ (min|sec)\)$/, holds = / — holding \(\d+ (min|sec)\)$/;
+eq(pushes.test(headline(pressed(undefined))), true, 'a held window asks for PUSH');
+eq(holds.test(headline(pressed(CLEARED))), true, 'a CLEAR there waits for Core: held, and no PUSH asked, which would send the empty out as loaded');
+eq(card(UNLOADER, pressed(CLEARED)), ['HOLDING', 'plain', CLEARED.text, 'push', 7], 'and its card says what waits');
+eq(pushes.test(headline(pressed({ text: 'PARTIAL OFF · EMPTY ON refused: the bin changed', refused: true }))), true,
+    'Core refused it: PUSH is asked for again');
+
 // ── a home's unloader board (not the grid): the same PUSH ──
 eq(card(UNLOADER, tile('consume', EMPTY, { trip_owed: true, layout: 'dedicated_positions' })), ['NOT SENT', 'amber', NO_TRIP, 'push-empty', 7],
     'an unloader\'s home: an empty with no trip out has PUSH too');

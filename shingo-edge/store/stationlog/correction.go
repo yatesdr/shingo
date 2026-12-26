@@ -21,7 +21,7 @@ const (
 	// Core's count plus the seat's own rows about the cart after its row.
 	CorrectionApplied = "applied"
 	// CorrectionSuperseded: a count older than one the seat took for the cart
-	// after its row (correctionSupersedes); nothing set.
+	// after its row (countSupersedes); nothing set.
 	CorrectionSuperseded = "superseded"
 	// CorrectionNotAtSeat: the node's seat does not hold the cart open (a
 	// count), or the node has no live seat; nothing set.
@@ -143,7 +143,7 @@ func TakeCorrection(db *sql.DB, c protocol.LogCorrection, holds func(tx *sql.Tx,
 // rows and, applied, one write of the seat's count; its stop and hold are not
 // touched.
 func applyCount(tx *sql.Tx, c protocol.LogCorrection, body *Correction, t *Taken) error {
-	parts, superseded, err := SeatPartsAfter(tx, body.Seat, c.Cart, body.AsOf)
+	parts, superseded, err := SeatPartsAfter(tx, body.Seat, c.Cart, body.AsOf, nil)
 	if err != nil {
 		return err
 	}
@@ -243,16 +243,16 @@ type seatRowBody struct {
 
 // correctionReadKinds are the kinds of a seat's rows a count correction reads
 // after its row: the ones that move the cart's count (reapplied) and the ones
-// that set it (correctionSupersedes).
+// that set it (countSupersedes).
 const correctionReadKinds = `'draw', 'hold_carried', 'capture', 'count', 'bind', 'release', 'correction'`
 
 // seatRowsAfter is seat's rows after row asOf of the kinds a count correction
-// reads, in key order. One statement.
+// reads, in key order; seat 0 is every seat's. One statement.
 func seatRowsAfter(ex DBTX, seat int64, asOf Ref) ([]seatRow, error) {
 	rows, err := ex.Query(`SELECT era, id, kind, body FROM station_log
 		 WHERE (era > ? OR (era = ? AND id > ?)) AND kind IN (`+correctionReadKinds+`)
-		   AND json_extract(body, '$.seat') = ?
-		 ORDER BY era, id`, asOf.Era, asOf.Era, asOf.ID, seat)
+		   AND (? = 0 OR json_extract(body, '$.seat') = ?)
+		 ORDER BY era, id`, asOf.Era, asOf.Era, asOf.ID, seat, seat)
 	if err != nil {
 		return nil, fmt.Errorf("station log: read seat %d's rows after %d/%d: %w", seat, asOf.Era, asOf.ID, err)
 	}
@@ -275,39 +275,58 @@ func seatRowsAfter(ex DBTX, seat int64, asOf Ref) ([]seatRow, error) {
 }
 
 // SeatPartsAfter is what seat's own rows after row at moved cart's count by,
-// signed as Core's fold places them (reapplied), and whether one of them set
-// the cart's count since (correctionSupersedes), when the parts are not to be
-// added, for a count Core declared at row at. One statement. Its readers: a
-// count correction (applyCount) and the line count's rebase at the row its
-// count was asked at (shingoedge/engine countAtRow).
-func SeatPartsAfter(ex DBTX, seat, cart int64, at Ref) (parts int, superseded bool, err error) {
+// signed as Core's fold places them (reapplied), and whether one of them is a
+// later count of the cart (countSupersedes), when the parts are not to be
+// added, for a count Core declared at row at: made, the count, for one a person
+// made (shingoedge/engine countAtRow), nil for a count correction (applyCount).
+// One statement.
+func SeatPartsAfter(ex DBTX, seat, cart int64, at Ref, made *int) (parts int, superseded bool, err error) {
 	rows, err := seatRowsAfter(ex, seat, at)
 	if err != nil {
 		return 0, false, err
 	}
-	for _, r := range rows {
-		if correctionSupersedes(r, cart, at) {
+	for i := range rows {
+		if countSupersedes(rows, i, cart, at, made) {
 			return 0, true, nil
 		}
 	}
 	return reapplied(rows, cart), false, nil
 }
 
-// correctionSupersedes reports whether r, a seat's row after a count
-// correction's row asOf, set cart's count since: a count naming the cart, a
-// bind of it by a count or a hand load, a RELEASE of it, or a count correction
-// of it the Edge applied as of a later row. A landing's bind and a repair's do
-// not: their count is Core's as it stood, which may predate the correction.
-func correctionSupersedes(r seatRow, cart int64, asOf Ref) bool {
-	b := r.body
-	switch r.kind {
-	case KindCount, KindRelease:
-		return b.Cart == cart
+// CartPartsAfter is what the station's rows after row at moved cart's count by,
+// at whichever seats held it, signed as Core's fold places them (reapplied).
+// One statement.
+func CartPartsAfter(ex DBTX, cart int64, at Ref) (int, error) {
+	rows, err := seatRowsAfter(ex, 0, at)
+	return reapplied(rows, cart), err
+}
+
+// countSupersedes reports whether rows[i], one of a seat's rows after at, is a
+// later count of cart than Core's as of at: a RELEASE of the cart, a bind of it
+// by a count or a hand load, a count or a count correction of Core's as of a
+// later row, or a count that names no row. A count of Core's as of at itself
+// is one too, but for another number than made, which is an older count: Core's
+// word comes in the order made. A landing's bind and a repair's are not: their
+// count is Core's as it stood, which may predate it.
+// PIN: TestSeatPartsAfter_OnlyALaterCountSupersedes
+func countSupersedes(rows []seatRow, i int, cart int64, at Ref, made *int) bool {
+	b := rows[i].body
+	if b.Cart != cart {
+		return false
+	}
+	switch rows[i].kind {
+	case KindRelease:
+		return true
+	case KindCount:
+		if b.AsOf == nil || b.AsOf.after(at) {
+			return true
+		}
+		return *b.AsOf == at && (made == nil || b.Count == nil || *b.Count == *made+reapplied(rows[:i], cart))
 	case KindBind:
-		return b.Cart == cart && (b.Reason == "count" || b.Reason == "load")
+		return b.Reason == "count" || b.Reason == "load"
 	case KindCorrection:
-		return b.Kind == protocol.LogCorrectionCount && b.Cart == cart && b.Outcome == CorrectionApplied &&
-			b.AsOf != nil && (b.AsOf.Era > asOf.Era || (b.AsOf.Era == asOf.Era && b.AsOf.ID > asOf.ID))
+		return b.Kind == protocol.LogCorrectionCount && b.Outcome == CorrectionApplied && b.AsOf != nil &&
+			b.AsOf.after(at)
 	}
 	return false
 }
@@ -316,7 +335,7 @@ func correctionSupersedes(r seatRow, cart int64, asOf Ref) bool {
 // cart's count by, signed as Core's fold places them: a draw on the cart that
 // the rule charged it (charged or strict, by its charge: off for a consume
 // seat, on otherwise), a hold carried onto it (its count on), a capture from
-// it (its parts off).
+// it (its parts off): the bin the row names, or the seat's where it names none.
 func reapplied(rows []seatRow, cart int64) int {
 	n := 0
 	for _, r := range rows {
@@ -336,7 +355,11 @@ func reapplied(rows []seatRow, cart int64) int {
 				n += *b.Count
 			}
 		case KindCapture:
-			if b.After != nil && b.After.Cart == cart {
+			from := b.Cart
+			if from == 0 && b.After != nil {
+				from = b.After.Cart
+			}
+			if from == cart {
 				n -= int(b.Parts)
 			}
 		}

@@ -118,6 +118,7 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"EditProcessCounter",
 		"EnsureTagPublished",
 		"FlowFingerprint",
+		"HeldForPartner",
 		"LoadBin",
 		"LocalContainment",
 		"LocalNodeBins",

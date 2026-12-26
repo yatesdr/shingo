@@ -201,6 +201,8 @@ function bt(id, name, o) {
     if (o.partialFrom) t.buffer_partial = { node: o.partialFrom };
     if (o.alarm) t.ask_pending = o.alarm;
     if (o.askPending) t.ask_pending = o.askPending;
+    if (o.press) t.press = o.press;
+    if (o.request) t.request_press = o.request;
     return t;
 }
 const FULLBIN = (part, type) => ({ occupied: true, payload_code: part, stocked: true, bin_type_code: type || 'TOTE-1' });
@@ -262,7 +264,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         ['SMN_1', 'PART-T', 'plain', '', 'C1 has 451 left'],
         ['SMN_7', 'PART-Y', 'plain', '', 'C7 has 2,000 left'],
         ['SMN_5', 'PART-U', 'plain', '', 'C5 count unknown'],
-        ['SMN_6', 'PART-N', 'plain', '', 'No cell runs this part'],
+        ['SMN_6', 'PART-N', 'plain', '', 'No line runs this part'],
     ], 'Load: out (red, ties in the plant\'s order), a cell changing over to a part it has none of (the same red), ' +
         'waiting (amber; an order queued at a count the Edge cannot read is waiting too, after the counted ones), ' +
         'then the printed count fewest first, unknown, a part no cell runs; no card says changeover');
@@ -273,7 +275,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     // The failed served read: every Load card plain, the cells row says so.
     const failed = B({ station: {}, nodes: homes.slice(0, 1) });
     eq([cardSay(zone(failed, 'load').cards[0]), failed.cells.failed, failed.words],
-        [['SMN_1', 'PART-T', 'plain', '', 'Cells could not look'], true, ['1 to load', 'Cells: could not look']],
+        [['SMN_1', 'PART-T', 'plain', '', 'Lines: could not look'], true, ['1 to load', 'Lines: could not look']],
         'a failed served read: Load cards plain, the cells row could not look');
     // Nothing to load: the section keeps its title.
     const quiet = B({ station: {}, nodes: [bt(1, 'SMN_1', { dedicated: true, bin: FULLBIN('PART-A') })], serves: [row('PART-A', 9)] });
@@ -396,7 +398,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         { when: iso => ({ T1: '06:15', T2: 'Monday' })[iso] });
     eq(zone(b, 'refused').cards.map(cardSay), [
         ['SMN_A34', 'PART-A', 'red', '', 'CELL-4 212 left · 06:15'],
-        ['SMN_A28', 'PART-B', 'plain', '', 'No cell runs it · Monday'],
+        ['SMN_A28', 'PART-B', 'plain', '', 'No line runs it · Monday'],
     ], 'No parts available: red where a cell runs the part, plain where none does; the cell, then when it was said; red first ' +
         '(changed: "Waiting on the plant", every card plain; the floor asked for the red the old boards drew, SPR 2026-10-28)');
     eq([zone(b, 'refused').title, zone(b, 'refused').tone], ['No parts available', 'red'], 'No parts available: the section is red with a red card');
@@ -444,6 +446,16 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     eq([amberAll.all.map(c => [c.spot, c.tone, c.act.kind]), zone(amberAll, 'partials').cards[0].tone],
         [[['SMN_H1', 'amber', 'clear-home'], ['SMN_H2', 'plain', 'modal']], 'plain'],
         'Show all: a Bring partials home card carries its section\'s amber (no section there to colour it), its tap the clear');
+    const pressed = press => {
+        const nodes = homesWith(spots(['open', 'partial', 'open']), 'SMN_B2');
+        nodes[0].press = press;
+        const c = B({ station: {}, nodes, serves: [] }).all[0];
+        return [c.tone, c.reason, c.note || ''];
+    };
+    const WAITS = 'BIN OFF HOME sent, waiting for Core since 10:42', REFUSED = 'BIN OFF HOME refused: the bin changed';
+    eq([pressed({ text: WAITS }), pressed({ text: REFUSED, refused: true })],
+        [['plain', WAITS, ''], ['amber', 'Take the full bin off · partial on SMN_B2 comes here', REFUSED]],
+        'Show all: a home whose clear waits for Core carries no colour, one Core refused keeps its section\'s');
     z = P(spots(['partial', 'partial', 'partial']), 'SMN_B3');
     eq([z.tone, z.word, z.reason, z.cards.map(c => [c.tone, c.number])], ['red', 'NOW', 'Buffer full · clear one', [['plain', 3]]],
         'a buffer of partials with no empty and no open spot: red, any card clears it');
@@ -524,7 +536,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     const heldAll = [1, 2, 3, 4, 5, 6, 7].map(i => bt(i, 'H' + i, { dedicated: true, parts: ['P' + i], bin: FULLBIN('P' + i) }));
     const many = M.cellsRow({ nodes: heldAll, serves: [1, 2, 3, 4, 5, 6, 7].map(i => row('P' + i, 10, { cell: 'C' + i }))
         .concat([row('PX', 3, { cell: 'C8' })]) });
-    eq([many.tiles.map(t => t.cell), many.more], [['C8'], 7], 'cells: past six, the covered cells fold into "+N more cells"');
+    eq([many.tiles.map(t => t.cell), many.more], [['C8'], 7], 'cells: past six, the covered cells fold into "+N more lines"');
 }
 
 // ── a whole kanban's card: the source the lit choice is for, or nothing short ──
@@ -794,6 +806,49 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     const PENDING = 'Request sent: PART-A';
     const b = B({ station: {}, nodes: [bt(1, 'SMN_U1', { role: 'consume', parts: ['PART-A'], bin: NOBIN, askPending: PENDING })], serves: [] });
     eq(zone(b, 'windows').cards.map(c => c.note), [PENDING], 'a pending U1 ask is the window card note');
+}
+
+// The last press at a window, in the server's words. One that waits for Core is
+// its card's reason, and the card is not lit; Core's refusal is its note, in
+// amber, before a note it has already. A window with no card gets one.
+{
+    const waits = what => ({ text: what + ' sent, waiting for Core since 10:42' });
+    const REFUSED = { text: 'CLEAR refused: the bin changed', refused: true };
+    const said = c => [c.spot, c.tone, c.word, c.reason, c.note || '', !!c.warn, c.act.kind];
+    const load = B({ station: {}, nodes: [bt(1, 'SMN_1', { dedicated: true, parts: ['PART-B'], bin: EMPTYBIN(''), press: waits('LOAD') }),
+        bt(2, 'SMN_2', { dedicated: true, bin: FULLBIN('PART-A'), press: REFUSED, askPending: 'Request sent: PART-A' })], serves: [] });
+    eq(zone(load, 'load').cards.map(said), [
+        ['SMN_1', 'plain', '', waits('LOAD').text, '', false, 'load'],
+        ['SMN_2', 'plain', '', '', REFUSED.text + ' · Request sent: PART-A', true, 'modal'],
+    ], 'a press waiting for Core, and one Core refused beside another note');
+
+    const off = B({ station: {}, nodes: [bt(1, 'SMN_U1', { role: 'consume', parts: ['PART-A'], bin: FULLBIN('PART-A'), press: waits('CLEAR') }),
+        bt(2, 'SMN_U2', { role: 'consume', parts: ['PART-A'], bin: FULLBIN('PART-A'), press: REFUSED })], serves: [] });
+    eq(zone(off, 'windows').cards.map(c => said(c).concat(!!c.flash)), [
+        ['SMN_U1', 'plain', '', waits('CLEAR').text, '', false, 'unload', false],
+        ['SMN_U2', 'green', 'ARRIVED', '', REFUSED.text, true, 'unload', true],
+    ], 'at an unloader: a CLEAR out stops the card pulsing, a refused one leaves it lit');
+
+    const out = B({ station: {}, nodes: [bt(1, 'SMN_1', { dedicated: true, parts: ['PART-B'], bin: EMPTYBIN(''), press: waits('LOAD') })],
+        serves: [row('PART-B', 0, { cell: 'CELL-1' })] });
+    eq(zone(out, 'load').cards.map(said), [['SMN_1', 'red', 'NOW', 'CELL-1 out', waits('LOAD').text, false, 'load']],
+        'a red card keeps its reason, the press in its note');
+}
+
+// The last request made at a window, in the server's words. The bar says the one
+// made from it; a card's own state stands, the request in its note.
+{
+    const OUT = { text: 'REQUEST EMPTY sent, waiting for Core since 10:42' };
+    const NO = { text: 'REQUEST EMPTY refused: every window is spoken for', refused: true };
+    const said = c => [c.spot, c.tone, c.word, c.reason, c.note || '', !!c.warn, c.act.kind];
+    const shared = B({ station: {}, nodes: [bt(1, 'SMN_A1', { bin: NOBIN, operator: true, request: OUT }), bt(2, 'SMN_A2', { bin: EMPTYBIN(''), operator: true, request: NO })],
+        serves: [row('PART-A', 0, { cell: 'C1' })] });
+    eq([shared.bar.says, shared.bar.buttons[0].enabled], [OUT, true], 'the bar says the request made from it waits, and can be pressed');
+    eq(zone(shared, 'load').cards.map(said), [['SMN_A2', 'red', 'NOW', 'C1 out', NO.text, true, 'load']],
+        'a request refused at another window is in its card\'s note, and the card keeps its state and its tap');
+    const home = B({ station: {}, nodes: [bt(1, 'SMN_1', { dedicated: true, bin: EMPTYBIN(''), request: OUT })], serves: [row('PART-A', 0, { cell: 'C1' })] });
+    eq([home.bar, zone(home, 'load').cards.map(said)], [null, [['SMN_1', 'red', 'NOW', 'C1 out', OUT.text, false, 'load']]],
+        'with no bar the first window\'s request is in its card\'s note');
 }
 
 // ── Show all: every tile in the plant's order ──

@@ -72,7 +72,13 @@ binary (no TTL) and emerges naturally:
 | Order failed/cancelled | NULL (cleared by atomic) | _TRANSIT | **Anomaly** — bin orphaned in flight |
 
 `bins.anomaly_at` is an optional sort key for the operator's anomaly
-view; the binary signal is what fires alerts.
+view; the binary signal is what fires alerts. It is stamped on a bin that goes
+missing: its order ends with it in the air, another bin lands on its spot, or a
+person sets it down away from any spot. It goes when the bin stands on a node
+again, whoever puts it there. On a bin that stands on a node the same column
+means its count is in doubt ([terminology.md](terminology.md#needs-a-count)),
+and a landing leaves a stamp from before the lift alone
+(`helpers.PlaceBinTx`).
 
 `bins.anomaly_note` (v96) is where the robot carrying the bin last was —
 coordinates, station names, and what its deck reported. Most of recovering a
@@ -347,7 +353,7 @@ POST /api/dispatch/clear-anomaly                 → {bin_id, to_node_id}
 
 | Column | Purpose |
 |---|---|
-| `bins.anomaly_at TIMESTAMPTZ NULL` | Optional sort/observability for anomaly view (v15) |
+| `bins.anomaly_at TIMESTAMPTZ NULL` | Off the floor, when the bin went missing: a sort key for the anomaly view (v15). On a node, since when its count is in doubt |
 | `bins.anomaly_note TEXT` | Where the robot carrying a stranded bin last was (v96) |
 | `orders.queue_reason TEXT NOT NULL DEFAULT ''` | The operator sentence for why an order is queued (v16) |
 | `orders.queue_code`, `orders.queue_cause` | The wait's wire code and Core cause, NULL when the order is not waiting |

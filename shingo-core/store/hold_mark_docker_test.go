@@ -18,7 +18,7 @@ import (
 // bin held or released only while the bin stands on the node the mark names, by
 // its own name or as PARENT.CHILD. Anywhere else, and for a bin that stands
 // nowhere, it writes nothing and says so, and a hold with no one to attribute it
-// to is refused.
+// to is refused. A release leaves who held the bin and since when on its row.
 func TestQualityHold_TheMarkIsWrittenWhereTheBinStands(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -42,7 +42,7 @@ func TestQualityHold_TheMarkIsWrittenWhereTheBinStands(t *testing.T) {
 		{"held on a robot", store.HoldMark{At: "QM-SLOT", By: "op-1"}, true, reservations.ErrNotTheNamedBin, false, ""},
 		{"held where it stands", store.HoldMark{At: "QM-SLOT", By: "op-1"}, false, nil, true, "op-1"},
 		{"released at a node it is not on", store.HoldMark{At: "QM-OTHER", Release: true}, false, reservations.ErrNotTheNamedBin, true, "op-1"},
-		{"released where it stands", store.HoldMark{At: "QM-GROUP.QM-SLOT", Release: true}, false, nil, false, ""},
+		{"released where it stands", store.HoldMark{At: "QM-GROUP.QM-SLOT", Release: true}, false, nil, false, "op-1"},
 	} {
 		var at any = slot.ID
 		if step.nowhere {
@@ -62,8 +62,8 @@ func TestQualityHold_TheMarkIsWrittenWhereTheBinStands(t *testing.T) {
 		var when sql.NullTime
 		testutil.MustNoErr(t, db.QueryRow(`SELECT quality_hold, hold_by, hold_at FROM bins WHERE id=$1`, bin.ID).
 			Scan(&held, &by, &when), step.name)
-		if held != step.held || by != step.by || when.Valid != step.held {
-			t.Errorf("%s: hold {%t %q, stamped %t}, want {%t %q, %t}", step.name, held, by, when.Valid, step.held, step.by, step.held)
+		if held != step.held || by != step.by || when.Valid != (step.by != "") {
+			t.Errorf("%s: hold {%t %q, stamped %t}, want {%t %q, %t}", step.name, held, by, when.Valid, step.held, step.by, step.by != "")
 		}
 	}
 

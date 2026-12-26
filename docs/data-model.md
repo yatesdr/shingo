@@ -148,6 +148,9 @@ Columns: [`orders`](#schema-reference). Notes the schema does not say:
 - `order_type` is an [Order Type](#order-types); `status` a [status](#order-statuses).
 - `delivery_node` — see the caveat below. `source_node` and `delivery_node` are node names, not keys: the table
   has no reference to `nodes`.
+- `source_node` is the source the order asked for (blank, a node or a group) until its robot is sent, and then the
+  node the robot lifts at. A plain order that has picked its bin and waits lifts from where that bin stands, unless it
+  is a move of what stands on one node: `SourceNodeSQL` answers it, and every order read goes through it.
 - `vendor_order_id` and `vendor_state` are the fleet backend's order id and current state string. A `dispatched`
   order names its job (`orders_dispatched_names_its_job`, v183): `dispatched` is written once, by the fleet's
   yes, with the vendor id. The rule is NOT VALID, so rows written before v183 that break it are kept (v183 counts
@@ -213,8 +216,8 @@ that sets it down; NULL on an open lift (a dwelling dig leg, whose set-down its 
 The rows hold **plan positions, never nodes**. Where a step happens is the
 plan's: `domain.StepNode` in Go, `StepNodeSQL` in SQL, pinned to each other. A
 plain order has no stored plan; its plan is the two steps its endpoints imply
-(the lift at `source_node`, the set-down at `delivery_node`), and its rows point
-into that. A relayed cart (set down at staging and lifted again) has a row per
+(the lift where it lifts from, `SourceNodeSQL`, the set-down at `delivery_node`),
+and its rows point into that. A relayed cart (set down at staging and lifted again) has a row per
 lift. Which cart is in the robot's forks is a fact about the plant, never a
 column: the order's rows whose cart the order has claimed and that stands on
 `_TRANSIT` or a robot's carrier node.

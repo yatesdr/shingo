@@ -40,6 +40,23 @@ func (db *DB) ListUnsentOutboxByType(msgTypes []string) ([]messaging.Message, er
 	return messaging.ListUnsentByType(db.DB, msgTypes)
 }
 
+// ListOutboxByType returns every outbox message of msgType, sent or not
+// (messaging.ListByType): the presses still out, read back at boot.
+func (db *DB) ListOutboxByType(msgType string) ([]messaging.Message, error) {
+	return messaging.ListByType(db.DB, msgType)
+}
+
+// DeleteOutbox removes one outbox row (messaging.Delete).
+func (db *DB) DeleteOutbox(id int64) error {
+	return messaging.Delete(db.DB, id)
+}
+
+// OfferOutboxAgain has the drainer send msgType's unanswered rows again
+// (messaging.OfferAgain).
+func (db *DB) OfferOutboxAgain(msgType string, unanswered, madeWithin time.Duration) (int64, error) {
+	return messaging.OfferAgain(db.DB, msgType, unanswered, madeWithin)
+}
+
 // GetOutboxMessage returns one outbox row by id.
 func (db *DB) GetOutboxMessage(id int64) (*messaging.Message, error) {
 	return messaging.Get(db.DB, id)

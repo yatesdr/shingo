@@ -3,6 +3,7 @@ package stationlog
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"shingocore/store/internal/helpers"
@@ -59,6 +60,28 @@ func DueCorrections(q querier, station string) ([]DueCorrection, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// CountToldPast is the last row Core has applied of station's log, where Core
+// keeps the seat at node a correction of cart's count as of a row after era, id
+// and no later than that one; ok false for none. That seat takes no count as of
+// era, id once it has the correction (the Edge's countSupersedes), so a count
+// declared there is told as of the row answered. The caller holds the station's
+// applied row (audit.LockAnchorsTx). One statement.
+// PIN: TestRecordCount_BehindACorrectionItIsToldAsOfTheRowCoreHas (service)
+func CountToldPast(tx *sql.Tx, station, node string, cart, era, id int64) (toEra, to int64, ok bool, err error) {
+	err = tx.QueryRow(`SELECT a.era, a.applied_id FROM station_log_applied a
+		 WHERE a.station_uid = $1 AND EXISTS (SELECT 1 FROM station_log_corrections c
+		       WHERE c.station_uid = $1 AND c.kind = $2 AND c.node = $3 AND c.cart = $4
+		         AND (c.as_of_era, c.as_of) > ($5, $6) AND (c.as_of_era, c.as_of) <= (a.era, a.applied_id))`,
+		station, helpers.CorrectionCount, node, cart, era, id).Scan(&toEra, &to)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, false, nil
+	}
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("read what station %s was told of cart %d's count at %s: %w", station, cart, node, err)
+	}
+	return toEra, to, true, nil
 }
 
 // MarkCorrectionsSent marks station's corrections sent, each as the sender

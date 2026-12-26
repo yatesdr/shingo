@@ -92,9 +92,13 @@ type Told struct {
 // bind, a leave, a capture, a pile drain, a count, a hold carried, cleared or
 // dropped, a stop and its lift, the ledger's charges and write-offs): the seat,
 // its Core node on a capture and a hold carried (empty on the others), the cart
-// and generation the row is about, the parts and part it moves, the cart's
-// count after it where it sets one, why, and the door (By).
+// and generation the row is about (a capture's: the bin the parts came off, 0
+// where the RELEASE knew none, when it is the seat's), the parts and part it
+// moves, the cart's count after it where it sets one, why, and the door (By).
+// AsOf is the row a count of Core's was declared at (countStands), nil for a
+// count that names none.
 // PIN: TestCapture_TheRowNamesTheSeatAndItsNode
+// PIN: TestCapture_TheRowNamesTheBinTheReleaseWorkedOut
 type Change struct {
 	Seat   int64  `json:"seat"`
 	Node   string `json:"node,omitempty"`
@@ -105,6 +109,7 @@ type Change struct {
 	Count  *int   `json:"count,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	By     string `json:"by,omitempty"`
+	AsOf   *Ref   `json:"as_of,omitempty"`
 }
 
 // Release is a KindRelease row's body: a RELEASE of Cart at the seat, its

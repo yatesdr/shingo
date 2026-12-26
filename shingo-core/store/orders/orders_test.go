@@ -67,7 +67,7 @@ func fleetYes(t *testing.T, db *sql.DB, id int64, from protocol.Status, job, det
 	if !took {
 		t.Fatalf("order %d: the ask found it moved from %s or already asking", id, from)
 	}
-	_, yes, err := orders.FleetYesTx(tx, id, from, job, "", nil, detail, "", "", nil)
+	_, yes, err := orders.FleetYesTx(tx, id, from, job, "", "", nil, detail, "", "", nil)
 	testutil.MustNoErr(t, err, "the fleet's yes")
 	if !yes {
 		t.Fatalf("order %d: the fleet's yes found no ask %s in %s", id, job, from)
@@ -595,16 +595,12 @@ func TestNarrowUpdates(t *testing.T) {
 	o := newPendingOrder("narrow")
 	testutil.MustNoErr(t, orders.Create(db, o), "Create")
 
-	testutil.MustNoErr(t, orders.UpdateSourceNode(db, o.ID, "STORAGE-B2"), "UpdateSourceNode")
 	testutil.MustNoErr(t, orders.UpdateDeliveryNode(db, o.ID, "LINE2-IN"), "UpdateDeliveryNode")
 	testutil.MustNoErr(t, orders.UpdatePriority(db, o.ID, 42), "UpdatePriority")
 	testutil.MustNoErr(t, orders.UpdatePayloadCode(db, o.ID, "PART-B"), "UpdatePayloadCode")
 	testutil.MustNoErr(t, orders.UpdateWaitIndex(db, o.ID, 0, 3), "UpdateWaitIndex")
 
 	got, _ := orders.Get(db, o.ID)
-	if got.SourceNode != "STORAGE-B2" {
-		t.Errorf("SourceNode = %q, want STORAGE-B2", got.SourceNode)
-	}
 	if got.DeliveryNode != "LINE2-IN" {
 		t.Errorf("DeliveryNode = %q, want LINE2-IN", got.DeliveryNode)
 	}

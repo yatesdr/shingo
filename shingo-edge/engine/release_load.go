@@ -22,6 +22,7 @@ import (
 	"shingoedge/orders"
 	"shingoedge/plc"
 	"shingoedge/release"
+	"shingoedge/service"
 	"shingoedge/store"
 	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
@@ -158,9 +159,10 @@ type legLoad struct {
 	order   *storeorders.Order
 	node    *processes.Node
 	runtime *processes.RuntimeState
-	// toClaim is the claim the release resets against and its offer is decided
-	// against (service.OfferClaimAt), read at NeedKind; claimErr, it could not
-	// be read.
+	// claims are the claims the release's offer is decided against
+	// (service.OfferClaimsAt), read at NeedKind, and toClaim the one of them it
+	// resets against (service.OfferClaim); claimErr, they could not be read.
+	claims   service.OfferClaimFacts
 	toClaim  *processes.NodeClaim
 	claimErr error
 	nodeTask *processes.NodeTask
@@ -264,7 +266,9 @@ func (e *Engine) loadLeg(act *releaseAct, ll *legLoad, need release.Need) {
 			s.ActiveClaim = fmt.Sprintf("%d", *runtime.ActiveClaimID)
 		}
 	case release.NeedKind:
-		ll.toClaim, ll.claimErr = e.stationService.OfferClaimAt(ll.node, ll.runtime)
+		if ll.claims, ll.claimErr = e.stationService.OfferClaimsAt(ll.node, ll.runtime); ll.claimErr == nil {
+			ll.toClaim = service.OfferClaim(ll.claims)
+		}
 		if task, _ := e.db.GetChangeoverNodeTaskByEvacOrderID(s.OrderID); task != nil && task.Situation == "drop" {
 			s.Drop = true
 			break
@@ -1106,12 +1110,12 @@ func (e *Engine) lineRelease(act *releaseAct, order *storeorders.Order, node *pr
 }
 
 // offerFacts is what the door decides a leg's offer from (release.OfferFor,
-// in PlanLeg's G9 and count check): the seat's facts against the claim the
-// release resets against, NeedKind's (service.OfferClaimAt, the view's too),
-// then the changeover task that names the leg, and for a changeover's leg
-// only, what its release does at the line. A steady release's offer reads
-// neither, so its steps are not read here. A claim, task or steps that cannot
-// be read are an error, and PlanLeg refuses on it under G4.
+// in PlanLeg's G9 and count check): the seat's facts against NeedKind's claims
+// (service.OfferClaimsAt, the view's too), then the changeover task that names
+// the leg, and for a changeover's leg only, what its release does at the line.
+// A steady release's offer reads neither, so its steps are not read here. A
+// claim, task or steps that cannot be read are an error, and PlanLeg refuses
+// on it under G4.
 // PIN: TestReleaseMatrix
 // PIN: TestPlanGolden
 // PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
@@ -1122,8 +1126,8 @@ func (e *Engine) offerFacts(act *releaseAct, ll *legLoad) (release.OfferFacts, e
 	if ll.claimErr != nil {
 		return release.OfferFacts{}, ll.claimErr
 	}
-	f := e.stationService.SeatOfferFacts(ll.node.CoreNodeName, ll.toClaim, ll.runtime)
-	co, err := e.changeoverLeg(ll)
+	f := e.stationService.SeatOfferFacts(ll.node.CoreNodeName, ll.claims, ll.runtime)
+	co, err := e.changeoverLeg(ll.order.ID)
 	if err != nil || !co {
 		return f, err
 	}
@@ -1134,16 +1138,19 @@ func (e *Engine) offerFacts(act *releaseAct, ll *legLoad) (release.OfferFacts, e
 	return f, nil
 }
 
-// changeoverLeg is the offer's changeover fact (offerFacts): an active
-// changeover's task names the order, under either pointer, in any situation
-// but unchanged. A task that cannot be read is returned as an error.
-func (e *Engine) changeoverLeg(ll *legLoad) (bool, error) {
-	task, state, err := e.db.FindChangeoverNodeTaskByOrderID(ll.order.ID)
+// changeoverLeg reports whether the changeover changes the position with this
+// order: an active changeover's task names it, under either pointer, in any
+// situation but unchanged. The offer (offerFacts) and the count a produce
+// release declares (declaredFull) both ask it, so a RELEASE does what its
+// button says. A task that cannot be read is returned as an error.
+// PIN: TestStrictPack_TheStampIsAStationsAlone
+func (e *Engine) changeoverLeg(orderID int64) (bool, error) {
+	task, state, err := e.db.FindChangeoverNodeTaskByOrderID(orderID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("order %d: read its changeover task: %w", ll.order.ID, err)
+		return false, fmt.Errorf("order %d: read its changeover task: %w", orderID, err)
 	}
 	return !state.IsTerminal() && task.Situation != string(SituationUnchanged), nil
 }

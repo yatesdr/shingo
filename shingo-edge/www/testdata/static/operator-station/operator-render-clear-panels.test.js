@@ -1,6 +1,6 @@
-// Unit tests for the two unloader-window panels in operator-render.js:
-// confirmUnloadSwap (the CLEAR: "Full pulled, empty filled?") and
-// confirmPushEmpty (the empty-carrier panel: PUSH EMPTY and PUSH AS <type>).
+// Unit tests for the window panels in operator-render.js: confirmUnloadSwap (the
+// CLEAR: "Full pulled, empty filled?"), confirmPushEmpty (the empty-carrier
+// panel: PUSH EMPTY and PUSH AS <type>) and confirmPush (a loaded bin's PUSH).
 // What is pinned is what each panel offers and what each button posts, because
 // the post body is the whole contract with the Edge: clear-bin's bin_type_code
 // is the type Core stamps on the carrier, and a blank one stamps nothing. A
@@ -61,7 +61,7 @@ require('./lend-count.js')(ctx); return Promise.resolve(true); },
 // (operator-board-model.js clearChoices, isLit): pure, so it runs as it ships.
 vm.runInContext(fs.readFileSync(path.join(SRC_DIR, 'operator-board-model.js'), 'utf8')
     .replace(/^import\s[^;]*;/gm, '').replace(/^export\s+/gm, ''), ctx);
-vm.runInContext(src + '\nthis.confirmUnloadSwap = confirmUnloadSwap; this.confirmPushEmpty = confirmPushEmpty; this.confirmUnloadHeld = confirmUnloadHeld;', ctx);
+vm.runInContext(src + '\nthis.confirmUnloadSwap = confirmUnloadSwap; this.confirmPushEmpty = confirmPushEmpty; this.confirmPush = confirmPush; this.confirmUnloadHeld = confirmUnloadHeld;', ctx);
 
 function walk(n, out) {
     out.push(n);
@@ -113,7 +113,7 @@ eq(p.click('CONFIRM SWAP'), [{ url: '/api/process-nodes/13/clear-bin', body: und
     'clear: no catalog -> blank code (no body)');
 
 p = open(function () { ctx.confirmUnloadSwap(14, ['RACK-C'], 7); });
-eq(p.texts.indexOf('This slot still counts 7. Confirming writes it to zero.') >= 0, true,
+eq(p.texts.indexOf('This bin still counts 7. Confirming writes it to zero.') >= 0, true,
     'clear: the discard count is stated');
 
 // ── stage 1: the CLEAR at a window of an unloader that leaves the cart bare ──
@@ -145,12 +145,31 @@ eq(p.buttons, ['BIN OFF', 'CANCEL'], 'stage 1: a single-type node does not auto-
 noTypeOnPanel(p, 'stage 1 single-type');
 eq(p.click('BIN OFF'), [{ url: '/api/process-nodes/16/clear-bin', body: undefined }],
     'stage 1: still a blank code');
-eq(p.texts.indexOf('This slot still counts 5. Confirming writes it to zero.') >= 0, true,
+eq(p.texts.indexOf('This bin still counts 5. Confirming writes it to zero.') >= 0, true,
     'stage 1: the discard count is still stated');
+
+// ── where the bin goes: the loader's outbound by name, never a word for it ──
+// A window whose loader has none, or whose bins a line pulls, names no place.
+{
+    const at = loader => {
+        view = { nodes: [{ node: { id: 30, core_node_name: 'WIN-1' }, loader: Object.assign({ role: 'consume' }, loader) }] };
+        const says = [() => ctx.confirmUnloadSwap(30, [], 0), () => ctx.confirmPushEmpty(30, 900, []), () => ctx.confirmPushEmpty(30, 900, [], true)]
+            .map(fn => { const t = open(fn).texts; return t[t.length - 1]; });
+        view = null;
+        return says;
+    };
+    const nowhere = ['Confirms the bin is unloaded. The next full is requested.', 'Send the empty bin on so a full one can be requested.',
+        'No type to pick — it\'s the cart it came in as.'];
+    eq(at({ outbound_dest: 'STORES.EMPTY-SPOTS' }), ['Confirms the bin is unloaded. The empty goes to EMPTY-SPOTS and the next full is requested.',
+        'Send the empty bin to EMPTY-SPOTS so a full one can be requested.', 'Goes to EMPTY-SPOTS. No type to pick — it\'s the cart it came in as.'],
+        'CLEAR, PUSH EMPTY and Send on name the outbound');
+    eq([at({ outbound_dest: '' }), at({ outbound_dest: 'WIN-1' }), at({ outbound_dest: 'EMPTY-SPOTS', pulled_directly: true })],
+        [nowhere, nowhere, nowhere], 'no outbound, the window itself, and a line that pulls it: no place named');
+}
 
 // ── confirmPushEmpty: the empty-carrier panel ──
 p = open(function () { ctx.confirmPushEmpty(21, 900, ['TOTE-S', 'TOTE-L']); });
-eq(p.texts[0], 'Empty bin in slot', 'empty: title');
+eq(p.texts[0], 'Empty bin at the window', 'empty: title');
 eq(p.buttons, ['PUSH EMPTY', 'PUSH AS TOTE-S', 'PUSH AS TOTE-L', 'CANCEL'],
     'empty: PUSH EMPTY and PUSH AS <type> for the node payloads are both offered');
 eq(p.click('PUSH EMPTY'), [{ url: '/api/process-nodes/21/push-bin', body: { bin_id: 900 } }],
@@ -186,6 +205,26 @@ eq(p.buttons[0], 'PUSH EMPTY', 'stage 2: a carrier that is not bare keeps PUSH E
 p = open(function () { ctx.confirmPushEmpty(24, 900, []); });
 eq(p.buttons, ['PUSH EMPTY', 'CANCEL'], 'empty: no carriers (no catalog from Core) -> PUSH EMPTY only');
 
+
+// ── confirmPush: a loaded bin's PUSH ──
+// While a press there waits for Core the panel says so in its words: after a
+// CLEAR the bin is not loaded, and a PUSH would send it out as if it were.
+{
+    const push = press => {
+        view = { nodes: [{ node: { id: 28, core_node_name: 'WIN-1' }, press: press }] };
+        const panel = open(function () { ctx.confirmPush(28, 900, 'PART-A', 'TOTE-S'); });
+        view = null;
+        return panel;
+    };
+    const CLEARED = 'CLEAR sent, waiting for Core since 10:42';
+    p = push(undefined);
+    eq([p.texts, p.buttons], [['Send the bin', 'The loaded bin goes on its way.'], ['PUSH · TOTE-S', 'CANCEL']], 'push: title, what it does, one button');
+    p = push({ text: CLEARED });
+    eq([p.texts, p.buttons], [['Send the bin', CLEARED], ['PUSH · TOTE-S', 'CANCEL']], 'push: a CLEAR there waits, and the bin is not called loaded');
+    eq(p.click('PUSH · TOTE-S'), [{ url: '/api/process-nodes/28/push-bin', body: { bin_id: 900 } }], 'push: it still posts, naming the bin the tile showed');
+    eq(push({ text: 'CLEAR refused: the bin changed', refused: true }).texts, ['Send the bin', 'The loaded bin goes on its way.'],
+        'push: Core refused the CLEAR, and the bin is loaded');
+}
 
 // ── heights: a type the empties group wants heights of ──
 // The bin's name (the plain type, no layers) and the bin's name with each

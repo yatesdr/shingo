@@ -2080,11 +2080,6 @@ func (s *StationService) buildNodeTile(
 	nodeView.Orders = b.boardOrders[node.ID]
 	nodeView.SwapReady = store.ComputeSwapReady(s.db, nodeView.ActiveClaim, runtime, nodeView.ChangeoverTask)
 	nodeView.ReleasesAsPair = store.ReleasesAsPair(nodeView.ActiveClaim)
-	// The RELEASE button's word: the claim the tile already holds against the
-	// seat's count, no read of its own.
-	if runtime != nil {
-		nodeView.ReleaseShort = nodeView.ActiveClaim.ReleaseShort(runtime.RemainingUOPCached)
-	}
 	// Lineside piles, for the modal's active bar and count-anomaly chip;
 	// none means nothing pulled to the bench yet.
 	nodeView.LinesideActive = b.activeBuckets[node.ID]
@@ -2092,20 +2087,22 @@ func (s *StationService) buildNodeTile(
 	// The chip and the buttons: from the node's live orders, which the
 	// board's prefetch already holds (release_render.go).
 	nodeView.LastReleaseError = releaseHeld(nodeView.Orders)
-	// What each button offers is decided against OfferClaim's claim, the
-	// door's: the to-style's during a changeover, else the tile's own.
+	// What each button offers is decided against the claims the door reads,
+	// from the rows in hand (OfferClaimsAt).
 	if b.changeover != nil {
 		claims.To = nodeView.TargetClaim
 	}
 	s.pointerClaim(&claims, runtime)
 	task := nodeView.ChangeoverTask
 	rows := ReleaseOfferRows{
-		NodeID: node.ID, CoreNode: node.CoreNodeName, Seat: s.SeatOfferFacts(node.CoreNodeName, OfferClaim(claims), runtime),
+		NodeID: node.ID, CoreNode: node.CoreNodeName, Seat: s.SeatOfferFacts(node.CoreNodeName, claims, runtime),
 		Legs: nodeView.Orders, Changeover: b.changeoverLegs, Steps: b.storedBefore,
 		TaskChanges: task != nil && task.Situation != string(domain.SituationUnchanged),
 		Old:         b.old,
 		Cancelling:  b.changeover.CancellingAt(task),
 	}
+	// The RELEASE button's word is the fact its screen opens on.
+	nodeView.ReleaseShort = rows.Seat.Short
 	nodeView.ReleasePurposes, nodeView.ReleaseOffers = ReleaseOffers(rows, releasePurposes(nodeView.Orders))
 	if !rows.presses() {
 		// Its doors refuse a tap here (release G10): no pair RELEASE, and the

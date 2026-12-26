@@ -39,7 +39,6 @@ import (
 	edgeengine "shingoedge/engine"
 	"shingoedge/logship"
 	edgemessaging "shingoedge/messaging"
-	edgeprocesses "shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 	edgeuop "shingoedge/uop"
 )
@@ -898,9 +897,8 @@ func TestScenario_CountDecl_CoresEchoOfTheStationsLoadKeepsItsTicks(t *testing.T
 		t.Errorf("the LOAD's announcement is %s, want 60 at epoch %d by %q",
 			declText(decl.adj), e+1, protocol.ActorCoreLifecycle)
 	}
-	bin := w.binID
 	read := w.edgeRuntime()
-	_, err = w.acc.ManualLoad(w.edge.DB.DB, edgeprocesses.CarrierOf(read), read.ActiveClaimID, &bin, epoch, count)
+	_, err = w.acc.ManualLoad(w.edge.DB.DB, read.ProcessNodeID, read.ActiveClaimID, w.binID, epoch, count)
 	testutil.MustNoErr(t, err, "the station seats Core's answer")
 
 	w.strokes(1)

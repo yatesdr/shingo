@@ -407,18 +407,17 @@ func edgeCellsOf(catalog []protocol.CellCatalogEntry) []store.EdgeCell {
 // PIN: TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing,
 // TestHandleEdgeRegister_ANewEdgeIsIntroducedAndThenKnown
 //
-// The same UPDATE stamps the Edge's clock offset: the envelope's ts minus Core's
-// clock now, so every delay between them reads as the Edge being behind (its
-// outbox, the broker, the wait behind the messages ahead on the one reader, the
-// scan lock a door ahead waits for). A heartbeat with no ts leaves the last.
-// The Edge's own reading, from the ack's ServerTS, carries no such wait.
-// PIN: TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock
+// The same UPDATE stamps the Edge's clock offset as the Edge measured it
+// (EdgeHeartbeat.ClockOffsetMS), nil leaving the last. The envelope's ts, read
+// against Core's clock now, has the heartbeat's whole wait in it, and a wait only
+// makes the Edge look behind: a ts further ahead than the reading is a clock set
+// forward since, and is taken.
+// PIN: TestHeartbeat_RecordsTheEdgesClockOffset
 func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protocol.EdgeHeartbeat) {
 	station := env.Src.Station
-	var clockOffsetMS *int64
-	if !env.Timestamp.IsZero() {
-		ms := env.Timestamp.Sub(clock.Now()).Milliseconds()
-		clockOffsetMS = &ms
+	clockOffsetMS := p.ClockOffsetMS
+	if ahead := env.Timestamp.Sub(clock.Now()).Milliseconds(); clockOffsetMS != nil && ahead > *clockOffsetMS {
+		clockOffsetMS = &ahead
 	}
 	// The log's answer first: the registry write records it beside the head.
 	logAnswer, logBeat := s.answerLog(station, p.Log)
@@ -459,6 +458,7 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 			Feeds:       feeds,
 			Owned:       owned,
 			Asks:        s.asksFor(),
+			KeepPresses: true,
 			// Core's verified topic, afresh on every ack: absent, the Edge
 			// closes its ephemeral reader and writer (protocol/ephemeral.go).
 			EphemeralTopic: s.ephemeralTopicName(),

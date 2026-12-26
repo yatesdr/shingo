@@ -220,7 +220,7 @@ func TestFit_IsTheEdgesPlanOrADifferenceWrittenDown(t *testing.T) {
 		waits := ""
 		for i, l := range c.Sent {
 			f.Part = l.Payload
-			got, at := Fit(plans[i], plans[1-i], f)
+			got, at := Fit(plans[i], &Partner{Steps: plans[1-i]}, f)
 			if at != "" {
 				waits = "waits for " + at
 			}
@@ -264,9 +264,9 @@ func TestFit_AnOlderEdgesPlan(t *testing.T) {
 			}
 		}
 		for i, l := range legs {
-			var partner []Step
+			var partner *Partner
 			if len(legs) == 2 {
-				partner = fitSteps(t, legs[1-i])
+				partner = &Partner{Steps: fitSteps(t, legs[1-i])}
 			}
 			sent := fitSteps(t, l)
 			got, at := Fit(sent, partner, Floor{Line: "LINE", LineBare: c.Floor.Line == "empty", Part: l.Payload})
@@ -362,8 +362,8 @@ func TestFit_AnOldBinGoesWhereTheNewOneComesFrom(t *testing.T) {
 			if c.Floor.Spot == "right" {
 				f.Spares["SPOT"] = SpareStands
 			}
-			two, _ := Fit(plans[i], plans[1-i], f)
-			one, _ := Fit(oneMarket(plans[i]), oneMarket(plans[1-i]), f)
+			two, _ := Fit(plans[i], &Partner{Steps: plans[1-i]}, f)
+			one, _ := Fit(oneMarket(plans[i]), &Partner{Steps: oneMarket(plans[1-i])}, f)
 			if want := oneMarket(two); !reflect.DeepEqual(oneMarket(one), want) {
 				t.Errorf("%s leg %d:\n one market  %s\n two         %s", c.Name, i, fitWords(one, l.Payload), fitWords(want, l.Payload))
 			}
@@ -459,6 +459,68 @@ func TestFit_WhatTheTableCannotHold(t *testing.T) {
 		}
 		if i := nextAt(got, 0, protocol.ActionPickup, "SPOT"); c.name == "the picked bin on the spot" && got[i].BinID != 7 {
 			t.Errorf("the lift off the spot names bin %d, want the pick, 7", got[i].BinID)
+		}
+	}
+}
+
+// TestFit_ALegGoesByWhatItsPartnerStillHasToDo: on a bare line a leg keeps the
+// swap's wait only while its partner has yet to work a node they share. An old bin
+// the partner has lifted is no such work: one market takes the old bins and gives
+// the new ones, and the leg that lifts a new one there is not held for the old one's
+// set-down.
+func TestFit_ALegGoesByWhatItsPartnerStillHasToDo(t *testing.T) {
+	t.Parallel()
+	wait := func(node string) Step { return Step{Action: protocol.ActionWait, Node: node, Purpose: purposeSwap} }
+	set := func(node string) Step { return Step{Action: protocol.ActionDropoff, Node: node} }
+	refills := []Step{wait("LINE"), lift(protocol.TakesOld, "LINE"), set("MARKET"), lift(protocol.TakesNew, "MARKET"), set("BACK")}
+	shifts := []Step{wait("BACK"), lift(protocol.TakesNew, "BACK"), set("LINE")}
+	takes := refills[:3]
+	brings := []Step{wait("MARKET"), lift(protocol.TakesNew, "MARKET"), set("LINE")}
+	for _, c := range []struct {
+		name           string
+		steps, partner []Step
+		held           int // it waits until the partner has done this many steps
+	}{
+		{"Robot 1, for Robot 2's lift off the back", refills, shifts, 2},
+		{"Robot 2, for Robot 1's set-down on the back", shifts, refills, 5},
+		{"the new bin, for the old one's set-down", brings, takes, 0},
+	} {
+		for done := 0; done <= len(c.partner); done++ {
+			got, _ := Fit(c.steps, &Partner{Steps: c.partner, Done: done}, Floor{Line: "LINE", LineBare: true, Part: "PART"})
+			if waits := got[0].Action == protocol.ActionWait; waits != (done < c.held) {
+				t.Errorf("%s, %d of its partner's %d steps done: %s", c.name, done, len(c.partner), fitWords(got, "PART"))
+			}
+		}
+	}
+}
+
+// TestFit_ASwapsWaitStaysWhereNoLegLiftsAnOldBin: on a bare line a swap's wait
+// goes with the old bin it waits out. One leg was to lift that bin, though it has
+// done so and its stored plan no longer says it; where neither was, the wait is for
+// something else and stays.
+func TestFit_ASwapsWaitStaysWhereNoLegLiftsAnOldBin(t *testing.T) {
+	t.Parallel()
+	bare := Floor{Line: "LINE", LineBare: true, Part: "PART"}
+	brings := []Step{{Action: protocol.ActionWait, Node: "MARKET", Purpose: purposeSwap}, lift(protocol.TakesNew, "MARKET"),
+		{Action: protocol.ActionDropoff, Node: "LINE"}}
+	takes := []Step{lift(protocol.TakesOld, "LINE"), {Action: protocol.ActionDropoff, Node: "OUT"},
+		lift(protocol.TakesNew, "ELSEWHERE"), {Action: protocol.ActionDropoff, Node: "BACK"}}
+	without, _ := Fit(takes, nil, bare)
+	const waits, goes = "wait MARKET (swap), lift MARKET (PART), set LINE", "lift MARKET (PART), set LINE"
+	for _, c := range []struct {
+		name    string
+		partner *Partner
+		want    string
+	}{
+		{"no partner", nil, waits},
+		{"a partner that lifts no old bin", &Partner{Steps: takes[2:]}, waits},
+		{"a partner that has yet to lift it", &Partner{Steps: takes}, goes},
+		{"a partner that has lifted it", &Partner{Steps: takes, Done: 1}, goes},
+		{"a partner whose order is over", &Partner{Steps: takes, Done: len(takes)}, goes},
+		{"a partner fitted to go without it", &Partner{Steps: without, Done: 1}, goes},
+	} {
+		if got, _ := Fit(brings, c.partner, bare); fitWords(got, "PART") != c.want {
+			t.Errorf("%s:\n got  %s\n want %s", c.name, fitWords(got, "PART"), c.want)
 		}
 	}
 }

@@ -108,7 +108,7 @@ func (e *Engine) applyLeg(act *releaseAct, p release.LegPlan, ll *legLoad) error
 		return e.orderMgr.ReleaseOrder(order.ID, nil, disp.CalledBy, ll.echo())
 	case release.ArmDrop:
 		if p.Finalize && !ll.finalized {
-			if err := e.finalizeDepartingProduce(ll.node, order, byLeg(act, ll)); err != nil {
+			if err := e.finalizeDepartingProduce(ll.node, order, byAct(act)); err != nil {
 				return err
 			}
 		}
@@ -117,7 +117,7 @@ func (e *Engine) applyLeg(act *releaseAct, p release.LegPlan, ll *legLoad) error
 	// After the flip: on a sequential press the line is already on the
 	// partner, so no tick lands on this bin between its count and its clear.
 	if p.Finalize && !ll.finalized {
-		if err := e.finalizeDepartingProduce(ll.node, order, byLeg(act, ll)); err != nil {
+		if err := e.finalizeDepartingProduce(ll.node, order, byAct(act)); err != nil {
 			return err
 		}
 	}
@@ -493,7 +493,10 @@ func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *store
 		binID = *runtime.ActiveBinID
 	}
 	var declared ordermgr.IngestDeclaration
-	row := e.declaredFull(node, runtime, by)
+	row, err := e.declaredFull(node, runtime, departing.ID, by)
+	if err != nil {
+		return fmt.Errorf("node %s: %w", node.Name, err)
+	}
 	if pack := row.Declared; pack > 0 {
 		declared = ordermgr.IngestDeclaration{Qty: int64(pack), CalledBy: by.calledBy, OrderID: departing.UUID}
 		how := "within the pack tolerance"
@@ -549,14 +552,11 @@ func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *store
 }
 
 // finalizeBy is what the finalize knows of the act that let the bin go, for
-// the declaration: the door, who pressed it, whether the bin leaves on a
-// changeover's evac, and the claims the door already read.
+// the declaration: the door, who pressed it, and the claims the door already
+// read.
 type finalizeBy struct {
 	origin   release.Origin
 	calledBy string
-	// changeover: the bin leaves on a changeover's evac (a drop's included),
-	// at whatever door. A changeover ships the real count.
-	changeover bool
 	// claim is the node's claim as a tick resolves it (store.ActiveStyleFirst),
 	// when the door read it (the pair door's). nil: declaredFull reads it.
 	claim *processes.NodeClaim
@@ -565,10 +565,9 @@ type finalizeBy struct {
 	declareFull bool
 }
 
-// byLeg is the finalize's account of a leg's act.
-func byLeg(act *releaseAct, ll *legLoad) finalizeBy {
-	return finalizeBy{origin: act.Origin, calledBy: act.CalledBy,
-		changeover: ll.nodeTask != nil || ll.snap.Drop, declareFull: act.declareFull}
+// byAct is the finalize's account of an act.
+func byAct(act *releaseAct) finalizeBy {
+	return finalizeBy{origin: act.Origin, calledBy: act.CalledBy, declareFull: act.declareFull}
 }
 
 // declaredFull is the produce RELEASE's row (stationlog.Release): the count
@@ -576,11 +575,13 @@ func byLeg(act *releaseAct, ll *legLoad) finalizeBy {
 // it (seatInput), against the node's claim as a tick resolves it, and the pack
 // the release declares the departing bin full at (Declared; 0: none, the count
 // ships alone). It declares for a station's RELEASE (doors 1 and 2, the sim's
-// auto-operator among them) that is not a changeover's evac, as the rule says:
-// RELEASE FULL any short strict cart, any other inside the tolerance.
-// closeSeatIn writes the row with the seat's close.
+// auto-operator among them), as the rule says: RELEASE FULL any short strict
+// cart, any other inside the tolerance. An order the changeover changes the
+// position with ships the real count: changeoverLeg, asked only where there is
+// a pack to declare. closeSeatIn writes the row with the seat's close.
+// PIN: TestStrictPack_TheStampIsAStationsAlone
 // PIN: TestProduceRelease_TheReleaseRowReachesCoreWhenTheReleaseRings
-func (e *Engine) declaredFull(node *processes.Node, rt *processes.RuntimeState, by finalizeBy) stationlog.Release {
+func (e *Engine) declaredFull(node *processes.Node, rt *processes.RuntimeState, departing int64, by finalizeBy) (stationlog.Release, error) {
 	claim := by.claim
 	if claim == nil {
 		// The door's own claim (the per-order door's toClaim, the seat
@@ -594,10 +595,15 @@ func (e *Engine) declaredFull(node *processes.Node, rt *processes.RuntimeState, 
 		row.Gen = rt.ActiveBinEpoch
 	}
 	row.Out = protocol.Release(row.Settings, row.Count)
-	if (by.origin == release.OriginStationPair || by.origin == release.OriginStationOrder) && !by.changeover {
-		row.Declared = row.Out.DeclaredAt(by.declareFull)
+	pack := row.Out.DeclaredAt(by.declareFull)
+	if pack == 0 || (by.origin != release.OriginStationPair && by.origin != release.OriginStationOrder) {
+		return row, nil
 	}
-	return row
+	changes, err := e.changeoverLeg(departing)
+	if err == nil && !changes {
+		row.Declared = pack
+	}
+	return row, err
 }
 
 // runtimeRemaining is a nil-safe read for log lines.
@@ -613,12 +619,12 @@ func runtimeRemaining(runtime *processes.RuntimeState) int {
 // commitPairPaperwork is the pair click's press paperwork: the departing bin
 // is finalized FIRST, before either release envelope, whether its legs go on
 // this click or hold — the operator's RELEASE is the declaration that the bin
-// is full (the held press). A changeover task at the node makes it a
-// changeover's evac.
+// is full (the held press).
 func (e *Engine) commitPairPaperwork(act *releaseAct, p release.PairPlan, pl *pairLoad) error {
 	if p.Finalize {
-		return e.finalizeDepartingProduce(pl.node, pl.evac, finalizeBy{origin: act.Origin, calledBy: act.CalledBy,
-			changeover: pl.task != nil, claim: pl.claim, declareFull: act.declareFull})
+		by := byAct(act)
+		by.claim = pl.claim
+		return e.finalizeDepartingProduce(pl.node, pl.evac, by)
 	}
 	return nil
 }

@@ -73,7 +73,8 @@ func containmentFeedFixture(t *testing.T, db *store.DB) (b11, b12 int64) {
 // statements whatever the number of destinations (three here), and what it
 // holds per destination: a group's non-group, non-synthetic children by dotted
 // name and the newest non-retired bin at each member, a concrete node's own
-// bin, and an unresolved name with nothing.
+// bin, and an unresolved name with nothing. A bin carries its load and, while it
+// is held, its hold.
 func TestBuildContainmentSnapshot_ThreeStatements(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
@@ -99,9 +100,9 @@ func TestBuildContainmentSnapshot_ThreeStatements(t *testing.T) {
 	want := []protocol.ContainmentDestination{
 		{Node: "GHOST", Children: []string{}, Bins: []protocol.ContainmentBin{}},
 		{Node: "PLAIN", Children: []string{}, Bins: []protocol.ContainmentBin{
-			{Node: "PLAIN", BinID: b12, Label: "CF-BIN-12", PayloadCode: "CF-PART", UOP: 3}}},
+			{Node: "PLAIN", BinID: b12, Label: "CF-BIN-12", PayloadCode: "CF-PART", UOP: 3, Epoch: 1, HoldAt: snap.HeldBins[0].HoldAt}}},
 		{Node: "QH", Children: []string{"QH.QH-A", "QH.QH-B"}, Bins: []protocol.ContainmentBin{
-			{Node: "QH.QH-A", BinID: b11, Label: "CF-BIN-11", PayloadCode: "CF-PART", UOP: 7}}},
+			{Node: "QH.QH-A", BinID: b11, Label: "CF-BIN-11", PayloadCode: "CF-PART", UOP: 7, Epoch: 1}}},
 	}
 	if !reflect.DeepEqual(snap.Destinations, want) {
 		t.Errorf("destinations =\n %+v\nwant\n %+v", snap.Destinations, want)

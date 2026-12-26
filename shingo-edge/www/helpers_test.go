@@ -98,18 +98,23 @@ type stubEngine struct {
 	// clearLoaderHomeErr is what they answer.
 	clearLoaderHomeCalls int
 	clearLoaderHomeErr   error
-	// lastClearBinLayers is the layers the clear-bin door passed on.
+	// lastClearBinLayers and lastClearBinUnload are what the clear-bin door
+	// passed on.
 	lastClearBinLayers *int
+	lastClearBinUnload bool
 
 	// requestProduceSwapErr, when set, is returned by RequestProduceSwap so a
 	// handler test can drive the armed-changeover exit path.
 	requestProduceSwapErr error
 	// requestNodeMaterialErr, when set, is returned by RequestNodeMaterial.
 	requestNodeMaterialErr error
-	// requestEmptyBinErr and cancelRequestErr, when set, are returned by
-	// RequestEmptyBin and CancelRequest.
+	// requestEmptyBinErr, requestFullBinErr and cancelRequestErr, when set, are
+	// returned by RequestEmptyBin, RequestFullBin and CancelRequest.
 	requestEmptyBinErr error
-	cancelRequestErr   error
+	requestFullBinErr  error
+	// apiRetrieveErr, when set, is returned by CreateRetrieveForAPI.
+	apiRetrieveErr   error
+	cancelRequestErr error
 	// pushBinErr, when set, is returned by PushBin.
 	pushBinErr error
 
@@ -273,8 +278,8 @@ func (s *stubEngine) RequestProduceSwap(int64, int64) (*engine.NodeOrderResult, 
 }
 func (s *stubEngine) LoadBin(int64, string, *int64, []protocol.IngestManifestItem) error { return nil }
 func (s *stubEngine) PushBin(int64, int64) error                                         { return s.pushBinErr }
-func (s *stubEngine) ClearBin(_ int64, _ string, _ bool, layers *int) error {
-	s.lastClearBinLayers = layers
+func (s *stubEngine) ClearBin(_ int64, _ string, unload bool, layers *int) error {
+	s.lastClearBinLayers, s.lastClearBinUnload = layers, unload
 	return nil
 }
 func (s *stubEngine) RecordBinCount(int64, int, string) error { return nil }
@@ -285,7 +290,9 @@ func (s *stubEngine) ClearLoaderHome(int64) (string, error) {
 func (s *stubEngine) RequestEmptyBin(int64, string) (*storeorders.Order, error) {
 	return nil, s.requestEmptyBinErr
 }
-func (s *stubEngine) RequestFullBin(int64, string) (*storeorders.Order, error) { return nil, nil }
+func (s *stubEngine) RequestFullBin(int64, string) (*storeorders.Order, error) {
+	return nil, s.requestFullBinErr
+}
 
 // Quality containment: the stub answers the happy shape with no order
 // (nil, nil) and has no refusal path.
@@ -306,6 +313,9 @@ func (s *stubEngine) RecallContainedPayload(string, string) (int, []string, erro
 // to. Returning (nil, nil) here would make every handler test assert against a
 // door that creates nothing.
 func (s *stubEngine) CreateRetrieveForAPI(req engine.APIRetrieveRequest) ([]*storeorders.Order, error) {
+	if s.apiRetrieveErr != nil {
+		return nil, s.apiRetrieveErr
+	}
 	count := req.Count
 	if count < 1 {
 		count = 1
@@ -447,8 +457,9 @@ func (s *stubEngine) StyleCATIDPinSaved(int64) { s.pinSavedCalls++ }
 func (s *stubEngine) ChangeoverGateStatus(int64) (bool, []domain.Blocker, error) {
 	return s.gateCanComplete, s.gateBlockers, s.gateErr
 }
-func (s *stubEngine) SwitchNodeToTarget(int64, int64) error   { return nil }
-func (s *stubEngine) ReplanChangeoverNode(int64, int64) error { return nil }
+func (s *stubEngine) HeldForPartner(*domain.Changeover, *domain.NodeTask) string { return "" }
+func (s *stubEngine) SwitchNodeToTarget(int64, int64) error                      { return nil }
+func (s *stubEngine) ReplanChangeoverNode(int64, int64) error                    { return nil }
 func (s *stubEngine) SwitchOperatorStationToTarget(int64, int64) error {
 	return s.switchStationErr
 }

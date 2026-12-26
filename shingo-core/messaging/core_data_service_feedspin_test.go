@@ -105,8 +105,8 @@ func hideTable(t *testing.T, db *store.DB, table string) {
 // register request (no request goes out on a row Core could not check).
 //
 // Every heartbeat here has no Feeds field, which is what an older Edge sends.
-// Its ack carries feeds as {} and no claims or bin_watch key; timezone is
-// there only when a plant zone is configured; display_name only when the
+// Its ack carries keep_presses, feeds as {} and no claims or bin_watch key;
+// timezone only when a plant zone is configured; display_name only when the
 // registry write found the station's row (EdgeHeartbeatAck.DisplayName); owned
 // is null, as to every Edge that sends no owned map.
 func TestFeedsPin_HandleEdgeHeartbeat(t *testing.T) {
@@ -128,24 +128,24 @@ func TestFeedsPin_HandleEdgeHeartbeat(t *testing.T) {
 		{
 			name: "enrolled station, plant zone configured", enroll: true, plantTZ: "America/Chicago",
 			wantTrace:   []string{ack},
-			wantAckKeys: []string{"display_name", "feeds", "owned", "server_ts", "timezone"}, // feeds={}
+			wantAckKeys: []string{"display_name", "feeds", "keep_presses", "owned", "server_ts", "timezone"}, // feeds={}
 		},
 		{
 			name: "enrolled station, plant zone unset", enroll: true, plantTZ: "",
 			wantTrace:   []string{ack},
-			wantAckKeys: []string{"display_name", "feeds", "owned", "server_ts"},
+			wantAckKeys: []string{"display_name", "feeds", "keep_presses", "owned", "server_ts"},
 		},
 		{
 			name: "unenrolled station gets the ack and a register request", enroll: false, plantTZ: "America/Chicago",
 			wantTrace:   []string{ack, regReq},
-			wantAckKeys: []string{"feeds", "owned", "server_ts", "timezone"},
+			wantAckKeys: []string{"feeds", "keep_presses", "owned", "server_ts", "timezone"},
 		},
 		{
 			// Core acks anyway, with only the feed keys it could read (none
 			// for an older Edge); still no register request.
 			name: "registry write fails: ack, no register request", enroll: true, breakRegistry: true, plantTZ: "America/Chicago",
 			wantTrace:   []string{ack},
-			wantAckKeys: []string{"feeds", "owned", "server_ts", "timezone"},
+			wantAckKeys: []string{"feeds", "keep_presses", "owned", "server_ts", "timezone"},
 		},
 	}
 

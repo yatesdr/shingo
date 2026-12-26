@@ -1097,10 +1097,10 @@ func (cm *catidMonitor) fireAutoCutover(in autoCutoverIntent) {
 // callDoor calls the door for an auto-mode cutover intent under cutoverMu,
 // after re-reading there what the decision stood on (autoCutoverMoved): moved
 // names what changed since, and the door is then not called. Gated, the door
-// runs canCompleteChangeover first, which refuses while any node task is
-// non-terminal or an order is still placing a bin at a participant node: the
-// normal "not finished yet" answer, decided again on the process's next poke,
-// or within a minute. Forced — the press has made the incoming part and it was
+// asks its gate first, which refuses while any node task is non-terminal, an
+// order is still placing a bin at a participant node or a side left out holds
+// parts (sidesFilledSince): the normal "not finished yet" answer, decided again
+// on the process's next poke, or within a minute. Forced — the press has made the incoming part and it was
 // counted — the door completes past what the gate waits on, writes it in the
 // row's notes, and leaves the legs running.
 func (cm *catidMonitor) callDoor(in autoCutoverIntent) (blockers []domain.Blocker, moved string, err error) {

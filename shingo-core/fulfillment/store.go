@@ -17,8 +17,7 @@ import (
 // scanner hands s.db whole to dispatch.CheckDropoffCapacity, which declares
 // each read's reason; of those the scanner calls only GetNodeByDotName itself.
 // The rest are what the scanner calls, or hands on to dispatch.WriteQueueDetail
-// (SetOrderQueueDetail), but for ReleaseReservation, which no scanner path
-// calls.
+// (SetOrderQueueDetail).
 type Store interface {
 	plan.CapacityDB
 
@@ -48,7 +47,8 @@ type Store interface {
 	// Mutations performed on the order during fulfillment.
 	//
 	// ReleaseReservation releases the order's soft pending bin reservation only;
-	// no claimed_by is touched, none having been written.
+	// no claimed_by is touched, none having been written. The held-bin arm lets
+	// go with it of a bin no robot can lift.
 	ReleaseReservation(orderID, binID int64) error
 	// ForgetHeldCart forgets a plain order's stale held cart (its row) so the
 	// order re-finds.
@@ -57,7 +57,6 @@ type Store interface {
 	// it is retrying against still exists. Release DELETES the row, so any row
 	// returned here is a live hold.
 	ListReservationsByOrder(orderID int64) ([]reservations.Reservation, error)
-	UpdateOrderSourceNode(id int64, sourceNode string) error
 	// SetOrderQueueDetail records why an order is sitting queued — the generated
 	// sentence, its structured queue code, and the engineer-only cause — together.
 	// The code is typed so a caller cannot pass free text; the sentence comes from

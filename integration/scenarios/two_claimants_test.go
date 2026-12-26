@@ -478,7 +478,8 @@ func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 			_, err := c.b.edge.Engine.StartProcessChangeover(c.b.process, c.b.styleB, "scenario", "")
 			return err
 		})
-		c.whilePumping("the cancel at B", func() error { return c.b.edge.Engine.CancelProcessChangeover(c.b.process) })
+		c.whilePumping("the cancel at B", func() error { return cancelSent(c.b.edge.Engine.CancelProcessChangeover(c.b.process)) })
+		wantNoChangeover(t, c.b.edge, c.b.process)
 		// Core's answers to the seat repairs of B, as Core's outbox holds them
 		// (an answer is a reply there: ReplyAnswer).
 		answered := func() []protocol.SeatRepairAnswer {

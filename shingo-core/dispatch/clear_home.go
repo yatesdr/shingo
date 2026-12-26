@@ -16,6 +16,7 @@ import (
 	"shingocore/dispatch/plan"
 	"shingocore/domain"
 	"shingocore/store"
+	"shingocore/store/audit"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -74,6 +75,9 @@ type ClearJob struct {
 	Empty     *bins.Bin // E, standing on Home
 	Partial   *bins.Bin // P
 	PartialAt *nodes.Node
+	// Pressed is the row of the station's log it was pressed at
+	// (service.PressAnchor), nil for none.
+	Pressed *audit.LogAnchor
 }
 
 // ClearIssue is what IssueClearTx wrote, for AfterClearIssue once committed.

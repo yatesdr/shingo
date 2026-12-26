@@ -135,7 +135,8 @@ func TestReleaseEcho_ACopyForAWaitTheRobotLeftReleasesNothing(t *testing.T) {
 			leg := rlLeg(t, r.db, uuid, StatusStaged, 0, string(mustJSON(t, rlChangeoverLeg())))
 			bin := testdb.CreateBinAtNode(t, r.db, "PART-A", line.ID, "SYN-COPY-BIN")
 			testdb.ClaimBinForTest(t, r.db, bin.ID, leg.ID)
-			testutil.MustNoErr(t, r.db.UpdateOrderSourceNode(leg.ID, line.Name), "the line the count is about")
+			_, err := r.db.Exec(`UPDATE orders SET source_node=$1 WHERE id=$2`, line.Name, leg.ID)
+			testutil.MustNoErr(t, err, "the line the count is about")
 
 			release := func(envID string, count int, kind protocol.UOPDispositionKind) {
 				env, wait := r.d.syntheticEnvelope("line-1"), 0

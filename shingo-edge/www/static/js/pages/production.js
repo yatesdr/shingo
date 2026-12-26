@@ -7,7 +7,7 @@ import { countBoxLabel, countSaid, typedNote } from '/static/shared/count-words.
 import { linePieces, uopRatio } from '/static/shared/count.js';
 import { partPicker, partSource } from '/static/shared/part-picker.js';
 import { toast } from '/static/shared/notice.js';
-import { postAct } from '/static/js/ask-act.js';
+import { postAct, readManualRequests } from '/static/js/ask-act.js';
 
 // production.js: the Production page's operator actions for the per-process
 // node grid, an ES module whose verbs reach the template's data-action
@@ -549,6 +549,8 @@ onSSE('counter-update', function(data) {
     _chartData.hourlyCounts[hour] += delta;
     renderShiftChart();
 });
+// A request made from the form may wait for Core (ask-act.js).
+onSSE('material-refresh', function() { readManualRequests(true); });
 // Core's node list changed: the manual-order form's one list is read again,
 // and a picked node that is no longer on it is unpicked, as a select left on
 // no option sends none.
@@ -689,7 +691,7 @@ async function createOrder() {
         if (answer && answer.pending) { toast(answer.notice, 'info'); resetOrderForm(); return; }
         toast('Order created', 'success');
         resetOrderForm();
-    } catch (e) { toast('Error: ' + e, 'error'); }
+    } catch (e) { toast('Error: ' + e, 'error'); } finally { if (t === 'retrieve') readManualRequests(); }
 }
 
 function resetOrderForm() {

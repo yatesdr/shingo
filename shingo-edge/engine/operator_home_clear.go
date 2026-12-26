@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -11,7 +12,7 @@ import (
 )
 
 // operator_home_clear.go — the station's clear of a dedicated loader's home.
-// The Edge asks once and Core does the rest (shingo-core/engine/clear_home.go):
+// The Edge asks once, a press, and Core does the rest (shingo-core/engine/clear_home.go):
 // the checks, the orders (a compound parent and its plain moves, pushed back
 // here as rows) and the zero of the home's carrier. The Edge creates no order
 // and arms no intent; it records the zero, as every CLEAR does
@@ -21,8 +22,9 @@ import (
 // orders from their rows.
 // PIN: TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing
 
-// HomeClearRefused is Core's one-sentence refusal of a home clear: the one
-// live clear per home (409). The confirm shows it in place of its buttons.
+// HomeClearRefused is Core's one-sentence refusal of a home clear (409): the one
+// live clear per home, a held partial there, or a bin that is no longer the one
+// the person saw. The confirm shows it in place of its buttons.
 type HomeClearRefused struct{ Sentence string }
 
 func (r *HomeClearRefused) Error() string { return r.Sentence }
@@ -62,94 +64,70 @@ func homeClearSentence(arm string) string {
 	return homeClearSaid
 }
 
-// ClearLoaderHome asks Core to clear the home at nodeID and returns the
-// board's one sentence for what Core did.
+// ClearLoaderHome sends the clear of the home at nodeID (askPress), naming the
+// bin the tile shows and its load, and returns the board's one sentence for what
+// Core did.
 func (e *Engine) ClearLoaderHome(nodeID int64) (string, error) {
-	node, read, claim, err := e.loadActiveNode(nodeID)
+	node, _, _, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return "", err
 	}
-	req := protocol.ClearHomeRequest{HomeNode: node.CoreNodeName}
-	ans, status, err := e.sendHomeClear(req, func(late *protocol.ClearHomeResponse, lateStatus int) {
-		if sentence, lerr := e.afterHomeClear(node, read, claim, late, lateStatus); lerr != nil {
-			log.Printf("home_clear: node %s, answered late: %v", node.Name, lerr)
-		} else {
-			log.Printf("home_clear: node %s, answered late: %s", node.Name, sentence)
-		}
-	})
+	binID := e.boardBinID(node.CoreNodeName)
+	row, err := e.pressRow(nil)
 	if err != nil {
 		return "", fmt.Errorf("clear home %s: %w", node.Name, err)
 	}
-	return e.afterHomeClear(node, read, claim, ans, status)
-}
-
-// sendHomeClear is the home clear's one send: an ask (clear_home, which Core
-// answers once per envelope and replays on a repeat), refused when the last
-// ack does not name it. The answer is the door's body at its status.
-// ErrAskPending past AskWait; late then takes the answer when it comes, in
-// this process.
-func (e *Engine) sendHomeClear(req protocol.ClearHomeRequest, late func(*protocol.ClearHomeResponse, int)) (*protocol.ClearHomeResponse, int, error) {
-	if !e.CoreAnswers(protocol.AskClearHome) {
-		return nil, 0, doesNotAnswer(protocol.AskClearHome)
+	a, p, err := e.askPress(node.ID, protocol.AskClearHome, protocol.ClearHomeRequest{HomeNode: node.CoreNodeName,
+		BinID: binID, Epoch: e.boardEpoch(node.CoreNodeName, binID), PressRow: row})
+	var out *PressOut
+	switch {
+	case errors.As(err, &out):
+		return "", out
+	case err != nil:
+		return "", fmt.Errorf("clear home %s: %w", node.Name, err)
+	case a.Status == http.StatusConflict:
+		return "", &HomeClearRefused{Sentence: a.Sentence}
+	case a.Status == http.StatusBadRequest:
+		return "", &HomeClearInvalid{Sentence: a.Sentence}
+	case !a.OK():
+		return "", fmt.Errorf("clear home %s: %w", node.Name, refusalOf(a))
+	case p.said != nil:
+		return "", fmt.Errorf("clear home %s: %w", node.Name, p.said)
 	}
-	a, err := e.AskLate(protocol.AskClearHome, req, AskWait, func(a *protocol.EdgeAnswer) {
-		if ans, status, derr := homeClearAnswer(a); derr == nil {
-			late(ans, status)
-		} else {
-			log.Printf("home_clear: %s, answered late: %v", req.HomeNode, derr)
-		}
-	})
+	ans, err := askInto[protocol.ClearHomeResponse](a)
 	if err != nil {
-		return nil, 0, err
+		return "", fmt.Errorf("clear home %s: %w", node.Name, err)
 	}
-	return homeClearAnswer(a)
-}
-
-// homeClearAnswer is a clear_home answer as the door answered: its body (the
-// ClearHomeResponse at every status) and its status.
-func homeClearAnswer(a *protocol.EdgeAnswer) (*protocol.ClearHomeResponse, int, error) {
-	var ans protocol.ClearHomeResponse
-	if len(a.Body) > 0 {
-		if err := json.Unmarshal(a.Body, &ans); err != nil {
-			return nil, a.Status, fmt.Errorf("decode clear_home answer: %w", err)
-		}
-	} else {
-		ans.Status, ans.Error = "error", a.Sentence
-	}
-	if len(ans.Rows) == 0 {
-		ans.Rows = a.Rows
-	}
-	return &ans, a.Status, nil
-}
-
-// afterHomeClear is the home clear's follow-up on Core's answer: the zero
-// recorded on the seat whenever Core made it, a refusal's rows into the bins
-// copy before its sentence, the board's sentence for the arm Core chose. read
-// is the seat as the tap read it, which the zero is guarded by.
-func (e *Engine) afterHomeClear(node *processes.Node, read *processes.RuntimeState, claim *processes.NodeClaim, ans *protocol.ClearHomeResponse, status int) (string, error) {
-	nodeID := node.ID
-	// The zero stands whenever Core made it (every confirm past the fence and
-	// its checks, whatever arm): record it.
-	if ans.DeltaEpoch != 0 {
-		if err := e.carrierClearedInPlace(processes.CarrierOf(read), node.CoreNodeName, persistedClaimID(claim), ans.BinID, ans.DeltaEpoch, byHomeClear); err != nil {
-			log.Printf("home_clear: record the zero at node %d: %v", nodeID, err)
-		}
-	}
-	if status != http.StatusOK || ans.Status != "ok" {
-		// The refusal redraws the home (and the spot) from Core's rows before
-		// its sentence.
-		e.ApplyNodeBinsRows(ans.Rows)
-		switch {
-		case status == http.StatusConflict && ans.Error != "":
-			return "", &HomeClearRefused{Sentence: ans.Error}
-		case status == http.StatusBadRequest && ans.Error != "":
-			return "", &HomeClearInvalid{Sentence: ans.Error}
-		}
-		if ans.Error != "" {
-			return "", fmt.Errorf("clear home %s: %s", node.Name, ans.Error)
-		}
-		return "", fmt.Errorf("clear home %s: Core answered %d", node.Name, status)
-	}
-	log.Printf("home_clear: node %s cleared by Core (%s arm, job %s)", node.Name, ans.Arm, ans.ParentUUID)
 	return homeClearSentence(ans.Arm), nil
+}
+
+// applyHomeClear is the applier of a home's clear: the zero is recorded on the
+// seat whenever Core made it, on a refusal past it too (the answer names the new
+// load), while the seat may take it (takesAnswer).
+// PIN: TestHomeClear_IsKeptUntilCoreAnswers
+func applyHomeClear(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk, p *press) {
+	if p == nil || len(a.Body) == 0 {
+		return
+	}
+	var ans protocol.ClearHomeResponse
+	if err := json.Unmarshal(a.Body, &ans); err != nil {
+		p.said = fmt.Errorf("decode clear_home answer: %w", err)
+		return
+	}
+	if ans.DeltaEpoch == 0 {
+		return
+	}
+	at, err := e.whereTapped(p)
+	if err != nil {
+		p.said = fmt.Errorf("Core cleared it, and the station has no node for %s: %w", p.NodeName, err)
+		return
+	}
+	log.Printf("home_clear: node %s cleared by Core (%s arm, job %s)", at.node.Name, ans.Arm, ans.ParentUUID)
+	if !e.takesAnswer(at, ans.BinID, ans.DeltaEpoch) {
+		e.logRefusedCartWrite("the home clear's zero", at.node.ID, at.node.CoreNodeName, fmt.Sprintf("bin %d", ans.BinID), "")
+		return
+	}
+	if err := e.carrierClearedInPlace(processes.CarrierOf(at.seat), at.node.CoreNodeName, persistedClaimID(at.claim), ans.BinID, ans.DeltaEpoch, byHomeClear); err != nil {
+		log.Printf("home_clear: record the zero at node %d: %v", at.node.ID, err)
+	}
 }

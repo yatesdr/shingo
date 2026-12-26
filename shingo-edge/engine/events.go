@@ -160,7 +160,8 @@ const (
 	// EventChangeoverChanged fires when the engine changes a changeover with
 	// no door to tell the stations (ChangeoverChangedEvent): a CANCEL marked it
 	// cancelling, a cancel finished (finishCancelIfClear), in the tap or after
-	// it, or Core's refusal of a CANCEL put it back to active (cancelRefused).
+	// it, Core's refusal of a CANCEL put it back to active (cancelRefused), or a
+	// refused cutover put a side back to waiting (swapFilledSides).
 	// The stations are told as a door tells them (SSE "changeover-update").
 	EventChangeoverChanged
 )

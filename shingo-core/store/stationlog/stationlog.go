@@ -246,16 +246,25 @@ func applyOnce(db *sql.DB, p Page, byRow bool, beforeCommit func(*sql.Tx) error)
 }
 
 // judgeAndCount takes a cutover row among the rows a live page stored first
-// (applyCutover), so the judging folds from its declarations, then judges the
+// (applyCutover), and places the counts made at Core while the station did not
+// hear it (placeCounts), so the judging folds from both, then judges the
 // rows (judgeRows), after marking the ones that are a counter's first count
 // since the station's era closed (markFirstSinceClose), then counts into
 // their carts the verdicts of the rows and of the waits they settled standing
-// (countDraws), then declares each person's count among them (declarePersons).
-// It returns the cutover row taken and every change to a cart's count, the
-// carry's first.
+// (countDraws), then declares each person's count among them (declarePersons),
+// then folds each placed count's cart (recountPlaced). It returns the cutover
+// row taken and every change to a cart's count, the carry's first.
 func judgeAndCount(tx *sql.Tx, at helpers.StationApplied, p Page, last int64, stored []int64) (*Cutover, []Counted, error) {
 	rows := storedRows(p.Rows, stored)
 	cut, counted, err := applyCutover(tx, p.Station, p.Era, rows, p.Effects)
+	if err != nil {
+		return nil, nil, err
+	}
+	since, err := unheardSince(tx, p, rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	placed, err := placeCounts(tx, p.Station, p.Era, last, since)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -279,7 +288,11 @@ func judgeAndCount(tx *sql.Tx, at helpers.StationApplied, p Page, last int64, st
 	if err != nil {
 		return nil, nil, err
 	}
-	return cut, append(append(counted, drawn...), persons...), nil
+	recounted, err := recountPlaced(tx, p.Station, p.Era, last, placed)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cut, slices.Concat(counted, drawn, persons, recounted), nil
 }
 
 // storedRows is the rows of a page the apply stored (ids, ascending): less

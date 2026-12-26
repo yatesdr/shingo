@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"shingo/protocol/testutil"
 	"shingoedge/store/stationlog"
@@ -28,6 +29,8 @@ func TestRecordBinCount_DeclaresToCoreAndTakesTheAnswerBack(t *testing.T) {
 		LogEra    int64  `json:"log_era"`
 		LogID     int64  `json:"log_id"`
 		Gen       int64  `json:"gen"`
+		// PressedAt is when the count was pressed.
+		PressedAt time.Time `json:"pressed_at"`
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +63,11 @@ func TestRecordBinCount_DeclaresToCoreAndTakesTheAnswerBack(t *testing.T) {
 
 	head, err := stationlog.Head(db.DB)
 	testutil.MustNoErr(t, err, "the log's head before the count")
+	before := time.Now()
 	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 200, "operator-under-test"), "RecordBinCount")
+	if declared.PressedAt.Before(before) || declared.PressedAt.After(time.Now()) {
+		t.Errorf("the ask says it was pressed at %v, want the press's own time, %v", declared.PressedAt, before)
+	}
 	if declared.LogID == 0 || declared.LogEra != head.Era || declared.LogID != head.ID || declared.Gen != 4 {
 		t.Errorf("the ask carried log (%d, %d) gen %d, want the head (%d, %d) and the seat's generation 4",
 			declared.LogEra, declared.LogID, declared.Gen, head.Era, head.ID)

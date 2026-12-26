@@ -56,7 +56,6 @@ type fakeStore struct {
 	clearedBinIDs        []int64    // orderIDs that FORGOT a stale held-bin pointer
 	errListReservations  error      // inject to make the reservations read fail
 	binIDUpdates         [][2]int64 // (orderID, binID)
-	sourceNodeUpdates    []sourceNodeUpdate
 	statusUpdates        []statusUpdate
 	queueReasons         []queueReasonUpdate
 	capacityExcludeIDs   []int64 // excludeID passed to each capacity-gate in-flight count
@@ -68,11 +67,6 @@ type queueReasonUpdate struct {
 	Reason  string
 	Code    string
 	Cause   string
-}
-
-type sourceNodeUpdate struct {
-	OrderID    int64
-	SourceNode string
 }
 
 type statusUpdate struct {
@@ -225,13 +219,6 @@ func (f *fakeStore) ListReservationsByOrder(orderID int64) ([]reservations.Reser
 		}
 	}
 	return out, nil
-}
-
-func (f *fakeStore) UpdateOrderSourceNode(id int64, sourceNode string) error {
-	f.sourceNodeUpdates = append(f.sourceNodeUpdates, sourceNodeUpdate{
-		OrderID: id, SourceNode: sourceNode,
-	})
-	return nil
 }
 
 // UpdateOrderStatus is not a Store method (the scanner transitions via

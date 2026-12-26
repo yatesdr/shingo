@@ -96,7 +96,7 @@ func (e *Engine) HandleUOPAdjustment(adj protocol.UOPAdjustment) {
 	// A count Core declared at a row of this station's log (a line count's
 	// row, else the row Core had applied) is applied there, rebased by what
 	// the seat's rows after it moved the cart by, or not at all where one of
-	// them set the cart's count since (countAtRow). One rule for every count,
+	// them is a later count of the cart (countAtRow). One rule for every count,
 	// a reset's included: never the absolute write below.
 	// PIN: TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt
 	// PIN: TestScenario_CountDecl_ALateResetIsRebasedToCores (integration)
@@ -104,10 +104,10 @@ func (e *Engine) HandleUOPAdjustment(adj protocol.UOPAdjustment) {
 		if e.deltaSink() == nil {
 			return
 		}
-		applied, remaining, _ := e.countAtRow(node, adj.BinID, adj.NewRemaining, adj.Actor,
-			stationlog.Ref{Era: adj.LogEra, ID: adj.LogID},
+		at := stationlog.Ref{Era: adj.LogEra, ID: adj.LogID}
+		applied, remaining, _ := e.countAtRow(node, adj.BinID, adj.NewRemaining, adj.Actor, at,
 			func(ex processes.DBTX, n int) (bool, error) {
-				return e.deltaSink().CountFromCore(ex, node.ID, rt.ActiveClaimID, adj.BinID, adj.Epoch, n, adj.Actor)
+				return e.deltaSink().CountFromCore(ex, node.ID, rt.ActiveClaimID, adj.BinID, adj.Epoch, n, adj.Actor, at)
 			})
 		if applied {
 			e.recordDeclaredPart(node, adj)
@@ -267,7 +267,8 @@ func (e *Engine) releasedWord(adj protocol.UOPAdjustment) {
 func (e *Engine) writeCoreCount(node *processes.Node, rt *processes.RuntimeState, adj protocol.UOPAdjustment) (bool, error) {
 	e.countMu.Lock()
 	landed, err := e.writeCountClearingHold(node, !protocol.IsLifecycleActor(adj.Actor), func(ex processes.DBTX) (bool, error) {
-		return e.deltaSink().CountFromCore(ex, node.ID, rt.ActiveClaimID, adj.BinID, adj.Epoch, adj.NewRemaining, adj.Actor)
+		return e.deltaSink().CountFromCore(ex, node.ID, rt.ActiveClaimID, adj.BinID, adj.Epoch, adj.NewRemaining, adj.Actor,
+			stationlog.Ref{})
 	})
 	e.countMu.Unlock()
 	if err == nil && !landed {

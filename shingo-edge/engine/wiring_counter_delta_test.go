@@ -15,6 +15,7 @@ import (
 	"shingoedge/store/catalog"
 	"shingoedge/store/lineside"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 	"shingoedge/uop"
 )
 
@@ -64,10 +65,10 @@ type writeActiveBinIDer interface {
 	ClearProcessNodeActiveBinAndCount(processNodeID int64) error
 	LeaveProcessNodeSeat(ex processes.DBTX, processNodeID int64, l processes.Leave) (bool, error)
 	SetProcessNodeRuntimeWithBinAndEpoch(processNodeID int64, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOP int) error
-	SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, read processes.Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOP int) (bool, error)
+	SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int) (bool, error)
 	SetProcessNodeActiveClaim(processNodeID int64, activeClaimID *int64) error
 	SetProcessNodeRuntimeClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, remainingUOP int, binID, deltaEpoch int64, by string) (bool, error)
-	SetProcessNodeCountFromCoreIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error)
+	SetProcessNodeCountFromCoreIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string, at stationlog.Ref) (bool, error)
 	BindEmptySlotUnlessDeparted(processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error)
 	BindEmptySlotUnlessDepartedIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error)
 	BindLandingAt(processNodeID int64, l processes.LandingBind) (bool, bool, error)
@@ -194,28 +195,28 @@ type fakeManualLoadCall struct {
 	UOP     int
 }
 
-// ManualLoad records the call and, with a db, makes the LOAD's guarded write;
+// ManualLoad records the call and, with a db, makes the LOAD's write;
 // with no db it reports the write landed.
-func (s *fakeDeltaSink) ManualLoad(ex processes.DBTX, read processes.Carrier, activeClaimID *int64, binID *int64, deltaEpoch int64, uop int) (bool, error) {
+func (s *fakeDeltaSink) ManualLoad(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int) (bool, error) {
 	s.mu.Lock()
-	s.manualLoadCalls = append(s.manualLoadCalls, fakeManualLoadCall{read.NodeID(), activeClaimID, binID, deltaEpoch, uop})
+	s.manualLoadCalls = append(s.manualLoadCalls, fakeManualLoadCall{nodeID, activeClaimID, &binID, deltaEpoch, uop})
 	db := s.db
 	s.mu.Unlock()
 	if db != nil {
-		return db.SetProcessNodeRuntimeForLoadIn(ex, read, activeClaimID, binID, deltaEpoch, uop)
+		return db.SetProcessNodeRuntimeForLoadIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop)
 	}
 	return true, nil
 }
 
 // CountFromCore records the call and, with a db, makes the guarded count
 // write; with no db it reports the count landed.
-func (s *fakeDeltaSink) CountFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error) {
+func (s *fakeDeltaSink) CountFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string, at stationlog.Ref) (bool, error) {
 	s.mu.Lock()
 	s.countFromCoreCalls = append(s.countFromCoreCalls, fakeManualLoadCall{nodeID, activeClaimID, &binID, deltaEpoch, uop})
 	db := s.db
 	s.mu.Unlock()
 	if db != nil {
-		return db.SetProcessNodeCountFromCoreIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop, by)
+		return db.SetProcessNodeCountFromCoreIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop, by, at)
 	}
 	return true, nil
 }

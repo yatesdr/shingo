@@ -24,6 +24,7 @@ form after: mo-type="move" mo-node="" mo-qty="2" mo-pickup="DOCK-1" mo-delivery=
 ## retrieve: process node "Slot one" (Delivery autofilled from it), staging GRP-A
 picks: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
 POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":"","staging_node":"GRP-A"}
+GET /manual-order
 answer: 200 {"id":41,"uuid":"u-41"}
 shows: toast success: "Order created"
 form after: mo-type="retrieve" mo-node="" mo-qty="1" mo-pickup="" mo-delivery="" mo-staging=""
@@ -31,6 +32,7 @@ form after: mo-type="retrieve" mo-node="" mo-qty="1" mo-pickup="" mo-delivery=""
 ## retrieve: a node group picked as Delivery, no process node
 picks: mo-type="retrieve" mo-node="" mo-qty="1" mo-pickup="" mo-delivery="GRP-A" mo-staging=""
 POST /api/orders/retrieve {"process_node_id":null,"quantity":1,"delivery_node":"GRP-A","source_node":""}
+GET /manual-order
 answer: 200 {"id":41,"uuid":"u-41"}
 shows: toast success: "Order created"
 form after: mo-type="retrieve" mo-node="" mo-qty="1" mo-pickup="" mo-delivery="" mo-staging=""
@@ -38,6 +40,7 @@ form after: mo-type="retrieve" mo-node="" mo-qty="1" mo-pickup="" mo-delivery=""
 ## retrieve refused: Core made none at the loader (409)
 picks: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
 POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":"","staging_node":"GRP-A"}
+GET /manual-order
 answer: 409 {"error":"node SLOT-A1: no empty ordered — SLOT-A1: window-reserved"}
 shows: toast error: "Error: node SLOT-A1: no empty ordered — SLOT-A1: window-reserved"
 form after: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
@@ -45,17 +48,19 @@ form after: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="
 ## retrieve pending: 202, then Create again inside the hold
 picks: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
 POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":"","staging_node":"GRP-A"}
+GET /manual-order
 answer: 202 {"notice":"Request sent","pending":true,"status":"pending"}
 shows: toast info: "Request sent"
 form after: mo-type="retrieve" mo-node="" mo-qty="1" mo-pickup="" mo-delivery="" mo-staging=""
-again (same act, inside ASK_HOLD_MS): (no request)
+again (same act, inside ASK_HOLD_MS): GET /manual-order
 shows: toast info: "Request sent"
-past the hold: POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":""}
+past the hold: POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":""} GET /manual-order
 shows: toast success: "Order created"
 
 ## retrieve 500 (writeError)
 picks: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
 POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":"","staging_node":"GRP-A"}
+GET /manual-order
 answer: 500 {"error":"create retrieve: database is locked"}
 shows: toast error: "Error: create retrieve: database is locked"
 form after: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
@@ -63,6 +68,7 @@ form after: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="
 ## retrieve 500 from a panic (Recoverer: empty body)
 picks: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
 POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":"","staging_node":"GRP-A"}
+GET /manual-order
 answer: 500 (empty body)
 shows: toast error: "Error: Server error (500)"
 form after: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
@@ -70,6 +76,7 @@ form after: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="
 ## retrieve, fetch rejects
 picks: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"
 POST /api/orders/retrieve {"process_node_id":2,"quantity":1,"delivery_node":"SLOT-A1","source_node":"","staging_node":"GRP-A"}
+GET /manual-order
 answer: fetch rejects (TypeError: Failed to fetch)
 shows: toast error: "Error: TypeError: Failed to fetch"
 form after: mo-type="retrieve" mo-node="2" mo-qty="1" mo-pickup="" mo-delivery="SLOT-A1" mo-staging="GRP-A"

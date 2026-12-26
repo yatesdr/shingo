@@ -71,13 +71,13 @@ function refusalURL(nodeID) {
 
 // THE CONFIRM IS NOT CEREMONY. Reporting no parts tells another operator their
 // material is not coming and may end with them abandoning a run; withdrawing
-// surprises a cell that has already acted on being told. Either one is a single
+// surprises a line that has already acted on being told. Either one is a single
 // tap on a screen being read from a forklift position.
 export function confirmRefuseSupply(nodeID, code, onDone) {
     if (!code) { toast('Pick a part first', 'warning', STATION_TOASTS); return; }
     askConfirm(
         'NO ' + code + ' AVAILABLE?',
-        'The cell waiting on this part will be told, and asked whether to keep waiting or change over.',
+        'The line waiting on this part will be told, and asked whether to keep waiting or change over.',
         'YES — TELL THEM',
         function () { postAction(refusalURL(nodeID), { payload_code: code }, onDone); },
     );
@@ -87,7 +87,7 @@ export function confirmUndoSupplyRefusal(nodeID, code, onDone) {
     if (!code) return;
     askConfirm(
         'WITHDRAW THE REFUSAL FOR ' + code + '?',
-        'The cell may already have acted on being told the part was not coming.',
+        'The line may already have acted on being told the part was not coming.',
         'YES — I CAN SUPPLY',
         function () { doUndo(nodeID, code, onDone); },
     );

@@ -85,13 +85,13 @@ The work is **per node**, not per changeover. START puts every changing node in 
 | Node task state | What the operator sees |
 |-----------------|------------------------|
 | `waiting` | "Ordered once Core has answered and the robots already in process here are clear", the reason if it could not be planned, **Skip** |
-| `swap_required` | "Not ordered yet", the reason if there is one, **Retry**, **Skip**. A Sequential A/B side waiting for its partner's cart reads so until its own order is made, and its Retry is refused, saying so |
+| `swap_required` | "Not ordered yet", the reason if there is one, **Retry**, **Skip**. A Sequential A/B side waiting for its partner reads "Ordered once *partner* has its new bin", with **Skip** alone |
 | `staging_requested` | "Robots ordered: in progress" |
 | `empty_requested` | "Old bin being taken away" (a drop marked for a tool change) |
 | `line_cleared` | a drop: "Line cleared"; otherwise "Line cleared: new bin to come", **Skip** |
 | `released` / `switched` | "Complete" |
 | `unchanged` | "No change needed" |
-| `error` | the reason START gave (the task's note), **Retry**, **Skip**. Retry is refused, saying why, while one of the node's orders is still live, and on a Sequential A/B side that waits for its partner |
+| `error` | the reason START gave (the task's note), **Retry**, **Skip**. Retry is refused, saying why, while one of the node's orders is still live. A Sequential A/B side waiting for its partner reads "Retry once *partner* has its new bin" in its place |
 | `capacity_blocked` | the reason, "Waiting for downstream capacity", **Retry**, **Skip** |
 | `abandoned` | "Supply abandoned" |
 | `cancelled` | "Cancelled" |

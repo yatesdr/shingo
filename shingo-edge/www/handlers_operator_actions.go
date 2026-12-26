@@ -49,7 +49,7 @@ func writeMaterialRequestError(w http.ResponseWriter, nodeID int64, kind string,
 	// client that knows about it to render this quietly rather than in the
 	// colour reserved for things that are broken.
 	if advisory(err) {
-		writeAdvisoryRefusal(w, err.Error())
+		writeAdvisoryRefusal(w, err)
 		return
 	}
 	writeError(w, http.StatusBadRequest, err.Error())

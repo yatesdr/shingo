@@ -37,17 +37,12 @@ func TestBurialGuard_RefusesInFrontOfABinAnOrderHasResolvedOnto(t *testing.T) {
 		t.Fatalf("the fixture bin is claimed (%v) — this test is about a bin between claims", err)
 	}
 
-	// THE DEMAND THAT HAS CHOSEN IT. bin_id and source_node together are what a
-	// resolve writes, and both are needed: bin_id says which bin, source_node says
-	// this order is coming TO that slot rather than having delivered something
-	// there. No claim is held while it waits for a robot.
-	slot3, err := db.GetNode(slot3ID)
-	if err != nil || slot3 == nil {
-		t.Fatalf("read the deep slot: %v", err)
-	}
+	// THE DEMAND THAT HAS CHOSEN IT. Its row names no source: it asked for the
+	// part and keeps that until its robot is sent. What says it is coming to that
+	// slot is its bin standing there (orders.SourceNodeSQL). No claim is held while
+	// it waits for a robot.
 	demand := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.Status = protocol.StatusPending
-		o.SourceNode = slot3.Name
 		o.HoldFromBirth(bin.ID)
 	})
 	// The soft hold a resolve stamps bin_id with. A reservation alone does not

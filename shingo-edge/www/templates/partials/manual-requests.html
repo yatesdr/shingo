@@ -1,0 +1,3 @@
+{{define "manual-requests"}}
+<div id="mo-requests">{{range .ManualRequests}}<p class="{{if .Refused}}chip-warn{{else}}text-muted-sm{{end}}">{{.Text}}</p>{{end}}</div>
+{{end}}
