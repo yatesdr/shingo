@@ -23,11 +23,13 @@ import (
 // windowPresses is every verb of the station's pages that takes a place (pageVerbs:
 // a nodeID or a processNodeID), pressed at node of process.
 var windowPresses = map[string]func(e *Engine, node, process int64) error{
-	"LoadBin":                     func(e *Engine, n, _ int64) error { return e.LoadBin(n, "PART-W", declaredUOP(5), scManifest) },
-	"ClearBin":                    func(e *Engine, n, _ int64) error { return e.ClearBin(n, "", false, nil) },
-	"PushBin":                     func(e *Engine, n, _ int64) error { return e.PushBin(n, 77) },
-	"RecordBinCount":              func(e *Engine, n, _ int64) error { return e.RecordBinCount(n, 3, "op") },
-	"ClearLoaderHome":             func(e *Engine, n, _ int64) error { _, err := e.ClearLoaderHome(n); return err },
+	"LoadBin": func(e *Engine, n, _ int64) error {
+		return e.LoadBin(n, drawn(e, n), "PART-W", declaredUOP(5), scManifest)
+	},
+	"ClearBin":                    func(e *Engine, n, _ int64) error { return e.ClearBin(n, drawn(e, n), "", false, nil) },
+	"PushBin":                     func(e *Engine, n, _ int64) error { return e.PushBin(n, drawn(e, n)) },
+	"RecordBinCount":              func(e *Engine, n, _ int64) error { return e.RecordBinCount(n, drawn(e, n), 3, "op") },
+	"ClearLoaderHome":             func(e *Engine, n, _ int64) error { _, err := e.ClearLoaderHome(n, drawn(e, n)); return err },
 	"RequestEmptyBin":             func(e *Engine, n, _ int64) error { _, err := e.RequestEmptyBin(n, "PART-W"); return err },
 	"RequestFullBin":              func(e *Engine, n, _ int64) error { _, err := e.RequestFullBin(n, "PART-W"); return err },
 	"RequestNodeMaterial":         func(e *Engine, n, _ int64) error { _, err := e.RequestNodeMaterial(n, 1); return err },

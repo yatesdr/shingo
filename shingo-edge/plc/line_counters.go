@@ -103,7 +103,8 @@ func (m *Manager) pollLineCounter(lc counters.LineCounter) {
 		}
 		return
 	}
-	read := CountedLineRead{CounterID: lc.ID, ProcessID: lc.ProcessID, PLCName: lc.PLCName, At: clock.Now().UTC()}
+	read := CountedLineRead{CounterID: lc.ID, ProcessID: lc.ProcessID, PLCName: lc.PLCName, At: clock.Now().UTC(),
+		DeepestRunOut: lc.DeepestRunOut}
 	var moved []lineTag
 	var anomalies []string
 	for i, t := range tags {

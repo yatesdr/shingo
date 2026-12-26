@@ -422,3 +422,42 @@ func TestIntentWorker_AStoppedEngineReleasesNothing(t *testing.T) {
 		t.Errorf("the evac's declared count = %d, want %d", deref(rel.RemainingUOP), fxCount-6)
 	}
 }
+
+// TestRelease_ACoreThatDoesNotGiveThePoint: a RELEASE at a Core that is not heard
+// yet is held and goes when it is, as at one that is away. At a Core whose ack
+// names no release points no wait brings one, so it is refused, nothing is
+// remembered, and it says that Core must be updated.
+func TestRelease_ACoreThatDoesNotGiveThePoint(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		core, says, evac string
+		ack              func(*Engine)
+	}{
+		{"not heard yet", "waiting for Core", "held@0", beforeAnyAck},
+		{"older than this Edge", "cannot RELEASE — Core must be updated, nothing was done", "-",
+			func(e *Engine) { e.setAskKinds(kindsBut(protocol.AskReleasePoints)) }},
+	} {
+		t.Run(c.core, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			pairAt(pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume},
+				"evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+			h.eng.points = nil // the ask, as a plant's
+			c.ack(h.eng)
+			h.mark()
+
+			err := pairClick(dispEmpty)(h)
+
+			var held *release.HeldError
+			if err == nil || err.Error() != c.says || errors.As(err, &held) != (c.evac == "held@0") {
+				t.Errorf("RELEASE = %v, want %q", err, c.says)
+			}
+			if got := intentOf(h, "evac"); got != c.evac {
+				t.Errorf("the evac's intent = %s, want %s", got, c.evac)
+			}
+			if got := h.releasedSinceMark(); len(got) != 0 {
+				t.Errorf("released %v, want none", got)
+			}
+		})
+	}
+}

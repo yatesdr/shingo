@@ -3,7 +3,6 @@ package engine
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
+	"shingoedge/corelink"
 	"shingoedge/internal/askbridge"
 	"shingoedge/service"
 )
@@ -135,7 +135,7 @@ func TestAsk_AnsweredInTime(t *testing.T) {
 	if r.err != nil || r.a == nil || r.a.Sentence != "no" {
 		t.Fatalf("Ask = %+v, %v", r.a, r.err)
 	}
-	if got := e.boardBinID("GRP.S1"); got != 9 {
+	if got := heldBin(e, "GRP.S1"); got != 9 {
 		t.Errorf("the answer's row was not written before the tap got it: bin %d, want 9", got)
 	}
 	if n := e.PendingAsks(); n != 0 {
@@ -160,13 +160,13 @@ func TestAsk_AnswerAfterTheWaitIsStillApplied(t *testing.T) {
 	env, _ := askSent(t, e)
 	e.HandleEdgeAnswer(answerTo(env), &protocol.EdgeAnswer{Kind: protocol.AskBinClear, Status: protocol.AnswerOK,
 		Rows: []protocol.NodeBinsRow{{Node: "GRP.S1", State: protocol.BinsStateOccupied, Occupied: true, BinID: 5}}})
-	if applied != 1 || e.boardBinID("GRP.S1") != 5 {
-		t.Errorf("late answer: applier ran %d, bin %d; want 1 and 5", applied, e.boardBinID("GRP.S1"))
+	if applied != 1 || heldBin(e, "GRP.S1") != 5 {
+		t.Errorf("late answer: applier ran %d, bin %d; want 1 and 5", applied, heldBin(e, "GRP.S1"))
 	}
 	e.HandleEdgeAnswer(&protocol.Envelope{CorID: "from-before-a-restart"}, &protocol.EdgeAnswer{Kind: protocol.AskBinClear,
 		Status: protocol.AnswerOK, Rows: []protocol.NodeBinsRow{{Node: "GRP.S1", State: protocol.BinsStateEmpty}}})
-	if applied != 2 || e.boardBinID("GRP.S1") != 0 {
-		t.Errorf("an answer to an ask this Edge never held: applier ran %d, bin %d; want 2 and 0", applied, e.boardBinID("GRP.S1"))
+	if applied != 2 || heldBin(e, "GRP.S1") != 0 {
+		t.Errorf("an answer to an ask this Edge never held: applier ran %d, bin %d; want 2 and 0", applied, heldBin(e, "GRP.S1"))
 	}
 }
 
@@ -230,17 +230,18 @@ func TestAskInto_TheDoorsReturnShapes(t *testing.T) {
 }
 
 // TestAskOrRefuse_ACoreWithoutTheKindIsRefused: a kind the last ack did not
-// name is refused before anything is sent (ErrCoreDoesNotAnswer, naming the
-// kind), and nothing is put on the outbox.
+// name is refused before anything is sent (ErrCoreOlder), and nothing is put on
+// the outbox.
 func TestAskOrRefuse_ACoreWithoutTheKindIsRefused(t *testing.T) {
 	t.Parallel()
 	e, _ := binsEngine(t, testEngineDB(t))
+	e.setAskKinds([]string{protocol.AskPreflight})
 	got, err := askOrRefuse[BinCountResponse](e, protocol.AskBinCount, protocol.BinCountRequest{})
-	if got != nil || !errors.Is(err, ErrCoreDoesNotAnswer) || !strings.Contains(err.Error(), protocol.AskBinCount) {
-		t.Errorf("a kind Core does not answer: %+v, %v, want ErrCoreDoesNotAnswer naming %s", got, err, protocol.AskBinCount)
+	if got != nil || !errors.Is(err, corelink.ErrCoreOlder) {
+		t.Errorf("a kind Core does not answer: %+v, %v, want ErrCoreOlder", got, err)
 	}
-	if _, _, err := e.askPress(1, protocol.AskBinClear, protocol.BinClearRequest{}); !errors.Is(err, ErrCoreDoesNotAnswer) {
-		t.Errorf("a press: %v, want ErrCoreDoesNotAnswer", err)
+	if _, _, err := e.askPress(1, protocol.AskBinClear, protocol.BinClearRequest{}); !errors.Is(err, corelink.ErrCoreOlder) {
+		t.Errorf("a press: %v, want ErrCoreOlder", err)
 	}
 	msgs, lerr := e.db.ListPendingOutbox(10)
 	testutil.MustNoErr(t, lerr, "list outbox")

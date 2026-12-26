@@ -21,7 +21,7 @@ func TestSourcingFeed_TheHeartbeatQuotesTheCache(t *testing.T) {
 	if d, ok := eng.FeedDigests()[protocol.FeedSourcing]; !ok || d != empty {
 		t.Fatalf("before any ack or copy: heartbeat sourcing = %q (named %v), want named, the empty cache's %q", d, ok, empty)
 	}
-	if received, _ := eng.FeedTimes(protocol.FeedSourcing); !received.IsZero() {
+	if received, _, _ := eng.FeedTimes(protocol.FeedSourcing); !received.IsZero() {
 		t.Fatalf("nothing applied yet, but the copy has a received time %v", received)
 	}
 
@@ -35,7 +35,7 @@ func TestSourcingFeed_TheHeartbeatQuotesTheCache(t *testing.T) {
 	if got := eng.FeedDigests()[protocol.FeedSourcing]; got != want {
 		t.Errorf("after the snapshot: heartbeat sourcing = %q, want Core's digest of the same verdicts %q", got, want)
 	}
-	if received, _ := eng.FeedTimes(protocol.FeedSourcing); received.IsZero() {
+	if received, _, _ := eng.FeedTimes(protocol.FeedSourcing); received.IsZero() {
 		t.Error("the snapshot applied, but the copy has no received time")
 	}
 

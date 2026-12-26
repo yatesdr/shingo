@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 
@@ -34,8 +35,10 @@ const (
 	// reading (BinsToReachThreshold); subtracts the demand episode's live
 	// orders; refused at an operator-driven loader.
 	ReplenishByThreshold ReplenishOrigin = "threshold"
-	// ReplenishByOperator: a person asked for Want carriers. Sized as asked;
-	// subtracts the asking episode's live orders.
+	// ReplenishByOperator: a person asked for Want carriers. Sized as asked. An
+	// ask for empties subtracts the asking episode's live orders; one for fulls
+	// does not, as an unloader's windows do not wait for each other: what stands
+	// at or is coming to a window keeps that window alone (byWindow).
 	ReplenishByOperator ReplenishOrigin = "operator"
 	// ReplenishBySideCycle: a release offered an unloader its parts (the side
 	// cycle's full-in; ReplenishRequest.Payloads, decided in order). Sized as asked
@@ -106,6 +109,14 @@ type ReplenishRequest struct {
 	Seen *protocol.LoaderSeen
 }
 
+// byWindow reports whether req is a person's ask for fulls, which counts what
+// stands at or is coming to each window it could go to (plan.LoaderWindows) and
+// nothing at the others.
+// PIN: TestScenario_LoaderWindow_AFullForEachWindow
+func (r ReplenishRequest) byWindow() bool {
+	return r.Origin == ReplenishByOperator && r.OrderType == OrderTypeRetrieve
+}
+
 // ReplenishResult is what happened, in enough detail to explain a quiet run.
 //
 // A result with Created empty is the COMMON case and not a failure: the loader
@@ -123,7 +134,9 @@ type ReplenishResult struct {
 	HeldBy map[string]string
 	// Skipped explains a run that created nothing for a reason that is not
 	// per-window: at threshold, no capacity figure, loader serves no such
-	// payload. Empty when the per-window detail in HeldBy is the whole story.
+	// payload. Empty when the per-window detail in HeldBy is the whole story,
+	// but for a person's ask for fulls, whose windows it names in words
+	// (heldWords).
 	Skipped string
 	// Parts is a side-cycle ask's outcome per part, in the order asked; Created
 	// is every part's orders together. Nil for the other origins.
@@ -220,7 +233,8 @@ func (d *Dispatcher) episodeOutstanding(originID string) (int, error) {
 // subtracted is what an ask subtracts from its want, by origin, or why it
 // orders nothing at all. The threshold and operator origins subtract the
 // episode's live orders (episodeOutstanding), and a person's request what was
-// ordered since it was pressed, if that is more (orderedSince). The side cycle
+// ordered since it was pressed, if that is more (orderedSince): that alone for
+// fulls (byWindow), so nothing is read of the episode. The side cycle
 // has no episode, so it asks the loader in one statement (ReadPartAtLoader):
 // the part's live orders of this intent across the loader's windows are
 // subtracted, and a bin of the part standing on a target window stops the ask,
@@ -228,6 +242,9 @@ func (d *Dispatcher) episodeOutstanding(originID string) (int, error) {
 // be read as coming is not created again.
 // PIN: TestConsumeVectors_Core, TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate
 func (d *Dispatcher) subtracted(req ReplenishRequest, cfg LoaderReplenishConfig, in loaders.DeliveryTargetsInput, intent string) (int, string) {
+	if req.byWindow() {
+		return d.orderedSince(req, in)
+	}
 	if req.Origin != ReplenishBySideCycle {
 		n, err := d.episodeOutstanding(req.OriginID)
 		if err != nil {
@@ -546,6 +563,9 @@ func (d *Dispatcher) replenishLocked(req ReplenishRequest, cfg LoaderReplenishCo
 		}
 		res.Created = append(res.Created, order)
 	}
+	if req.byWindow() && len(res.Created) == 0 {
+		res.Skipped = heldWords(res.HeldBy)
+	}
 
 	// The decision record. want= is what the loop needed, targets= how many places
 	// there were to put it, created= what was made, held= how many windows refused
@@ -555,6 +575,23 @@ func (d *Dispatcher) replenishLocked(req ReplenishRequest, cfg LoaderReplenishCo
 	d.dbg("loader_replenish loader=%d payload=%s want=%d budget=%d targets=%d created=%d held=%d",
 		req.LoaderID, req.PayloadCode, res.Want, w.Budget, w.Targets, len(res.Created), len(res.HeldBy))
 	return nil
+}
+
+// heldWords says why no window could take the full a person asked for: what
+// stands at or is coming to each.
+func heldWords(held map[string]string) string {
+	words := make([]string, 0, len(held))
+	for _, node := range slices.Sorted(maps.Keys(held)) {
+		switch held[node] {
+		case string(plan.CauseDropoffOccupied):
+			words = append(words, "a bin stands at "+node)
+		case string(plan.CauseDropoffInflight), "window-reserved", "window-order-open":
+			words = append(words, "a bin is coming to "+node)
+		default:
+			words = append(words, "could not look at "+node)
+		}
+	}
+	return strings.Join(words, "; ")
 }
 
 // admitReplenishOrder builds and admits one carrier pull through

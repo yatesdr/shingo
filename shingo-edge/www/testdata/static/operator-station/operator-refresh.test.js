@@ -1108,7 +1108,7 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     unread.bins = { known: false };
     served = unread;
     await refetch();
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], { bin_id: 7, epoch: 3 });
     const confirmLoad = document.getElementById('load-bin-submit');
     const waited = [confirmLoad.textContent, confirmLoad.disabled];
     served = pressView();
@@ -1124,6 +1124,14 @@ eq(['order-update', 'bins', 'supply-refusal', 'sourcing', 'containment', 'materi
     served = oldCatalog;
     await refetch();
     eq(sign(), ['Catalog as of 2026-10-17T11:57:00Z', 'stale'], 'the catalog as of a time');
+    // Core silent, and the catalog past its time a little before the bins: the
+    // bins are what a person acts on, so the catalog's time does not stand alone.
+    oldCatalog.bins = { known: true, waiting: true };
+    await refetch();
+    eq(sign(), ['Core has not answered', 'stale'], 'waiting on Core: no time for the catalog without the bins\'');
+    oldCatalog.bins = { known: true, waiting: true, as_of: '2026-10-17T11:58:00Z' };
+    await refetch();
+    eq(sign(), ['Core has not answered · bins as of 2026-10-17T11:58:00Z · Catalog as of 2026-10-17T11:57:00Z', 'stale'], 'both past their time: both said');
     const noCatalog = pressView();
     noCatalog.catalog = { known: false };
     served = noCatalog;

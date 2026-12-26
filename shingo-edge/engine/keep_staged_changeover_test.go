@@ -292,17 +292,29 @@ func TestLeftSpot_APersonsStopLeavesTheBin(t *testing.T) {
 	startKSChangeover(t, fx)
 	fx.eng.sweepCellLevels()
 	wantSpotAsks(t, fx.eng, "under Pat's stop", "SPOT-1")
-	if _, ok := fx.eng.leftSpots.Load("SPOT-1"); ok {
-		t.Error("the spot is still to be cleared under a person's stop")
+	if left, err := processes.LeftSpots(fx.db.DB); err != nil || slices.Contains(left, "SPOT-1") {
+		t.Errorf("the spots still to be cleared under a person's stop are %q (%v), want none of SPOT-1", left, err)
 	}
+}
+
+// restartKS is the Edge of fx stopped and started on the same database, Core
+// heard and answering.
+func restartKS(t *testing.T, fx *coFixture) *Engine {
+	t.Helper()
+	fx.eng.Stop()
+	eng := New(Config{AppConfig: fx.eng.cfg, DB: fx.db, LogFunc: t.Logf})
+	eng.Start()
+	t.Cleanup(eng.Stop)
+	ackHeld(eng)
+	coreKeepsSpots(eng)
+	return eng
 }
 
 // TestLeftSpot_ARestartAsksForItAgain: the spot a changeover left with no line to
 // keep it is asked clear by an Edge that stopped before Core had cleared it, with
-// the changeover open, cut over or cancelled. One Core has nothing to do at is
-// asked once and no more. A changeover that ended long ago is not asked about: a
-// bin on its spot now is a person's. A switch of the running style with no
-// changeover moves no bin, and a restart after it asks for none.
+// the changeover open, cut over, however long ago, or cancelled. One Core has
+// nothing to do at is asked once and no more. A switch of the running style with
+// no changeover moves no bin, and a restart after it asks for none.
 func TestLeftSpot_ARestartAsksForItAgain(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -322,7 +334,7 @@ func TestLeftSpot_ARestartAsksForItAgain(t *testing.T) {
 			cutOver(t, fx, startKSChangeover(t, fx))
 			_, err := fx.db.Exec(`UPDATE process_changeovers SET completed_at = datetime('now', '-2 hours')`)
 			testutil.MustNoErr(t, err, "end it earlier")
-		}, map[string][]string{"SPOT-1": nil, "SPOT-2": {"keep PART-B for L2"}}},
+		}, map[string][]string{"SPOT-1": {"left by L1"}, "SPOT-2": {"keep PART-B for L2"}}},
 		{"switched with no changeover", func(t *testing.T, fx *coFixture) {
 			testutil.MustNoErr(t, fx.eng.SetProcessActiveStyle(fx.processID, &fx.toStyleID), "switch")
 		}, map[string][]string{"SPOT-1": nil, "SPOT-2": {"keep PART-B for L2"}}},
@@ -334,11 +346,7 @@ func TestLeftSpot_ARestartAsksForItAgain(t *testing.T) {
 			fx.eng.sweepCellLevels()
 			takeSpareAsks(t, fx.eng, protocol.SpareKeepResponse{Say: "Bin BIN-W on the spot has nowhere to go. Move it by hand."})
 
-			eng := New(Config{AppConfig: fx.eng.cfg, DB: fx.db, LogFunc: t.Logf})
-			eng.Start()
-			t.Cleanup(eng.Stop)
-			ackHeld(eng)
-			coreKeepsSpots(eng)
+			eng := restartKS(t, fx)
 			eng.sweepCellLevels()
 			for _, spot := range []string{"SPOT-1", "SPOT-2"} {
 				wantSpotAsks(t, eng, "after the restart", spot, c.want[spot]...)
@@ -351,6 +359,142 @@ func TestLeftSpot_ARestartAsksForItAgain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestLeftSpot_ASavesOutlastsARestart: a spot a save left is owed a clear until
+// Core has nothing to do there, through a restart, whatever left it: the name
+// cleared or moved on, the claim dropped with the line's seat, two spots left in
+// turn. One Core cleared before the restart is not asked for again, nor is one a
+// line keeps by then, one a style not running left, or one a person's stop left
+// standing.
+func TestLeftSpot_ASavesOutlastsARestart(t *testing.T) {
+	t.Parallel()
+	stuck := protocol.SpareKeepResponse{Say: "Bin BIN-W on the spot has nowhere to go. Move it by hand."}
+	saveIn := func(t *testing.T, fx *coFixture, styleID int64, line, spot string) {
+		t.Helper()
+		staging := spot
+		if spot == "" {
+			staging = "KSCO-IN-" + line
+		}
+		_, err := fx.eng.StyleService().UpsertClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+			StyleID: styleID, CoreNodeName: line, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+			PayloadCode: "PART-A", UOPCapacity: 40, InboundSource: "SRC", InboundStaging: staging,
+			OutboundDestination: "KSCO-DEST", KeepStagedNode: domain.Ptr(spot)})
+		testutil.MustNoErr(t, err, line+" keeps "+spot)
+	}
+	keepAt := func(t *testing.T, fx *coFixture, line, spot string) {
+		t.Helper()
+		p, err := fx.db.GetProcess(fx.processID)
+		testutil.MustNoErr(t, err, "process")
+		saveIn(t, fx, *p.ActiveStyleID, line, spot)
+	}
+	drop := func(t *testing.T, fx *coFixture) {
+		t.Helper()
+		p, err := fx.db.GetProcess(fx.processID)
+		testutil.MustNoErr(t, err, "process")
+		claim, err := fx.db.GetStyleNodeClaimByNode(*p.ActiveStyleID, "L1")
+		testutil.MustNoErr(t, err, "claim")
+		testutil.MustNoErr(t, fx.eng.StyleService().DeleteClaim(claim.ID), "drop the claim")
+	}
+	for name, c := range map[string]struct {
+		do   func(*testing.T, *coFixture)
+		did  protocol.SpareKeepResponse
+		want map[string][]string
+	}{
+		"the name cleared": {func(t *testing.T, fx *coFixture) { keepAt(t, fx, "L1", "") }, stuck,
+			map[string][]string{"SPOT": {"left by L1"}}},
+		"the claim dropped, the line's seat with it": {func(t *testing.T, fx *coFixture) {
+			_, err := fx.db.Exec(`UPDATE process_nodes SET derived = 1 WHERE core_node_name = 'L1'`)
+			testutil.MustNoErr(t, err, "L1 is a seat on no screen")
+			testutil.MustNoErr(t, fx.db.DeleteStyle(fx.toStyleID), "no other style names it")
+			drop(t, fx)
+			var live int
+			testutil.MustNoErr(t, fx.db.QueryRow(`SELECT COUNT(*) FROM process_nodes
+				WHERE core_node_name = 'L1' AND deleted_at IS NULL`).Scan(&live), "L1's row")
+			if live != 0 {
+				t.Fatal("fixture: L1's seat stands after the save that dropped its claim")
+			}
+		}, stuck, map[string][]string{"SPOT": {"left by L1"}}},
+		"moved on twice": {func(t *testing.T, fx *coFixture) {
+			keepAt(t, fx, "L1", "SPOT-B")
+			keepAt(t, fx, "L1", "SPOT-C")
+		}, stuck, map[string][]string{"SPOT": {"left by L1"}, "SPOT-B": {"left by L1"}, "SPOT-C": {"keep PART-A for L1"}}},
+		"moved on and back": {func(t *testing.T, fx *coFixture) {
+			keepAt(t, fx, "L1", "SPOT-B")
+			keepAt(t, fx, "L1", "SPOT")
+		}, stuck, map[string][]string{"SPOT-B": {"left by L1"}, "SPOT": nil}},
+		"cleared before the restart": {func(t *testing.T, fx *coFixture) { keepAt(t, fx, "L1", "") },
+			protocol.SpareKeepResponse{}, map[string][]string{"SPOT": nil}},
+		"kept by another line since": {func(t *testing.T, fx *coFixture) {
+			keepAt(t, fx, "L1", "")
+			keepAt(t, fx, "L2", "SPOT")
+		}, stuck, map[string][]string{"SPOT": nil}},
+		"a style not running moved on": {func(t *testing.T, fx *coFixture) {
+			saveIn(t, fx, fx.toStyleID, "L1", "SPOT-B")
+			saveIn(t, fx, fx.toStyleID, "L1", "")
+		}, stuck, map[string][]string{"SPOT-B": nil}},
+		"a person's stop at the line": {func(t *testing.T, fx *coFixture) {
+			holdAt(t, fx.eng, fx.nodeIDs["L1"], domain.KeeperKeepStaged, domain.HoldPerson, time.Now().Add(-time.Minute), "Pat")
+			keepAt(t, fx, "L1", "")
+		}, stuck, map[string][]string{"SPOT": nil}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fx := seedKeepStagedChangeover(t,
+				[]coClaim{{"L1", "SPOT", "SRC", "PART-A", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, false},
+					{"L2", "SPOT-2", "SRC", "PART-A", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, false, false}},
+				[]coClaim{{"L1", "SPOT", "SRC", "PART-A", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, false}},
+				map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-A"},
+					"SPOT": {Occupied: true, PayloadCode: "PART-A"}, "SPOT-B": {Occupied: true, PayloadCode: "PART-A"}})
+			c.do(t, fx)
+			takeSpareAsks(t, fx.eng, c.did)
+
+			eng := restartKS(t, fx)
+			eng.sweepCellLevels()
+			for spot, want := range c.want {
+				got := spotAsks(t, eng, spot)
+				if want == nil {
+					got = slices.DeleteFunc(got, func(a string) bool { return !strings.HasPrefix(a, "left by") })
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("after the restart Core was asked %q for %s, want %q", got, spot, want)
+				}
+				if owed, err := processes.LeftSpots(fx.db.DB); err != nil || slices.Contains(owed, spot) != slices.Contains(want, "left by L1") {
+					t.Errorf("after a pass the spots owed are %q (%v), %s among them is wrong", owed, err, spot)
+				}
+			}
+			takeSpareAsks(t, eng, protocol.SpareKeepResponse{})
+			eng = restartKS(t, &coFixture{eng: eng, db: fx.db})
+			eng.sweepCellLevels()
+			for _, a := range spareAsks(t, eng) {
+				if a.PayloadCode == "" {
+					t.Errorf("Core had nothing to do at %s and was asked again after another restart", a.Spot)
+				}
+			}
+		})
+	}
+}
+
+// TestLeftSpot_ACancelBeforeCoresCatalogOwesIt: a changeover being cancelled
+// ends while the Edge holds no part catalog of Core's: a restart could not read
+// the one it kept, or had kept none. With an index line in both styles its
+// CANCEL cannot say which lines it changes, and still owes the spot only the
+// abandoned style kept.
+func TestLeftSpot_ACancelBeforeCoresCatalogOwesIt(t *testing.T) {
+	t.Parallel()
+	index := func(part string) coClaim {
+		return coClaim{"L3", "", "SRC-3", part, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobotPressIndex, false, false}
+	}
+	fx := seedKeepStagedChangeover(t, []coClaim{index("PART-A")},
+		[]coClaim{index("PART-B"), {"L2", "SPOT-2", "SRC-2", "PART-B", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, false}},
+		map[string]protocol.NodeBinInfo{"L3": {Occupied: true, PayloadCode: "PART-A"}})
+	co := startKSChangeover(t, fx)
+	testutil.MustNoErr(t, fx.db.UpdateProcessChangeoverState(co, domain.ChangeoverCancelling), "CANCEL, its robots in process")
+	fx.eng.payloadBinTypesHeld = false // no catalog until Core sends it
+	testutil.MustNoErr(t, fx.eng.cancelChangeoverWrites(fx.processID, co), "its robots clear")
+	if left, err := processes.LeftSpots(fx.db.DB); err != nil || !slices.Equal(left, []string{"SPOT-2"}) {
+		t.Errorf("the spots still to be cleared after the CANCEL are %q (%v), want SPOT-2", left, err)
 	}
 }
 

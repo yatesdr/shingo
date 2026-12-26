@@ -147,7 +147,7 @@ async function drive(answers, yes, beat) {
         'fleet accepted,cancelled; released once; 0 listening',
         r.seen.draws[1] + '; released ' + r.seen.released + '; ' + r.l.listening() + ' listening');
 
-    const refused = { ok: false, status: 400, body: { error: 'cannot start changeover — Core must be updated' } };
+    const refused = { ok: false, status: 400, body: { error: 'cannot start changeover — Core must be updated, nothing was done' } };
     r = await drive([ASKS, refused], true);
     check('a refusal after CONFIRM holds nothing and is returned', r.out === refused && r.seen.holds === 0 && r.l.listening() === 0,
         'refused, no hold, 0 listening', 'hold ' + r.seen.holds + ', ' + r.l.listening() + ' listening');

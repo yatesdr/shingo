@@ -9,6 +9,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/orders"
 )
@@ -148,7 +149,7 @@ func (s *CoreSyncService) requestsSent(uuids []string) (map[string]bool, error) 
 // PIN: TestOrderNotHeld_ThePassAsksOnlyWithALiveOrderAndCoreHeard, TestLostRelease_ThePassAsksAtOnce
 func (s *CoreSyncService) askAboutLiveOrders() {
 	e := s.engine
-	if !e.coreHeardLately() {
+	if !e.link.HeardWithin(corecopy.ActableAckWithin) {
 		return
 	}
 	s.mu.Lock()

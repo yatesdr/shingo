@@ -2,9 +2,8 @@ package engine
 
 import "shingo/protocol"
 
-// SetPayloadBinTypes caches the payload→dunnage mapping delivered by Core on
-// each NodeListResponse, from ApplyNodeList beside SetCoreNodes. In memory
-// only: Core re-delivers it on every node-list sync.
+// SetPayloadBinTypes caches the payload→dunnage mapping of a node list, one
+// Core sent or the one a restart read back (takeNodeList).
 func (e *Engine) SetPayloadBinTypes(entries []protocol.PayloadBinTypeInfo) {
 	e.payloadBinTypesMu.Lock()
 	e.payloadBinTypes = entries
@@ -19,7 +18,8 @@ func (e *Engine) SetPayloadBinTypes(entries []protocol.PayloadBinTypeInfo) {
 // part's carrier rows (applyPartCreate), which the next node list carries too.
 // COPY-ON-WRITE, so a reader holding the old slice (PayloadBinTypes hands it
 // out unlocked) never sees it change. It leaves payloadBinTypesHeld as it was:
-// whether Core's catalog has arrived is the node list's to say, not one part's.
+// whether a catalog is held is the node list's to say, not one part's. Not
+// kept: a restart reads back the list as Core sent it.
 func (e *Engine) addPayloadBinTypes(rows []protocol.PayloadBinTypeInfo) {
 	e.payloadBinTypesMu.Lock()
 	defer e.payloadBinTypesMu.Unlock()
@@ -44,8 +44,8 @@ func (e *Engine) addPayloadBinTypes(rows []protocol.PayloadBinTypeInfo) {
 }
 
 // setBinTypeFamilies holds Core's carrier family per bin type (NodeListResponse.Family),
-// replaced whole with the catalog, which nudges the boards. In memory for the same
-// reason; none from an older Core leaves the CLEAR panels unfiltered.
+// replaced whole with the catalog, which nudges the boards. None from an older Core
+// leaves the CLEAR panels unfiltered.
 func (e *Engine) setBinTypeFamilies(families map[string]string) {
 	e.payloadBinTypesMu.Lock()
 	e.binTypeFamilies = families
@@ -60,8 +60,8 @@ func (e *Engine) BinTypeFamilies() map[string]string {
 	return e.binTypeFamilies
 }
 
-// payloadBinTypesKnown reports whether Core's catalog has arrived (with the
-// node list), an empty one included.
+// payloadBinTypesKnown reports whether Core's catalog is held (with the node
+// list, one a restart read back too), an empty one included.
 func (e *Engine) payloadBinTypesKnown() bool {
 	e.payloadBinTypesMu.RLock()
 	defer e.payloadBinTypesMu.RUnlock()
@@ -79,7 +79,7 @@ func (e *Engine) PayloadBinTypes() []protocol.PayloadBinTypeInfo {
 }
 
 // partCarriers is the carriers the held catalog lists for part (carriersOf:
-// the carrier rule's list) and whether Core's catalog has arrived, read
+// the carrier rule's list) and whether Core's catalog is held, read
 // together. A station view asks the rule over it; with no catalog it says
 // nothing of the part's bins, which "rides anything" would.
 func (e *Engine) partCarriers(part string) ([]string, bool) {
@@ -95,7 +95,7 @@ func (e *Engine) partCarriers(part string) ([]string, bool) {
 // listed rides only those, and may list several; a part with none listed rides
 // anything, as the table is sparsely filled.
 //
-// No catalog (none heard since start, or Core's own read failed) and a carrier
+// No catalog (none held, or Core's own read failed) and a carrier
 // the read did not name both answer true, and Core still judges the pickup. An
 // empty kept that Core will not lift waits where a person sees it; an empty
 // sent back that Core would have taken is a robot trip the Edge invented.

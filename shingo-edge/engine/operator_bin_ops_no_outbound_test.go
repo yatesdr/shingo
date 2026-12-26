@@ -27,7 +27,7 @@ func TestClearBin_NoOutboundTellsTheOperator(t *testing.T) {
 	t.Parallel()
 	eng, core, nodeID := sayingWindow(t, "NOB-W1", func(l *protocol.LoaderInfo) { l.OutboundDest = "" })
 
-	err := eng.ClearBin(nodeID, "", false, nil)
+	err := eng.ClearBin(nodeID, drawn(eng, nodeID), "", false, nil)
 
 	if core.clearCount() != 1 {
 		t.Fatalf("clears Core took = %d, want 1 (the clear itself still happens)", core.clearCount())
@@ -50,7 +50,7 @@ func TestClearBin_PulledDirectlyLeavesTheCartQuietly(t *testing.T) {
 	eng, core, nodeID := sayingWindow(t, "PD-W1", func(l *protocol.LoaderInfo) {
 		l.OutboundDest, l.PulledDirectly = "", true
 	})
-	if err := eng.ClearBin(nodeID, "", false, nil); err != nil {
+	if err := eng.ClearBin(nodeID, drawn(eng, nodeID), "", false, nil); err != nil {
 		t.Errorf("ClearBin = %v, want nil: the cart staying is the setting, not a fault", err)
 	}
 	if core.clearCount() != 1 {
@@ -100,7 +100,7 @@ func TestClearBin_CoreRefusalReachesTheOperator(t *testing.T) {
 	info.OutboundDest = "EMPTY-TOTES"
 	nodeID := coreUnloaderWindow(t, eng, "NOB-R1", info)
 
-	err := eng.ClearBin(nodeID, "", false, nil)
+	err := eng.ClearBin(nodeID, BinSeen{91, 1}, "", false, nil)
 	if err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("ClearBin error = %v, want Core's refusal %q", err, refusal)
 	}

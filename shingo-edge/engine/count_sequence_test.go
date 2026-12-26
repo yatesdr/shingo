@@ -1125,7 +1125,7 @@ func (w *seqWorld) evFloorCount(before seqSnap) (string, *seqStep) {
 		return "", nil
 	}
 	had, q := before.cells["seat "+s.name], w.typedCount(s)
-	if err := w.eng.RecordBinCount(s.id, q, "seq-op"); err != nil {
+	if err := w.eng.RecordBinCount(s.id, drawn(w.eng, s.id), q, "seq-op"); err != nil {
 		w.fail(fmt.Sprintf("count %d at %s refused: %v", q, s.name, err))
 	}
 	w.in[s.part] += q - had

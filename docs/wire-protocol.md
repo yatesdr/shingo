@@ -800,7 +800,7 @@ Acknowledges a heartbeat via `data` message with subject `edge.heartbeat_ack`. P
 | `display_name` | string | omitempty | DisplayName is the station's name for people, as Core's registry holds it (edge_registry.display_name, set on Core's Stations page). Core owns it; the Edge shows it and has no control that edits it. A pointer, because absent and empty differ: nil (no key) is no answer (an older Core, or a registry write for this heartbeat that failed or found no row), and the Edge keeps the name it holds; "" is Core holding no name, and the Edge shows the uid. Additive: an older Edge ignores the key. |
 | `feeds` | object (string → string) |  | Feeds is Core's current digest for each key the heartbeat named that Core could read. A key Core failed to read is absent, not "" (a digest of nothing), so the Edge confirms nothing it was not told. Not omitempty: a new Core sends at least {}, and nil is how the Edge recognises an older Core and keeps its own timers running. |
 | `owned` | object (string → [`OwnedAnswer`](#ownedanswer)) |  | Owned answers the heartbeat's Owned: per family it named that Core could read, Core's digest of what it holds from this Edge and, only when that differs from the heartbeat's, the members (OwnedAnswer). The Edge sends each member it holds that differs or that Core lacks, sends empty each member Core holds that it lacks, and confirms the rest. Absence, three ways, as on the heartbeat. nil (null; not omitempty) is no answer: the Edge sends and settles nothing. A family left off is one Core could not read (or does not serve): the Edge sends and confirms nothing for it. A family whose answer holds no members is Core holding none. |
-| `asks` | string[] | omitempty | Asks is every ask kind this Core answers (protocol.AskKinds, as registered), sorted. The Edge sends an ask of a kind only while the last ack named it, and refuses the act otherwise: nil (absent) is a Core without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused |
+| `asks` | string[] | omitempty | Asks is every ask kind this Core answers (protocol.AskKinds, as registered), sorted. The Edge sends an ask of a kind only while the last ack named it, and refuses the act otherwise, but for a press Core can check made before the Edge's first ack since it started, which waits (KeepPresses). nil (absent) is a Core without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused, TestCoreAnswers_NotHeardYetWaits |
 | `keep_presses` | boolean | omitempty | KeepPresses says every press (AskIsPress), and every order that names the load it was pressed on (OrderRequest.Epoch), is safe at this Core however late it comes, so a station may keep it until Core answers: Core does not act on one when what it names has changed, and answers a second copy with the first answer. Absent from an older Core, which acts on a late one. Additive: an older Edge ignores it. PIN: TestHeartbeatAck_SaysPressesMayBeKept PIN: TestWindowPressDoors_ACopyThatLandsAnHourLate |
 | `ephemeral_topic` | string | omitempty | EphemeralTopic is the ephemeral topic (ephemeral.go) this Core created and whose retention it read back and verified; absent when it has none. An Edge touches the topic only while the last ack or registration named it: absent from a later one (an older Core, or one that could not verify it) stops the Edge's reader and writer. Additive: an older Edge ignores the key and does not read the topic. PIN: TestRobotWatch_SentOnlyWhileShownAndNamed |
 | `log` | [`LogAnswer`](#loganswer) | omitempty | Log answers the heartbeat's Log (LogAnswer): the log's capability, the station's era at Core and the row Core has applied in it. Absent when the heartbeat named no log, or Core could not read its applied row. An Edge should ship pages only while the last ack names the capability and an era. Additive: an older Edge ignores the key. |
@@ -974,9 +974,10 @@ The contract, as the edge reads it:
   (an unloader window, a loader spot, a held partial) that is the count while the cart stands; at a seat that
   draws it is stale. A screen may show it; nothing decides on it. No time that moves and nothing about who asked
   is in a row, so two edges watching the same nodes are sent the same rows.
-- **Currency.** The edge holds the copy in memory only. A screen shows a row as current while its confirmation is
-  younger than `FeedAsOfAfter` (150 s). A decision acts on the copy only under the decision rule (`Actable`,
-  `shingo-edge/engine/feeds.go`): a snapshot is held, it answers the edge's current watch list, the last heartbeat
+- **Currency.** The edge keeps the copy across a restart (`feed_copy`, as it keeps containment's) and draws it as of
+  its time until Core is heard. A screen shows a row as current while its confirmation is younger than
+  `FeedAsOfAfter` (150 s). A decision acts on the copy only under the decision rule (`Actable`,
+  `shingo-edge/corecopy`): a snapshot is held, it answers the edge's current watch list, the last heartbeat
   ack confirmed it or came before it, and that ack is younger than `ActableAckWithin`; otherwise the decision
   refuses with a sentence.
 - **Ordering.** The snapshot and the order messages leave Core's one outbox, drained in id order onto one topic of
@@ -1006,7 +1007,7 @@ list with that edge's `bins` snapshot.
 
 Sent on `bins.snapshot`: the bins at the nodes one edge watches, under feed key `bins`. Sent to that edge alone on
 receipt of its watch list, after a change at a watched node, and when its heartbeat quotes a different `bins`
-digest. The edge holds it in memory only.
+digest. The edge keeps it across a restart (`feed_copy`).
 
 Rows come one per watched name, in the list's order, each watched group's member rows directly after it. A row's
 `state` is `unknown` (Core has no node by the name), `group`, `empty` or `occupied`; only an occupied row names the
@@ -1197,7 +1198,7 @@ digest and `scene_revision` is the `scene` feed's value.
 | `loaders` | [`LoaderInfo`](#loaderinfo)[] | omitempty | Loaders is the Core-owned bin-loader aggregate (each loader with its positions and payloads), which the Edge caches in core_loaders and its loader resolvers read. |
 | `payload_bin_types` | [`PayloadBinTypeInfo`](#payloadbintypeinfo)[] | omitempty |  |
 | `family` | object (string → string) | omitempty | Family is each bin type's carrier family, by bin-type code: two types are one physical cart exactly when their strings are equal, and a CLEAR offers only those. Per type, not per PayloadBinTypes row, because a type's family does not vary by payload. Bare markers are not in it: nobody chooses one. Absent from an older Core, and an older Edge ignores it; an Edge holding none does not filter its picker. |
-| `scene_points` | [`ScenePointInfo`](#scenepointinfo)[] | omitempty | ScenePoints and SceneEdges are the vendor map's own locations and the drivable segments between them; the node list is only the subset of points Shingo gives a job to. A key route is in the vendor's universe (a plain waypoint, class LM, is its main use), so it is validated against these names, not the node list, which would refuse a correct route. Names come on every sync, because the key-route validator reads the full set; the coordinates and handles, the bulk of the message, come only when the request's SceneRevision does not match, and the Edge keeps them durably and quotes the revision back. |
+| `scene_points` | [`ScenePointInfo`](#scenepointinfo)[] | omitempty | ScenePoints and SceneEdges are the vendor map's own locations and the drivable segments between them; the node list is only the subset of points Shingo gives a job to. A key route is in the vendor's universe (a plain waypoint, class LM, is its main use), so it is validated against these names, not the node list, which would refuse a correct route. Names come on every sync, because an older Edge's key-route validator reads them off each one; the coordinates and handles, the bulk of the message, come only when the request's SceneRevision does not match, and the Edge keeps them durably, reads the names off them and quotes the revision back. |
 | `scene_edges` | [`SceneEdgeInfo`](#sceneedgeinfo)[] | omitempty | See `scene_points`. |
 | `scene_revision` | string | omitempty | SceneRevision identifies the scene the slices above were cut from. Empty when the scene could not be read in full, in which case the Edge must keep whatever geometry it already has. It is a hash of the rows, not a counter: two Cores, or one Core restarted, answer the same scene with the same revision. |
 | `plant_wide` | boolean | omitempty | PlantWide says Nodes is Core's plant-wide list: the station has no nodes of its own, so Core sent every root and every physical child of a node group. False for a station-scoped list (the station's own nodes) and from an older Core. The Edge refuses a name its list does not hold, in a role where Core picks, only from a plant-wide list: a station-scoped one leaves out names the station may still route to. |
@@ -1693,9 +1694,11 @@ as a CANCEL however late it comes.
 spot, or the take-home of a bin that is not the spare), and answers its UUID, or the operator's sentence when it
 made none for a spot that is not right. Asked again it makes nothing twice.
 A LOAD, a CLEAR, a count, a PUSH and a home's clear (`bin.load`, `bin.clear`, `bin.count`, `bin.push`, `clear_home`)
-name the bin they were made on (`bin_id`) and its generation (`epoch`). Core refuses one whose load has ended, and
-answers a second copy of one with its first answer, so a copy is safe however late it lands; Core's heartbeat ack says
-so (`keep_presses`). One that names no generation, an older edge's, acts on what stands there.
+name the bin they were made on (`bin_id`) and its generation (`epoch`), both as the page drew them when the person
+opened the button, whatever stands there by the tap: the edge fills in neither, and refuses a page that says neither
+or drew no bin. Core refuses one whose load has ended, and answers a second copy of one with its first answer, so a
+copy is safe however late it lands; Core's heartbeat ack says so (`keep_presses`). One that names no generation, an
+older edge's, acts on what stands there.
 `bin.quality_hold` carries `QualityHoldRequest`. An UNHOLD names the held bin's generation (`epoch`) and when its hold
 was put on (`hold_at`), both off the row the person saw (`HeldBinRow`): Core takes the hold off only while it is that
 one on that load, and leaves a bin no longer held as it is. One that names neither acts on what stands there.
@@ -1708,10 +1711,13 @@ expires after `AskTTL` (25 s); Core answers it with `edge.answer` (a reply carry
 `cor`), and answers one that arrives expired with status 408 (`AnswerExpired`) and does nothing.
 The kinds a person's button sends about a bin, or to order one to a loader, are presses, and every other kind a
 question (`AskIsPress`). A press that names what the person saw, to a Core whose last ack said `keep_presses`, carries
-no expiry: the edge keeps it until Core takes it or refuses it. Before the first ack since it started an edge sends no
-press but an UNHOLD that names an `epoch`, which only a Core that checks one puts on a held row (`HeldBinRow`). A
-`loader.retrieve` the edge sends by itself (a freed
-window's, a release's) names nothing and goes as a question.
+no expiry: the edge keeps it until Core takes it or refuses it. The last ack is kept across a restart, so an edge that
+restarts while Core is away takes presses as it did before, and one of a kind Core did not answer then: Core may have
+been updated since, and one that was not answers with status 501 (`AnswerUnknownKind`). Once an ack of this run does not
+name a kind, the edge sends none of it and says that Core must be updated. An edge with no ack kept sends none until one
+comes, unless its held list names an `epoch`, which only a Core that checks a late press puts there (`HeldBinRow`); a
+bins row's `epoch` does not say so. A `loader.retrieve` the edge sends by itself (a freed window's, a release's) names
+nothing and goes as a question.
 Its outbox row is the only record of a press, across a restart too. On each ack the edge offers again every press
 sent more than `AskTTL` ago and not answered, so an answer that was lost comes again; not one made a day ago
 (`MessageRetentionPeriod`), whose first answer Core may have purged. To an older Core a press goes as a question

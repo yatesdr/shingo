@@ -243,14 +243,14 @@ func TestApplyPartCreate_LeavesTheHeldDigests(t *testing.T) {
 	if e.payloadBinTypesKnown() {
 		t.Error("a new part's carrier row made Core's carrier rule read as heard")
 	}
-	if c, n := e.heldDigest(protocol.FeedCatalog), e.heldDigest(protocol.FeedNodes); c != "" || n != "" {
+	if c, n := e.copies.Digest(protocol.FeedCatalog), e.copies.Digest(protocol.FeedNodes); c != "" || n != "" {
 		t.Errorf("before any feed the applier held digests catalog %q, nodes %q", c, n)
 	}
 
 	e.ApplyCatalog(&protocol.CatalogPayloadsResponse{Digest: "SYN-D0",
 		Payloads: []protocol.CatalogPayloadInfo{{ID: 505, Name: req.PartNumber, Code: req.PartNumber, UOPCapacity: 800}}})
 	e.ApplyNodeList(&protocol.NodeListResponse{Digest: "SYN-D0N", Family: map[string]string{"SYN-CART": "SYN-CART"}})
-	if c, n := e.heldDigest(protocol.FeedCatalog), e.heldDigest(protocol.FeedNodes); c != "SYN-D0" || n != "SYN-D0N" {
+	if c, n := e.copies.Digest(protocol.FeedCatalog), e.copies.Digest(protocol.FeedNodes); c != "SYN-D0" || n != "SYN-D0N" {
 		t.Fatalf("the feeds held catalog %q, nodes %q; want SYN-D0, SYN-D0N", c, n)
 	}
 	second := req
@@ -259,7 +259,7 @@ func TestApplyPartCreate_LeavesTheHeldDigests(t *testing.T) {
 	if entry, n := partRowsOn(t, db, pid, second.PartNumber); entry == nil || n != 1 {
 		t.Fatalf("the second part did not apply: catalog row %v, %d part-set rows", entry != nil, n)
 	}
-	if c, n := e.heldDigest(protocol.FeedCatalog), e.heldDigest(protocol.FeedNodes); c != "SYN-D0" || n != "SYN-D0N" {
+	if c, n := e.copies.Digest(protocol.FeedCatalog), e.copies.Digest(protocol.FeedNodes); c != "SYN-D0" || n != "SYN-D0N" {
 		t.Errorf("after the applier: catalog %q, nodes %q; want the feeds' SYN-D0, SYN-D0N", c, n)
 	}
 }

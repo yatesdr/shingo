@@ -94,7 +94,7 @@ shows: toast error: "Error: TypeError: Failed to fetch"
 modal open, re-payload="PART-B"
 
 ## load bin, three allowed, PART-A picked
-button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24"
+button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24" data-bin-id="9" data-bin-epoch="4"
 on open: GET /api/payload-catalog
 #rb-payload (Payload) — modal open picker value=""
     value="PART-B" note="Part <b>B</b>"
@@ -107,13 +107,13 @@ opened again: (no request)
     value="PART-C"
 picked "PART-A": GET /api/payload/PART-A/manifest
   rows: UoP count="24" PN-A1=24 "left"
-POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"uop_count":24}
+POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"bin_id":9,"epoch":4,"uop_count":24}
 answer: 200 {"status":"ok"}
 shows: toast success: "Bin loaded"
 modal closed, rb-payload="PART-A"
 
 ## load bin, PART-B picked (its catalog row has no manifest lines)
-button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24"
+button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24" data-bin-id="9" data-bin-epoch="4"
 on open: GET /api/payload-catalog
 #rb-payload (Payload) — modal open picker value=""
     value="PART-B" note="Part <b>B</b>"
@@ -121,13 +121,13 @@ on open: GET /api/payload-catalog
     value="PART-C"
 picked "PART-B": GET /api/payload/PART-B/manifest
   rows: UoP count="10" PART-B=10 ""
-POST /api/process-nodes/2/load-bin {"payload_code":"PART-B","manifest":[{"part_number":"PART-B","quantity":10,"description":""}],"uop_count":10}
+POST /api/process-nodes/2/load-bin {"payload_code":"PART-B","manifest":[{"part_number":"PART-B","quantity":10,"description":""}],"bin_id":9,"epoch":4,"uop_count":10}
 answer: 200 {"status":"ok"}
 shows: toast success: "Bin loaded"
 modal closed, rb-payload="PART-B"
 
 ## load bin, nothing picked
-button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24"
+button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24" data-bin-id="9" data-bin-epoch="4"
 on open: GET /api/payload-catalog
 #rb-payload (Payload) — modal open picker value=""
     value="PART-B" note="Part <b>B</b>"
@@ -138,7 +138,7 @@ shows: toast warning: "Select a payload first"
 modal open, rb-payload=""
 
 ## load bin, the catalog read fails (500): codes alone, and the next open reads it again
-button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24"
+button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24" data-bin-id="9" data-bin-epoch="4"
 on open: GET /api/payload-catalog (answered 500)
 #rb-payload (Payload) — modal open picker value=""
     value="PART-B"
@@ -151,13 +151,13 @@ opened again: GET /api/payload-catalog
     value="PART-C"
 picked "PART-A": GET /api/payload/PART-A/manifest
   rows: UoP count="24" PN-A1=24 "left"
-POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"uop_count":24}
+POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"bin_id":9,"epoch":4,"uop_count":24}
 answer: 200 {"status":"ok"}
 shows: toast success: "Bin loaded"
 modal closed, rb-payload="PART-A"
 
 ## load bin refused (apiLoadBin: 400)
-button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24"
+button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24" data-bin-id="9" data-bin-epoch="4"
 on open: GET /api/payload-catalog
 #rb-payload (Payload) — modal open picker value=""
     value="PART-B" note="Part <b>B</b>"
@@ -165,13 +165,13 @@ on open: GET /api/payload-catalog
     value="PART-C"
 picked "PART-A": GET /api/payload/PART-A/manifest
   rows: UoP count="24" PN-A1=24 "left"
-POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"uop_count":24}
+POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"bin_id":9,"epoch":4,"uop_count":24}
 answer: 400 {"error":"node Slot one: a bin is already loaded"}
 shows: toast error: "Error: node Slot one: a bin is already loaded"
 modal open, rb-payload="PART-A"
 
 ## load bin pending (202)
-button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24"
+button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24" data-bin-id="9" data-bin-epoch="4"
 on open: GET /api/payload-catalog
 #rb-payload (Payload) — modal open picker value=""
     value="PART-B" note="Part <b>B</b>"
@@ -179,13 +179,13 @@ on open: GET /api/payload-catalog
     value="PART-C"
 picked "PART-A": GET /api/payload/PART-A/manifest
   rows: UoP count="24" PN-A1=24 "left"
-POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"uop_count":24}
+POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"bin_id":9,"epoch":4,"uop_count":24}
 answer: 202 {"notice":"Request sent","pending":true,"status":"pending"}
 shows: toast info: "Request sent"
 modal closed, rb-payload="PART-A"
 
 ## load bin, fetch rejects
-button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24"
+button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]" data-uop-capacity="24" data-bin-id="9" data-bin-epoch="4"
 on open: GET /api/payload-catalog
 #rb-payload (Payload) — modal open picker value=""
     value="PART-B" note="Part <b>B</b>"
@@ -193,7 +193,7 @@ on open: GET /api/payload-catalog
     value="PART-C"
 picked "PART-A": GET /api/payload/PART-A/manifest
   rows: UoP count="24" PN-A1=24 "left"
-POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"uop_count":24}
+POST /api/process-nodes/2/load-bin {"payload_code":"PART-A","manifest":[{"part_number":"PN-A1","quantity":24,"description":"left"}],"bin_id":9,"epoch":4,"uop_count":24}
 answer: fetch rejects (TypeError: Failed to fetch)
 shows: toast error: "Error: TypeError: Failed to fetch"
 modal open, rb-payload="PART-A"

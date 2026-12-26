@@ -15,6 +15,7 @@ import (
 	"shingo/protocol/debuglog"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -620,11 +621,11 @@ func TestStationView_BinsFromTheCopyOnly(t *testing.T) {
 }
 
 // TestStationView_TheBinsSignBeforeThisEdgesFirstAck: the sign reads the
-// doors' rule (binsKnownOf over engine.NodeBinsState): not known before this
-// process's first ack, waiting on Core while the doors refuse, known and live
-// when they may decide. Through the view: Core's snapshot for the watch list
-// lands after the rig's ack (bridgeAsks), so the doors may decide and the
-// sign is live.
+// doors' rule (binsKnownOf over engine.NodeBinsState): known once a copy is
+// held, waiting on Core while the doors refuse on it, as they do before this
+// process's first ack, and live when they may decide. Through the view: Core's
+// snapshot for the watch list lands after the rig's ack (bridgeAsks), so the
+// doors may decide and the sign is live.
 func TestStationView_TheBinsSignBeforeThisEdgesFirstAck(t *testing.T) {
 	t.Parallel()
 	rig := newBinsRig(t)
@@ -647,12 +648,12 @@ func TestStationView_TheBinsSignBeforeThisEdgesFirstAck(t *testing.T) {
 		st   engine.NodeBinsState
 		want string
 	}{
-		{"held, no ack this process", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: engine.NotActableNoAck}, `{"known":false}`},
-		{"held, list moved, no ack", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: engine.NotActableOtherList}, `{"known":false}`},
-		{"the ack 100 s old", engine.NodeBinsState{Held: true, Acked: true, ReceivedAt: now, Why: engine.NotActableAckOld}, `{"known":true,"waiting":true}`},
-		{"not confirmed", engine.NodeBinsState{Held: true, Acked: true, ReceivedAt: now, Why: engine.NotActableNotConfirmed}, `{"known":true,"waiting":true}`},
-		{"the doors may decide", engine.NodeBinsState{Held: true, Acked: true, ReceivedAt: now}, `{"known":true}`},
-		{"nothing held", engine.NodeBinsState{Acked: true, Why: engine.NotActableNothingHeld}, `{"known":false}`},
+		{"held, no ack this process", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: corecopy.NotActableNoAck}, `{"known":true,"waiting":true}`},
+		{"held, list moved, no ack", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: corecopy.NotActableOtherList}, `{"known":true,"waiting":true}`},
+		{"the ack 100 s old", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: corecopy.NotActableAckOld}, `{"known":true,"waiting":true}`},
+		{"not confirmed", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: corecopy.NotActableNotConfirmed}, `{"known":true,"waiting":true}`},
+		{"the doors may decide", engine.NodeBinsState{Held: true, ReceivedAt: now}, `{"known":true}`},
+		{"nothing held", engine.NodeBinsState{Why: corecopy.NotActableNothingHeld}, `{"known":false}`},
 	} {
 		if got := jsonOf(t, binsKnownOf(c.st, now)); got != c.want {
 			t.Errorf("%s: bins %s, want %s", c.name, got, c.want)
@@ -662,12 +663,12 @@ func TestStationView_TheBinsSignBeforeThisEdgesFirstAck(t *testing.T) {
 
 // TestBinsAsOf: a held copy is drawn whatever its age; as_of is set only when
 // it has not been current (arrived or confirmed) for longer than
-// engine.FeedAsOfAfter.
+// corecopy.FeedAsOfAfter.
 func TestBinsAsOf(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
-	old := now.Add(-engine.FeedAsOfAfter - time.Second)
-	fresh := now.Add(-engine.FeedAsOfAfter + time.Second)
+	old := now.Add(-corecopy.FeedAsOfAfter - time.Second)
+	fresh := now.Add(-corecopy.FeedAsOfAfter + time.Second)
 	cases := []struct {
 		name string
 		st   engine.NodeBinsState

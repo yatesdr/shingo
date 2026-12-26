@@ -6,7 +6,9 @@
 // lines are each the pack times their ratio. Its UoP count box takes 1 or more
 // and opens on the pack, or blank for a part with no pack; the submit
 // (submitLoadBin) refuses a count under 1 with the LOAD's sentence and posts
-// nothing, and shows a refusal from Core as sent. The functions are lifted
+// nothing, and shows a refusal from Core as sent. LOAD and Clear Bin name the
+// bin and the load the row drew at the click, whatever the row has drawn since.
+// The functions are lifted
 // out of production.js by name (the page wires itself when it loads) and run
 // in a vm with a stubbed DOM and transport, as ask-pending.test.js runs the
 // page's submits.
@@ -115,11 +117,13 @@ async function countBox(data) {
 
 // submit runs the LOAD's submit with the UoP count box holding typed, and
 // returns the bodies it posted and the toasts it showed. With refusal, the
-// post is refused with it, as postAct throws a refusal's error text.
+// post is refused with it, as postAct throws a refusal's error text. The modal
+// was opened on DREW, and the row has drawn load 5 of the bin since.
+const DREW = { nodeId: '2', allowedPayloads: '["SYN-PL-A"]', binId: '9', binEpoch: '4' };
 async function submit(typed, refusal) {
     const src = fs.readFileSync(path.join(SRC_DIR, 'production.js'), 'utf8');
     const posts = [], toasts = [];
-    const els = { 'rb-node-id': { value: '2' }, 'rb-payload-code': { value: 'SYN-PL-A' }, 'rb-uop-count': { value: typed } };
+    const els = { 'rb-node-id': { value: '2' }, 'rb-payload-code': { value: '' }, 'rb-manifest-rows': {}, 'rb-uop-count': { value: typed } };
     const ctx = vm.createContext({
         document: {
             getElementById: (id) => els[id] || null,
@@ -132,11 +136,40 @@ async function submit(typed, refusal) {
             return {};
         },
         closeLoadBinModal: () => {},
+        allowedOf: (btn) => JSON.parse(btn.dataset.allowedPayloads),
+        rbField: {}, rbPicker: { set() {}, refresh() {} }, catalog: { load: async () => {} }, showModal: () => {},
+        redrawRows: () => {},
         console, Promise,
     });
-    vm.runInContext(extractFn(src, 'submitLoadBin') + '\n;globalThis.__fn = submitLoadBin;', ctx);
+    vm.runInContext(['binSeen', 'openLoadBinModal', 'submitLoadBin'].map(f => extractFn(src, f)).join('\n') +
+        '\n;var rbSeen; globalThis.__open = openLoadBinModal; globalThis.__fn = submitLoadBin;', ctx);
+    const row = { dataset: Object.assign({}, DREW) };
+    await ctx.__open.call(row);
+    row.dataset.binEpoch = '5';
+    els['rb-payload-code'].value = 'SYN-PL-A';
     await ctx.__fn();
     return { posts: JSON.parse(JSON.stringify(posts)), toasts };
+}
+
+// clear runs Clear Bin on a row that drew DREW, and returns what it posted, the
+// toasts it showed and how often it had the rows read again.
+async function clear(refusal) {
+    const src = fs.readFileSync(path.join(SRC_DIR, 'production.js'), 'utf8');
+    const posts = [], toasts = [];
+    let redrawn = 0;
+    const ctx = vm.createContext({
+        toast: (m) => toasts.push(m),
+        postAct: async (url, body) => {
+            posts.push([url, body]);
+            if (refusal) throw refusal;
+            return {};
+        },
+        redrawRows: () => { redrawn++; },
+        console, Promise,
+    });
+    vm.runInContext(extractFn(src, 'binSeen') + '\n' + extractFn(src, 'clearBin') + '\n;globalThis.__fn = clearBin;', ctx);
+    await ctx.__fn.call({ dataset: DREW });
+    return { posts: JSON.parse(JSON.stringify(posts)), toasts, redrawn };
 }
 
 async function main() {
@@ -163,15 +196,21 @@ async function main() {
     eq('a negative count is refused the same way', await submit('-3'),
         { posts: [], toasts: [REFUSALS.load_of_zero] });
     eq('a blank count posts no uop_count: Core answers from the standard pack', await submit(''),
-        { posts: [{ payload_code: 'SYN-PL-A', manifest: line }], toasts: ['Bin loaded'] });
+        { posts: [{ payload_code: 'SYN-PL-A', manifest: line, bin_id: 9, epoch: 4 }], toasts: ['Bin loaded'] });
     eq('a count of 24 posts 24', await submit('24'),
-        { posts: [{ payload_code: 'SYN-PL-A', manifest: line, uop_count: 24 }], toasts: ['Bin loaded'] });
+        { posts: [{ payload_code: 'SYN-PL-A', manifest: line, bin_id: 9, epoch: 4, uop_count: 24 }], toasts: ['Bin loaded'] });
     // A part with no standard pack, count blank: the page posts no uop_count and
     // has no sentence of its own; Core's refusal comes back through the Edge
     // (LoadBin's "load bin: ") and is shown as sent.
     eq('a blank count for a part with no pack: Core refuses, and the page shows its sentence as sent',
         await submit('', 'load bin: ' + REFUSALS.no_standard_pack),
-        { posts: [{ payload_code: 'SYN-PL-A', manifest: line }], toasts: ['Error: load bin: ' + REFUSALS.no_standard_pack] });
+        { posts: [{ payload_code: 'SYN-PL-A', manifest: line, bin_id: 9, epoch: 4 }], toasts: ['Error: load bin: ' + REFUSALS.no_standard_pack] });
+
+    const names = [['/api/process-nodes/2/clear-bin', { bin_id: 9, epoch: 4 }]];
+    eq('Clear Bin names the bin and the load its row drew, and has the rows read again', await clear(),
+        { posts: names, toasts: ['Bin cleared'], redrawn: 1 });
+    eq('a refused Clear Bin shows the sentence and has the rows read again', await clear('clear bin: the bin changed'),
+        { posts: names, toasts: ['Error: clear bin: the bin changed'], redrawn: 1 });
 
     if (failures > 0) {
         console.log(`production load: ${passed} passed, ${failures} FAILED`);

@@ -64,7 +64,7 @@ func TestRecordBinCount_DeclaresToCoreAndTakesTheAnswerBack(t *testing.T) {
 	head, err := stationlog.Head(db.DB)
 	testutil.MustNoErr(t, err, "the log's head before the count")
 	before := time.Now()
-	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 200, "operator-under-test"), "RecordBinCount")
+	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, drawn(eng, nodeID), 200, "operator-under-test"), "RecordBinCount")
 	if declared.PressedAt.Before(before) || declared.PressedAt.After(time.Now()) {
 		t.Errorf("the ask says it was pressed at %v, want the press's own time, %v", declared.PressedAt, before)
 	}
@@ -137,7 +137,7 @@ func TestRecordBinCount_WritesNothingLocallyWhenCoreRefuses(t *testing.T) {
 	bin := int64(5555)
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, 4, 25), "bind")
 
-	if err := eng.RecordBinCount(nodeID, 200, "operator"); err == nil {
+	if err := eng.RecordBinCount(nodeID, drawn(eng, nodeID), 200, "operator"); err == nil {
 		t.Fatal("RecordBinCount returned nil when Core refused — the operator would think " +
 			"the correction landed")
 	}
@@ -160,7 +160,7 @@ func TestRecordBinCount_RefusesANegativeCount(t *testing.T) {
 	nodeID, _ := seedManualSwapClaim(t, db, "RC-NEG", "consume", "PART-RC3", "EMPTY-TOTES")
 	eng := testEngine(t, db)
 
-	if err := eng.RecordBinCount(nodeID, -1, "operator"); err == nil {
+	if err := eng.RecordBinCount(nodeID, drawn(eng, nodeID), -1, "operator"); err == nil {
 		t.Error("a negative count was accepted")
 	}
 }

@@ -36,7 +36,7 @@ type ownedBuild struct {
 }
 
 // ownedRow is everything the Edge says about one family of data it owns, in
-// one place, as feedRow is for Core's feeds. TestOwnedRows_CoverAllOwned
+// one place, as corecopy's feedRow is for Core's feeds. TestOwnedRows_CoverAllOwned
 // fails when a key of protocol.AllOwned has no row.
 type ownedRow struct {
 	key string
@@ -72,7 +72,7 @@ var ownedRows = [...]ownedRow{
 		build: buildClaimsFamily, send: sendClaimsMember},
 	{key: protocol.OwnedBinWatch, guard: singletonGuard(binWatchKey), member: singletonMember(binWatchKey),
 		build: buildBinWatchFamily, send: sendBinWatchMember,
-		force: func(e *Engine) bool { return e.nodeBins.Load() == nil },
+		force: func(e *Engine) bool { return e.copies.Bins() == nil },
 		check: func(e *Engine) {
 			if e.binWatchSource != nil {
 				e.binWatchSource()

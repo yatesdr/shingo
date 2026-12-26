@@ -67,6 +67,9 @@ type CountedLineRead struct {
 	ID        TickIdentity
 	At        time.Time
 	Write     func(ex counters.DBTX) (bool, error)
+	// DeepestRunOut is the counter's as the pass listed it: the count stores a
+	// deeper one.
+	DeepestRunOut int64
 }
 
 // LineTagRead is one moved tag of a station counter's read.

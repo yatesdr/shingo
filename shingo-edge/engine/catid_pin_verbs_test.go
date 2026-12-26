@@ -23,7 +23,7 @@ func TestVerifyWatch_EmptySetRecordsEndCATID(t *testing.T) {
 	eng := testEngine(t, db)
 	co := seedChangeoverTo(t, eng, db, pid, styleA)
 	seedCatidMonitor(eng, pid, "PROC", "1003")
-	eng.openPostCutoverVerify(pid, co)
+	eng.openPostCutoverVerify(pid, co, time.Now())
 	cm := eng.catidMon
 	if _, open := cm.verify[pid]; !open {
 		t.Fatal("no watch on a changeover to a style with no CATIDs")
@@ -45,7 +45,7 @@ func TestVerifyWatch_NonIdentityIsNeverFlagged(t *testing.T) {
 	eng := testEngine(t, db)
 	co := seedChangeoverTo(t, eng, db, pid, styleA)
 	seedCatidMonitor(eng, pid, "PROC", "-1")
-	eng.openPostCutoverVerify(pid, co)
+	eng.openPostCutoverVerify(pid, co, time.Now())
 	eng.catidMon.checkPostCutoverVerify(pid, eng.catidMon.states[pid], time.Now().Add(postCutoverVerifyWindow+time.Second))
 	if row := changeoverRow(t, db, co); row.VerifyLiveCATID != "" || row.EndCATID != "" {
 		t.Errorf("row = flag %q end %q, want neither for -1", row.VerifyLiveCATID, row.EndCATID)

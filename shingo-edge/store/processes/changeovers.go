@@ -132,6 +132,33 @@ func LatestChangeover(db DBTX, processID int64) (*Changeover, error) {
 	return &c, nil
 }
 
+// LastCompletedChangeovers is each process's last completed changeover, by
+// process id: a cutover, or a switch that ran none. An open or a cancelled one
+// made since flipped nothing and is passed over. One statement, a few newest
+// rows of each process by idx_changeovers_process_started; a process none was
+// completed at is absent.
+func LastCompletedChangeovers(db DBTX) (map[int64]Changeover, error) {
+	rows, err := db.Query(`SELECT ` + changeoverSelect + `
+		FROM processes p
+		JOIN process_changeovers c ON c.id = (SELECT id FROM process_changeovers
+			WHERE process_id = p.id AND state = 'completed' AND completed_at IS NOT NULL ORDER BY started_at DESC, id DESC LIMIT 1)
+		LEFT JOIN styles fs ON fs.id = c.from_style_id
+		LEFT JOIN styles ts ON ts.id = c.to_style_id`)
+	if err != nil {
+		return nil, fmt.Errorf("each process's last completed changeover: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]Changeover{}
+	for rows.Next() {
+		c, err := scanChangeover(rows)
+		if err != nil {
+			return nil, fmt.Errorf("each process's last completed changeover: %w", err)
+		}
+		out[c.ProcessID] = c
+	}
+	return out, rows.Err()
+}
+
 // GetChangeoverByID returns one changeover, or nil when the row is gone.
 //
 // The demand reconciler needs the row BY ID rather than by process:
@@ -178,7 +205,7 @@ var ErrChangeoverEnded = errors.New("the changeover has already ended")
 // and triggered_by and a cancel cannot overwrite a completion.
 // PIN: TestUpdateChangeoverState_AnEndedRowStaysEnded
 // PIN: TestDoor_TerminalWriteLatchedForCompleteAndCancel
-func UpdateChangeoverStateWithTrigger(db *sql.DB, id int64, state domain.ChangeoverState, triggeredBy, notes string) error {
+func UpdateChangeoverStateWithTrigger(db DBTX, id int64, state domain.ChangeoverState, triggeredBy, notes string) error {
 	completedAt := sql.NullString{}
 	if state.IsTerminal() {
 		completedAt = sql.NullString{Valid: true, String: clock.Now().UTC().Format(helpers.TimeLayout)}

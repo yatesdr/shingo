@@ -45,7 +45,7 @@ type styleSourcingView struct {
 }
 
 // stockNotChecked is the annotation for a verdict from a sourcing copy that is
-// not current (CurrentAt): it says nothing about stock now. Not blocked,
+// not current (corecopy.CurrentAt): it says nothing about stock now. Not blocked,
 // whatever the verdict was: the start proceeds on it, as on no verdict.
 var stockNotChecked = styleSourcingView{
 	// OWNER-WORDS
@@ -155,9 +155,10 @@ type changeoverViewData struct {
 	// source of truth for the same computation. The endpoint's one caller is
 	// the desktop Processes page.
 	GateBlockers []domain.Blocker
-	// CoreHeard is the station sign's reading of the bins (NodeBinsState.
-	// Reading): Start Changeover is grey until it holds, as START is refused.
-	CoreHeard bool
+	// BinsKnown is the station sign's reading of the bins (NodeBinsState.
+	// Reading): Start Changeover is grey until it holds. After a restart it
+	// holds from the kept copy, and START asks Core.
+	BinsKnown bool
 }
 
 func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) changeoverViewData {
@@ -169,7 +170,7 @@ func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) change
 		return d
 	}
 
-	d.CoreHeard, _ = h.engine.LocalNodeBins().Reading()
+	d.BinsKnown, _ = h.engine.LocalNodeBins().Reading()
 	d.Styles, _ = h.engine.StyleService().ListByProcess(activeProcess.ID)
 	// Annotate each style with its sourceability verdict from Edge's local cache
 	// (the picker shows green/yellow selectable, red shown-but-blocked).
@@ -300,7 +301,7 @@ func (h *Handlers) handleChangeover(w http.ResponseWriter, r *http.Request) {
 		"CentralNodeTasks":  d.CentralNodeTasks,
 		"AllNodesComplete":  d.AllNodesComplete,
 		"GateBlockers":      d.GateBlockers,
-		"CoreHeard":         d.CoreHeard,
+		"BinsKnown":         d.BinsKnown,
 		"SourcingByStyle":   d.SourcingByStyle,
 		"ChangeoverHistory": changeoverHistory,
 	}
@@ -329,7 +330,7 @@ func (h *Handlers) handleChangeoverPartial(w http.ResponseWriter, r *http.Reques
 		"CentralNodeTasks": d.CentralNodeTasks,
 		"AllNodesComplete": d.AllNodesComplete,
 		"GateBlockers":     d.GateBlockers,
-		"CoreHeard":        d.CoreHeard,
+		"BinsKnown":        d.BinsKnown,
 		"SourcingByStyle":  d.SourcingByStyle,
 	}
 

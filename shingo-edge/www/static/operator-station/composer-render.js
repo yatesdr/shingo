@@ -477,9 +477,9 @@ function onSaved(id) {
     go();
 }
 
-// startButton is START: grey and CORE_NOT_ANSWERED until this station's Edge has
-// heard Core since it started (binsKnown), as the Edge refuses it until then;
-// the view that says so lights it (setView).
+// startButton is START: grey and CORE_NOT_ANSWERED while this station's Edge
+// holds no bins from Core (binsKnown); the view that says so lights it
+// (setView). After a restart the kept bins light it, and the START asks Core.
 // PIN: TestComposerModalJS
 function startButton(words) {
     const heard = binsKnown(view);

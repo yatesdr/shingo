@@ -161,26 +161,28 @@ func pressRows() []pressRow {
 
 	return []pressRow{
 		// a loader's window: the tap and the bin's trip out are Core's one act
-		{door: "LoadBin", prep: atWindow("", func(e *Engine, id int64) error { return e.LoadBin(id, "PART-W", declaredUOP(5), scManifest) }),
+		{door: "LoadBin", prep: atWindow("", func(e *Engine, id int64) error {
+			return e.LoadBin(id, drawn(e, id), "PART-W", declaredUOP(5), scManifest)
+		}),
 			sends: []string{ask(protocol.AskBinLoad)}},
 		{door: "LoadBin", name: "on an empty nobody received", prep: atDeliveredWindow(true, func(e *Engine, id int64) error {
-			return e.LoadBin(id, "PART-W", declaredUOP(5), scManifest)
+			return e.LoadBin(id, drawn(e, id), "PART-W", declaredUOP(5), scManifest)
 		}), sends: []string{receipt, ask(protocol.AskBinLoad)}, why: aReceipt},
-		{door: "ClearBin", prep: atWindow("PART-W", func(e *Engine, id int64) error { return e.ClearBin(id, "", false, nil) }),
+		{door: "ClearBin", prep: atWindow("PART-W", func(e *Engine, id int64) error { return e.ClearBin(id, drawn(e, id), "", false, nil) }),
 			sends: []string{ask(protocol.AskBinClear)}},
 		{door: "ClearBin", name: "of a full nobody received", prep: atDeliveredWindow(false, func(e *Engine, id int64) error {
-			return e.ClearBin(id, "", false, nil)
+			return e.ClearBin(id, drawn(e, id), "", false, nil)
 		}), sends: []string{receipt, ask(protocol.AskBinClear)}, why: aReceipt},
 		{door: "ClearBin", name: "at a loader that asks for its own empties", prep: func(t *testing.T) (*Engine, func() error) {
 			eng, nodeID := aLoadersWindow(t, windowKinds[0], "PART-W")
-			return eng, func() error { return eng.ClearBin(nodeID, "", false, nil) }
+			return eng, func() error { return eng.ClearBin(nodeID, drawn(eng, nodeID), "", false, nil) }
 		}, sends: []string{ask(protocol.AskBinClear), ask(protocol.AskLoaderRetrieve)}, why: "the tap, and the window's next bin", apart: nextBin},
 		{door: "PushBin", name: "at an unloader with a window free", prep: func(t *testing.T) (*Engine, func() error) {
 			f := newSynthUGFixture(t, "PM", true)
 			f.core.set(f.nCore, true, "")
-			return f.eng, func() error { return f.eng.PushBin(f.n, 77) }
+			return f.eng, func() error { return f.eng.PushBin(f.n, drawn(f.eng, f.n)) }
 		}, sends: []string{ask(protocol.AskBinPush), ask(protocol.AskLoaderRetrieve)}, why: "the bin's trip out, and the free window's next bin"},
-		{door: "PushBin", prep: atWindow("", func(e *Engine, id int64) error { return e.PushBin(id, 77) }),
+		{door: "PushBin", prep: atWindow("", func(e *Engine, id int64) error { return e.PushBin(id, drawn(e, id)) }),
 			sends: []string{ask(protocol.AskBinPush)}},
 		{door: "RequestEmptyBin", name: "at a loader's window", prep: atLoader(produce, func(e *Engine, id int64) error { _, err := e.RequestEmptyBin(id, "PART-L"); return err }),
 			sends: []string{episode, ask(protocol.AskLoaderRetrieve)}, why: anEpisode},
@@ -345,7 +347,7 @@ func countedSeat(t *testing.T) (*Engine, func() error) {
 	bridgeCore(t, eng, srv.URL)
 	bin := int64(42)
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &bin, 4, 25), "the seat's bin")
-	return eng, func() error { return eng.RecordBinCount(nodeID, 200, "op") }
+	return eng, func() error { return eng.RecordBinCount(nodeID, drawn(eng, nodeID), 200, "op") }
 }
 
 // fullHome is a loader's home with a full on it, cleared.
@@ -360,7 +362,7 @@ func fullHome(t *testing.T) (*Engine, func() error) {
 		ParentUUID: "core-clear-pm", BinID: 41, DeltaEpoch: 7})
 	eng := testEngine(t, db)
 	bridgeCore(t, eng, srv.URL)
-	return eng, func() error { _, err := eng.ClearLoaderHome(nodeID); return err }
+	return eng, func() error { _, err := eng.ClearLoaderHome(nodeID, drawn(eng, nodeID)); return err }
 }
 
 // atHold is a line with a containment route, its bin 42 on the line, on the

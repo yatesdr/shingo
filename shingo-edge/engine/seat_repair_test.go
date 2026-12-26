@@ -11,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/messaging"
 	"shingoedge/orders"
@@ -543,8 +544,8 @@ func TestSeatRepair_OneAskPerSeat(t *testing.T) {
 // floorPass is one scan of the stranded monitor: the seat repair's floor pass.
 func floorPass(eng *Engine) { (&strandedMonitor{eng: eng}).sweep() }
 
-// seatRepairEngine is an engine whose Core answers kinds, its feed book's clock
-// a second behind the wall clock that stamps a snapshot's receipt (holdFeed),
+// seatRepairEngine is an engine whose Core answers kinds, its feed clock a
+// second behind the wall clock that stamps a snapshot's receipt (corecopy),
 // so a snapshot applied straight after an ack reads as newer than the ack, as
 // it is, on a clock as coarse as Windows' tick.
 func seatRepairEngine(t *testing.T, kinds ...string) *Engine {
@@ -589,7 +590,7 @@ func TestSeatRepair_TheCompare(t *testing.T) {
 				tc.saw.ClosedBinID, tc.core, got, tc.holds)
 		}
 	}
-	c := indexNodeBins(protocol.NodeBinsSnapshot{Rows: []protocol.NodeBinsRow{
+	c := corecopy.IndexBins(protocol.NodeBinsSnapshot{Rows: []protocol.NodeBinsRow{
 		{Node: "EMPTY", State: protocol.BinsStateEmpty},
 		{Node: "ONE", State: protocol.BinsStateOccupied, Occupied: true, BinID: 7, Bins: 1},
 		{Node: "TWO", State: protocol.BinsStateOccupied, Occupied: true, BinID: 7, Bins: 2},
@@ -656,6 +657,51 @@ func TestSeatRepair_TwoConfirmsAskOnce(t *testing.T) {
 	floorPass(eng)
 	if asked := answerSeatRepairs(t, eng, coreHas(d, "PART-SRW"), false); len(asked) != 1 || asked[0].Saw.BinID != c {
 		t.Errorf("the changed difference confirmed twice asked %+v, want one ask naming cart %d", asked, c)
+	}
+}
+
+// TestSeatRepair_ARestartedEdgeComparesItsSeatsOnce: a seat that differs from
+// the bins copy a restart read back is seen at the first word Core gives on the
+// copy, so it is asked about two acks on. That word is the ack that confirms
+// the copy, which brings no snapshot, or the snapshot that takes the copy's
+// place, though nothing at the seat's node changed in it.
+func TestSeatRepair_ARestartedEdgeComparesItsSeatsOnce(t *testing.T) {
+	t.Parallel()
+	const a, b = int64(9461), int64(9462)
+	const node = "SRB-NODE"
+	for _, tc := range []struct {
+		name string
+		word func(t *testing.T, eng *Engine)
+	}{
+		{"Core confirms the copy", func(_ *testing.T, eng *Engine) { ackHeld(eng) }},
+		{"Core sends newer bins", func(t *testing.T, eng *Engine) {
+			eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: []string{protocol.AskSeatRepair},
+				Feeds: map[string]string{protocol.FeedBins: "newer"}})
+			testutil.MustNoErr(t, pushBins(eng, occupiedRow(node, b, 2), occupiedRow("SYN-A9", 7, 1)), "the newer bins")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			first := seatRepairEngine(t, protocol.AskSeatRepair)
+			emptySeat(t, first, "SRB", "PART-SRB", 100)
+			first.HandleBinLanded(landing(node, a, 1, 30, "PART-SRB", 5))
+			ackHeld(first)
+			testutil.MustNoErr(t, pushBins(first, occupiedRow(node, b, 2)), "Core has cart B")
+
+			eng := restartedEdge(t, first)
+			eng.setAskKinds([]string{protocol.AskSeatRepair})
+			eng.feeds.now = first.feeds.now
+			tc.word(t, eng)
+			if _, _, restored := eng.FeedTimes(protocol.FeedBins); restored {
+				t.Error("after Core's word the copy still reads as read back: every ack would compare the seats again")
+			}
+			ackHeld(eng)
+			ackHeld(eng)
+			floorPass(eng)
+			if asked := answerSeatRepairs(t, eng, coreHas(b, "PART-SRB"), false); len(asked) != 1 || asked[0].Saw.BinID != a {
+				t.Errorf("two acks after Core's first word the difference asked %+v, want one ask naming cart %d", asked, a)
+			}
+		})
 	}
 }
 
@@ -1461,21 +1507,10 @@ func applyBins(t *testing.T, eng *Engine, rows ...protocol.NodeBinsRow) {
 // or stamp changes between pushes): it quotes a bins digest eng does not
 // hold, and every other feed as eng holds it, as ackHeld does.
 func ackMovedOn(eng *Engine) {
-	feeds := map[string]string{}
-	eng.feeds.mu.Lock()
-	for key, h := range eng.feeds.held {
-		feeds[key] = h.digest
-	}
-	eng.feeds.mu.Unlock()
+	feeds := heldFeeds(eng)
 	feeds[protocol.FeedBins] = "moved-on:" + feeds[protocol.FeedBins]
-	asks := []string{}
-	eng.asks.mu.Lock()
-	for k := range eng.asks.kinds {
-		asks = append(asks, k)
-	}
-	eng.asks.mu.Unlock()
 	_, own, _ := eng.binWatchList()
-	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: feeds, Owned: ownedBinWatch(own), Asks: asks})
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: feeds, Owned: ownedBinWatch(own), Asks: kindsNow(eng)})
 }
 
 // TestSeatRepair_OnABusyLineTheSeatsOwnCartConfirms: the heal of
@@ -2136,7 +2171,7 @@ func TestSeatRepair_SeatsPastTheCapStayOwedToTheNextAck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			eng := testEngine(t, testEngineDB(t))
-			beforeAnyAck(eng)
+			lastRunsWord(t, eng, protocol.AskSeatRepair)
 			if !tc.boot {
 				eng.setAskKinds([]string{protocol.AskSeatRepair})
 			}

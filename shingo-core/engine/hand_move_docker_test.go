@@ -484,6 +484,7 @@ func TestHandMove_NoRobotIsSentForABinInTheAir(t *testing.T) {
 			r.putsDown("END-STG")
 		}, "END-STG", "END-STG>END-SRC"},
 		{"set down on the staging spot by hand, then cancelled", false, func(r *endingRig) {
+			r.eng.fulfillment.Stop() // a pass here plans the queued order from the spot, and the cancel then leaves the bin
 			r.lifts("END-SRC")
 			r.putsDown("END-STG")
 			r.cancel(r.order)

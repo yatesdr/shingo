@@ -76,7 +76,7 @@ func (e *Engine) buttonRefused(node *processes.Node, o *domain.Order, why string
 	}
 	e.asks.mu.Unlock()
 	if button == domain.ButtonSendBack {
-		if row, ok := e.heldBinsRow(o.SourceNode); !ok || row.Occupied {
+		if row, ok := e.copies.BinsRow(o.SourceNode); !ok || row.Occupied {
 			e.cancelRefusedPull(o)
 		}
 	}

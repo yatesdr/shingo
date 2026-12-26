@@ -51,8 +51,8 @@ func (e *Engine) maybeStageLoaderEmpty(loader *domain.Loader) {
 		e.debugFn("loader_push: loader=%s skipped — no inbound source (fed directly)", loader.ID())
 		return
 	}
-	if !e.CoreAnswers(protocol.AskLoaderRetrieve) {
-		e.logFn("loader_push: loader=%s: %v", loader.ID(), doesNotAnswer(protocol.AskLoaderRetrieve))
+	if why := e.link.Takes(protocol.AskLoaderRetrieve); why != nil {
+		e.logFn("loader_push: loader=%s: no %s asked: %v", loader.ID(), protocol.AskLoaderRetrieve, why)
 		return
 	}
 	req := loaderEmptiesAsk(loader, "", "", orders.NoDemand())

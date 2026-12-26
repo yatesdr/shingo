@@ -14,7 +14,7 @@ import { openLoadBin } from './operator-load-bin.js';
 import { openReleasePrompt, closeReleasePrompt, releasePostsAtPress } from './operator-release.js';
 import { isActive, isPreDispatch } from './order-status.js';
 import { emptyCarrierHeld, isOwnEmptyOut, clearRunning, CLEAR_RUNNING } from './operator-window-state.js';
-import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, clearHighlight, replacePartialPart, bringHomeOf, pushOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
+import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, binSeen, clearHighlight, replacePartialPart, bringHomeOf, pushOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
 import { CORE_NOT_ANSWERED } from './operator-board-model.js';
 import { robotWords } from './operator-tile.js';
 import { boardActs, confirmUnloadSwap, confirmClearLoaderHome } from './operator-render.js';
@@ -39,6 +39,12 @@ const PRESS_MAX_MS = 2000;
 let pressInFlight = false;
 let pressStartedAt = 0;
 let pendingEntry = null;
+
+// drawnEntry is the tile the modal last drew, so the one a press on it means: the
+// station's view can be newer while a repaint waits (pendingEntry), and a button
+// that acts on the bin names the bin drawn (binSeen).
+// PIN: TestJSUnits/operator-loader-station.test.js (section 28)
+let drawnEntry = null;
 
 function pressIsStale() {
     return pressInFlight && (Date.now() - pressStartedAt) > PRESS_MAX_MS;
@@ -123,6 +129,7 @@ export function renderModal(entry) {
         pendingEntry = entry;
         return;
     }
+    drawnEntry = entry;
     // A loader tile carries its loader and no claim; every other tile its claim.
     const claim = entry.active_claim;
     const loader = loaderOf(entry);
@@ -450,13 +457,13 @@ export function renderModal(entry) {
                 html += actionBtn('PUSH', 'request', true, 'push');
             }
             // CLEAR BIN. An unloader's goes through the CLEAR panel the board's
-            // tap opens, which names the carrier type; a loader's posts
-            // clear-bin itself.
+            // tap opens, which names the carrier type; a loader's posts at the
+            // tap (ACTION_HANDLERS clear-bin).
             if (loaderOffersClear(binState, remaining)) {
                 html += tileRole(entry) === 'consume'
                     ? actionBtn('CLEAR BIN', 'empty-tools', true, 'unload-panel:' + entry.node.id)
                     : actionBtn('CLEAR BIN', 'empty-tools', true,
-                        '/api/process-nodes/' + entry.node.id + '/clear-bin');
+                        'clear-bin:/api/process-nodes/' + entry.node.id + '/clear-bin');
             }
         } else {
             if (btn) {
@@ -1011,11 +1018,11 @@ function actionBtn(label, cls, enabled, action, why) {
 }
 
 // sendsAtTap reports whether a tap on the action posts with nothing asked
-// first: a url, Verify Good, a RELEASE with one outcome, and the swap that
-// fetches the held partials before it posts or asks which. Every other verb
-// opens a panel, whose own buttons are marked.
+// first: a url, a loader's CLEAR BIN, Verify Good, a RELEASE with one outcome,
+// and the swap that fetches the held partials before it posts or asks which.
+// Every other verb opens a panel, whose own buttons are marked.
 function sendsAtTap(action) {
-    if (action.startsWith('/api/') || /^(release-containment|pick-partial):/.test(action)) return true;
+    if (action.startsWith('/api/') || /^(clear-bin|release-containment|pick-partial):/.test(action)) return true;
     if (!action.startsWith('release-prompt:')) return false;
     const sid = getSelectedNodeID();
     return releasePostsAtPress(sid !== null ? findNodeByID(sid) : null, action.slice(action.lastIndexOf('|') + 1));
@@ -1073,38 +1080,33 @@ const ACTION_HANDLERS = {
     },
 
     'demand-card': (code) => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
+        const entry = drawnEntry;
         if (!entry) return;
         closeModal();
-        // A loader tile carries no capacity: the load modal takes the part's.
-        openLoadBin(entry.node.id, [code], 0);
+        openLoadBin(entry.node.id, [code], binSeen(entry));
     },
 
     // REPLACE PARTIAL: the load modal as a replace, the part filled in.
     'replace-partial': (code) => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
+        const entry = drawnEntry;
         if (!entry) return;
         closeModal();
-        openLoadBin(entry.node.id, [code], 0, { replace: true });
+        openLoadBin(entry.node.id, [code], binSeen(entry), { replace: true });
     },
 
     // BRING PARTIAL HOME: the board card's confirm (operator-render.js
     // confirmClearLoaderHome), naming the home and the buffer spot.
     'bring-home': () => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
+        const entry = drawnEntry;
         const bring = entry ? bringHomeOf(entry) : null;
         if (!bring) return;
         closeModal();
-        confirmClearLoaderHome(entry.node.id, bring.home, bring.spot, bring.partial);
+        confirmClearLoaderHome(entry.node.id, binSeen(entry), bring.home, bring.spot, bring.partial);
     },
 
     // PUSH: the board card's panel (operator-render.js boardActs).
     'push': () => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
+        const entry = drawnEntry;
         const push = entry ? pushOf(entry, null) : null;
         if (!push) return;
         closeModal();
@@ -1114,18 +1116,20 @@ const ACTION_HANDLERS = {
     // An unloader's CLEAR BIN: the CLEAR panel the board's tap opens, with the
     // window's carrier types (operator-render.js confirmUnloadSwap).
     'unload-panel': () => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
+        const entry = drawnEntry;
         if (!entry) return;
         const loader = loaderOf(entry) || {};
         const view = getView() || {};
         closeModal();
         // Lit as the board's card lights it (clearHighlight).
-        confirmUnloadSwap(entry.node.id, carriersOf(entry),
+        confirmUnloadSwap(entry.node.id, binSeen(entry), carriersOf(entry),
             entry.runtime && entry.runtime.remaining_uop_cached, !!loader.leaves_bare,
             loader.leaves_bare ? null : clearHighlight(entry, view.serves),
             entry.bin_state && entry.bin_state.bin_type_code);
     },
+
+    // A loader's CLEAR BIN, of the bin the modal drew.
+    'clear-bin': (url, evt) => postAtTap(evt.currentTarget, url, binSeen(drawnEntry || {})),
 
     // Returned, so the action stays in flight (posting) while a release with
     // one outcome posts at once. The arg is the release's url, then after the
@@ -1190,8 +1194,6 @@ async function runModalAction(evt, action) {
 
     // Default branch: POST to action URL. url|body_json format encodes a
     // payload in the data-action string.
-    const btn = evt.currentTarget;
-    btn.disabled = true;
     let url = action;
     let body = undefined;
     if (action.includes('|')) {
@@ -1199,6 +1201,12 @@ async function runModalAction(evt, action) {
         url = parts[0];
         body = { payload_code: parts[1] };
     }
+    await postAtTap(evt.currentTarget, url, body);
+}
+
+// postAtTap posts the button's request and closes the modal it was tapped in.
+async function postAtTap(btn, url, body) {
+    btn.disabled = true;
     const from = opening;
     const ok = await postAction(url, body, loadViewRef);
     // Refused or not answered: live again, on a view that may not redraw it.

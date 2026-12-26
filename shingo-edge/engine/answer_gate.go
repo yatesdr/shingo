@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingoedge/corecopy"
 )
 
 // answer_gate.go: which of Core's answers are answers to this process. Core
@@ -33,13 +34,13 @@ type coreAnswerRule struct {
 }
 
 // coreAnswerRules has a row per answer the gate takes. An ack is held to
-// ActableAckWithin because it moves the last ack, which the doors trust for
-// that long from its arrival (Actable): one answering an older heartbeat would
-// make Core's older word read as current. The registered reply moves nothing a
+// corecopy.ActableAckWithin because it moves the last ack, which the doors trust
+// for that long from its arrival (corecopy.Actable): one answering an older
+// heartbeat would make Core's older word read as current. The registered reply moves nothing a
 // door decides from, and its sweeps run nowhere else, so any register still
 // kept counts.
 var coreAnswerRules = map[string]coreAnswerRule{
-	protocol.SubjectEdgeHeartbeatAck: {asked: protocol.SubjectEdgeHeartbeat, within: ActableAckWithin},
+	protocol.SubjectEdgeHeartbeatAck: {asked: protocol.SubjectEdgeHeartbeat, within: corecopy.ActableAckWithin},
 	protocol.SubjectEdgeRegistered:   {asked: protocol.SubjectEdgeRegister},
 }
 

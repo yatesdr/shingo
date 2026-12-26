@@ -39,9 +39,9 @@ func TestClearBin_DeclaredLayersReachCore(t *testing.T) {
 	nodeID := coreUnloaderWindow(t, eng, "HLC-L", info)
 
 	three, zero := 3, 0
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "TOTE-S", false, &three), "ClearBin at 3 high")
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "TOTE-S", false, &zero), "ClearBin as tops & bottoms")
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "TOTE-S", false, nil), "ClearBin with no height")
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, BinSeen{91, 1}, "TOTE-S", false, &three), "ClearBin at 3 high")
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, BinSeen{91, 1}, "TOTE-S", false, &zero), "ClearBin as tops & bottoms")
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, BinSeen{91, 1}, "TOTE-S", false, nil), "ClearBin with no height")
 
 	mu.Lock()
 	defer mu.Unlock()

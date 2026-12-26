@@ -104,8 +104,8 @@ const (
 
 	// EventContainmentUpdated fires when the Edge's held copy of Core's
 	// containment feed changes digest — a snapshot applied that differs from
-	// the one held — and when the copy crosses FeedAsOfAfter either way
-	// (feeds.go crossingsLocked), since the page shows its "as of". The
+	// the one held — and when the copy becomes old or stops being it
+	// (announceCrossings), since the page shows its "as of". The
 	// containment page reloads on it; an identical re-send does not fire it.
 	EventContainmentUpdated
 

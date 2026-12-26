@@ -2,14 +2,13 @@ package engine
 
 import (
 	"errors"
-	"fmt"
-	"reflect"
 	"slices"
-	"sort"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingoedge/corecopy"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -20,161 +19,58 @@ import (
 // (owned.go), built from the plant (StationService.WatchedBinNodes) and widened
 // by watchAlso, and Core serves the rows for those names. The list goes on the
 // direct path, not the outbox: the next ack heals a lost publish. The copy is
-// memory only (feedRows gives it no feed_copy row). Screens draw from it by the
-// display rule (CurrentAt); decisions read it under the decision rule
-// (BinsActable, through binsForDecision and binsRowAt), each failing closed. A
-// loader's carriers are not decided from it: Core counts and places them.
+// corecopy's. Screens draw from it by the display rule (corecopy.CurrentAt);
+// decisions read it under the decision rule (BinsActable, through binsForDecision
+// and binsRowAt), each failing closed. A loader's carriers are not decided from
+// it: Core counts and places them.
 
 // binWatchKey is the resend guard's key for the watch list.
 const binWatchKey = "bins.watch"
 
-// nodeBinsCopy is the held snapshot, indexed for the readers and for the
-// change event.
-type nodeBinsCopy struct {
-	snap   protocol.NodeBinsSnapshot
-	rows   map[string]protocol.NodeBinsRow
-	assign map[string]protocol.NodeBinsAssignment
-	wants  map[string][]protocol.NodeBinsWant
-}
-
-func indexNodeBins(snap protocol.NodeBinsSnapshot) *nodeBinsCopy {
-	c := &nodeBinsCopy{
-		snap:   snap,
-		rows:   make(map[string]protocol.NodeBinsRow, len(snap.Rows)),
-		assign: map[string]protocol.NodeBinsAssignment{},
-		wants:  make(map[string][]protocol.NodeBinsWant, len(snap.Groups)),
-	}
-	for _, r := range snap.Rows {
-		c.rows[r.Node] = r
-	}
-	for _, g := range snap.Groups {
-		c.wants[g.Group] = g.Wants
-		for _, a := range g.Assignments {
-			c.assign[a.Node] = a
-		}
-	}
-	return c
-}
-
-// changedSince names the nodes whose row or assignment differs from old, and
-// the groups whose wants differ, each sorted. Everything is new against nil.
-func (c *nodeBinsCopy) changedSince(old *nodeBinsCopy) (nodes, groups []string) {
-	if old == nil {
-		old = indexNodeBins(protocol.NodeBinsSnapshot{})
-	}
-	seen := map[string]bool{}
-	for _, m := range []map[string]bool{nameSet(c.rows), nameSet(old.rows), nameSet(c.assign), nameSet(old.assign)} {
-		for n := range m {
-			if seen[n] {
-				continue
-			}
-			seen[n] = true
-			r, hadRow := old.rows[n]
-			nr, hasRow := c.rows[n]
-			a, hadA := old.assign[n]
-			na, hasA := c.assign[n]
-			if hadRow != hasRow || hadA != hasA || !reflect.DeepEqual(r, nr) || !reflect.DeepEqual(a, na) {
-				nodes = append(nodes, n)
-			}
-		}
-	}
-	for g := range nameSet(c.wants) {
-		if w, ok := old.wants[g]; !ok || !reflect.DeepEqual(w, c.wants[g]) {
-			groups = append(groups, g)
-		}
-	}
-	for g := range nameSet(old.wants) {
-		if _, ok := c.wants[g]; !ok {
-			groups = append(groups, g)
-		}
-	}
-	sort.Strings(nodes)
-	sort.Strings(groups)
-	return nodes, groups
-}
-
-func nameSet[V any](m map[string]V) map[string]bool {
-	out := make(map[string]bool, len(m))
-	for k := range m {
-		out[k] = true
-	}
-	return out
-}
-
-// ApplyNodeBinsSnapshot takes a snapshot Core sent on bins.snapshot. The copy
-// readers see is replaced, then the digest is held — only after the apply, so
-// a snapshot that could not be applied leaves the old digest quoted and Core
-// sends again. A snapshot that changed something fires EventNodeBinsUpdated
-// naming what, and the seats at those nodes are compared for the seat repair
-// (recordSeats: two reads); an identical re-send only moves the received time.
+// ApplyNodeBinsSnapshot takes a snapshot Core sent on bins.snapshot
+// (corecopy.Copies.TakeBins). One that changed something fires
+// EventNodeBinsUpdated naming what, and the seats at those nodes are compared
+// for the seat repair (recordSeats: two reads), every seat where the snapshot
+// takes the place of a copy a restart read back, which none was compared with.
 // Then each seat repair difference an ack left owed a confirmation takes it
-// (confirmAckedSeatWatches: memory). The list digest it answers is Core
-// holding that watch list (heldByCore). Nothing is written to SQLite (PIN:
-// TestNodeBins_NoSQLiteWrite) but a held cart's higher generation, which the
-// compare adopts (adoptCopyEpochs).
+// (confirmAckedSeatWatches). The list digest it answers is Core holding that
+// watch list (heldByCore).
+// PIN: TestNodeBinsCopy_SurvivesARestart, TestSeatRepair_ARestartedEdgeComparesItsSeatsOnce
 func (e *Engine) ApplyNodeBinsSnapshot(snap protocol.NodeBinsSnapshot) error {
-	if snap.Digest == "" {
-		return fmt.Errorf("node-bins snapshot carries no digest")
+	took, err := e.copies.TakeBins(snap)
+	if err != nil {
+		return err
 	}
-	next := indexNodeBins(snap)
-	nodes, groups := next.changedSince(e.nodeBins.Load())
-	e.nodeBins.Store(next)
-	e.holdFeed(protocol.FeedBins, snap.Digest, "")
 	if snap.ListDigest != "" {
 		e.heldByCore(binWatchKey, snap.ListDigest)
 	}
-	if len(nodes) > 0 || len(groups) > 0 {
+	if len(took.Nodes) > 0 || len(took.Groups) > 0 {
 		e.Events.Emit(Event{
 			Type:      EventNodeBinsUpdated,
 			Timestamp: clock.Now(),
-			Payload:   NodeBinsUpdatedEvent{Nodes: nodes, Groups: groups},
+			Payload:   NodeBinsUpdatedEvent{Nodes: took.Nodes, Groups: took.Groups},
 		})
 	}
-	if len(nodes) > 0 {
-		changed := make(map[string]bool, len(nodes))
-		for _, n := range nodes {
+	if len(took.Nodes) > 0 || took.Restored {
+		changed := make(map[string]bool, len(took.Nodes))
+		for _, n := range took.Nodes {
 			changed[n] = true
 		}
-		e.recordSeats(func(n *processes.Node) bool { return changed[n.CoreNodeName] })
+		e.recordSeats(func(n *processes.Node) bool { return took.Restored || changed[n.CoreNodeName] })
 	}
 	e.confirmAckedSeatWatches()
 	e.lookAtSign()
 	return nil
 }
 
-// ApplyNodeBinsRows writes the rows Core answered a refused write with into
-// the held copy, before the refusal's sentence is shown, so the tile redraws
-// Core's row and not the one the write assumed. Each row replaces the row of
-// the same name; a name the copy does not hold is not added (the copy answers
-// the watch list, and the next snapshot is the list's). The copy keeps its
-// digest: it still names the snapshot Core sent, so the next heartbeat
-// compare fetches Core's current one. Fires EventNodeBinsUpdated for the
-// nodes whose row changed. With no copy held the rows are dropped: there is
-// nothing to patch. A snapshot applied meanwhile wins and the rows are dropped
-// (it is the newer). Nothing is written to SQLite.
+// ApplyNodeBinsRows writes the rows Core answered a refused write with into the
+// held copy (corecopy.Copies.PatchBins), before the refusal's sentence is shown,
+// so the tile redraws Core's row and not the one the write assumed. Fires
+// EventNodeBinsUpdated for the nodes whose row changed.
+// PIN: TestNodeBinsCopy_ARefusalsRowsAreNotKept
 func (e *Engine) ApplyNodeBinsRows(rows []protocol.NodeBinsRow) {
-	if len(rows) == 0 {
-		return
-	}
-	old := e.nodeBins.Load()
-	if old == nil {
-		return
-	}
-	byName := make(map[string]protocol.NodeBinsRow, len(rows))
-	for _, r := range rows {
-		byName[r.Node] = r
-	}
-	snap := old.snap
-	snap.Rows = make([]protocol.NodeBinsRow, len(old.snap.Rows))
-	for i, r := range old.snap.Rows {
-		if nr, ok := byName[r.Node]; ok {
-			r = nr
-		}
-		snap.Rows[i] = r
-	}
-	next := indexNodeBins(snap)
-	nodes, _ := next.changedSince(old)
-	if len(nodes) == 0 || !e.nodeBins.CompareAndSwap(old, next) {
+	nodes := e.copies.PatchBins(rows)
+	if len(nodes) == 0 {
 		return
 	}
 	e.Events.Emit(Event{
@@ -200,17 +96,17 @@ type NodeBinsState struct {
 	Rows   map[string]protocol.NodeBinsRow
 	Groups []protocol.NodeBinsGroup
 	// ReceivedAt is when the held copy arrived; ConfirmedAt when a heartbeat
-	// ack last quoted its digest back. Zero when never.
+	// ack last quoted its digest back, each zero when never; Restored whether it
+	// is a restart's that Core has said nothing of (FeedTimes).
 	ReceivedAt  time.Time
 	ConfirmedAt time.Time
-	// Held is false until a snapshot has been applied.
+	Restored    bool
+	// Held is false until a snapshot has been applied, this run or one before.
 	Held bool
-	// Why is the decision rule's reason the doors would refuse on the copy
-	// now (Actable), "" when they may decide from it; Acked is
-	// whether this process has taken an ack from Core. The station's sign
-	// reads both (www stampStationBins), so it follows the doors.
-	Why   string
-	Acked bool
+	// Why is the decision rule's reason the doors would refuse on the copy now
+	// (corecopy.Actable), "" when they may decide from it. The station's sign
+	// reads it (www stampStationBins), so it follows the doors.
+	Why string
 	// Presses is what a tile says of the last press at its node, by node
 	// (RequestsAt for the requests); ManualRequests what the manual order's form
 	// says of the requests made from it.
@@ -219,12 +115,12 @@ type NodeBinsState struct {
 }
 
 // Reading is the one reading of the copy that the station's sign and page
-// (www binsKnownOf) and the sim operator share: known once a copy is held and
-// this process has taken an ack from Core, waiting while the doors would
-// refuse on it (Why). PIN: TestLocalNodeBins_TheSignReadsTheDoorsRule
+// (www binsKnownOf) and the sim operator share: known once a copy is held,
+// waiting while the doors would refuse on it (Why), as they do on a copy a
+// restart read back until Core confirms it.
+// PIN: TestLocalNodeBins_TheSignReadsTheDoorsRule, TestNodeBinsCopy_SurvivesARestart
 func (s NodeBinsState) Reading() (known, waiting bool) {
-	known = s.Held && s.Acked
-	return known, known && s.Why != ""
+	return s.Held, s.Held && s.Why != ""
 }
 
 // LocalNodeBins is the node-bins copy as this Edge holds it, with its times,
@@ -233,34 +129,20 @@ func (s NodeBinsState) Reading() (known, waiting bool) {
 // PIN: TestLocalNodeBins_TheSignReadsTheDoorsRule
 func (e *Engine) LocalNodeBins() NodeBinsState {
 	_, why := e.actableCopy()
-	e.feeds.mu.Lock()
-	st := NodeBinsState{Why: why, Acked: !e.feeds.lastAck.IsZero()}
-	e.feeds.mu.Unlock()
-	st.Presses, st.ManualRequests = e.tilePresses(), e.manualRequests()
-	c := e.nodeBins.Load()
+	st := NodeBinsState{Why: why, Presses: e.tilePresses(), ManualRequests: e.manualRequests()}
+	c := e.copies.Bins()
 	if c == nil {
 		return st
 	}
-	st.Rows, st.Groups, st.Held = c.rows, c.snap.Groups, true
-	st.ReceivedAt, st.ConfirmedAt = e.FeedTimes(protocol.FeedBins)
+	st.Rows, st.Groups, st.Held = c.Rows, c.Snap.Groups, true
+	st.ReceivedAt, st.ConfirmedAt, st.Restored = e.FeedTimes(protocol.FeedBins)
 	return st
-}
-
-// heldBinsRow is the bins copy's row for node as held, whatever its age, for
-// words a screen shows; a decision reads binsRowAt.
-func (e *Engine) heldBinsRow(node string) (protocol.NodeBinsRow, bool) {
-	c := e.nodeBins.Load()
-	if c == nil {
-		return protocol.NodeBinsRow{}, false
-	}
-	r, ok := c.rows[node]
-	return r, ok
 }
 
 // lookAtSign nudges the boards when the bins sign (Reading) no longer reads
 // what they were last told: an ack or a snapshot turned it, or the last ack
-// aged past ActableAckWithin, which nothing announces and the release worker's
-// floor finds (startIntentWorker). Memory only.
+// aged past corecopy.ActableAckWithin, which nothing announces and the release
+// worker's floor finds (startIntentWorker). Memory only.
 // PIN: TestLocalNodeBins_TheSignReadsTheDoorsRule
 func (e *Engine) lookAtSign() {
 	var now signSaid
@@ -425,84 +307,53 @@ func sendBinWatchMember(e *Engine, h ownedHeld, _, quoted string) bool {
 	return true
 }
 
-// BinsActable is Actable for this Edge's bins copy: whether a decision may be
-// taken from it now, and why not. Every decision site reads it first, through
-// binsForDecision and binsRowAt.
+// BinsActable is corecopy.Actable for this Edge's bins copy: whether a decision
+// may be taken from it now, and why not. Every decision site reads it first,
+// through binsForDecision and binsRowAt.
 func (e *Engine) BinsActable() (ok bool, why string) {
 	_, why = e.actableCopy()
 	return why == "", why
 }
 
-// actableCopy is the held copy when it may be decided from, else nil and
-// Actable's reason: the copy the rule judged, so a reader cannot judge one
-// snapshot and read the next.
-func (e *Engine) actableCopy() (*nodeBinsCopy, string) {
-	c := e.nodeBins.Load()
-	_, ownList, listOK := e.binWatchList()
-	if !listOK {
-		return nil, NotActableOtherList
+// actableCopy is the held copy when it may be decided from, against the list this
+// Edge watches now, else nil and corecopy.Actable's reason.
+func (e *Engine) actableCopy() (*corecopy.Bins, string) {
+	_, ownList, ok := e.binWatchList()
+	if !ok {
+		return nil, corecopy.NotActableOtherList
 	}
-	e.feeds.mu.Lock()
-	var received, confirmed time.Time
-	if h := e.feeds.held[protocol.FeedBins]; h != nil {
-		received, confirmed = h.receivedAt, h.confirmedAt
-	}
-	lastAck, now := e.feeds.lastAck, e.feeds.clock()
-	e.feeds.mu.Unlock()
-	copyList := ""
-	if c != nil {
-		copyList = c.snap.ListDigest
-	}
-	if ok, why := Actable(c != nil, copyList, ownList, received, confirmed, lastAck, now); !ok {
-		return nil, why
-	}
-	return c, ""
+	return e.copies.ActableBins(ownList)
 }
 
 // NotActableUnwatched is binsRowAt's reason for a name the copy holds no row
 // for: it is not on this Edge's watch list, so Core was never asked about it.
 const NotActableUnwatched = "not on the watch list"
 
-// BinsNotCurrent is the one refusal of an act this Edge cannot decide until it
-// hears Core, having changed nothing: the bins copy cannot answer for Node now
-// (Why is Actable's reason, or NotActableUnwatched), or, Node empty, Core has
-// not answered this Edge since it started. Act, given, is what was refused in
-// the operator's words ("cannot start changeover"). A station shows its
-// sentence as a notice (www writeRefusal), the sim operator waits it out
-// (WaitsOnCore), and an unattended pass logs it with Why and skips. Nothing was
-// sent or held, so its sentence says Core has not answered and nothing was
-// done, not that anything waits, and asks for no second press.
+// BinsNotCurrent is the refusal of an act this Edge cannot decide until it hears
+// Core, having changed nothing: the bins copy cannot answer for Node now (Why is
+// Actable's reason, or NotActableUnwatched). A station shows its sentence as a
+// notice (www writeRefusal), and an unattended pass logs it with Why and skips.
+// Nothing was sent or held, so its sentence says Core has not answered and
+// nothing was done, not that anything waits, and asks for no second press.
 // PIN: TestWaitsOnCore_TheRefusalsThatEndWhenCoreAnswers
 type BinsNotCurrent struct {
-	Act  string
 	Node string
 	Why  string
 }
 
-// nothingWasDone ends the sentence of an act refused because Core has not
-// answered, with nothing sent that Core could still act on.
-const nothingWasDone = ", nothing was done"
-
 func (err *BinsNotCurrent) Error() string {
-	said := "Core has not answered"
-	if err.Node != "" {
-		said += " for " + err.Node
-	}
-	said += nothingWasDone
-	if err.Act == "" {
-		return said
-	}
-	return err.Act + " — " + said
+	return corelink.ErrCoreNotHeard.Error() + " for " + err.Node + corelink.NothingWasDone
 }
 
 // WaitsOnCore reports whether err is a refusal that ends when Core answers:
-// this Edge has not heard Core well enough to decide (*BinsNotCurrent), or it
-// asked and the answer has not come (ErrAskPending). A refusal it does not
-// name asks something of a person. The sim operator reads it for its START
-// (simOperator.pressStart). PIN: TestWaitsOnCore_TheRefusalsThatEndWhenCoreAnswers
+// this Edge has not heard Core well enough to decide (*BinsNotCurrent) or to ask
+// (corelink.ErrCoreNotHeard), or it asked and the answer has not come
+// (ErrAskPending). A refusal it does not name asks something of a person. The sim
+// operator reads it for its START (simOperator.pressStart).
+// PIN: TestWaitsOnCore_TheRefusalsThatEndWhenCoreAnswers
 func WaitsOnCore(err error) bool {
 	var nc *BinsNotCurrent
-	return errors.As(err, &nc) || errors.Is(err, ErrAskPending)
+	return errors.As(err, &nc) || errors.Is(err, corelink.ErrCoreNotHeard) || errors.Is(err, ErrAskPending)
 }
 
 // binsWhy is the reason a BinsNotCurrent carries, for a log line; any other
@@ -537,7 +388,7 @@ func (e *Engine) binsForDecision(names ...string) (map[string]protocol.NodeBinsR
 	out := make(map[string]protocol.NodeBinsRow, len(names))
 	missed := false
 	for _, n := range names {
-		if r, ok := c.rows[n]; ok {
+		if r, ok := c.Rows[n]; ok {
 			out[n] = r
 		} else if n != "" {
 			missed = true
@@ -562,25 +413,4 @@ func (e *Engine) binsRowAt(node string) (protocol.NodeBinsRow, error) {
 		return protocol.NodeBinsRow{}, &BinsNotCurrent{Node: node, Why: NotActableUnwatched}
 	}
 	return r, nil
-}
-
-// boardBinID is the resident bin the bins copy holds for a node: what the
-// station's tile draws while Core serves the feed (www stampStationBins), so
-// the carrier the operator saw. 0 with no copy held, no row for the node, or a
-// row with no bin: the write then names no bin, as it did before it named one.
-func (e *Engine) boardBinID(coreNode string) int64 {
-	if r, ok := e.heldBinsRow(coreNode); ok && r.Occupied {
-		return r.BinID
-	}
-	return 0
-}
-
-// boardEpoch is the generation of binID as the tile of coreNode draws it: which
-// load of the bin a press means. 0, which asserts nothing, when the copy does
-// not hold that bin there.
-func (e *Engine) boardEpoch(coreNode string, binID int64) int64 {
-	if r, ok := e.heldBinsRow(coreNode); ok && r.Occupied && r.BinID == binID {
-		return r.Epoch
-	}
-	return 0
 }

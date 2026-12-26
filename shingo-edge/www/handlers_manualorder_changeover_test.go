@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/service"
@@ -266,10 +267,11 @@ func TestStationBadge(t *testing.T) {
 	}
 }
 
-// TestChangeoverPage_StartIsGreyUntilCoreIsHeard: the page's Start Changeover
-// is not pressable until this Edge has heard Core since it started, on the
-// page and on the partial that redraws it.
-func TestChangeoverPage_StartIsGreyUntilCoreIsHeard(t *testing.T) {
+// TestChangeoverPage_StartIsGreyUntilTheBinsAreKnown: the page's Start
+// Changeover is not pressable while this station has had no bins from Core, on
+// the page and on the partial that redraws it. With the bins a restart kept it
+// is: the START asks Core, and says so when Core is away.
+func TestChangeoverPage_StartIsGreyUntilTheBinsAreKnown(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHandlers(t)
 	h.tmpl = template.Must(template.New("").Funcs(templateFuncs()).
@@ -283,8 +285,8 @@ func TestChangeoverPage_StartIsGreyUntilCoreIsHeard(t *testing.T) {
 		want string
 	}{
 		{"nothing from Core yet", engine.NodeBinsState{}, start + ` disabled title="Core has not answered">Start Changeover</button>`},
-		{"a copy held over a restart, no ack", engine.NodeBinsState{Held: true}, start + ` disabled title="Core has not answered">Start Changeover</button>`},
-		{"Core heard", engine.NodeBinsState{Held: true, Acked: true}, start + `>Start Changeover</button>`},
+		{"the bins a restart kept", engine.NodeBinsState{Held: true, Why: corecopy.NotActableNoAck}, start + `>Start Changeover</button>`},
+		{"Core heard", engine.NodeBinsState{Held: true}, start + `>Start Changeover</button>`},
 	} {
 		stub.nodeBins = tc.bins
 		for path, fn := range map[string]http.HandlerFunc{

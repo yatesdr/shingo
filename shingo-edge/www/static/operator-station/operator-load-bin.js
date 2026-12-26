@@ -5,7 +5,7 @@ import { toast } from '/static/shared/notice.js';
 import { postAction, SENDS, STATION_TOASTS, fetchWithTimeout } from './operator-util.js';
 import { openKeypad } from './operator-keypad.js';
 import { findNodeByID, getView } from './operator-state.js';
-import { binsActable, binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
+import { binSeen, binsActable, binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
 import {
     confirmRefuseSupply, confirmUndoSupplyRefusal, standingRefusalFor,
     REFUSE_LABEL, UNDO_LABEL,
@@ -21,18 +21,20 @@ export function setLoadView(fn) { loadViewRef = fn; }
 export const REPLACE_NOTE = 'Partial off, full on, then CONFIRM LOAD';
 
 // openLoadBin opens the Load Bin screen on nodeID for allowedCodes (a single
-// code is selected at once). opts.typedCount: the count starts at 0, not the
-// part's capacity, so the person must type it (a stage 2's PARTIAL ON: a
-// partial is less than a pack, and CONFIRM LOAD refuses 0). opts.replace:
-// REPLACE PARTIAL on a home holding a partial of its part, the same screen and
-// LOAD titled "Replace partial · <spot>" with one line of what to do
-// (REPLACE_NOTE); the count starts at the full pack unless typedCount. The
-// Edge sends the LOAD to Core as a replace: the partial leaves the spot and
-// the full is new stock (engine LoadBin).
-export function openLoadBin(nodeID, allowedCodes, defaultCapacity, opts) {
+// code is selected at once). saw is the bin the tile it was opened from drew
+// (binSeen): the LOAD names it, whatever the tile draws by then.
+// opts.typedCount: the count starts at 0, not the part's capacity, so the person
+// must type it (a stage 2's PARTIAL ON: a partial is less than a pack, and
+// CONFIRM LOAD refuses 0). opts.replace: REPLACE PARTIAL on a home holding a
+// partial of its part, the same screen and LOAD titled "Replace partial ·
+// <spot>" with one line of what to do (REPLACE_NOTE); the count starts at the
+// full pack unless typedCount. The Edge sends the LOAD to Core as a replace: the
+// partial leaves the spot and the full is new stock (engine LoadBin).
+export function openLoadBin(nodeID, allowedCodes, saw, opts) {
     const replace = !!(opts && opts.replace);
     loadBinState = {
         nodeID: nodeID,
+        saw: saw,
         payloadCode: '',
         uopCount: 0,
         manifest: [],
@@ -324,10 +326,7 @@ async function submitLoadBin() {
     // The part and the count, and no manifest: the Edge builds the bin's lines
     // from its catalog copy, each template line's ratio times this count
     // (engine loadManifest), the lines this modal showed.
-    const body = {
-        payload_code: state.payloadCode,
-        uop_count: state.uopCount,
-    };
+    const body = Object.assign({ payload_code: state.payloadCode, uop_count: state.uopCount }, state.saw);
     const nodeID = state.nodeID;
     setSubmittingUI(true);
     const ok = await postAction('/api/process-nodes/' + nodeID + '/load-bin', body, loadViewRef);
@@ -337,8 +336,14 @@ async function submitLoadBin() {
         closeLoadBin();
     } else {
         // postAction already toasted the server error — re-enable so the
-        // operator can correct UoP and retry without dismissing the modal.
-        setSubmittingUI(false);
+        // operator can correct UoP and retry without dismissing the modal. But
+        // where the bin the form was opened on has gone or changed, every retry
+        // would be refused: the form closes on the tile as it now is.
+        if (loadViewRef) await loadViewRef();
+        if (loadBinState !== state) return;
+        const now = binSeen(findNodeByID(nodeID) || {});
+        if (now.bin_id !== state.saw.bin_id || now.epoch !== state.saw.epoch) closeLoadBin();
+        else setSubmittingUI(false);
     }
 }
 

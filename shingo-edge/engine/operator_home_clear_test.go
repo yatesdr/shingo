@@ -101,7 +101,7 @@ func TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing(t *testing.T)
 			eng := testEngine(t, db)
 			bridgeCore(t, eng, srv.URL)
 
-			said, err := eng.ClearLoaderHome(nodeID)
+			said, err := eng.ClearLoaderHome(nodeID, drawn(eng, nodeID))
 			var refused *HomeClearRefused
 			var invalid *HomeClearInvalid
 			switch {
@@ -159,7 +159,7 @@ func TestClearLoaderHome_ARefusalRedrawsTheHomeFromCoresRow(t *testing.T) {
 	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(protocol.NodeBinsSnapshot{Digest: "d-home",
 		Rows: []protocol.NodeBinsRow{{Node: "CLR-HOME", State: protocol.BinsStateOccupied, Occupied: true, BinID: 41, Epoch: 3}}}), "hold the copy")
 
-	_, err := eng.ClearLoaderHome(nodeID)
+	_, err := eng.ClearLoaderHome(nodeID, drawn(eng, nodeID))
 	var refused *HomeClearRefused
 	if !errors.As(err, &refused) {
 		t.Fatalf("ClearLoaderHome = %v, want the refusal", err)
@@ -201,7 +201,7 @@ func TestHomeClear_IsKeptUntilCoreAnswers(t *testing.T) {
 				t.Parallel()
 				eng, home := homeAtASilentCore(t, true)
 
-				_, err := eng.ClearLoaderHome(home)
+				_, err := eng.ClearLoaderHome(home, drawn(eng, home))
 				s := onePressOut(t, eng)
 				waits := domain.PressWaits("BIN OFF HOME", s.env.Timestamp)
 				var out *PressOut
@@ -213,7 +213,7 @@ func TestHomeClear_IsKeptUntilCoreAnswers(t *testing.T) {
 						s.key, s.env.ExpiresAt, s.BinID, s.Epoch, protocol.OutboxPress)
 				}
 				testutil.MustNoErr(t, eng.db.AckOutbox(s.id), "it left the station")
-				if _, err := eng.ClearLoaderHome(home); !errors.As(err, &out) || out.Sent || err.Error() != waits {
+				if _, err := eng.ClearLoaderHome(home, drawn(eng, home)); !errors.As(err, &out) || out.Sent || err.Error() != waits {
 					t.Errorf("pressed again = %v, want it not taken: %q", err, waits)
 				}
 				if c.later {
@@ -258,7 +258,7 @@ func homeAtASilentCore(t *testing.T, keeps bool) (*Engine, int64) {
 	eng.asks.mu.Lock()
 	eng.asks.waitClock = waitRunOut{clock.Real()}
 	eng.asks.mu.Unlock()
-	eng.pressesOnAck(keeps)
+	coreKeepsPresses(eng, keeps)
 	return eng, home
 }
 
@@ -267,7 +267,7 @@ func homeAtASilentCore(t *testing.T, keeps bool) (*Engine, int64) {
 func TestHomeClear_AnOlderCoreGetsAQuestion(t *testing.T) {
 	t.Parallel()
 	eng, home := homeAtASilentCore(t, false)
-	_, err := eng.ClearLoaderHome(home)
+	_, err := eng.ClearLoaderHome(home, drawn(eng, home))
 	s := onePressOut(t, eng)
 	var out *PressOut
 	if !errors.Is(err, ErrAskPending) || errors.As(err, &out) || s.key != protocol.SubjectEdgeAsk ||

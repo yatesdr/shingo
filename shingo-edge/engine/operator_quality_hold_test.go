@@ -11,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -271,7 +272,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	// than the decision rule allows) refuses with its sentence, and nothing
 	// is walked (site 9 of the reads: the containment copy, under Actable).
 	before := len(moveRequestsFrom(t, eng, "CONT-1"))
-	eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
+	eng.feeds.now = func() time.Time { return time.Now().Add(corecopy.ActableAckWithin + time.Second) }
 	_, err = eng.ReleaseFromContainment("CONT-1", 99, "quality")
 	if err == nil || err.Error() != "Core has not answered for CONT-1, nothing was done" {
 		t.Errorf("not actable: err = %v, want the waiting-on-Core sentence", err)

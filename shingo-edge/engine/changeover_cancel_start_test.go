@@ -199,7 +199,7 @@ func TestChangeoverStart_ARefusedStartHasWrittenNothing(t *testing.T) {
 		ack        func()
 	}{
 		{"a Core older than this Edge",
-			"cannot start changeover — Core must be updated before a changeover can start; nothing was changed",
+			"cannot start changeover — Core must be updated, nothing was done",
 			func() { eng.setAskKinds(older) }},
 		// START's words name no button: the station's reads Start (or CONFIRM),
 		// the Changeover page's Start Changeover, the health strip's Start
@@ -1550,9 +1550,10 @@ func TestChangeoverStart_APositionIsPlannedOnceNothingOldWorksTheCell(t *testing
 }
 
 // TestChangeoverStart_APlannedPositionDropsWhyItWaited: an index press whose
-// station restarted during its START cannot be planned until Core's catalog
-// arrives, and its row says so. Planned once it has, the row and the tile say
-// it no more: a note left there reads as a step skipped.
+// station restarted during its START, with a kept catalog it could not read,
+// cannot be planned until Core's arrives, and its row says so. Planned once it
+// has, the row and the tile say it no more: a note left there reads as a step
+// skipped.
 func TestChangeoverStart_APlannedPositionDropsWhyItWaited(t *testing.T) {
 	t.Parallel()
 	h := newRelHarness(t)
@@ -1563,7 +1564,7 @@ func TestChangeoverStart_APlannedPositionDropsWhyItWaited(t *testing.T) {
 	h.eng.SetPayloadBinTypes(catalog)
 	coreFor(t, h.eng).holdActs(true)
 	co := h.startOver(spec)
-	h.eng.payloadBinTypesHeld = false // the restart: no catalog until Core sends it
+	h.eng.payloadBinTypesHeld = false // the restart that kept no catalog
 	h.actsLapse()
 	h.eng.reconcileDemand()
 	if tk := h.positionTask(co); tk.State != domain.NodeTaskWaiting || !strings.Contains(tk.SkipNote, "Core not heard from yet") {

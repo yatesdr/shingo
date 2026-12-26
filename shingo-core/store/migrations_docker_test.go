@@ -2116,3 +2116,48 @@ func TestV219_UpAndDown(t *testing.T) {
 		}
 	}
 }
+
+// TestV220_UpAndDown: v220's index (idx_station_log_person_count) is there at
+// this build, by station, seat and row and partial on a person's count, in the
+// words the readers' helper says (helpers.PersonCountSQL): a plan uses a
+// partial index only where the query says its predicate. Down drops it and
+// leaves the log's other indexes; up brings it back, twice without error.
+func TestV220_UpAndDown(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	const index = "idx_station_log_person_count"
+	there := func() string {
+		return rowsOf(t, db.DB, `SELECT COALESCE((SELECT indexdef FROM pg_indexes WHERE indexname = '`+index+`'), '')`)[0]
+	}
+	const want = "CREATE INDEX " + index + " ON public.station_log USING btree " +
+		"(station_uid, ((body -> 'seat'::text)), era, id) WHERE (((kind = 'count'::text) OR ((kind = 'bind'::text) " +
+		"AND ((body ->> 'reason'::text) = 'count'::text))) AND (COALESCE((body ->> 'by'::text), ''::text) <> ALL " +
+		"(ARRAY[''::text, 'core'::text])))"
+	if got := there(); got != want {
+		t.Fatalf("at this build %s is %q, want %q", index, got, want)
+	}
+	for _, clause := range []string{"(kind = 'count' OR kind = 'bind' AND body->>'reason' = 'count')",
+		"COALESCE(body->>'by', '') NOT IN ('', 'core')"} {
+		if !strings.Contains(helpers.PersonCountSQL, clause) {
+			t.Errorf("helpers.PersonCountSQL no longer says %q, which %s is partial on, so the planner cannot use it: "+
+				"a new migration remakes the index on the clauses it says", clause, index)
+		}
+	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 220), "down through 220")
+	if got := there(); got != "" {
+		t.Errorf("after down %s is there: %q", index, got)
+	}
+	if !schema.IndexExists(db, "idx_station_log_start") {
+		t.Errorf("down through 220 took idx_station_log_start, which v220 did not add")
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if got := there(); got != want {
+			t.Errorf("boot %d: after up %s is %q, want %q", boot, index, got, want)
+		}
+	}
+}

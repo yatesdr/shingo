@@ -14,6 +14,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
+	"shingoedge/corecopy"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
@@ -379,7 +380,7 @@ func TestRobotStream_AvailableOnConnectAndOnEveryChange(t *testing.T) {
 	t.Parallel()
 	// The stream's clock runs FeedAsOfAfter less 3 s ahead, so an ack goes
 	// stale 3 s after it lands.
-	ahead := engine.FeedAsOfAfter - 3*time.Second
+	ahead := corecopy.FeedAsOfAfter - 3*time.Second
 	r := newRobotRig(t, func() time.Time { return time.Now().Add(ahead) }, true)
 
 	ch, first, _ := r.panel(r.n)

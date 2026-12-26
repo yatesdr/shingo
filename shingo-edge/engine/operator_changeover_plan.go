@@ -248,8 +248,8 @@ func (e *Engine) applyChangeoverDiffPostProcessorsAt(state func(string) NodeStat
 }
 
 // refusePressIndexWhenCoreUnavailable returns an operator-readable refusal
-// while Core's catalog has not arrived (payloadBinTypesKnown: no node list from
-// Core yet) and any diff that is not Unchanged touches a press-index claim on
+// while no catalog of Core's is held (payloadBinTypesKnown: a station Core has
+// sent no node list) and any diff that is not Unchanged touches a press-index claim on
 // either side: without the catalog the press positions cannot tell whether the
 // entering part may ride the bins the index would leave it (ridesBinAt), and
 // would plan the wrong choreography. PlanPressPositions asks that at positions

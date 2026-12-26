@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol"
 	"shingoedge/plc"
+	"shingoedge/store/counters"
 	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 )
@@ -264,11 +265,12 @@ func (e *Engine) countRead(r plc.CountedRead) bool {
 
 // countLineRead is a station counter's counted read (plc.CountedLineRead),
 // one transaction: the moved tags' readings (r.Write), the reading's row and,
-// for strokes, the walk of the positions counted at it (countLineDelta). A
-// reading at a process with no position counted there has no draws. After
-// the commit the strokes go on the bus as counted, for station health and the
-// pages. Reports whether the count committed. The mid-poll kill rig hears of
-// it as of countRead's.
+// for strokes, the walk of the positions counted at it (countLineDelta) and the
+// run-out the click ends when it is the deepest (deepenRunOut). A reading at a
+// process with no position counted there has no draws. After the commit the
+// strokes go on the bus as counted, for station health and the pages. Reports
+// whether the count committed. The mid-poll kill rig hears of it as of
+// countRead's.
 func (e *Engine) countLineRead(r plc.CountedLineRead) bool {
 	ev := LineCounterDeltaEvent{CounterID: r.CounterID, ProcessID: r.ProcessID, StyleID: r.ID.StyleID,
 		CATID: r.ID.CATID, Kind: r.ID.Kind, Delta: r.Delta, Anomaly: r.Anomaly}
@@ -299,6 +301,7 @@ func (e *Engine) countLineRead(r plc.CountedLineRead) bool {
 		}
 		if r.Delta > 0 {
 			e.countLineDelta(ev)
+			return e.deepenRunOut(r)
 		}
 		return nil
 	})
@@ -317,6 +320,18 @@ func (e *Engine) countLineRead(r plc.CountedLineRead) bool {
 		e.Events.Emit(Event{Type: EventLineCounterDelta, Payload: ev})
 	}
 	return true
+}
+
+// deepenRunOut stores the production strokes since the counter's last click as
+// its deepest run-out, on the open count, when they are more than it has had. A
+// catch-up says nothing of them: its clicks came while nobody was reading.
+// PIN: TestHealth_ACatchUpEndsNoRunOut
+func (e *Engine) deepenRunOut(r plc.CountedLineRead) error {
+	strokes := e.stationHealth.snapshot(r.CounterID, r.ProcessID).prodSinceClick
+	if r.CatchUp != "" || strokes <= r.DeepestRunOut {
+		return nil
+	}
+	return counters.SetDeepestRunOut(e.countDB(), r.CounterID, strokes)
 }
 
 // countTickEvent counts a tick that reached the bus uncounted (no counted

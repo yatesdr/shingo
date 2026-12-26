@@ -20,7 +20,7 @@ const read = f => fs.readFileSync(path.join(SRC_DIR, f), 'utf8');
 
 // Pure in what they are handed: no element is read when the file loads.
 const MODAL = ['isStationReleasable', 'changeoverReleasePurpose', 'changeoverReleaseAction', 'swapPair', 'pairWaitAction', 'causesOf',
-    'coreWaitAction', 'cellCardAction', 'ordersSaid', 'partCause', 'panelRows', 'panelRow', 'skipNoteOf', 'actionBtn', 'sendsAtTap',
+    'coreWaitAction', 'cellCardAction', 'sendBackCard', 'ordersSaid', 'partCause', 'panelRows', 'panelRow', 'skipNoteOf', 'actionBtn', 'sendsAtTap',
     'loaderOffersClear', 'pressIsStale', 'renderModal'];
 
 module.exports = function lendCard(ctx) {

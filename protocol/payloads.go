@@ -182,8 +182,10 @@ type EdgeHeartbeatAck struct {
 	Owned map[string]OwnedAnswer `json:"owned"`
 	// Asks is every ask kind this Core answers (protocol.AskKinds, as
 	// registered), sorted. The Edge sends an ask of a kind only while the last
-	// ack named it, and refuses the act otherwise: nil (absent) is a Core
-	// without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused
+	// ack named it, and refuses the act otherwise, but for a press Core can check
+	// made before the Edge's first ack since it started, which waits
+	// (KeepPresses). nil (absent) is a Core without the ask pair.
+	// PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused, TestCoreAnswers_NotHeardYetWaits
 	Asks []string `json:"asks,omitempty"`
 	// KeepPresses says every press (AskIsPress), and every order that names the
 	// load it was pressed on (OrderRequest.Epoch), is safe at this Core however
@@ -1205,10 +1207,11 @@ type NodeListResponse struct {
 	// points Shingo gives a job to. A key route is in the vendor's universe (a
 	// plain waypoint, class LM, is its main use), so it is validated against
 	// these names, not the node list, which would refuse a correct route.
-	// Names come on every sync, because the key-route validator reads the full
-	// set; the coordinates and handles, the bulk of the message, come only when
-	// the request's SceneRevision does not match, and the Edge keeps them
-	// durably and quotes the revision back.
+	// Names come on every sync, because an older Edge's key-route validator
+	// reads them off each one; the coordinates and handles, the bulk of the
+	// message, come only when the request's SceneRevision does not match, and the
+	// Edge keeps them durably, reads the names off them and quotes the revision
+	// back.
 	ScenePoints []ScenePointInfo `json:"scene_points,omitempty"`
 	SceneEdges  []SceneEdgeInfo  `json:"scene_edges,omitempty"`
 	// SceneRevision identifies the scene the slices above were cut from. Empty

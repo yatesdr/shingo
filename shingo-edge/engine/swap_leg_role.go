@@ -198,7 +198,7 @@ func coreRecordAt(rows map[string]protocol.NodeBinsRow, name string) binAnswer {
 // recordKnownNodesOnly takes back an "empty" read at a name Core's node list
 // does not know: Core answers such a name as present and unoccupied, so a
 // mistyped position would read empty at every START. An empty list (a fresh
-// Edge, a restart) is no evidence that a name is wrong, and checks nothing.
+// Edge) is no evidence that a name is wrong, and checks nothing.
 // PIN: TestRecordKnownNodesOnly_ReadsTheListHeld
 func (e *Engine) recordKnownNodesOnly(record map[string]binAnswer) map[string]binAnswer {
 	known, held := e.knownCoreNames()

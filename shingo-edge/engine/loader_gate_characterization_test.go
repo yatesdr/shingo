@@ -87,9 +87,9 @@ func loaderOnlyOps(e *Engine) []struct {
 		name string
 		call func(nodeID int64) error
 	}{
-		{"LoadBin", func(id int64) error { return e.LoadBin(id, "PART-X", nil, nil) }},
-		{"ClearBin", func(id int64) error { return e.ClearBin(id, "", false, nil) }},
-		{"PushBin", func(id int64) error { return e.PushBin(id, 1) }},
+		{"LoadBin", func(id int64) error { return e.LoadBin(id, drawn(e, id), "PART-X", nil, nil) }},
+		{"ClearBin", func(id int64) error { return e.ClearBin(id, drawn(e, id), "", false, nil) }},
+		{"PushBin", func(id int64) error { return e.PushBin(id, drawn(e, id)) }},
 		{"RequestFullBin", func(id int64) error { _, err := e.RequestFullBin(id, "PART-X"); return err }},
 	}
 }

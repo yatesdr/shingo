@@ -451,7 +451,7 @@ func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 		c.wantBooks("counted 35 on the bins page", seatBooks{bin, 35, bin, 35, 0, 0})
 
 		c.whilePumping("the count at the line of B", func() error {
-			return c.b.edge.Engine.RecordBinCount(c.b.node, 30, "operator-b")
+			return c.b.edge.Engine.RecordBinCount(c.b.node, drawnAt(c.b.edge.Engine, c.b.node), 30, "operator-b")
 		})
 		c.wantBooks("counted 30 at the line of B", seatBooks{bin, 30, bin, 30, 0, 30})
 

@@ -146,7 +146,7 @@ func TestClearLoaderHome_TheDoorPerCoresArm(t *testing.T) {
 			etagBefore := viewETag(t, rig, "LDR")
 
 			rig.core.take()
-			resp := doRequest(t, rig.router, "POST", "/api/process-nodes/"+itoa(home)+"/clear-loader-home", map[string]any{}, nil)
+			resp := doRequest(t, rig.router, "POST", "/api/process-nodes/"+itoa(home)+"/clear-loader-home", map[string]any{"bin_id": bin, "epoch": 3}, nil)
 			assertStatus(t, resp, c.status)
 			assertJSONPath(t, resp, c.key, c.says)
 
@@ -192,7 +192,7 @@ func TestClearLoaderHome_CoreUnreachableIs502(t *testing.T) {
 	stub := h.engine.(*stubEngine)
 	stub.clearLoaderHomeErr = errors.New("clear-home request failed: connection refused")
 	router.Post("/api/process-nodes/{id}/clear-loader-home", h.apiClearLoaderHome)
-	resp := doRequest(t, router, "POST", "/api/process-nodes/7/clear-loader-home", map[string]string{}, nil)
+	resp := doRequest(t, router, "POST", "/api/process-nodes/7/clear-loader-home", map[string]any{"bin_id": 1, "epoch": 3}, nil)
 	assertStatus(t, resp, http.StatusBadGateway)
 	assertJSONPath(t, resp, "error", "clear-home request failed: connection refused")
 	if stub.clearLoaderHomeCalls != 1 {

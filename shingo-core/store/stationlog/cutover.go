@@ -84,13 +84,15 @@ type verdictKey struct{ era, id int64 }
 // at or above its close), found false for none. A cutover row an Edge
 // restored from a backup writes again, in the close's next era, is then just
 // a row: its stale carry moves no count. One statement, on
-// idx_station_log_cutover.
+// idx_station_log_cutover, whose predicate it names as text: with the kind a
+// parameter a plan made for any value cannot use it.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 // PIN: TestCutover_ACutoverRowFromAPiRestoredBeforeItsUpgradeChangesNoCount
 func cutoverAt(tx *sql.Tx, station string) (verdictKey, bool, error) {
 	var at verdictKey
 	err := tx.QueryRow(`SELECT s.era, s.id FROM station_log s
-		WHERE s.station_uid = $1 AND s.kind = $2 AND s.era > 0 AND `+CountsSQL("s")+`
-		ORDER BY s.era, s.id LIMIT 1`, station, KindCutover).Scan(&at.era, &at.id)
+		WHERE s.station_uid = $1 AND s.kind = '`+KindCutover+`' AND s.era > 0 AND `+CountsSQL("s")+`
+		ORDER BY s.era, s.id LIMIT 1`, station).Scan(&at.era, &at.id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return verdictKey{}, false, nil
 	}
@@ -125,6 +127,20 @@ func CountsFromLogAt(tx *sql.Tx, station string, era, id int64) (bool, error) {
 	return counts, nil
 }
 
+// byKeySQL is the row of table (station_log or station_log_verdicts) at the key
+// the SQL expressions station, era and id name, with where it lies (at). It
+// asks for the latest row at or below the key and keeps it if it is that one,
+// so only the primary key can serve it. By three equalities Postgres may take
+// an index that shares the station alone, and walk every row of a station its
+// statistics do not know.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+func byKeySQL(table, station, era, id string) string {
+	return fmt.Sprintf(`SELECT r.* FROM (
+			SELECT ctid AS at, * FROM %[1]s WHERE (station_uid, era, id) <= (%[2]s, %[3]s, %[4]s)
+			 ORDER BY station_uid DESC, era DESC, id DESC LIMIT 1) r
+		 WHERE r.station_uid = %[2]s AND r.era = %[3]s AND r.id = %[4]s`, table, station, era, id)
+}
+
 // above reports whether k is a later row than o: a later era, or in o's era a
 // higher id.
 func (k verdictKey) above(o verdictKey) bool {
@@ -140,12 +156,13 @@ func (k verdictKey) above(o verdictKey) bool {
 // from the log's start (CountsFromLogAt's rule). Carts are locked before their
 // declarations are read, so a count declared beside them is read or waits.
 // Each change's effects run as it is counted (chargeCarts). Two statements,
-// six where a verdict counts, and the effects'.
+// six where a verdict counts, and the effects'; one with no key above the row.
 // PIN: TestCount_EachDrawAboveTheCutoverCountsOnce
 // PIN: TestCount_AWaitSettledInThePageThatStoredItCountsOnce
 // PIN: TestCount_AStationWithNoCutoverCountsFromItsLogStart
 // PIN: TestCount_AReplacedBoxCountsFromItsLogStart
 // PIN: TestCount_ARowAtOrBelowACountsAnchorIsNotCounted
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 func countDraws(tx *sql.Tx, station string, keys []verdictKey, effects Effects) ([]Counted, error) {
 	if len(keys) == 0 {
 		return nil, nil
@@ -154,18 +171,27 @@ func countDraws(tx *sql.Tx, station string, keys []verdictKey, effects Effects) 
 	if err != nil {
 		return nil, err
 	}
-	eras, ids := make([]int64, len(keys)), make([]int64, len(keys))
-	for i, k := range keys {
-		eras[i], ids[i] = k.era, k.id
+	// Chosen here and not by a range in the SQL: Postgres judges (era, id) >
+	// (e, i) by the era alone, takes it for no rows, and reads the station by it.
+	var eras, ids []int64
+	seen := map[verdictKey]bool{}
+	for _, k := range keys {
+		if liveEra(k.era) && k.above(from) && !seen[k] {
+			seen[k] = true
+			eras, ids = append(eras, k.era), append(ids, k.id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
 	}
 	rows, err := tx.Query(`SELECT v.era, v.id, v.cart, v.parts, `+verdictStaySQL+`, v.kind,
 		       `+logRowReasonSQL+`, `+logRowPartSQL+`
-		FROM station_log_verdicts v
-		LEFT JOIN station_log s ON s.station_uid = v.station_uid AND s.era = v.era AND s.id = v.id
-		WHERE v.station_uid = $1 AND (v.era, v.id) IN (SELECT k.era, k.id FROM unnest($2::bigint[], $3::bigint[]) k(era, id))
-		  AND v.verdict = ANY($4::text[]) AND v.parts <> 0 AND v.cart IS NOT NULL
-		  AND v.era > 0 AND v.core_count IS NULL AND (v.era, v.id) > ($5, $6) AND `+CountsSQL("v")+`
-		ORDER BY v.era, v.id`, station, eras, ids, []string{VerdictStands, VerdictChargedTo}, from.era, from.id)
+		FROM unnest($2::bigint[], $3::bigint[]) k(era, id)
+		CROSS JOIN LATERAL (`+byKeySQL("station_log_verdicts", "$1", "k.era", "k.id")+`) v
+		LEFT JOIN LATERAL (`+byKeySQL("station_log", "$1", "k.era", "k.id")+`) s ON true
+		WHERE v.verdict = ANY($4::text[]) AND v.parts <> 0 AND v.cart IS NOT NULL
+		  AND v.core_count IS NULL AND `+CountsSQL("v")+`
+		ORDER BY v.era, v.id`, station, eras, ids, []string{VerdictStands, VerdictChargedTo})
 	var draws []countable
 	if err == nil {
 		draws, err = readCountable(rows)
@@ -331,7 +357,8 @@ func writeCounts(tx *sql.Tx, station string, held map[int64]Counted, counted []C
 	}
 	if _, err := tx.Exec(`UPDATE station_log_verdicts v SET core_count = c.count
 		FROM unnest($2::bigint[], $3::bigint[], $4::bigint[]) c(era, id, count)
-		WHERE v.station_uid = $1 AND v.era = c.era AND v.id = c.id`, station, eras, ids, after); err != nil {
+		CROSS JOIN LATERAL (`+byKeySQL("station_log_verdicts", "$1", "c.era", "c.id")+`) k
+		WHERE v.ctid = k.at`, station, eras, ids, after); err != nil {
 		return fmt.Errorf("record station %s's counts on %d verdicts: %w", station, len(counted), err)
 	}
 	return nil

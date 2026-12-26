@@ -421,8 +421,8 @@ func (e *Engine) completeCutoverLocked(processID, changeoverID int64, by string,
 // orders from the rest), or the ask not queued, is logged and the flip goes on.
 // PIN: TestForcedCutover_AsksCoresActBeforeTheFlip
 func (e *Engine) actBeforeForcedFlip(co *processes.Changeover) {
-	if !e.CoreAnswers(protocol.AskChangeoverAct) {
-		e.logFn("cutover: changeover %d forced with no act asked: %v", co.ID, doesNotAnswer(protocol.AskChangeoverAct))
+	if why := e.link.Takes(protocol.AskChangeoverAct); why != nil {
+		e.logFn("cutover: changeover %d forced with no %s asked: %v", co.ID, protocol.AskChangeoverAct, why)
 		return
 	}
 	ask, err := e.changeoverAskOfOpen(co)
@@ -471,7 +471,7 @@ func (e *Engine) finalizeChangeoverRow(processID, changeoverID int64, triggeredB
 	// Open the post-cutover part-id verification watch: within a short window, if
 	// the press's live CATID still disagrees with the new active style, this
 	// changeover is flagged for operator confirmation on the station.
-	e.openPostCutoverVerify(processID, changeoverID)
+	e.openPostCutoverVerify(processID, changeoverID, clock.Now())
 	return nil
 }
 

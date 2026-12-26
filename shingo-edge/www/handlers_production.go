@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/plc"
@@ -17,17 +18,16 @@ import (
 
 // enrichViewBinState stamps each tile's bin_state from the bins table this
 // Edge holds (held, LocalNodeBins) while the table is current by the screens'
-// rule (engine.CurrentAt): the row's carrier, and whether it holds parts
+// rule (corecopy.CurrentAt): the row's carrier, and whether it holds parts
 // (Stocked) and fewer than its part's capacity (Partial). Never a count: the
 // row carries none (a held partial's declared count excepted, HeldUOP). With
-// no table held, or one Core has not confirmed for longer than
-// engine.FeedAsOfAfter, no tile gets a bin_state, as when Core could not be
-// read: this page has no "as of" to draw beside an old one. No call to Core.
+// no table held, or an old one, no tile gets a bin_state, as when Core could
+// not be read: this page has no "as of" to draw beside it. No call to Core.
 func enrichViewBinState(held engine.NodeBinsState, now time.Time, views []domain.OperatorStationView) {
 	if !held.Held {
 		return
 	}
-	if _, old := engine.CurrentAt(held.ReceivedAt, held.ConfirmedAt, now); old {
+	if _, old := corecopy.CurrentAt(held.ReceivedAt, held.ConfirmedAt, held.Restored, now); old {
 		return
 	}
 	for i := range views {
@@ -47,6 +47,7 @@ func enrichViewBinState(held engine.NodeBinsState, now time.Time, views []domain
 			stocked := row.Stocked
 			views[i].Nodes[j].BinState = &domain.NodeBinState{
 				BinID:             row.BinID,
+				Epoch:             row.Epoch,
 				BinLabel:          row.BinLabel,
 				BinTypeCode:       binTypeCode,
 				Bare:              row.Bare,

@@ -21,7 +21,7 @@ func TestPin_LoaderRefusesALabelledCarrierAtZero(t *testing.T) {
 	eng, _, core, _, nodeID := scLoaderEngine(t, window)
 	core.setCount(window, true, "SHIM", 0)
 
-	err := eng.LoadBin(nodeID, "", nil, scManifest)
+	err := eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest)
 	if err == nil {
 		t.Fatal("LoadBin accepted a labelled carrier at 0; it is refused until the operator clears it")
 	}
@@ -43,7 +43,7 @@ func TestPin_LoaderRefusesALabelledCarrierWithUnits(t *testing.T) {
 	eng, _, core, _, nodeID := scLoaderEngine(t, window)
 	core.setCount(window, true, "SHIM", 5)
 
-	err := eng.LoadBin(nodeID, "", nil, scManifest)
+	err := eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest)
 	if err == nil || !strings.Contains(err.Error(), "already loaded with SHIM — wait for its trip out") {
 		t.Errorf("LoadBin refusal = %v, want the already-loaded refusal", err)
 	}
@@ -98,7 +98,7 @@ func TestPin_ALoadOnAPartialOfItsPartReplacesIt(t *testing.T) {
 		const window = "SC-RP-HOME"
 		eng, core, nodeID := scHomeEngine(t, window)
 		core.setPartial(window, "PART-SC", 30, 100)
-		if err := eng.LoadBin(nodeID, "", &full, scManifest); err != nil {
+		if err := eng.LoadBin(nodeID, drawn(eng, nodeID), "", &full, scManifest); err != nil {
 			t.Fatalf("LoadBin on a partial of its part: %v; it replaces it", err)
 		}
 		wantReplace(t, core)
@@ -111,7 +111,7 @@ func TestPin_ALoadOnAPartialOfItsPartReplacesIt(t *testing.T) {
 		const window = "SC-RP-OUT"
 		eng, db, core, _, nodeID := scLoaderEngine(t, window)
 		core.setPartial(window, "PART-SC", 30, 100)
-		if err := eng.LoadBin(nodeID, "PART-SC", &full, scManifest); err != nil {
+		if err := eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-SC", &full, scManifest); err != nil {
 			t.Fatalf("LoadBin on a partial of its part: %v; it replaces it", err)
 		}
 		wantReplace(t, core)
@@ -153,7 +153,7 @@ func TestPin_AHomeSaysWhatStandsThere(t *testing.T) {
 			core.mu.Lock()
 			core.refuseLoad = tc.refuse
 			core.mu.Unlock()
-			err := eng.LoadBin(nodeID, tc.part, &full, scManifest)
+			err := eng.LoadBin(nodeID, drawn(eng, nodeID), tc.part, &full, scManifest)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("LoadBin = %v, want a refusal saying %q", err, tc.want)
 			}

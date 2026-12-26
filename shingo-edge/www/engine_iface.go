@@ -43,10 +43,10 @@ type ServiceAccess interface {
 	// delivers on each NodeListResponse. The engine and the station service
 	// read it (SetCarrierCatalog); no handler calls it through here.
 	PayloadBinTypes() []protocol.PayloadBinTypeInfo
-	// ScenePointNames is the vendor map's point set, delivered on the same
-	// sync. The universe a key route is expressed in — CoreNodes is only the
-	// subset Shingo gave a job to. Empty means "not received", never "the map
-	// is empty"; the key-route validator degrades to a warning on it.
+	// ScenePointNames is the vendor map's point set, off the map held. The
+	// universe a key route is expressed in — CoreNodes is only the subset
+	// Shingo gave a job to. Empty means "not received", not "the map is empty";
+	// the key-route validator degrades to a warning on it.
 	ScenePointNames() map[string]bool
 
 	// ── Service accessors ──────────────────────────────────────────
@@ -63,7 +63,7 @@ type ServiceAccess interface {
 	OrderService() *service.OrderService
 	// SourcingStateForProcess returns the cached sourceability verdicts for a
 	// process (by Name) so the changeover picker can annotate each style, and
-	// whether the feed's copy is current (CurrentAt).
+	// whether the feed's copy is current (corecopy.CurrentAt).
 	SourcingStateForProcess(process string) ([]protocol.SourcingState, bool)
 	// LocalContainment is the Edge's held copy of Core's containment feed
 	// with its received and confirmed times; false when nothing is held. The
@@ -108,12 +108,12 @@ type EngineOrchestration interface {
 	CancelSendBack(nodeID int64) (int, error)
 	ReleaseChangeoverWaitFor(processID, processNodeID int64, purpose release.Purpose, disp engine.ReleaseDisposition) (engine.ReleaseChangeoverWaitResult, error)
 	RequestProduceSwap(nodeID int64, pick int64) (*engine.NodeOrderResult, error)
-	LoadBin(nodeID int64, payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error
+	LoadBin(nodeID int64, seen engine.BinSeen, payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error
 	// PushBin sends a window's bin on its way: PUSH and PUSH EMPTY (bin.push).
-	PushBin(nodeID, binID int64) error
-	ClearBin(nodeID int64, binTypeCode string, unload bool, layers *int) error
-	RecordBinCount(nodeID int64, actualUOP int, actor string) error
-	ClearLoaderHome(nodeID int64) (string, error)
+	PushBin(nodeID int64, seen engine.BinSeen) error
+	ClearBin(nodeID int64, seen engine.BinSeen, binTypeCode string, unload bool, layers *int) error
+	RecordBinCount(nodeID int64, seen engine.BinSeen, actualUOP int, actor string) error
+	ClearLoaderHome(nodeID int64, seen engine.BinSeen) (string, error)
 	RequestEmptyBin(nodeID int64, payloadCode string) (*domain.Order, error)
 	RequestFullBin(nodeID int64, payloadCode string) (*domain.Order, error)
 

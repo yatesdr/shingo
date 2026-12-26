@@ -12,6 +12,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store"
@@ -272,11 +273,10 @@ func TestKeepStagedRequest_AutoReorderAsksWithTheSpotUnread(t *testing.T) {
 // ack since start. readsAgain then brings the read back in Core's order: the
 // snapshot, which is not yet actable, then the ack that makes it so.
 func forgetBins(eng *Engine) {
-	eng.nodeBins.Store(nil)
-	eng.feeds.mu.Lock()
-	delete(eng.feeds.held, protocol.FeedBins)
-	eng.feeds.lastAck = time.Time{}
-	eng.feeds.mu.Unlock()
+	eng.copies = newCoreCopies(eng, "")
+	kinds, keeps := kindsNow(eng), eng.link.ChecksLate()
+	beforeAnyAck(eng)
+	restoreWord(eng, kinds, keeps)
 }
 
 // binsNotBack is an Edge restart whose first ack has come and whose bins copy
@@ -287,9 +287,9 @@ func binsNotBack(eng *Engine) {
 }
 
 // coreSilent is a Core that stopped answering: the last ack is older than
-// ActableAckWithin on the feeds' clock.
+// corecopy.ActableAckWithin on the feeds' clock.
 func coreSilent(eng *Engine) {
-	eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
+	eng.feeds.now = func() time.Time { return time.Now().Add(corecopy.ActableAckWithin + time.Second) }
 }
 
 // readsAgain is the read arriving: Core's snapshot of cell, with the fixture's

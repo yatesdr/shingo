@@ -96,8 +96,9 @@ func TestStationCounterSave_RealTagRefused(t *testing.T) {
 }
 
 // TestStationCounter_ManagedLifecycle: the Edge publishes a tag WarLink was not
-// publishing and records it as its own; a re-point publishes the new tag,
-// unpublishes the old and re-seeds; a delete unpublishes.
+// publishing and records it as its own; a rename keeps the counter's deepest
+// run-out; a re-point publishes the new tag, unpublishes the old, re-seeds and
+// starts the run-out again; a delete unpublishes.
 func TestStationCounter_ManagedLifecycle(t *testing.T) {
 	t.Parallel()
 	eng, pid, _, wl := stationRig(t)
@@ -106,11 +107,18 @@ func TestStationCounter_ManagedLifecycle(t *testing.T) {
 	if !lc.WarlinkManaged || lc.LastPollAt != nil || lc.PLCName != "plc" {
 		t.Fatalf("created = %+v, want managed, unread, on the process's PLC", lc)
 	}
-	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "load station", "Sta020.Prod_Tool_1_CNT.ACC", nil), "re-point")
+	testutil.MustNoErr(t, counters.SetDeepestRunOut(eng.db.DB, lc.ID, 31), "a run-out")
+	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "load", "", nil), "rename")
 	got, err := eng.db.GetLineCounter(lc.ID)
 	testutil.MustNoErr(t, err, "read")
-	if got.TagName != "Sta020.Prod_Tool_1_CNT.ACC" || got.LastPollAt != nil || !got.WarlinkManaged {
-		t.Errorf("re-pointed = %+v, want the new tag, unread, managed", got)
+	if got.Label != "load" || got.DeepestRunOut != 31 {
+		t.Errorf("renamed = %+v, want its deepest run-out kept at 31", got)
+	}
+	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "load station", "Sta020.Prod_Tool_1_CNT.ACC", nil), "re-point")
+	got, err = eng.db.GetLineCounter(lc.ID)
+	testutil.MustNoErr(t, err, "read")
+	if got.TagName != "Sta020.Prod_Tool_1_CNT.ACC" || got.LastPollAt != nil || !got.WarlinkManaged || got.DeepestRunOut != 0 {
+		t.Errorf("re-pointed = %+v, want the new tag, unread, managed, with no run-out yet", got)
 	}
 	testutil.MustNoErr(t, eng.DeleteStationCounter(lc.ID), "delete")
 	toggles := strings.Join(wl.toggles(), ",")

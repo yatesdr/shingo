@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,13 +56,8 @@ func bridgeCore(t *testing.T, eng *Engine, url string) {
 // takes each bridged ask and answers none (coreNeverAnswers).
 func installAskBridge(t *testing.T, eng *Engine, url string) {
 	t.Helper()
+	coreAnswersToo(eng, slices.Collect(maps.Keys(bridgedKinds))...)
 	eng.asks.mu.Lock()
-	if eng.asks.kinds == nil {
-		eng.asks.kinds = map[string]bool{}
-	}
-	for k := range bridgedKinds {
-		eng.asks.kinds[k] = true
-	}
 	b := &askBridge{t: t, eng: eng, client: &http.Client{Timeout: 5 * time.Second}, url: url,
 		inner: eng.asks.waitClock}
 	eng.asks.waitClock = b
@@ -253,25 +250,81 @@ func installChangeoverCore(t *testing.T, eng *Engine) *changeoverCore {
 	return c
 }
 
-// answerChangeovers adds the changeover kinds to the kinds eng's Core is known
-// to answer, as an ack naming them would, after a test set its own
-// (setAskKinds replaces them all).
-func answerChangeovers(eng *Engine) {
-	eng.asks.mu.Lock()
-	defer eng.asks.mu.Unlock()
-	if eng.asks.kinds == nil {
-		eng.asks.kinds = map[string]bool{}
-	}
-	eng.asks.kinds[protocol.AskChangeoverLook] = true
-	eng.asks.kinds[protocol.AskChangeoverAct] = true
+// kindsNow is the ask kinds eng's Core is known to answer.
+func kindsNow(eng *Engine) []string {
+	return slices.DeleteFunc(protocol.AskKinds(), func(k string) bool { return !eng.CoreAnswers(k) })
 }
 
-// beforeAnyAck puts eng as before Core's first heartbeat ack, no kind known:
-// testEngine's changeover kinds included.
-func beforeAnyAck(eng *Engine) {
-	eng.asks.mu.Lock()
-	defer eng.asks.mu.Unlock()
-	eng.asks.kinds = nil
+// ackSays is what eng's link takes from an ack: the kinds Core answers and
+// whether it checks late presses. It comes when the last one did, or now, and
+// goes no further than the link.
+func ackSays(eng *Engine, kinds []string, keeps bool) {
+	at, stamp := eng.link.LastAck()
+	if at.IsZero() {
+		at = eng.feeds.clock()
+	}
+	ack := &protocol.EdgeHeartbeatAck{ServerTS: stamp, Asks: kinds, KeepPresses: keeps}
+	if eng.CoreSpeaksFeeds() {
+		ack.Feeds = map[string]string{}
+	}
+	eng.link.Ack(ack, at, time.Time{})
+}
+
+// setAskKinds is an ack naming kinds, as far as the asks go, from a Core that
+// keeps presses if it did.
+func (e *Engine) setAskKinds(kinds []string) {
+	ackSays(e, kinds, e.link.ChecksLate())
+	e.asksOnAck()
+}
+
+// coreKeepsPresses is an ack saying whether Core checks a late press, as far as
+// the presses go, from a Core that answers the kinds it did.
+func coreKeepsPresses(eng *Engine, keeps bool) {
+	ackSays(eng, kindsNow(eng), keeps)
+	eng.pressesOnAck()
+}
+
+// coreAnswersToo has eng's Core known to answer kinds beside those it is known
+// to: by an ack once this run has had one, else as the run before knew it.
+func coreAnswersToo(eng *Engine, kinds ...string) {
+	kinds = append(kindsNow(eng), kinds...)
+	if eng.link.Heard() {
+		ackSays(eng, kinds, eng.link.ChecksLate())
+		return
+	}
+	restoreWord(eng, kinds, eng.link.ChecksLate())
+}
+
+// restoreWord is the run before's word of Core read back at eng's start: the
+// kinds it answered and whether it checked late presses. It has no station name,
+// so the word the next ack brings is not the same one and gets its row.
+func restoreWord(eng *Engine, kinds []string, keeps bool) {
+	body, err := json.Marshal(map[string]any{"asks": kinds, "keep_presses": keeps})
+	if err == nil {
+		err = eng.link.Restore(string(body))
+	}
+	if err != nil {
+		panic(err) // a fixture's own word
+	}
+}
+
+// answerChangeovers adds the changeover kinds to the kinds eng's Core is known
+// to answer, after a test set its own (setAskKinds replaces them all).
+func answerChangeovers(eng *Engine) {
+	coreAnswersToo(eng, protocol.AskChangeoverLook, protocol.AskChangeoverAct)
+}
+
+// beforeAnyAck puts eng as before Core's first heartbeat ack, with nothing kept
+// of an earlier one: no kind known, testEngine's changeover kinds included, nor
+// whether Core checks a late press.
+func beforeAnyAck(eng *Engine) { eng.link = newCoreLink(eng) }
+
+// lastRunsWord puts eng as a restart before Core's first ack: Core answered
+// kinds and kept presses in the run before.
+func lastRunsWord(t *testing.T, eng *Engine, kinds ...string) {
+	t.Helper()
+	beforeAnyAck(eng)
+	restoreWord(eng, kinds, true)
 }
 
 // changeoverCores is each test engine's changeover Core (coreFor).
@@ -425,11 +478,7 @@ func actsOnOutbox(t *testing.T, eng *Engine) []outboxAct {
 
 // coreKeepsSpots makes eng's Core one that answers spare.keep, as an ack naming
 // it would. spareAsks reads what it is asked; takeSpareAsks answers.
-func coreKeepsSpots(eng *Engine) {
-	eng.asks.mu.Lock()
-	defer eng.asks.mu.Unlock()
-	eng.asks.kinds[protocol.AskSpareKeep] = true
-}
+func coreKeepsSpots(eng *Engine) { coreAnswersToo(eng, protocol.AskSpareKeep) }
 
 // spareAsks is every spare.keep eng has out and unanswered, in order.
 func spareAsks(t *testing.T, eng *Engine) []protocol.SpareKeepRequest {

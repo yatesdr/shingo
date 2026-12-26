@@ -539,6 +539,40 @@ func TestBinsFeed_ALostSnapshotIsResentByTheHeartbeat(t *testing.T) {
 	}
 }
 
+// The ack names the bins the heartbeat itself sent. A restarted Edge's watch
+// list has Core build its snapshot; a bin then changed by a writer that tells
+// the feed nothing is in the copy the heartbeat sends, which reads afresh, and
+// not in the build it was compared by. Named the older build, the Edge would
+// hold Core's newest bins as not confirmed, and decide nothing from them, until
+// its next heartbeat.
+func TestBinsFeed_TheAckNamesTheBinsItsHeartbeatSent(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	f := newBinsFixture(t, db)
+	_, err := db.EnrollEdge("edge.a", "")
+	testutil.MustNoErr(t, err, "enroll")
+	resp := &feedsPinResponder{}
+	svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+	svc.HandleBinWatch(feedsPinEnv("edge.a"), binsWatchList(t, binsFixtureNames...))
+	first := resp.events[0].payload.(*protocol.NodeBinsSnapshot).Digest
+
+	placeAt(t, db, 903, f.full, "hand_move", f.a1, f.a2)
+	resp.events = nil
+	ack := heartbeatAck(t, svc, resp, map[string]string{protocol.FeedBins: ""})
+	var sent []string
+	for _, ev := range resp.events {
+		if snap, ok := ev.payload.(*protocol.NodeBinsSnapshot); ok {
+			sent = append(sent, snap.Digest)
+		}
+	}
+	if len(sent) != 1 || sent[0] == first {
+		t.Fatalf("fixture: the heartbeat sent %v after %s, want one newer copy", sent, first)
+	}
+	if got := ack.Feeds[protocol.FeedBins]; got != sent[0] {
+		t.Errorf("the heartbeat sent bins %s and its ack names %s", sent[0], got)
+	}
+}
+
 // syncSends counts bins snapshots sent per station, safe to read while push
 // timers run.
 type syncSends struct {

@@ -334,19 +334,31 @@ var keeperRowWriteRE = regexp.MustCompile(`(?is)\b(?:update\s+(?:or\s+\w+\s+)?|i
 // named here.
 var keeperRowDoors = map[string]string{
 	// The statements.
-	"store/processes/keeper_state.go:HoldKeeper":       "a hold, never below the kind held",
-	"store/processes/keeper_state.go:SettleCancelHold": "Core's word on who cancelled, applied to the retry the order's end wrote",
-	"store/processes/keeper_state.go:restartKeepers":   "every restart's one statement",
-	"store/processes/keeper_state.go:EndIdleHolds":     "idle holds ended by a counted part",
-	"store/processes/processes.go:DeleteNode":          "a position retired: its keeper rows go with it",
-	"store/processes/seats.go:DemoteNode":              "a position kept as a seat: its keeper rows go",
-	"store/migration_v75.go:v75MoveAutoReorder":        "v75: the auto-reorder holds moved into the rows",
-	"store/migration_v75.go:v75MoveKeepStaged":         "v75: the keep-staged stops moved into the rows",
+	"store/processes/keeper_state.go:HoldKeeper":          "a hold, never below the kind held",
+	"store/processes/keeper_state.go:SettleCancelHold":    "Core's word on who cancelled, applied to the retry the order's end wrote",
+	"store/processes/keeper_state.go:restartKeepers":      "every restart's one statement",
+	"store/processes/keeper_state.go:EndIdleHolds":        "the idle rule's holds ended by a counted part",
+	"store/processes/keeper_state.go:TakeIdleHolds":       "Core's give-ups made the idle rule's, at a stop",
+	"store/processes/keeper_state.go:dropKeepers":         "a position retired or demoted: its rows go, but for one naming a spot its line left",
+	"store/processes/keep_staged_spots.go:LeaveSpot":      "a spot no line keeps now, on the row of the line that left it",
+	"store/processes/keep_staged_spots.go:ForgetLeftSpot": "a left spot done with, and a retired position's row with its last",
+	"store/migration_v75.go:v75MoveAutoReorder":           "v75: the auto-reorder holds moved into the rows",
+	"store/migration_v75.go:v75MoveKeepStaged":            "v75: the keep-staged stops moved into the rows",
 	// The store's doors to them.
 	"store/processes/keeper_state.go:RestartKeepers":               "a person's restart at one position",
 	"store/processes/keeper_state.go:RestartAutoReorderAtCoreNode": "auto-reorder restarted at a core node's positions",
 	"store/processes/keeper_state.go:RestartChangedPositions":      "both keepers restarted where a changeover changed",
 	"store/process_nodes.go:DeleteProcessNode":                     "processes.DeleteNode",
+	"store/processes/processes.go:DeleteNode":                      "dropKeepers, a position retired",
+	"store/processes/seats.go:DemoteNode":                          "dropKeepers, a position kept as a seat",
+	"store/processes/keep_staged_spots.go:leaveMoved":              "LeaveSpot for each spot a claim save left",
+	"store/processes/keep_staged_spots.go:CheckKeepStagedSpots":    "leaveMoved, last in a claim save",
+	"store/processes/claims.go:UpsertClaimChecked":                 "a claim saved: CheckKeepStagedSpots",
+	"store/processes/claims.go:DeleteClaimChecked":                 "a claim dropped: CheckKeepStagedSpots",
+	"store/processes/styles.go:CloneStyle":                         "a style copied: CheckKeepStagedSpots, leaving none",
+	"store/style_node_claims.go:UpsertStyleNodeClaim":              "processes.UpsertClaimChecked",
+	"store/style_node_claims.go:DeleteStyleNodeClaim":              "processes.DeleteClaimChecked",
+	"store/styles.go:CloneStyle":                                   "processes.CloneStyle",
 	// The holds.
 	"orders/keeper_hold.go:holdKeeperAt": "an order's end: a person's cancel, a failure, a skip of a " +
 		"keep-staged order, Core's own cancel",
@@ -354,15 +366,22 @@ var keeperRowDoors = map[string]string{
 		"recovery's none",
 	"engine/idle_cancel.go:sendBackParked": "the idle rule's hold as it sends the waiting robots back",
 	// The restarts: a person's word, or a changeover where it changed.
-	"engine/reorder_go.go:restartAtRequest":                       "a person's REQUEST: both keepers",
-	"engine/keep_staged_keeper.go:RestartKeeper":                  "the tile's chip: one keeper",
-	"engine/flow_compose.go:saveFlowTx":                           "Processes turning a claim's auto-reorder on",
+	"engine/reorder_go.go:restartAtRequest":      "a person's REQUEST: both keepers",
+	"engine/keep_staged_keeper.go:RestartKeeper": "the tile's chip: one keeper",
+	"engine/flow_compose.go:saveFlowTx": "Processes turning a claim's auto-reorder on, and the keep-staged spots " +
+		"the save left",
 	"engine/operator_changeover_cutover.go:finalizeChangeoverRow": "a cutover: the positions it changed",
 	"engine/idle_cancel.go:endIdleOffs":                           "the idle rule's holds ended by a part",
-	"engine/idle_cancel.go:idleCancelLine":                        "every idle hold ended by a part after a stop",
+	"engine/idle_cancel.go:takeIdleHolds":                         "Core's give-ups made the idle rule's at a stop",
 	"service/process_service.go:DeleteNode":                       "a position's retire (Engine.RetireNode)",
 	"service/station_seats.go:retireNode":                         "the station editor's take-off",
 	"service/station_service.go:releaseRemovedPositions":          "the station editor's save: kept as a seat or retired",
+	// The keep-staged spots left with no line.
+	"engine/keep_staged_changeover.go:leaveSpots": "a START's and a CANCEL's",
+	"engine/keep_staged_keeper.go:forgetLeftSpot": "one Core cleared, a line keeps again, or a person's stop leaves",
+	"service/style_service.go:UpsertClaim":        "a claim saved",
+	"service/style_service.go:DeleteClaim":        "a claim dropped",
+	"service/style_service.go:Clone":              "a style copied, leaving none",
 }
 
 // TestKeeperRows_EveryWriterAndRestartIsNamed: see keeperRowDoors. The walk

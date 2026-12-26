@@ -102,6 +102,9 @@ type ActFacts struct {
 	Loaded   Need            // NeedChangeover, NeedPoint
 	PointErr error           // G3: the act's point could not be fetched
 	Points   map[int64]Point // by order id
+	// PointRefused (G3): no wait brings the point, so a press is refused with it
+	// and not held.
+	PointRefused error
 	// Cancelling (G10): an open changeover being cancelled changes a position
 	// the act releases at, or the act is that changeover's own release (doors
 	// 5 and 6). OldAt (G10): the position of a leg a changeover is still
@@ -408,7 +411,13 @@ func gatesOnThePoint(a Act, f ActFacts, legs []ActLeg, decisions []Decision) *Ac
 		if d.Verdict != Go {
 			continue
 		}
-		if f.PointErr != nil {
+		switch {
+		case f.PointRefused != nil && !a.Reevaluation:
+			return &ActPlan{NeedLeg: -1, Gate: G3, Refusal: f.PointRefused}
+		case f.PointRefused != nil:
+			d.Verdict, d.Gate, d.Sentence = Hold, G3, f.PointRefused.Error()
+			continue
+		case f.PointErr != nil:
 			d.Verdict, d.Gate = Hold, G3
 			d.Sentence = "waiting for Core"
 			continue

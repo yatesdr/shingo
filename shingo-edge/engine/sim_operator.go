@@ -1001,16 +1001,16 @@ func (op *simOperator) classifyFromClaim(nodeID int64) (time.Duration, string, f
 	case claim.TakesBare && op.fullOnPart(node.CoreNodeName) != "": // a consume side's stage 2: a bare cart → FULL ON
 		c := *claim
 		c.PayloadCode = op.fullOnPart(node.CoreNodeName)
-		return op.unloaderDelay(), "full on", func() error { return op.loadBin(nodeID, &c) }, true
+		return op.unloaderDelay(), "full on", func() error { return op.loadBin(nodeID, node.CoreNodeName, &c) }, true
 	case claim.ActsAsUnloader(): // unloader: full bin arrived → CLEAR it; at a stage 2 a bare cart → Send on
 		if mode := op.unloaderTapAt(node); mode != "" { // the panel's lit choice (sim_operator_tap.go)
 			name := node.CoreNodeName
 			return op.unloaderDelay(), "tap", func() error { return op.tapUnloader(nodeID, name, mode) }, true
 		}
-		return op.unloaderDelay(), "clear", func() error { return op.e.ClearBin(nodeID, "", false, nil) }, true
+		return op.unloaderDelay(), "clear", func() error { return op.e.ClearBin(nodeID, op.sees(node.CoreNodeName), "", false, nil) }, true
 	case claim.Role == protocol.ClaimRoleProduce: // loader: empty bin arrived → LOAD it
 		c := claim
-		return op.loaderDelay(), "load", func() error { return op.loadBin(nodeID, c) }, true
+		return op.loaderDelay(), "load", func() error { return op.loadBin(nodeID, node.CoreNodeName, c) }, true
 	}
 	return 0, "", nil, false
 }
@@ -1031,13 +1031,24 @@ func (op *simOperator) fullOnPart(coreNode string) string {
 	return domain.StageTwoPartCodes(parts, protocol.ClaimRoleConsume)[0]
 }
 
+// sees is the bin at coreNode as a page's tile draws it, off the bins copy: a
+// page sends it with a press, and this operator, which has no page, looks as it
+// taps.
+func (op *simOperator) sees(coreNode string) BinSeen {
+	row, ok := op.e.copies.BinsRow(coreNode)
+	if !ok || !row.Occupied {
+		return BinSeen{}
+	}
+	return BinSeen{row.BinID, row.Epoch}
+}
+
 // loadBin loads the claim's payload at its capacity, with a one-item manifest
 // (a person scans a card; the sim fills the configured payload). A Core-owned
 // loader's synthesized claim carries neither, so each falls back: the payload
 // to the first of the claim's allowed set (SynthClaim scopes it to this node,
 // the list the load gate accepts), the capacity to payload_catalog's standard
 // pack, else 1. A stored claim's own values win.
-func (op *simOperator) loadBin(nodeID int64, claim *processes.NodeClaim) error {
+func (op *simOperator) loadBin(nodeID int64, coreNode string, claim *processes.NodeClaim) error {
 	payload := claim.PayloadCode
 	if payload == "" {
 		if codes := claim.AllowedPayloads(); len(codes) > 0 {
@@ -1056,11 +1067,11 @@ func (op *simOperator) loadBin(nodeID int64, claim *processes.NodeClaim) error {
 	manifest := []protocol.IngestManifestItem{{PartNumber: payload, Quantity: capacity}}
 	// The sim declares a count, so it travels as a value rather than as the
 	// absence that asks Core for the standard pack.
-	err := op.e.LoadBin(nodeID, payload, &capacity, manifest)
+	err := op.e.LoadBin(nodeID, op.sees(coreNode), payload, &capacity, manifest)
 	if err == nil || !op.clearedLabelledAtZero(nodeID) {
 		return err
 	}
-	return op.e.LoadBin(nodeID, payload, &capacity, manifest)
+	return op.e.LoadBin(nodeID, op.sees(coreNode), payload, &capacity, manifest)
 }
 
 // clearedLabelledAtZero is what a trained person at the loader does with a
@@ -1078,7 +1089,7 @@ func (op *simOperator) clearedLabelledAtZero(nodeID int64) bool {
 	if !ok || !b.Occupied || b.PayloadCode == "" || b.Stocked {
 		return false
 	}
-	if cerr := op.e.ClearBin(nodeID, "", false, nil); cerr != nil {
+	if cerr := op.e.ClearBin(nodeID, BinSeen{b.BinID, b.Epoch}, "", false, nil); cerr != nil {
 		op.e.debugFn("[sim] operator: clear labelled carrier at 0 on %s: %v", node.CoreNodeName, cerr)
 		return false
 	}

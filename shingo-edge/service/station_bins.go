@@ -374,6 +374,7 @@ func nodeBinState(row BoardBin) *domain.NodeBinState {
 	}
 	return &domain.NodeBinState{
 		BinID:             row.BinID,
+		Epoch:             row.Epoch,
 		BinLabel:          row.BinLabel,
 		BinTypeCode:       binTypeCode,
 		Bare:              row.Bare,

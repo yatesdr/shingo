@@ -433,7 +433,7 @@ Core reads the station's clock by the offset the station measured on the last he
 (`EdgeHeartbeat.ClockOffsetMS`), so it is out by a second at most, and strokes made within that of the count can fall on
 the wrong side of it. A heartbeat that waited moves nothing. A station's clock set during the cut does: the offset is
 from before it. With the link up no clock is read for a count made at Core. A cut too short for the station to log
-(150 s, `FeedAsOfAfter`) leaves the count at Core's row.
+(150 s, `corecopy.FeedAsOfAfter`) leaves the count at Core's row.
 Pinned by `TestScenario_LastCount_WinsByWhenItWasMade`, `TestScenario_LastCount_CoresCountIsLaterThanTheLinesItHolds`,
 `TestScenario_LastCount_AHeartbeatTriedAcrossTheReconnect`, `TestUnheard_WithTheLinkUpNoClockMovesACount` and
 `TestUnheard_AClockOffByMoreThanTheStrokesApartMisplacesThem`.

@@ -10,6 +10,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 )
 
@@ -92,9 +93,10 @@ func TestLoaderEmpties_ACoreWithoutTheKindIsRefused(t *testing.T) {
 	eng := testEngine(t, db)
 	nodeID := seedCapManualSwap(t, db, "LEK-PROC", "LEK-W1", protocol.ClaimRoleProduce, []string{"PART-LE"}, 0, false)
 	seedCoreLoader(t, eng, sharedLoaderInfo("LEK-W1", "produce", "operator", "PART-LE", 0, 0))
+	eng.setAskKinds(kindsBut(protocol.AskLoaderRetrieve))
 
 	_, err := eng.RequestEmptyBin(nodeID, "")
-	if err == nil || !strings.Contains(err.Error(), "does not answer the loader.retrieve ask") {
+	if !errors.Is(err, corelink.ErrCoreOlder) {
 		t.Errorf("REQUEST EMPTY at a Core without the kind: %v", err)
 	}
 	dl, lerr := eng.loaders().LoaderAt("LEK-W1", domain.RoleProduce)
@@ -102,7 +104,7 @@ func TestLoaderEmpties_ACoreWithoutTheKindIsRefused(t *testing.T) {
 	var logged []string
 	eng.logFn = func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
 	eng.maybeStageLoaderEmpty(dl)
-	if len(logged) != 1 || !strings.Contains(logged[0], "does not answer the loader.retrieve ask") {
+	if len(logged) != 1 || !strings.Contains(logged[0], "no loader.retrieve asked: Core must be updated") {
 		t.Errorf("push at a Core without the kind logged %q, want the reason once", logged)
 	}
 	msgs, err := db.ListPendingOutbox(10)

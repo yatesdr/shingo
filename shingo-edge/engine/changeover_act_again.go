@@ -19,7 +19,7 @@ import (
 // the rule is read off the rows (actStill): while a changing position waits on
 // an order the act would end, the act is asked again, one at a time. The
 // minute pass looks (sweepChangeovers) and the next heartbeat ack asks
-// (setAskKinds), so with Core away no act piles up on the outbox. Core's act
+// (asksOnAck), so with Core away no act piles up on the outbox. Core's act
 // takes no order twice (dispatch's ChangeoverOrders).
 // PIN: TestChangeoverStart_ItsActIsAskedAgainWhileAPositionWaits, TestChangeoverAct_AskedAgainOnlyForWhatCoreWouldEnd
 
@@ -61,7 +61,7 @@ func (e *Engine) sweepChangeovers() {
 	}
 }
 
-// oweActLocked owes changeover coID's act to the next ack (setAskKinds).
+// oweActLocked owes changeover coID's act to the next ack (asksOnAck).
 // Caller holds e.asks.mu.
 func (e *Engine) oweActLocked(coID int64) {
 	if e.asks.actsOwed == nil {

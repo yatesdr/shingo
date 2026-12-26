@@ -639,6 +639,146 @@ func TestApplyPage_EachDrawIsJudgedOnceAcrossReplays(t *testing.T) {
 	}
 }
 
+// TestApplyPage_APageReadsItsOwnRowsNotItsStations: a page, and /inventory's
+// read of the seats that disagree, should cost the same however long a station
+// has run. Each here has a past of 3000 judged strokes, 3000 placements at its
+// seat, 3000 elsewhere since and 3000 counts, and a read should take under a
+// tenth of that from any table, and under 30 pages of any index of its log or
+// verdicts, as Postgres counts them: its rows leave out the index entries a
+// scan passes over. Asked of plans made for the page's values and for any,
+// with no statistics, with statistics the station is not in, and with fresh
+// ones: a plant's session picks among them. One station's cutover row is its
+// latest row, the others' their first.
+func TestApplyPage_APageReadsItsOwnRowsNotItsStations(t *testing.T) {
+	t.Parallel()
+	const past = 3000
+	db := testdb.Open(t)
+	db.SetMaxOpenConns(1) // the plan mode is the session's
+	exec := func(q string, args ...any) {
+		t.Helper()
+		_, err := db.Exec(q, args...)
+		testutil.MustNoErr(t, err, q)
+	}
+	for _, table := range []string{"station_log", "station_log_verdicts", "bin_placements", "bin_declarations"} {
+		exec(`ALTER TABLE ` + table + ` SET (autovacuum_enabled = off)`)
+	}
+	stamp := int64(0)
+	for _, c := range []struct {
+		stats, name string
+		cutover     int64
+	}{{"no statistics", "NONE", 2*past + 3}, {"statistics without the station", "UNKNOWN", 1}, {"fresh statistics", "FRESH", 1}} {
+		w := newJudgedWorld(t, db, "edge-past-"+c.name+".line", "PAST-"+c.name)
+		// quiet is a node whose one arrival, at stamp+2, lies below the past, and
+		// whose name sorts before the past's.
+		quiet := &judgedWorld{t: t, db: db, station: w.station, node: "AT-REST-" + c.name}
+		var elsewhere int64
+		for name, id := range map[string]*int64{quiet.node: &quiet.nodeID, "ELSEWHERE-" + c.name: &elsewhere} {
+			testutil.MustNoErr(t, db.QueryRow(`INSERT INTO nodes (name) VALUES ($1) RETURNING id`, name).Scan(id), name)
+		}
+		quietTold, q, old := stamp+1, w.cart("PART-A"), w.cart("PART-A")
+		quiet.arrive(quietTold+1, q, 0)
+		quiet.declare(q, 50, audit.OpSetForProduction, 0)
+		exec(`INSERT INTO station_log (station_uid, era, id, kind, body) VALUES ($1, 1, $2, 'cutover', '{"carried":[]}'),
+			($1, 1, 2, 'start', '{"mark":"m-1","at":"2026-12-01T06:00:00.000000000Z"}')`, w.station, c.cutover)
+		exec(`INSERT INTO station_log (station_uid, era, id, kind, body)
+			SELECT $1, 1, 2 * k + d, CASE d WHEN 1 THEN 'reading' ELSE 'draw' END, CASE d
+			       WHEN 1 THEN jsonb_build_object('point', k % 10, 'delta', 1, 'at', '2026-12-01T07:00:00.000000000Z')
+			       ELSE jsonb_build_object('seat', 1, 'node', 'ELSEWHERE', 'cart', 0) END
+			  FROM generate_series(1, $2::int) k, generate_series(1, 2) d`, w.station, past)
+		exec(`INSERT INTO station_log_verdicts (station_uid, era, id, kind, seat, node, m6_row, verdict)
+			SELECT $1, 1, 2 * k + 2, 'draw', 1, 'ELSEWHERE', 3, 'stands' FROM generate_series(1, $2::int) k`, w.station, past)
+		exec(`INSERT INTO bin_placements (seq, bin_id, source, to_node_id, to_station_uid, to_era, to_applied)
+			SELECT $1::bigint + k, $2, 'arrival', CASE WHEN k <= $4::int THEN $5::bigint ELSE $6::bigint END, $3, 1, 0
+			  FROM generate_series(1, 2 * $4::int) k`, stamp+10, old, w.station, past, w.nodeID, elsewhere)
+		exec(`INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, stamp)
+			SELECT $2, 50, 'cycle_count', $1, 1, k, 0 FROM generate_series(1, $3::int) k`, w.station, old, past)
+		exec(`INSERT INTO station_log_eras (station_uid, era, closed_before, applied_id, next_era) VALUES ($1, 0, 1, 0, 1)`, w.station)
+		exec(`INSERT INTO edge_registry (station_uid, clock_offset_ms) VALUES ($1, 0)`, w.station)
+		next := int64(2*past + 4)
+		exec(`UPDATE station_log_applied SET applied_id = $2 WHERE station_uid = $1`, w.station, next-1)
+		if c.name == "FRESH" {
+			exec(`ANALYZE`)
+		}
+		stamp += 2*past + 100
+
+		var mode string
+		weigh := func(tx *sql.Tx, what string) error {
+			rs, err := tx.Query(`SELECT 'rows', relname::text, COALESCE(seq_tup_read, 0) + COALESCE(idx_tup_fetch, 0), $1::int
+				  FROM pg_stat_xact_user_tables
+				 WHERE relname IN ('station_log_verdicts', 'station_log', 'bin_placements', 'bin_declarations')
+				UNION ALL SELECT 'pages', indexrelid::regclass::text, pg_stat_get_xact_blocks_fetched(indexrelid), $2
+				  FROM pg_index WHERE indrelid IN ('station_log_verdicts'::regclass, 'station_log'::regclass)`, past/10, past/100)
+			if err != nil {
+				return err
+			}
+			defer rs.Close()
+			for rs.Next() {
+				var unit, of string
+				var read, limit int
+				if err := rs.Scan(&unit, &of, &read, &limit); err != nil {
+					return err
+				}
+				if read >= limit {
+					t.Errorf("%s, %s: %s read %d %s of %s; read them by the page's keys", c.stats, mode, what, read, unit, of)
+				}
+			}
+			return rs.Err()
+		}
+		send := func(what string, rows ...any) {
+			t.Helper()
+			page := stationlog.DecodePage(w.station, w.page(next, rows...))
+			next += int64(len(rows) / 2)
+			exec(`SELECT pg_stat_force_next_flush()`)
+			res, err := db.ApplyLogPage(page, func(tx *sql.Tx) error { return weigh(tx, what) })
+			testutil.MustNoErr(t, err, what)
+			if res.Outcome != stationlog.Stored {
+				t.Fatalf("%s: %+v, want stored", what, res)
+			}
+		}
+		now := func() string { return time.Now().UTC().Format(protocol.LogTimeLayout) }
+		reading := func(more string) json.RawMessage {
+			return json.RawMessage(fmt.Sprintf(`{"point":3,"delta":1,"at":%q%s}`, now(), more))
+		}
+		a := w.cart("PART-A")
+		w.declare(a, 500, audit.OpSetForProduction, 0)
+		arrive := func() {
+			stamp++
+			w.arrive(stamp, a, next-1)
+			send("a landing", "told", w.told("landing", stamp, a))
+		}
+		for _, mode = range []string{"force_custom_plan", "force_generic_plan"} {
+			exec(`SET plan_cache_mode = ` + mode)
+			arrive()
+			send("a draw", "reading", reading(""), "draw", w.consumeDraw(a, stamp))
+			send("a draw at a node quiet for long", "reading", reading(""), "draw", quiet.consumeDraw(0, quietTold))
+			send("a catch-up", "reading", reading(""),
+				"draw", w.splitDraw(protocol.ClaimRoleConsume, a, stamp, 1, 500, stamp, a, 500))
+			send("a first reading after a start", "reading", reading(`,"catch_up":"start"`))
+			send("the end of an unheard stretch", "core_heard",
+				json.RawMessage(fmt.Sprintf(`{"at":%[1]q,"last_ack":%[1]q}`, now())))
+			exec(`INSERT INTO bin_placements (seq, bin_id, source, from_node_id, from_claimed_by_several)
+				VALUES ($1, $2, 'lift', $3, true)`, stamp+1, a, w.nodeID)
+			send("a draw that waits on a lift naming no station", "reading", reading(""), "draw", w.consumeDraw(a, stamp))
+			stamp++
+			send("a pickup", "told", w.told("pickup", stamp, a))
+			exec(`DELETE FROM station_log_corrections WHERE node = $1`, quiet.node)
+			exec(`INSERT INTO station_log_corrections (station_uid, seat, node, kind, cart, seat_cart, as_of_era, as_of, cause, state)
+				VALUES ($1, 11, $2, 'seat', $3, $4, 1, 3, '', 'held')`, w.station, quiet.node, q, old)
+			read, err := db.Begin()
+			testutil.MustNoErr(t, err, "begin")
+			if open, err := stationlog.OpenSeatDisagreements(read); err != nil || len(open) == 0 {
+				t.Errorf("the seats that disagree are %v (%v), want the quiet seat among them", open, err)
+			}
+			testutil.MustNoErr(t, weigh(read, "the read of the seats that disagree"), "weigh the read")
+			testutil.MustNoErr(t, read.Rollback(), "roll back the read")
+			send("a draw at a seat that disagreed long ago", "reading", reading(""), "draw", quiet.consumeDraw(old, quietTold+1))
+			if got, want := quiet.seatRows(), []string{fmt.Sprintf("%d>%d@1|%d", old, q, next-1)}; !reflect.DeepEqual(got, want) {
+				t.Errorf("a draw at a seat that disagreed long ago: its corrections are %q, want the one there was, moved to it: %q", got, want)
+			}
+		}
+	}
+}
+
 // TestCount_AWaitSettledInThePageThatStoredItCountsOnce: cart A lands at 101
 // and is lifted at 102 with Core applied to row 0, so both draws told 101 wait
 // on A's lift; A's pickup word comes in the same page and settles them
@@ -1108,7 +1248,8 @@ func (w *judgedWorld) countRow(seat, cart int64, reason, by string) json.RawMess
 // are a second. Core's lifecycle count ("core", or unattributed), a landing,
 // and a person's count at the station's other seat (12) settle nothing here.
 // A person's count at row 1 of the station's next era, below the correction's
-// row 2 of era 1, closes it too; Core's there does not.
+// row 2 of era 1, closes it too; Core's there does not. One a page brings
+// after its flagged draw leaves that draw in the disagreement before it.
 func TestCorrection_APersonsCountAtTheSeatClosesADisagreement(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1164,6 +1305,16 @@ func TestCorrection_APersonsCountAtTheSeatClosesADisagreement(t *testing.T) {
 			t.Errorf("a count by %q at row 1 of era 2, below the correction's row 2 of era 1, then a flag: the seat "+
 				"corrections are %q, want %q", c.by, got, want)
 		}
+	}
+
+	w := newJudgedWorld(t, db, "edge-settled-after.line", "SETTLED-AFTER")
+	a := w.cart("PART-A")
+	w.arrive(1719, a, 0)
+	w.lift(1720, a, 0)
+	apply(t, db, w.station, w.page(1, w.draws(2, a, 1720)...))
+	apply(t, db, w.station, w.page(3, append(w.draws(1, a, 1720), "count", w.countRow(11, a, "fenced", "SYN-PERSON"))...))
+	if got, want := w.seatRows(), []string{fmt.Sprintf("%d>0@1|3", a)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a flag, then a person's count in its page: the seat corrections are %q, want the one moved to the flag: %q", got, want)
 	}
 }
 
@@ -1640,6 +1791,8 @@ func TestSeatDisagreements_OpenUntilADrawStandsOrAPersonCounts(t *testing.T) {
 		`INSERT INTO station_log (station_uid, era, id, kind, body) SELECT $1, 2, 1, 'count', $2 WHERE $3::text <> ''`,
 		`INSERT INTO station_log_verdicts (station_uid, era, id, kind, seat, node, m6_row, verdict)
 			SELECT $1, 2, 1, 'draw', 11, $3, 3, 'stands' WHERE $2::jsonb IS NOT NULL`,
+		`INSERT INTO station_log_verdicts (station_uid, era, id, kind, seat, node, m6_row, verdict)
+			SELECT $1, 2, 1, 'hold_carried', 11, $3, 3, 'stands' WHERE $2::jsonb IS NOT NULL`,
 	} {
 		n := newJudgedWorld(t, db, fmt.Sprintf("edge-disagree-era-%d.line", i), fmt.Sprintf("DISAGREE-ERA-%d", i))
 		e := n.cart("PART-A")

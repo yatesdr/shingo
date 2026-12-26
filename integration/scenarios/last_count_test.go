@@ -137,7 +137,7 @@ func (c *lastCountCell) countAtCore(n int, at time.Time) {
 func (c *lastCountCell) countAtTheLine(n int) {
 	c.t.Helper()
 	c.giveUp(fmt.Sprintf("the count of %d with Core out of reach", n), func() error {
-		return c.edge.Engine.RecordBinCount(c.nodeID, n, "line-counter")
+		return c.edge.Engine.RecordBinCount(c.nodeID, drawnAt(c.edge.Engine, c.nodeID), n, "line-counter")
 	}, nil)
 }
 
@@ -292,7 +292,9 @@ func TestScenario_LastCount_CoresCountIsLaterThanTheLinesItHolds(t *testing.T) {
 	t.Parallel()
 	c := newLastCountCell(t)
 	c.stampedStrokes(3, time.Now()) // still on their way
-	mustNil(t, c.bus.Asking(func() error { return c.edge.Engine.RecordBinCount(c.nodeID, 35, "line-counter") }), "the line's count")
+	mustNil(t, c.bus.Asking(func() error {
+		return c.edge.Engine.RecordBinCount(c.nodeID, drawnAt(c.edge.Engine, c.nodeID), 35, "line-counter")
+	}), "the line's count")
 	c.countAtCore(30, time.Now())
 	c.stampedStrokes(4, time.Now())
 	c.settle()

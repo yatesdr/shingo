@@ -54,6 +54,8 @@ func edgeMigrations() []migrate.Migration {
 		{Version: 78, Name: "drop_changeover_station_tasks", Fn: v78Up, Verify: v78Verify, Down: v78Down},
 		{Version: 79, Name: "no_awaiting_material", Fn: v79Up, Verify: v79Verify, Down: v79Down},
 		{Version: 80, Name: "drop_pending_intent", Fn: v80Up, Verify: v80Verify, Down: v80Down},
+		{Version: 81, Name: "keeper_states_left_spots", Fn: v81Up, Verify: v81Verify, Down: v81Down},
+		{Version: 82, Name: "line_counters_deepest_run_out", Fn: v82Up, Verify: v82Verify, Down: v82Down},
 	}
 }
 

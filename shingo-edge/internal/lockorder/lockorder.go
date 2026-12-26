@@ -23,12 +23,12 @@ package lockorder
 // CANCEL's writes take the cells' locks under the door's mutex
 // (confirmChangeover, cancelChangeoverWrites, through lockCells). Node and
 // Cell are keyed: a release act takes its nodes sorted by id and a
-// keep-staged changeover its cells sorted by name, so instances of each are
-// held together (Nests). Every lock ranked 100 or more should be a leaf, and a transaction
-// body should take no Go lock. The statement counters (QueryCount, the sim's
-// SimStatements) run inside the database driver, under whatever lock is held
-// across a query, so they rank above every other app lock; the protocol
-// packages' locks rank above those (protocol/lockcheck/ranks.go).
+// keep-staged changeover its cells sorted by name, so instances of each are held
+// together (Nests). A lock ranked 100 or more should be a leaf, but for CoreLink
+// under Asks; a transaction body should take none. The statement counters
+// (QueryCount, SimStatements) run inside the database driver, under any lock held
+// across a query, so they rank above the app's others; the protocol packages'
+// locks rank above those (protocol/lockcheck/ranks.go).
 type (
 	ConfigSave      struct{}
 	Cutover         struct{}
@@ -50,11 +50,12 @@ type (
 	StationBins     struct{}
 	CoreNodes       struct{}
 	PayloadBinTypes struct{}
-	SceneGraph      struct{}
 	SceneGeometry   struct{}
 	Feeds           struct{}
 	LogShip         struct{}
 	Asks            struct{}
+	CoreLink        struct{}
+	CoreCopy        struct{}
 	IntentQueue     struct{}
 	RobotWatch      struct{}
 	StationCurtain  struct{}
@@ -91,11 +92,12 @@ func (SpecChange) Rank() int      { return 102 }
 func (StationBins) Rank() int     { return 105 }
 func (CoreNodes) Rank() int       { return 110 }
 func (PayloadBinTypes) Rank() int { return 111 }
-func (SceneGraph) Rank() int      { return 112 }
 func (SceneGeometry) Rank() int   { return 113 }
 func (Feeds) Rank() int           { return 120 }
 func (LogShip) Rank() int         { return 121 }
 func (Asks) Rank() int            { return 122 }
+func (CoreLink) Rank() int        { return 123 }
+func (CoreCopy) Rank() int        { return 124 }
 func (IntentQueue) Rank() int     { return 122 }
 func (RobotWatch) Rank() int      { return 125 }
 func (StationCurtain) Rank() int  { return 131 }
@@ -138,11 +140,12 @@ func (SpecChange) Name() string      { return "www.specChangeMu" }
 func (StationBins) Name() string     { return "service.binNodesMu" }
 func (CoreNodes) Name() string       { return "engine.coreNodesMu" }
 func (PayloadBinTypes) Name() string { return "engine.payloadBinTypesMu" }
-func (SceneGraph) Name() string      { return "engine.sceneGraphMu" }
 func (SceneGeometry) Name() string   { return "engine.sceneGeometryMu" }
 func (Feeds) Name() string           { return "engine.feedBook.mu" }
 func (LogShip) Name() string         { return "logship.Shipper.mu" }
 func (Asks) Name() string            { return "engine.askBook.mu" }
+func (CoreLink) Name() string        { return "corelink.Link.mu" }
+func (CoreCopy) Name() string        { return "corecopy.Copies.mu" }
 func (IntentQueue) Name() string     { return "engine.intentQueue.mu" }
 func (RobotWatch) Name() string      { return "engine.robotWatch.mu" }
 func (StationCurtain) Name() string  { return "service.curtainMu" }

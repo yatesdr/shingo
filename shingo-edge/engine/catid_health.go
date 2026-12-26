@@ -67,8 +67,8 @@ type CatidHealthAction struct {
 	Kind        string `json:"kind"`
 	ToStyleID   int64  `json:"to_style_id"`
 	ToStyleName string `json:"to_style_name"`
-	// Waits greys the button: this Edge has not heard Core since it started
-	// (NodeBinsState.Reading), so the verb would be refused.
+	// Waits greys the button: this Edge has never had the bins from Core
+	// (NodeBinsState.Reading), so there is nothing to start on.
 	Waits bool `json:"waits,omitempty"`
 }
 

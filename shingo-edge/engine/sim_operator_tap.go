@@ -91,10 +91,11 @@ func (op *simOperator) tapUnloader(nodeID int64, coreNode, mode string) error {
 		return nil
 	}
 	tap := chooseUnloaderTap(mode, row.Stocked, litChoice(service.AssignmentAt(held.Groups, coreNode)))
+	seen := BinSeen{row.BinID, row.Epoch}
 	if tap.pushEmpty {
-		return op.e.PushBin(nodeID, row.BinID)
+		return op.e.PushBin(nodeID, seen)
 	}
-	return op.e.ClearBin(nodeID, tap.binType, false, tap.layers)
+	return op.e.ClearBin(nodeID, seen, tap.binType, false, tap.layers)
 }
 
 // owesTrip is the tile's word that the cart owes a trip out and has none

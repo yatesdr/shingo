@@ -140,9 +140,10 @@ func (e *Engine) windowSentFrom(p protocol.OrderProjection) *int64 {
 }
 
 // spotLine is the process node of the line that keeps spot, or kept it last
-// and has not had it cleared (leftSpots); nil for a node that is no kept spot.
+// and has not had it cleared (processes.LeaveSpot); nil for a node that is no
+// kept spot.
 func (e *Engine) spotLine(spot string) *int64 {
-	node, _, err := e.spotKeeper(spot)
+	node, _, leftBy, err := e.spotKeeper(spot)
 	if err != nil {
 		e.debugFn.Log("order projection: read who keeps %q: %v", spot, err)
 		return nil
@@ -150,9 +151,8 @@ func (e *Engine) spotLine(spot string) *int64 {
 	if node != nil {
 		return &node.ID
 	}
-	if was, ok := e.leftSpots.Load(spot); ok {
-		id := was.(int64)
-		return &id
+	if leftBy != 0 {
+		return &leftBy
 	}
 	return nil
 }

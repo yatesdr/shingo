@@ -8,16 +8,15 @@ import (
 )
 
 // scene_geometry.go caches the vendor map's geometry for the station's cell
-// picture, beside the name set scene_graph.go keeps for the key-route
-// validator. The two play by opposite rules, so they are two caches: the name
-// set is replaced on every sync and empty means "could not look"; the geometry
-// is the bulk of the message, Core sends it only when the Edge's copy is
-// stale, and the hot copy is replaced only by a complete response
-// (domain.NewSceneGeometry). Its revision is what the heartbeat's node-list
-// request quotes (SceneRevision), so Core can leave the geometry off.
+// picture and, by its points' names, for the key-route validator
+// (ScenePointNames). The geometry is the bulk of the message: Core sends it
+// only when the Edge's copy is stale, and the hot copy is replaced only by a
+// complete response (domain.NewSceneGeometry). It is kept in tables of its own.
+// Its revision is what the heartbeat's node-list request quotes
+// (SceneRevision), so Core can leave the geometry off.
 
-// SetSceneGeometry offers one node-list response to the geometry cache, beside
-// SetSceneGraph (ApplyNodeList). A complete response (a revision, every point
+// SetSceneGeometry offers one node-list response to the geometry cache
+// (ApplyNodeList). A complete response (a revision, every point
 // placed, every edge with its endpoints) replaces the hot copy; anything less
 // (the name-only response a matching revision produces, a half-read scene with
 // no revision) leaves it as it was. protocol.SceneRevisionNone is the revision
@@ -111,6 +110,25 @@ func (e *Engine) SceneGeometry() *domain.SceneGeometry {
 		return nil
 	}
 	return e.sceneGeometry
+}
+
+// ScenePointNames is the held map's points as a name set, the shape key-route
+// validation wants. A key route is in the vendor's universe, where a plain
+// waypoint is the primary use, and the node list holds only the points Shingo
+// gives jobs to. nil means "could not look", not "the map has no points": an
+// Edge Core has never sent a map takes a route with a warning, as refusing one
+// would block setup when someone is most likely doing it.
+// PIN: TestScenePointNames_AreTheHeldMaps
+func (e *Engine) ScenePointNames() map[string]bool {
+	g := e.SceneGeometry()
+	if g == nil {
+		return nil
+	}
+	names := make(map[string]bool, len(g.Points))
+	for name := range g.Points {
+		names[name] = true
+	}
+	return names
 }
 
 // SceneRevision is what the heartbeater sends on every node-list request:

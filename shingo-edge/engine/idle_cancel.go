@@ -25,12 +25,6 @@ import (
 // before it cancels (orders.Manager.AskCancel). See docs/sweeps-and-monitors.md, "Edge — the idle cancel rule".
 // PIN: TestIdleCancel_TheHourSendsBackAParkedPairAndSwitchesOff, TestIdleCancel_WhatItLeavesAlone, TestIdleCancel_APartAfterTheStopEndsTheOff, TestIdleCancel_APairThatParksAtALineIdleForHours
 
-// lineStop is what the rule remembers of a line between passes (lineStops).
-type lineStop struct {
-	lastPart time.Time
-	stopped  bool
-}
-
 // idleCancelLines is the rule's pass over every line the poll reads.
 func (e *Engine) idleCancelLines() {
 	points, err := e.db.ListPolledReportingPoints()
@@ -45,27 +39,23 @@ func (e *Engine) idleCancelLines() {
 	}
 }
 
-// idleCancelLine is the rule for one line: end the idle holds a counted part
-// ends (the rule's at any part after them, every one at a part after a stop),
-// then, if the line has been idle its hour, send back what is parked there.
+// idleCancelLine is the rule for one line: end the rule's idle holds a counted
+// part has passed, make Core's the rule's at a line stopped for its hour
+// (takeIdleHolds), then, if the line has been idle its hour, send back what is
+// parked there.
 func (e *Engine) idleCancelLine(rp *counters.ReportingPoint, now time.Time, idle time.Duration) {
 	if rp.LastPollAt == nil {
 		return // never read: no clock yet
 	}
 	part := *rp.LastPollAt
 	e.endIdleOffs(rp.ProcessID, rp.LastPartAt, now, idle)
-	if e.noteLinePart(rp.ProcessID, part, now, idle) {
-		if n, err := processes.EndIdleHolds(e.db.DB, rp.ProcessID, part, ""); err != nil {
-			e.logFn("idle-cancel: process %d restarted: end its idle holds: %v", rp.ProcessID, err)
-		} else if n > 0 {
-			e.logFn("idle-cancel: process %d counted a part after a stop: %d idle hold(s) ended", rp.ProcessID, n)
-			e.nudgeBoards()
-		}
-	}
-	if now.Sub(part) < idle {
+	if !e.stationHealth.readSinceBoot(rp.PLCName, rp.TagName) {
 		return
 	}
-	if !e.stationHealth.readSinceBoot(rp.PLCName, rp.TagName) {
+	if rp.LastPartAt != nil && now.Sub(*rp.LastPartAt) >= idle {
+		e.takeIdleHolds(rp.ProcessID, *rp.LastPartAt)
+	}
+	if now.Sub(part) < idle {
 		return
 	}
 	open, lastEnd, err := processes.ChangeoverBounds(e.db.DB, rp.ProcessID)
@@ -136,9 +126,10 @@ type idleOffWatch struct {
 }
 
 // endIdleOffs ends the idle rule's holds at a line its last counted part has
-// passed (processes.EndIdleHolds); Core's give-up waits for a stop. It runs
-// the statement once per line after a start, then only where a hold of the
-// rule's may still wait and the line has counted since the last look.
+// passed (processes.EndIdleHolds); Core's give-up is not the rule's until the
+// line has stopped (takeIdleHolds). It runs the statement once per line after a
+// start, then only where a hold of the rule's may still wait and the line has
+// counted since the last look.
 func (e *Engine) endIdleOffs(processID int64, lastPart *time.Time, now time.Time, idle time.Duration) {
 	if lastPart == nil {
 		return // no part counted since this clock began: nothing has restarted
@@ -148,7 +139,7 @@ func (e *Engine) endIdleOffs(processID int64, lastPart *time.Time, now time.Time
 	if seen && (!w.pending || !lastPart.After(w.checked)) {
 		return
 	}
-	n, err := processes.EndIdleHolds(e.db.DB, processID, *lastPart, domain.KeeperByIdleRule)
+	n, err := processes.EndIdleHolds(e.db.DB, processID, *lastPart)
 	if err != nil {
 		e.logFn("idle-cancel: process %d: end its idle holds: %v", processID, err)
 		return
@@ -160,22 +151,32 @@ func (e *Engine) endIdleOffs(processID int64, lastPart *time.Time, now time.Time
 	e.idleOffs.Store(processID, idleOffWatch{checked: *lastPart, pending: now.Sub(*lastPart) >= idle})
 }
 
-// noteSentBack marks a line as holding an idle hold of the rule's, which the
+// noteIdleHold marks a line as holding an idle hold of the rule's, which the
 // next part it counts ends (endIdleOffs).
-func (e *Engine) noteSentBack(processID int64) {
+func (e *Engine) noteIdleHold(processID int64) {
 	v, _ := e.idleOffs.Load(processID)
 	w, _ := v.(idleOffWatch)
 	w.pending = true
 	e.idleOffs.Store(processID, w)
 }
 
-// noteLinePart records the line's last part at this pass and reports whether
-// it is a restart: a part after a pass that found the line stopped.
-func (e *Engine) noteLinePart(processID int64, part, now time.Time, idle time.Duration) bool {
-	was, _ := e.lineStops.Load(processID)
-	prev, seen := was.(lineStop)
-	e.lineStops.Store(processID, lineStop{lastPart: part, stopped: now.Sub(part) >= idle})
-	return seen && prev.stopped && part.After(prev.lastPart)
+// takeIdleHolds makes Core's give-ups at a line the rule's own, the line having
+// counted no part for its hour (its last was lastPart) with its counter read:
+// from here the next part it counts ends them, whether this station is running
+// then or not. Core may give up at a line that runs on, and a part there ends
+// nothing; a line this station could not read, or that ran while it was off,
+// has not been seen stopped.
+// PIN: TestIdleCancel_CoresGiveUpAcrossARestart, TestIdleCancel_APartAfterTheStopEndsTheOff
+func (e *Engine) takeIdleHolds(processID int64, lastPart time.Time) {
+	n, err := processes.TakeIdleHolds(e.db.DB, processID, lastPart)
+	if err != nil {
+		e.logFn("idle-cancel: process %d: take Core's give-ups at its stop: %v", processID, err)
+		return
+	}
+	if n > 0 {
+		e.logFn("idle-cancel: process %d has stopped: %d of Core's give-up(s) there end at the next part it counts", processID, n)
+		e.noteIdleHold(processID)
+	}
 }
 
 // sendBackParked sends back one parked group at node, the line silent since
@@ -214,7 +215,7 @@ func (e *Engine) sendBackParked(processID int64, node *processes.Node, g parkedG
 		e.logFn("idle-cancel: node %s: write the idle hold: %v — nothing sent back", node.Name, err)
 		return
 	}
-	e.noteSentBack(processID)
+	e.noteIdleHold(processID)
 	for _, id := range g.orderIDs {
 		if err := e.orderMgr.AskCancel(id, ordermgr.CancelAsk{Reason: protocol.CancelReasonLineIdle, Actor: protocol.CancelActorEdge}); err != nil {
 			e.logFn("idle-cancel: node %s: cancel order %d: %v", node.Name, id, err)

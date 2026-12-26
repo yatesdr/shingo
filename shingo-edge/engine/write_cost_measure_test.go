@@ -493,7 +493,7 @@ type costRig struct {
 	poll, sweep, stranded, watch loopClock
 	reading                      map[string]int64 // each PLC tag's value
 	bin, seq                     int64
-	feedsNow                     func() time.Time // the feed book's clock, when set
+	feedsNow                     func() time.Time // the feed clock, when set
 }
 
 func newCostRig(t *testing.T) *costRig {
@@ -1055,7 +1055,7 @@ type timerCost struct {
 // agrees with every digest), the lineside report and a second with nothing
 // to do. The feeds clock (feedBook.now) runs
 // a minute ahead per beat, so the fifth beat reaches the five-minute marks
-// (feedConfirmPersistEvery, ownedFloor). Core's feeds are held as digests
+// (corecopy's confirmPersistEvery, ownedFloor). Core's feeds are held as digests
 // with no body, so a containment row is shorter here than at a plant.
 func measureTimers(t *testing.T) timerCost {
 	t.Helper()
@@ -1069,7 +1069,7 @@ func measureTimers(t *testing.T) timerCost {
 	r.prime(c.tag)
 	feeds := []string{protocol.FeedContainment, protocol.FeedNodes, protocol.FeedCatalog, protocol.FeedBins}
 	for _, key := range feeds {
-		r.eng.holdFeed(key, "measure-"+key, "")
+		r.eng.copies.Hold(key, "measure-"+key, "")
 	}
 	hb := messaging.NewHeartbeater(nil, rigStation, "measure", "measure-1", "orders")
 	hb.TimezoneFn = func() string {

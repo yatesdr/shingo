@@ -50,17 +50,23 @@ func splitOf(tx *sql.Tx, station string, era int64, d pendingDraw) (split, error
 // latest of its RELEASE rows at node and its person's counts at seat (a
 // Material page release: personsCount) in station's era below row id and
 // above the told row that told the seat stamp toldBefore. 0 for none, and
-// where the log holds no such told row. One statement.
+// where the log holds no such told row. The station writes that row after Core
+// placed the cart, so the read starts at the row Core had applied as it did; at
+// the era's first where Core's placement names no row of the era. One
+// statement.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 func endOf(q querier, station string, era, id int64, node string, seat, cart, toldBefore int64) (int64, int, error) {
-	rows, err := q.Query(`SELECT r.id, r.kind, r.body, (r.body->>'count')::numeric::int FROM station_log r
-		WHERE r.station_uid = $1 AND r.era = $2 AND r.id < $4
+	rows, err := q.Query(`WITH placed AS (SELECT COALESCE((SELECT p.to_applied FROM bin_placements p
+		       WHERE p.seq = $8 AND p.to_station_uid = $1 AND p.to_era = $2), 0) AS after)
+		SELECT r.id, r.kind, r.body, (r.body->>'count')::numeric::int FROM station_log r
+		WHERE r.station_uid = $1 AND r.era = $2 AND r.id > (SELECT after FROM placed) AND r.id < $4
 		  AND (r.kind = $3 AND r.body->>'node' = $5
 		       OR r.kind = $9 AND jsonb_typeof(r.body->'seat') = 'number' AND (r.body->>'seat')::numeric = $10)
 		  AND jsonb_typeof(r.body->'cart') = 'number' AND (r.body->>'cart')::numeric = $6
 		  AND jsonb_typeof(r.body->'count') = 'number'
 		  AND r.id > (SELECT max(t.id) FROM station_log t
-		       WHERE t.station_uid = $1 AND t.era = $2 AND t.kind = $7 AND t.id < $4 AND t.body->>'node' = $5
-		         AND jsonb_typeof(t.body->'stamp') = 'number' AND (t.body->>'stamp')::numeric = $8)
+		       WHERE t.station_uid = $1 AND t.era = $2 AND t.kind = $7 AND t.id > (SELECT after FROM placed) AND t.id < $4
+		         AND t.body->>'node' = $5 AND jsonb_typeof(t.body->'stamp') = 'number' AND (t.body->>'stamp')::numeric = $8)
 		ORDER BY r.id DESC`, station, era, KindRelease, id, node, cart, KindTold, toldBefore, KindCount, seat)
 	if err != nil {
 		return 0, 0, fmt.Errorf("read the end of cart %d before row %d: %w", cart, id, err)

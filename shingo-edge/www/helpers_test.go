@@ -276,14 +276,16 @@ func (s *stubEngine) ReleaseChangeoverWaitFor(processID, processNodeID int64, pu
 func (s *stubEngine) RequestProduceSwap(int64, int64) (*engine.NodeOrderResult, error) {
 	return nil, s.requestProduceSwapErr
 }
-func (s *stubEngine) LoadBin(int64, string, *int64, []protocol.IngestManifestItem) error { return nil }
-func (s *stubEngine) PushBin(int64, int64) error                                         { return s.pushBinErr }
-func (s *stubEngine) ClearBin(_ int64, _ string, unload bool, layers *int) error {
+func (s *stubEngine) LoadBin(int64, engine.BinSeen, string, *int64, []protocol.IngestManifestItem) error {
+	return nil
+}
+func (s *stubEngine) PushBin(int64, engine.BinSeen) error { return s.pushBinErr }
+func (s *stubEngine) ClearBin(_ int64, _ engine.BinSeen, _ string, unload bool, layers *int) error {
 	s.lastClearBinLayers, s.lastClearBinUnload = layers, unload
 	return nil
 }
-func (s *stubEngine) RecordBinCount(int64, int, string) error { return nil }
-func (s *stubEngine) ClearLoaderHome(int64) (string, error) {
+func (s *stubEngine) RecordBinCount(int64, engine.BinSeen, int, string) error { return nil }
+func (s *stubEngine) ClearLoaderHome(int64, engine.BinSeen) (string, error) {
 	s.clearLoaderHomeCalls++
 	return engine.HomeClearTrade, s.clearLoaderHomeErr
 }

@@ -100,6 +100,7 @@ var callerTable = []callerPattern{
 	{tag: tagLoop, file: "engine/reconciliation"},
 	{tag: tagLoop, file: "engine/core_sync_service.go"},
 	{tag: tagLoop, file: "engine/feeds"},
+	{tag: tagLoop, file: "corecopy/"}, // what the Edge holds of Core's feeds
 	{tag: tagLoop, file: "engine/node_feed.go"},
 	{tag: tagLoop, file: "engine/supply_refusal_feed.go"},
 	{tag: tagLoop, file: "engine/containment_feed.go"},

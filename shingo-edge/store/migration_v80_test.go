@@ -88,8 +88,9 @@ func TestV80_TheColumnGoesAndEveryOrderStays(t *testing.T) {
 			if got := queryLines(t, db.DB, `PRAGMA foreign_key_check`); len(got) != 0 {
 				t.Errorf("foreign_key_check after v80: %q", got)
 			}
-			if missing, differs := schema.Compare(schema.ParseShape(schema.Baseline), v73Shape(t, path)); len(missing)+len(differs) > 0 {
-				t.Errorf("v80 does not reach a born database's shape: missing %q, differs %q", missing, differs)
+			if missing, differs := schema.Compare(v73Cut(schema.ParseShape(schema.Baseline), "orders"),
+				v73Shape(t, path, "orders")); len(missing)+len(differs) > 0 {
+				t.Errorf("v80 does not reach a born database's orders: missing %q, differs %q", missing, differs)
 			}
 
 			tx, err := db.Begin()

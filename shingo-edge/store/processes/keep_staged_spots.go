@@ -20,23 +20,113 @@ type KeptSpot struct {
 	Spot    string
 }
 
-// SpotKeeper is the process node and the claim that keep a spare on spot now:
-// the style's a process runs, or, from a changeover's START to its cutover, the
-// style's it is changing to. Zeros when no line keeps it.
+// SpotLines is a spot's lines: the process node and the claim that keep a spare
+// on it now, and the process node of the line that left it last while Core has
+// not cleared it since (LeaveSpot). Each is 0 for none.
+type SpotLines struct{ Node, Claim, LeftBy int64 }
+
+// SpotKeeper is spot's lines in one statement. The claim that keeps it is the
+// style's a process runs, or, from a changeover's START to its cutover, the
+// style's it is changing to.
 // PIN: TestSpotKeeper
-func SpotKeeper(db DBTX, spot string) (nodeID, claimID int64, err error) {
+func SpotKeeper(db DBTX, spot string) (SpotLines, error) {
+	var l SpotLines
 	if spot == "" {
-		return 0, 0, nil
+		return l, nil
 	}
-	err = db.QueryRow(`SELECT n.id, c.id FROM style_node_claims c
-		JOIN processes p ON c.style_id = COALESCE(p.target_style_id, p.active_style_id)
-		JOIN process_nodes n ON n.process_id = p.id AND n.core_node_name = c.core_node_name AND n.deleted_at IS NULL
-		WHERE c.keep_staged_node = ? AND c.retired_at IS NULL
-		ORDER BY c.id LIMIT 1`, spot).Scan(&nodeID, &claimID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, nil
+	err := db.QueryRow(`SELECT COALESCE(k.node, 0), COALESCE(k.claim, 0),
+			COALESCE((SELECT s.process_node_id FROM keeper_states s, json_each(s.left_spots) l WHERE l.value = ?1), 0)
+		FROM (SELECT 1) LEFT JOIN (SELECT n.id AS node, c.id AS claim FROM style_node_claims c
+			JOIN processes p ON c.style_id = COALESCE(p.target_style_id, p.active_style_id)
+			JOIN process_nodes n ON n.process_id = p.id AND n.core_node_name = c.core_node_name AND n.deleted_at IS NULL
+			WHERE c.keep_staged_node = ?1 AND c.retired_at IS NULL
+			ORDER BY c.id LIMIT 1) k`, spot).Scan(&l.Node, &l.Claim, &l.LeftBy)
+	return l, err
+}
+
+// LeaveSpot records that no line keeps spot from now and that processNodeID's
+// kept it last: whatever stands there is owed a trip home until Core has
+// nothing left to do at the spot (ForgetLeftSpot). It is written in the
+// transaction that left it, a save, a START or a CANCEL, on the line's
+// keep-staged row, which outlives the position while the spot is owed
+// (dropKeepers). A spot is one line's, the last to leave it.
+// PIN: TestLeftSpot_ASavesOutlastsARestart, TestLeftSpot_ARestartAsksForItAgain
+func LeaveSpot(tx DBTX, processNodeID int64, spot string) error {
+	if err := ForgetLeftSpot(tx, spot, 0); err != nil {
+		return err
 	}
-	return nodeID, claimID, err
+	if _, err := tx.Exec(`INSERT INTO keeper_states (process_node_id, keeper, left_spots) VALUES (?1, ?2, json_array(?3))
+		ON CONFLICT (process_node_id, keeper) DO UPDATE SET left_spots = json_insert(left_spots, '$[#]', ?3)`,
+		processNodeID, string(domain.KeeperKeepStaged), spot); err != nil {
+		return fmt.Errorf("leave spot %s, kept by node %d: %w", spot, processNodeID, err)
+	}
+	return nil
+}
+
+// ForgetLeftSpot ends what LeaveSpot recorded for spot by processNodeID's line,
+// or by any for 0: Core has cleared it, a line keeps it again, or a person's
+// stop leaves the bin. A retired position's row goes with its last spot.
+func ForgetLeftSpot(db DBTX, spot string, processNodeID int64) error {
+	n, err := oneRow(db.Exec(`UPDATE keeper_states
+		SET left_spots = (SELECT json_group_array(l.value) FROM json_each(keeper_states.left_spots) l WHERE l.value <> ?1)
+		WHERE (?2 = 0 OR process_node_id = ?2)
+		  AND EXISTS (SELECT 1 FROM json_each(keeper_states.left_spots) l WHERE l.value = ?1)`, spot, processNodeID))
+	if err == nil && n {
+		_, err = db.Exec(`DELETE FROM keeper_states WHERE left_spots = '[]'
+			AND process_node_id IN (SELECT id FROM process_nodes WHERE deleted_at IS NOT NULL)`)
+	}
+	if err != nil {
+		return fmt.Errorf("forget left spot %s: %w", spot, err)
+	}
+	return nil
+}
+
+// LeftSpots is every spot still owed (LeaveSpot), in one statement: what the
+// minute's sweep asks Core about again.
+func LeftSpots(db DBTX) ([]string, error) {
+	rows, err := db.Query(`SELECT l.value FROM keeper_states s, json_each(s.left_spots) l ORDER BY l.value`)
+	if err != nil {
+		return nil, fmt.Errorf("the spots left with no line: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var spot string
+		if err := rows.Scan(&spot); err != nil {
+			return nil, err
+		}
+		out = append(out, spot)
+	}
+	return out, rows.Err()
+}
+
+// leaveMoved is LeaveSpot for each spot of moved that the style its process
+// keeps spots by (SpotKeeper) has left and no line keeps now: a style not
+// running has no spare standing anywhere.
+func leaveMoved(tx DBTX, moved []KeptSpot) error {
+	for _, m := range moved {
+		var node int64
+		err := tx.QueryRow(`SELECT n.id FROM processes p
+			JOIN process_nodes n ON n.process_id = p.id AND n.core_node_name = ? AND n.deleted_at IS NULL
+			WHERE COALESCE(p.target_style_id, p.active_style_id) = ?`, m.Line, m.StyleID).Scan(&node)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("the line that kept %s: %w", m.Spot, err)
+		}
+		at, err := SpotKeeper(tx, m.Spot)
+		if err != nil {
+			return fmt.Errorf("who keeps %s now: %w", m.Spot, err)
+		}
+		if at.Claim != 0 {
+			continue
+		}
+		if err := LeaveSpot(tx, node, m.Spot); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // CheckKeepStagedSpots is the dedicated-spot rule over the finished table, run
@@ -53,9 +143,9 @@ func SpotKeeper(db DBTX, spot string) (nodeID, claimID int64, err error) {
 //   - the claim's own routes may not name it, but its inbound_staging may: a
 //     robot waiting under the spare it is about to lift.
 //
-// A spot moved or cleared while orders still deliver to it is refused, and the
-// moved or cleared spots of before are returned for the door to hand on after
-// the commit (Engine.spotsCleared). Two Edges naming one node are not caught.
+// A spot moved or cleared while orders still deliver to it is refused. Each other
+// one no line keeps now is recorded as left (leaveMoved), and all are returned to
+// be asked for after the commit. Two Edges naming one node are not caught.
 func CheckKeepStagedSpots(tx DBTX, before []KeptSpot) ([]KeptSpot, error) {
 	rows, err := readSpotClaims(tx)
 	if err != nil {
@@ -64,7 +154,11 @@ func CheckKeepStagedSpots(tx DBTX, before []KeptSpot) ([]KeptSpot, error) {
 	if err := spotConflict(rows); err != nil {
 		return nil, err
 	}
-	return refuseMovingABusySpot(tx, rows, before)
+	moved, err := refuseMovingABusySpot(tx, rows, before)
+	if err != nil {
+		return nil, err
+	}
+	return moved, leaveMoved(tx, moved)
 }
 
 // spotColumns are the claim columns through which a claim puts a bin on a node

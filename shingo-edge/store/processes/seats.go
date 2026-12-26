@@ -159,7 +159,7 @@ func DemoteNode(db *sql.DB, id int64) error {
 		WHERE id = ? AND deleted_at IS NULL`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM keeper_states WHERE process_node_id = ?`, id); err != nil {
+	if err := dropKeepers(tx, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

@@ -170,6 +170,7 @@ func mustLoadConfig(path string, portOverride int) *config.Config {
 // PIN: TestEnsureIdentity_AFreshEdgeMintsOnceAndKeepsIt
 func ensureIdentity(cfg *config.Config, configPath string) {
 	if cfg.StationID() != "" {
+		saveSessionSecret(cfg, configPath)
 		return
 	}
 
@@ -201,6 +202,23 @@ func ensureIdentity(cfg *config.Config, configPath string) {
 		"    REPLACING a station  → put THAT station's uid on this box instead, so its history\n"+
 		"                           stays attached, then delete this unclaimed row.",
 		uid, configPath)
+}
+
+// saveSessionSecret writes the config once when its file named no session
+// secret, so the logins this run signs are logins after the next start; a
+// fresh edge's is saved with its uid. A failed save leaves the edge running.
+// PIN: TestBoot_ALoginOutlastsARestart, TestBoot_AConfigThatCannotBeWrittenStillStarts
+func saveSessionSecret(cfg *config.Config, configPath string) {
+	if !cfg.SecretMinted() {
+		return
+	}
+	if err := cfg.Save(configPath); err != nil {
+		log.Printf("shingoedge: WARNING — %s names no web.session_secret and the one made for it could not be written: %v\n"+
+			"  Everyone signed in to this edge will have to sign in again after every restart.\n"+
+			"  Fix the config file's permissions.", configPath, err)
+		return
+	}
+	log.Printf("shingoedge: no web.session_secret configured — made one and wrote it to %s", configPath)
 }
 
 func mustOpenDatabase(path string) *store.DB {
@@ -552,6 +570,7 @@ func main() {
 		DB:          db,
 		LogFunc:     log.Printf,
 		DebugLogger: dbg,
+		Build:       Version + " " + Commit,
 		// Sim mode injects the fake WarLink client (nil otherwise: the real
 		// HTTP client), sim_enabled.go and sim_disabled.go.
 		Warlink: simWarlinkClient(cfg),

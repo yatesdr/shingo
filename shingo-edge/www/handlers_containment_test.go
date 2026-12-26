@@ -11,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
 )
@@ -30,7 +31,7 @@ func (s *stubEngine) CoreSpeaksFeeds() bool { return s.speaksFeeds }
 // with the time beside it.
 func TestContainmentPage_FeedStates(t *testing.T) {
 	t.Parallel()
-	old := time.Now().Add(-engine.FeedAsOfAfter - time.Minute)
+	old := time.Now().Add(-corecopy.FeedAsOfAfter - time.Minute)
 	oldText := old.In(plantLocation()).Format("15:04")
 	pressed := func(p domain.TilePress) *engine.ContainmentState {
 		st := containmentPinHeld(t)

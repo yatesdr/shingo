@@ -205,8 +205,10 @@ function bt(id, name, o) {
     if (o.request) t.request_press = o.request;
     return t;
 }
-const FULLBIN = (part, type) => ({ occupied: true, payload_code: part, stocked: true, bin_type_code: type || 'TOTE-1' });
-const EMPTYBIN = type => ({ occupied: true, payload_code: '', stocked: false, bin_type_code: type || '' });
+const FULLBIN = (part, type) => ({ bin_id: 7, epoch: 3, occupied: true, payload_code: part, stocked: true, bin_type_code: type || 'TOTE-1' });
+const EMPTYBIN = type => ({ bin_id: 8, epoch: 4, occupied: true, payload_code: '', stocked: false, bin_type_code: type || '' });
+// The bin an act names, as the tile drew it: which bin, and which load of it.
+const SAW_FULL = { bin_id: 7, epoch: 3 }, SAW_EMPTY = { bin_id: 8, epoch: 4 };
 const NOBIN = { occupied: false };
 const ord = (id, status, o) => Object.assign({ id: id, status: status, order_type: 'retrieve', payload_code: '',
     source_node: '', delivery_node: '', created_at: '2026-10-14T08:00:00Z' }, o || {});
@@ -270,7 +272,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         'then the printed count fewest first, unknown, a part no cell runs; no card says changeover');
     eq(zone(b, 'load').cards[0].spotWords + ' ' + zone(b, 'load').cards[0].spotCode, 'holds an empty KD-1',
         'Load: the spot line says what the home holds');
-    eq(zone(b, 'load').cards[0].act, { kind: 'load', node: 4, codes: ['PART-O'] }, 'Load: the card opens the load modal for its part');
+    eq(zone(b, 'load').cards[0].act, { kind: 'load', node: 4, saw: SAW_EMPTY, codes: ['PART-O'] }, 'Load: the card opens the load modal for its part');
     eq(b.words.slice(0, 3), ['9 to load', 'C4 out', 'C6 out'], 'top line: the count to load, then each cell out');
     // The failed served read: every Load card plain, the cells row says so.
     const failed = B({ station: {}, nodes: homes.slice(0, 1) });
@@ -338,7 +340,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     // order), and a loaded carrier leaving on its outbound move draws no card.
     const l1 = ord(310, 'delivered', { order_type: 'retrieve_empty', source_node: 'LDR.SUPER', delivery_node: 'SMN_H1', payload_code: 'PART-A' });
     const pull = B({ station: {}, nodes: [bt(1, 'SMN_H1', { dedicated: true, bin: EMPTYBIN('KD-1'), orders: [l1] })], serves: [row('PART-A', 3)] });
-    eq(zone(pull, 'load').cards.map(c => c.act), [{ kind: 'load', node: 1, codes: ['PART-A'] }],
+    eq(zone(pull, 'load').cards.map(c => c.act), [{ kind: 'load', node: 1, saw: SAW_EMPTY, codes: ['PART-A'] }],
         'a delivered pull empty: LOAD, as before');
     const l2 = ord(311, 'dispatched', { order_type: 'move', source_node: 'SMN_H1', delivery_node: 'LDR.OUT', payload_code: 'PART-A' });
     const out = B({ station: {}, nodes: [bt(1, 'SMN_H1', { dedicated: true, bin: FULLBIN('PART-A'), orders: [l2] })], serves: [row('PART-A', 3)] });
@@ -402,7 +404,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     ], 'No parts available: red where a cell runs the part, plain where none does; the cell, then when it was said; red first ' +
         '(changed: "Waiting on the plant", every card plain; the floor asked for the red the old boards drew, SPR 2026-10-28)');
     eq([zone(b, 'refused').title, zone(b, 'refused').tone], ['No parts available', 'red'], 'No parts available: the section is red with a red card');
-    eq(zone(b, 'refused').cards[0].act, { kind: 'load', node: 1, codes: ['PART-A'] },
+    eq(zone(b, 'refused').cards[0].act, { kind: 'load', node: 1, saw: SAW_EMPTY, codes: ['PART-A'] },
         'No parts available: the tap opens the load modal (Undo and LOAD are there)');
     eq(zone(b, 'load').cards, [], 'a refused part has no Load card');
     eq(b.words.slice(0, 2), ['0 to load', '2 no parts'], 'top line counts the refusals');
@@ -436,7 +438,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     eq([z.folded, z.cards.map(cardSay), z.cards[0].number, z.cards[0].spotWords],
         [false, [['SMN_H1', 'PART-A', 'plain', '', 'Take the full bin off · partial on SMN_B1 comes here']], 1, 'full'],
         'partials opened by a tap: the numbered card, the home\'s spot line, the part, where the partial comes from');
-    eq(z.cards[0].act, { kind: 'clear-home', node: 1, home: 'SMN_H1', spot: 'SMN_B1', partial: false },
+    eq(z.cards[0].act, { kind: 'clear-home', node: 1, saw: SAW_FULL, home: 'SMN_H1', spot: 'SMN_B1', partial: false },
         'a partial\'s tap is the home\'s clear, naming the home and the spot, and the spot by its Core name for the post');
     z = P(spots(['open', 'partial', 'open']), 'SMN_B2');
     eq([z.tone, z.word, z.reason, z.folded, z.openedByBoard, z.cards.map(c => c.tone)],
@@ -612,7 +614,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     eq(b.words, ['2 arrived', '3 at the windows', 'PRESS-1 full'], 'top line: the fulls arrived, the carts, and the press that is full');
     eq(w.cards.map(c => c.act.kind), ['push-empty', 'unload', 'unload'],
         'unloader windows (the old slot grid): an empty opens the empty-cart panel, a full the CLEAR');
-    eq(w.cards[1].act, { kind: 'unload', node: 1, carriers: ['TOTE-2', 'KD-1'], discarding: 180, leavesBare: false, lit: { bin_type: 'TOTE-2' }, cart: 'TOTE-2' },
+    eq(w.cards[1].act, { kind: 'unload', node: 1, saw: SAW_FULL, carriers: ['TOTE-2', 'KD-1'], discarding: 180, leavesBare: false, lit: { bin_type: 'TOTE-2' }, cart: 'TOTE-2' },
         'a full\'s CLEAR: its carriers and its count, the waiting press\'s bin lit');
     // One bin type at the station: no "Send back" / "Send it".
     const one = B({ station: {}, nodes: [windows[1], windows[2]], serves: [serves[2]], empties: empties });

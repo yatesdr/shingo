@@ -7,10 +7,15 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingoedge/config"
+	"shingoedge/domain"
 	"shingoedge/plc"
+	"shingoedge/store"
 	"shingoedge/store/counters"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // attributeRig is healthRig with the monitor published for the poll, its
@@ -84,6 +89,237 @@ func TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart(t *testing.T) {
 	}
 	if p := mustProcess(t, db, pid); p.ActiveStyleID == nil || *p.ActiveStyleID != to {
 		t.Errorf("active style = %v, want B (%d)", p.ActiveStyleID, to)
+	}
+}
+
+// startedRig is a process counted by its own poll at plc/MES_Cell.Prod_Counter_01,
+// its part read from CATID_01, on style A (1001) beside B (1002), both parts
+// seen before: one position whose part differs, A's cart at 40 on it. on is
+// the PLC's part; start starts a station on the database as cmd does, stopping
+// the one before it.
+type startedRig struct {
+	t               *testing.T
+	db              *store.DB
+	eng             *Engine
+	poll            *clock.Manual
+	pid, node, a, b int64
+	on              string
+	counter         float64
+}
+
+func newStartedRig(t *testing.T) *startedRig {
+	t.Helper()
+	db := testEngineDB(t)
+	pid, node, a, b, claimA, _ := seedChangeoverScenario(t, db)
+	testutil.MustNoErr(t, db.SetProcessCounter(pid, "plc", "MES_Cell.Prod_Counter_01", true, "", false), "the counter")
+	testutil.MustNoErr(t, seatBind(db, node, &claimA, binPtr(9101), 40), "A's cart")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(node, "PART-OLD", true, "test"), "the cart is A's part")
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(a, "1001"), "pin A")
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(b, "1002"), "pin B")
+	for _, v := range []string{"1002", "1001"} {
+		_, err := db.Exec(`INSERT INTO plc_catid_observations (process_id, plc_name, catid, first_seen, last_seen)
+			VALUES (?, 'plc', ?, datetime('now', '-9 days'), datetime('now', '-8 days'))`, pid, v)
+		testutil.MustNoErr(t, err, "seen "+v)
+	}
+	r := &startedRig{t: t, db: db, pid: pid, node: node, a: a, b: b, on: "1001", counter: 100}
+	r.start()
+	testutil.MustNoErr(t, r.eng.syncPrimaryPoint(pid, "", ""), "the counter's point")
+	r.pass(func() bool {
+		rp, err := db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
+		return err == nil && rp.LastPollAt != nil
+	})
+	return r
+}
+
+// start stops the station running, if any, and starts one, up to its monitor's
+// first read of the PLC's part.
+func (r *startedRig) start() {
+	r.t.Helper()
+	if r.eng != nil {
+		r.eng.Stop()
+	}
+	r.poll = clock.NewManual(time.Now())
+	r.eng = New(Config{AppConfig: &config.Config{StationUID: "edge.a", Counter: config.CounterConfig{JumpThreshold: 1000}},
+		DB: r.db, PollClock: r.poll})
+	r.eng.Start()
+	r.t.Cleanup(r.eng.Stop)
+	r.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Prod_Counter_01", r.counter)
+	r.reads(r.on)
+}
+
+// reads puts the PLC on v and waits for the monitor to confirm it.
+func (r *startedRig) reads(v string) {
+	r.t.Helper()
+	r.on = v
+	r.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.CATID_01", v)
+	r.until("the monitor on "+v, func() bool {
+		s, ok := r.eng.catidMon.snapshot(r.pid)
+		return ok && !s.lastOK.IsZero() && s.value == v
+	})
+}
+
+// until waits up to 10 s of the wall clock for done: a change of part is
+// confirmed after plcEdgeDebounce.
+func (r *startedRig) until(what string, done func() bool) {
+	r.t.Helper()
+	for end := time.Now().Add(10 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			r.t.Fatalf("%s: not in 10 s", what)
+		}
+	}
+}
+
+// pass steps the counter poll until done.
+func (r *startedRig) pass(done func() bool) {
+	r.t.Helper()
+	r.until("the counter poll", func() bool {
+		if done() {
+			return true
+		}
+		r.poll.Advance(config.DefaultPollRate)
+		return done()
+	})
+}
+
+// stroke counts n parts and is the position's draw of them.
+func (r *startedRig) stroke(n int) stationlog.Draw {
+	r.t.Helper()
+	before := len(drawsAt(r.t, r.db, r.node))
+	r.counter += float64(n)
+	r.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Prod_Counter_01", r.counter)
+	r.pass(func() bool { return len(drawsAt(r.t, r.db, r.node)) > before })
+	return drawsAt(r.t, r.db, r.node)[before]
+}
+
+// TestTick_ARunOutOutlastsARestart: A -> B is cut over while the PLC still
+// reports A's part, and the station stops in the run-out and starts again. A
+// stroke of A's part is A's as it was before the stop, and draws A's cart
+// where one still stands, after one start or several.
+func TestTick_ARunOutOutlastsARestart(t *testing.T) {
+	t.Parallel()
+	for name, land := range map[string]func(r *startedRig){
+		"a changeover cut over":   func(r *startedRig) { landOn(r.t, r.eng, r.pid, r.a, r.b) },
+		"a switch, no changeover": func(r *startedRig) { testutil.MustNoErr(r.t, r.eng.SetProcessActiveStyle(r.pid, &r.b), "switch") },
+		"the station twice down":  func(r *startedRig) { landOn(r.t, r.eng, r.pid, r.a, r.b); r.start() },
+		"a START after it cancelled": func(r *startedRig) {
+			landOn(r.t, r.eng, r.pid, r.a, r.b)
+			id, err := r.eng.changeoverService.Create(r.pid, &r.b, r.a, "test", "", nil, nil, nil)
+			testutil.MustNoErr(r.t, err, "a START back to A")
+			testutil.MustNoErr(r.t, r.db.UpdateProcessChangeoverState(id, domain.ChangeoverCancelled), "cancelled")
+			testutil.MustNoErr(r.t, r.db.SetTargetStyle(r.pid, nil), "no target")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newStartedRig(t)
+			land(r)
+			charged := func(when string, n, left int) {
+				t.Helper()
+				d := r.stroke(n)
+				if got := runtimeOf(t, r.eng, r.node).RemainingUOPCached; got != left || d.Out.Kind != protocol.StrokeCharged || d.Cart != 9101 {
+					t.Errorf("%s: %d strokes of the part running out are %s (the PLC's part read as %s) and A's cart 9101 holds %d, want charged and %d",
+						when, n, d.Out.Kind, d.In.PLCPart, got, left)
+				}
+			}
+			charged("before the restart", 2, 38)
+			r.start()
+			charged("after the restart", 3, 35)
+		})
+	}
+}
+
+// TestTick_ARestartMakesNoRunOut: a stroke of A's part with B running is the
+// wrong part, before a restart and after it, when the PLC has been on B's part
+// since the landing or at it, when it changed while the station was down, and
+// when A -> B never landed. A stroke of B's part is B's.
+// cost: 6 leaves, each its own Edge and database, stopped and started, and each change of part waits out the
+// monitor's debounce: what the monitor reads back at a start is only in a real start.
+func TestTick_ARestartMakesNoRunOut(t *testing.T) {
+	t.Parallel()
+	wrong := func(r *startedRig) {
+		r.t.Helper()
+		if d := r.stroke(2); d.Out.Kind != protocol.StrokeWrongPart {
+			r.t.Errorf("before the restart 2 strokes are %s, want %s", d.Out.Kind, protocol.StrokeWrongPart)
+		}
+	}
+	for name, c := range map[string]struct {
+		before func(r *startedRig)
+		part   string
+		want   protocol.StrokeKind
+	}{
+		"the PLC went to B's part and back": {func(r *startedRig) {
+			landOn(r.t, r.eng, r.pid, r.a, r.b)
+			r.reads("1002")
+			r.reads("1001")
+			wrong(r)
+		}, "PART-OLD", protocol.StrokeWrongPart},
+		"the check closed on A's part, then B's and back": {func(r *startedRig) {
+			co := landOn(r.t, r.eng, r.pid, r.a, r.b)
+			r.reads("1002")
+			r.reads("1001")
+			testutil.MustNoErr(r.t, r.db.SetChangeoverEndCATID(co, "1001"), "the check's own record")
+			wrong(r)
+		}, "PART-OLD", protocol.StrokeWrongPart},
+		"the PLC on B's part at the landing": {func(r *startedRig) {
+			r.reads("1002")
+			landOn(r.t, r.eng, r.pid, r.a, r.b)
+			r.reads("1001")
+			wrong(r)
+		}, "PART-OLD", protocol.StrokeWrongPart},
+		"the part changed while the station was down": {func(r *startedRig) {
+			r.reads("1002")
+			landOn(r.t, r.eng, r.pid, r.a, r.b)
+			r.eng.Stop()
+			r.on = "1001"
+		}, "PART-OLD", protocol.StrokeWrongPart},
+		"nothing landed": {func(r *startedRig) {
+			testutil.MustNoErr(r.t, r.db.SetActiveStyle(r.pid, &r.b), "B running, by no row")
+		}, "PART-OLD", protocol.StrokeWrongPart},
+		"the PLC on B's part": {func(r *startedRig) {
+			landOn(r.t, r.eng, r.pid, r.a, r.b)
+			r.reads("1002")
+		}, "PART-NEW", protocol.StrokeNoCart},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newStartedRig(t)
+			c.before(r)
+			r.start()
+			if d := r.stroke(3); d.Out.Kind != c.want || d.In.Part != c.part {
+				t.Errorf("after the restart 3 strokes are %s of %s, want %s of %s", d.Out.Kind, d.In.Part, c.want, c.part)
+			}
+			if got := runtimeOf(t, r.eng, r.node).RemainingUOPCached; got != 40 {
+				t.Errorf("A's cart after them = %d, want 40", got)
+			}
+		})
+	}
+}
+
+// TestTick_ARunOutOutlastsATrackerStartedOver: in the run-out after a landing
+// the monitor's tracker starts over, on a part tag unread past
+// tickIdentityFresh or on an edit of the process's counter. The part it reads
+// first is the one that stood at the landing, so it is still running out.
+func TestTick_ARunOutOutlastsATrackerStartedOver(t *testing.T) {
+	t.Parallel()
+	for name, over := range map[string]func(eng *Engine, cm *catidMonitor, pid int64, at time.Time){
+		"the part tag unread": func(eng *Engine, cm *catidMonitor, pid int64, at time.Time) {
+			monitorReads(eng, cm, pid, at.Add(tickIdentityFresh+time.Second), nil)
+		},
+		"the counter edited": func(_ *Engine, cm *catidMonitor, pid int64, _ time.Time) { cm.reprime(pid) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			eng, _, pid, a, b, cm := switchRig(t, "off")
+			cm.snapshots.Store(pid, &catidSnapshot{observed: set("1001", "1002")})
+			monitorReads(eng, cm, pid, time.Now(), "1001")
+			landOn(t, eng, pid, a, b)
+			at := time.Now()
+			over(eng, cm, pid, at)
+			monitorReads(eng, cm, pid, at.Add(tickIdentityFresh+2*time.Second), "1001")
+			if id := strokeAt(eng, pid, b, 1); id.Kind != plc.TickToday || id.StyleID != a {
+				t.Errorf("a stroke of the part running out: %+v, want today under A (%d)", id, a)
+			}
+		})
 	}
 }
 

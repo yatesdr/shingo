@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"shingo/protocol/clock"
+	"shingoedge/store/processes"
 )
 
 // postCutoverVerifyWindow is how long after a cutover completes the monitor
@@ -25,12 +26,12 @@ import (
 // it: they step past it (checkPostCutoverVerify takes the time).
 var postCutoverVerifyWindow = 2 * time.Minute
 
-// openPostCutoverVerify starts the post-cutover watch for a just-completed
-// changeover on a monitored process. It opens with the new active style's set
-// EMPTY too: at its close it records the PLC's part on the row (end_catid),
-// the evidence a pin is suggested from (suggestCATIDPin); it flags only a
-// non-empty set the part is not in.
-func (e *Engine) openPostCutoverVerify(processID, changeoverID int64) {
+// openPostCutoverVerify starts the post-cutover watch for a changeover
+// completed at landed on a monitored process. It opens with the new active
+// style's set EMPTY too: at its close it records the PLC's part on the row
+// (end_catid), the evidence a pin is suggested from (suggestCATIDPin); it flags
+// only a non-empty set the part is not in.
+func (e *Engine) openPostCutoverVerify(processID, changeoverID int64, landed time.Time) {
 	if e.catidMon == nil {
 		return
 	}
@@ -43,7 +44,21 @@ func (e *Engine) openPostCutoverVerify(processID, changeoverID int64) {
 		return
 	}
 	e.catidMon.openPostCutoverVerify(processID, changeoverID, style.ID, e.styleCATIDSet(style),
-		clock.Now().Add(postCutoverVerifyWindow))
+		landed.Add(postCutoverVerifyWindow))
+}
+
+// reopenPostCutoverVerify opens again, at a start, the watch of each process's
+// last completed changeover (landed) whose window is still running and which
+// has not closed (it records the part as it does), for what is left of it. One
+// whose window passed while the station was down stays unread: a part read
+// later is no evidence of what the cutover left.
+// PIN: TestPostCutoverVerify_OutlastsARestart
+func (e *Engine) reopenPostCutoverVerify(landed map[int64]processes.Changeover) {
+	for processID, co := range landed {
+		if co.EndCATID == "" && clock.Now().Before(co.CompletedAt.Add(postCutoverVerifyWindow)) {
+			e.openPostCutoverVerify(processID, co.ID, *co.CompletedAt)
+		}
+	}
 }
 
 // liveIdentity is the monitor's confirmed CATID for the process when it names

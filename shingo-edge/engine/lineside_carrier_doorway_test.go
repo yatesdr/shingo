@@ -48,7 +48,7 @@ func TestRecordBinCount_DoesNotReAimTheCarrier(t *testing.T) {
 	// No Core client: RecordBinCount refuses before any write. What is being
 	// pinned is that nothing on this path touches the identity, and the refusal
 	// exercises the same early section that reads the claim.
-	if err := eng.RecordBinCount(nodeID, 12, "press-2-op"); err == nil {
+	if err := eng.RecordBinCount(nodeID, drawn(eng, nodeID), 12, "press-2-op"); err == nil {
 		t.Fatal("expected the count to refuse with no Core client configured")
 	}
 	_ = claimID

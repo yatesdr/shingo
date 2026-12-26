@@ -2,6 +2,7 @@ package www
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -116,7 +117,7 @@ func (r *lbcRig) posts(door string, body map[string]any) (int, map[string]any) {
 }
 
 // out is the one press on the station's outbox.
-func (r *lbcRig) out() (row int64, env protocol.Envelope, kind string) {
+func (r *lbcRig) out() (row int64, env protocol.Envelope, ask protocol.EdgeAsk) {
 	r.t.Helper()
 	rows, err := r.db.ListOutboxByType(protocol.OutboxPress)
 	testutil.MustNoErr(r.t, err, "the outbox")
@@ -124,11 +125,10 @@ func (r *lbcRig) out() (row int64, env protocol.Envelope, kind string) {
 		r.t.Fatalf("%d presses on the outbox, want one", len(rows))
 	}
 	var data protocol.Data
-	var ask protocol.EdgeAsk
 	testutil.MustNoErr(r.t, json.Unmarshal(rows[0].Payload, &env), "the press's envelope")
 	testutil.MustNoErr(r.t, json.Unmarshal(env.Payload, &data), "the press's data")
 	testutil.MustNoErr(r.t, json.Unmarshal(data.Body, &ask), "the press")
-	return rows[0].ID, env, ask.Kind
+	return rows[0].ID, env, ask
 }
 
 // TestLoadBin_BehindAClearThatWaits: a person empties the bin and presses CLEAR,
@@ -189,7 +189,7 @@ func TestLoadBin_BehindAClearThatWaits(t *testing.T) {
 			r := newLbcRig(t, tc.loader, tc.bin)
 			refuses := func(when, want string) {
 				t.Helper()
-				code, said := r.posts("load-bin", map[string]any{"payload_code": tc.load, "uop_count": 40})
+				code, said := r.posts("load-bin", map[string]any{"payload_code": tc.load, "uop_count": 40, "bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
 				// A notice where there is only Core to wait for, else a refusal.
 				notice, _ := said["notice"].(bool)
 				if code != http.StatusBadRequest || said["error"] != want || notice != (want != tc.today) {
@@ -198,14 +198,14 @@ func TestLoadBin_BehindAClearThatWaits(t *testing.T) {
 			}
 			refuses("before any press", tc.today)
 
-			code, said := r.posts("clear-bin", map[string]any{"unload": tc.unload})
+			code, said := r.posts("clear-bin", map[string]any{"unload": tc.unload, "bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
 			waits, _ := said["notice"].(string)
 			if code != http.StatusAccepted || !strings.HasPrefix(waits, tc.button+" sent, waiting for Core since ") {
 				t.Fatalf("the %s is answered %d %v, want it waiting for Core", tc.button, code, said)
 			}
 			want := waits + ": LOAD once Core has it"
 			refuses("behind the "+tc.button, want)
-			row, env, kind := r.out()
+			row, env, press := r.out()
 			r.starts()
 			refuses("after a restart", want)
 			testutil.MustNoErr(t, r.db.AckOutbox(row), "the press leaves the station")
@@ -219,7 +219,7 @@ func TestLoadBin_BehindAClearThatWaits(t *testing.T) {
 				return
 			}
 			answer := *tc.then
-			answer.Kind = kind
+			answer.Kind = press.Kind
 			r.eng.HandleEdgeAnswer(&protocol.Envelope{Type: protocol.TypeData, CorID: env.ID}, &answer)
 			refuses("once Core has answered it", tc.today)
 			if left, err := r.db.ListOutboxByType(protocol.OutboxPress); err != nil || len(left) != 0 {
@@ -237,12 +237,76 @@ func TestLoadBin_AReplaceBehindAClearIsTaken(t *testing.T) {
 	partial := lbcBin
 	partial.Partial = true
 	r := newLbcRig(t, lbcLoader, partial)
-	r.posts("clear-bin", nil)
-	code, said := r.posts("load-bin", map[string]any{"payload_code": lbcPart, "uop_count": 40})
+	r.posts("clear-bin", map[string]any{"bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
+	code, said := r.posts("load-bin", map[string]any{"payload_code": lbcPart, "uop_count": 40, "bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
 	if waits, _ := said["notice"].(string); code != http.StatusAccepted || !strings.HasPrefix(waits, "LOAD sent, waiting for Core since ") {
 		t.Errorf("the LOAD is answered %d %v, want it sent and waiting", code, said)
 	}
-	if _, _, kind := r.out(); kind != protocol.AskBinLoad {
-		t.Errorf("the outbox holds a %s, want the LOAD alone", kind)
+	if _, _, press := r.out(); press.Kind != protocol.AskBinLoad {
+		t.Errorf("the outbox holds a %s, want the LOAD alone", press.Kind)
+	}
+}
+
+// lbcDoors is what the page posts to each door that acts on a window's bin,
+// less the bin and the load its tile drew.
+var lbcDoors = map[string]map[string]any{
+	"load-bin":     {"payload_code": lbcPart, "uop_count": 40},
+	"clear-bin":    {"unload": false},
+	"push-bin":     {},
+	"record-count": {"actual_uop": 12, "actor": "op"},
+}
+
+// TestBinPress_NamesTheBinThePageDrew: the bin at the window changes between the
+// draw and the tap. The press goes to Core as one on the bin and the load the
+// person saw, which Core refuses, and not as one on the bin that stands there now.
+func TestBinPress_NamesTheBinThePageDrew(t *testing.T) {
+	t.Parallel()
+	for door, body := range lbcDoors {
+		t.Run(door, func(t *testing.T) {
+			t.Parallel()
+			empty := lbcBin
+			empty.PayloadCode, empty.Stocked, empty.ManifestConfirmed = "", false, false
+			r := newLbcRig(t, lbcLoader, empty)
+			post := maps.Clone(body)
+			post["bin_id"], post["epoch"] = r.bin.BinID, r.bin.Epoch
+			r.bin.BinID, r.bin.Epoch = 78, 2
+			r.hearsBins()
+
+			if code, said := r.posts(door, post); code != http.StatusAccepted {
+				t.Errorf("the press is answered %d %v, want it sent and waiting", code, said)
+			}
+			_, _, press := r.out()
+			var on struct {
+				BinID int64 `json:"bin_id"`
+				Epoch int64 `json:"epoch"`
+			}
+			testutil.MustNoErr(t, json.Unmarshal(press.Body, &on), "the press's body")
+			if on.BinID != 77 || on.Epoch != 5 {
+				t.Errorf("%s goes to Core on bin %d, load %d; want bin 77, load 5, which the page drew", press.Kind, on.BinID, on.Epoch)
+			}
+		})
+	}
+}
+
+// TestBinPress_FromAPageBeforeTheUpgrade: a page loaded before the station was
+// upgraded names no load, and all but its PUSH no bin. It is told to refresh:
+// the station never fills in the bin at the window, and sends nothing.
+func TestBinPress_FromAPageBeforeTheUpgrade(t *testing.T) {
+	t.Parallel()
+	doors := maps.Clone(lbcDoors)
+	doors["push-bin"] = map[string]any{"bin_id": lbcBin.BinID}
+	doors["clear-loader-home"] = map[string]any{}
+	for door, body := range doors {
+		t.Run(door, func(t *testing.T) {
+			t.Parallel()
+			r := newLbcRig(t, lbcLoader, lbcBin)
+			code, said := r.posts(door, body)
+			if code != http.StatusBadRequest || said["error"] != errOldPage.Error() {
+				t.Errorf("answered %d %v, want 400 %q", code, said, errOldPage)
+			}
+			if rows, err := r.db.ListOutboxByType(protocol.OutboxPress); err != nil || len(rows) != 0 {
+				t.Errorf("%d presses on the outbox (%v), want none", len(rows), err)
+			}
+		})
 	}
 }

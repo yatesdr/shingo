@@ -300,8 +300,8 @@ type twiceState struct {
 func readTwiceState(t *testing.T, w *twiceWorld, restamps []string) twiceState {
 	t.Helper()
 	st := twiceState{tables: dumpEdgeTables(t, w.db, restamps), sent: len(w.sends())}
-	if c := w.eng.nodeBins.Load(); c != nil {
-		b, err := json.Marshal(c.snap)
+	if c := w.eng.copies.Bins(); c != nil {
+		b, err := json.Marshal(c.Snap)
 		testutil.MustNoErr(t, err, "marshal the bins copy")
 		st.bins = string(b)
 	}

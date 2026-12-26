@@ -18,6 +18,7 @@ import (
 	"shingoedge/domain"
 	"shingoedge/internal/lockorder"
 	"shingoedge/plc"
+	"shingoedge/store"
 	"shingoedge/store/processes"
 )
 
@@ -262,25 +263,49 @@ type catidSnapshot struct {
 	baseline    bool                // value was standing at the first read after a start, not a change
 	lastOK      time.Time           // the last good read of the identity tag
 	observed    map[string]struct{} // every value the process has emitted (plc_catid_observations)
-	landing     catidLanding        // the process's latest landing; zero until one
+	landing     catidLanding        // the process's latest landing; zero when none is known
 }
 
 // catidLanding is a process's latest landing — a changeover completed, or a
-// switch — as the snapshot carries it: the style it left and when, on the
-// process clock a confirm is dated by.
+// switch — as the snapshot carries it: the style it left, when, on the
+// process clock a confirm is dated by, and the part the PLC stood on then,
+// "" once it has been confirmed on another (publishRead) or when none was
+// known. A start reads it back from the rows (landingReadBack).
 type catidLanding struct {
 	fromStyleID int64
 	at          time.Time
+	part        string
 }
 
-// runningOut is the style whose part the PLC is still running out: the
-// latest landing's from-style while the confirmed value is one confirmed
-// before that landing; 0 otherwise.
+// runningOut is the style whose part the PLC is still running out: the latest
+// landing's from-style while the confirmed value is the part that stood at the
+// landing, with no other confirmed since; 0 otherwise. When that part was
+// confirmed does not matter, so a tracker that starts over (a start, a part tag
+// unread past tickIdentityFresh, a counter edit) keeps the run-out.
+// PIN: TestTick_ARunOutOutlastsARestart, TestTick_ARunOutOutlastsATrackerStartedOver
 func (s *catidSnapshot) runningOut() int64 {
-	if s.landing.at.IsZero() || !s.confirmedAt.Before(s.landing.at) {
+	if s.landing.part == "" || s.value != s.landing.part {
 		return 0
 	}
 	return s.landing.fromStyleID
+}
+
+// landingReadBack is the landing of co, a process's last completed changeover,
+// as a start finds it. seen is every part the PLC was confirmed on there, newest
+// first. The newest one stood at the landing unless another was confirmed
+// after it, or the post-cutover check recorded another (end_catid): the PLC had
+// left that one by then, and a part back since is nobody's run-out.
+// PIN: TestTick_ARunOutOutlastsARestart, TestTick_ARestartMakesNoRunOut
+func landingReadBack(co processes.Changeover, seen []store.PLCCATIDObservation) catidLanding {
+	l := catidLanding{at: *co.CompletedAt}
+	if co.FromStyleID != nil {
+		l.fromStyleID = *co.FromStyleID
+	}
+	leftSince := len(seen) > 1 && seen[1].LastSeen > co.CompletedAt.UTC().Format(time.DateTime)
+	if len(seen) > 0 && !leftSince && (co.EndCATID == "" || co.EndCATID == seen[0].CATID) {
+		l.part = seen[0].CATID
+	}
+	return l
 }
 
 // catidMonitor tracks each monitored process's part identity (CATID): the tag
@@ -319,16 +344,18 @@ type catidMonitor struct {
 
 // startCatidMonitor primes per-process state from the database (prime: every
 // process with an identity tag), stores the monitor on the engine so the guard
-// can query it, and spawns the polling goroutine and the slot watch's. Safe
-// to call with no eligible processes: the goroutine polls an empty map.
+// can query it, opens again each post-cutover check the last stop cut short,
+// and spawns the polling goroutine and the slot watch's. Safe to call with no
+// eligible processes: the goroutine polls an empty map.
 func (e *Engine) startCatidMonitor() {
 	if e.plcMgr == nil {
 		return
 	}
 	cm := &catidMonitor{eng: e, states: map[int64]*catidState{}}
 	cm.completeCutover = e.completeCutoverLocked
-	cm.prime()
+	landed := cm.prime()
 	e.catidMon = cm
+	e.reopenPostCutoverVerify(landed)
 	e.tickMonitor.Store(cm)
 	e.loops.spawn(cm.run)
 	e.loops.spawn(cm.runSlotWatch)
@@ -336,23 +363,27 @@ func (e *Engine) startCatidMonitor() {
 
 // prime enumerates the processes with an identity tag (identityTagOf), enables
 // WarLink publishing on each, and stores each one's state, with the wrong part
-// the log finds standing (relitWrongPart), and first snapshot with every value
-// the process has emitted. Called once, from
-// startCatidMonitor before the goroutine starts: it writes cm.states with no
-// lock. A process with a counter but no derivable tag is skipped and logged;
-// reprime brings an edited process in later. With WarLink off
-// (warlink.enabled: false) it asks for no publish, since the Edge talks to no
-// WarLink then; the processes are monitored all the same and their reads fail
-// open, as for any unreadable tag.
+// the log finds standing (relitWrongPart), and first snapshot, with every value
+// the process has emitted and its last landing (landingReadBack). It returns
+// each process's last completed changeover, read in one statement. Called
+// once, from startCatidMonitor before the goroutine starts: it writes
+// cm.states with no lock. A process with a counter but no derivable tag is
+// skipped and logged; reprime brings an edited process in later. With WarLink
+// off (warlink.enabled: false) it asks for no publish; the processes are
+// monitored all the same and their reads fail open.
 // PIN: TestPrime_WarLinkOffMakesNoCall
-func (cm *catidMonitor) prime() {
+func (cm *catidMonitor) prime() map[int64]processes.Changeover {
 	procs, err := cm.eng.db.ListProcesses()
 	if err != nil {
 		log.Printf("plc-catid: list processes: %v", err)
-		return
+		return nil
 	}
 	publish := cm.eng.cfg.WarLinkSettings().Enabled
-	observed := cm.observedByProcess()
+	seen := cm.seenByProcess()
+	landed, err := processes.LastCompletedChangeovers(cm.eng.db.DB)
+	if err != nil {
+		log.Printf("plc-catid: %v — a part running out after a cutover reads as the wrong part", err)
+	}
 	for i := range procs {
 		p := &procs[i]
 		tag := identityTagOf(p)
@@ -377,8 +408,16 @@ func (cm *catidMonitor) prime() {
 		log.Printf("plc-catid: monitoring process %d (%s) on %s.%s", p.ID, p.Name, p.CounterPLCName, tag)
 		cm.states[p.ID] = &catidState{plcName: p.CounterPLCName, tagName: tag, processName: p.Name,
 			stableWindow: cm.eng.catidStableWindow, wrong: cm.relitWrongPart(p.ID)}
-		cm.snapshots.Store(p.ID, &catidSnapshot{tag: tag, observed: observed[p.ID]})
+		snap := &catidSnapshot{tag: tag, observed: map[string]struct{}{}}
+		for _, o := range seen[p.ID] {
+			snap.observed[o.CATID] = struct{}{}
+		}
+		if co, ok := landed[p.ID]; ok {
+			snap.landing = landingReadBack(co, seen[p.ID])
+		}
+		cm.snapshots.Store(p.ID, snap)
 	}
+	return landed
 }
 
 // relitWrongPart is the wrong part a start finds standing: the part of the
@@ -404,20 +443,17 @@ func (cm *catidMonitor) relitWrongPart(processID int64) wrongPart {
 	return wrongPart{value: run.CATID, since: run.Since, baseline: !changed, from: from}
 }
 
-// observedByProcess reads every value each process has emitted, from the
-// observation record, in one query.
-func (cm *catidMonitor) observedByProcess() map[int64]map[string]struct{} {
-	out := map[int64]map[string]struct{}{}
+// seenByProcess reads every value each process has emitted, most recently
+// confirmed first, from the observation record, in one query.
+func (cm *catidMonitor) seenByProcess() map[int64][]store.PLCCATIDObservation {
+	out := map[int64][]store.PLCCATIDObservation{}
 	rows, err := cm.eng.db.ListPLCCATIDObservations()
 	if err != nil {
 		log.Printf("plc-catid: read observations: %v", err)
 		return out
 	}
 	for _, r := range rows {
-		if out[r.ProcessID] == nil {
-			out[r.ProcessID] = map[string]struct{}{}
-		}
-		out[r.ProcessID][r.CATID] = struct{}{}
+		out[r.ProcessID] = append(out[r.ProcessID], r)
 	}
 	return out
 }
@@ -425,7 +461,8 @@ func (cm *catidMonitor) observedByProcess() map[int64]map[string]struct{} {
 // reprime brings the monitor in line with a process's row after a counter or
 // identity edit changed its identity tag: a fresh tracker on the new tag, or no
 // state at all when the process has none; the open verify watch is dropped and
-// the snapshot swapped (the observed values stay — they are the process's).
+// the snapshot swapped (the observed values and the landing stay — they are the
+// process's).
 // Called after the WarLink PATCH, outside every other lock; it re-reads the row
 // under cm.mu so an edit and a tick cannot interleave on the maps the tick
 // iterates (TestReprime_ConcurrentWithTick).
@@ -445,11 +482,11 @@ func (cm *catidMonitor) reprime(processID int64) {
 	}
 	cm.states[processID] = &catidState{plcName: p.CounterPLCName, tagName: tag, processName: p.Name,
 		stableWindow: cm.eng.catidStableWindow}
-	var observed map[string]struct{}
+	next := &catidSnapshot{tag: tag}
 	if old, ok := cm.snapshot(processID); ok {
-		observed = old.observed
+		next.observed, next.landing = old.observed, old.landing
 	}
-	cm.snapshots.Store(processID, &catidSnapshot{tag: tag, observed: observed})
+	cm.snapshots.Store(processID, next)
 	log.Printf("plc-catid: monitoring process %d (%s) on %s.%s", p.ID, p.Name, p.CounterPLCName, tag)
 }
 
@@ -474,8 +511,9 @@ func (cm *catidMonitor) snapshot(processID int64) (*catidSnapshot, bool) {
 // publishRead refreshes the process's snapshot after a good read at now: the
 // confirmed value, its confirm time and the read's time, and, on a confirm
 // edge, the value added to the observed set (copied: a published set is read
-// with no lock, so it is not written in place).
-// The latest landing carries over. Called with cm.mu held.
+// with no lock, so it is not written in place). The latest landing carries
+// over; a confirm of another part than stood at it ends its run-out for good.
+// Called with cm.mu held.
 func (cm *catidMonitor) publishRead(processID int64, st *catidState, now time.Time, confirmed bool) {
 	next := &catidSnapshot{tag: st.tagName, lastOK: now}
 	if old, ok := cm.snapshot(processID); ok {
@@ -483,6 +521,9 @@ func (cm *catidMonitor) publishRead(processID int64, st *catidState, now time.Ti
 	}
 	if st.seenValue {
 		next.value, next.confirmedAt, next.baseline = st.lastConfirmed, st.confirmedAt, st.confirmedBaseline
+	}
+	if confirmed && next.value != next.landing.part {
+		next.landing.part = ""
 	}
 	if confirmed && isIdentity(next.value) && !catidSetHas(next.observed, next.value) {
 		grown := make(map[string]struct{}, len(next.observed)+1)
@@ -495,8 +536,9 @@ func (cm *catidMonitor) publishRead(processID int64, st *catidState, now time.Ti
 	cm.snapshots.Store(processID, next)
 }
 
-// noteLanding publishes the process's latest landing on its snapshot. Under
-// cm.mu, so a read's publish (which carries the landing over) cannot drop it.
+// noteLanding publishes the process's latest landing on its snapshot, with the
+// part the PLC stands on, confirmed and possibly unread since. Under cm.mu, so
+// a read's publish (which carries the landing over) cannot drop it.
 func (cm *catidMonitor) noteLanding(processID, fromStyleID int64, at time.Time) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
@@ -505,11 +547,11 @@ func (cm *catidMonitor) noteLanding(processID, fromStyleID int64, at time.Time) 
 		return
 	}
 	next := *old
-	next.landing = catidLanding{fromStyleID: fromStyleID, at: at}
+	next.landing = catidLanding{fromStyleID: fromStyleID, at: at, part: old.value}
 	cm.snapshots.Store(processID, &next)
 }
 
-// landedAt is when the process last landed, zero if never. No lock.
+// landedAt is when the process last landed, zero if never known. No lock.
 func (cm *catidMonitor) landedAt(processID int64) time.Time {
 	if s, ok := cm.snapshot(processID); ok {
 		return s.landing.at

@@ -29,7 +29,7 @@ const coreLinkKinds = `('` + KindCoreHeard + `', '` + KindCoreNotHeard + `')`
 // lateAfter is how old a page's newest reading is before the page is taken for
 // one of a backlog, whose link rows may be on another page: how long the Edge
 // waits for an ack before it says it does not hear Core (shingo-edge
-// engine.FeedAsOfAfter). A station's clock slow by more costs its pages the
+// corecopy.FeedAsOfAfter). A station's clock slow by more costs its pages the
 // one read unheardBefore makes, and moves nothing.
 const lateAfter = 150 * time.Second
 
@@ -101,7 +101,9 @@ type placedCount struct {
 // offset the station measured (edge_registry.clock_offset_ms,
 // protocol.EdgeHeartbeat.ClockOffsetMS); a station with none moves nothing. A
 // row with no time of its own that follows that draw stays later than the
-// count. One statement, none for no stretch.
+// count. One statement, a read of each bin's latest such count; none for no
+// stretch.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 // PIN: TestScenario_LastCount_AHeartbeatTriedAcrossTheReconnect (integration/scenarios)
 // PIN: TestUnheard_AClockOffByMoreThanTheStrokesApartMisplacesThem
 func placeCounts(tx *sql.Tx, station string, era, last int64, since string) ([]placedCount, error) {
@@ -111,9 +113,10 @@ func placeCounts(tx *sql.Tx, station string, era, last int64, since string) ([]p
 	rows, err := tx.Query(`WITH made AS (
 			SELECT d.id, d.anchor, to_char((d.declared_at + e.clock_offset_ms * interval '1 millisecond') AT TIME ZONE 'UTC',
 			       'YYYY-MM-DD"T"HH24:MI:SS.US"000Z"') AS at
-			  FROM bin_declarations d JOIN edge_registry e ON e.station_uid = d.station_uid
-			 WHERE d.station_uid = $1 AND d.era = $2 AND d.anchor < $3 AND NOT d.edge AND d.op = $5
-			   AND NOT EXISTS (SELECT 1 FROM bin_declarations o WHERE o.bin_id = d.bin_id AND o.id > d.id AND NOT o.edge)),
+			  FROM bins b CROSS JOIN LATERAL (SELECT * FROM bin_declarations o WHERE o.bin_id = b.id AND NOT o.edge
+			         ORDER BY o.id DESC LIMIT 1) d
+			  JOIN edge_registry e ON e.station_uid = d.station_uid
+			 WHERE d.station_uid = $1 AND d.era = $2 AND d.anchor < $3 AND d.op = $5),
 		placed AS (
 			SELECT m.id, (SELECT max(s.id) FROM station_log s WHERE s.station_uid = $1 AND s.era = $2
 			         AND s.id > m.anchor AND s.id < COALESCE(n.id, $3 + 1)

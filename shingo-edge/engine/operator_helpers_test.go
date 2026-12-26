@@ -113,3 +113,25 @@ func TestFindActiveClaim_PrefersActiveOverTarget(t *testing.T) {
 			got.ID, fromClaimID, toClaimID)
 	}
 }
+
+// drawn is the bin a tile of the node draws, as its page sends it with a press:
+// the one standing there, else, at a line, its seat's.
+func drawn(e *Engine, nodeID int64) BinSeen {
+	node, err := e.db.GetProcessNode(nodeID)
+	if err != nil || node == nil {
+		return BinSeen{}
+	}
+	if row, ok := e.copies.BinsRow(node.CoreNodeName); ok && row.Occupied {
+		return BinSeen{row.BinID, row.Epoch}
+	}
+	if rt, err := e.db.GetProcessNodeRuntime(nodeID); err == nil && rt != nil && rt.ActiveBinID != nil {
+		return BinSeen{*rt.ActiveBinID, rt.ActiveBinEpoch}
+	}
+	return BinSeen{}
+}
+
+// heldBin is the bin the station's copy holds at a node, 0 for none.
+func heldBin(e *Engine, coreNode string) int64 {
+	row, _ := e.copies.BinsRow(coreNode)
+	return row.BinID
+}

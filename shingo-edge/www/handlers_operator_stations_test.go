@@ -1355,6 +1355,8 @@ func TestOperatorStations_LoadBin_Success(t *testing.T) {
 	body := map[string]any{
 		"payload_code": "BIN-X",
 		"uop_count":    10,
+		"bin_id":       42,
+		"epoch":        3,
 	}
 	resp := doRequest(t, router, "POST", "/api/process-nodes/1/load-bin", body, nil)
 	assertStatus(t, resp, http.StatusOK)
@@ -1393,7 +1395,7 @@ func TestOperatorStations_ClearBin_Success(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
 
-	resp := doRequest(t, router, "POST", "/api/process-nodes/1/clear-bin", nil, nil)
+	resp := doRequest(t, router, "POST", "/api/process-nodes/1/clear-bin", map[string]any{"bin_id": 42, "epoch": 3}, nil)
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
 }
@@ -1761,7 +1763,7 @@ func TestClearBin_PassesTheDeclaredLayers(t *testing.T) {
 	router.Post("/api/process-nodes/{id}/clear-bin", h.apiClearBin)
 	stub := h.orchestration.(*stubEngine)
 	for _, tc := range []struct {
-		body   any
+		body   map[string]any
 		want   string
 		unload bool
 	}{
@@ -1769,9 +1771,10 @@ func TestClearBin_PassesTheDeclaredLayers(t *testing.T) {
 		{map[string]any{"bin_type_code": "TOTE-1", "layers": 0}, "0", false},
 		{map[string]any{"bin_type_code": "TOTE-1"}, "none", false},
 		{map[string]any{"unload": true}, "none", true},
-		{nil, "none", false},
+		{map[string]any{}, "none", false},
 	} {
 		stub.lastClearBinLayers = nil
+		tc.body["bin_id"], tc.body["epoch"] = 42, 3
 		resp := doRequest(t, router, "POST", "/api/process-nodes/1/clear-bin", tc.body, nil)
 		assertStatus(t, resp, http.StatusOK)
 		got := "none"
@@ -1849,7 +1852,7 @@ func TestWriteTap(t *testing.T) {
 	} {
 		h, router := newOperatorStationsRouter(t)
 		h.orchestration.(*stubEngine).pushBinErr = tc.err
-		resp := doRequest(t, router, "POST", "/api/process-nodes/1/push-bin", map[string]any{"bin_id": 42}, nil)
+		resp := doRequest(t, router, "POST", "/api/process-nodes/1/push-bin", map[string]any{"bin_id": 42, "epoch": 3}, nil)
 		var got map[string]any
 		testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&got), "decode")
 		resp.Body.Close()
@@ -1867,7 +1870,7 @@ func TestOperatorStations_APendingPushBinIsHeldAsAnAsk(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
 	h.orchestration.(*stubEngine).pushBinErr = fmt.Errorf("push bin: %w", engine.ErrAskPending)
-	resp := doRequest(t, router, "POST", "/api/process-nodes/1/push-bin", map[string]any{"bin_id": 42}, nil)
+	resp := doRequest(t, router, "POST", "/api/process-nodes/1/push-bin", map[string]any{"bin_id": 42, "epoch": 3}, nil)
 	defer resp.Body.Close()
 	assertStatus(t, resp, http.StatusAccepted)
 	var body struct {

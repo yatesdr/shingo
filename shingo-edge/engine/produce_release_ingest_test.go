@@ -562,7 +562,6 @@ func TestProduceRelease_EveryReaderReadsTheSeatAsEmpty(t *testing.T) {
 		{"SeatPart", `""`, func() string { return fmt.Sprintf("%q", rt.SeatPart(fxPart)) }},
 		{"seatRatio", fmt.Sprint(claim.PiecesPerCycle), func() string { return fmt.Sprint(h.eng.seatRatio(rt, claim)) }},
 		{"cartOfThePart", "false", func() string { return fmt.Sprint(cartOfThePart(rt, claim)) }},
-		{"seatEpoch", "0", func() string { return fmt.Sprint(seatEpoch(rt, fxBin)) }},
 		{"drainOf", fmt.Sprint(DrainUnknown), func() string { return fmt.Sprint(drainOf(rt, true)) }},
 		{"nodeStateOf", fmt.Sprint(SeatEmpty, DrainUnknown), func() string {
 			st := nodeStateOf(rt, true)

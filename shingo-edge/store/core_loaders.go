@@ -114,7 +114,10 @@ type CoreLoaderPayload struct {
 
 // ReplaceCoreLoaders fully replaces the cached Core loader config (full-state
 // sync: delete all, re-insert) atomically. On any error the tx rolls back, so
-// the previous last-known-good cache is preserved rather than half-written.
+// the previous last-known-good cache is preserved rather than half-written. The
+// kept node list goes without its digest until the list these came with is
+// saved (SaveFeedCopy): an Edge stopped between the two has Core send again.
+// PIN: TestNodeListCopy_AStopAfterTheLoadersHasCoreSendAgain (shingo-edge/engine)
 func (db *DB) ReplaceCoreLoaders(loaders []protocol.LoaderInfo) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -122,6 +125,9 @@ func (db *DB) ReplaceCoreLoaders(loaders []protocol.LoaderInfo) error {
 	}
 	defer tx.Rollback()
 
+	if _, err := tx.Exec(`UPDATE feed_copy SET digest = '' WHERE feed = ?`, protocol.FeedNodes); err != nil {
+		return fmt.Errorf("clear the kept node list's digest: %w", err)
+	}
 	for _, t := range []string{"core_loader_positions", "core_loader_payloads", "core_loaders"} {
 		if _, err := tx.Exec("DELETE FROM " + t); err != nil {
 			return fmt.Errorf("clear %s: %w", t, err)

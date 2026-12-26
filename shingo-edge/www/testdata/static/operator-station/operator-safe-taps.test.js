@@ -974,11 +974,11 @@ async function tap(node) { await node.click(); await flush(); }
         { sends: ['Request empty'], opens: [] }, 'the board\'s bar');
     const ok = document.getElementById('keypad-ok');
     resetDOM();
-    mods['operator-render.js'].confirmUnloadHeld(1, 'PRESS', 4, false, 20, 'PART-A');
+    mods['operator-render.js'].confirmUnloadHeld(1, { bin_id: 7, epoch: 3 }, 'PRESS', 4, false, 20, 'PART-A');
     eq(panel(), { sends: ['UNLOAD'], opens: ['COUNT', 'CANCEL'] }, 'a held partial\'s panel');
     await tap(overlayButton('COUNT'));
     eq(!!ok.dataset.sends, true, 'COUNT\'s keypad: OK sends');
-    ctx.openLoadBin(1, ['PART-A'], 20);
+    ctx.openLoadBin(1, ['PART-A'], { bin_id: 7, epoch: 3 });
     eq(!!document.getElementById('load-bin-submit').dataset.sends, true, 'the load form: CONFIRM LOAD sends');
     ctx.openKeypad(1, 5, { onOk() {} });
     eq(!!ok.dataset.sends, false, 'a count typed for a form or a prompt: OK stays live');

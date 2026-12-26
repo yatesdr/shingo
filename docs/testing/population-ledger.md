@@ -10138,6 +10138,33 @@ No assertion read any of the twelve.
 - citations rewritten: none
 - verified at: the commit that adds this row
 
+### STALE — `TestNodeBins_NoSQLiteWrite`
+- test: `TestNodeBins_NoSQLiteWrite` · pkg `shingoedge/engine` · run `-run '^TestNodeBins_NoSQLiteWrite$'` · `shingo-edge/engine/node_bins_test.go:149` @ `25d1d8586` · tags `none`
+- code: STALE
+- assertion map: a bins delivery writes nothing, no longer so: the copy is kept as containment's is → TestNodeBinsCopy_SurvivesARestart; the confirmation of the held digest, kept → TestBinsActable_FromTheBook; the one published list, kept → TestBinWatch_WhenTheListIsPublished
+- mutation: the bins row without its restore, red in TestNodeBinsCopy_SurvivesARestart
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `shingo-edge/engine/feeds.go` feedRow, `shingo-edge/engine/node_bins.go` ApplyNodeBinsSnapshot
+- verified at: the commit that adds this row
+
+### STALE — `TestSceneGeometry_NameSetStillComesFromSetSceneGraph`
+- test: `TestSceneGeometry_NameSetStillComesFromSetSceneGraph` · pkg `shingoedge/engine` · run `-run '^TestSceneGeometry_NameSetStillComesFromSetSceneGraph$'` · `shingo-edge/engine/scene_geometry_test.go:67` @ `25d1d8586` · tags `none`
+- code: STALE
+- assertion map: the geometry leaves the point names empty, no longer so: the names are the held map's → TestScenePointNames_AreTheHeldMaps
+- mutation: ScenePointNames answering nil with a map held, red in TestScenePointNames_AreTheHeldMaps
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestSceneGraph_CachesWhatTheSyncDelivers`
+- test: `TestSceneGraph_CachesWhatTheSyncDelivers` · pkg `shingoedge/engine` · run `-run '^TestSceneGraph_CachesWhatTheSyncDelivers$'` · `shingo-edge/engine/scene_graph_test.go:12` @ `25d1d8586` · tags `none`
+- code: STRENGTHEN
+- assertion map: nil before any map, a waypoint and an action point in the set, an unnamed point out of it, all kept, read off a node list with its geometry; the names after a reply without them and after a restart, added → TestScenePointNames_AreTheHeldMaps
+- mutation: loadSceneGeometry leaving the hot copy empty, red in TestScenePointNames_AreTheHeldMaps
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
 ### STRENGTHEN — `TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock`
 - test: `TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock` · pkg `shingocore/engine` · run `-run '^TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock$'` · `shingo-core/engine/scan_reader_docker_test.go:53` @ `0469ca939` · tags `docker`
 - code: STRENGTHEN
@@ -10145,4 +10172,76 @@ No assertion read any of the twelve.
 - mutation: Core taking the offset from the heartbeat's ts again
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: `shingo-core/messaging/core_data_service.go` HandleEdgeHeartbeat
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestWrites_CountAndClearNameTheBinOnTheTile`
+- test: `TestWrites_CountAndClearNameTheBinOnTheTile` · pkg `shingoedge/engine` · run `-run '^TestWrites_CountAndClearNameTheBinOnTheTile$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:96` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN
+- assertion map: the bin named, kept, and its load beside it, with another bin standing there by the tap → TestWrites_CountAndClearNameTheBinTheTileDrew
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestWrites_WithNoCopyHeldNameNoBin`
+- test: `TestWrites_WithNoCopyHeldNameNoBin` · pkg `shingoedge/engine` · run `-run '^TestWrites_WithNoCopyHeldNameNoBin$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:114` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: a press that names no bin is not sent: Core would read it as whichever bin stands there → TestBinPress_FromATileThatDrewNoBin
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestWrites_CountSaysTheSeatsGeneration`
+- test: `TestWrites_CountSaysTheSeatsGeneration` · pkg `shingoedge/engine` · run `-run '^TestWrites_CountSaysTheSeatsGeneration$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:148` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the count's load, now the one the page drew, asserted beside the bin → TestWrites_CountAndClearNameTheBinTheTileDrew
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestWrites_CountFromAnEndedGenerationAdoptsAndCountsAgain`
+- test: `TestWrites_CountFromAnEndedGenerationAdoptsAndCountsAgain` · pkg `shingoedge/engine` · run `-run '^TestWrites_CountFromAnEndedGenerationAdoptsAndCountsAgain$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:163` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the seat takes Core's stamp, kept; the count is no longer sent again under it, since its number was read off the load that ended → TestWrites_CountFromAnEndedGenerationIsRefusedAndTheSeatAdopts
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestWrites_ASecondEndedGenerationIsShownNotRetried`
+- test: `TestWrites_ASecondEndedGenerationIsShownNotRetried` · pkg `shingoedge/engine` · run `-run '^TestWrites_ASecondEndedGenerationIsShownNotRetried$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:190` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: Core's sentence on the screen, kept, at the first refusal; there is no second send → TestWrites_CountFromAnEndedGenerationIsRefusedAndTheSeatAdopts
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestActable_TheDecisionRule`
+- test: `TestActable_TheDecisionRule` · pkg `shingoedge/engine` · run `-run '^TestActable_TheDecisionRule$'` · `shingo-edge/engine/feeds_test.go:404` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN (moved to `corecopy` with the rule it tests, same name, no assertion changed)
+- assertion map: each case kept → TestActable_TheDecisionRule (`shingoedge/corecopy`)
+- mutation: a copy newer than the last ack no longer actable, red in "arrived after the last ack"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `docs/wire-protocol.md` (the decision rule's home)
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestFeedAging_CrossingsTakeTheLaterTime`
+- test: `TestFeedAging_CrossingsTakeTheLaterTime` · pkg `shingoedge/engine` · run `-run '^TestFeedAging_CrossingsTakeTheLaterTime$'` · `shingo-edge/engine/feed_aging_test.go:124` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN (moved to `corecopy` with the copies it ages, same name, no assertion changed)
+- assertion map: each case kept → TestFeedAging_CrossingsTakeTheLaterTime (`shingoedge/corecopy`)
+- mutation: CurrentAt reading the confirmation alone, red in both "arrived recently" cases
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `shingo-edge/www/core_link_status_test.go` TestAsOfCopies_Characterised
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestFeedRows_CoverAllFeeds`
+- test: `TestFeedRows_CoverAllFeeds` · pkg `shingoedge/engine` · run `-run '^TestFeedRows_CoverAllFeeds$'` · `shingo-edge/engine/feeds_test.go:374` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN (moved to `corecopy` with the rows, same name)
+- assertion map: one row per feed, no row for a key protocol does not list, each feed's carrier registered, kept → TestFeedRows_CoverAllFeeds (`shingoedge/corecopy`); "the row has a quote" is gone with the field: a feed that is handed none is quoted by the digest held
+- mutation: the sourcing row deleted, red naming it
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
 - verified at: the commit that adds this row

@@ -13,6 +13,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/liveness"
 	"shingo/protocol/lockcheck"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 	"shingoedge/internal/lockorder"
 	"shingoedge/release"
@@ -215,8 +216,12 @@ func (e *Engine) loadPoints(act *releaseAct, lls []*legLoad) {
 	}
 	src := e.points
 	if src == nil {
-		if !e.CoreAnswers(protocol.AskReleasePoints) {
-			act.actFacts.PointErr = fmt.Errorf("Core does not answer the %s ask", protocol.AskReleasePoints)
+		switch why := e.link.Takes(protocol.AskReleasePoints); {
+		case errors.Is(why, corelink.ErrCoreOlder):
+			act.actFacts.PointRefused = corelink.Cannot("RELEASE", why)
+			return
+		case why != nil:
+			act.actFacts.PointErr = why
 			return
 		}
 		src = releasePointsAsker{e}

@@ -8,6 +8,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 )
 
@@ -114,8 +115,9 @@ func TestUnhold_AnOlderCoreGetsAQuestion(t *testing.T) {
 // TestUnhold_IsTakenBeforeCoresFirstAck: a station that has just started holds
 // the held list it stopped with, and a row there that names its load came from a
 // Core that checks a late UNHOLD. So one is taken before Core has been heard
-// from, and its row says it waits. A row that names none, an older Core's, is
-// refused as before, with nothing sent.
+// from, though the run before kept no word of what Core answers, and its row
+// says it waits. A row that names no load, an older Core's, is refused, with
+// nothing sent.
 func TestUnhold_IsTakenBeforeCoresFirstAck(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
@@ -129,8 +131,7 @@ func TestUnhold_IsTakenBeforeCoresFirstAck(t *testing.T) {
 			before, _, _ := pressWindow(t, "UNHOLD-BOOT", true)
 			heldBins(t, before, "d1", protocol.HeldBinRow{BinID: 9, HoldAt: &at, Epoch: c.epoch})
 			eng := testEngine(t, before.db)
-			eng.loadFeedCopies()
-			eng.loadContainmentCopy()
+			eng.copies.Load()
 			beforeAnyAck(eng)
 			eng.asks.mu.Lock()
 			eng.asks.waitClock = waitRunOut{clock.Real()}
@@ -140,7 +141,7 @@ func TestUnhold_IsTakenBeforeCoresFirstAck(t *testing.T) {
 
 			sent := pressesOut(t, eng)
 			if !c.taken {
-				if !errors.Is(err, ErrCoreDoesNotAnswer) || len(sent) != 0 {
+				if !errors.Is(err, corelink.ErrCoreNotHeard) || len(sent) != 0 {
 					t.Errorf("pressed = %v with %d sent, want it refused and none", err, len(sent))
 				}
 				return

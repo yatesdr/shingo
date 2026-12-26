@@ -4,7 +4,8 @@ package protocol
 // publishes (SubjectBinsWatch) and the snapshot Core answers it with
 // (SubjectBinsSnapshot, feed key FeedBins). The digests are in feeds.go. The
 // contract is docs/wire-protocol.md's ("Node bins feed"); the Edge's half is
-// shingo-edge/engine/node_bins.go and Core's shingo-core/messaging/bins_feed.go.
+// shingo-edge/engine/node_bins.go, its copy shingo-edge/corecopy's, and Core's
+// shingo-core/messaging/bins_feed.go.
 // A row's count (DisplayUOP) is for display and outside the digest, so a count
 // tick pushes nothing and nothing should decide on it; what a row derives from
 // the count (Stocked, Partial) moves only at a crossing, and no time that

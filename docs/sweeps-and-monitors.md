@@ -225,11 +225,13 @@ for this: the Edge has the counter.
 - **A counted part ends an idle hold.** The rule's own hold (`held_by` the idle rule, `domain.KeeperByIdleRule`)
   ends when the line's last counted part (`reporting_points.last_part_at`) passes its `held_at`, read from the
   database, so a restart while the Edge was down ends it too (`processes.EndIdleHolds`). Core's give-up (an idle hold
-  by Core) may have been written at a running line, so for that one the rule remembers in memory whether the line
-  was stopped at the last pass (`lineStops`); a person's restart still ends it.
-- **Cost per pass:** one statement (the polled points); per line silent for its hour, one more (`ChangeoverBounds`)
-  and its live orders when no changeover is open; only for a group parked past its hour, the line's nodes and a
-  re-read under the locks. Nothing per PLC tick.
+  by Core) may have been written at a running line, where a part ends nothing. A pass that finds the line's last part
+  its hour ago, with the counter read, makes it the rule's own on its row (`processes.TakeIdleHolds`: the who, not the
+  why the board shows), so the next part ends it whether the Edge restarted in the stop or not. An Edge that was off,
+  or could not read the counter, while the line ran has seen no stop. A person's restart ends either.
+- **Cost per pass:** one statement (the polled points); per line silent for its hour, two more (`TakeIdleHolds`,
+  `ChangeoverBounds`) and its live orders when no changeover is open; only for a group parked past its hour, the
+  line's nodes and a re-read under the locks. Nothing per PLC tick.
 
 ## Edge — the anomaly board's staleness bounds
 

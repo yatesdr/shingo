@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 
+	"shingo/protocol/clock"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -120,6 +121,6 @@ func (e *Engine) recordSwitch(processID int64, fromStyleID *int64, toStyleID int
 			e.logFn("switch: clear the post-cutover flag on changeover %d: %v", co.ID, err)
 		}
 	}
-	e.openPostCutoverVerify(processID, id)
+	e.openPostCutoverVerify(processID, id, clock.Now())
 	return nil
 }

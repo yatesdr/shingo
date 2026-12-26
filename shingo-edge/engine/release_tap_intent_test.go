@@ -498,7 +498,7 @@ func TestVersionedRelease_ARestageAfterARestartResendsForTheCartItCaptured(t *te
 	first := releaseSinceMark(t, h, "evac")
 
 	h.restart()
-	if h.eng.nodeBins.Load() != nil {
+	if h.eng.copies.Bins() != nil {
 		t.Fatal("fixture: the restarted Edge holds a bins copy before Core sent one")
 	}
 	// Each table's rows as the run-twice census dumps them, a cell a word.

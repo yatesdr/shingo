@@ -153,7 +153,7 @@ func TestClearBin_ConfirmsTheFullItEmptied(t *testing.T) {
 	holdProcessNodes(t, eng, true, "PART-CLR")
 	eng.wireEventHandlers()
 
-	testutil.MustNoErr(t, eng.ClearBin(unloaderNodeID, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, eng.ClearBin(unloaderNodeID, drawn(eng, unloaderNodeID), "", false, nil), "ClearBin")
 
 	after, err := db.GetOrder(orderID)
 	testutil.MustNoErr(t, err, "reload U1")
@@ -166,8 +166,8 @@ func TestClearBin_ConfirmsTheFullItEmptied(t *testing.T) {
 	}
 }
 
-// TestClearBin_NoEmptyOut_WhenWindowEmpty: Core refuses to clear a window with
-// no bin on it ("no bin at node"), and the operator gets that sentence.
+// TestClearBin_NoEmptyOut_WhenWindowEmpty: Core refuses to clear a window the
+// bin has left ("no bin at node"), and the operator gets that sentence.
 func TestClearBin_NoEmptyOut_WhenWindowEmpty(t *testing.T) {
 	t.Parallel()
 	srv := fakeCoreBinServer(t, false, "")
@@ -179,7 +179,7 @@ func TestClearBin_NoEmptyOut_WhenWindowEmpty(t *testing.T) {
 	bridgeCore(t, eng, srv.URL)
 	holdProcessNodes(t, eng, false, "")
 
-	if err := eng.ClearBin(unloaderNodeID, "", false, nil); err == nil || !strings.Contains(err.Error(), "no bin at node") {
+	if err := eng.ClearBin(unloaderNodeID, BinSeen{91, 1}, "", false, nil); err == nil || !strings.Contains(err.Error(), "no bin at node") {
 		t.Errorf("ClearBin on an empty window = %v, want Core's no-bin refusal", err)
 	}
 }

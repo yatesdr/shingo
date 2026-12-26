@@ -450,6 +450,7 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 	if err == nil && found {
 		name = &displayName
 	}
+	s.answerBinsLast(station, feeds)
 	s.resp.replyData(env, protocol.SubjectEdgeHeartbeatAck,
 		&protocol.EdgeHeartbeatAck{
 			ServerTS:    clock.Now().UTC(),

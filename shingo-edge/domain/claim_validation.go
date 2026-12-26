@@ -534,8 +534,8 @@ func validateKeyRoute(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError 
 			}
 			continue
 		}
-		// No map, no refusal: an Edge that has not heard from Core, or whose
-		// Core sends no scene, knows nothing of the map, so the write lands
+		// No map, no refusal: an Edge Core has never sent one, or whose Core
+		// has no scene, knows nothing of the map, so the write lands
 		// with a warning that nobody checked it.
 		out = append(out, FieldError{
 			Field:    "key_route",

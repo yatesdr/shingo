@@ -198,6 +198,6 @@ func (e *Engine) refusalsDigest() (string, bool) {
 		e.logFn("feeds: digest refusals: %v — left out", err)
 		return "", false
 	}
-	e.noteHeld(protocol.FeedRefusals, d)
+	e.copies.Note(protocol.FeedRefusals, d)
 	return d, true
 }

@@ -206,14 +206,22 @@ func TestChangeoverCancel_ThroughCoresAct(t *testing.T) {
 		}
 	}
 
-	beforeAnyAck(eng)
 	// CANCEL's words name no button: the station's reads CANCEL, the
 	// Changeover page's Cancel Changeover.
-	want := "cannot cancel changeover — Core has not answered, nothing was done"
-	if err := eng.CancelChangeover(processID, true); err == nil || err.Error() != want {
-		t.Errorf("CANCEL with a Core that does not answer the act = %v, want %q", err, want)
+	for _, c := range []struct {
+		core, want string
+		ack        func()
+	}{
+		{"not heard yet", "cannot cancel changeover — Core has not answered, nothing was done", func() { beforeAnyAck(eng) }},
+		{"older than this Edge", "cannot cancel changeover — Core must be updated, nothing was done",
+			func() { eng.setAskKinds(kindsBut(protocol.AskChangeoverAct)) }},
+	} {
+		c.ack()
+		if err := eng.CancelChangeover(processID, true); err == nil || err.Error() != c.want {
+			t.Errorf("CANCEL with a Core %s = %v, want %q", c.core, err, c.want)
+		}
+		unchanged("a Core " + c.core)
 	}
-	unchanged("Core not answering")
 	answerChangeovers(eng)
 
 	asked := len(core.taken())

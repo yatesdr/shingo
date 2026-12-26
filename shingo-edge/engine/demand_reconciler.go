@@ -84,7 +84,8 @@ func (e *Engine) reconcileDemand() {
 
 // sweepCellLevels evaluates every cell's level and asks for the ones that are
 // breached with nothing already coming. It keeps the keep-staged spots on the
-// way, and asks again for each spot left with no line to keep it (leftSpots).
+// way, and asks again for each spot left with no line to keep it
+// (processes.LeftSpots).
 func (e *Engine) sweepCellLevels() {
 	procs, err := e.db.ListProcesses()
 	if err != nil {
@@ -94,10 +95,11 @@ func (e *Engine) sweepCellLevels() {
 	for i := range procs {
 		e.sweepProcessLevels(&procs[i])
 	}
-	e.leftSpots.Range(func(spot, _ any) bool {
-		e.keepSpotsAt(spot.(string))
-		return true
-	})
+	left, err := processes.LeftSpots(e.db.DB)
+	if err != nil {
+		e.logFn("demand_sweep: %v — the next pass asks for them", err)
+	}
+	e.keepSpotsAt(left...)
 }
 
 func (e *Engine) sweepProcessLevels(process *processes.Process) {

@@ -694,7 +694,7 @@ func (r *pinRig) apply(st step) {
 		r.down = true
 	case "link_tick":
 		// The heartbeat's tick while Core cannot be heard (Engine.ageFeeds):
-		// the first past FeedAsOfAfter writes the Core-not-heard row.
+		// the first past corecopy.FeedAsOfAfter writes the Core-not-heard row.
 		r.eng.ageFeeds()
 	case "outage_end":
 		r.down = false
@@ -947,7 +947,7 @@ func (r *pinRig) count(ev readerspin.Event) {
 		UOPRemaining: *ev.Count}
 	r.asked, r.answer = nil, nil
 	r.countMu.Unlock()
-	testutil.MustNoErr(r.t, r.eng.RecordBinCount(r.nodes[ev.Node], *ev.Count, "operator"), "the count at "+ev.Node)
+	testutil.MustNoErr(r.t, r.eng.RecordBinCount(r.nodes[ev.Node], drawn(r.eng, r.nodes[ev.Node]), *ev.Count, "operator"), "the count at "+ev.Node)
 	r.countMu.Lock()
 	asked, answer := r.asked, r.answer
 	r.countMu.Unlock()
@@ -1175,15 +1175,15 @@ func (r *pinRig) heartbeat() {
 }
 
 // linkTickAfter is when, after the last ack, the heartbeat's tick first finds
-// Core not heard: its first 60 s tick past FeedAsOfAfter (150 s).
+// Core not heard: its first 60 s tick past corecopy.FeedAsOfAfter (150 s).
 const linkTickAfter = 3 * time.Minute
 
 // coreAck is Core's answer to a heartbeat as the Edge takes it (OnCoreAck),
 // from the upgrade on and while Core is reachable: its first after a start,
-// or after Core went unheard, writes the Core-heard row (feeds.go,
-// linkChangeLocked). It names the ask kinds the stub answers (bridgedKinds,
+// or after Core went unheard, writes the Core-heard row
+// (corelink.Link.Ack). It names the ask kinds the stub answers (bridgedKinds,
 // sorted), as Core's names the kinds it answers: the Edge sends an ask only
-// while the last ack named its kind (setAskKinds). The stub answers nothing
+// while the last ack named its kind (corelink.Link.Takes). The stub answers nothing
 // else: no feed, owned family, topic or name.
 func (r *pinRig) coreAck() {
 	if r.down || !r.onLog {

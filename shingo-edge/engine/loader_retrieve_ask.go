@@ -113,7 +113,7 @@ func (e *Engine) requestSaw(dl *domain.Loader, req *protocol.LoaderRetrieveReque
 		seen.Orders = append(seen.Orders, o.UUID)
 	}
 	for _, w := range windows {
-		if row, ok := e.heldBinsRow(w); ok && row.State != protocol.BinsStateUnknown {
+		if row, ok := e.copies.BinsRow(w); ok && row.State != protocol.BinsStateUnknown {
 			seen.Bins[w] = row.BinID
 		}
 	}

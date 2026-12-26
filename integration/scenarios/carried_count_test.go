@@ -45,7 +45,7 @@ const (
 type ccPress struct {
 	name string
 	door lsoDoor
-	tap  func(e *edgeengine.Engine, window, bin int64) error
+	tap  func(e *edgeengine.Engine, window int64) error
 	// wrote is the bin's ledger after it, where n is what the bin held.
 	wrote func(n int) string
 	left  func(n int) int // what the bin holds after it
@@ -53,19 +53,23 @@ type ccPress struct {
 }
 
 var ccPresses = []ccPress{
-	{name: "CLEAR", door: lsoClear, tap: func(e *edgeengine.Engine, window, _ int64) error { return e.ClearBin(window, "", false, nil) },
+	{name: "CLEAR", door: lsoClear, tap: func(e *edgeengine.Engine, window int64) error {
+		return e.ClearBin(window, drawnAt(e, window), "", false, nil)
+	},
 		wrote: func(n int) string { return fmt.Sprintf("cycle_count %d>%d, clear_for_reuse %d>0", ccHeld, n, n) },
 		left:  func(int) int { return 0 }},
-	{name: "UNLOAD", door: lsoClear, tap: func(e *edgeengine.Engine, window, _ int64) error { return e.ClearBin(window, "", true, nil) },
+	{name: "UNLOAD", door: lsoClear, tap: func(e *edgeengine.Engine, window int64) error {
+		return e.ClearBin(window, drawnAt(e, window), "", true, nil)
+	},
 		wrote: func(n int) string { return fmt.Sprintf("cycle_count %d>%d, clear_for_reuse %d>0", ccHeld, n, n) },
 		left:  func(int) int { return 0 }},
-	{name: "PUSH", door: lsoLoad, tap: func(e *edgeengine.Engine, window, bin int64) error { return e.PushBin(window, bin) },
+	{name: "PUSH", door: lsoLoad, tap: func(e *edgeengine.Engine, window int64) error { return e.PushBin(window, drawnAt(e, window)) },
 		wrote: func(n int) string { return fmt.Sprintf("cycle_count %d>%d", ccHeld, n) },
 		left:  func(n int) int { return n }},
 	// It brings no count: the count goes to Core ahead of it.
-	{name: "LOAD", door: lsoLoad, tap: func(e *edgeengine.Engine, window, _ int64) error {
+	{name: "LOAD", door: lsoLoad, tap: func(e *edgeengine.Engine, window int64) error {
 		n := int64(ccLoaded)
-		return e.LoadBin(window, ksrPartA, &n, nil)
+		return e.LoadBin(window, drawnAt(e, window), ksrPartA, &n, nil)
 	},
 		wrote: func(n int) string {
 			return fmt.Sprintf("cycle_count %d>%d, clear_for_reuse %d>0, set_for_production 0>%d, manifest_confirmed %d>%d",
@@ -145,10 +149,10 @@ func newCcRig(t *testing.T, press ccPress, line bool) *ccRig {
 func (r *ccRig) uses(n int) { tickN(r.ksrCell, r.line.process, r.line.style, n) }
 
 func (r *ccRig) count() error {
-	return r.edge.Engine.RecordBinCount(r.window, ccCounted, "window-counter")
+	return r.edge.Engine.RecordBinCount(r.window, drawnAt(r.edge.Engine, r.window), ccCounted, "window-counter")
 }
 
-func (r *ccRig) tap() error { return r.press.tap(r.edge.Engine, r.window, r.bin.ID) }
+func (r *ccRig) tap() error { return r.press.tap(r.edge.Engine, r.window) }
 
 // countedAtCore is a person's count at Core's bins page, made now.
 func (r *ccRig) countedAtCore() {
@@ -288,7 +292,9 @@ var ccFates = []ccFate{
 // its place.
 func (r *ccRig) clearsFirst() {
 	r.t.Helper()
-	r.giveUp("a CLEAR before it", func() error { return r.edge.Engine.ClearBin(r.window, "", false, nil) }, nil)
+	r.giveUp("a CLEAR before it", func() error {
+		return r.edge.Engine.ClearBin(r.window, drawnAt(r.edge.Engine, r.window), "", false, nil)
+	}, nil)
 }
 
 func (r *ccRig) restarts() {

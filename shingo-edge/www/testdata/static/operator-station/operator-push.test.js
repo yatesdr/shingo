@@ -31,8 +31,9 @@ require('./lend-count.js')(ctx);
 });
 
 const NO_TRIP = 'Nothing is taking this bin away · PUSH sends it';
-const FULL = { bin_id: 7, occupied: true, payload_code: 'PART-X', stocked: true, bin_type_code: 'TOTE-1' };
-const EMPTY = { bin_id: 7, occupied: true, payload_code: '', bin_type_code: 'TOTE-1' };
+const SAW = { bin_id: 7, epoch: 3 };
+const FULL = { bin_id: 7, epoch: 3, occupied: true, payload_code: 'PART-X', stocked: true, bin_type_code: 'TOTE-1' };
+const EMPTY = { bin_id: 7, epoch: 3, occupied: true, payload_code: '', bin_type_code: 'TOTE-1' };
 const HELD = Object.assign({}, FULL, { locked_at: new Date(Date.now() + 60000).toISOString() });
 
 function tile(role, bin, loader, orders) {
@@ -42,29 +43,30 @@ function tile(role, bin, loader, orders) {
     };
 }
 const move = (status, why) => ({ id: 1, order_type: 'move', status: status, source_node: 'WIN-1', delivery_node: 'MARKET', queue_reason: why || '' });
-// The one card the board draws for the tile in a zone: state, tone, note, act.
+// The one card the board draws for the tile in a zone: state, tone, note, act and
+// the bin the act is on.
 function card(key, t) {
     const z = ctx.boardModel({ station: {}, nodes: [t], serves: [] }).zones.find(x => x.key === key);
-    return z && z.cards.length ? [z.cards[0].word || '', z.cards[0].tone, z.cards[0].reason, z.cards[0].act.kind, z.cards[0].act.bin || 0] : null;
+    return z && z.cards.length ? [z.cards[0].word || '', z.cards[0].tone, z.cards[0].reason, z.cards[0].act.kind, z.cards[0].act.saw || null] : null;
 }
 const LOADER = 'other:Not sent yet', UNLOADER = 'windows';
 
 // ── the act ──
-const act = (t) => { const a = ctx.pushOf(t, null); return a && [a.kind, a.bin]; };
-eq(act(tile('produce', FULL, { trip_owed: true })), ['push', 7], 'a full that owes a trip and has none: PUSH, naming the bin');
-eq(act(tile('produce', HELD)), ['push', 7], 'a full its window holds: PUSH');
-eq(act(tile('consume', EMPTY, { trip_owed: true })), ['push-empty', 7], 'an empty that owes one: the empty-cart panel, naming the bin');
+const act = (t) => { const a = ctx.pushOf(t, null); return a && [a.kind, a.saw]; };
+eq(act(tile('produce', FULL, { trip_owed: true })), ['push', SAW], 'a full that owes a trip and has none: PUSH, naming the bin');
+eq(act(tile('produce', HELD)), ['push', SAW], 'a full its window holds: PUSH');
+eq(act(tile('consume', EMPTY, { trip_owed: true })), ['push-empty', SAW], 'an empty that owes one: the empty-cart panel, naming the bin');
 eq(act(tile('produce', FULL)), null, 'a full with its trip out: no PUSH');
 eq(act(tile('consume', EMPTY)), null, 'an empty with its trip out: no PUSH');
 eq(act(tile('consume', Object.assign({}, FULL, { held_since: '2026-10-18T10:00:00Z' }), { trip_owed: true })), null,
     'a partial held for its line: it waits for the line, no PUSH');
 
 // ── a loader's window ──
-eq(card(LOADER, tile('produce', FULL, { trip_owed: true })), ['', 'amber', NO_TRIP, 'push', 7],
+eq(card(LOADER, tile('produce', FULL, { trip_owed: true })), ['', 'amber', NO_TRIP, 'push', SAW],
     'loader: a full with no trip out says so, and its tap is PUSH');
-eq(card(LOADER, tile('produce', HELD)), ['', 'plain', 'Held here · PUSH sends it', 'push', 7], 'loader: a held full says so');
+eq(card(LOADER, tile('produce', HELD)), ['', 'plain', 'Held here · PUSH sends it', 'push', SAW], 'loader: a held full says so');
 eq(card(LOADER, tile('produce', FULL, {}, [move('queued', 'Waiting for a slot at MARKET')])),
-    ['', 'plain', 'Waiting for a slot at MARKET', 'modal', 0], 'loader: a trip that waits says why, in Core\'s words');
+    ['', 'plain', 'Waiting for a slot at MARKET', 'modal', null], 'loader: a trip that waits says why, in Core\'s words');
 eq(card(LOADER, tile('produce', FULL, {}, [move('dispatched')])), null, 'loader: a robot is on it: no card');
 eq(card(LOADER, tile('produce', FULL, {}, [move('queued')])), null, 'loader: Core has not said why yet: no card');
 eq(card(LOADER, tile('produce', EMPTY)), null, 'loader: an empty waits for its LOAD, not for a trip');
@@ -72,25 +74,25 @@ eq(card(LOADER, tile('produce', FULL, { outbound_dest: 'WIN-1', layout: 'dedicat
     'a home: a line\'s move off it is the line\'s, not the bin\'s trip out');
 
 // ── an unloader's window ──
-eq(card(UNLOADER, tile('consume', EMPTY, { trip_owed: true })), ['NOT SENT', 'amber', NO_TRIP, 'push-empty', 7],
+eq(card(UNLOADER, tile('consume', EMPTY, { trip_owed: true })), ['NOT SENT', 'amber', NO_TRIP, 'push-empty', SAW],
     'unloader: an empty with no trip out says so');
 eq(card(UNLOADER, tile('consume', EMPTY, {}, [move('queued', 'Waiting for a slot at MARKET')])),
-    ['CLEARED · WAITING TO MOVE', 'plain', 'Waiting for a slot at MARKET', 'push-empty', 7], 'unloader: a trip that waits says why');
+    ['CLEARED · WAITING TO MOVE', 'plain', 'Waiting for a slot at MARKET', 'push-empty', SAW], 'unloader: a trip that waits says why');
 eq(card(UNLOADER, tile('consume', EMPTY, {}, [move('in_transit', 'Waiting for a slot at MARKET')])),
-    ['CLEARED · ROBOT COMING', 'plain', '', 'push-empty', 7], 'unloader: a robot is on it: the wait\'s cause is over');
-eq(card(UNLOADER, tile('consume', FULL)), ['ARRIVED', 'green', '', 'unload', 0], 'unloader: a full is there to be cleared');
-eq(card(UNLOADER, tile('consume', EMPTY, {}, [move('delivered')])), ['', 'plain', '', 'push-empty', 7],
+    ['CLEARED · ROBOT COMING', 'plain', '', 'push-empty', SAW], 'unloader: a robot is on it: the wait\'s cause is over');
+eq(card(UNLOADER, tile('consume', FULL)), ['ARRIVED', 'green', '', 'unload', SAW], 'unloader: a full is there to be cleared');
+eq(card(UNLOADER, tile('consume', EMPTY, {}, [move('delivered')])), ['', 'plain', '', 'push-empty', SAW],
     'unloader: a trip that is delivered and not confirmed takes nothing off the window');
 
 // ── a stage 2, whose partial goes on ──
 const S2 = { takes_bare: true };
-eq(card(UNLOADER, tile('consume', FULL, Object.assign({ trip_owed: true }, S2))), ['NOT SENT', 'amber', NO_TRIP, 'push', 7],
+eq(card(UNLOADER, tile('consume', FULL, Object.assign({ trip_owed: true }, S2))), ['NOT SENT', 'amber', NO_TRIP, 'push', SAW],
     'stage 2: a partial with no trip out is not one that has arrived');
-eq(card(UNLOADER, tile('consume', FULL, S2, [move('queued')])), ['LOADED · WAITING TO MOVE', 'plain', '', 'unload', 0],
+eq(card(UNLOADER, tile('consume', FULL, S2, [move('queued')])), ['LOADED · WAITING TO MOVE', 'plain', '', 'unload', SAW],
     'stage 2: a partial whose trip waits');
-eq(card(UNLOADER, tile('consume', HELD, S2, [move('queued', 'Waiting for PUSH: bin CART-7 is held at WIN-1')])), ['HOLDING', 'plain', '', 'push', 7],
+eq(card(UNLOADER, tile('consume', HELD, S2, [move('queued', 'Waiting for PUSH: bin CART-7 is held at WIN-1')])), ['HOLDING', 'plain', '', 'push', SAW],
     'stage 2: a held partial, its trip written: the headline asks for PUSH, and Core\'s sentence does not ask again');
-eq(card(UNLOADER, tile('consume', HELD, Object.assign({ trip_owed: true }, S2))), ['HOLDING', 'plain', '', 'push', 7],
+eq(card(UNLOADER, tile('consume', HELD, Object.assign({ trip_owed: true }, S2))), ['HOLDING', 'plain', '', 'push', SAW],
     'stage 2: a held partial with no trip out: held as a loader says it, not amber');
 
 // ── a press there that waits for Core: PUSH is not asked for beside it ──
@@ -100,12 +102,12 @@ const CLEARED = { text: 'PARTIAL OFF · EMPTY ON sent, waiting for Core since 10
 const pushes = / — holding, push to release \(\d+ (min|sec)\)$/, holds = / — holding \(\d+ (min|sec)\)$/;
 eq(pushes.test(headline(pressed(undefined))), true, 'a held window asks for PUSH');
 eq(holds.test(headline(pressed(CLEARED))), true, 'a CLEAR there waits for Core: held, and no PUSH asked, which would send the empty out as loaded');
-eq(card(UNLOADER, pressed(CLEARED)), ['HOLDING', 'plain', CLEARED.text, 'push', 7], 'and its card says what waits');
+eq(card(UNLOADER, pressed(CLEARED)), ['HOLDING', 'plain', CLEARED.text, 'push', SAW], 'and its card says what waits');
 eq(pushes.test(headline(pressed({ text: 'PARTIAL OFF · EMPTY ON refused: the bin changed', refused: true }))), true,
     'Core refused it: PUSH is asked for again');
 
 // ── a home's unloader board (not the grid): the same PUSH ──
-eq(card(UNLOADER, tile('consume', EMPTY, { trip_owed: true, layout: 'dedicated_positions' })), ['NOT SENT', 'amber', NO_TRIP, 'push-empty', 7],
+eq(card(UNLOADER, tile('consume', EMPTY, { trip_owed: true, layout: 'dedicated_positions' })), ['NOT SENT', 'amber', NO_TRIP, 'push-empty', SAW],
     'an unloader\'s home: an empty with no trip out has PUSH too');
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }

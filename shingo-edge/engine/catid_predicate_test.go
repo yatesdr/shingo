@@ -203,7 +203,7 @@ func TestVerify_SetComputedOnceAtOpen(t *testing.T) {
 	eng := testEngine(t, db)
 	coID := seedChangeoverTo(t, eng, db, processID, styleA)
 	seedCatidMonitor(eng, processID, "PROC", "1002") // disagrees: the watch stays open
-	eng.openPostCutoverVerify(processID, coID)
+	eng.openPostCutoverVerify(processID, coID, time.Now())
 	cm := eng.catidMon
 	if _, open := cm.verify[processID]; !open {
 		t.Fatal("watch not opened")

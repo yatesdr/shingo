@@ -16,6 +16,7 @@ import (
 	"net/http"
 
 	"shingo/protocol"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 	"shingoedge/engine"
 )
@@ -365,7 +366,7 @@ type partCreator interface {
 //     body is Core's answer (protocol.PartCreateResponse), already applied:
 //     the part is in the catalog and on this process's part set.
 //   - 400: refused before anything was sent (engine.PartCreateInvalid, a Core
-//     that does not answer the kind yet), or a bad body.
+//     older than the ask, or, as a notice, one not heard yet), or a bad body.
 //   - 409: Core refused it, with Core's sentence; nothing applied.
 //   - 504: no answer from Core in the ask's life
 //     (engine.ErrPartCreateNoAnswer's sentence); the form is safe to send.
@@ -404,8 +405,8 @@ func (h *Handlers) apiCreatePart(w http.ResponseWriter, r *http.Request) {
 			// Core's sentence, whatever status Core answered with: a 408
 			// passed through would read to a browser as its own timeout.
 			writeError(w, http.StatusConflict, refusal.Sentence)
-		case errors.As(err, &invalid), errors.Is(err, engine.ErrCoreDoesNotAnswer):
-			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.As(err, &invalid), errors.Is(err, corelink.ErrCoreOlder), engine.WaitsOnCore(err):
+			writeRefusal(w, http.StatusBadRequest, err)
 		default:
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}

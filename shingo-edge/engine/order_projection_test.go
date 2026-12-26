@@ -203,7 +203,7 @@ func TestProjection_UnresolvableDeliveryNodeStillLandsTheRow(t *testing.T) {
 func TestProjection_AKeptSpotsOrderIsItsLines(t *testing.T) {
 	t.Parallel()
 	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, nil)
-	eng.leftSpots.Store("LEFT-SPOT", nodeID)
+	testutil.MustNoErr(t, processes.LeaveSpot(eng.db.DB, nodeID, "LEFT-SPOT"), "leave a spot")
 	for _, c := range []struct {
 		name, from, to string
 		lines          bool

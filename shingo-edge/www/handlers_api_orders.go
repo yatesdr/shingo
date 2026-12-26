@@ -110,13 +110,12 @@ func (h *Handlers) apiCreateRetrieveOrder(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusConflict, none.Sentence)
 		case writeAskPending(w, r, err):
 			// Asked of Core and not answered within the wait: sent, not failed.
-		case advisory(err):
-			// The same request still waits for Core, so this one was not taken.
-			writeAdvisoryRefusal(w, err)
 		case errors.As(err, &refusal) && refusal.Status != 0:
 			writeError(w, refusal.Status, err.Error())
 		default:
-			writeError(w, http.StatusInternalServerError, err.Error())
+			// The same request still waiting for Core, so this one was not taken,
+			// is a notice, as is a Core not heard yet.
+			writeRefusal(w, http.StatusInternalServerError, err)
 		}
 		return
 	}
@@ -338,7 +337,7 @@ func (h *Handlers) apiReleaseOrder(w http.ResponseWriter, r *http.Request) {
 
 	disp := buildReleaseDisposition(req)
 	if err := h.orchestration.ReleaseOrderWithLineside(orderID, disp); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshOrders")

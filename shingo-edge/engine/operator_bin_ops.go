@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"shingo/protocol"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 	ordermgr "shingoedge/orders"
 	"shingoedge/store/orders"
@@ -92,16 +93,36 @@ func (e *Engine) stageTwoParts(l *domain.Loader) []domain.StageTwoPart {
 // PIN: TestLoadBin_DeclaredZeroIsRefused
 var errLoadOfZero = errors.New("a LOAD needs 1 or more; to mark it empty, CLEAR it")
 
-// LoadBin marks the bin at a manual_swap node as loaded with the given manifest,
-// or, when the request carries none, with the one loadManifest builds from this
-// Edge's catalog copy. It asks Core to set the manifest on the bin at that node;
-// no transport order is created. uopCount is absent-or-value: nil when nobody
+// BinSeen is the bin a press was made on, as the page drew it when the person
+// opened the button: which bin, and which load of it (bins.delta_epoch). The
+// press names it whatever stands at the node by now, and Core refuses one that is
+// no longer there, or that has been loaded or emptied since.
+type BinSeen struct{ BinID, Epoch int64 }
+
+// drewNoBin refuses a press made where the page drew no bin. It could name none,
+// and Core reads that as whichever bin stands there. While the station cannot
+// say what does, its refusal is that Core has not answered.
+// PIN: TestBinPress_FromATileThatDrewNoBin
+func (e *Engine) drewNoBin(node *processes.Node, seen BinSeen) error {
+	if seen.BinID != 0 {
+		return nil
+	}
+	if _, err := e.pressedRow(node.CoreNodeName); err != nil {
+		return err
+	}
+	return fmt.Errorf("the screen showed no bin at %s: look again, then press", node.Name)
+}
+
+// LoadBin marks the bin seen at a manual_swap node as loaded with the given
+// manifest, or, when the request carries none, with the one loadManifest builds
+// from this Edge's catalog copy. It asks Core to set the manifest on that bin; no
+// transport order is created. uopCount is absent-or-value: nil when nobody
 // declared a count, and Core answers from the payload's standard pack (or
 // refuses, in a partial home of the part and for a part with no standard pack,
 // where a count is required); a declared count is 1 or more. Core returns what
 // it wrote, and that, not this argument, is seated on the node
 // (seatManuallyLoadedBin).
-func (e *Engine) LoadBin(nodeID int64, payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error {
+func (e *Engine) LoadBin(nodeID int64, seen BinSeen, payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error {
 	// A typed count is 1 or more (errLoadOfZero, for 0 and for a negative,
 	// which the floor keypad cannot type), refused here before the replace
 	// branch and before Core is asked.
@@ -128,11 +149,10 @@ func (e *Engine) LoadBin(nodeID int64, payloadCode string, uopCount *int64, mani
 		return err
 	}
 
-	// A bin must stand here and carry no part: loading over a payload would
-	// overwrite the manifest, and a stale card can still be tapped. Read off the
-	// bins table (pressedRow), and the request names the carrier checked, its
-	// generation and that it is bare (protocol.LoadExpectBare), so Core refuses
-	// if any of that has changed.
+	// The bin must carry no part: loading over one would overwrite the manifest.
+	// The station's row says so only while it is of the bin and load the person
+	// saw; of any other it says nothing about theirs, which goes to Core as a
+	// bare bin (protocol.LoadExpectBare) for Core to refuse.
 	row, err := e.pressedRow(node.CoreNodeName)
 	if err != nil {
 		return err
@@ -140,7 +160,10 @@ func (e *Engine) LoadBin(nodeID int64, payloadCode string, uopCount *int64, mani
 	if !row.Occupied {
 		return fmt.Errorf("no bin at node %s — request an empty bin first", node.Name)
 	}
-	if row.PayloadCode != "" {
+	if err := e.drewNoBin(node, seen); err != nil {
+		return err
+	}
+	if row.PayloadCode != "" && seen == (BinSeen{row.BinID, row.Epoch}) {
 		return e.loadOntoLabelledCarrier(node, claim, row, payloadCode, uopCount, manifest)
 	}
 
@@ -157,21 +180,21 @@ func (e *Engine) LoadBin(nodeID int64, payloadCode string, uopCount *int64, mani
 	if !slices.Contains(allowed, payloadCode) {
 		return fmt.Errorf("payload %q not in allowed list for node %s", payloadCode, node.Name)
 	}
-	req, err := e.loadRequest(node, row, protocol.LoadExpectBare, payloadCode, uopCount, manifest)
+	req, err := e.loadRequest(node, seen, protocol.LoadExpectBare, payloadCode, uopCount, manifest)
 	if err != nil {
 		return err
 	}
 	return e.askLoad(node, req)
 }
 
-// loadRequest is a LOAD's request (the bin.load ask's body): the carrier the
-// tap read (row: its id and generation) and what it is in the door's terms
+// loadRequest is a LOAD's request (the bin.load ask's body): the bin the person
+// saw (its id and generation) and what it is in the door's terms
 // (expect), the part, the count declared, the manifest (loadManifest) and the
 // row it is pressed at. Core sends the bin on (CoreSends).
 // The bare LOAD and the replace (loadOntoLabelledCarrier) both build it here.
 // An undeclared count travels as absence: the standard pack is Core's to
 // resolve, from the template it owns.
-func (e *Engine) loadRequest(node *processes.Node, row protocol.NodeBinsRow, expect, payloadCode string, uopCount *int64, sent []protocol.IngestManifestItem) (*BinLoadRequest, error) {
+func (e *Engine) loadRequest(node *processes.Node, seen BinSeen, expect, payloadCode string, uopCount *int64, sent []protocol.IngestManifestItem) (*BinLoadRequest, error) {
 	manifest, err := e.loadManifest(payloadCode, uopCount, sent)
 	if err != nil {
 		return nil, err
@@ -186,8 +209,8 @@ func (e *Engine) loadRequest(node *processes.Node, row protocol.NodeBinsRow, exp
 	}
 	return &BinLoadRequest{
 		NodeName:    node.CoreNodeName,
-		BinID:       row.BinID,
-		Epoch:       row.Epoch,
+		BinID:       seen.BinID,
+		Epoch:       seen.Epoch,
 		Expect:      expect,
 		PayloadCode: payloadCode,
 		UOPCount:    uopCount,
@@ -207,21 +230,34 @@ func (e *Engine) askLoad(node *processes.Node, req *BinLoadRequest) error {
 	return tapSays("load bin", a, p, err)
 }
 
-// tapSays is what a LOAD, a CLEAR or a PUSH returns to the tap: one still
-// waiting for Core in its own sentence (PressOut), another error or Core's
-// refusal under what the tap was doing, else what its follow-up said
-// (press.said).
+// tapSays is what a LOAD, a CLEAR or a PUSH returns to the tap: its error
+// (tapError), Core's refusal under what the tap was doing, else what its
+// follow-up said (press.said).
 func tapSays(doing string, a *protocol.EdgeAnswer, p *press, err error) error {
-	var out *PressOut
 	switch {
-	case errors.As(err, &out):
-		return out
 	case err != nil:
-		return fmt.Errorf("%s: %w", doing, err)
+		return tapError(doing, err)
 	case !a.OK():
 		return fmt.Errorf("%s: %w", doing, refusalOf(a))
 	}
 	return p.said
+}
+
+// tapError is a press's error as its tap returns it. A sentence that names its
+// own button, of a press still waiting for Core (PressOut) or one Core does not
+// get (corelink.NotTaken), stands alone; any other goes under what the tap was
+// doing.
+// PIN: TestCoreAnswers_AnOlderCoreGetsNoPress, TestPress_IsKeptUntilCoreAnswers
+func tapError(doing string, err error) error {
+	var out *PressOut
+	var not *corelink.NotTaken
+	switch {
+	case errors.As(err, &out):
+		return out
+	case errors.As(err, &not):
+		return not
+	}
+	return fmt.Errorf("%s: %w", doing, err)
 }
 
 // loadManifest is the manifest a LOAD writes: the one the request carried,
@@ -341,7 +377,7 @@ func (e *Engine) seatManuallyLoadedBin(node *processes.Node, claimIDPtr *int64, 
 		domain.KnownCarrier(domain.LinesidePayloadCode(payloadCode)), domain.CarrierFromOperator)
 }
 
-// ClearBin clears the bin at a manual_swap node. At a window worked as an
+// ClearBin clears the bin seen at a manual_swap node. At a window worked as an
 // unloader's it confirms a delivered U1 (the tap is the receipt). Core writes
 // the now-empty carrier's trip out (the U2) with the clear, one with no U1 too,
 // as at a drain the line feeds directly. Core refuses to clear a node with no
@@ -350,7 +386,7 @@ func (e *Engine) seatManuallyLoadedBin(node *processes.Node, claimIDPtr *int64, 
 // given; unload clears an unfinished partial Core would refuse. A clear that
 // stood while the carrier cannot leave returns a TripError saying so.
 // PIN: TestPinFold_ClearAgainstTodaysCoreResponse, TestClearBin_BinTypeCodeAtACoreOwnedUnloader, TestClearBin_DeclaredLayersReachCore, TestClearBin_NoOutboundTellsTheOperator
-func (e *Engine) ClearBin(nodeID int64, binTypeCode string, unload bool, layers *int) error {
+func (e *Engine) ClearBin(nodeID int64, seen BinSeen, binTypeCode string, unload bool, layers *int) error {
 	node, _, claim, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return err
@@ -358,22 +394,21 @@ func (e *Engine) ClearBin(nodeID int64, binTypeCode string, unload bool, layers 
 	if err := requireLoaderClaim(node, claim); err != nil {
 		return err
 	}
+	if err := e.drewNoBin(node, seen); err != nil {
+		return err
+	}
 	if claim.ActsAsUnloader() {
 		// The CLEAR tap is the receipt of an AMR-fed U1. A stage-2 window is
 		// worked the same.
 		e.confirmDeliveredAt(node.CoreNodeName, false)
 	}
-	// The CLEAR names the carrier the operator saw on the tile and its load
-	// (boardBinID, boardEpoch): Core refuses it when another stands there, or
-	// when that one has been loaded or emptied since, rather than clear it.
-	binID := e.boardBinID(node.CoreNodeName)
 	count := e.countWaiting(node.CoreNodeName)
 	row, err := e.pressRow(count)
 	if err != nil {
 		return fmt.Errorf("clear bin: %w", err)
 	}
 	a, p, err := e.askPress(node.ID, protocol.AskBinClear, protocol.BinClearRequest{NodeName: node.CoreNodeName,
-		BinID: binID, Epoch: e.boardEpoch(node.CoreNodeName, binID), BinTypeCode: binTypeCode, Unload: unload, Layers: layers, CoreSends: true,
+		BinID: seen.BinID, Epoch: seen.Epoch, BinTypeCode: binTypeCode, Unload: unload, Layers: layers, CoreSends: true,
 		PressRow: row, Count: count})
 	return tapSays("clear bin", a, p, err)
 }
@@ -464,19 +499,22 @@ func (e *Engine) tookTrip(node *processes.Node, done, order string, none protoco
 	return &TripError{Done: done, Why: none.Say(node.CoreNodeName), Warn: none.Told()}
 }
 
-// PushBin sends the bin binID, the one the tile shows, on its way from the
-// loader window nodeID: PUSH and PUSH EMPTY. Core takes the window's hold off
-// it and answers with the bin's trip out, which it makes if there is none, so a
-// second tap answers the first's; one that owes none comes back as a TripError.
+// PushBin sends the bin seen on its way from the loader window nodeID: PUSH and
+// PUSH EMPTY. Core takes the window's hold off it and answers with the bin's trip
+// out, which it makes if there is none, so a second tap answers the first's; one
+// that owes none comes back as a TripError.
 // Core refuses a bin that has left the window, or been loaded or emptied since
 // the tile drew it.
 // PIN: TestPush_AfterARestartMakesTheTrip
-func (e *Engine) PushBin(nodeID, binID int64) error {
+func (e *Engine) PushBin(nodeID int64, seen BinSeen) error {
 	node, _, claim, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return err
 	}
 	if err := requireLoaderClaim(node, claim); err != nil {
+		return err
+	}
+	if err := e.drewNoBin(node, seen); err != nil {
 		return err
 	}
 	count := e.countWaiting(node.CoreNodeName)
@@ -485,8 +523,8 @@ func (e *Engine) PushBin(nodeID, binID int64) error {
 			return fmt.Errorf("push bin: %w", err)
 		}
 	}
-	a, p, err := e.askPress(node.ID, protocol.AskBinPush, protocol.BinPushRequest{BinID: binID, NodeName: node.CoreNodeName,
-		Epoch: e.boardEpoch(node.CoreNodeName, binID), Count: count})
+	a, p, err := e.askPress(node.ID, protocol.AskBinPush, protocol.BinPushRequest{BinID: seen.BinID, NodeName: node.CoreNodeName,
+		Epoch: seen.Epoch, Count: count})
 	return tapSays("push bin", a, p, err)
 }
 
@@ -587,13 +625,12 @@ func (e *Engine) requestOne(node *processes.Node, carrier string, dl *domain.Loa
 	made, err := e.requestAt(node.ID, dl, req, func(uuid string) *orders.Order {
 		return e.trackAskedOrder(node.ID, node, uuid, req.Direction == protocol.LoaderRetrieveEmpty)
 	})
-	var out *PressOut
 	var none *LoaderRetrieveRefused
 	switch {
-	case errors.As(err, &out), errors.As(err, &none):
+	case errors.As(err, &none):
 		return nil, err
 	case err != nil:
-		return nil, fmt.Errorf("node %s: request %s: %w", node.Name, carrier, err)
+		return nil, tapError("node "+node.Name+": request "+carrier, err)
 	}
 	return made[0], nil
 }
@@ -680,7 +717,7 @@ func (e *Engine) loadOntoLabelledCarrier(node *processes.Node, claim *processes.
 	// (protocol.LoadExpectReplace). Below capacity only, and not at a stage 2.
 	// PIN: TestPin_ALoadOnAPartialOfItsPartReplacesIt
 	if b.Partial && loadable && !claim.TakesBare && (payloadCode == "" || payloadCode == b.PayloadCode) {
-		req, err := e.loadRequest(node, b, protocol.LoadExpectReplace, b.PayloadCode, uopCount, manifest)
+		req, err := e.loadRequest(node, BinSeen{b.BinID, b.Epoch}, protocol.LoadExpectReplace, b.PayloadCode, uopCount, manifest)
 		if err != nil {
 			return err
 		}

@@ -10,9 +10,11 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/logship"
+	"shingoedge/store/processes"
 )
 
 // The real engine answers the /status assertion; without this a missing
@@ -31,6 +33,7 @@ var _ heldPartialsAsker = (*engine.Engine)(nil)
 type stubCoreLink struct {
 	ackLocal, ackServer time.Time
 	received, confirmed map[string]time.Time
+	restored            bool
 	flags               []string
 	ignored             int64
 }
@@ -39,8 +42,8 @@ func (s *stubEngine) LastCoreAck() (time.Time, time.Time) {
 	return s.statusCoreLink.ackLocal, s.statusCoreLink.ackServer
 }
 
-func (s *stubEngine) FeedTimes(key string) (time.Time, time.Time) {
-	return s.statusCoreLink.received[key], s.statusCoreLink.confirmed[key]
+func (s *stubEngine) FeedTimes(key string) (received, confirmed time.Time, restored bool) {
+	return s.statusCoreLink.received[key], s.statusCoreLink.confirmed[key], s.statusCoreLink.restored
 }
 
 func (s *stubEngine) FeedFlags() []string { return s.statusCoreLink.flags }
@@ -286,37 +289,48 @@ func TestCoreLinkSummary_BeforeAck(t *testing.T) {
 }
 
 // TestAsOfCopies_Characterised pins what each of the Edge's as-of copies says
-// for the same feed times. All five call engine.CurrentAt (binsAsOf,
-// stampStationCatalog, containmentAsOf, coreLinkFeedNote, and the engine's
-// crossingsLocked, pinned beside it in feed_aging_test.go). The last row is a
-// copy that arrived just now on top of an old confirmation: current to both
-// the station and Diagnostics.
+// for the same feed times. All five call corecopy.CurrentAt (binsAsOf,
+// stampStationCatalog, containmentAsOf, coreLinkFeedNote, and the copies'
+// own crossingsLocked, pinned in corecopy). A copy that arrived
+// just now on top of an old confirmation is current to both the station and
+// Diagnostics; one a restart read back is old to both at any age. The Production
+// page draws no bin from what the others call old.
 func TestAsOfCopies_Characterised(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	old := now.Add(-engine.FeedAsOfAfter - time.Second)
-	fresh := now.Add(-engine.FeedAsOfAfter + time.Second)
+	old := now.Add(-corecopy.FeedAsOfAfter - time.Second)
+	fresh := now.Add(-corecopy.FeedAsOfAfter + time.Second)
 	cases := []struct {
 		name                string
 		received, confirmed time.Time
+		restored            bool
 		// stale is the station screens' verdict; linkStale is Diagnostics'.
 		stale, linkStale bool
 	}{
-		{"confirmed recently over an old arrival", old, fresh, false, false},
-		{"arrived recently, never confirmed", fresh, time.Time{}, false, false},
-		{"arrived long ago, never confirmed", old, time.Time{}, true, true},
-		{"old arrival, old confirmation", old, old, true, true},
-		{"arrived recently over an old confirmation", fresh, old, false, false},
+		{"confirmed recently over an old arrival", old, fresh, false, false, false},
+		{"arrived recently, never confirmed", fresh, time.Time{}, false, false, false},
+		{"arrived long ago, never confirmed", old, time.Time{}, false, true, true},
+		{"old arrival, old confirmation", old, old, false, true, true},
+		{"arrived recently over an old confirmation", fresh, old, false, false, false},
+		{"a restart's, confirmed recently", old, fresh, true, true, true},
 	}
 	for _, c := range cases {
-		gotBins := binsAsOf(engine.NodeBinsState{Held: true, ReceivedAt: c.received, ConfirmedAt: c.confirmed}, now) != nil
+		held := engine.NodeBinsState{Held: true, ReceivedAt: c.received, ConfirmedAt: c.confirmed, Restored: c.restored,
+			Rows: map[string]protocol.NodeBinsRow{"SYN-1": {Node: "SYN-1", Occupied: true, BinID: 7}}}
+		gotBins := binsAsOf(held, now) != nil
+		drawn := []domain.OperatorStationView{{Nodes: []domain.StationNodeView{{Node: processes.Node{CoreNodeName: "SYN-1"}}}}}
+		enrichViewBinState(held, now, drawn)
+		if (drawn[0].Nodes[0].BinState == nil) != c.stale {
+			t.Errorf("%s: the Production page draws %+v, want no bin: %v", c.name, drawn[0].Nodes[0].BinState, c.stale)
+		}
 		v := &domain.OperatorStationView{}
-		stampStationCatalog(catalogFeedFake{received: c.received, confirmed: c.confirmed, speaks: true}, v, now)
+		stampStationCatalog(catalogFeedFake{received: c.received, confirmed: c.confirmed, restored: c.restored, speaks: true}, v, now)
 		gotCatalog := v.Catalog != nil && v.Catalog.AsOf != nil
-		gotContainment := containmentAsOf(&engine.ContainmentState{ReceivedAt: c.received, ConfirmedAt: c.confirmed}, now) != ""
+		gotContainment := containmentAsOf(&engine.ContainmentState{ReceivedAt: c.received, ConfirmedAt: c.confirmed, Restored: c.restored}, now) != ""
 		eng := &stubEngine{statusCoreLink: stubCoreLink{
 			received:  map[string]time.Time{protocol.FeedBins: c.received},
 			confirmed: map[string]time.Time{protocol.FeedBins: c.confirmed},
+			restored:  c.restored,
 		}}
 		gotLink := strings.HasPrefix(coreLinkFeedNote(eng, protocol.FeedBins, now), "as of")
 		if gotBins != c.stale || gotCatalog != c.stale || gotContainment != c.stale {

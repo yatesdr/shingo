@@ -58,9 +58,11 @@ type ContainmentState struct {
 	// Refused is the buttons that sent an order for a bin and Core refused.
 	Refused []domain.RefusedButton `json:"-"`
 	// ReceivedAt is when the held copy arrived from Core; ConfirmedAt when a
-	// heartbeat ack last quoted its digest back.
+	// heartbeat ack last quoted its digest back; Restored whether it is a
+	// restart's that Core has said nothing of (FeedTimes).
 	ReceivedAt  time.Time `json:"-"`
 	ConfirmedAt time.Time `json:"-"`
+	Restored    bool      `json:"-"`
 }
 
 // ContainmentRow is one payload's containment flag state.

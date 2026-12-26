@@ -120,6 +120,10 @@ func actCases() []actCase {
 			[]ActLeg{evac(StaticPoint{CoreHeld: true, HasWait: true, Purpose: PurposeSwap}, nil)}},
 		{"pair: Core unreachable (G3)", pair, ActFacts{Loaded: NeedChangeover | NeedPoint, PointErr: errors.New("core API not configured")},
 			[]ActLeg{evac(swap, nil), supply(swap, nil)}},
+		{"pair: a Core that answers no points (G3)", pair, ActFacts{Loaded: NeedChangeover | NeedPoint, PointRefused: errors.New("Core must be updated")},
+			[]ActLeg{evac(swap, nil), supply(swap, nil)}},
+		{"re-evaluation: a Core that answers no points, it holds (G3)", intent, ActFacts{Loaded: NeedChangeover | NeedPoint, PointRefused: errors.New("Core must be updated")},
+			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0} })}},
 		{"pair: a curtained node on the point (G6)", pair, points(map[int64]Point{11: found, 12: found}),
 			[]ActLeg{evac(swap, func(l *Leg) {
 				l.Curtain = &CurtainHeldError{Node: "SYN-PRESS", Sentence: "Release the light curtain at SYN-PRESS, then press RELEASE again."}

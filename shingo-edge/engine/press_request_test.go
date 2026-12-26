@@ -35,7 +35,7 @@ func requestStation(t *testing.T, role string, keeps bool) (*Engine, map[string]
 	eng.asks.mu.Lock()
 	eng.asks.waitClock = waitRunOut{clock.Real()}
 	eng.asks.mu.Unlock()
-	eng.pressesOnAck(keeps)
+	coreKeepsPresses(eng, keeps)
 	ids := map[string]int64{}
 	for _, w := range windows {
 		n, err := db.GetProcessNodeByCoreNodeName(w)

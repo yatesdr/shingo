@@ -81,7 +81,7 @@ type statusEngine interface {
 	// The Core link (engine/feeds.go). Read-only, and read here rather than
 	// through the page interface, which keeps that interface's width.
 	LastCoreAck() (local, server time.Time)
-	FeedTimes(key string) (receivedAt, confirmedAt time.Time)
+	FeedTimes(key string) (receivedAt, confirmedAt time.Time, restored bool)
 	FeedFlags() []string
 	IgnoredCoreAnswers() int64
 }

@@ -69,6 +69,24 @@ func TestReleaseU1_AnUnansweredAskShowsPendingAndTheAnswerHealsIt(t *testing.T) 
 	}
 }
 
+// TestReleaseU1_ACoreThatDoesNotGetTheAskLeavesNoNote: where Core does not get
+// the U1's ask, not heard yet or older than the ask, nothing is sent, so the
+// window does not say that a request was.
+func TestReleaseU1_ACoreThatDoesNotGetTheAskLeavesNoNote(t *testing.T) {
+	t.Parallel()
+	for name, ack := range map[string]func(*Engine){
+		"not heard yet": beforeAnyAck,
+		"an older Core": func(e *Engine) { e.setAskKinds(kindsBut(protocol.AskLoaderRetrieve)) },
+	} {
+		h := armU1(t, true)
+		ack(h.eng)
+		wantReleased(h, pairClick(dispEmpty)(h))
+		if got := h.eng.UnloaderAskNote(charSPUnloaderNode); got != "" {
+			t.Errorf("%s: the window says %q with no ask sent, want nothing", name, got)
+		}
+	}
+}
+
 // releaseHangBound is how long the next test gives the release before reading
 // it as blocked. It is not the assertion: with the ask's clock stopped, a
 // release that waits on the ask at all never returns, so this only says how

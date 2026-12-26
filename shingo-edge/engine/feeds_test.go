@@ -2,12 +2,15 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/config"
+	"shingoedge/corecopy"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
 	"shingoedge/store/stationlog"
@@ -44,91 +47,197 @@ func TestOnCoreAck_CoreSpeaksFeeds(t *testing.T) {
 func TestOnCoreAck_ConfirmsOnlyAnEqualDigest(t *testing.T) {
 	t.Parallel()
 	e := testEngine(t, testEngineDB(t))
-	e.holdFeed(protocol.FeedCatalog, "c1", "")
-	if _, confirmed := e.FeedTimes(protocol.FeedCatalog); !confirmed.IsZero() {
+	e.copies.Hold(protocol.FeedCatalog, "c1", "")
+	if _, confirmed, _ := e.FeedTimes(protocol.FeedCatalog); !confirmed.IsZero() {
 		t.Fatalf("confirmed before any ack: %v", confirmed)
 	}
 
 	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedCatalog: "c2"}})
-	if _, confirmed := e.FeedTimes(protocol.FeedCatalog); !confirmed.IsZero() {
+	if _, confirmed, _ := e.FeedTimes(protocol.FeedCatalog); !confirmed.IsZero() {
 		t.Errorf("a different digest confirmed the copy at %v", confirmed)
 	}
 	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
-	if _, confirmed := e.FeedTimes(protocol.FeedCatalog); !confirmed.IsZero() {
+	if _, confirmed, _ := e.FeedTimes(protocol.FeedCatalog); !confirmed.IsZero() {
 		t.Errorf("a key Core left out confirmed the copy at %v", confirmed)
 	}
 	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedCatalog: "c1"}})
-	if _, confirmed := e.FeedTimes(protocol.FeedCatalog); confirmed.IsZero() {
+	if _, confirmed, _ := e.FeedTimes(protocol.FeedCatalog); confirmed.IsZero() {
 		t.Error("an equal digest did not confirm the copy")
 	}
 }
 
-// A restart keeps the containment and catalog digests, whose data is kept
-// too, and only the times of the node list, whose data is memory-only: a
-// persisted nodes digest would tell Core the Edge still holds a list it lost.
+// A restart keeps a digest only where the data it names is kept beside it: the
+// containment, bins and node list copies, and the catalog, whose rows are in
+// their own table. The scene keeps its times alone: its revision is the stored
+// map's, and one kept here would outlive the map.
 func TestFeedCopies_SurviveARestartOnlyWhereTheDataDoes(t *testing.T) {
 	t.Parallel()
-	db := testEngineDB(t)
-	first := testEngine(t, db)
-	first.holdFeed(protocol.FeedContainment, "k1", `{"flags":[]}`)
-	first.holdFeed(protocol.FeedCatalog, "c1", "")
-	first.holdFeed(protocol.FeedNodes, "n1", "")
+	first := testEngine(t, testEngineDB(t))
+	first.copies.Hold(protocol.FeedContainment, "k1", `{"digest":"k1"}`)
+	first.copies.Hold(protocol.FeedCatalog, "c1", "")
+	first.copies.Hold(protocol.FeedNodes, "n1", `{"digest":"n1"}`)
+	first.copies.Hold(protocol.FeedScene, "s1", "")
+	first.copies.Hold(protocol.FeedBins, "b1", `{"digest":"b1"}`)
 
-	second := testEngine(t, db)
-	second.loadFeedCopies()
+	second := restartedEdge(t, first)
 	cases := []struct {
 		key        string
 		wantDigest string
 	}{
 		{protocol.FeedContainment, "k1"},
 		{protocol.FeedCatalog, "c1"},
-		{protocol.FeedNodes, ""},
+		{protocol.FeedNodes, "n1"},
+		{protocol.FeedScene, ""},
+		{protocol.FeedBins, "b1"},
 	}
 	for _, c := range cases {
-		if got := second.heldDigest(c.key); got != c.wantDigest {
+		if got := second.copies.Digest(c.key); got != c.wantDigest {
 			t.Errorf("%s after restart: digest %q, want %q", c.key, got, c.wantDigest)
 		}
-		if received, _ := second.FeedTimes(c.key); received.IsZero() {
+		if received, _, _ := second.FeedTimes(c.key); received.IsZero() {
 			t.Errorf("%s after restart: received time lost", c.key)
 		}
 	}
-	if got := second.feeds.held[protocol.FeedContainment].body; got != `{"flags":[]}` {
-		t.Errorf("containment body after restart = %q", got)
+	if got := second.copies.Containment(); got == nil || got.Digest != "k1" {
+		t.Errorf("containment copy after restart = %+v, want the one kept, k1", got)
 	}
 }
 
-// A confirmation alone is written at most every feedConfirmPersistEvery, not
-// on every ack: the row's confirmed time moves only once the last write is
-// that old.
+// TestFeedCopies_ABodyThatCannotBeReadIsDroppedWithItsDigest: the Edge starts
+// on a kept copy it cannot read, one cut off or one shaped as another version
+// shapes it, holding nothing of the feed and quoting no digest for it, so Core
+// sends it whole. Quoting the digest would tell Core the Edge has it.
+func TestFeedCopies_ABodyThatCannotBeReadIsDroppedWithItsDigest(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, feed, body string }{
+		{"the bins, cut off", protocol.FeedBins, `{"digest":"b1","rows":[{"node":"SYN-A1","occ`},
+		{"the bins, rows by name", protocol.FeedBins, `{"digest":"b1","rows":{"SYN-A1":{"occupied":true}}}`},
+		{"the bins, no body", protocol.FeedBins, ""},
+		{"containment, cut off", protocol.FeedContainment, `{"digest":"k1","flags":[`},
+		{"containment, flags by part", protocol.FeedContainment, `{"digest":"k1","flags":{"PART-A":"burr"}}`},
+		{"the node list, cut off", protocol.FeedNodes, `{"digest":"n1","nodes":[{"name":"SYN-A1"},{"na`},
+		{"the node list, nodes by name", protocol.FeedNodes, `{"digest":"n1","nodes":{"SYN-A1":{}},"payload_bin_types":[]}`},
+	} {
+		db := testEngineDB(t)
+		eng := New(Config{AppConfig: &config.Config{}, DB: db, LogFunc: t.Logf})
+		eng.copies.Hold(c.feed, "whole", c.body)
+
+		again := New(Config{AppConfig: &config.Config{}, DB: db, LogFunc: t.Logf})
+		again.Start()
+		if again.LocalNodeBins().Held {
+			t.Errorf("%s: a copy is held", c.name)
+		}
+		if _, held := again.LocalContainment(); held {
+			t.Errorf("%s: a containment copy is held", c.name)
+		}
+		if n := len(again.CoreNodes()); n != 0 || again.payloadBinTypesKnown() {
+			t.Errorf("%s: %d nodes are held, the carrier lists known: %v", c.name, n, again.payloadBinTypesKnown())
+		}
+		if got := again.FeedDigests()[c.feed]; got != "" {
+			t.Errorf("%s: the heartbeat quotes %q, want none", c.name, got)
+		}
+		again.Stop()
+	}
+}
+
+// TestFeedCopies_AnotherBuildsCopyIsShownAndAskedForAgain: a copy the build
+// before this one kept is shown after the restart that installs this one, and
+// its digest is not quoted: a build that reads one more field of the feed than
+// the last did would find it missing in the copy, and Core, told the digest is
+// held, would not send it.
+func TestFeedCopies_AnotherBuildsCopyIsShownAndAskedForAgain(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	first := testEngine(t, db)
+	first.copies = newCoreCopies(first, "v0.1.0")
+	testutil.MustNoErr(t, pushBins(first, occupiedRow("SYN-A1", 7301, 1)), "Core's bins")
+	first.copies.Hold(protocol.FeedCatalog, "c1", "")
+
+	for _, c := range []struct {
+		build  string
+		quoted bool
+	}{{"v0.1.0", true}, {"v0.1.1", false}} {
+		eng := testEngine(t, db)
+		eng.copies = newCoreCopies(eng, c.build)
+		eng.copies.Load()
+		if got := eng.LocalNodeBins().Rows["SYN-A1"].BinID; got != 7301 {
+			t.Errorf("%s on v0.1.0's copy draws bin %d at SYN-A1, want 7301", c.build, got)
+		}
+		for _, feed := range []string{protocol.FeedBins, protocol.FeedCatalog} {
+			if got := eng.FeedDigests()[feed]; (got != "") != c.quoted {
+				t.Errorf("%s on v0.1.0's copy quotes %q for %s, want it quoted: %v", c.build, got, feed, c.quoted)
+			}
+		}
+	}
+}
+
+// keptCopy is feed's row in db's feed_copy.
+func keptCopy(t *testing.T, db *store.DB, feed string) store.FeedCopy {
+	t.Helper()
+	rows, err := db.ListFeedCopies()
+	testutil.MustNoErr(t, err, "list feed copies")
+	i := slices.IndexFunc(rows, func(r store.FeedCopy) bool { return r.Feed == feed })
+	if i < 0 {
+		t.Fatalf("no %s row", feed)
+	}
+	return rows[i]
+}
+
+// A confirmation alone is written at most every five minutes, not on every ack:
+// the row's confirmed time moves only once the last write is that old.
 func TestOnCoreAck_ConfirmationWritesAreBounded(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	e := testEngine(t, db)
-	e.holdFeed(protocol.FeedCatalog, "c1", "")
+	e.copies.Hold(protocol.FeedCatalog, "c1", "")
 	ack := &protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedCatalog: "c1"}}
 
-	persisted := func() time.Time {
-		rows, err := db.ListFeedCopies()
-		testutil.MustNoErr(t, err, "list feed copies")
-		for _, r := range rows {
-			if r.Feed == protocol.FeedCatalog {
-				return r.ConfirmedAt
-			}
-		}
-		t.Fatal("no catalog row")
-		return time.Time{}
-	}
+	persisted := func() time.Time { return keptCopy(t, db, protocol.FeedCatalog).ConfirmedAt }
 
 	e.OnCoreAck(ack)
 	if got := persisted(); !got.IsZero() {
 		t.Errorf("first confirmation, right after the receive's write: persisted %v, want none yet", got)
 	}
-	e.feeds.mu.Lock()
-	e.feeds.held[protocol.FeedCatalog].persistedAt = time.Now().Add(-feedConfirmPersistEvery)
-	e.feeds.mu.Unlock()
+	e.feeds.now = func() time.Time { return time.Now().Add(5 * time.Minute) }
 	e.OnCoreAck(ack)
 	if got := persisted(); got.IsZero() {
 		t.Error("confirmation after the bound: not persisted")
+	}
+}
+
+// TestOnCoreAck_AConfirmationWritesItsTimeAlone: a confirmation due to be kept
+// leaves the body on disk as it stands, and a restart reads the new time. Where
+// the row is not the copy Core confirmed (its save failed, so an older copy or
+// none is there), the copy is written whole: a time beside another copy's body
+// would date a copy Core never confirmed then.
+func TestOnCoreAck_AConfirmationWritesItsTimeAlone(t *testing.T) {
+	t.Parallel()
+	const held, saved = `{"digest":"k1"}`, `{"digest":"k1","is":"as saved"}`
+	for _, c := range []struct {
+		name, disk string
+		want       string
+	}{
+		{"the row is the copy", `UPDATE feed_copy SET body='` + saved + `' WHERE feed=?`, saved},
+		{"the row is an older copy", `UPDATE feed_copy SET digest='k0', body='{"digest":"k0"}' WHERE feed=?`, held},
+		{"there is no row", `DELETE FROM feed_copy WHERE feed=?`, held},
+	} {
+		db := testEngineDB(t)
+		e := testEngine(t, db)
+		e.copies.Hold(protocol.FeedContainment, "k1", held)
+		_, err := db.Exec(c.disk, protocol.FeedContainment)
+		testutil.MustNoErr(t, err, c.name)
+		e.feeds.now = func() time.Time { return time.Now().Add(5 * time.Minute) } // when a confirmation is due to be kept
+		e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedContainment: "k1"}})
+
+		again := testEngine(t, db)
+		again.copies.Load()
+		if digest, body := again.copies.Digest(protocol.FeedContainment), keptCopy(t, db, protocol.FeedContainment).Body; digest != "k1" || body != c.want {
+			t.Errorf("%s: a restart reads %q with %s, want k1 with %s", c.name, digest, body, c.want)
+		}
+		_, before, _ := e.FeedTimes(protocol.FeedContainment)
+		if _, after, _ := again.FeedTimes(protocol.FeedContainment); after.IsZero() || !after.Equal(before) {
+			t.Errorf("%s: a restart reads the confirmation at %v, want %v", c.name, after, before)
+		}
 	}
 }
 
@@ -314,8 +423,9 @@ func TestOnCoreAck_TellsTheObserverAfterTheAckMoved(t *testing.T) {
 }
 
 // TestCoreLink_WritesOneRowPerChange: the first ack writes Core heard; acks
-// after it write nothing; a heartbeat tick past FeedAsOfAfter since the last
-// ack writes Core not heard once, naming that ack; the next ack, heard again.
+// after it write nothing; a heartbeat tick past corecopy.FeedAsOfAfter since
+// the last ack writes Core not heard once, naming that ack; the next ack, heard
+// again.
 func TestCoreLink_WritesOneRowPerChange(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -336,7 +446,7 @@ func TestCoreLink_WritesOneRowPerChange(t *testing.T) {
 	at = at.Add(time.Minute)
 	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
 	e.ageFeeds()
-	at = at.Add(FeedAsOfAfter + time.Second)
+	at = at.Add(corecopy.FeedAsOfAfter + time.Second)
 	e.ageFeeds()
 	e.ageFeeds()
 	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
@@ -386,8 +496,8 @@ func TestOnCoreAck_HoldsTheStationName(t *testing.T) {
 // TestTakeCoreAnswer_OnlyThisProcesssRecentAsksInOrder walks one Edge's
 // heartbeats and registers through the gate, on its feed clock. An answer is
 // taken when it names an ask this process sent, of the subject it answers,
-// still kept; for an ack, sent within ActableAckWithin; and no answer of its
-// kind to a later ask was taken. Every other is counted.
+// still kept; for an ack, sent within corecopy.ActableAckWithin; and no answer
+// of its kind to a later ask was taken. Every other is counted.
 func TestTakeCoreAnswer_OnlyThisProcesssRecentAsksInOrder(t *testing.T) {
 	t.Parallel()
 	e := testEngine(t, testEngineDB(t))
@@ -419,7 +529,7 @@ func TestTakeCoreAnswer_OnlyThisProcesssRecentAsksInOrder(t *testing.T) {
 		{"Core's second ack to that heartbeat", ack, "hb-1", 0, true},
 		{"the boot heartbeat's ack again, after a later one's", ack, "hb-boot", 0, false},
 		{"the boot's registered reply again", registered, "reg-boot", 0, true},
-		{"the newest heartbeat's ack read past ActableAckWithin", ack, "hb-1", ActableAckWithin, false},
+		{"the newest heartbeat's ack read past corecopy.ActableAckWithin", ack, "hb-1", corecopy.ActableAckWithin, false},
 		{"the boot's registered reply read as late", registered, "reg-boot", 0, true},
 	}
 	ignored := int64(0)
@@ -466,9 +576,7 @@ func TestOnCoreAck_GapReconciles(t *testing.T) {
 	if runs != 0 {
 		t.Fatalf("ack right after the last reconciled (%d)", runs)
 	}
-	e.feeds.mu.Lock()
-	e.feeds.lastAck = time.Now().Add(-feedAckGap - time.Second)
-	e.feeds.mu.Unlock()
+	e.feeds.now = func() time.Time { return time.Now().Add(feedAckGap + time.Second) }
 	e.OnCoreAck(ack)
 	if runs != 1 {
 		t.Errorf("ack after a gap: reconciles = %d, want 1", runs)
@@ -476,82 +584,6 @@ func TestOnCoreAck_GapReconciles(t *testing.T) {
 	e.OnCoreAck(ack)
 	if runs != 1 {
 		t.Errorf("ack after the gap ack: reconciles = %d, want still 1", runs)
-	}
-}
-
-// feedCarriers is the Edge-inbound subject Core sends each feed on (Core's
-// coreFeeds rows; the Edge's handlers in cmd/shingoedge/main.go). The scene has no
-// subject of its own: its revision and geometry ride the node list.
-var feedCarriers = map[string]string{
-	protocol.FeedContainment: protocol.SubjectContainmentSnapshot,
-	protocol.FeedRefusals:    protocol.SubjectSupplyRefusalSnapshot,
-	protocol.FeedNodes:       protocol.SubjectNodeListResponse,
-	protocol.FeedScene:       protocol.SubjectNodeListResponse,
-	protocol.FeedCatalog:     protocol.SubjectCatalogPayloadsResponse,
-	protocol.FeedBins:        protocol.SubjectBinsSnapshot,
-	protocol.FeedSourcing:    protocol.SubjectSourcingState,
-}
-
-// TestFeedRows_CoverAllFeeds: every feed key has exactly one descriptor row and
-// no row names a key protocol does not list, so a new feed cannot take the zero
-// row's silent answers; and the subject that carries each feed to this Edge is
-// one the boot coverage assertion registers (protocol.EdgeInboundSubjects).
-func TestFeedRows_CoverAllFeeds(t *testing.T) {
-	t.Parallel()
-	rows := map[string]int{}
-	for _, f := range feedRows {
-		rows[f.key]++
-		if f.quote == nil {
-			t.Errorf("%s: row has no quote", f.key)
-		}
-	}
-	inbound := map[string]bool{}
-	for _, s := range protocol.EdgeInboundSubjects() {
-		inbound[s] = true
-	}
-	for _, key := range protocol.AllFeeds() {
-		if rows[key] != 1 {
-			t.Errorf("%s: %d descriptor rows, want 1", key, rows[key])
-		}
-		delete(rows, key)
-		carrier, ok := feedCarriers[key]
-		if !ok || !inbound[carrier] {
-			t.Errorf("%s: carrier %q is not in EdgeInboundSubjects", key, carrier)
-		}
-	}
-	for key := range rows {
-		t.Errorf("descriptor row %s is not in protocol.AllFeeds", key)
-	}
-}
-
-// TestActable_TheDecisionRule: every way a held copy fails the decision rule,
-// one at a time, against the one way it passes.
-func TestActable_TheDecisionRule(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	ack := now.Add(-30 * time.Second)
-	cases := []struct {
-		name                    string
-		held                    bool
-		copyList                string
-		received, confirmed, at time.Time
-		ok                      bool
-		why                     string
-	}{
-		{"confirmed by the last ack", true, "L", ack.Add(-time.Minute), ack, ack, true, ""},
-		{"arrived after the last ack", true, "L", ack.Add(time.Second), time.Time{}, ack, true, ""},
-		{"nothing held", false, "", time.Time{}, time.Time{}, ack, false, NotActableNothingHeld},
-		{"built for another list", true, "OLD", ack.Add(-time.Minute), ack, ack, false, NotActableOtherList},
-		{"no ack yet", true, "L", now.Add(-time.Second), time.Time{}, time.Time{}, false, NotActableNoAck},
-		{"the ack is old", true, "L", ack.Add(-time.Minute), now.Add(-ActableAckWithin - time.Second), now.Add(-ActableAckWithin - time.Second), false, NotActableAckOld},
-		{"at the ack limit", true, "L", ack.Add(-time.Minute), now.Add(-ActableAckWithin), now.Add(-ActableAckWithin), true, ""},
-		{"the last ack quoted another digest", true, "L", ack.Add(-time.Minute), ack.Add(-time.Minute), ack, false, NotActableNotConfirmed},
-	}
-	for _, c := range cases {
-		ok, why := Actable(c.held, c.copyList, "L", c.received, c.confirmed, c.at, now)
-		if ok != c.ok || why != c.why {
-			t.Errorf("%s: Actable = %v %q, want %v %q", c.name, ok, why, c.ok, c.why)
-		}
 	}
 }
 

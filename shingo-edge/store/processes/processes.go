@@ -289,7 +289,7 @@ func SetActiveStyle(db *sql.DB, processID int64, styleID *int64) error {
 
 // SetTargetStyle changes the target_style_id on a process (used during
 // changeovers).
-func SetTargetStyle(db *sql.DB, processID int64, styleID *int64) error {
+func SetTargetStyle(db DBTX, processID int64, styleID *int64) error {
 	_, err := db.Exec(`UPDATE processes SET target_style_id=? WHERE id=?`+liveProcessRow, styleID, processID)
 	return err
 }
@@ -837,7 +837,7 @@ func DeleteNode(db *sql.DB, id int64) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM keeper_states WHERE process_node_id = ?`, id); err != nil {
+	if err := dropKeepers(tx, id); err != nil {
 		return err
 	}
 	if seat {

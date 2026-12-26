@@ -28,11 +28,16 @@ var tapDoors = []struct {
 	name, part string
 	tap        func(eng *Engine, nodeID int64) error
 }{
-	{"CLEAR", "PART-W", func(e *Engine, id int64) error { return e.ClearBin(id, "", false, nil) }},
-	{"PUSH AS one type", "", func(e *Engine, id int64) error { return e.ClearBin(id, "TYPE-A", false, nil) }},
-	{"PUSH AS a height", "", func(e *Engine, id int64) error { layers := 3; return e.ClearBin(id, "TYPE-B", false, &layers) }},
-	{"PUSH EMPTY", "", func(e *Engine, id int64) error { return e.PushBin(id, 77) }},
-	{"LOAD", "", func(e *Engine, id int64) error { return e.LoadBin(id, "PART-W", declaredUOP(5), scManifest) }},
+	{"CLEAR", "PART-W", func(e *Engine, id int64) error { return e.ClearBin(id, drawn(e, id), "", false, nil) }},
+	{"PUSH AS one type", "", func(e *Engine, id int64) error { return e.ClearBin(id, drawn(e, id), "TYPE-A", false, nil) }},
+	{"PUSH AS a height", "", func(e *Engine, id int64) error {
+		layers := 3
+		return e.ClearBin(id, drawn(e, id), "TYPE-B", false, &layers)
+	}},
+	{"PUSH EMPTY", "", func(e *Engine, id int64) error { return e.PushBin(id, drawn(e, id)) }},
+	{"LOAD", "", func(e *Engine, id int64) error {
+		return e.LoadBin(id, drawn(e, id), "PART-W", declaredUOP(5), scManifest)
+	}},
 }
 
 // tapWindow is a stage 2's window, where every tap sends the bin on, at a Core
@@ -147,7 +152,7 @@ func TestPush_AfterARestartMakesTheTrip(t *testing.T) {
 		t.Fatal("the tile of a full with no trip out says nothing")
 	}
 	for _, tap := range []string{"PUSH", "a second PUSH"} {
-		testutil.MustNoErr(t, eng.PushBin(nodeID, 77), tap)
+		testutil.MustNoErr(t, eng.PushBin(nodeID, drawn(eng, nodeID)), tap)
 		if trips := scMovesFrom(t, db, window); len(trips) != 1 || trips[0].DeliveryNode != "FG-MARKET" {
 			t.Fatalf("after %s: trips out of %s = %+v, want one to FG-MARKET", tap, window, trips)
 		}
@@ -311,7 +316,7 @@ func TestPush_SaysWhyThereIsNothingToSend(t *testing.T) {
 		}
 		core.set(tripvectors.Window, true, part)
 
-		err := eng.PushBin(nodeID, 77)
+		err := eng.PushBin(nodeID, drawn(eng, nodeID))
 
 		var said *TripError
 		if !errors.As(err, &said) || said.Error() != r.None.Say(tripvectors.Window) || said.Warn != r.None.Told() {
@@ -370,7 +375,7 @@ func TestTap_ItsAnswerDoesTheSameWheneverItComes(t *testing.T) {
 				testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &bin, 2, 12), "the seat's bin")
 				eng.recordLinesideCarrier(nodeID, node.CoreNodeName, domain.KnownCarrier("PART-OLD"), domain.CarrierFromLanding)
 				testutil.MustNoErr(t, eng.db.OpenSupplyRefusal(node.CoreNodeName, "PART-W", "op"), "the part refused")
-				eng.pressesOnAck(when != "after it, from an older Core")
+				coreKeepsPresses(eng, when != "after it, from an older Core")
 
 				if late {
 					// The wait runs out with no answer in.
@@ -385,7 +390,7 @@ func TestTap_ItsAnswerDoesTheSameWheneverItComes(t *testing.T) {
 				if when == "after a restart" {
 					eng = testEngine(t, eng.db)
 					bridgeCore(t, eng, core.srv.URL)
-					eng.asks.kinds[protocol.AskLoaderRetrieve] = true
+					coreAnswersToo(eng, protocol.AskLoaderRetrieve)
 					core.bind(t, eng)
 					eng.adoptPresses()
 				}

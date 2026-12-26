@@ -137,8 +137,8 @@ func (h *Handlers) apiProcessNodeCurtainSetting(w http.ResponseWriter, r *http.R
 // process node's core_node_name, a routing row's node) against Core's node set
 // (CoreNodes): the two live in different databases, so no constraint holds the
 // link, and a name that resolves nowhere surfaces later as an order that will
-// not dispatch or a count written nowhere. An empty node set (Core not heard
-// from: a fresh Edge, a restart, a Kafka gap) skips the check and logs that it
+// not dispatch or a count written nowhere. An empty node set (a fresh Edge Core
+// has sent no list) skips the check and logs that it
 // did, since refusing setup then is worse; a non-empty set without the name
 // refuses with the sentence. A group child sent as "Group.CHILD" also matches
 // by its bare name, as the runtime keys it (bareNodeName).

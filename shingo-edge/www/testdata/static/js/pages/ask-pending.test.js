@@ -79,6 +79,8 @@ function pageContext(extra) {
         closeLoadBinModal: () => {},
         confirmHolding: async () => true,
         applyHeldReload: () => {},
+        rbSeen: { bin_id: 9, epoch: 4 },
+        redrawRows: () => {},
         parseInt, String, Number, isNaN, JSON, console, Promise,
     }, extra));
     return { ctx, toasts };

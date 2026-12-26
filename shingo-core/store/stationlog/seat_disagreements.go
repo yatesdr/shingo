@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"shingo/protocol"
 	"shingocore/store/internal/helpers"
 )
 
@@ -101,18 +100,15 @@ type latestCorrection struct {
 	era, id int64
 }
 
-// closedSince is which of cs closed after its row: a draw stood at its seat
-// (verdict row 3), or a person counted there (a count, or a bind by count,
-// whose by is no Core actor). One statement for them all, each probe bounded
-// by its correction's row as a value, so the planner reads each as a range
-// of a primary key from that row on rather than the station's whole log.
+// closedSince is which of cs closed after its row (helpers.SeatClosedSQL), in
+// its era or a later one. One statement for them all.
 func closedSince(q querier, cs []latestCorrection) (map[int]bool, error) {
 	closed := map[int]bool{}
 	if len(cs) == 0 {
 		return closed, nil
 	}
 	var b strings.Builder
-	args := []any{protocol.ActorCoreLifecycle}
+	var args []any
 	for i, c := range cs {
 		n := len(args)
 		var seat any
@@ -123,14 +119,8 @@ func closedSince(q querier, cs []latestCorrection) (map[int]bool, error) {
 		if i > 0 {
 			b.WriteString("\n\t\tUNION ALL ")
 		}
-		fmt.Fprintf(&b, `SELECT %[1]d WHERE EXISTS (SELECT 1 FROM station_log_verdicts v
-			WHERE v.station_uid = $%[2]d AND (v.era, v.id) > ($%[3]d, $%[4]d) AND v.m6_row = 3 AND v.node = $%[5]d
-			  AND v.seat = COALESCE($%[6]d::bigint, 0))
-		   OR EXISTS (SELECT 1 FROM station_log g
-			WHERE g.station_uid = $%[2]d AND (g.era, g.id) > ($%[3]d, $%[4]d)
-			  AND (g.kind = 'count' OR (g.kind = 'bind' AND g.body->>'reason' = 'count'))
-			  AND g.body->'seat' = to_jsonb($%[6]d::bigint) AND COALESCE(g.body->>'by', '') NOT IN ('', $1))`,
-			i, n+1, n+2, n+3, n+4, n+5)
+		fmt.Fprintf(&b, "SELECT %d WHERE %s", i, helpers.SeatClosedSQL(fmt.Sprintf("$%d", n+1), fmt.Sprintf("$%d", n+4),
+			fmt.Sprintf("$%d::bigint", n+5), fmt.Sprintf("$%d::bigint, $%d::bigint", n+2, n+3), maxID+", "+maxID))
 	}
 	rows, err := q.Query(b.String(), args...)
 	if err != nil {

@@ -1,10 +1,11 @@
 // station_health.go — the station counters' health lines on the process's
 // strip: stopped while the line produces, not one click per part, unreadable
 // (the production counter's tag too), and a bound position that became an A/B
-// pair. Tracked in memory from the counting events; only the deepest run-out
-// is also stored, when it grows (station_in_line.go). A counter's clicks are
-// what the poll emits for it, the sum of its tags' for a two-tag counter, so
-// the stop and the clicks per part read the sum.
+// pair. Tracked in memory from the counting events, but for the deepest
+// run-out, which is the counter's row's (line_counters.deepest_run_out,
+// deepenRunOut). A counter's clicks are what the poll emits for it, the sum of
+// its tags' for a two-tag counter, so the stop and the clicks per part read the
+// sum.
 
 package engine
 
@@ -41,9 +42,6 @@ type stationTrack struct {
 	// since the last click.
 	clicksSinceProd int64
 	prodSinceClick  int64
-	// deepest is the most production strokes ever counted between two
-	// clicks: the deepest run-out (a cart's last parts in the line).
-	deepest int64
 	// ratios: clicks per production stroke over the last intervals that had a
 	// click; a run-out's strokes with none say nothing about the tag.
 	ratios []float64
@@ -98,9 +96,8 @@ func (h *stationHealthTracker) startTrack(counterID, processID int64) {
 	h.stations[counterID] = &stationTrack{processID: processID}
 }
 
-// onStationClick counts a station counter's clicks; it reports the deepest
-// run-out when this click made it deeper (0 otherwise), for the store.
-func (h *stationHealthTracker) onStationClick(counterID, processID, delta int64) (deeper int64) {
+// onStationClick counts a station counter's clicks.
+func (h *stationHealthTracker) onStationClick(counterID, processID, delta int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.stations == nil {
@@ -111,13 +108,8 @@ func (h *stationHealthTracker) onStationClick(counterID, processID, delta int64)
 		s = &stationTrack{processID: processID}
 		h.stations[counterID] = s
 	}
-	if s.prodSinceClick > s.deepest {
-		s.deepest = s.prodSinceClick
-		deeper = s.deepest
-	}
 	s.prodSinceClick = 0
 	s.clicksSinceProd += delta
-	return deeper
 }
 
 func (h *stationHealthTracker) onRead(plcName, tagName string, failure string) {
@@ -223,7 +215,7 @@ func (e *Engine) stationHealthItems(processID int64) []CatidHealthItem {
 				Data:     map[string]any{"counter_id": lc.ID, "node": p.node, "style": p.style}})
 		}
 		s := e.stationHealth.snapshot(lc.ID, processID)
-		deepest := s.deepest
+		deepest := lc.DeepestRunOut
 		if !changeoverOpen && activeBound && stationStopped(s.prodSinceClick, deepest) {
 			items = append(items, CatidHealthItem{Kind: stationKindStopped, Severity: CatidHealthAmber,
 				Headline: fmt.Sprintf("Station counter %s stopped while the line produces", name),
@@ -249,7 +241,7 @@ func (e *Engine) stationHealthItems(processID int64) []CatidHealthItem {
 // StationCounterCard is a station counter as its card reads it: the row; the
 // median clicks per production stroke over the intervals read so far (nil
 // before the first); and the production strokes since its last click, Stopped
-// past the deepest run-out this boot has seen (the strip's measure,
+// past the deepest run-out the counter has had (the strip's measure,
 // stationStopped).
 type StationCounterCard struct {
 	counters.LineCounter
@@ -270,7 +262,7 @@ func (e *Engine) ListStationCounters(processID int64) ([]StationCounterCard, err
 	for _, lc := range list {
 		s := e.stationHealth.snapshot(lc.ID, processID)
 		c := StationCounterCard{LineCounter: lc, RatioIntervals: len(s.ratios), StrokesSinceClick: s.prodSinceClick,
-			Stopped: stationStopped(s.prodSinceClick, s.deepest)}
+			Stopped: stationStopped(s.prodSinceClick, lc.DeepestRunOut)}
 		if m, ok := median(s.ratios); ok {
 			c.Ratio = &m
 		}

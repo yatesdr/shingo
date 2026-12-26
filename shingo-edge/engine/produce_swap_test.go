@@ -89,6 +89,8 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 		logFn:   func(string, ...any) {},
 		debugFn: func(string, ...any) {},
 	}
+	eng.link = newCoreLink(eng)
+	eng.copies = newCoreCopies(eng, "")
 	eng.hourlyTracker = NewHourlyTracker(db)
 	eng.coreSync = newCoreSyncService(eng)
 	// Each ask kind's answer applied as engine.New applies it.

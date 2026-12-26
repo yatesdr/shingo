@@ -30,6 +30,9 @@ type Config struct {
 	// a take of it while mu is held.
 	saveMu lockcheck.Mutex[lockorder.ConfigSave] `yaml:"-"`
 
+	// secretMinted: Web.SessionSecret was drawn here, not read (SecretMinted).
+	secretMinted bool
+
 	// StationUID is this edge's identity: opaque, fixed once set, and the
 	// value that travels as protocol.Address.Station. Empty on a first start:
 	// main.ensureIdentity mints and persists a random uid, and Core holds the
@@ -489,6 +492,7 @@ func (l LoggingConfig) ResolveStderrSubsystems() []string {
 // before any yaml is read.
 func Defaults() *Config {
 	return &Config{
+		secretMinted: true,
 		// No identity default: StationUID starts empty and main.ensureIdentity
 		// mints one at first start.
 		// PIN: TestLoad_TheRetiredStationIDIsNoIdentity
@@ -557,13 +561,16 @@ func Load(path string) (*Config, error) {
 		}
 		return nil, err
 	}
+	minted := cfg.Web.SessionSecret
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, err
 	}
-	// Ensure session secret is never empty (YAML may have omitted it)
+	// A file that names no session secret keeps the one Defaults drew, and so
+	// does one that names it blank.
 	if cfg.Web.SessionSecret == "" {
-		cfg.Web.SessionSecret = generateSecret()
+		cfg.Web.SessionSecret = minted
 	}
+	cfg.secretMinted = cfg.Web.SessionSecret == minted
 	// Refused here, at boot, so no reader is ever built with it: kafka-go
 	// panics on some values, on the read loop's rebuild too.
 	if err := checkSessionTimeout(cfg.Messaging.Kafka.SessionTimeout); err != nil {
@@ -581,6 +588,15 @@ func (c *Config) Save(path string) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0644)
+}
+
+// SecretMinted reports whether the file this config was loaded from named no
+// session secret, so Load drew one: until a Save, every login signed with it
+// ends when this run does (main.saveSessionSecret).
+func (c *Config) SecretMinted() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.secretMinted
 }
 
 // stationID returns the station identity without locking (for internal use):

@@ -420,12 +420,14 @@ const causeReplaced = "a row re-placed from the Edge's cart"
 // should be declared from its creation (store.DB.CreateBinsAt), or by v213.
 // PIN: TestCorrection_ACountIsAddressedOnlyToTheCartAtTheSeat
 // PIN: TestCorrection_ACartWithNoDeclarationGetsNoCount
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 func recountCarts(tx *sql.Tx, station string, era, last int64, recount map[int64]string, states *pageStates,
 	cause string) error {
 	for cart, node := range recount {
 		var at int64
 		err := tx.QueryRow(`SELECT CASE WHEN p.to_node_id = n.id THEN p.bin_id ELSE 0 END
-			FROM nodes n JOIN bin_placements p ON p.from_node_id = n.id OR p.to_node_id = n.id
+			FROM nodes n CROSS JOIN LATERAL (`+latestPlacedSQL("to", "n.id", maxID)+`
+				UNION ALL `+latestPlacedSQL("from", "n.id", maxID)+`) p
 			WHERE n.name = $1 ORDER BY p.seq DESC LIMIT 1`, node).Scan(&at)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && at != cart) {
 			continue
@@ -547,22 +549,48 @@ func place(d pendingDraw, v Verdict) rowVerdict {
 	return j
 }
 
+// maxID is a row id or placement stamp above every other, in SQL.
+const maxID = "9223372036854775807"
+
+// latestPlacedSQL is the latest placement whose side ("to" or "from") names
+// node, at or below stamp (SQL expressions). It asks for the latest at any node
+// up to node and keeps it if it is node's, so only the side's node index can
+// serve it: asked for node's alone, Postgres may read back through every node's
+// placements for the last at a node quiet for long.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+func latestPlacedSQL(side, node, stamp string) string {
+	return fmt.Sprintf(`SELECT l.* FROM (
+			SELECT * FROM bin_placements WHERE %[1]s_node_id IS NOT NULL AND (%[1]s_node_id, seq) <= (%[2]s, %[3]s)
+			 ORDER BY %[1]s_node_id DESC, seq DESC LIMIT 1) l
+		 WHERE l.%[1]s_node_id = %[2]s`, side, node, stamp)
+}
+
+// placedSinceSQL is each placement whose side names node from stamp on, the
+// stamp compared beside the node for latestPlacedSQL's reason.
+func placedSinceSQL(side, node, stamp string) string {
+	return fmt.Sprintf(`SELECT * FROM bin_placements
+		 WHERE %[1]s_node_id = %[2]s AND (%[1]s_node_id, seq) >= (%[2]s, %[3]s)`, side, node, stamp)
+}
+
 // placementsAt is the placements at node from the latest arrival at or below
 // stamp t (or the upgrade's row) on, in stamp order: every placement whoseParts
 // reads for a draw at the node told t or later. A placement's applied row is
-// the one its node's side names, recorded when that side names station. One
-// statement.
+// the one its node's side names, recorded when that side names station. It
+// reads none before that arrival. One statement.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 func placementsAt(tx *sql.Tx, station, node string, t int64) ([]NodePlacement, error) {
 	rows, err := tx.Query(`WITH n AS (SELECT id FROM nodes WHERE name = $1),
-		lo AS (SELECT COALESCE(max(p.seq), 0) AS seq FROM bin_placements p, n
-		        WHERE p.to_node_id = n.id AND (p.seq <= $2 OR p.source = $3))
+		lo AS (SELECT n.id, COALESCE(
+		         (SELECT max(p.seq) FROM (`+placedSinceSQL("to", "n.id", "$2")+`) p WHERE p.source = $3),
+		         (SELECT p.seq FROM (`+latestPlacedSQL("to", "n.id", "$2")+`) p), 0) AS seq FROM n)
 		SELECT p.seq, p.bin_id, COALESCE(b.payload_code, ''), p.source,
-		       p.to_node_id IS NOT DISTINCT FROM n.id, p.from_node_id IS NOT DISTINCT FROM n.id,
-		       CASE WHEN p.to_node_id = n.id THEN p.to_station_uid ELSE p.from_station_uid END IS NOT DISTINCT FROM $4,
-		       COALESCE(CASE WHEN p.to_node_id = n.id THEN p.to_era ELSE p.from_era END, 0),
-		       COALESCE(CASE WHEN p.to_node_id = n.id THEN p.to_applied ELSE p.from_applied END, 0)
-		  FROM bin_placements p CROSS JOIN n CROSS JOIN lo LEFT JOIN bins b ON b.id = p.bin_id
-		 WHERE (p.to_node_id = n.id OR p.from_node_id = n.id) AND p.seq >= lo.seq
+		       p.to_node_id IS NOT DISTINCT FROM lo.id, p.from_node_id IS NOT DISTINCT FROM lo.id,
+		       CASE WHEN p.to_node_id = lo.id THEN p.to_station_uid ELSE p.from_station_uid END IS NOT DISTINCT FROM $4,
+		       COALESCE(CASE WHEN p.to_node_id = lo.id THEN p.to_era ELSE p.from_era END, 0),
+		       COALESCE(CASE WHEN p.to_node_id = lo.id THEN p.to_applied ELSE p.from_applied END, 0)
+		  FROM lo CROSS JOIN LATERAL (`+placedSinceSQL("to", "lo.id", "lo.seq")+`
+		         UNION ALL `+placedSinceSQL("from", "lo.id", "lo.seq")+` AND to_node_id IS DISTINCT FROM lo.id) p
+		  LEFT JOIN bins b ON b.id = p.bin_id
 		 ORDER BY p.seq`, node, t, helpers.PlacedByUpgrade, station)
 	if err != nil {
 		return nil, fmt.Errorf("read the placements at %s: %w", node, err)
@@ -655,6 +683,12 @@ type waiting struct {
 	node                                      string
 }
 
+// waitsSQL picks the waiting verdicts, written as idx_station_log_verdicts_waits's
+// predicate: with the verdict a parameter, a plan made for any value cannot use
+// that index.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+const waitsSQL = `verdict = '` + VerdictWaits + `'`
+
 // settleWaits settles each of the station's waiting draws whose seat's next
 // cart row, or seat deletion, Core now holds (settleWait): stands on its cart,
 // or flagged; it returns the keys of those that settled standing. One
@@ -663,7 +697,7 @@ type waiting struct {
 func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates) ([]verdictKey, error) {
 	rows, err := tx.Query(`SELECT era, id, COALESCE(seat, 0), COALESCE(node, ''), COALESCE(cart, 0), lift_seq,
 		       COALESCE(lift_applied, 0)
-		FROM station_log_verdicts WHERE station_uid = $1 AND verdict = $2 ORDER BY era, id`, station, VerdictWaits)
+		FROM station_log_verdicts WHERE station_uid = $1 AND `+waitsSQL+` ORDER BY era, id`, station)
 	if err != nil {
 		return nil, fmt.Errorf("read station %s's waiting draws: %w", station, err)
 	}
@@ -700,11 +734,11 @@ func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates
 	return stood, nil
 }
 
-// settleOne settles one waiting draw on the rows Core holds after its lift's
-// applied row, and returns the verdict it settled on; "" for one still
-// waiting, which is left. Two statements where it settles.
+// settleOne settles one waiting draw on the rows Core holds that bear on it
+// (tailRows), and returns the verdict it settled on; "" for one still waiting,
+// which is left. Two statements where it settles.
 func settleOne(tx *sql.Tx, station string, w waiting) (string, error) {
-	tail, err := tailRows(tx, station, w.era, w.liftApplied)
+	tail, err := tailRows(tx, station, w.era, w.liftApplied, w.id)
 	if err != nil {
 		return "", err
 	}
@@ -724,16 +758,25 @@ func settleOne(tx *sql.Tx, station string, w waiting) (string, error) {
 	return verdict, nil
 }
 
-// tailRows is the rows settleWait reads, in id order: the station's cart
-// words, seat deletions, starts and "Core not heard" rows in era above row
-// from. One statement.
-func tailRows(tx *sql.Tx, station string, era, from int64) ([]Tail, error) {
+// tailRows is the rows settleWait reads for draw, in id order: the station's
+// starts and "Core not heard" rows in era above row from (0 where the lift
+// names no row of the era), each on its own index, and the cart words and seat
+// deletions above draw, the ones it settles on. One statement.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+func tailRows(tx *sql.Tx, station string, era, from, draw int64) ([]Tail, error) {
+	// maxID bounds nothing: Postgres takes a range closed at both ends for a
+	// short one and goes to it by the key, and an open one for a third of the
+	// log.
 	rows, err := tx.Query(`SELECT id, kind, COALESCE(body->>'node', ''),
 		       CASE WHEN jsonb_typeof(body->'stamp') = 'number' THEN (body->>'stamp')::numeric::bigint ELSE 0 END,
 		       CASE WHEN jsonb_typeof(body->'seat') = 'number' THEN (body->>'seat')::numeric::bigint ELSE 0 END
-		  FROM station_log WHERE station_uid = $1 AND era = $2 AND id > $3 AND kind = ANY($4::text[])
-		 ORDER BY id`, station, era, from,
-		[]string{KindTold, KindSeatDeleted, protocol.LogKindStart, KindCoreNotHeard})
+		  FROM (SELECT * FROM station_log WHERE station_uid = $1 AND era = $2 AND id > $3
+		               AND kind = '`+protocol.LogKindStart+`'
+		        UNION ALL SELECT * FROM station_log WHERE station_uid = $1 AND era = $2 AND id > $3
+		               AND kind IN `+coreLinkKinds+` AND kind = '`+KindCoreNotHeard+`'
+		        UNION ALL SELECT * FROM station_log WHERE station_uid = $1 AND era = $2 AND id > $4 AND id <= `+maxID+`
+		               AND kind IN ('`+KindTold+`', '`+KindSeatDeleted+`')) t
+		 ORDER BY id`, station, era, from, draw)
 	if err != nil {
 		return nil, fmt.Errorf("read station %s's rows after %d: %w", station, from, err)
 	}
@@ -753,8 +796,8 @@ func tailRows(tx *sql.Tx, station string, era, from int64) ([]Tail, error) {
 // waiting draws applied WaitAcks or more acks before acks. One statement.
 func expireWaits(tx *sql.Tx, station string, acks int64) error {
 	if _, err := tx.Exec(`UPDATE station_log_verdicts SET verdict = $2, reason = $3, settled_at = now()
-		WHERE station_uid = $1 AND verdict = $4 AND ack_mark + $5 <= $6`,
-		station, VerdictFlagged, "no cart word followed", VerdictWaits, WaitAcks, acks); err != nil {
+		WHERE station_uid = $1 AND `+waitsSQL+` AND ack_mark + $4 <= $5`,
+		station, VerdictFlagged, "no cart word followed", WaitAcks, acks); err != nil {
 		return fmt.Errorf("end station %s's waits: %w", station, err)
 	}
 	return nil

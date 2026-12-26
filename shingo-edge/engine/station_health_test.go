@@ -4,9 +4,11 @@ package engine
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol/testutil"
 	"shingoedge/plc"
+	"shingoedge/store/counters"
 	"shingoedge/store/processes"
 )
 
@@ -25,8 +27,13 @@ func (r *pairRig) prodStroke(n int) {
 	}
 }
 
+// stationClick counts n clicks at the station as the poll does (countLineRead).
 func (r *pairRig) stationClick(lc int64, n int) {
-	stationTick(r.eng, lc, r.pid, plc.TickIdentity{StyleID: r.style, Kind: plc.TickToday}, int64(n))
+	row, err := r.db.GetLineCounter(lc)
+	testutil.MustNoErr(r.t, err, "the station counter")
+	r.eng.countLineRead(plc.CountedLineRead{CounterID: lc, ProcessID: r.pid, Delta: int64(n), DeepestRunOut: row.DeepestRunOut,
+		ID: plc.TickIdentity{StyleID: r.style, Kind: plc.TickToday}, At: time.Now(),
+		Write: func(counters.DBTX) (bool, error) { return true, nil }})
 }
 
 // TestHealth_QuietThroughARunOut: a cart's run-out (the line produces from the
@@ -238,4 +245,107 @@ func TestHealth_PairWarningNamesTheStyleThatPairsIt(t *testing.T) {
 	if !ok || !strings.Contains(it.Headline, "STYLE-PAIRS") {
 		t.Errorf("paired item = %+v, want the pairing style named", it)
 	}
+}
+
+// polledStation is a startedRig whose position is counted at a station counter,
+// both read by the poll: line counts n parts on the production counter, click n
+// clicks at the station, and card is the station's.
+type polledStation struct {
+	*startedRig
+	lc     int64
+	clicks float64
+}
+
+func newPolledStation(t *testing.T) *polledStation {
+	t.Helper()
+	p := &polledStation{startedRig: newStartedRig(t), clicks: 10}
+	p.lc = stationCounter(t, p.db, p.pid, p.node)
+	p.click(0)
+	return p
+}
+
+func (p *polledStation) line(n int) {
+	p.t.Helper()
+	p.counter += float64(n)
+	p.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Prod_Counter_01", p.counter)
+	p.pass(func() bool {
+		rp, err := p.db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
+		return err == nil && float64(rp.LastCount) == p.counter
+	})
+}
+
+func (p *polledStation) click(n int) {
+	p.t.Helper()
+	p.clicks += float64(n)
+	p.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Station_Counter_01", p.clicks)
+	p.pass(func() bool {
+		lc, err := p.db.GetLineCounter(p.lc)
+		return err == nil && lc.LastPollAt != nil && float64(lc.LastCount) == p.clicks
+	})
+}
+
+// restart stops the station and starts it, both counters where they stood.
+func (p *polledStation) restart() {
+	p.t.Helper()
+	p.start()
+	p.line(0)
+	p.click(0)
+}
+
+// wantStopped fails unless the strip and the station's card both say want.
+func (p *polledStation) wantStopped(when string, want bool) {
+	p.t.Helper()
+	cards, err := p.eng.ListStationCounters(p.pid)
+	testutil.MustNoErr(p.t, err, "the cards")
+	it, shown := healthKinds(p.t, p.eng, p.pid)[stationKindStopped]
+	if len(cards) != 1 || cards[0].Stopped != want || shown != want {
+		p.t.Errorf("%s: the strip says stopped %t (%s), the card %+v; want %t", when, shown, it.Detail, cards, want)
+	}
+}
+
+// TestHealth_TheDeepestRunOutOutlastsARestart: a run-out no deeper than one the
+// station has had is not a stop, before a restart and after it; one deeper is.
+func TestHealth_TheDeepestRunOutOutlastsARestart(t *testing.T) {
+	t.Parallel()
+	p := newPolledStation(t)
+	p.click(1)
+	p.line(30)
+	p.click(1)
+	p.line(25)
+	p.wantStopped("25 strokes after a run-out of 30", false)
+	p.click(1)
+	p.restart()
+	p.line(28)
+	p.wantStopped("28 strokes after a restart", false)
+	p.line(3)
+	p.wantStopped("31 strokes after a restart", true)
+}
+
+// TestHealth_TheFirstRunOutSinceAStartIsLearnt: the click that ends the
+// strokes since the start ends a run-out of at least that many.
+func TestHealth_TheFirstRunOutSinceAStartIsLearnt(t *testing.T) {
+	t.Parallel()
+	p := newPolledStation(t)
+	p.line(30)
+	p.click(1)
+	p.line(25)
+	p.wantStopped("25 strokes after a run-out of 30", false)
+}
+
+// TestHealth_ACatchUpEndsNoRunOut: clicks counted at once after the station's
+// tag could not be read came while the line ran, and say nothing of a run-out:
+// stored as one, their strokes would hide every shorter stop from then on.
+func TestHealth_ACatchUpEndsNoRunOut(t *testing.T) {
+	t.Parallel()
+	p := newPolledStation(t)
+	p.click(1)
+	p.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Station_Counter_01", "unread")
+	p.pass(func() bool { // the station is read after the line: its next clicks could be there first
+		_, _, bad := p.eng.stationHealth.unreadable("plc", "MES_Cell.Station_Counter_01")
+		return bad
+	})
+	p.line(50)
+	p.click(50)
+	p.line(25)
+	p.wantStopped("25 strokes after 50 whose clicks came together", true)
 }

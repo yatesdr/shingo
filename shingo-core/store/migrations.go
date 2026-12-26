@@ -239,6 +239,7 @@ func migrationList() []migration {
 		{217, "idx_station_log_verdicts_cart_stay: a cart's verdicts by the stamp of their stay, then station and log row, so a cart's count reads the verdicts after its latest declaration and not every one it had (stationlog.FoldCarts); down drops it", v217Up, v217Verify, v217Down},
 		{218, "orders.recovers_order_id's comment: a cancelled or failed order's deck or set-down return, or the bins page's Return of an ended order's bin; down puts v185's text back", v218Up, nil, v218Down},
 		{219, "idx_orders_home_clear: the live home clears' orders by delivery node, partial on the clear's prefix and a status not terminal, so a live clear's read (helpers.LiveClearOnNodeSQL) reads the clears running and not every order; down drops it", v219Up, v219Verify, v219Down},
+		{220, "idx_station_log_person_count: the log rows a person counted a seat by, by station, seat and row, so whether a seat's disagreement closed (helpers.SeatClosedSQL) reads the seat's counts since and not every row the station wrote; down drops it", v220Up, v220Verify, v220Down},
 	}
 }
 

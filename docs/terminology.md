@@ -629,7 +629,9 @@ right one stands there or is on its way. The station asks Core to keep it (`spar
 `shingo-edge/engine/keep_staged_keeper.go`) while its switches allow: a person's stop, the line's switch, an idle line,
 a changeover. Core decides what the spot needs on its own rows and makes one order at most (`plan.KeepSpot`,
 `Dispatcher.KeepSpare`): a retrieve to a bare spot, or the take-home of a bin that is not the spare. Naming one turns
-keep-staged on, in every swap mode; blank is off.
+keep-staged on, in every swap mode; blank is off. A spot that a save, a START or a CANCEL leaves with no line to keep
+it is on record (`keeper_states.left_spots`, `processes.LeaveSpot`) and asked clear each minute, through a restart,
+until Core has nothing to do there, a line keeps it again, or a person has stopped keep-staged at the line that left it.
 
 ### Changeover
 

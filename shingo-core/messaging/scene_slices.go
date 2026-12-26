@@ -8,8 +8,8 @@ import (
 )
 
 // sceneSlices reads the vendor scene and projects it for one Edge's node list:
-// every name every time (the key-route validator and the guards that read
-// absence need the whole name set), the geometry only when the Edge's revision
+// every name every time (an older Edge's key-route validator reads them off
+// each list), the geometry only when the Edge's revision
 // is not this one (nothing cached, a stale cache and an older binary look the
 // same), and the revision the rows were cut at. A failed read keeps the node
 // list and mints no revision, as the Edge replaces its durable cache only on a

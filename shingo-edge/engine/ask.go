@@ -19,29 +19,18 @@ import (
 // on the Edge outbox, answered on Core's by a reply whose CorID is the ask's
 // envelope ID. The waiter is memory only: past its wait a tap returns
 // ErrAskPending, and the answer, whenever it comes, is applied by its kind
-// (HandleEdgeAnswer: its rows into the bins table, then askAppliersByKind's
+// (HandleEdgeAnswer: its rows into the held bins copy, then askAppliersByKind's
 // applier), so one landing after a restart still heals what the tap changed.
 // A question Core never got is forgotten AskTTL plus askForgetSlack after it
-// was sent (forgetExpiredLocked); a press is kept (press.go). A sender sends
-// only a kind Core's last heartbeat ack named (CoreAnswers), so Core deploys
-// first.
+// was sent (forgetExpiredLocked); a press is kept (press.go). Whether Core gets
+// an ask at all is one rule (corelink.Link.Takes), by the kinds its heartbeat ack
+// names, so Core deploys first.
 
 // ErrAskPending is an ask whose answer did not arrive within the wait. It was
 // sent; the answer will be applied when it comes. A write door shows
 // askPendingNotice in its place (www writeAskPending); a read-ask's refusal
 // carries this text to the operator (a changeover start's preflight).
 var ErrAskPending = errors.New("sent; Core has not answered yet")
-
-// ErrCoreDoesNotAnswer is an act refused before anything was sent: the last
-// heartbeat ack did not name its kind (no ack yet, or a Core older than this
-// Edge). Wrapped with the kind by doesNotAnswer.
-var ErrCoreDoesNotAnswer = errors.New("Core does not answer it")
-
-// doesNotAnswer is the refusal of an ask of kind that the last ack did not
-// name: nothing was sent.
-func doesNotAnswer(kind string) error {
-	return fmt.Errorf("Core does not answer the %s ask yet: %w", kind, ErrCoreDoesNotAnswer)
-}
 
 // askForgetSlack is how long past an ask's expiry the Edge keeps its pending
 // entry: Core's late answer (AnswerExpired) still crosses the broker.
@@ -121,25 +110,24 @@ func (e *Engine) AskLate(kind string, body any, wait time.Duration, late func(*p
 	return e.ask(kind, body, wait, late, nil)
 }
 
-// askBook is every ask sent and not yet answered, by envelope ID, and the
-// kinds the last ack said Core answers.
+// askBook is every ask sent and not yet answered, by envelope ID, and what is
+// owed to Core's next ack.
 type askBook struct {
 	mu      lockcheck.Mutex[lockorder.Asks]
 	pending map[string]*pendingAsk
-	kinds   map[string]bool
 	// waitClock is what a tap's wait for its answer runs on (waitsOn): nil is
 	// the wall clock, as every Edge runs it. A test sets one to say when a
 	// wait has run out instead of waiting AskWait out.
 	waitClock clock.Clock
 	// seats is the seat repair's memory, by process node: each seat whose cart
 	// differs from the bins copy's (compareSeats). Memory only: a restart
-	// compares again from the first snapshot.
+	// compares again, from the first copy an ack confirms or Core sends.
 	seats map[int64]*seatWatch
-	// owed is each seat repair not sent because no ack had yet named Core's
-	// kinds (kinds nil: a restarted Edge), by process node: a delivery not
-	// bound (askDeliveredSeat) or a seat just made (askMadeSeats, boot's seat
-	// pass); and each about a seat just made whose ask Core did not hear in
-	// its life (oweExpiredMadeSeatLocked). The next ack takes it (setAskKinds).
+	// owed is each seat repair not sent because no ack had come since this Edge
+	// started (corelink.Link.Heard), by process node: a delivery not bound
+	// (askDeliveredSeat) or a seat just made (askMadeSeats, boot's seat pass);
+	// and each about a seat just made whose ask Core did not hear in
+	// its life (oweExpiredMadeSeatLocked). The next ack takes it (asksOnAck).
 	// Memory only.
 	// PIN: TestSeatRepair_ADeliveredNotBoundBeforeTheFirstAckAsksOnIt, TestSeatRepair_ASeatMadeBeforeTheFirstAckAsksOnIt
 	// PIN: TestSeatRepair_AMadeSeatsExpiredAskIsOwedToTheNextAck
@@ -157,9 +145,6 @@ type askBook struct {
 	// (sweepChangeovers). Memory only: boot and the minute pass read the rows.
 	// PIN: TestChangeoverCancel_AnExpiredActIsAskedAgainWhenCoreAnswers
 	actsOwed map[int64]bool
-	// keeps is whether the last ack said Core checks a press an hour late
-	// (EdgeHeartbeatAck.KeepPresses): a press goes with no expiry only then.
-	keeps bool
 	// presses is the last press kept at each place (press.place): out until
 	// Core answers, then Core's refusal until the next press there. Memory
 	// only; boot reads the ones out off the outbox (adoptPresses).
@@ -181,11 +166,10 @@ func (b *askBook) waitsOn() clock.Clock {
 // carries, each nil for an ask this Edge does not hold or one that has none.
 type askApplier func(e *Engine, answer *protocol.EdgeAnswer, seat *seatAsk, p *press)
 
-// setAskKinds takes the kinds the last heartbeat ack advertised. nil (an ack
-// without the field) is a Core that answers no asks. Each ack also forgets the
-// asks past their forget time (forgetExpiredLocked) and takes the seat repairs
-// owed: until Core's kinds were known (askDeliveredSeat, askMadeSeats), or
-// since, about a seat just made whose ask Core did not hear
+// asksOnAck is what each ack does for the asks, by the kinds it named:
+// it forgets the asks past their forget time (forgetExpiredLocked) and takes the
+// seat repairs owed: until Core's kinds were known (askDeliveredSeat,
+// askMadeSeats), or since, about a seat just made whose ask Core did not hear
 // (oweExpiredMadeSeatLocked); it sends them when it names the seat repair
 // (askOwedDeliveries), and the ack after finds none owed. It is also the sweep
 // of the seats a claim write made whose claims report never came: the second
@@ -193,13 +177,9 @@ type askApplier func(e *Engine, answer *protocol.EdgeAnswer, seat *seatAsk, p *p
 // each changeover's act that is owed (actsOwed).
 // PIN: TestSeatRepair_ASeatMadeBeforeTheFirstAckAsksOnIt, TestSeatRepair_AMadeSeatsExpiredAskIsOwedToTheNextAck
 // PIN: TestSeatRepair_AClaimSavesSeatIsAskedBehindItsClaimsReport, TestChangeoverCancel_AnExpiredActIsAskedAgainWhenCoreAnswers
-func (e *Engine) setAskKinds(kinds []string) {
-	set := make(map[string]bool, len(kinds))
-	for _, k := range kinds {
-		set[k] = true
-	}
+func (e *Engine) asksOnAck() {
+	repairs := e.link.Takes(protocol.AskSeatRepair) == nil
 	e.asks.mu.Lock()
-	e.asks.kinds = set
 	e.forgetExpiredLocked(clock.Now())
 	owed := e.asks.owed
 	e.asks.owed = nil
@@ -207,32 +187,15 @@ func (e *Engine) setAskKinds(kinds []string) {
 	e.asks.actsOwed = nil
 	unreported := e.claimsWaitDueLocked()
 	e.asks.mu.Unlock()
-	if set[protocol.AskSeatRepair] && len(owed) > 0 {
+	if repairs && len(owed) > 0 {
 		e.askOwedDeliveries(owed)
 	}
-	if set[protocol.AskSeatRepair] && len(unreported) > 0 {
+	if repairs && len(unreported) > 0 {
 		e.askMadeSeats(unreported)
 	}
 	for coID := range acts {
 		e.actAskedAgain(coID)
 	}
-}
-
-// CoreAnswers reports whether the last heartbeat ack named kind: whether an
-// ask of it will be answered.
-func (e *Engine) CoreAnswers(kind string) bool {
-	e.asks.mu.Lock()
-	defer e.asks.mu.Unlock()
-	return e.asks.kinds[kind]
-}
-
-// coreHeard reports whether a heartbeat ack has come since this Edge started:
-// until one does, CoreAnswers names no kind for want of the ack, not because
-// Core does not answer it.
-func (e *Engine) coreHeard() bool {
-	e.asks.mu.Lock()
-	defer e.asks.mu.Unlock()
-	return e.asks.kinds != nil
 }
 
 // Ask sends one ask of kind with body and waits up to wait for its answer.
@@ -418,7 +381,7 @@ func (o *outAsk) await(wait time.Duration) (*protocol.EdgeAnswer, error) {
 // clock and the forget time on the message clock, and they differ (in the sim
 // the forget slack is not scaled with the message clock); a long wait (Add
 // part's partCreateWait) would otherwise lose a late answer it was waiting
-// for. Run at each ask and each heartbeat ack (setAskKinds); a seat just
+// for. Run at each ask and each heartbeat ack (asksOnAck); a seat just
 // made's seat repair, or a changeover's act, it drops is owed to the ack
 // running it, or to Core's next (oweExpiredMadeSeatLocked, oweActLocked).
 // PIN: TestCreatePart_AWaitingTapKeepsItsAskPastTheForgetTime, TestSeatRepair_AMadeSeatsExpiredAskIsOwedToTheNextAck
@@ -437,7 +400,7 @@ func (e *Engine) forgetExpiredLocked(now time.Time) {
 }
 
 // HandleEdgeAnswer takes Core's answer to an ask (edge.answer). It is applied
-// by its kind first — its rows into the bins table, then the kind's applier,
+// by its kind first — its rows into the held bins copy, then the kind's applier,
 // given the held ask's seat and press — whether or not a waiter is alive, and
 // then handed to the waiter if one is. An answer for an ask this Edge does not
 // hold (sent before a restart, or a replayed copy of one already taken) is
@@ -616,7 +579,8 @@ func refusalOf(a *protocol.EdgeAnswer) *CoreRefusal {
 }
 
 // askOrRefuse sends req as an ask of kind and decodes its answer, when Core
-// answers that kind; refused before sending otherwise (doesNotAnswer).
+// answers that kind; refused before sending otherwise, with why
+// (corelink.Link.Takes).
 // ErrAskPending means the ask is out and unanswered after AskWait.
 func askOrRefuse[T any](e *Engine, kind string, req any) (*T, error) {
 	return askOrRefuseWithin[T](e, kind, req, AskWait)
@@ -625,8 +589,8 @@ func askOrRefuse[T any](e *Engine, kind string, req any) (*T, error) {
 // askOrRefuseWithin is askOrRefuse with the tap's wait named: AskWait for
 // every kind but Add part's (partCreateWait).
 func askOrRefuseWithin[T any](e *Engine, kind string, req any, wait time.Duration) (*T, error) {
-	if !e.CoreAnswers(kind) {
-		return nil, doesNotAnswer(kind)
+	if why := e.link.Takes(kind); why != nil {
+		return nil, why
 	}
 	a, err := e.Ask(kind, req, wait)
 	if err != nil {
@@ -736,14 +700,7 @@ func (p preflightAsker) PreflightInventory(payloads []string) (*service.Prefligh
 // pending — is "cannot check now", and the REQUEST goes on without the picker,
 // Core choosing the oldest, as when Core could not be read.
 func (e *Engine) HeldPartials(payloadCode string) ([]protocol.HeldPartial, error) {
-	if !e.CoreAnswers(protocol.AskHeldPartials) {
-		return nil, fmt.Errorf("held partials: %w", doesNotAnswer(protocol.AskHeldPartials))
-	}
-	a, err := e.Ask(protocol.AskHeldPartials, protocol.HeldPartialsRequest{PayloadCode: payloadCode}, AskWait)
-	if err != nil {
-		return nil, fmt.Errorf("held partials: %w", err)
-	}
-	list, err := askInto[[]protocol.HeldPartial](a)
+	list, err := askOrRefuse[[]protocol.HeldPartial](e, protocol.AskHeldPartials, protocol.HeldPartialsRequest{PayloadCode: payloadCode})
 	if err != nil {
 		return nil, fmt.Errorf("held partials: %w", err)
 	}

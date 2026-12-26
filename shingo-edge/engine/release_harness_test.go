@@ -248,7 +248,7 @@ func newRelHarness(t *testing.T) *relHarness {
 	// The board resolves a Core loader's node, and a cart's part from the bins
 	// copy, as engine.New wires them.
 	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
-	eng.stationService.SetBinsRowResolver(eng.heldBinsRow)
+	eng.stationService.SetBinsRowResolver(eng.copies.BinsRow)
 
 	mut := uop.New(db, "test.station", db, db)
 	eng.SetInventoryDeltaSink(mut)

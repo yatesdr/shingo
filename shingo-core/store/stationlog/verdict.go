@@ -317,7 +317,7 @@ const (
 )
 
 // settleWait is row 7's wait for draw id at seat (node) against tail, the
-// station's log rows above the lift's applied row in id order. It waits for
+// station's log rows that bear on it (tailRows), in id order. It waits for
 // the seat's next cart row, the first told row at node above id: the wait
 // stands when that row carries the lift's stamp, whatever its word (a pickup,
 // a retire, the seat repair's heal), and no start row and no "Core not heard"

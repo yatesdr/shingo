@@ -382,6 +382,7 @@ var blankStationSites = map[string]bsSite{
 	"store:v202DrawsSQL":       history(`SQL station = '' ×1`, "v202's draws copy: a ledger row with no station has no station's log to copy into"),
 	"store:v205CollapseSQL":    history(`Core actor name ×1`, "v205's collapse of the seat corrections: a count row in a station's log whose actor is Core's lifecycle (as protocol.IsLifecycleActor reads it) settles no disagreement; the actor is the log row's, not an order's"),
 	"store:v219Up":             history(`Core actor name ×1`, "v219's index predicate: a home clear's edge_uuid prefix (helpers.ClearUUIDPrefix), an order's ref and no actor's name"),
+	"store:v220Up":             history(`Core actor name ×1`, "v220's index predicate: a person's count, whose by is not Core's own actor (helpers.PersonCountSQL)"),
 }
 
 // TestCensus_BlankStationSites holds blankStationSites to the tree: every

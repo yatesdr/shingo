@@ -4,7 +4,7 @@ import { toast } from '/static/shared/notice.js';
 import { countBracketed, typedNote } from '/static/shared/count-words.js';
 import { getView, claimedNodes, getLink } from './operator-state.js';
 import { tileView } from './operator-tile.js';
-import { loaderOf, isDedicated, isUnloaderWindow, outboundOf, pressWaits, windowAct, boardLayout, isBoard, staleSign } from './operator-board-model.js';
+import { loaderOf, isDedicated, isUnloaderWindow, outboundOf, pressWaits, binSeen, windowAct, boardLayout, isBoard, staleSign } from './operator-board-model.js';
 import { clearChoices, choiceLabel, heightWords, isLit, clearHighlight } from './operator-board-model.js';
 import { ratioFor } from './operator-board-model.js';
 import { binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
@@ -336,12 +336,12 @@ function postFromBar(a, url, body) {
 export const boardActs = {
     act: function (a) {
         switch (a.kind) {
-        case 'load': openLoadBinRef(a.node, a.codes, 0); break;
-        case 'unload': confirmUnloadSwap(a.node, a.carriers, a.discarding, a.leavesBare, a.lit, a.cart); break;
-        case 'unload-held': confirmUnloadHeld(a.node, a.heldFor, a.count, a.stageTwo, a.pack, a.part); break;
-        case 'push-empty': confirmPushEmpty(a.node, a.bin, a.carriers, a.bare, a.lit, a.stageTwo, a.cart); break;
-        case 'push': confirmPush(a.node, a.bin, a.payload, a.cart); break;
-        case 'clear-home': confirmClearLoaderHome(a.node, a.home, a.spot, a.partial); break;
+        case 'load': openLoadBinRef(a.node, a.codes, a.saw); break;
+        case 'unload': confirmUnloadSwap(a.node, a.saw, a.carriers, a.discarding, a.leavesBare, a.lit, a.cart); break;
+        case 'unload-held': confirmUnloadHeld(a.node, a.saw, a.heldFor, a.count, a.stageTwo, a.pack, a.part); break;
+        case 'push-empty': confirmPushEmpty(a.node, a.saw, a.carriers, a.bare, a.lit, a.stageTwo, a.cart); break;
+        case 'push': confirmPush(a.node, a.saw, a.payload, a.cart); break;
+        case 'clear-home': confirmClearLoaderHome(a.node, a.saw, a.home, a.spot, a.partial); break;
         case 'modal': openModalRef(a.node); break;
         case 'request-empty': postFromBar(a, '/api/process-nodes/' + a.node + '/request-empty', {}); break;
         case 'request-full': postFromBar(a, '/api/process-nodes/' + a.node + '/request-full', { payload_code: a.payload }); break;
@@ -413,8 +413,9 @@ export function renderGrid() {
 // the panel has ONE primary button, PARTIAL OFF · EMPTY ON, named for both
 // motions the person makes before the tap; the cart is then a dressed empty
 // the line may fetch. COUNT is a small secondary beside it, the one correction
-// for a lost count. At any other unloader window: COUNT and UNLOAD.
-function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
+// for a lost count. At any other unloader window: COUNT and UNLOAD. saw is the
+// bin the tile drew (binSeen), which both name.
+function confirmUnloadHeld(nodeID, saw, line, count, stageTwo, pack, part) {
     var overlay = el('div', { className: 'os-co-picker-overlay' });
     var panel = el('div', { className: 'os-co-picker os-co-picker--one-tap' });
     panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Partial, held for ' + (line || 'its line') }));
@@ -434,14 +435,14 @@ function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
             sends: true,
             note: function(qty) { return typedNote(qty, ratio, pack); },
             onOk: function(_n, qty) {
-                return postAction('/api/process-nodes/' + nodeID + '/record-count', { actual_uop: qty }, loadViewRef);
+                return postAction('/api/process-nodes/' + nodeID + '/record-count', Object.assign({ actual_uop: qty }, saw), loadViewRef);
             },
         });
     });
     var go = el('button', { className: 'os-co-picker-btn', textContent: stageTwo ? 'PARTIAL OFF · EMPTY ON' : 'UNLOAD', dataset: SENDS });
     go.addEventListener('click', function() {
         overlay.remove();
-        postAction('/api/process-nodes/' + nodeID + '/clear-bin', { unload: true }, loadViewRef);
+        postAction('/api/process-nodes/' + nodeID + '/clear-bin', Object.assign({ unload: true }, saw), loadViewRef);
     });
     if (stageTwo) {
         panel.appendChild(go);
@@ -488,6 +489,7 @@ function goesTo(nodeID) {
 // confirms the inbound full was received, sends the empty back and pulls the
 // next full, and cannot be undone mid-shift. Exported for the node modal's
 // CLEAR BIN on an unloader (operator-modal.js).
+//   saw         the bin the tile drew (binSeen), which the clear names.
 //   carriers    the tile's carrier list (loader.carriers, service carriersFor):
 //               the bin types Core's catalog gives the window's parts, or every
 //               type when its parts match none, so no empty menu; empty when
@@ -506,9 +508,9 @@ function goesTo(nodeID) {
 // the type with each wanted height ("TOTE-1 · 3 high") and, with a "Tops &
 // bottoms" row, "TOTE-1 · tops & bottoms" (layers 0) (clearChoices).
 // PIN: TestJSUnits/operator-render-clear-panels.test.js
-export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit, cartType) {
+export function confirmUnloadSwap(nodeID, saw, carriers, discarding, leavesBare, lit, cartType) {
     if (leavesBare) {
-        confirmFullOff(nodeID, discarding);
+        confirmFullOff(nodeID, saw, discarding);
         return;
     }
     const choices = clearChoices(getView(), carriers, cartType, lit);
@@ -538,7 +540,7 @@ export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit,
                 textContent: choiceLabel(choice), dataset: SENDS });
             btn.addEventListener('click', function() {
                 overlay.remove();
-                postAction('/api/process-nodes/' + nodeID + '/clear-bin', clearBody(choice), loadViewRef);
+                postAction('/api/process-nodes/' + nodeID + '/clear-bin', clearBody(saw, choice), loadViewRef);
             });
             panel.appendChild(btn);
         });
@@ -548,7 +550,7 @@ export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit,
         confirm.addEventListener('click', function() {
             overlay.remove();
             postAction('/api/process-nodes/' + nodeID + '/clear-bin',
-                autoCode ? { bin_type_code: autoCode } : undefined, loadViewRef);
+                autoCode ? clearBody(saw, choices[0]) : saw, loadViewRef);
         });
         panel.appendChild(confirm);
     }
@@ -562,24 +564,24 @@ export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit,
     showOverlay(overlay);
 }
 
-// clearBody is the clear-bin body a CLEAR choice posts: its type, and its
-// layers where it names a height.
-function clearBody(choice) {
+// clearBody is the clear-bin body a CLEAR choice posts: the bin seen, its type,
+// and its layers where it names a height.
+function clearBody(saw, choice) {
     const body = { bin_type_code: choice.bin_type };
     if (typeof choice.layers === 'number') body.layers = choice.layers;
-    return body;
+    return Object.assign(body, saw);
 }
 
-// oneTapPanel is the two-stage unloader's panel: a title, what to do, one
-// button that posts clear-bin with a blank code, the line saying what happens
-// next, and CANCEL. It names no type: Core stamps the cart from its own type.
-// heights, when given, are the wanted heights beside the one button (stage 2's
+// oneTapPanel is the two-stage unloader's panel: a title, what to do, one button
+// that posts clear-bin of the bin seen (saw) with a blank code, the line saying
+// what happens next, and CANCEL. It names no type: Core stamps the cart from its
+// own type. heights, when given, are the wanted heights beside the one button (stage 2's
 // Send on for a type the group wants heights of): the label alone, posting no
 // layers, then the label with each height ("Send on · 3 high", "Send on · tops
 // & bottoms"), each posting the CLEAR with its layers and still no type.
 // extras, when given, are more acts after them, each {label, act}: a stage 2's
 // FULL ON and PARTIAL ON (confirmStageTwoOn); each closes the panel and runs act.
-function oneTapPanel(nodeID, title, subtitles, label, after, heights, lit, extras) {
+function oneTapPanel(nodeID, saw, title, subtitles, label, after, heights, lit, extras) {
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker os-co-picker--one-tap' });
     panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: title }));
@@ -592,7 +594,7 @@ function oneTapPanel(nodeID, title, subtitles, label, after, heights, lit, extra
         const go = el('button', { className: 'os-co-picker-btn' + (plainLit ? ' os-co-picker-btn--lit' : ''), textContent: label, dataset: SENDS });
         go.addEventListener('click', function() {
             overlay.remove();
-            postAction('/api/process-nodes/' + nodeID + '/clear-bin', undefined, loadViewRef);
+            postAction('/api/process-nodes/' + nodeID + '/clear-bin', saw, loadViewRef);
         });
         panel.appendChild(go);
         (heights || []).forEach(function(choice) {
@@ -600,7 +602,7 @@ function oneTapPanel(nodeID, title, subtitles, label, after, heights, lit, extra
                 textContent: label + ' · ' + heightWords(choice.layers), dataset: SENDS });
             btn.addEventListener('click', function() {
                 overlay.remove();
-                postAction('/api/process-nodes/' + nodeID + '/clear-bin', { layers: choice.layers }, loadViewRef);
+                postAction('/api/process-nodes/' + nodeID + '/clear-bin', Object.assign({ layers: choice.layers }, saw), loadViewRef);
             });
             panel.appendChild(btn);
         });
@@ -627,13 +629,13 @@ function oneTapPanel(nodeID, title, subtitles, label, after, heights, lit, extra
 // partial from a consume line) and the cart goes on to stage 2 bare. BIN OFF
 // on either side; the CLEAR books the count. The discard count is still
 // stated. It leaves the cart bare, so it offers no height and posts no layers.
-function confirmFullOff(nodeID, discarding) {
+function confirmFullOff(nodeID, saw, discarding) {
     const subs = [];
     if (discarding > 0) {
         subs.push(el('div', { className: 'os-co-picker-subtitle os-co-picker-warn',
             textContent: discardWords(nodeID, discarding) }));
     }
-    oneTapPanel(nodeID, 'Bin on the cart', subs, 'BIN OFF', 'The cart goes on to Stage 2.');
+    oneTapPanel(nodeID, saw, 'Bin on the cart', subs, 'BIN OFF', 'The cart goes on to Stage 2.');
 }
 
 // confirmSendOn is stage 2 with a bare cart in the window (bin_state.bare):
@@ -641,9 +643,9 @@ function confirmFullOff(nodeID, discarding) {
 // send the cart on still bare, and a PUSH AS picker asks a question the cart
 // already answers, so it is one tap — or, where the group wants heights of the
 // window's type, one tap per height beside it (the type stays Core's).
-function confirmSendOn(nodeID, carriers, lit) {
+function confirmSendOn(nodeID, saw, carriers, lit) {
     const to = goesTo(nodeID);
-    oneTapPanel(nodeID, 'Cart, no bin',
+    oneTapPanel(nodeID, saw, 'Cart, no bin',
         [el('div', { className: 'os-co-picker-subtitle', textContent: 'Put an empty bin on it, then send it on.' })],
         'Send on', (to ? 'Goes to ' + to + '. ' : '') + 'No type to pick — it\'s the cart it came in as.', sendOnHeights(carriers), lit);
 }
@@ -665,22 +667,22 @@ function sendOnHeights(carriers) {
 // the consume lines' parts, the count defaulting to the pack. PARTIAL ON is the
 // LOAD door with every part the lines take and a count the person types, which
 // must be above 0. Core un-bares the cart first on either LOAD.
-function confirmStageTwoOn(nodeID, carriers, lit, on) {
+function confirmStageTwoOn(nodeID, saw, carriers, lit, on) {
     const extras = [];
     if (on.full.length > 0) {
-        extras.push({ label: 'FULL ON', act: function () { openLoadBinRef(nodeID, on.full, 0); } });
+        extras.push({ label: 'FULL ON', act: function () { openLoadBinRef(nodeID, on.full, saw); } });
     }
     if (on.partial.length > 0) {
-        extras.push({ label: 'PARTIAL ON', act: function () { openLoadBinRef(nodeID, on.partial, 0, { typedCount: true }); } });
+        extras.push({ label: 'PARTIAL ON', act: function () { openLoadBinRef(nodeID, on.partial, saw, { typedCount: true }); } });
     }
-    oneTapPanel(nodeID, 'Cart, no bin', [el('div', { className: 'os-co-picker-subtitle', textContent: on.copy })],
+    oneTapPanel(nodeID, saw, 'Cart, no bin', [el('div', { className: 'os-co-picker-subtitle', textContent: on.copy })],
         on.empty ? 'EMPTY ON' : '', on.empty ? 'No type to pick — it\'s the cart it came in as.' : '',
         on.empty ? sendOnHeights(carriers) : [], lit, extras);
 }
 
 // confirmPushEmpty shows a confirmation panel for an empty carrier sitting in an
-// unloader window. PUSH EMPTY has Core send the carrier binID, the one the tile
-// showed, to the loader's outbound, and the node can request a fresh full bin.
+// unloader window. PUSH EMPTY has Core send the carrier the tile drew (saw,
+// binSeen) to the loader's outbound, and the node can request a fresh full bin.
 //
 // bare is the carrier's bin_state.bare: a stage-2 cart with no bin on it gets
 // the one-tap Send on panel instead (confirmSendOn), or, at a takes_bare
@@ -688,10 +690,10 @@ function confirmStageTwoOn(nodeID, carriers, lit, on) {
 // stageTwoOn decided, null anywhere else). lit is the choice the board's card
 // says to send it back as: its PUSH AS is lit. cartType is the cart's type: PUSH
 // AS offers the types of its family, and lit (clearChoices).
-function confirmPushEmpty(nodeID, binID, carriers, bare, lit, stageTwo, cartType) {
+function confirmPushEmpty(nodeID, saw, carriers, bare, lit, stageTwo, cartType) {
     if (bare) {
-        if (stageTwo) confirmStageTwoOn(nodeID, carriers, lit, stageTwo);
-        else confirmSendOn(nodeID, carriers, lit);
+        if (stageTwo) confirmStageTwoOn(nodeID, saw, carriers, lit, stageTwo);
+        else confirmSendOn(nodeID, saw, carriers, lit);
         return;
     }
     const overlay = el('div', { className: 'os-co-picker-overlay' });
@@ -705,7 +707,7 @@ function confirmPushEmpty(nodeID, binID, carriers, bare, lit, stageTwo, cartType
     const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH EMPTY', dataset: SENDS });
     push.addEventListener('click', function() {
         overlay.remove();
-        postAction('/api/process-nodes/' + nodeID + '/push-bin', { bin_id: binID }, loadViewRef);
+        postAction('/api/process-nodes/' + nodeID + '/push-bin', saw, loadViewRef);
     });
     panel.appendChild(push);
 
@@ -723,7 +725,7 @@ function confirmPushEmpty(nodeID, binID, carriers, bare, lit, stageTwo, cartType
                 textContent: 'PUSH AS ' + choiceLabel(choice), dataset: SENDS });
             btn.addEventListener('click', function() {
                 overlay.remove();
-                postAction('/api/process-nodes/' + nodeID + '/clear-bin', clearBody(choice), loadViewRef);
+                postAction('/api/process-nodes/' + nodeID + '/clear-bin', clearBody(saw, choice), loadViewRef);
             });
             panel.appendChild(btn);
         });
@@ -744,7 +746,7 @@ function confirmPushEmpty(nodeID, binID, carriers, bare, lit, stageTwo, cartType
 // tap, panel, button. Core takes the hold off and makes the bin's trip out if
 // it has none. While a press there waits for Core, the panel says that in place
 // of what it does: after a CLEAR the bin is not a loaded one.
-function confirmPush(nodeID, binID, payload, cartType) {
+function confirmPush(nodeID, saw, payload, cartType) {
     const tile = tileAt(nodeID);
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
@@ -754,7 +756,7 @@ function confirmPush(nodeID, binID, payload, cartType) {
     const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH · ' + (cartType || payload || ''), dataset: SENDS });
     push.addEventListener('click', function() {
         overlay.remove();
-        postAction('/api/process-nodes/' + nodeID + '/push-bin', { bin_id: binID }, loadViewRef);
+        postAction('/api/process-nodes/' + nodeID + '/push-bin', saw, loadViewRef);
     });
     panel.appendChild(push);
     const cancel = el('button', { className: 'os-co-picker-btn cancel', textContent: 'CANCEL' });
@@ -770,10 +772,11 @@ function confirmPush(nodeID, binID, payload, cartType) {
 // what brings the partial home (a waiting pull, an open buffer spot, or not
 // yet), saying which in one sentence (apiClearLoaderHome). From the board's
 // card it names the home and the spot the partial stands on
-// (tile.buffer_partial); the header's picker names no spot. The buttons go at
+// (tile.buffer_partial); the header's picker names no spot. saw is the bin the
+// home's tile drew (binSeen), which the clear names. The buttons go at
 // the tap, so a tap sends one request. Recorded, it closes and the sentence is
 // the board's success toast; refused, it stays and shows the refusal.
-export function confirmClearLoaderHome(nodeID, home, spot, partial) {
+export function confirmClearLoaderHome(nodeID, saw, home, spot, partial) {
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
     // What is on the home: a full bin, or a partial (Core's row flag).
@@ -793,7 +796,7 @@ export function confirmClearLoaderHome(nodeID, home, spot, partial) {
         cancel.remove();
         let refused = false;
         let said = '';
-        const ok = await postAction('/api/process-nodes/' + nodeID + '/clear-loader-home', undefined, loadViewRef, {
+        const ok = await postAction('/api/process-nodes/' + nodeID + '/clear-loader-home', saw, loadViewRef, {
             onRefused: function(msg) {
                 refused = true;
                 panel.appendChild(el('div', { className: 'os-co-picker-subtitle', textContent: msg }));
@@ -847,7 +850,7 @@ function openPullFullFromHomePicker() {
             style: 'font-size:17px;font-weight:600;margin-top:5px;' }));
         btn.addEventListener('click', function() {
             overlay.remove();
-            confirmClearLoaderHome(n.node.id, n.node.name, '', !!bs.partial);
+            confirmClearLoaderHome(n.node.id, binSeen(n), n.node.name, '', !!bs.partial);
         });
         panel.appendChild(btn);
     });

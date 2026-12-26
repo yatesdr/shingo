@@ -64,7 +64,7 @@ func buttonStation(t *testing.T, b string, keeps bool) (*Engine, int64) {
 		cart := sbCart(sbOut, "SYN-42", 42, 24)
 		cart.Epoch = buttonEpoch
 		c.hold(t, cart, sbCart(sbPress, "SB-FRONT", 76, 0))
-		c.eng.pressesOnAck(keeps)
+		coreKeepsPresses(c.eng, keeps)
 		return hearsCore(c.eng), c.press
 	}
 	eng := newCoverageEngine(t)
@@ -85,7 +85,7 @@ func buttonStation(t *testing.T, b string, keeps bool) (*Engine, int64) {
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{"CONT-1.QH-1"},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1.QH-1", BinID: 42, Label: "SYN-42", PayloadCode: "PART-HOLD",
 			Epoch: buttonEpoch, HoldAt: &buttonHeldAt}}})
-	eng.pressesOnAck(keeps)
+	coreKeepsPresses(eng, keeps)
 	return hearsCore(eng), node
 }
 
@@ -206,7 +206,7 @@ func TestOrderButton_ACountWaitingThereStays(t *testing.T) {
 			eng.asks.mu.Unlock()
 			at, err := eng.db.GetProcessNodeByCoreNodeName(b.at)
 			testutil.MustNoErr(t, err, "the tile's node")
-			if err := eng.RecordBinCount(at.ID, 31, "pat"); !errors.Is(err, ErrAskPending) {
+			if err := eng.RecordBinCount(at.ID, drawn(eng, at.ID), 31, "pat"); !errors.Is(err, ErrAskPending) {
 				t.Fatalf("the COUNT = %v, want sent", err)
 			}
 			waits := tileSays(eng, b.at)
@@ -222,22 +222,29 @@ func TestOrderButton_ACountWaitingThereStays(t *testing.T) {
 	}
 }
 
-// TestOrderButton_BeforeCoresFirstAck: a station just started does not know that
-// Core checks a late order, so it sends none from the rows it kept, but for a
-// VERIFY GOOD: only a Core that does puts a load on a contained bin.
+// TestOrderButton_BeforeCoresFirstAck: a station that has just started, with no
+// word kept of what Core does, sends no order about a bin from the rows it kept
+// and says that Core has not answered. With a held list that names a load it
+// does: only a Core that checks a late order sends one.
 func TestOrderButton_BeforeCoresFirstAck(t *testing.T) {
 	t.Parallel()
 	for _, b := range orderButtons {
 		t.Run(b.name, func(t *testing.T) {
 			t.Parallel()
-			eng, node := buttonStation(t, b.name, false)
-			eng.feeds.lastAck, eng.asks.kinds = time.Time{}, nil
-			want := 0
-			if b.word == "VERIFY GOOD" {
-				want = 1
+			eng, node := buttonStation(t, b.name, true)
+			readsCopiesBack(eng)
+			beforeAnyAck(eng) // nor a word of it kept
+			if err := b.press(t, eng, node); err == nil || !strings.Contains(err.Error(), "Core has not answered") || len(movesOut(t, eng)) != 0 {
+				t.Errorf("pressed = %v with %d moves out, want it refused and none", err, len(movesOut(t, eng)))
 			}
-			if err := b.press(t, eng, node); (err == nil) != (want == 1) || len(movesOut(t, eng)) != want {
-				t.Errorf("pressed = %v with %d moves out, want %d", err, len(movesOut(t, eng)), want)
+
+			snap := protocol.ContainmentSnapshot{Digest: "names a load", HeldBins: []protocol.HeldBinRow{{BinID: 42, HoldAt: &buttonHeldAt, Epoch: buttonEpoch}}}
+			if held := eng.copies.Containment(); held != nil {
+				snap.Destinations = held.Destinations
+			}
+			testutil.MustNoErr(t, eng.ApplyContainmentSnapshot(snap), "the held list")
+			if err := b.press(t, eng, node); err != nil || len(movesOut(t, eng)) != 1 {
+				t.Errorf("with a held list that names a load, pressed = %v with %d moves out, want 1", err, len(movesOut(t, eng)))
 			}
 		})
 	}
@@ -317,9 +324,8 @@ func TestOrderButton_AcrossARestart(t *testing.T) {
 
 			// The new process holds the same bins, kept, and has heard no Core yet.
 			eng := testEngine(t, before.db)
-			eng.nodeBins.Store(before.nodeBins.Load())
-			eng.containment.Store(before.containment.Load())
-			eng.pressesOnAck(true)
+			readsCopiesBack(eng)
+			coreKeepsPresses(eng, true)
 			coreSilent(hearsCore(eng))
 			moves := movesOut(t, eng)
 			if len(moves) != 1 {

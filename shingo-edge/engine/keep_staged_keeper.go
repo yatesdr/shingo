@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"shingo/protocol"
+	"shingoedge/corecopy"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 	ordermgr "shingoedge/orders"
 	"shingoedge/store/processes"
@@ -55,8 +57,10 @@ func (e *Engine) spareShown(claim *processes.NodeClaim) (right bool, wrong strin
 // asks only for a wrong bin, to be taken home (Fill false). A line with no
 // inbound source has nowhere to be refilled from, so nothing is asked and the
 // tile says so. What Core did not do, it says in one sentence, and that is the
-// tile's; until it answers the tile keeps the word it has.
+// tile's; until it answers the tile keeps the word it has, before this run's
+// first ack as while Core is silent after one (askSpare).
 // PIN: TestKeepSpot_WhatEachSwitchAsks, TestKeepSpot_CoresSentenceIsTheTiles, TestKeepSpot_ACoreThatDoesNotAnswerIt, TestABlankSource_HoldsEveryOrderTheLineMakes
+// PIN: TestKeepSpot_ARestartReadsAsASilentCore
 func (e *Engine) keepSpotShowing(node *processes.Node, claim *processes.NodeClaim, right bool, wrong string) {
 	spot, line := spotNode(claim), claim.CoreNodeName
 	if why := e.changeoverHoldsSpot(node); why != "" {
@@ -75,9 +79,8 @@ func (e *Engine) keepSpotShowing(node *processes.Node, claim *processes.NodeClai
 		if wrong != "" {
 			word.Note = fmt.Sprintf("Bin %s blocks %s. Move it, or restart.", wrong, spot)
 		}
-	case !e.coreHeard():
-	case !e.CoreAnswers(protocol.AskSpareKeep):
-		word = domain.KeepStagedWord{Note: "Core needs updating."}
+	case errors.Is(e.link.Takes(protocol.AskSpareKeep), corelink.ErrCoreOlder):
+		word = domain.KeepStagedWord{Note: corelink.ErrCoreOlder.Error() + "."}
 	case right && !e.lineWaits(node), held.Holds() && wrong == "":
 	case claim.InboundSource == "" && !held.Holds():
 		word = domain.KeepStagedWord{Note: "No inbound source is set for this line."}
@@ -143,7 +146,7 @@ func (e *Engine) lineOrigin(node *processes.Node, c *processes.NodeClaim) orderm
 // while Core is away.
 // PIN: TestKeepSpot_ACoreThatIsAwayIsNotAsked
 func (e *Engine) askSpare(req protocol.SpareKeepRequest, done func(protocol.SpareKeepResponse)) {
-	if !e.coreHeardLately() {
+	if !e.link.HeardWithin(corecopy.ActableAckWithin) {
 		return
 	}
 	answered := func(a *protocol.EdgeAnswer) {
@@ -168,21 +171,29 @@ func (e *Engine) askSpare(req protocol.SpareKeepRequest, done func(protocol.Spar
 
 // keepSpotsAt runs the keeper for each of nodes that is a kept spot, for the
 // line that keeps it now, and asks Core to clear each one no line keeps any
-// more (leftSpots). A node that is neither is passed over.
+// more (processes.LeaveSpot). A node that is neither is passed over.
 func (e *Engine) keepSpotsAt(nodes ...string) {
 	for _, spot := range nodes {
-		node, claim, err := e.spotKeeper(spot)
+		node, claim, leftBy, err := e.spotKeeper(spot)
 		switch {
 		case err != nil:
 			e.logFn("keep-staged: spot %s: read who keeps it: %v — the next pass asks", spot, err)
 		case claim != nil:
-			e.leftSpots.Delete(spot)
-			e.keepSpot(node, claim)
-		default:
-			if was, ok := e.leftSpots.Load(spot); ok {
-				e.clearLeftSpot(spot, was.(int64))
+			if leftBy != 0 {
+				e.forgetLeftSpot(spot, 0)
 			}
+			e.keepSpot(node, claim)
+		case leftBy != 0:
+			e.clearLeftSpot(spot, leftBy)
 		}
+	}
+}
+
+// forgetLeftSpot is processes.ForgetLeftSpot, logged when it fails: the next
+// pass asks for the spot once more and forgets it at the answer.
+func (e *Engine) forgetLeftSpot(spot string, nodeID int64) {
+	if err := processes.ForgetLeftSpot(e.db.DB, spot, nodeID); err != nil {
+		e.logFn("keep-staged: %v", err)
 	}
 }
 
@@ -204,7 +215,7 @@ func (e *Engine) clearLeftSpot(spot string, nodeID int64) {
 	}
 	if held := domain.KeepStagedHeld(st, nil, e.reconcilerClock().Now()); held.Hold == domain.HoldPerson {
 		e.logFn("keep-staged: spot %s, kept by no line now, its bin stays: %s", spot, held.Sentence)
-		e.leftSpots.Delete(spot)
+		e.forgetLeftSpot(spot, nodeID)
 		return
 	}
 	if e.changeoverHoldsSpot(node) != "" || !e.CoreAnswers(protocol.AskSpareKeep) {
@@ -223,7 +234,7 @@ func (e *Engine) clearLeftSpot(spot string, nodeID int64) {
 			case did.Say != "":
 				e.logFn("keep-staged: spot %s, kept by no line now (last by %s): %s", spot, node.Name, did.Say)
 			case len(did.Made) == 0:
-				e.leftSpots.CompareAndDelete(spot, nodeID)
+				e.forgetLeftSpot(spot, nodeID)
 			}
 		})
 }
@@ -313,24 +324,24 @@ func (e *Engine) kickKeepSpot(ctx *orderCompletionCtx) {
 // end. The bins copy may still show the spare, so it is not read.
 // PIN: TestKeepSpot_TheLiftAsksWhateverTheCopyShows
 func (e *Engine) keepSpotOnPickup(location string) {
-	if node, claim, err := e.spotKeeper(strings.TrimSpace(location)); err == nil && claim != nil {
+	if node, claim, _, err := e.spotKeeper(strings.TrimSpace(location)); err == nil && claim != nil {
 		e.keepSpotShowing(node, claim, false, "")
 	}
 }
 
-// spotKeeper is the line that keeps spot now and its claim, nil for none
-// (processes.SpotKeeper).
-func (e *Engine) spotKeeper(spot string) (*processes.Node, *processes.NodeClaim, error) {
-	nodeID, claimID, err := processes.SpotKeeper(e.db.DB, spot)
-	if err != nil || claimID == 0 {
-		return nil, nil, err
+// spotKeeper is the line that keeps spot now and its claim, nil for none, and
+// the process node of the line that left it, 0 for none (processes.SpotKeeper).
+func (e *Engine) spotKeeper(spot string) (*processes.Node, *processes.NodeClaim, int64, error) {
+	at, err := processes.SpotKeeper(e.db.DB, spot)
+	if err != nil || at.Claim == 0 {
+		return nil, nil, at.LeftBy, err
 	}
-	node, err := e.db.GetProcessNode(nodeID)
+	node, err := e.db.GetProcessNode(at.Node)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
-	claim, err := e.db.GetStyleNodeClaim(claimID)
-	return node, claim, err
+	claim, err := e.db.GetStyleNodeClaim(at.Claim)
+	return node, claim, at.LeftBy, err
 }
 
 // keeperOf is the keeper an order of a position was for (orders.Manager.
@@ -341,7 +352,7 @@ func (e *Engine) spotKeeper(spot string) (*processes.Node, *processes.NodeClaim,
 // PIN: TestKeepStagedKeeper_APersonsCancelOfARefillHoldsOnlyKeepStaged
 func (e *Engine) keeperOf(order *domain.Order) domain.Keeper {
 	for _, spot := range []string{order.DeliveryNode, order.SourceNode} {
-		node, c, err := e.spotKeeper(spot)
+		node, c, _, err := e.spotKeeper(spot)
 		if err == nil && c != nil && order.ProcessNodeID != nil && *order.ProcessNodeID == node.ID &&
 			(isSpotRefill(order, c) || isSpotReturn(order, c)) {
 			return domain.KeeperKeepStaged

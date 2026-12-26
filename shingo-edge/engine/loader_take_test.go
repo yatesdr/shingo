@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -486,6 +487,82 @@ func TestLoaderTake_ThisEdgeMakesNothingOverAPersonsPositions(t *testing.T) {
 	})
 }
 
+// TestLoaderTake_WhyALoaderIsLeftUntakenIsSaidWhileItStands: a loader Core
+// names this Edge for and nothing here could be made for says why through a
+// send that changes another loader and through a restart, and a start makes
+// nothing. One nothing stands in the way of says nothing: its screen stands,
+// a person took it away, or Core names another Edge.
+func TestLoaderTake_WhyALoaderIsLeftUntakenIsSaidWhileItStands(t *testing.T) {
+	t.Parallel()
+	tk := picked(keyed(sharedLoader("TK-W1", "TK-W2"), "loader:TK", "TK Loader"), takeSelf, "THIS EDGE")
+	noPart := tk
+	noPart.Payloads = nil
+	other := func(windows ...string) protocol.LoaderInfo {
+		return keyed(sharedLoader(windows...), "loader:XX", "XX Loader")
+	}
+	for name, c := range map[string]struct {
+		before func(*testing.T, *store.DB)
+		loader protocol.LoaderInfo
+		after  func(*testing.T, *store.DB)
+		want   string
+	}{
+		"a window is a position of a press": {func(t *testing.T, db *store.DB) {
+			takeScreen(t, db, "TAKE-PRESS", "PRESS-SCREEN", "TK-PRESS", "TK-W1")
+		}, tk, nil, "TK-W1 is a position of TAKE-PRESS, which holds more than this loader"},
+		"its windows are two processes'": {func(t *testing.T, db *store.DB) {
+			takeScreen(t, db, "TAKE-PRESS", "PRESS-SCREEN", "TK-PRESS", "TK-W1")
+			takeScreen(t, db, "TAKE-PRESS-2", "PRESS-SCREEN-2", "TK-PRESS-2", "TK-W2")
+		}, tk, nil, "its windows are positions of more than one process here (TK-W1 among them)"},
+		"its windows are on two loader screens": {func(t *testing.T, db *store.DB) {
+			takeScreen(t, db, "TAKE-A", "SCREEN-A", "TK-W1")
+			takeScreen(t, db, "TAKE-B", "SCREEN-B", "TK-W2")
+		}, tk, nil, "more than one screen here holds its windows and none was made for it"},
+		"this Edge cannot run it": {nil, noPart, nil, "this Edge cannot run the loader as Core sends it (its log says why)"},
+		"its screen stands":       {nil, tk, nil, ""},
+		"a person took its screen away": {nil, tk, func(t *testing.T, db *store.DB) {
+			_, err := db.Exec(`UPDATE operator_stations SET deleted_at = datetime('now')`)
+			testutil.MustNoErr(t, err, "the screen")
+			_, err = db.Exec(`UPDATE process_nodes SET deleted_at = datetime('now')`)
+			testutil.MustNoErr(t, err, "its positions")
+		}, ""},
+		"Core names another Edge": {func(t *testing.T, db *store.DB) {
+			takeScreen(t, db, "TAKE-PRESS", "PRESS-SCREEN", "TK-PRESS", "TK-W1")
+		}, picked(tk, "stn-other", "EDGE 2"), nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			eng, db, _ := takeEngine(t)
+			if c.before != nil {
+				c.before(t, db)
+			}
+			says := func(when string, eng *Engine) {
+				t.Helper()
+				if note := eng.stationService.LoaderTakeNote("loader:TK"); note != c.want {
+					t.Errorf("%s: the loader is untaken because %q, want %q", when, note, c.want)
+				}
+			}
+			mustSetLoaders(t, eng, c.loader, other("XX-W1"))
+			says("as Core sent it", eng)
+			if c.after != nil {
+				c.after(t, db)
+			}
+			mustSetLoaders(t, eng, c.loader, other("XX-W1", "XX-W2"))
+			says("after a send that changes another loader", eng)
+
+			made := screensOf(t, db)
+			processes := countRows(t, db, "processes")
+			eng.Stop()
+			eng = New(Config{AppConfig: eng.cfg, DB: db, LogFunc: t.Logf})
+			eng.Start()
+			t.Cleanup(eng.Stop)
+			says("after a restart", eng)
+			if got := screensOf(t, db); !reflect.DeepEqual(got, made) || countRows(t, db, "processes") != processes {
+				t.Errorf("the restart left the screens %+v, want them as they were: %+v", got, made)
+			}
+		})
+	}
+}
+
 func TestLoaderTake_AnOrderEndingIsTakenOffAtTheNextStart(t *testing.T) {
 	t.Parallel()
 	eng, db, _ := takeEngine(t)
@@ -520,7 +597,8 @@ func TestLoaderTake_StatementsPerSend(t *testing.T) {
 	plantStatements := func(stmts []string) (reads, writes int) {
 		for _, s := range stmts {
 			q := strings.TrimSpace(strings.ToUpper(s))
-			if strings.Contains(q, "CORE_LOADER") || strings.Contains(q, "QUARANTINE") || strings.Contains(q, "STYLE_NODE_CLAIMS") {
+			if strings.Contains(q, "CORE_LOADER") || strings.Contains(q, "QUARANTINE") || strings.Contains(q, "STYLE_NODE_CLAIMS") ||
+				strings.Contains(q, "FEED_COPY") {
 				continue
 			}
 			if strings.HasPrefix(q, "SELECT") || strings.HasPrefix(q, "WITH") {

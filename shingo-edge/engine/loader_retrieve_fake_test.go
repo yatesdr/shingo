@@ -42,12 +42,7 @@ func (c *coreRetrieve) lastAsk() protocol.LoaderRetrieveRequest {
 func answerLoaderAsks(t *testing.T, eng *Engine) *coreRetrieve {
 	t.Helper()
 	c := &coreRetrieve{}
-	eng.asks.mu.Lock()
-	if eng.asks.kinds == nil {
-		eng.asks.kinds = map[string]bool{}
-	}
-	eng.asks.kinds[protocol.AskLoaderRetrieve] = true
-	eng.asks.mu.Unlock()
+	coreAnswersToo(eng, protocol.AskLoaderRetrieve)
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
@@ -157,11 +152,11 @@ func fakeTargets(dl *domain.Loader, member, payload string) []string {
 // window with a carrier of the ask's direction already delivering there held
 // as "window-order-open", one the bins table shows occupied held as
 // "occupied"; the rest ordered to until the ask's count is met, each order
-// projected here first. A person's ask subtracts what is already coming for
-// the part at the targets; a release's full (the side cycle) subtracts the
-// part's live fulls across every window and stops for a full of the part
-// standing on a target window. A loader with no inbound source is given
-// nothing unless the ask names a source or any source.
+// projected here first. A person's ask for empties subtracts what is already
+// coming for the part at the targets, one for fulls nothing; a release's full
+// (the side cycle) subtracts the part's live fulls across every window and
+// stops for a full of the part standing on a target window. A loader with no
+// inbound source is given nothing unless the ask names a source or any source.
 func (c *coreRetrieve) model(t *testing.T, eng *Engine, req protocol.LoaderRetrieveRequest) protocol.LoaderRetrieveResponse {
 	if req.Origin == protocol.LoaderAskSideCycle {
 		// A release's full-in: each part in order, each seeing the orders the
@@ -240,7 +235,7 @@ func (c *coreRetrieve) modelPart(t *testing.T, eng *Engine, req protocol.LoaderR
 			continue
 		}
 		open[o.DeliveryNode] = true
-		if o.PayloadCode == req.PayloadCode {
+		if o.PayloadCode == req.PayloadCode && (empty || req.Origin == protocol.LoaderAskSideCycle) {
 			want--
 		}
 	}

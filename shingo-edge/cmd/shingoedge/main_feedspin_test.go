@@ -342,7 +342,7 @@ func TestFeedsPin_SubjectClosureSteps(t *testing.T) {
 			// engine/node_list_apply_feedspin_test.go).
 			want: []string{"log.Printf", "eng.ApplyNodeList"},
 			after: "SetCoreNodes/SetCoreLoaders/SetPayloadBinTypes skipped when resp.Digest equals the held digest; " +
-				"SetSceneGraph and SetSceneGeometry on every reply; digest stored only after SetCoreLoaders returns nil",
+				"SetSceneGeometry on every reply; digest stored only after SetCoreLoaders returns nil",
 			label: "F4",
 		},
 		{

@@ -24,6 +24,7 @@ import (
 
 	"shingocore/service"
 	corebins "shingocore/store/bins"
+	coreloaders "shingocore/store/loaders"
 	corenodes "shingocore/store/nodes"
 	coreorders "shingocore/store/orders"
 
@@ -62,7 +63,7 @@ var (
 		},
 		tap: func(e *edgeengine.Engine, window int64) error {
 			pack := int64(40)
-			return e.LoadBin(window, ksrPartA, &pack, nil)
+			return e.LoadBin(window, drawnAt(e, window), ksrPartA, &pack, nil)
 		},
 		older: func(r *lsoRig) error {
 			_, err := r.edge.Engine.OrderManager().CreateMoveOrderWithUOP(&r.window, 1, lsoWindow, ksrMktA, ksrPartA, nil, true, edgeorder.NoDemand())
@@ -72,7 +73,9 @@ var (
 		bring: func(e *edgeengine.Engine, window int64) (*edgeorders.Order, error) {
 			return e.RequestFullBin(window, ksrPartA)
 		},
-		tap: func(e *edgeengine.Engine, window int64) error { return e.ClearBin(window, "", false, nil) },
+		tap: func(e *edgeengine.Engine, window int64) error {
+			return e.ClearBin(window, drawnAt(e, window), "", false, nil)
+		},
 		older: func(r *lsoRig) error {
 			_, err := r.edge.Engine.OrderManager().CreateMoveOrderForBinServing("", &r.window, lsoWindow, ksrDest, "", edgeorder.SeenBin{ID: r.bin.ID}, edgeorder.NoDemand())
 			return err
@@ -116,7 +119,7 @@ func newLsoRig(t *testing.T, door lsoDoor, edit func(*service.LoaderCreate)) *ls
 	id, err := loaders.CreateLoader(in)
 	mustNil(t, err, "the loader")
 	mustNil(t, loaders.SetPayload(id, ksrPartA, 0), "its part")
-	mustNil(t, loaders.SetHome(id, w.ID, "", "home", 0), "its window")
+	mustNil(t, loaders.SetHome(id, w.ID, r.pinned(id), "home", 0), "its window")
 	r.askNodeList()
 	r.settle()
 
@@ -537,7 +540,9 @@ func (r *lsoRig) push() {
 	if at := r.binAt(r.bin.Label); at != lsoWindow {
 		r.t.Fatalf("the held bin left before the PUSH: it is at %s; %s", at, r.stands())
 	}
-	mustNil(r.t, r.bus.Asking(func() error { return r.edge.Engine.PushBin(r.window, r.bin.ID) }), "PUSH")
+	mustNil(r.t, r.bus.Asking(func() error {
+		return r.edge.Engine.PushBin(r.window, drawnAt(r.edge.Engine, r.window))
+	}), "PUSH")
 	r.quiet()
 }
 
@@ -545,7 +550,9 @@ func (r *lsoRig) push() {
 // anything.
 func (r *lsoRig) load(n int64) {
 	r.t.Helper()
-	mustNil(r.t, r.bus.Asking(func() error { return r.edge.Engine.LoadBin(r.window, ksrPartA, &n, nil) }),
+	mustNil(r.t, r.bus.Asking(func() error {
+		return r.edge.Engine.LoadBin(r.window, drawnAt(r.edge.Engine, r.window), ksrPartA, &n, nil)
+	}),
 		fmt.Sprintf("the LOAD of %d", n))
 	r.quiet()
 }
@@ -652,9 +659,10 @@ func TestScenario_LoaderWindow_EitherSideOlder(t *testing.T) {
 			if door.out == ksrMktA {
 				last = r.fillMarket()
 			}
+			saw := drawnAt(r.edge.Engine, r.window)
 			mustNil(t, door.older(r), "the older station's own move")
 			r.settle()
-			_ = r.bus.Asking(func() error { return r.edge.Engine.PushBin(r.window, r.bin.ID) })
+			_ = r.bus.Asking(func() error { return r.edge.Engine.PushBin(r.window, saw) })
 			r.quiet()
 			if last != nil {
 				r.openMarket(last)
@@ -824,7 +832,7 @@ func (r *lsoRig) secondWindow() int64 {
 	mustNil(r.t, r.core.eng.DB().CreateNode(w), "the second window")
 	all, err := loaders.List()
 	mustNil(r.t, err, "the loader")
-	mustNil(r.t, loaders.SetHome(all[0].ID, w.ID, "", "home", 0), "its second window")
+	mustNil(r.t, loaders.SetHome(all[0].ID, w.ID, r.pinned(all[0].ID), "home", 0), "its second window")
 	r.askNodeList()
 	r.settle()
 	node, err := r.edge.DB.GetProcessNodeByCoreNodeName(w.Name)
@@ -832,6 +840,18 @@ func (r *lsoRig) secondWindow() int64 {
 	r.bus.PushBins()
 	r.settle()
 	return node.ID
+}
+
+// pinned is the part a window of the loader is for: the rig's where each window
+// has its own, none where they share the loader's.
+func (r *lsoRig) pinned(loader int64) string {
+	r.t.Helper()
+	l, err := r.core.eng.LoaderService().Get(loader)
+	mustNil(r.t, err, "the loader")
+	if l.Layout == coreloaders.LayoutDedicatedPositions {
+		return ksrPartA
+	}
+	return ""
 }
 
 // ordered counts the orders ever made for the loader's windows.
@@ -843,10 +863,12 @@ func (r *lsoRig) ordered() (n int) {
 }
 
 // TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw: the orders and the
-// bins a REQUEST EMPTY names are the ones Core holds. With the empty of an
-// earlier request standing at one window, a request at the other brings one. A
-// request that lands after another empty came brings none, though a window is
-// free for it, and the station says why.
+// bins a REQUEST EMPTY names are the ones Core holds. The empty of an earlier
+// request standing at one window keeps a request at the other from bringing one
+// until it is received (a full's does not:
+// TestScenario_LoaderWindow_AFullForEachWindow), and not after. A request that
+// lands after another empty came brings none, though a window is free for it,
+// and the station says why.
 // cost: the station and Core both real: that they name one order and one bin alike shows only between them.
 func TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw(t *testing.T) {
 	t.Parallel()
@@ -854,13 +876,17 @@ func TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw(t *testing.T) {
 	r.window = r.secondWindow()
 	r.standAt(ksrDest + "-2")
 	r.standAt(ksrDest + "-3")
-	r.coreReceives() // an order not yet received counts against the next request
 	r.door.tap = func(e *edgeengine.Engine, window int64) error {
 		_, err := e.RequestEmptyBin(window, ksrPartA)
 		return err
 	}
+	request := func() error { return r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) }) }
+	if err := request(); err == nil || !strings.Contains(err.Error(), "this demand already has 1 carrier(s) outstanding") {
+		t.Errorf("a request beside an empty not yet received says %v, want the demand's one empty", err)
+	}
+	r.coreReceives()
 
-	mustNil(t, r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) }), "a request beside a bin the station knows of")
+	mustNil(t, request(), "a request beside a bin the station knows of")
 	r.driveUntil("its empty at the second window", func() bool {
 		r.fleetStep()
 		return len(r.binsAt(lsoWindow+"B")) == 1
@@ -914,6 +940,71 @@ func TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw(t *testing.T) {
 	}
 	if !strings.Contains(said, "REQUEST EMPTY") || !strings.Contains(said, "after this was pressed") {
 		t.Errorf("the station says %q, want the request refused for the order made since", said)
+	}
+}
+
+// TestScenario_LoaderWindow_AFullForEachWindow: an unloader's windows do not
+// wait for each other. With the first window's full delivered and not cleared,
+// REQUEST FULL orders one to the second. Pressed again it orders nothing and
+// says what the window waits on: while the market has no full to send, so that
+// the order holds no bin, and again once the full stands there. A CLEAR at each
+// window receives its own full. A board of shared windows presses at its first
+// window (boardBar), and the full goes to the free one.
+// cost: 2 leaves, each its own Core, Edge and databases: the station opens the demand its presses join, and Core counts it.
+func TestScenario_LoaderWindow_AFullForEachWindow(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{coreloaders.LayoutDedicatedPositions, coreloaders.LayoutSharedWindow} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			r := newLsoRig(t, lsoClear, func(in *service.LoaderCreate) { in.Layout = layout })
+			db, other := r.core.eng.DB(), lsoWindow+"B"
+			second := r.secondWindow()
+			from := second
+			if layout == coreloaders.LayoutSharedWindow {
+				from = r.window
+			}
+			request := func(when, says string) {
+				t.Helper()
+				err := r.bus.Asking(func() error { _, err := r.edge.Engine.RequestFullBin(from, ksrPartA); return err })
+				r.settle()
+				said := ""
+				if err != nil {
+					said = err.Error()
+				}
+				if n := r.ordered(); n != 2 || (says == "") != (err == nil) || !strings.Contains(said, says) {
+					t.Fatalf("REQUEST FULL %s: %d orders made for the windows and the station says %q, want 2 and %q", when, n, said, says)
+				}
+			}
+			hold := func(on bool) {
+				for _, slot := range []string{"-2", "-3", "-4"} {
+					for _, b := range r.binsAt(ksrMktA + slot) {
+						mustNil(t, db.SetBinQualityHold(b.ID, on, "line-1"), "a full of the market")
+					}
+				}
+			}
+
+			hold(true)
+			request("beside the first window's full", "")
+			request("again, its order holding no bin", "a bin is coming to "+other)
+			hold(false)
+			r.driveUntil("the full at the second window", func() bool {
+				r.fleetStep()
+				return len(r.binsAt(other)) == 1
+			})
+			r.settle()
+			request("again, the full standing there", "a bin stands at "+other)
+
+			for _, window := range []int64{r.window, second} {
+				mustNil(t, r.bus.Asking(func() error { return r.edge.Engine.ClearBin(window, drawnAt(r.edge.Engine, window), "", false, nil) }), "CLEAR")
+				r.settle()
+			}
+			var open int
+			mustNil(t, db.QueryRow(`SELECT count(*) FROM orders WHERE delivery_node LIKE $1 AND status <> 'confirmed'`,
+				lsoWindow+"%").Scan(&open), "the fulls not received")
+			if open != 0 {
+				t.Errorf("after a CLEAR at each window %d of the fulls' orders are not received, want none", open)
+			}
+		})
 	}
 }
 
@@ -987,7 +1078,7 @@ func TestScenario_LoaderWindow_ATwoStageUnloader(t *testing.T) {
 				t.Parallel()
 				r, stage1 := newLsoPair(t)
 				r.door = door
-				mustNil(t, r.bus.Asking(func() error { return r.edge.Engine.ClearBin(stage1, "", false, nil) }), "stage 1's CLEAR")
+				mustNil(t, r.bus.Asking(func() error { return r.edge.Engine.ClearBin(stage1, drawnAt(r.edge.Engine, stage1), "", false, nil) }), "stage 1's CLEAR")
 				r.driveUntil("stage 2's pull of the cart", func() bool {
 					r.fleetStep()
 					return r.binAt(r.bin.Label) == lsoWindow

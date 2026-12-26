@@ -12,7 +12,10 @@ import (
 // into a StationNodeView: what is loaded, whether it holds parts, whether the
 // manifest has been confirmed.
 type NodeBinState struct {
-	BinID       int64  `json:"bin_id,omitempty"`
+	BinID int64 `json:"bin_id,omitempty"`
+	// Epoch is the bin's load (protocol.NodeBinsRow.Epoch), which the page sends
+	// with the bin when a button acts on it (operator-board-model.js binSeen).
+	Epoch       int64  `json:"epoch,omitempty"`
 	BinLabel    string `json:"bin_label,omitempty"`
 	BinTypeCode string `json:"bin_type_code,omitempty"`
 	// Bare is Core's bin_types.bare for the carrier: it holds no container. The
@@ -392,9 +395,9 @@ type OperatorStationView struct {
 	// Bins says whether this view's bins are known: false while the Edge holds
 	// no copy of Core's node-bins feed from a Core that serves it, or when the
 	// read over HTTP failed. With it false an absent bin_state means nothing.
-	// AsOf is set when the held copy has not been current for longer than
-	// engine.FeedAsOfAfter; the copy is drawn all the same. Absent where the
-	// view was built with no bins stamp. Stamped by www stampStationBins.
+	// AsOf is set when the held copy is old (corecopy.CurrentAt); the copy is
+	// drawn all the same. Absent where the view was built with no bins stamp.
+	// Stamped by www stampStationBins.
 	Bins *BinsKnown `json:"bins,omitempty"`
 	// Containment is set, known false, only while containment is not known: the
 	// Edge has containment claims, Core speaks feeds and no copy of its
@@ -405,9 +408,9 @@ type OperatorStationView struct {
 	Containment *ContainmentKnown `json:"containment,omitempty"`
 	// Catalog says when the Edge's copy of Core's payload catalog (each
 	// part's capacity and manifest lines; the load modal reads them) is old:
-	// set with AsOf when the held copy has not been current for longer than
-	// engine.FeedAsOfAfter, known false only while Core speaks feeds and no
-	// copy is held at all. Absent otherwise. The station's sign says it.
+	// set with AsOf when the held copy is old (corecopy.CurrentAt), known false
+	// only while Core speaks feeds and no copy is held at all. Absent
+	// otherwise. The station's sign says it.
 	// Stamped by www stampStationCatalog.
 	// PIN: TestStationCatalog_SaysAsOfAndNotKnown.
 	Catalog *CatalogKnown `json:"catalog,omitempty"`
@@ -662,6 +665,7 @@ type StageTwoBannerRow struct {
 // with its Stocked and Partial. PIN: TestStationNodeView_JSONShape.
 type stationBinState struct {
 	BinID       int64  `json:"bin_id,omitempty"`
+	Epoch       int64  `json:"epoch,omitempty"`
 	BinLabel    string `json:"bin_label,omitempty"`
 	BinTypeCode string `json:"bin_type_code,omitempty"`
 	Bare        bool   `json:"bare,omitempty"`
@@ -840,7 +844,7 @@ func (v StationNodeView) MarshalJSON() ([]byte, error) {
 	if b := p.BinState; b != nil {
 		stocked := p.BinStocked != nil && *p.BinStocked
 		bin = &stationBinState{
-			BinID: b.BinID, BinLabel: b.BinLabel, BinTypeCode: b.BinTypeCode, Bare: b.Bare,
+			BinID: b.BinID, Epoch: b.Epoch, BinLabel: b.BinLabel, BinTypeCode: b.BinTypeCode, Bare: b.Bare,
 			PayloadCode: b.PayloadCode, Stocked: stocked, Partial: b.Partial, Manifest: b.Manifest,
 			ManifestConfirmed: b.ManifestConfirmed, Occupied: b.Occupied,
 			UOPCapacity: b.UOPCapacity, HeldSince: b.HeldSince, HeldFor: b.HeldFor,

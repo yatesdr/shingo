@@ -270,14 +270,13 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 // containedBin is bin binID at a containment node, by either of the node's names
 // (sameSpot), as the containment copy has it. A copy that may not be decided
 // from is the one the person looked at: a bin whose load it names goes from it,
-// and Core decides, unless the last ack is an older Core's, which checks no load.
-// Before the first ack the load itself says, as an UNHOLD's does (coreTakes).
-// Else it refuses with its sentence.
+// and Core decides, at a Core that checks a late press
+// (corelink.Link.ChecksLate). Else it refuses with its sentence.
 // PIN: TestOrderButton_WhileCoreIsSilent, TestOrderButton_BeforeCoresFirstAck
 func (e *Engine) containedBin(node string, binID int64) (protocol.ContainmentBin, error) {
 	snap, err := e.containmentForDecision(node)
-	if err != nil && (e.coreKeepsPresses() || !e.coreHeard()) {
-		snap = e.containment.Load()
+	if err != nil && e.link.ChecksLate() {
+		snap = e.copies.Containment()
 	}
 	if snap == nil {
 		return protocol.ContainmentBin{}, err
@@ -390,7 +389,7 @@ func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []strin
 // PIN: TestUnhold_SaysWhatBecameOfItOnItsRow
 func (e *Engine) ClearBinQualityHold(binID int64, by string) error {
 	req := protocol.QualityHoldRequest{BinID: binID, By: by}
-	if row, held, _ := e.heldBin(binID); held {
+	if row, held, _ := e.copies.HeldBin(binID); held {
 		req.Epoch, req.HoldAt = row.Epoch, row.HoldAt
 	}
 	a, _, err := e.askPress(0, protocol.AskQualityHold, req)

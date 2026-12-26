@@ -6,7 +6,8 @@ package counters
 // tag (tag_name_2, '' for none) and counts the sum of the two: a station with
 // two fixtures, one per hand, of which one runs at a time. Each tag keeps its
 // own reading (last_count / last_poll_at, last_count_2 / last_poll_at_2) and
-// its own publishing (warlink_managed, warlink_managed_2).
+// its own publishing (warlink_managed, warlink_managed_2). The deepest run-out
+// the counter has had is the sum's (deepest_run_out, SetDeepestRunOut).
 
 import (
 	"database/sql"
@@ -33,6 +34,9 @@ type LineCounter struct {
 	LastCount2      int64      `json:"last_count_2"`
 	LastPollAt2     *time.Time `json:"last_poll_at_2,omitempty"`
 	WarlinkManaged2 bool       `json:"warlink_managed_2"`
+	// DeepestRunOut is the most production strokes between two clicks since the
+	// counter read these tags (SetDeepestRunOut), 0 before the first.
+	DeepestRunOut int64 `json:"-"`
 
 	// Poll-list only.
 	ActiveStyleID int64      `json:"-"`
@@ -64,13 +68,13 @@ func (c LineCounter) Name() string {
 
 const lineCounterCols = `lc.id, lc.process_id, lc.label, lc.plc_name, lc.tag_name, lc.last_count,
 	COALESCE(lc.last_poll_at, ''), lc.warlink_managed,
-	lc.tag_name_2, lc.last_count_2, COALESCE(lc.last_poll_at_2, ''), lc.warlink_managed_2`
+	lc.tag_name_2, lc.last_count_2, COALESCE(lc.last_poll_at_2, ''), lc.warlink_managed_2, lc.deepest_run_out`
 
 func scanLineCounter(sc interface{ Scan(...any) error }, extra ...any) (LineCounter, error) {
 	var c LineCounter
 	var polled, polled2 string
 	dest := append([]any{&c.ID, &c.ProcessID, &c.Label, &c.PLCName, &c.TagName, &c.LastCount, &polled, &c.WarlinkManaged,
-		&c.TagName2, &c.LastCount2, &polled2, &c.WarlinkManaged2}, extra...)
+		&c.TagName2, &c.LastCount2, &polled2, &c.WarlinkManaged2, &c.DeepestRunOut}, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return c, err
 	}
@@ -170,6 +174,15 @@ func UpdateLineCounterRead(db DBTX, id int64, plcName, tagName string, second bo
 	return n == 1, err
 }
 
+// SetDeepestRunOut stores a station counter's deepest run-out: the most
+// production strokes counted between two of its clicks, a cart's last parts in
+// the line, past which it reads as stopped.
+// PIN: TestHealth_TheDeepestRunOutOutlastsARestart
+func SetDeepestRunOut(db DBTX, id, strokes int64) error {
+	_, err := db.Exec(`UPDATE line_counters SET deepest_run_out = ? WHERE id = ?`, strokes, id)
+	return err
+}
+
 // LineCounterByTag returns the station counter reading plc/tag, as its first
 // tag or its second, or nil.
 func LineCounterByTag(db *sql.DB, plcName, tagName string) (*LineCounter, error) {
@@ -199,9 +212,10 @@ func RenameLineCounter(db *sql.DB, id int64, label string) error {
 }
 
 // RepointLineCounter sets a station counter's label and its two tags
-// (tagName2 "" for none). A tag that changes is unread again (its last poll
-// NULL) and seeds from its new tag's first read; a tag that stays keeps its
-// reading. Each tag's WarLink publishing is recorded as managed or not.
+// (tagName2 "" for none), of which one at least changes. A tag that changes is
+// unread again (its last poll NULL) and seeds from its new tag's first read; a
+// tag that stays keeps its reading. The deepest run-out was the old tags', and
+// starts again at 0. Each tag's WarLink publishing is recorded as managed or not.
 // SQLite evaluates every SET right-hand side against the row as it was, so
 // each CASE compares the old tag.
 func RepointLineCounter(db *sql.DB, id int64, label, tagName, tagName2 string, managed, managed2 bool) error {
@@ -211,7 +225,7 @@ func RepointLineCounter(db *sql.DB, id int64, label, tagName, tagName2 string, m
 		tag_name = ?, warlink_managed = ?,
 		last_count_2 = CASE WHEN tag_name_2 = ? AND tag_name_2 <> '' THEN last_count_2 ELSE 0 END,
 		last_poll_at_2 = CASE WHEN tag_name_2 = ? AND tag_name_2 <> '' THEN last_poll_at_2 ELSE NULL END,
-		tag_name_2 = ?, warlink_managed_2 = ?
+		tag_name_2 = ?, warlink_managed_2 = ?, deepest_run_out = 0
 		WHERE id = ?`,
 		label, tagName, tagName, tagName, managed, tagName2, tagName2, tagName2, managed2 && tagName2 != "", id)
 	return err

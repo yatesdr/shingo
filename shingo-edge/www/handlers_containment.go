@@ -15,7 +15,7 @@ package www
 //	               at FG by design; recall is the mop).
 //
 // Rendering makes no call to Core, and nothing is blanked for being old: a
-// copy unconfirmed for FeedAsOfAfter shows "as of HH:MM". The page reloads on
+// copy that is old (corecopy.CurrentAt) shows "as of HH:MM". The page reloads on
 // the SSE `containment` event. Core decides on each Verify Good and Recall, and
 // the row says that one waits for it, or was refused (engine/order_buttons.go).
 
@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
 )
@@ -112,7 +113,7 @@ type containmentView struct {
 	// its spot, or the part is no longer contained.
 	Moves []containmentMove
 	// AsOf is the plant-time HH:MM the held copy was last current at, set
-	// only when that is longer ago than engine.FeedAsOfAfter.
+	// only when it is old (corecopy.CurrentAt).
 	AsOf string
 	// Notice replaces the flags and held bins when nothing is held.
 	Notice string
@@ -289,10 +290,10 @@ func containmentSections(claimRows []domain.NodeClaim, dests map[string]protocol
 }
 
 // containmentAsOf is the "as of" time for a held copy, or "" while it is
-// current, by the screens' rule (engine.CurrentAt): a snapshot that has just
+// current, by the screens' rule (corecopy.CurrentAt): a snapshot that has just
 // arrived is as fresh as a confirmed one.
 func containmentAsOf(st *engine.ContainmentState, now time.Time) string {
-	current, old := engine.CurrentAt(st.ReceivedAt, st.ConfirmedAt, now)
+	current, old := corecopy.CurrentAt(st.ReceivedAt, st.ConfirmedAt, st.Restored, now)
 	if !old {
 		return ""
 	}

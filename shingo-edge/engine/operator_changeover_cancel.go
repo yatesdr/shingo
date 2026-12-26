@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"shingo/protocol"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 	"shingoedge/store"
 	storemsg "shingoedge/store/messaging"
@@ -52,8 +53,8 @@ func (e *Engine) CancelChangeover(processID int64, confirmed bool) error {
 		e.actAskedAgain(co.ID)
 		return e.cancelOnAnswer(co, nil, ErrAskPending)
 	}
-	if err := e.refuseWithoutCoresAct(cancelDoor); err != nil {
-		return err
+	if why := e.link.Takes(protocol.AskChangeoverAct); why != nil {
+		return corelink.Cannot(cancelDoor, why)
 	}
 	ask, err := e.changeoverAskOfOpen(co)
 	if err != nil {
@@ -191,7 +192,18 @@ func (e *Engine) cancelChangeoverWrites(processID, coID int64) error {
 		e.reconcileActiveBinAfterCancel(nodeTasks[i].ProcessNodeID)
 	}
 
-	if err := e.db.UpdateProcessChangeoverStateWithTrigger(changeover.ID, domain.ChangeoverCancelled, "", ""); err != nil {
+	// Together: a spot reads as the target style's until it is cleared, and one
+	// a line keeps is forgotten (keepSpotsAt).
+	spots := e.cancelledChangeoverSpots(changeover)
+	if err := e.db.Transaction(func(tx *sql.Tx) error {
+		if err := processes.UpdateChangeoverStateWithTrigger(tx, changeover.ID, domain.ChangeoverCancelled, "", ""); err != nil {
+			return err
+		}
+		if err := processes.SetTargetStyle(tx, processID, nil); err != nil {
+			return err
+		}
+		return leaveSpots(tx, spots)
+	}); err != nil {
 		return err
 	}
 	// The episode ends CANCELLED, not complete. They are different outcomes and
@@ -199,9 +211,6 @@ func (e *Engine) cancelChangeoverWrites(processID, coID int64) error {
 	// ones. A START after it inserts a fresh changeover row, which opens a NEW
 	// episode rather than continuing this one.
 	e.closeChangeoverEpisode(changeover.ID, protocol.CloseReasonCancelled, protocol.ClosedByNotification)
-	if err := e.db.SetTargetStyle(processID, nil); err != nil {
-		return err
-	}
 	// A swapped node whose incoming cart landed points at the to-claim; the
 	// style stays, so the pointers go back to it (the flip's pointer verb).
 	// The cart stays too, ordered away by nothing here: its seat and tile name
@@ -211,8 +220,6 @@ func (e *Engine) cancelChangeoverWrites(processID, coID int64) error {
 			log.Printf("changeover cancel: point process %d's nodes at its style: %v", processID, err)
 		}
 	}
-	spots := e.cancelledChangeoverSpots(changeover)
-	e.leaveSpots(spots)
 	unlockDoor()
 	for _, ch := range spots {
 		e.keepSpotsAt(ch.spot)

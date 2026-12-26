@@ -420,8 +420,7 @@ export function isLit(choice, lit) {
 // ── what the screen knows: the stale sign ────────────────────────────────────
 
 // binsKnown reports whether the view's bins are known: false while the Edge
-// holds no copy of Core's node bins from a Core that serves them, before Core
-// has acked this Edge since it started, or when the read over HTTP failed
+// holds no copy of Core's node bins, or when the read over HTTP failed
 // (view.bins.known). A view with no bins key is an older Edge's and reads as
 // known, as before. While bins are not known an absent bin_state means
 // nothing: no act whose offer reads it is offered, and a tile says "could
@@ -468,11 +467,14 @@ export const RESTARTING = 'Station restarting';
 //   "Not answering · data from <time>"   a failed view fetch, or the stream down
 //   "Core has not answered"              the doors refuse on the bins until it
 //                                        does (binsWaiting), with "· bins as of
-//                                        <time>" when the copy is not current
+//                                        <time>" when the copy is not current,
+//                                        as one a restart read back is at once
 //   "Bins as of <time>"                  the held copy is not current
-//   "Bins not known yet"                 view.bins.known false
+//   "Bins not known yet"                 view.bins.known false: a station that
+//                                        has never had them from Core
 //   "Containment not known yet"          view.containment.known false
-//   "Catalog as of <time>"               the held payload catalog is not current
+//   "Catalog as of <time>"               the held payload catalog is not current,
+//                                        and, while waiting, the bins' time said
 //   "Catalog not known yet"              view.catalog.known false
 //   "Live"                               none of these
 //
@@ -488,7 +490,7 @@ export function staleSign(view, link, clock) {
         else if (view.bins && view.bins.as_of) words.push('Bins as of ' + clock(view.bins.as_of));
         if (view.containment && view.containment.known === false) words.push('Containment not known yet');
         if (view.catalog && view.catalog.known === false) words.push('Catalog not known yet');
-        else if (view.catalog && view.catalog.as_of) words.push('Catalog as of ' + clock(view.catalog.as_of));
+        else if (view.catalog && view.catalog.as_of && (!binsWaiting(view) || view.bins.as_of)) words.push('Catalog as of ' + clock(view.catalog.as_of));
     }
     let dot = 'online';
     if (!answering) dot = 'offline';
@@ -862,6 +864,16 @@ function partAct(tile, code) {
     return cardModel(tile, code).action;
 }
 
+// binSeen is the bin a tile draws, as a button that acts on it sends it: which
+// bin and which load of it, both 0 where the tile draws none. An act takes it
+// when it is drawn, so a panel or a form still open when the tile redraws sends
+// the bin it was opened on, and Core refuses that one if it has gone or changed.
+// PIN: TestJSUnits/operator-loader-station.test.js (section 28)
+export function binSeen(tile) {
+    const bin = tile.bin_state || {};
+    return bin.occupied ? { bin_id: bin.bin_id || 0, epoch: bin.epoch || 0 } : { bin_id: 0, epoch: 0 };
+}
+
 function unloadAct(tile, lit) {
     const bin = tile.bin_state || {};
     // A held partial in its partial home is not cleared on the plain CLEAR:
@@ -869,11 +881,11 @@ function unloadAct(tile, lit) {
     // ON with COUNT beside it at a stage 2 (takesBare), else UNLOAD and COUNT;
     // both post the clear with unload, Core's held_uop riding along.
     if (bin.held_since) {
-        return { kind: 'unload-held', node: tile.node.id, heldFor: bin.held_for || '', count: bin.held_uop || 0,
+        return { kind: 'unload-held', node: tile.node.id, saw: binSeen(tile), heldFor: bin.held_for || '', count: bin.held_uop || 0,
             stageTwo: takesBare(tile), pack: bin.uop_capacity || 0, part: bin.payload_code || '' };
     }
     return {
-        kind: 'unload', node: tile.node.id, carriers: carriersOf(tile),
+        kind: 'unload', node: tile.node.id, saw: binSeen(tile), carriers: carriersOf(tile),
         discarding: (tile.runtime && tile.runtime.remaining_uop_cached) || 0,
         leavesBare: !!loaderOf(tile).leaves_bare, lit: lit, cart: bin.bin_type_code,
     };
@@ -884,7 +896,7 @@ function unloadAct(tile, lit) {
 // else stageTwo is null.
 function pushEmptyAct(tile, lit) {
     const bin = tile.bin_state || {};
-    return { kind: 'push-empty', node: tile.node.id, bin: bin.bin_id, carriers: carriersOf(tile), bare: !!bin.bare, lit: lit,
+    return { kind: 'push-empty', node: tile.node.id, saw: binSeen(tile), carriers: carriersOf(tile), bare: !!bin.bare, lit: lit,
         cart: bin.bin_type_code, stageTwo: bin.bare && takesBare(tile) ? stageTwoOn(tile) : null };
 }
 
@@ -899,7 +911,7 @@ export function pushOf(tile, lit) {
     const owed = !!loader.trip_owed && !bin.held_since;
     if (!bin.payload_code) return owed ? pushEmptyAct(tile, lit) : null;
     if (!bin.locked_at && !owed) return null;
-    return { kind: 'push', node: tile.node.id, bin: bin.bin_id, payload: bin.payload_code, cart: bin.bin_type_code };
+    return { kind: 'push', node: tile.node.id, saw: binSeen(tile), payload: bin.payload_code, cart: bin.bin_type_code };
 }
 
 // NO_TRIP is what a card says of a bin that owes a trip out and has none.
@@ -1077,7 +1089,7 @@ function loaderCards(t, ctx) {
             const r = refusalReason(view, worstRow(ctx.cov, code, 'consume'), ctx.when(refusals[code].refused_at));
             ctx.refused.push(ctx.card(t, 'refused:' + code, [r.tone === 'red' ? 0 : 1], {
                 tone: r.tone, spotWords: spot.words, spotCode: spot.code, headline: code, reason: r.reason,
-                act: held ? { kind: 'modal', node: t.node.id } : { kind: 'load', node: t.node.id, codes: [code] },
+                act: held ? { kind: 'modal', node: t.node.id } : { kind: 'load', node: t.node.id, saw: binSeen(t), codes: [code] },
             }));
             return;
         }
@@ -1097,7 +1109,7 @@ function loaderCards(t, ctx) {
         const card = ctx.card(t, 'load', first.rank, {
             tone: first.tone, word: first.word || '', reason: first.reason,
             spotWords: spot.words, spotCode: spot.code, headline: lit[0].code,
-            act: { kind: 'load', node: t.node.id, codes: lit.map(function (x) { return x.code; }) },
+            act: { kind: 'load', node: t.node.id, saw: binSeen(t), codes: lit.map(function (x) { return x.code; }) },
         });
         if (lit.length > 1) card.also = lit.slice(1).map(function (x) { return x.code; });
         if (first.fixes) card.fixes = first.fixes;
@@ -1123,7 +1135,7 @@ function loaderCards(t, ctx) {
         ctx.partials.push(ctx.card(t, 'partial', [0], {
             spotWords: held, headline: bin.payload_code,
             reason: 'Take the ' + held + ' bin off · partial on ' + bring.spot + ' comes here', partialSpot: bring.spot,
-            act: { kind: 'clear-home', node: t.node.id, home: bring.home, spot: bring.spot, partial: bring.partial },
+            act: { kind: 'clear-home', node: t.node.id, saw: binSeen(t), home: bring.home, spot: bring.spot, partial: bring.partial },
         }));
     } else if (loadable.length === 0 && bin.occupied && bin.payload_code && !bin.stocked) {
         ctx.other('Check bin', ctx.card(t, 'check', [0], {

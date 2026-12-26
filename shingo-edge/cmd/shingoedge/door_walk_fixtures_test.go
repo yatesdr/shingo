@@ -63,21 +63,22 @@ func routeFixtures() map[string]routeFixture {
 		})},
 		"POST /api/process-nodes/{id}/finalize": {want: 400, req: on(func(w *walk) (string, any) { return pn(w) + "/finalize", map[string]any{} })},
 		"POST /api/process-nodes/{id}/load-bin": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/load-bin", map[string]any{"payload_code": "PART-W", "uop_count": 5}
+			return pn(w) + "/load-bin", map[string]any{"bin_id": 1, "epoch": 1, "payload_code": "PART-W", "uop_count": 5}
 		})},
-		"POST /api/process-nodes/{id}/clear-bin": {want: 400, req: on(func(w *walk) (string, any) { return pn(w) + "/clear-bin", map[string]any{} })},
+		"POST /api/process-nodes/{id}/clear-bin": {want: 400, req: on(func(w *walk) (string, any) {
+			return pn(w) + "/clear-bin", map[string]any{"bin_id": 1, "epoch": 1}
+		})},
 		"POST /api/process-nodes/{id}/record-count": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/record-count", map[string]any{"actual_uop": 3, "actor": "walk"}
+			return pn(w) + "/record-count", map[string]any{"bin_id": 1, "epoch": 1, "actual_uop": 3, "actor": "walk"}
 		})},
 		// The home clear is one request to Core and nothing else on the Edge; the
-		// walk has no Core, so the door answers 502 having changed nothing.
-		"POST /api/process-nodes/{id}/clear-loader-home": {want: 502, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/clear-loader-home", map[string]any{}
+		// walk has no Core, so the door answers the notice that says so (400).
+		"POST /api/process-nodes/{id}/clear-loader-home": {want: 400, req: on(func(w *walk) (string, any) {
+			return "/api/process-nodes/" + id(w.loaderNode) + "/clear-loader-home", map[string]any{"bin_id": 1, "epoch": 1}
 		})},
-		// PUSH: with no Core behind the walk, the ask bridge answers 400 (Core
-		// does not answer the bin.push ask) having changed nothing.
+		// PUSH: with no Core behind the walk, refused (400) having sent nothing.
 		"POST /api/process-nodes/{id}/push-bin": {want: 400, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/push-bin", map[string]any{"bin_id": 1}
+			return "/api/process-nodes/" + id(w.loaderNode) + "/push-bin", map[string]any{"bin_id": 1, "epoch": 1}
 		})},
 		"POST /api/process-nodes/{id}/request-empty": {want: 400, sends: []string{protocol.SubjectDemandOrigin}, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/request-empty", map[string]any{}

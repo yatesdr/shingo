@@ -266,7 +266,7 @@ func TestClearOnLoad_FeedsPin(t *testing.T) {
 				testutil.MustNoErr(t, db.OpenSupplyRefusal(window, "PART-SC", "FP Loader"), "seed refusal")
 			}
 
-			testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-SC", nil, scManifest), "LoadBin")
+			testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-SC", nil, scManifest), "LoadBin")
 
 			if got := refusalRow(t, db, window, "PART-SC"); got != tc.wantRow {
 				t.Errorf("row after LOAD = %q, want %q (after: %s, %s)", got, tc.wantRow, tc.afterRow, tc.label)

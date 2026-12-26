@@ -4397,9 +4397,9 @@ async function settingsSectionsPins(h) {
     });
 
     // THE OFFERED START LIGHTS WITHOUT A RELOAD: greyed until the Edge has
-    // heard Core, its item is read again on the page's timer, and the tab is
+    // the bins, its item is read again on the page's timer, and the tab is
     // drawn once, when it lights. With nothing greyed the timer reads nothing.
-    await pin('a health item\'s START greyed until Core is heard lights by itself', async () => {
+    await pin('a health item\'s START greyed until the bins are known lights by itself', async () => {
         const intervals = [];
         let waits = true;
         let reads = 0;

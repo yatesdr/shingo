@@ -11,7 +11,7 @@ import (
 // Migration 79: a changeover position's task in awaiting_material moves to
 // staging_requested, and the state is gone. Only a version-0 order.update (a
 // Core that does not version its words) wrote it; this build starts a
-// changeover only with a Core that answers its act (refuseWithoutCoresAct),
+// changeover only with a Core that answers its act (StartProcessChangeover),
 // whose words write no task state (orders.Manager.ApplyCoreUpdate).
 // staging_requested has the same moves out (nodeTaskMoves) and is not
 // terminal, so the gate still waits and the task ends as a START-ordered one:

@@ -436,6 +436,22 @@ func (s *CoreDataService) answerFeeds(station string, held map[string]string) ma
 	return answer
 }
 
+// answerBinsLast answers the bins key with what Core holds as the ack goes: the
+// bins the heartbeat sent, which go from a fresh read, or a push sent beside it.
+// The Edge takes those before the ack, and an ack naming the build they replaced
+// would have it hold Core's newest bins as not confirmed, and decide nothing
+// from them, until its next heartbeat. The memo's build, so no statement but
+// where the bins moved meanwhile.
+// PIN: TestBinsFeed_TheAckNamesTheBinsItsHeartbeatSent
+func (s *CoreDataService) answerBinsLast(station string, answer map[string]string) {
+	if _, answered := answer[protocol.FeedBins]; !answered {
+		return
+	}
+	if e, ok := s.feedCurrent(station, protocol.FeedBins, clock.Now()); ok {
+		answer[protocol.FeedBins] = e.digest
+	}
+}
+
 // sendDue sends a heartbeat's due feeds. The change doors' feeds among them
 // (the node list, the scene, the catalog) go through the door's one send per
 // station (startNow): when the station's push is running, they are left to the

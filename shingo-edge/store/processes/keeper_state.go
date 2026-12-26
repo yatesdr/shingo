@@ -14,8 +14,9 @@ import (
 // one per position and keeper. Read with the runtime row (runtimeSelect) and
 // by the keep-staged keeper (KeepStagedState). Written by a hold (HoldKeeper,
 // SettleCancelHold), a restart (RestartKeepers, RestartAutoReorderAtCoreNode,
-// RestartChangedPositions) and the idle rule's end (EndIdleHolds). A position
-// with no row is running.
+// RestartChangedPositions) and the idle rule (TakeIdleHolds, EndIdleHolds). A
+// position with no row is running. A keep-staged row also names the spots its
+// line left (LeaveSpot), which no hold or restart touches.
 
 // keeperCols is the keeper row's columns as runtimeSelect reads them, under the
 // alias k; a position with no row reads running.
@@ -136,6 +137,18 @@ func restartKeepers(db DBTX, keepers []domain.Keeper, at time.Time, nodes string
 	return err
 }
 
+// dropKeepers ends both keepers' holds and restarts at a position being retired
+// or taken off its screen. The row goes, unless it names a spot its line left
+// (LeaveSpot): the bin there is owed its trip home whatever becomes of the line.
+// PIN: TestLeftSpot_ASavesOutlastsARestart
+func dropKeepers(tx DBTX, processNodeID int64) error {
+	if _, err := tx.Exec(`DELETE FROM keeper_states WHERE process_node_id = ? AND left_spots = '[]'`, processNodeID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE keeper_states SET `+keeperRunning+`, restarted_at = '' WHERE process_node_id = ?`, processNodeID)
+	return err
+}
+
 // RestartKeepers is a person restarting keepers at a position: a REQUEST
 // there, or the tile's restart. at is the engine's clock.
 // PIN: TestRestartKeepers_ARequestRestartsBothKeepers
@@ -201,19 +214,35 @@ func RestartChangedPositions(db DBTX, changeoverID int64, at time.Time) error {
 	return nil
 }
 
-// EndIdleHolds ends the idle holds set before before at any position of the
-// process, both keepers, in one statement, and reports how many ended: the
-// line has counted a part after them (engine/idle_cancel.go). by limits it to
-// one who's (domain.KeeperByIdleRule); "" ends every idle hold. A retry and a
-// person's hold are left as they are.
+// EndIdleHolds ends the idle rule's holds (domain.KeeperByIdleRule) set before
+// before at any position of the process, both keepers, in one statement, and
+// reports how many ended: the line has counted a part after them
+// (engine/idle_cancel.go). Core's give-up, a retry and a person's hold are left
+// as they are.
 // PIN: TestIdleCancel_APartAfterTheStopEndsTheOff
-func EndIdleHolds(db DBTX, processID int64, before time.Time, by string) (int64, error) {
+func EndIdleHolds(db DBTX, processID int64, before time.Time) (int64, error) {
 	res, err := db.Exec(`UPDATE keeper_states SET `+keeperRunning+`
-		WHERE held = ? AND held_at < ? AND (? = '' OR held_by = ?)
+		WHERE held = ? AND held_at < ? AND held_by = ?
 		  AND process_node_id IN (SELECT id FROM process_nodes WHERE process_id = ?)`,
-		string(domain.HoldIdle), before.UTC().Format(helpers.TimeLayout), by, by, processID)
+		string(domain.HoldIdle), before.UTC().Format(helpers.TimeLayout), domain.KeeperByIdleRule, processID)
 	if err != nil {
 		return 0, fmt.Errorf("end the idle holds on process %d: %w", processID, err)
+	}
+	return res.RowsAffected()
+}
+
+// TakeIdleHolds makes every other idle hold of the process, Core's give-up, the
+// idle rule's, and reports how many: the line has stopped, its last part
+// lastPart, so the next one ends them (EndIdleHolds). held_at moves up to
+// lastPart where the line ran on after the hold was set; the why, which the
+// board shows, stays Core's.
+// PIN: TestIdleCancel_CoresGiveUpAcrossARestart
+func TakeIdleHolds(db DBTX, processID int64, lastPart time.Time) (int64, error) {
+	res, err := db.Exec(`UPDATE keeper_states SET held_by = ?1, held_at = MAX(held_at, ?2)
+		WHERE held = ?3 AND held_by <> ?1 AND process_node_id IN (SELECT id FROM process_nodes WHERE process_id = ?4)`,
+		domain.KeeperByIdleRule, lastPart.UTC().Format(helpers.TimeLayout), string(domain.HoldIdle), processID)
+	if err != nil {
+		return 0, fmt.Errorf("take the idle holds on process %d: %w", processID, err)
 	}
 	return res.RowsAffected()
 }

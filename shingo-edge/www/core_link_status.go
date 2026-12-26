@@ -6,7 +6,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/shared/planttime"
-	"shingoedge/engine"
+	"shingoedge/corecopy"
 )
 
 // core_link_status.go — the Core link as /status and Diagnostics show it: the
@@ -16,7 +16,7 @@ import (
 
 // coreLinkFeeds are the Core feeds reported, in display order: every row of
 // the engine's feed descriptor, bins included.
-var coreLinkFeeds = engine.FeedKeys()
+var coreLinkFeeds = corecopy.FeedKeys()
 
 // coreLinkStatus is the Core-link part of GET /status. The pointer fields are
 // null until the first ack, so "never heard from Core" is not read as "0 s".
@@ -65,7 +65,7 @@ func readCoreLink(eng statusEngine, now time.Time) coreLinkStatus {
 	}
 	for _, key := range coreLinkFeeds {
 		var age *int64
-		if _, confirmed := eng.FeedTimes(key); !confirmed.IsZero() {
+		if _, confirmed, _ := eng.FeedTimes(key); !confirmed.IsZero() {
 			s := int64(now.Sub(confirmed) / time.Second)
 			age = &s
 		}
@@ -100,11 +100,11 @@ func coreLinkSummary(s coreLinkStatus) string {
 }
 
 // coreLinkFeedNote says how current one feed's copy is, by the screens' rule
-// (engine.CurrentAt). Nothing is hidden for being old: an old copy shows the
+// (corecopy.CurrentAt). Nothing is hidden for being old: an old copy shows the
 // time it was last current, plant-local.
 func coreLinkFeedNote(eng statusEngine, key string, now time.Time) string {
-	received, confirmed := eng.FeedTimes(key)
-	at, old := engine.CurrentAt(received, confirmed, now)
+	received, confirmed, restored := eng.FeedTimes(key)
+	at, old := corecopy.CurrentAt(received, confirmed, restored, now)
 	switch {
 	case at.IsZero():
 		return "No data from Core yet"

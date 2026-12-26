@@ -16,7 +16,7 @@ import (
 // (testharness.NewCore with its feed hooks): the Edge sends its watch list,
 // Core answers with a snapshot (HandleBinWatch) and pushes after the changes
 // it is told of (BinsChanged, BinsOrderStarted, BinsOrderEnded), and Core's
-// heartbeat ack keeps the Edge's copy actable (engine.ActableAckWithin).
+// heartbeat ack keeps the Edge's copy actable (corecopy.ActableAckWithin).
 // Nothing waits on Core's push timer: after every pump the Bus runs what is
 // armed (FlushPushes) and pumps what it sent, and heartbeats again once
 // heartbeatEvery of wall time has passed. A fixture's own write, which Core is

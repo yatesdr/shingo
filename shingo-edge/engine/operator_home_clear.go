@@ -2,7 +2,6 @@ package engine
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -64,27 +63,25 @@ func homeClearSentence(arm string) string {
 	return homeClearSaid
 }
 
-// ClearLoaderHome sends the clear of the home at nodeID (askPress), naming the
-// bin the tile shows and its load, and returns the board's one sentence for what
-// Core did.
-func (e *Engine) ClearLoaderHome(nodeID int64) (string, error) {
+// ClearLoaderHome sends the clear of the bin seen on the home at nodeID
+// (askPress), and returns the board's one sentence for what Core did.
+func (e *Engine) ClearLoaderHome(nodeID int64, seen BinSeen) (string, error) {
 	node, _, _, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return "", err
 	}
-	binID := e.boardBinID(node.CoreNodeName)
+	if err := e.drewNoBin(node, seen); err != nil {
+		return "", &HomeClearInvalid{Sentence: err.Error()}
+	}
 	row, err := e.pressRow(nil)
 	if err != nil {
 		return "", fmt.Errorf("clear home %s: %w", node.Name, err)
 	}
 	a, p, err := e.askPress(node.ID, protocol.AskClearHome, protocol.ClearHomeRequest{HomeNode: node.CoreNodeName,
-		BinID: binID, Epoch: e.boardEpoch(node.CoreNodeName, binID), PressRow: row})
-	var out *PressOut
+		BinID: seen.BinID, Epoch: seen.Epoch, PressRow: row})
 	switch {
-	case errors.As(err, &out):
-		return "", out
 	case err != nil:
-		return "", fmt.Errorf("clear home %s: %w", node.Name, err)
+		return "", tapError("clear home "+node.Name, err)
 	case a.Status == http.StatusConflict:
 		return "", &HomeClearRefused{Sentence: a.Sentence}
 	case a.Status == http.StatusBadRequest:

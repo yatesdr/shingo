@@ -1,4 +1,4 @@
--- Core's schema at v219 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v220 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -2268,6 +2268,7 @@ INSERT INTO public.schema_migrations VALUES (216, now());
 INSERT INTO public.schema_migrations VALUES (217, now());
 INSERT INTO public.schema_migrations VALUES (218, now());
 INSERT INTO public.schema_migrations VALUES (219, now());
+INSERT INTO public.schema_migrations VALUES (220, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
@@ -2868,6 +2869,8 @@ CREATE INDEX idx_station_log_cutover ON public.station_log USING btree (station_
 CREATE INDEX idx_station_log_draw_cart ON public.station_log USING btree (((body ->> 'cart'::text)), applied_at) WHERE (kind = 'draw'::text);
 
 CREATE INDEX idx_station_log_exceptions_set_aside_at ON public.station_log_exceptions USING btree (set_aside_at);
+
+CREATE INDEX idx_station_log_person_count ON public.station_log USING btree (station_uid, ((body -> 'seat'::text)), era, id) WHERE (((kind = 'count'::text) OR ((kind = 'bind'::text) AND ((body ->> 'reason'::text) = 'count'::text))) AND (COALESCE((body ->> 'by'::text), ''::text) <> ALL (ARRAY[''::text, 'core'::text])));
 
 CREATE INDEX idx_station_log_reading_at ON public.station_log USING btree (station_uid, ((body ->> 'at'::text))) WHERE (kind = 'reading'::text);
 

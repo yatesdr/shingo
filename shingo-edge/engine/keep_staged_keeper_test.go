@@ -285,11 +285,12 @@ func TestKeepSpot_CoresSentenceIsTheTiles(t *testing.T) {
 
 // TestKeepSpot_ACoreThatDoesNotAnswerIt: with a Core that has not been updated
 // the tile says so, whatever stands on the spot, and nothing is asked; the line's
-// REQUEST still sends its swap. Before Core's first ack nothing is known, and
-// nothing is said.
+// REQUEST still sends its swap. Until the word of this run's first ack is taken
+// nothing is said or asked, whatever Core answered in the run before: it may
+// have been updated since, or put back.
 func TestKeepSpot_ACoreThatDoesNotAnswerIt(t *testing.T) {
 	t.Parallel()
-	const old = "Core needs updating."
+	const old = "Core must be updated."
 	for name, spot := range map[string]protocol.NodeBinInfo{"bare": {}, "the spare standing": {Occupied: true, PayloadCode: ksPart}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -299,6 +300,13 @@ func TestKeepSpot_ACoreThatDoesNotAnswerIt(t *testing.T) {
 			if asks := sweeps(t, eng, 1); len(asks) != 0 || eng.KeepStagedNote(ksLine).Note != "" {
 				t.Fatalf("before any ack: asked %+v, board %+v, want nothing", asks, eng.KeepStagedNote(ksLine))
 			}
+			for _, kind := range []string{protocol.AskChangeoverAct, protocol.AskSpareKeep} {
+				lastRunsWord(t, eng, kind)
+				if asks := sweeps(t, eng, 1); len(asks) != 0 || eng.KeepStagedNote(ksLine).Note != "" {
+					t.Fatalf("on the last run's word that Core answers %s: asked %+v, board %+v, want nothing", kind, asks, eng.KeepStagedNote(ksLine))
+				}
+			}
+			eng.setAskKinds(nil)
 			answerChangeovers(eng) // an ack from a Core with no spare.keep
 			if asks := sweeps(t, eng, 1); len(asks) != 0 || eng.KeepStagedNote(ksLine).Note != old {
 				t.Fatalf("asked %+v, board %+v, want nothing asked and %q", asks, eng.KeepStagedNote(ksLine), old)
@@ -312,6 +320,62 @@ func TestKeepSpot_ACoreThatDoesNotAnswerIt(t *testing.T) {
 	}
 }
 
+// TestKeepSpot_ARestartReadsAsASilentCore: with Core away, the tile of a station
+// that has just started reads as that of one that was running when Core went,
+// but for Core's own last sentence, which is held in memory. It asks nothing,
+// though the run before heard that Core answers.
+func TestKeepSpot_ARestartReadsAsASilentCore(t *testing.T) {
+	t.Parallel()
+	person := func(t *testing.T, eng *Engine, nodeID int64) {
+		holdAt(t, eng, nodeID, domain.KeeperKeepStaged, domain.HoldPerson, time.Now(), "Pat")
+	}
+	retry := func(t *testing.T, eng *Engine, nodeID int64) {
+		holdAt(t, eng, nodeID, domain.KeeperKeepStaged, domain.HoldRetry, time.Now(), domain.KeeperByCore)
+	}
+	noSource := func(t *testing.T, eng *Engine, nodeID int64) {
+		_, err := eng.db.DB.Exec(`UPDATE style_node_claims SET inbound_source = '' WHERE core_node_name = ?`, ksLine)
+		testutil.MustNoErr(t, err, "no source")
+	}
+	for _, c := range []struct {
+		name string
+		spot protocol.NodeBinInfo
+		then func(*testing.T, *Engine, int64)
+		note string
+	}{
+		{"a bare spot", protocol.NodeBinInfo{}, nil, ""},
+		{"the spare standing", protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}, nil, ""},
+		{"a person's stop, a wrong bin", ksWrongBin, person, "Stopped by Pat"},
+		{"a retry, a wrong bin", ksWrongBin, retry, "Until "},
+		{"no inbound source", protocol.NodeBinInfo{}, noSource, "No inbound source is set for this line."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng, _, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
+				map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksSpot: c.spot})
+			if c.then != nil {
+				c.then(t, eng, nodeID)
+			}
+			again := restartedEdge(t, eng)
+			if !again.CoreAnswers(protocol.AskSpareKeep) {
+				t.Fatal("fixture: the restarted station has no word that Core answers spare.keep")
+			}
+			coreSilent(eng)
+
+			for state, e := range map[string]*Engine{"running, Core away": eng, "just started, Core away": again} {
+				if asks := sweeps(t, e, 1); len(asks) != 0 {
+					t.Errorf("%s: asked %+v, want nothing", state, asks)
+				}
+				if note := e.KeepStagedNote(ksLine).Note; !strings.HasPrefix(note, c.note) || (c.note == "" && note != "") {
+					t.Errorf("%s: the tile says %q, want %q", state, note, c.note)
+				}
+			}
+			if was, is := eng.KeepStagedNote(ksLine), again.KeepStagedNote(ksLine); was != is {
+				t.Errorf("the tile reads %+v just started and %+v running", is, was)
+			}
+		})
+	}
+}
+
 // TestKeepSpot_ACoreThatIsAwayIsNotAsked: with Core quiet for longer than a
 // heartbeat, no pass puts an ask on the outbox, for the spot a line keeps or for
 // one it has left, and the tile keeps the word it has. The first pass after
@@ -320,7 +384,7 @@ func TestKeepSpot_ACoreThatIsAwayIsNotAsked(t *testing.T) {
 	t.Parallel()
 	const left = "SPOT-LEFT"
 	eng, _, nodeID := keeperCell(t)
-	eng.leftSpots.Store(left, nodeID)
+	testutil.MustNoErr(t, processes.LeaveSpot(eng.db.DB, nodeID, left), "leave a spot")
 	sweeps(t, eng, 1)
 	if asks := takeSpareAsks(t, eng, protocol.SpareKeepResponse{Say: "The market has none."}); len(asks) != 2 {
 		t.Fatalf("fixture: with Core heard a pass asked %+v, want one ask for each spot", asks)

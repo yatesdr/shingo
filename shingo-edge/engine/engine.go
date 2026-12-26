@@ -36,6 +36,8 @@ import (
 	"shingo/protocol/lockcheck"
 	"shingo/protocol/types"
 	"shingoedge/config"
+	"shingoedge/corecopy"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 	"shingoedge/internal/lockorder"
 	"shingoedge/logship"
@@ -91,30 +93,23 @@ type Engine struct {
 	// episode. Guarded by countMu; created on first use.
 	carrierNoteLogged map[int64]string
 
-	// feeds is what this Edge holds of each Core feed and what the last
-	// heartbeat ack said about Core (feeds.go).
+	// feeds is what this Edge owns and Core holds a copy of (feeds.go, owned.go).
 	feeds feedBook
+	// copies is what this Edge holds of each Core feed, the bins and containment
+	// copies among them (corecopy).
+	copies *corecopy.Copies
+	// link is what the last heartbeat ack said about Core, and the rule for what
+	// may be asked of it (corelink).
+	link *corelink.Link
 	// robotWatch is the live robot feed: the orders each operator station is
 	// showing, the topic Core names, and the latest position per order
 	// (robot_watch.go).
 	robotWatch robotWatch
-	// asks is the asks sent and not yet answered, and the kinds Core answers
-	// (ask.go); askAppliers is what each kind's answer applies beyond its rows.
+	// asks is the asks sent and not yet answered (ask.go); askAppliers is what
+	// each kind's answer applies beyond its rows.
 	asks        askBook
 	askAppliers map[string]askApplier
-	// containment is the held copy of Core's containment feed, for readers
-	// (LocalContainment); nil until one is received or loaded at boot.
-	containment atomic.Pointer[protocol.ContainmentSnapshot]
-	// nodeBins is the held copy of Core's node-bins feed for this Edge's
-	// watched nodes (node_bins.go); nil until a snapshot is applied. Memory
-	// only: after a restart nothing is held and Core sends it again.
-	nodeBins atomic.Pointer[nodeBinsCopy]
-	// stationName is this station's name for people as Core last sent it on
-	// a heartbeat ack (StationName, takeStationName); nil until one carries
-	// it. Memory only: the Edge runs on its uid and the name is
-	// for people, so after a restart the screens show the uid alone until
-	// Core's first ack.
-	stationName atomic.Pointer[string]
+
 	// binWatchSource is the bins watch list built from the plant: the names
 	// this Edge's operator stations draw, every process node and the places
 	// the claims name (StationService.WatchedBinNodes). Nil is an empty list.
@@ -241,19 +236,14 @@ type Engine struct {
 	// coreNodesMu.
 	coreNodeNames   map[string]bool
 	payloadBinTypes []protocol.PayloadBinTypeInfo
-	// payloadBinTypesHeld is whether Core's catalog has arrived at all (an
-	// empty catalog included): the press-index changeover's gate.
+	// payloadBinTypesHeld is whether Core's catalog is held at all (an empty
+	// catalog included): the press-index changeover's gate.
 	payloadBinTypesHeld bool
 	// binTypeFamilies is Core's carrier family per bin type; see setBinTypeFamilies.
 	binTypeFamilies   map[string]string
 	payloadBinTypesMu lockcheck.RWMutex[lockorder.PayloadBinTypes]
-	// The vendor map's own universe — see scene_graph.go. In-memory only and
-	// re-delivered on every node-list sync, like the catalog above.
-	scenePoints  []protocol.ScenePointInfo
-	sceneGraphMu lockcheck.RWMutex[lockorder.SceneGraph]
-	// The map's geometry — see scene_geometry.go. Replaced only by a complete
-	// response, unlike the point slice above; its own lock because the two
-	// caches change on different responses.
+	// The vendor map — see scene_geometry.go. Replaced only by a complete
+	// response.
 	sceneGeometry   *domain.SceneGeometry
 	sceneGeometryMu lockcheck.RWMutex[lockorder.SceneGeometry]
 	// plantGeneration changes whenever a node-list response replaces the scene
@@ -339,16 +329,6 @@ type Engine struct {
 	// Recomputed on every keeper pass, so a restart loses nothing the next
 	// sweep does not say again.
 	keepStagedNotes sync.Map
-	// leftSpots is each keep-staged spot no line keeps any more, and the
-	// process node of the line that kept it, until Core has cleared it
-	// (leaveSpots, recallLeftSpots, clearLeftSpot).
-	leftSpots sync.Map
-	// lineStops is what the idle rule remembers of each line between passes
-	// (process id -> lineStop): its last part and whether it was stopped, so
-	// the first part after a stop ends an older Core's off there
-	// (idle_cancel.go). Memory only; the first pass after a start learns every
-	// line afresh.
-	lineStops sync.Map
 	// idleOffs is when the idle rule looks for its own offs to end, per line
 	// (process id -> idleOffWatch). It decides only whether a pass spends the
 	// statement; what ends an off is read from the database, so a restart the
@@ -403,6 +383,9 @@ type Config struct {
 	DB          *store.DB
 	LogFunc     LogFunc
 	DebugLogger *debuglog.Logger
+	// Build is the running binary's stamp, version and commit, kept with each
+	// copy of Core's feeds (corecopy.Wiring.Build).
+	Build string
 	// Warlink, when non-nil, is injected into the PLC manager in place of the
 	// default HTTP client. Sim mode sets this to the fake WarLink client;
 	// production leaves it nil so NewManager builds the real client.
@@ -467,6 +450,8 @@ func New(c Config) *Engine {
 		stopChan:          make(chan struct{}),
 		cutoverPokes:      make(chan int64, 64),
 	}
+	e.link = newCoreLink(e)
+	e.copies = newCoreCopies(e, c.Build)
 	// SEEDED FROM THE CLOCK, not from zero: this counter lives in memory and a
 	// browser outlives a restart of this process. Starting every run at a fresh
 	// value keeps a version computed before a restart from ever matching one
@@ -491,7 +476,7 @@ func New(c Config) *Engine {
 	// its CLEAR panels' carriers, both from the payload-to-bin-type catalog
 	// Core delivers with every node-list sync.
 	e.stationService.SetPartCarriers(e.partCarriers)
-	e.stationService.SetBinsRowResolver(e.heldBinsRow)
+	e.stationService.SetBinsRowResolver(e.copies.BinsRow)
 	e.stationService.SetCarrierCatalog(e.PayloadBinTypes)
 	e.stationService.SetBinTypeFamilies(e.BinTypeFamilies)
 	// The composer read draws the new-part door only where Core answers it.
@@ -577,16 +562,14 @@ func (e *Engine) Start() {
 	// event chain so nothing that fires during wiring sees a blank picture.
 	e.loadSceneGeometry()
 	// What this Edge holds of each Core feed, as of the last run.
-	e.loadFeedCopies()
+	e.copies.Load()
 	e.loadPlacedSeqHigh()
-	e.loadContainmentCopy()
 
 	// Wire the event chain
 	e.wireEventHandlers()
 
 	// Reconcile any in-progress changeover against order statuses
 	e.restoreChangeoverState()
-	e.recallLeftSpots()
 	e.adoptPresses()
 
 	// Core's loaders as this Edge holds them, and the take run once without a
@@ -667,27 +650,10 @@ func (e *Engine) Uptime() int64 {
 }
 
 // StationName is this station's name for people as Core holds it, from the
-// last heartbeat ack that carried one; "" when Core has sent none since boot
-// or holds none, and then the screens show the uid alone. Core owns the name
-// (its Stations page); nothing on the Edge sets it.
-func (e *Engine) StationName() string {
-	if p := e.stationName.Load(); p != nil {
-		return *p
-	}
-	return ""
-}
-
-// takeStationName holds the name an ack carries
-// (protocol.EdgeHeartbeatAck.DisplayName): nil is no answer and keeps the one
-// held, "" is Core holding none, anything else is the name. Memory only: no
-// statement and no write, and an ack repeating the held name stores nothing.
-func (e *Engine) takeStationName(name *string) {
-	if name == nil || *name == e.StationName() {
-		return
-	}
-	held := *name
-	e.stationName.Store(&held)
-}
+// last heartbeat ack that carried one; "" when Core has sent none or holds
+// none, and then the screens show the uid alone. Core owns the name (its
+// Stations page); nothing on the Edge sets it.
+func (e *Engine) StationName() string { return e.link.StationName() }
 
 // StartedAt returns the engine's startup wall-clock time. Used by
 // /status for process_start_time.

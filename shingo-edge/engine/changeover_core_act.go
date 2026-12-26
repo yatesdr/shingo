@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"shingo/protocol"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -89,13 +90,13 @@ func changeoverAskOf(plan *changeoverPlan) protocol.ChangeoverAsk {
 // changeover's nodes. A Core that does not answer the kind, or not within the
 // wait (a refusal carrying ErrAskPending, errNoAnswerYet), refuses it having
 // written nothing.
-func (e *Engine) askChangeoverLook(door actDoor, ask protocol.ChangeoverAsk) ([]protocol.ChangeoverOrder, error) {
+func (e *Engine) askChangeoverLook(door string, ask protocol.ChangeoverAsk) ([]protocol.ChangeoverOrder, error) {
 	got, err := askOrRefuse[protocol.ChangeoverOrders](e, protocol.AskChangeoverLook, ask)
 	switch {
 	case errors.Is(err, ErrAskPending):
-		return nil, errNoAnswerYet("cannot " + door.cannot + " — Core has not answered" + nothingWasDone)
+		return nil, errNoAnswerYet(corelink.Cannot(door, corelink.ErrCoreNotHeard).Error())
 	case err != nil:
-		return nil, fmt.Errorf("cannot %s — %w; nothing was changed", door.cannot, err)
+		return nil, fmt.Errorf("cannot %s — %w; nothing was changed", door, err)
 	}
 	return got.Orders, nil
 }

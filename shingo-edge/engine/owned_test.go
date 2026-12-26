@@ -252,7 +252,7 @@ func TestOnCoreAck_AQuietAckRunsNoStatementAndNoHash(t *testing.T) {
 			feeds := map[string]string{}
 			for _, key := range protocol.AllFeeds() {
 				d := "held-" + key
-				e.holdFeed(key, d, "")
+				e.copies.Hold(key, d, "")
 				feeds[key] = d
 			}
 			owned := map[string]protocol.OwnedAnswer{}

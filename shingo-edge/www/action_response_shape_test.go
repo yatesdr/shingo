@@ -12,7 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
+	"shingoedge/corelink"
 	"shingoedge/engine"
 )
 
@@ -117,7 +121,7 @@ func TestWriteAskPending_SaysSentNotFailed(t *testing.T) {
 // caller's status and no flag.
 func TestWriteRefusal_WaitingOnCoreIsANotice(t *testing.T) {
 	t.Parallel()
-	waiting := fmt.Errorf("push: %w", &engine.BinsNotCurrent{Node: "PUSH-NODE", Why: engine.NotActableNoAck})
+	waiting := fmt.Errorf("push: %w", &engine.BinsNotCurrent{Node: "PUSH-NODE", Why: corecopy.NotActableNoAck})
 	rec := httptest.NewRecorder()
 	writeRefusal(rec, http.StatusConflict, waiting)
 	var body struct {
@@ -132,5 +136,52 @@ func TestWriteRefusal_WaitingOnCoreIsANotice(t *testing.T) {
 	writeRefusal(rec, http.StatusConflict, errors.New("refused"))
 	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "notice") {
 		t.Errorf("an ordinary refusal = %d %s, want 409 and no notice", rec.Code, rec.Body.String())
+	}
+}
+
+// TestCoreNotHeard_IsANoticeFromEveryDoor: a press refused because Core has not
+// been heard yet ends by itself, so each door that asks Core shows it as a
+// notice, in the press's own sentence; one refused because Core must be updated
+// is an error.
+func TestCoreNotHeard_IsANoticeFromEveryDoor(t *testing.T) {
+	t.Parallel()
+	h, _ := newOperatorStationsRouter(t)
+	stub := h.orchestration.(*stubEngine)
+	seen := map[string]any{"bin_id": 42, "epoch": 3}
+	for name, door := range map[string]struct {
+		press http.HandlerFunc
+		body  map[string]any
+		older int // the status of a refusal that asks something of a person
+	}{
+		"PUSH":          {h.apiPushBin, seen, http.StatusBadRequest},
+		"BIN OFF HOME":  {h.apiClearLoaderHome, seen, http.StatusBadGateway},
+		"REQUEST EMPTY": {h.apiRequestEmptyBin, map[string]any{}, http.StatusBadRequest},
+		"REQUEST FULL":  {h.apiRequestFullBin, map[string]any{}, http.StatusBadRequest},
+		"the order page's": {h.apiCreateRetrieveOrder, map[string]any{"payload_code": "SYN-A", "delivery_node": "SYN-L", "quantity": 1},
+			http.StatusInternalServerError},
+	} {
+		for _, why := range []error{corelink.ErrCoreNotHeard, corelink.ErrCoreOlder} {
+			err := fmt.Errorf("cannot X — %w, nothing was done", why)
+			stub.pushBinErr, stub.clearLoaderHomeErr, stub.requestEmptyBinErr = err, err, err
+			stub.requestFullBinErr, stub.apiRetrieveErr = err, err
+			mux := chi.NewRouter()
+			mux.Post("/{id}", door.press)
+
+			resp := doRequest(t, mux, "POST", "/1", door.body, nil)
+
+			var body struct {
+				Error  string `json:"error"`
+				Notice bool   `json:"notice"`
+			}
+			testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&body), "decode "+name)
+			resp.Body.Close()
+			notice, status := errors.Is(why, corelink.ErrCoreNotHeard), door.older
+			if notice {
+				status = http.StatusBadRequest
+			}
+			if resp.StatusCode != status || body.Notice != notice || body.Error != err.Error() {
+				t.Errorf("%s, %v: %d %+v, want %d, notice %v and %q", name, why, resp.StatusCode, body, status, notice, err)
+			}
+		}
 	}
 }

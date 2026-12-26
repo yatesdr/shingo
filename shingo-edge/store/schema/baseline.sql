@@ -1,4 +1,4 @@
--- The Edge's schema at v80: GENERATED, never edited by hand.
+-- The Edge's schema at v82: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -767,7 +767,7 @@ CREATE TABLE line_counters (
     tag_name        TEXT    NOT NULL,
     last_count      INTEGER NOT NULL DEFAULT 0,
     last_poll_at    TEXT,
-    warlink_managed INTEGER NOT NULL DEFAULT 0, tag_name_2 TEXT NOT NULL DEFAULT '', last_count_2 INTEGER NOT NULL DEFAULT 0, last_poll_at_2 TEXT, warlink_managed_2 INTEGER NOT NULL DEFAULT 0,
+    warlink_managed INTEGER NOT NULL DEFAULT 0, tag_name_2 TEXT NOT NULL DEFAULT '', last_count_2 INTEGER NOT NULL DEFAULT 0, last_poll_at_2 TEXT, warlink_managed_2 INTEGER NOT NULL DEFAULT 0, deepest_run_out INTEGER NOT NULL DEFAULT 0,
     UNIQUE (plc_name, tag_name)
 );
 
@@ -797,34 +797,6 @@ CREATE TABLE station_log_history_sent (
 		id      INTEGER PRIMARY KEY CHECK (id = 1),
 		through INTEGER NOT NULL
 	);
-
-CREATE TABLE keeper_states (
-    -- One row per position and keeper (domain.Keeper: 'auto_reorder',
-    -- 'keep_staged'); a position with no row is running. Written by the hold
-    -- (store/processes.HoldKeeper), Core's word on who cancelled
-    -- (SettleCancelHold), the restarts and the idle rule's end, and deleted
-    -- with a retired or demoted position; every writer is named in the
-    -- engine's census (keeperRowDoors). Read with the runtime row and by the
-    -- keep-staged keeper.
-    process_node_id INTEGER NOT NULL REFERENCES process_nodes(id) ON DELETE CASCADE,
-    keeper          TEXT NOT NULL,
-    -- held: '' running, 'retry' (timed: domain.KeeperRetry), 'idle' (until
-    -- the line counts a part) or 'person' (until a person restarts it),
-    -- ranked in that order; a write never sets a kind below the one held.
-    held            TEXT NOT NULL DEFAULT '',
-    -- held_at, held_by, held_why: when (the engine's clock), who and why, in
-    -- the board's words; '' while running.
-    held_at         TEXT NOT NULL DEFAULT '',
-    held_by         TEXT NOT NULL DEFAULT '',
-    held_why        TEXT NOT NULL DEFAULT '',
-    -- held_order_id: the order whose end set the hold, which Core's word on
-    -- who cancelled it settles; NULL for a hold no single order set.
-    held_order_id   INTEGER,
-    -- restarted_at: a person's last restart of auto-reorder here, where the
-    -- idle rule's hour starts ('' when never, and on keep-staged rows).
-    restarted_at    TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (process_node_id, keeper)
-);
 
 CREATE TABLE process_node_runtime_states (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1069,6 +1041,39 @@ CREATE INDEX idx_orders_live_process_node ON orders(process_node_id) WHERE statu
 
 CREATE INDEX idx_orders_process_node_delivery_id ON orders(process_node_id, delivery_node, id);
 
+CREATE TABLE keeper_states (
+    -- One row per position and keeper (domain.Keeper: 'auto_reorder',
+    -- 'keep_staged'); a position with no row is running. Written by the hold
+    -- (store/processes.HoldKeeper), Core's word on who cancelled
+    -- (SettleCancelHold), the restarts and the idle rule, and deleted with a
+    -- retired or demoted position once it owes no left spot; every writer is
+    -- named in the engine's census (keeperRowDoors). Read with the runtime
+    -- row, by the keep-staged keeper and for who keeps a spot.
+    process_node_id INTEGER NOT NULL REFERENCES process_nodes(id) ON DELETE CASCADE,
+    keeper          TEXT NOT NULL,
+    -- held: '' running, 'retry' (timed: domain.KeeperRetry), 'idle' (until
+    -- the line counts a part) or 'person' (until a person restarts it),
+    -- ranked in that order; a write never sets a kind below the one held.
+    held            TEXT NOT NULL DEFAULT '',
+    -- held_at, held_by, held_why: when (the engine's clock), who and why, in
+    -- the board's words; '' while running.
+    held_at         TEXT NOT NULL DEFAULT '',
+    held_by         TEXT NOT NULL DEFAULT '',
+    held_why        TEXT NOT NULL DEFAULT '',
+    -- held_order_id: the order whose end set the hold, which Core's word on
+    -- who cancelled it settles; NULL for a hold no single order set.
+    held_order_id   INTEGER,
+    -- restarted_at: a person's last restart of auto-reorder here, where the
+    -- idle rule's hour starts ('' when never, and on keep-staged rows).
+    restarted_at    TEXT NOT NULL DEFAULT '',
+    -- left_spots: the keep-staged spots this line kept last and no line keeps
+    -- now, a JSON array of node names, on its keep-staged row. Written in the
+    -- save, START or CANCEL that left them (LeaveSpot); a name goes when Core
+    -- has nothing to do there (ForgetLeftSpot).
+    left_spots      TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (process_node_id, keeper)
+);
+
 INSERT INTO schema_migrations (version) VALUES
     (1), (2), (3), (4), (5), (6), (7), (8), (9), (10),
     (11), (12), (13), (14), (15), (16), (17), (18), (19), (20),
@@ -1077,4 +1082,5 @@ INSERT INTO schema_migrations (version) VALUES
     (41), (42), (43), (44), (45), (46), (47), (48), (49), (50),
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
     (61), (62), (63), (64), (65), (66), (67), (68), (69), (70),
-    (71), (72), (73), (74), (75), (76), (77), (78), (79), (80);
+    (71), (72), (73), (74), (75), (76), (77), (78), (79), (80),
+    (81), (82);

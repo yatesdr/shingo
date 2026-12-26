@@ -63,9 +63,10 @@ const (
 )
 
 // The row's who for the system's holds: Core's (its cancel, a failure, a
-// skip, its give-up) and the idle rule's. An idle hold says which by them
-// (ReorderHoldCause), and a part the line counts ends the idle rule's at once
-// but Core's give-up only after a stop (engine/idle_cancel.go).
+// skip, its give-up) and the idle rule's. An idle hold says by them what ends
+// it: a part the line counts ends the idle rule's and leaves Core's give-up,
+// which the rule takes over once the line has stopped for its hour
+// (engine/idle_cancel.go).
 const (
 	KeeperByCore     = "Core"
 	KeeperByIdleRule = "the idle rule"
@@ -96,7 +97,8 @@ const KeeperRetry = 10 * time.Minute
 
 // KeeperState is a keeper's row at a position: the hold, when it was set (the
 // engine's clock; zero when running), who set it and why (a retry's and an idle
-// hold's why is the board's words; a person's hold shows who and when), and when
+// hold's why is the board's words; a person's hold shows who and when; an idle
+// hold of Core's the idle rule took over has the rule's who and Core's why), and when
 // a person last restarted the keeper there (auto-reorder's only, which the idle
 // rule's hour starts from; zero on a keep-staged row).
 type KeeperState struct {

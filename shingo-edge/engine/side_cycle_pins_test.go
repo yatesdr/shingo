@@ -449,7 +449,7 @@ func TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2(t *testing.T) {
 	core.set(window, true, "") // the empty lands
 	scDeliver(t, eng, db, l1)
 	readsBefore := core.nodeBinReads()
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest), "LoadBin")
 	if n := core.nodeBinReads() - readsBefore; n != 0 {
 		t.Errorf("node-bins reads during LOAD = %d, want 0 (the occupancy check reads the bins table) — the L2's part "+
 			"comes from LOAD's hand, not a second read", n)
@@ -511,7 +511,7 @@ func TestPinD3b_ConfirmedL1AtACoreOwnedLoader_FilesOneL2(t *testing.T) {
 	testutil.MustNoErr(t, err, "RequestEmptyBin")
 	core.set(window, true, "")
 	scDeliver(t, eng, db, l1)
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest), "LoadBin")
 
 	after, err := db.GetOrder(l1.ID)
 	testutil.MustNoErr(t, err, "reload L1")
@@ -536,7 +536,7 @@ func TestPinCoreOwnedLoader_L2LandingClearsAndRePushes(t *testing.T) {
 	eng, db, core, _, nodeID := scLoaderEngine(t, window)
 	core.set(window, true, "") // an empty placed by hand — no L1 behind it
 
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest), "LoadBin")
 	moves := scMovesFrom(t, db, window)
 	if len(moves) != 1 {
 		t.Fatalf("moves leaving %s = %d, want 1 (LOAD's L2)", window, len(moves))
@@ -609,7 +609,7 @@ func TestLanding_RePushesOnlyItsOwnLoader(t *testing.T) {
 	core.set(own, true, "")
 	core.set(other, false, "")
 
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-RP", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-RP", nil, scManifest), "LoadBin")
 	moves := scMovesFrom(t, db, own)
 	if len(moves) != 1 {
 		t.Fatalf("L2s leaving %s = %d, want 1", own, len(moves))

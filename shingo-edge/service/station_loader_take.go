@@ -131,7 +131,8 @@ func (s *StationService) loaderFact(key string) (LoaderFacts, bool) {
 }
 
 // LoaderTakeNote is why the take left a loader Core names this Edge for
-// untaken, as its last run found it; "" when nothing stands in the way.
+// untaken, as its last run found it, the start's among them; "" when nothing
+// stands in the way.
 func (s *StationService) LoaderTakeNote(key string) string {
 	if p := s.takeNotes.Load(); p != nil {
 		return (*p)[key]
@@ -475,29 +476,26 @@ func (s *StationService) planRemovals(pl *takePlant, facts map[string]LoaderFact
 }
 
 // planAdditions plans each loader's windows going on, by its case, and makes
-// a screen where Core's pick became this Edge and none is here. It returns
-// why a loader Core names this Edge for was left untaken.
+// a screen where Core's pick became this Edge and none is here; at a start it
+// plans and makes none. It returns why a loader Core names this Edge for is
+// untaken (untakenWhy), which stands from one run to the next and through a
+// restart; why a process or screen could not be made is this run's alone.
+// PIN: TestLoaderTake_WhyALoaderIsLeftUntakenIsSaidWhileItStands
 func (s *StationService) planAdditions(pl *takePlant, arriving []LoaderFacts, diff loaderDiff, start bool,
 	planFor func(int64) *screenPlan, res *TakeResult) map[string]string {
 	notes := map[string]string{}
-	if start {
-		return notes
-	}
 	for _, f := range arriving {
-		if f.Case == LoaderCaseElsewhere || (f.Case == LoaderCaseNone && !diff.had[f.Key]) {
+		if why := s.untakenWhy(f, pl); why != "" {
+			notes[f.Key] = why
+		}
+		if start || f.Case == LoaderCaseElsewhere || (f.Case == LoaderCaseNone && !diff.had[f.Key]) {
 			continue
 		}
 		want := diff.added[f.Key]
 		if diff.whole[f.Key] {
 			want = f.Windows
 		}
-		if len(want) == 0 {
-			continue
-		}
-		if !f.Runs {
-			if f.Case == LoaderCaseHere {
-				notes[f.Key] = "this Edge cannot run the loader as Core sends it (its log says why)"
-			}
+		if len(want) == 0 || !f.Runs {
 			continue
 		}
 		var on []string
@@ -523,11 +521,7 @@ func (s *StationService) planAdditions(pl *takePlant, arriving []LoaderFacts, di
 				plan.back = append(plan.back, back...)
 				plan.link = f.Key
 			}
-		case ambiguous:
-			if f.Case == LoaderCaseHere {
-				notes[f.Key] = "more than one screen here holds its windows and none was made for it"
-			}
-		case f.Case == LoaderCaseHere:
+		case !ambiguous && f.Case == LoaderCaseHere:
 			// Made on any send that changes a loader Core names this Edge
 			// for and finds no screen for it: the pick, a window, the part.
 			line, why := s.makeLoaderScreen(f, pl)
@@ -542,50 +536,80 @@ func (s *StationService) planAdditions(pl *takePlant, arriving []LoaderFacts, di
 	return notes
 }
 
-// makeLoaderScreen makes the loader's process and screen: on the one process
-// already holding its windows when that process holds nothing else (the
-// "modelled, nobody made the screen" case LoaderBoardGaps names), else on a
-// new process named after the loader. It makes nothing where a window is a
-// position of a person's process, or the name is taken, and says why.
-func (s *StationService) makeLoaderScreen(f LoaderFacts, pl *takePlant) (line, why string) {
-	if len(f.Windows) == 0 {
-		return "", ""
+// untakenWhy is what on this Edge stands in the way of taking f, a loader Core
+// names it for with no screen here, read from the plant alone; "" for nothing.
+// It cannot say that a process f's screen would be made on already has f's
+// name: a person who took that screen away leaves the same.
+func (s *StationService) untakenWhy(f LoaderFacts, pl *takePlant) string {
+	if f.Case != LoaderCaseHere || len(f.Windows) == 0 {
+		return ""
 	}
+	if !f.Runs {
+		return "this Edge cannot run the loader as Core sends it (its log says why)"
+	}
+	sid, ambiguous := s.screenFor(f, pl, true)
+	switch {
+	case sid != 0:
+		return ""
+	case ambiguous:
+		return "more than one screen here holds its windows and none was made for it"
+	}
+	_, why := s.placeForScreen(f, pl)
+	return why
+}
+
+// placeForScreen is the process f's screen goes on: the one already holding its
+// windows when that process holds nothing else (the "modelled, nobody made the
+// screen" case LoaderBoardGaps names), 0 for a new one. why is said, and there
+// is none, where a window is a position of a person's process.
+func (s *StationService) placeForScreen(f LoaderFacts, pl *takePlant) (pid int64, why string) {
 	holders := map[int64]bool{}
 	for _, w := range f.Windows {
 		for _, pid := range pl.live[w] {
 			holders[pid] = true
 		}
 	}
+	if len(holders) > 1 {
+		w := firstHeld(f.Windows, pl, 0)
+		return 0, fmt.Sprintf("its windows are positions of more than one process here (%s among them)", w)
+	}
+	for id := range holders {
+		pid = id
+	}
+	for _, n := range pl.positionsOf[pid] {
+		if !slices.Contains(f.Windows, n) {
+			w := firstHeld(f.Windows, pl, pid)
+			return 0, fmt.Sprintf("%s is a position of %s, which holds more than this loader", w, pl.processNames[pid])
+		}
+	}
+	return pid, ""
+}
+
+// makeLoaderScreen makes the loader's screen on its process (placeForScreen),
+// or on a new one named after the loader. It makes nothing where there is no
+// place for it, or the name is taken, and says why.
+func (s *StationService) makeLoaderScreen(f LoaderFacts, pl *takePlant) (line, why string) {
+	if len(f.Windows) == 0 {
+		return "", ""
+	}
+	pid, why := s.placeForScreen(f, pl)
+	if why != "" {
+		return "", why
+	}
 	name := strings.TrimSpace(f.Name)
 	if name == "" {
 		name = f.Key
 	}
-	var pid int64
-	made := false
-	switch len(holders) {
-	case 0:
+	made := pid == 0
+	if made {
 		id, err := s.db.CreateProcess(name, "", "", "", false)
+		if errors.Is(err, processes.ErrNameTaken) {
+			return "", fmt.Sprintf("a process named %q is already here", name)
+		}
 		if err != nil {
-			if errors.Is(err, processes.ErrNameTaken) {
-				return "", fmt.Sprintf("a process named %q is already here", name)
-			}
 			return "", "the process could not be made: " + err.Error()
 		}
-		pid, made = id, true
-	case 1:
-		for id := range holders {
-			pid = id
-		}
-		for _, n := range pl.positionsOf[pid] {
-			if !slices.Contains(f.Windows, n) {
-				w := firstHeld(f.Windows, pl, pid)
-				return "", fmt.Sprintf("%s is a position of %s, which holds more than this loader", w, pl.processNames[pid])
-			}
-		}
-	default:
-		w := firstHeld(f.Windows, pl, 0)
-		return "", fmt.Sprintf("its windows are positions of more than one process here (%s among them)", w)
+		pid = id
 	}
 	sid, err := s.CreateLoaderBoard(f.Key, pid)
 	if err != nil {

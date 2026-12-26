@@ -2,11 +2,11 @@ package engine
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corelink"
 	"shingoedge/store/orders"
 )
 
@@ -162,8 +162,9 @@ func TestCreateRetrieveForAPI_ACoreWithoutTheKindIsRefused(t *testing.T) {
 	eng := testEngine(t, db)
 	seedWindowNodes(t, db, "NK-PROC", []string{"NK-W1"})
 	apiLoaderFixture(t, eng, "NK-LDR", []string{"NK-W1"}, "PART-N")
+	eng.setAskKinds(kindsBut(protocol.AskLoaderRetrieve))
 	_, err := eng.CreateRetrieveForAPI(APIRetrieveRequest{RetrieveEmpty: true, DeliveryNode: "NK-W1", PayloadCode: "PART-N"})
-	if err == nil || !strings.Contains(err.Error(), "does not answer the loader.retrieve ask") {
+	if !errors.Is(err, corelink.ErrCoreOlder) {
 		t.Errorf("err = %v, want the kind refused", err)
 	}
 	if got := inFlightEmpties(t, db, []string{"NK-W1"}); got != 0 {

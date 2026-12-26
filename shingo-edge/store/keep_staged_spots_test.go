@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -185,10 +186,10 @@ func TestSpotKeeper(t *testing.T) {
 
 	want := func(when, spot, line string, id int64) {
 		t.Helper()
-		gotNode, gotClaim, err := processes.SpotKeeper(db.DB, spot)
+		got, err := processes.SpotKeeper(db.DB, spot)
 		testutil.MustNoErr(t, err, "read who keeps "+spot)
-		if gotNode != node[line] || gotClaim != id {
-			t.Errorf("%s: %s is kept by node %d, claim %d, want %q's node %d, claim %d", when, spot, gotNode, gotClaim, line, node[line], id)
+		if got.Node != node[line] || got.Claim != id {
+			t.Errorf("%s: %s is kept by node %d, claim %d, want %q's node %d, claim %d", when, spot, got.Node, got.Claim, line, node[line], id)
 		}
 	}
 	testutil.MustNoErr(t, db.SetActiveStyle(pid, &running), "run the first style")
@@ -205,4 +206,74 @@ func TestSpotKeeper(t *testing.T) {
 	want("a retired claim", "SPOT-1", "", 0)
 	testutil.MustNoErr(t, db.DeleteProcessNode(node["LINE-B"]), "delete the line")
 	want("a deleted line", "SPOT-2", "", 0)
+}
+
+// TestLeaveSpot_OwedByTheLastLineToLeaveIt: a left spot is one line's, the last
+// to leave it, beside any other spot that line left. A hold and a restart at the
+// line leave it owed, and so does taking the line's position away, whose row
+// goes with its last spot. A forget by another line does nothing, and a save
+// refused leaves no spot.
+func TestLeaveSpot_OwedByTheLastLineToLeaveIt(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	pid, sid := seedProcessStyle(t, db, "KS-PROC", "KS-STYLE")
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &sid), "run the style")
+	node := map[string]int64{}
+	for _, line := range []string{"LINE-A", "LINE-B"} {
+		id, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: line, Code: line, Name: line, Enabled: true})
+		testutil.MustNoErr(t, err, line)
+		node[line] = id
+	}
+	want := func(when string, leftBy map[string]string) {
+		t.Helper()
+		left, err := processes.LeftSpots(db.DB)
+		testutil.MustNoErr(t, err, "the left spots")
+		if len(left) != len(leftBy) {
+			t.Errorf("%s: %q are owed, want %v", when, left, leftBy)
+		}
+		for spot, line := range leftBy {
+			at, err := processes.SpotKeeper(db.DB, spot)
+			testutil.MustNoErr(t, err, spot)
+			if at.LeftBy != node[line] {
+				t.Errorf("%s: %s was left by node %d, want %s's %d", when, spot, at.LeftBy, line, node[line])
+			}
+		}
+	}
+	leave := func(line, spot string) {
+		t.Helper()
+		testutil.MustNoErr(t, processes.LeaveSpot(db.DB, node[line], spot), line+" leaves "+spot)
+	}
+	leave("LINE-A", "SPOT-1")
+	leave("LINE-A", "SPOT-2")
+	leave("LINE-A", "SPOT-2")
+	want("two left in turn, one twice", map[string]string{"SPOT-1": "LINE-A", "SPOT-2": "LINE-A"})
+	leave("LINE-B", "SPOT-1")
+	want("left again by another line", map[string]string{"SPOT-1": "LINE-B", "SPOT-2": "LINE-A"})
+	testutil.MustNoErr(t, processes.ForgetLeftSpot(db.DB, "SPOT-1", node["LINE-A"]), "a late answer for LINE-A")
+	want("an answer for the line before", map[string]string{"SPOT-1": "LINE-B", "SPOT-2": "LINE-A"})
+
+	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	_, err := processes.HoldKeeper(db.DB, node["LINE-A"], processes.KeeperHoldRow{Keeper: domain.KeeperKeepStaged, Held: domain.HoldPerson, At: now, By: "Pat"})
+	testutil.MustNoErr(t, err, "a person's stop")
+	testutil.MustNoErr(t, processes.RestartKeepers(db.DB, node["LINE-A"], now, domain.KeeperKeepStaged), "a person's restart")
+	want("held and restarted", map[string]string{"SPOT-1": "LINE-B", "SPOT-2": "LINE-A"})
+	testutil.MustNoErr(t, db.DeleteProcessNode(node["LINE-A"]), "retire LINE-A")
+	want("the line's position retired", map[string]string{"SPOT-1": "LINE-B", "SPOT-2": "LINE-A"})
+	testutil.MustNoErr(t, processes.ForgetLeftSpot(db.DB, "SPOT-2", node["LINE-A"]), "Core has nothing to do there")
+	var rows int
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM keeper_states WHERE process_node_id = ?`, node["LINE-A"]).Scan(&rows), "rows")
+	if rows != 0 {
+		t.Errorf("the retired position keeps %d keeper rows after its last spot, want none", rows)
+	}
+	testutil.MustNoErr(t, processes.ForgetLeftSpot(db.DB, "SPOT-1", 0), "kept again")
+	want("each done with", nil)
+
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spotClaim(sid, "LINE-B", "SPOT-3", true))
+	testutil.MustNoErr(t, err, "LINE-B keeps SPOT-3")
+	_, err = db.CreateOrder("ks-refill", protocol.OrderTypeRetrieve, nil, false, 1,
+		"SPOT-3", "", "MARKET", protocol.Height{}, true, "PART", "", "")
+	testutil.MustNoErr(t, err, "refill order")
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spotClaim(sid, "LINE-B", "SPOT-3", false))
+	wantSpotRefusal(t, err, "SPOT-3")
+	want("a save refused", nil)
 }

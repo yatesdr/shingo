@@ -503,7 +503,7 @@ func TestCatidWindow_SixtySecondsOnEveryTracker(t *testing.T) {
 			by   string
 			make func()
 		}{
-			{"prime", cm.prime},
+			{"prime", func() { cm.prime() }},
 			{"reprime", func() { cm.reprime(pid) }},
 		} {
 			delete(cm.states, pid)

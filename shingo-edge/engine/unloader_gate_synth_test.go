@@ -76,7 +76,7 @@ func TestUnloaderGate_SynthClaimAutoPush_ClearAndPushEmpty(t *testing.T) {
 		f := newSynthUGFixture(t, "SGC", true)
 		f.core.set(f.nCore, true, "PART-UG")
 		before := f.core.nodeBinReads()
-		testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin")
+		testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin")
 		f.checkGate(t, "CLEAR", f.core.nodeBinReads()-before, 0, 1, 0) // the gate reads the table; the clear answers hadBin
 	})
 	t.Run("push_empty", func(t *testing.T) {
@@ -84,7 +84,7 @@ func TestUnloaderGate_SynthClaimAutoPush_ClearAndPushEmpty(t *testing.T) {
 		f := newSynthUGFixture(t, "SGP", true)
 		f.core.set(f.nCore, true, "")
 		before := f.core.nodeBinReads()
-		testutil.MustNoErr(t, f.eng.PushBin(f.n, 77), "PushBin")
+		testutil.MustNoErr(t, f.eng.PushBin(f.n, drawn(f.eng, f.n)), "PushBin")
 		f.checkGate(t, "PUSH EMPTY", f.core.nodeBinReads()-before, 0, 1, 0) // the gate reads the table; the tap reads nothing
 	})
 }
@@ -123,6 +123,6 @@ func TestUnloaderGate_SynthClaimAutoPushOff_FiresNothing(t *testing.T) {
 	f := newSynthUGFixture(t, "SGO", false)
 	f.core.set(f.nCore, true, "PART-UG")
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin")
 	f.checkGate(t, "CLEAR (auto_push off)", f.core.nodeBinReads()-before, 0, 0, 0)
 }

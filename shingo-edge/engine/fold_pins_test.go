@@ -45,7 +45,7 @@ func TestPinFold_SingleWindowCycleReads(t *testing.T) {
 		}
 	}
 
-	step("CLEAR", 0, func() { testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin") })
+	step("CLEAR", 0, func() { testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin") })
 	u2 := f.onlyU2(t)
 	step("pickup", 1, func() { f.pickUp(t, u2) })
 	if got := f.fulls(t, f.nCore); got != 1 {
@@ -69,7 +69,7 @@ func TestPinFold_SingleWindowPushEmptyReads(t *testing.T) {
 	f := newCycleUnloader(t, "FLP")
 	f.core.set(f.nCore, true, "")
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.PushBin(f.n, 77), "PushBin")
+	testutil.MustNoErr(t, f.eng.PushBin(f.n, drawn(f.eng, f.n)), "PushBin")
 	if reads := f.core.nodeBinReads() - before; reads != 0 {
 		t.Errorf("PUSH EMPTY: node-bins reads = %d, want 0 (the tap reads nothing; the gate is covered locally)", reads)
 	}
@@ -174,7 +174,7 @@ func TestPinFold_ClearAgainstTodaysCoreResponse(t *testing.T) {
 	c := newClearShapeCore(t, map[string]any{"status": "ok", "bin_id": 5, "bin_label": "B5", "delta_epoch": 2})
 	eng := testEngine(t, db)
 	bridgeCore(t, eng, c.srv.URL)
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, BinSeen{5, 1}, "", false, nil), "ClearBin")
 	if got := c.reads(); got != 0 {
 		t.Errorf("node-bins reads = %d, want 0 (the pre-read is gone)", got)
 	}

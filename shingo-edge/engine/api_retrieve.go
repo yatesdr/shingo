@@ -77,10 +77,9 @@ func (e *Engine) CreateRetrieveForAPI(req APIRetrieveRequest) ([]*orders.Order, 
 		OriginClass: ordermgr.NoDemand().Class,
 		SourceNode:  req.SourceNode, AnySource: req.SourceNode == "",
 	}, func(uuid string) *orders.Order { return e.adoptAPIOrder(uuid, req) })
-	var out *PressOut
 	var none *LoaderRetrieveRefused
-	if err != nil && !errors.As(err, &out) && !errors.As(err, &none) {
-		return nil, fmt.Errorf("order api: retrieve at %s: %w", req.DeliveryNode, err)
+	if err != nil && !errors.As(err, &none) {
+		return nil, tapError("order api: retrieve at "+req.DeliveryNode, err)
 	}
 	return made, err
 }

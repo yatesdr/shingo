@@ -138,7 +138,7 @@ func TestCount_ACountWithNoRowIsWrittenAsStated(t *testing.T) {
 		}))
 		defer srv.Close()
 		bridgeCore(t, eng, srv.URL)
-		testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 50, "line-operator"), "RecordBinCount")
+		testutil.MustNoErr(t, eng.RecordBinCount(nodeID, drawn(eng, nodeID), 50, "line-operator"), "RecordBinCount")
 		rt := runtimeOf(t, eng, nodeID)
 		if rt.RemainingUOPCached != 50 || rt.PendingUOPDelta != 0 {
 			t.Errorf("after the line's count Core took as stated the seat reads %d with a pile of %d, want 50 and "+
@@ -201,7 +201,7 @@ func lineCountAtTheRow(t *testing.T, k int, order string) {
 		defer srv.Close()
 		bridgeCore(t, eng, srv.URL)
 	}
-	err = eng.RecordBinCount(nodeID, 50, "line-operator")
+	err = eng.RecordBinCount(nodeID, drawn(eng, nodeID), 50, "line-operator")
 	if order == "reply never heard" {
 		if !errors.Is(err, ErrAskPending) {
 			t.Fatalf("RecordBinCount = %v, want the ask pending", err)

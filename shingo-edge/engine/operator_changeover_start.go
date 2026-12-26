@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"shingo/protocol"
+	"shingoedge/corelink"
 	"shingoedge/domain"
 	"shingoedge/domain/flowspec"
 	"shingoedge/engine/changeover"
@@ -92,8 +93,8 @@ func (e *Engine) StartChangeover(processID, toStyleID int64, calledBy, notes str
 	if _, err := e.decideStart(plan); err != nil {
 		return nil, err
 	}
-	if err := e.refuseWithoutCoresAct(startDoor); err != nil {
-		return nil, err
+	if why := e.link.Takes(protocol.AskChangeoverAct); why != nil {
+		return nil, corelink.Cannot(startDoor, why)
 	}
 	if !confirmed {
 		look, err := e.askChangeoverLook(startDoor, changeoverAskOf(plan))
@@ -134,36 +135,14 @@ func (e *Engine) StartChangeover(processID, toStyleID int64, calledBy, notes str
 	return final, nil
 }
 
-// actDoor is a door that needs Core's changeover act, in the operator's words
-// for its refusals (refuseWithoutCoresAct, askChangeoverLook): what it cannot
-// do, and what an update of Core comes before. START's and CANCEL's name no
-// button, as theirs read differently from surface to surface (the station's
-// Start and CANCEL, the Changeover page's Start Changeover and Cancel
-// Changeover). A refusal that ends when Core answers is typed, not worded as
-// a retry: the sim reads the type (WaitsOnCore, simOperator.pressStart).
-type actDoor struct{ cannot, before string }
-
-var (
-	startDoor  = actDoor{"start changeover", "a changeover can start"}
-	cancelDoor = actDoor{"cancel changeover", "a changeover can be cancelled"}
+// What the two doors that need Core's changeover act cannot do, in their
+// refusals' words (cannot, askChangeoverLook). They name no button, as theirs
+// read differently from surface to surface: the station's Start and CANCEL, the
+// Changeover page's Start Changeover and Cancel Changeover.
+const (
+	startDoor  = "start changeover"
+	cancelDoor = "cancel changeover"
 )
-
-// refuseWithoutCoresAct is door's refusal when Core will not answer the
-// changeover's act, having written and sent nothing, nil when it will: no
-// ack since this Edge started (the next one names Core's kinds: the
-// waiting-on-Core refusal, BinsNotCurrent), or Core's ack names no changeover
-// act, so Core is older than this Edge and is updated first.
-// PIN: TestChangeoverStart_ARefusedStartHasWrittenNothing, TestChangeoverCancel_ThroughCoresAct
-func (e *Engine) refuseWithoutCoresAct(door actDoor) error {
-	switch {
-	case e.CoreAnswers(protocol.AskChangeoverAct):
-		return nil
-	case e.coreHeard():
-		return fmt.Errorf("cannot %s — Core must be updated before %s; nothing was changed", door.cannot, door.before)
-	default:
-		return &BinsNotCurrent{Act: "cannot " + door.cannot, Why: NotActableNoAck}
-	}
-}
 
 // decideStart is START's refusals: a position it cannot plan (refuseUnplannable,
 // rule 13), a SEND BACK in progress (refuseMovingSendBack). It writes nothing,
@@ -238,9 +217,6 @@ func (e *Engine) confirmChangeover(processID, toStyleID int64, calledBy, notes s
 	// leg's lift joins the leg's episode uncounted.
 	e.openChangeoverEpisode(co, BuildChangeoverPlan(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), plan.pulls, tooling,
 		plan.places).OrderCount(), plan.toClaims)
-	// What stands on a keep-staged spot is asked for at Core's answer to the act
-	// (keepSpotsAt), and again once the spot's line is planned.
-	e.leaveSpots(changeoverSpots(plan.fromClaims, plan.toClaims, plan.nodes))
 	return co, act, nil
 }
 
@@ -310,11 +286,11 @@ func (e *Engine) changeoverStyleName(plan *changeoverPlan, side flowspec.Side) s
 }
 
 // insertStartedChangeover inserts the start's changeover row, its changing
-// positions waiting on Core's act (NodeTaskWaiting) and the act in the same
-// transaction (askChangeoverActIn), so an Edge restart loses nothing Core
-// acted on; reads the row back under the door, by its id; then opens the door
-// (row 10): an admin switch waiting on the door meets the open row and acts on
-// it only after the start holds it.
+// positions waiting on Core's act (NodeTaskWaiting), the act and the spots it
+// leaves with no line (leaveSpots) in the same transaction, so an Edge restart
+// loses nothing Core acted on; reads the row back under the door, by its id;
+// then opens the door (row 10): an admin switch waiting on the door meets the
+// open row and acts on it only after the start holds it.
 func (e *Engine) insertStartedChangeover(plan *changeoverPlan, toStyleID int64, calledBy, notes string,
 	unlockDoor func()) (*processes.Changeover, *outAsk, error) {
 	defer unlockDoor()
@@ -329,8 +305,12 @@ func (e *Engine) insertStartedChangeover(plan *changeoverPlan, toStyleID int64, 
 		calledBy, notes, tasks, plan.participants, plan.nodes,
 		func(tx *sql.Tx, coID int64) error {
 			var err error
-			act, err = e.askChangeoverActIn(tx, changeoverAskOf(plan), coID)
-			return err
+			if act, err = e.askChangeoverActIn(tx, changeoverAskOf(plan), coID); err != nil {
+				return err
+			}
+			// What stands on a keep-staged spot is asked for at Core's answer to
+			// the act (keepSpotsAt), and again once the spot's line is planned.
+			return leaveSpots(tx, changeoverSpots(plan.fromClaims, plan.toClaims, plan.nodes))
 		})
 	if err != nil {
 		if act != nil {

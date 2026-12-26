@@ -1493,7 +1493,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 	c.bus.PushBins()
 	c.settle()
 	pack := int64(40)
-	mustNil(t, asked(func() error { return c.edge.Engine.LoadBin(home, ksrPartA, &pack, nil) }),
+	mustNil(t, asked(func() error { return c.edge.Engine.LoadBin(home, drawnAt(c.edge.Engine, home), ksrPartA, &pack, nil) }),
 		"the loader operator's LOAD of 40 on the home")
 
 	card := func() homeCard {
@@ -1518,16 +1518,17 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 		t.Fatalf("the loader screen's view has no card for %s (node %d): %s", ksrHomeA, home, body)
 		return homeCard{}
 	}
-	// clearBin is the card's CLEAR BIN: the door it posts to, with the body it
-	// posts (operator-util.js postAction), and the door's answer: its status
-	// and the sentence the board toasts ("ok" for an accept).
-	clearBin := func() (int, string) {
+	// clearBin is the card's CLEAR BIN of the bin saw, the one the card drew: the
+	// door it posts to, with the body it posts (operator-util.js postAction), and
+	// the door's answer: its status and the sentence the board toasts ("ok" for an
+	// accept).
+	clearBin := func(saw edgeengine.BinSeen) (int, string) {
 		t.Helper()
 		var status int
 		var said string
 		mustNil(t, asked(func() error {
 			res, err := http.Post(fmt.Sprintf("%s/api/process-nodes/%d/clear-bin", r.page, home), "application/json",
-				strings.NewReader("{}"))
+				strings.NewReader(fmt.Sprintf(`{"bin_id":%d,"epoch":%d}`, saw.BinID, saw.Epoch)))
 			if err != nil {
 				return err
 			}
@@ -1585,7 +1586,8 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 		t.Errorf("staged: the card reads %s; want it as it is: LOADED (40 UoP), no order, KSR-HOME-A-FULL stocked, "+
 			"CLEAR BIN offered", staged)
 	}
-	status, said := clearBin()
+	saw := drawnAt(c.edge.Engine, home)
+	status, said := clearBin(saw)
 	t.Logf("staged: CLEAR BIN answers %d %q", status, said)
 	want := "clear bin: Not cleared: a robot is staged at " + ksrHomeA + " to take KSR-HOME-A-FULL to " + ksrLine + "."
 	if status != http.StatusBadRequest || said != want {
@@ -1619,7 +1621,8 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 		t.Errorf("lifted: Core's home holds %v and the card reads %s; want nothing there, EMPTY, no CLEAR BIN", got,
 			lifted)
 	}
-	status, said = clearBin()
+	// The card's panel is still open on the bin that left.
+	status, said = clearBin(saw)
 	t.Logf("lifted: CLEAR BIN answers %d %q", status, said)
 	if want := "clear bin: no bin at node " + ksrHomeA; status != http.StatusBadRequest || said != want {
 		t.Errorf("lifted: CLEAR BIN answers %d %q; want %d %q", status, said, http.StatusBadRequest, want)
@@ -1656,7 +1659,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 		t.Errorf("swapped: Core's home holds %v and the card reads %s; want the old cart, held by nobody, "+
 			"LOADED (40 UoP), CLEAR BIN offered", got, swapped)
 	}
-	status, said = clearBin()
+	status, said = clearBin(drawnAt(c.edge.Engine, home))
 	t.Logf("swapped: CLEAR BIN answers %d %q; Core's home holds %v", status, said, cartsAt(ksrHomeA))
 	if got := cartsAt(ksrHomeA); status != http.StatusOK || said != "ok" ||
 		!slices.Equal(got, []string{`KSR-LINE-BIN "" 0 held by nobody`}) {

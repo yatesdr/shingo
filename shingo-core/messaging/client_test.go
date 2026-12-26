@@ -371,7 +371,7 @@ func TestClient_DebugLog(t *testing.T) {
 // any topic, is balanced by kafka.Hash (the writer's, as the guard below
 // holds) to one partition, at every partition count from 1 to 8, for Core's
 // empty key and an Edge's station uid alike: what Core sends an Edge reaches
-// it in the order sent (shingo-edge engine Actable).
+// it in the order sent (shingo-edge corecopy.Actable).
 func TestPublish_EveryRecordTakesOnePartition(t *testing.T) {
 	t.Parallel()
 	for _, key := range []string{"", "edge.one"} {

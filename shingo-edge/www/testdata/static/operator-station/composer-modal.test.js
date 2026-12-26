@@ -331,12 +331,12 @@ test('setup off: a style tapped is the confirm, and Start is the start alone', a
     // The style's name stands alone: no full stop after it.
     expectIn('started', '<p>B-RUN</p>', r.after);
 });
-// unheard is the view of a station whose Edge has not heard Core since it
-// started (the sign's "Bins not known yet").
+// unheard is the view of a station whose Edge has never had the bins from Core
+// (the sign's "Bins not known yet").
 function unheard(setup) {
     return Object.assign(viewWith(setup), { bins: { known: false, waiting: false } });
 }
-test('START is grey until Core is heard, and lights by itself; a START out is not lit again', async () => {
+test('START is grey until the bins are known, and lights by itself; a START out is not lit again', async () => {
     for (const setup of [false, true]) {
         UI.close();
         FLOW = { part_rows: ROWS, presets: [ONE] };

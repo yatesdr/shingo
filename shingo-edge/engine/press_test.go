@@ -16,6 +16,7 @@ import (
 	"shingo/protocol/outbox"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	storemsg "shingoedge/store/messaging"
 	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 )
@@ -33,7 +34,7 @@ var pressDoors = []struct {
 	{"LOAD", protocol.AskBinLoad, tapDoors[4].tap},
 	{"CLEAR", protocol.AskBinClear, tapDoors[0].tap},
 	{"PUSH", protocol.AskBinPush, tapDoors[3].tap},
-	{"COUNT", protocol.AskBinCount, func(e *Engine, id int64) error { return e.RecordBinCount(id, 31, "pat") }},
+	{"COUNT", protocol.AskBinCount, func(e *Engine, id int64) error { return e.RecordBinCount(id, drawn(e, id), 31, "pat") }},
 }
 
 // pressWindow is a window at a Core that keeps presses and answers none by
@@ -52,7 +53,7 @@ func coreAnswersNone(eng *Engine, keeps bool) {
 	eng.asks.mu.Lock()
 	eng.asks.waitClock = waitRunOut{clock.Real()}
 	eng.asks.mu.Unlock()
-	eng.pressesOnAck(keeps)
+	coreKeepsPresses(eng, keeps)
 }
 
 // sentPress is a press on the outbox: its row, its envelope and what it names.
@@ -106,6 +107,39 @@ func tileSays(eng *Engine, window string) string {
 		return p.Text
 	}
 	return ""
+}
+
+// TestPress_MadeAsTheFirstAckIsTakenIsKept: what a Core says of itself on one ack
+// is read as one word. The ack's own work, here a seat repair owed to it, goes on
+// while someone may press, and a CLEAR made then is kept, as the ack said that
+// Core checks late presses.
+// serial: sets the outbox's notifier, which is one for the process
+func TestPress_MadeAsTheFirstAckIsTakenIsKept(t *testing.T) {
+	const window = "PRESS-AS-ACKED"
+	eng, _, id := pressWindow(t, window, false)
+	beforeAnyAck(eng)
+	node, err := eng.db.GetProcessNode(id)
+	testutil.MustNoErr(t, err, "the window")
+	eng.askDeliveredSeat(node, runtimeOf(t, eng, id), 4242, "")
+	made, pressed := false, error(nil)
+	storemsg.SetEnqueueNotifier(func() {
+		if !made {
+			made = true
+			pressed = pressDoors[1].press(eng, id)
+		}
+	})
+	t.Cleanup(func() { storemsg.SetEnqueueNotifier(nil) })
+
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds(), KeepPresses: true})
+
+	if !made {
+		t.Fatal("fixture: the ack asked for no seat repair, so nothing was pressed while it was taken")
+	}
+	kept, err := eng.db.ListOutboxByType(protocol.OutboxPress)
+	testutil.MustNoErr(t, err, "the presses kept")
+	if says := tileSays(eng, window); len(kept) != 1 || !errors.Is(pressed, ErrAskPending) || !strings.HasPrefix(says, "CLEAR sent, waiting for Core") {
+		t.Errorf("CLEAR as the ack is taken = %v, %d kept, the tile says %q; want it kept and waiting", pressed, len(kept), says)
+	}
 }
 
 // TestPress_IsKeptUntilCoreAnswers: each press goes with no expiry, naming the
@@ -297,7 +331,7 @@ var homeClearDoor = struct {
 	name, kind string
 	press      func(e *Engine, id int64) error
 }{"BIN OFF HOME", protocol.AskClearHome, func(e *Engine, id int64) error {
-	_, err := e.ClearLoaderHome(id)
+	_, err := e.ClearLoaderHome(id, drawn(e, id))
 	return err
 }}
 
@@ -625,7 +659,7 @@ func TestPress_AHeldPartialsClearIsSaidByItsButton(t *testing.T) {
 			eng, _, id := sayingWindow(t, window, func(l *protocol.LoaderInfo) { l.TakesBare = stageTwo })
 			coreAnswersNone(eng, true)
 
-			err := eng.ClearBin(id, "", true, nil)
+			err := eng.ClearBin(id, drawn(eng, id), "", true, nil)
 
 			s := onePressOut(t, eng)
 			waits := domain.PressWaits(button, s.env.Timestamp)
@@ -659,7 +693,7 @@ func TestPress_AnOldAnswersRowsAreNotTaken(t *testing.T) {
 		ageOutbox(t, eng, age)
 		eng.HandleEdgeAnswer(answerTo(&s.env), &protocol.EdgeAnswer{Kind: s.kind, Status: protocol.AnswerRefused,
 			Sentence: "the bin changed", Rows: []protocol.NodeBinsRow{{Node: "PRESS-ROWS", State: protocol.BinsStateEmpty}}})
-		if got := eng.boardBinID("PRESS-ROWS"); got != want {
+		if got := heldBin(eng, "PRESS-ROWS"); got != want {
 			t.Errorf("refused %v after the press, the tile draws bin %d, want %d", age, got, want)
 		}
 	}
@@ -790,7 +824,7 @@ func TestPress_ASecondCopyGoesOnlyWhileCoreKeepsItsAnswer(t *testing.T) {
 					eng.asks.presses["PRESS-AGAIN"].press.at = made
 				}
 
-				eng.pressesOnAck(c.keeps)
+				coreKeepsPresses(eng, c.keeps)
 
 				waiting, err := eng.db.ListPendingOutbox(10)
 				testutil.MustNoErr(t, err, "the outbox")
@@ -878,9 +912,7 @@ func TestLoadBin_AnOldCopyIsSentAndCoreDecides(t *testing.T) {
 			t.Parallel()
 			eng, _, id := pressWindow(t, window, c.keeps)
 			holdActableBins(t, eng, c.row)
-			eng.feeds.mu.Lock()
-			eng.feeds.lastAck = eng.feeds.clock().Add(-time.Hour)
-			eng.feeds.mu.Unlock()
+			coreSilent(eng)
 			if ok, _ := eng.BinsActable(); ok {
 				t.Fatal("the bins copy may still be decided from: the case has no input")
 			}
@@ -895,23 +927,5 @@ func TestLoadBin_AnOldCopyIsSentAndCoreDecides(t *testing.T) {
 				t.Errorf("presses out = %d, want one of bin 77 load 5: %v", len(out), c.sent)
 			}
 		})
-	}
-}
-
-// TestPress_BeforeCoresFirstAckNothingIsTaken: until an ack comes the station
-// does not know that Core checks what a press names, so no window takes one
-// (TestUnhold_IsTakenBeforeCoresFirstAck is the press that is).
-func TestPress_BeforeCoresFirstAckNothingIsTaken(t *testing.T) {
-	t.Parallel()
-	for i, d := range pressDoors {
-		eng, _, id := pressWindow(t, fmt.Sprintf("PRESS-FIRST-%d", i), false)
-		beforeAnyAck(eng)
-		if err := d.press(eng, id); !errors.Is(err, ErrCoreDoesNotAnswer) || errors.Is(err, ErrAskPending) ||
-			!strings.Contains(err.Error(), "was not sent: this station has not heard from Core since it started") {
-			t.Errorf("%s before any ack = %v, want refused, saying the station has not heard from Core", d.name, err)
-		}
-		if out := pressesOut(t, eng); len(out) != 0 {
-			t.Errorf("%s before any ack left %d presses on the outbox, want none", d.name, len(out))
-		}
 	}
 }

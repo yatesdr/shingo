@@ -1,17 +1,24 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"sync"
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/debuglog"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
 	"shingoedge/messaging"
+	"shingoedge/store"
+	"shingoedge/www"
 )
 
 // identity_test.go — a new Edge just works: the boot mints its station uid
@@ -83,6 +90,107 @@ func TestEnsureIdentity_AFreshEdgeMintsOnceAndKeepsIt(t *testing.T) {
 
 	if _, other := bootIdentity(t, freshEdgeConfig(t)); other == uid || !stationUIDShape.MatchString(other) {
 		t.Errorf("a second fresh box runs as %q beside %q, want its own stn- uid", other, uid)
+	}
+}
+
+// servedEdge is the boot's identity step from the config at from, its writes to
+// the one at to, then the engine and the pages: signIn is a first login's
+// cookie, asks an admin page's status with one.
+type servedEdge struct {
+	t       *testing.T
+	cfg     *config.Config
+	handler http.Handler
+	stop    func()
+}
+
+func serveEdge(t *testing.T, db *store.DB, from, to string) *servedEdge {
+	t.Helper()
+	cfg, err := config.Load(from)
+	testutil.MustNoErr(t, err, "load config")
+	ensureIdentity(cfg, to)
+	eng := engine.New(engine.Config{AppConfig: cfg, ConfigPath: to, DB: db, LogFunc: func(string, ...any) {}})
+	eng.Start()
+	dbg, err := debuglog.New(64, nil)
+	testutil.MustNoErr(t, err, "debuglog")
+	_, handler, stopWeb := www.NewRouter(eng, dbg, nil)
+	e := &servedEdge{t: t, cfg: cfg, handler: handler, stop: sync.OnceFunc(func() { stopWeb(); eng.Stop(); dbg.Close() })}
+	t.Cleanup(e.stop)
+	return e
+}
+
+func (e *servedEdge) signIn() *http.Cookie {
+	e.t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=lead&password=synthetic-word"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res := httptest.NewRecorder()
+	e.handler.ServeHTTP(res, req)
+	cookies := res.Result().Cookies()
+	if len(cookies) != 1 {
+		e.t.Fatalf("the login set %d cookies (status %d), want one", len(cookies), res.Code)
+	}
+	return cookies[0]
+}
+
+func (e *servedEdge) asks(c *http.Cookie) int {
+	req := httptest.NewRequest(http.MethodGet, "/config", nil)
+	req.AddCookie(c)
+	res := httptest.NewRecorder()
+	e.handler.ServeHTTP(res, req)
+	return res.Code
+}
+
+// TestBoot_ALoginOutlastsARestart: a login signed on one run is a login on the
+// next, on a station whose file names its uid and no session secret (a box
+// replaced for a station Core knows), names a blank one, or names neither. The
+// file is written once, at the first start, and keeps what it said.
+func TestBoot_ALoginOutlastsARestart(t *testing.T) {
+	t.Parallel()
+	for name, says := range map[string]string{
+		"a uid and no secret":  "station_uid: stn-00000000000000aa\nweb:\n  port: 8099\n",
+		"a uid, a blank one":   "station_uid: stn-00000000000000aa\nweb:\n  port: 8099\n  session_secret: \"\"\n",
+		"neither, a fresh box": "web:\n  port: 8099\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := freshEdgeConfig(t)
+			body, err := os.ReadFile(path)
+			testutil.MustNoErr(t, err, "read config")
+			testutil.MustNoErr(t, os.WriteFile(path, append(body, says...), 0o644), "write config")
+			db := testdb.Open(t)
+			first := serveEdge(t, db, path, path)
+			login := first.signIn()
+			if got := first.asks(login); got != http.StatusOK {
+				t.Fatalf("the login opens an admin page with %d on its own run, want 200", got)
+			}
+			first.stop()
+			written, err := os.ReadFile(path)
+			testutil.MustNoErr(t, err, "read config")
+
+			second := serveEdge(t, db, path, path)
+			if got := second.asks(login); got != http.StatusOK {
+				t.Errorf("after a restart the login opens an admin page with %d, want 200", got)
+			}
+			if second.cfg.Web.Port != 8099 || second.cfg.StationID() != first.cfg.StationID() || len(second.cfg.Messaging.Kafka.Brokers) != 1 {
+				t.Errorf("the restart reads port %d, uid %q and brokers %q, want what the file said", second.cfg.Web.Port,
+					second.cfg.StationID(), second.cfg.Messaging.Kafka.Brokers)
+			}
+			if after, err := os.ReadFile(path); err != nil || string(after) != string(written) {
+				t.Errorf("the restart rewrote the config (%v): a boot with a uid and a secret writes nothing", err)
+			}
+		})
+	}
+}
+
+// TestBoot_AConfigThatCannotBeWrittenStillStarts: a station whose file cannot
+// be written runs, and its logins work, until it stops.
+func TestBoot_AConfigThatCannotBeWrittenStillStarts(t *testing.T) {
+	t.Parallel()
+	path := freshEdgeConfig(t)
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	testutil.MustNoErr(t, os.WriteFile(blocker, []byte("x"), 0o644), "blocker")
+	e := serveEdge(t, testdb.Open(t), path, filepath.Join(blocker, "shingoedge.yaml"))
+	if got := e.asks(e.signIn()); got != http.StatusOK {
+		t.Errorf("the login opens an admin page with %d, want 200", got)
 	}
 }
 

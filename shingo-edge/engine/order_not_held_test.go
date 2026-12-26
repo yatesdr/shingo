@@ -10,6 +10,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/release"
@@ -324,7 +325,7 @@ func TestOrderNotHeld_ThePassAsksOnlyWithALiveOrderAndCoreHeard(t *testing.T) {
 	core.after(time.Second)
 	passes("orderAskEvery later", 1)
 	core.after(orderAskEvery)
-	r.eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
+	r.eng.feeds.now = func() time.Time { return time.Now().Add(corecopy.ActableAckWithin + time.Second) }
 	passes("Core quiet", 0)
 	ackHeld(r.eng)
 	testutil.MustNoErr(t, r.db.UpdateOrderStatus(id, string(protocol.StatusConfirmed)), "end the order")
@@ -410,7 +411,7 @@ func TestLostRelease_ThePassAsksAtOnce(t *testing.T) {
 			testutil.MustNoErr(t, h.eng.orderMgr.CancelOrderWithReason(h.leg("evac"), "cancelled by operator"), "CANCEL")
 		},
 		"Core has gone quiet": func(_ *testing.T, h *relHarness) {
-			h.eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
+			h.eng.feeds.now = func() time.Time { return time.Now().Add(corecopy.ActableAckWithin + time.Second) }
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

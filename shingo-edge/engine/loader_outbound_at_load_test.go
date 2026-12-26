@@ -55,7 +55,7 @@ func TestLoaderOutbound_IsFiledAtTheLoad_CoreBorn(t *testing.T) {
 			"loaded the carrier, so no robot is owed", len(moves), moves[0].PayloadCode)
 	}
 
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-SC", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-SC", nil, scManifest), "LoadBin")
 	moves := scMovesFrom(t, db, window)
 	if len(moves) != 1 {
 		t.Fatalf("L2s after LOAD = %d, want exactly 1", len(moves))
@@ -93,7 +93,7 @@ func TestLoaderOutbound_IsFiledAtTheLoad_EdgeBorn(t *testing.T) {
 			len(moves), moves[0].PayloadCode)
 	}
 
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-SC", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-SC", nil, scManifest), "LoadBin")
 	moves := scMovesFrom(t, db, window)
 	if len(moves) != 1 || moves[0].PayloadCode != "PART-SC" {
 		t.Errorf("L2s after LOAD = %+v, want exactly one carrying PART-SC", moves)
@@ -126,7 +126,7 @@ func TestLoaderOutbound_ConfirmAndLoadTogetherFileOne(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			_ = eng.LoadBin(nodeID, "PART-SC", nil, scManifest)
+			_ = eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-SC", nil, scManifest)
 		}()
 		wg.Wait()
 

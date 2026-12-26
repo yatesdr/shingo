@@ -144,8 +144,14 @@ func TestCreatePart_EdgeRefusalsSendNothing(t *testing.T) {
 		{name: "parts per tote of 0", body: with("uop_per_tote", 0), want: 400, says: "Parts per tote"},
 		{name: "a station of another process", body: with("station_id", f.other), want: 400, says: "is not a station of this process"},
 		{name: "no station", body: with("station_id", 0), want: 400, says: "station_id is required"},
-		{name: "a Core that does not name the kind", body: f.body(), want: 400, says: "does not answer the part.create ask",
+		{name: "a Core that does not name the kind", body: f.body(), want: 400, says: "cannot add part — Core must be updated, nothing was done",
 			before: func() { f.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}}) }},
+		{name: "before Core is heard", body: f.body(), want: 400,
+			says: `cannot add part — Core has not answered, nothing was done","notice":true`,
+			before: func() {
+				_, f.router, f.eng = realFlowRouterEngine(t, f.db)
+				f.eng.ApplyNodeList(&protocol.NodeListResponse{Family: map[string]string{"SYN-CART": "SYN-CART"}})
+			}},
 		{name: "HMI setup off", body: f.body(), want: 403, says: engine.ErrFlowComposerDisabled.Error(),
 			before: func() {
 				f.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: []string{protocol.AskPartCreate}})

@@ -45,6 +45,8 @@ func newCoverageEngine(t *testing.T) *Engine {
 		logFn:    func(string, ...any) {},
 		debugFn:  func(string, ...any) {},
 	}
+	eng.link = newCoreLink(eng)
+	eng.copies = newCoreCopies(eng, "")
 	eng.reconciliation = newReconciliationService(eng.db)
 	eng.coreSync = newCoreSyncService(eng)
 	eng.orderMgr = orders.NewManager(db, ordertestutil.NoOpOrderEmitter{}, cfg.StationID())
